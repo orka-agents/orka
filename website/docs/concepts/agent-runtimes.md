@@ -561,9 +561,9 @@ a Task can get tokens for every repository across every organization or account
 where the App is installed: each minted token is limited to the Task's
 repository and role, but permission to reference the Secret spans the App's
 entire installation footprint rather than a single organization. Container and
-`ai` Tasks can't use `type: GitHubApp`. Container Tasks also cannot reference a
-Secret of type `orka.ai/github-app` through any workspace credential role, even
-when the reference leaves `type` unset. Secrets of type `orka.ai/github-app` are
+`ai` Tasks can't use `type: GitHubApp`. Container and `ai` Tasks also cannot
+reference a Secret of type `orka.ai/github-app` through any workspace credential
+role, even when the reference leaves `type` unset. Secrets of type `orka.ai/github-app` are
 never released as raw tokens or SSH signing keys.
 
 ## Pull request text

@@ -458,7 +458,7 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 }
 
 func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
-	if err := b.validateContainerWorkspace(ctx, task, opts); err != nil {
+	if err := b.validateDirectWorkspace(ctx, task, opts); err != nil {
 		return nil, err
 	}
 	secretUseGranted, err := b.containerTaskSecretUseGranted(ctx, task)
@@ -2099,15 +2099,15 @@ func taskNeedsWorkspace(task *corev1alpha1.Task) bool {
 	return task != nil && effectiveWorkspace(task) != nil
 }
 
-func (b *JobBuilder) validateContainerWorkspace(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
+func (b *JobBuilder) validateDirectWorkspace(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
 	if err := validateContainerPublicationWorkspace(task); err != nil {
 		return err
 	}
-	return b.validateContainerWorkspaceCredentialSecrets(ctx, task, opts)
+	return b.validateDirectWorkspaceCredentialSecrets(ctx, task, opts)
 }
 
-func (b *JobBuilder) validateContainerWorkspaceCredentialSecrets(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
-	if task == nil || task.Spec.Type != corev1alpha1.TaskTypeContainer || task.Spec.Workspace == nil {
+func (b *JobBuilder) validateDirectWorkspaceCredentialSecrets(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
+	if task == nil || task.Spec.Type == corev1alpha1.TaskTypeAgent || task.Spec.Workspace == nil {
 		return nil
 	}
 	workspace := task.Spec.Workspace
@@ -2124,7 +2124,7 @@ func (b *JobBuilder) validateContainerWorkspaceCredentialSecrets(ctx context.Con
 			continue
 		}
 		if reference.Type == corev1alpha1.WorkspaceCredentialGitHubApp {
-			return fmt.Errorf("container Tasks cannot use GitHubApp workspace credentials (%s)", corev1alpha1.GitHubAppSecretType)
+			return fmt.Errorf("non-agent Tasks cannot use GitHubApp workspace credentials (%s)", corev1alpha1.GitHubAppSecretType)
 		}
 		if reader == nil {
 			return fmt.Errorf("container workspace credential validation reader is unavailable")
@@ -2138,7 +2138,7 @@ func (b *JobBuilder) validateContainerWorkspaceCredentialSecrets(ctx context.Con
 			return fmt.Errorf("validate container workspace credential Secret %q: %w", reference.Name, err)
 		}
 		if secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType) {
-			return fmt.Errorf("container Tasks cannot reference Secrets of type %q", corev1alpha1.GitHubAppSecretType)
+			return fmt.Errorf("non-agent Tasks cannot reference Secrets of type %q", corev1alpha1.GitHubAppSecretType)
 		}
 	}
 	return nil
