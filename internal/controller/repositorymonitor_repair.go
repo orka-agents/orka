@@ -1452,6 +1452,7 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptAndPolic
 		}
 	}
 	policy := newRepositoryMonitorEditPolicy(monitor, repositoryMonitorRepairEditTargets(openFindings, reviewThreads, ciInput))
+	policy.unlocatedTargets = repositoryMonitorRepairHasUnlocatedTarget(openFindings, reviewThreads)
 	payload[repositoryMonitorEditPolicyField] = policy
 	payloadJSON, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

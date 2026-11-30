@@ -370,6 +370,19 @@ func TestRepositoryMonitorRepairEditPolicy(t *testing.T) {
 			t.Errorf("%s refuses = %v, want %v", intent, got, want)
 		}
 	}
+
+	unlocated := `[{"priority":"P1","file":"website/docs/setup.md","line":9,"title":"Stale"},{"priority":"P2","title":"Add a regression test"}]`
+	if err := monitorStore.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "review-33", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 33, HeadSHA: "head33",
+		Verdict: repositoryMonitorReviewVerdictNeedsChanges, FindingsJSON: unlocated, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	_, policy, err = reconciler.buildRepositoryMonitorRepairPromptAndPolicy(ctx, monitor, repositoryMonitorCommandIntentFix, "orka-agents/orka", repositoryMonitorPullRequest{Number: 33, HeadSHA: "head33"}, &store.MonitorItem{Number: 33, HeadSHA: "head33", LastReviewID: "review-33"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(policy.ReadOnlyFiles, []string{"website/docs/setup.md"}) || len(policy.EditableFiles) != 0 || repositoryMonitorRepairRefusesNoEditableTarget(repositoryMonitorCommandIntentFix, policy) {
+		t.Fatalf("policy = %+v, want a finding without a file to keep the repair", policy)
+	}
 }
 
 func TestRepositoryMonitorRepairPromptEditPolicyInstructionsMatch(t *testing.T) {

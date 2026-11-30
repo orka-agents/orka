@@ -25,6 +25,7 @@ type repositoryMonitorEditPolicy struct {
 	DeniesRepositoryControlPaths bool     `json:"deniesRepositoryControlPaths"`
 	EditableFiles                []string `json:"editableFiles,omitempty"`
 	ReadOnlyFiles                []string `json:"readOnlyFiles,omitempty"`
+	unlocatedTargets             bool
 }
 
 func (p repositoryMonitorEditPolicy) restricted() bool {
@@ -32,7 +33,7 @@ func (p repositoryMonitorEditPolicy) restricted() bool {
 }
 
 func (p repositoryMonitorEditPolicy) noEditableTarget() bool {
-	return p.restricted() && len(p.EditableFiles) == 0 && len(p.ReadOnlyFiles) > 0
+	return p.restricted() && !p.unlocatedTargets && len(p.EditableFiles) == 0 && len(p.ReadOnlyFiles) > 0
 }
 
 func repositoryMonitorPathEditable(monitor *corev1alpha1.RepositoryMonitor, path string) bool {
@@ -245,6 +246,20 @@ func repositoryMonitorRepairEditTargets(findings []repositoryMonitorReviewFindin
 		}
 	}
 	return targets
+}
+
+func repositoryMonitorRepairHasUnlocatedTarget(findings []repositoryMonitorReviewFinding, threads []repositoryMonitorExternalReviewThread) bool {
+	for _, finding := range findings {
+		if _, ok := repositoryMonitorNormalizeEditTarget(finding.File); !ok {
+			return true
+		}
+	}
+	for _, thread := range threads {
+		if _, ok := repositoryMonitorNormalizeEditTarget(thread.Path); !ok {
+			return true
+		}
+	}
+	return false
 }
 
 type repositoryMonitorNoEditableTargetError struct {
