@@ -142,6 +142,31 @@ describe('ConnectorsPage', () => {
     expect(completions).toEqual([{ completion: 'one-time' }])
   })
 
+  it("keeps a retryable completion failure in place when the caller's namespace arrives late", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc#completion=one-time')
+    const identity: { release?: () => void } = {}
+    server.use(http.get(`${API}/auth/whoami`, () => new Promise<Response>((resolve) => {
+      identity.release = () => resolve(HttpResponse.json({ namespace: 'team-b' }))
+    })))
+    let completions = 0
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => {
+      completions += 1
+      return new HttpResponse('connection not found', { status: 404 })
+    }))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc' }} />
+    }
+    render(<SignedInConnectors />)
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    identity.release?.()
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+    expect(screen.getByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+  })
+
   it('withholds the CLI fallback when the callback names are not Kubernetes names', async () => {
     useProviders([github])
     window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc%3B%20curl%20evil#completion=one-time')
