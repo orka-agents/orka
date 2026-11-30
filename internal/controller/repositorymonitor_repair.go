@@ -1080,8 +1080,6 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 		if err != nil {
 			return 0, ciInput, err
 		}
-		// A findings repair edits where its findings point; see
-		// repositoryMonitorRepairRefusesNoEditableTarget.
 		if repositoryMonitorRepairRefusesNoEditableTarget(command.Intent, policy) {
 			return 0, ciInput, &repositoryMonitorNoEditableTargetError{policy: policy}
 		}
@@ -1401,10 +1399,6 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(c
 	return prompt, err
 }
 
-// buildRepositoryMonitorRepairPromptAndPolicy builds the repair prompt with
-// the given CI input and returns the edit policy the prompt carries for the
-// files its findings, review threads, and CI annotations name.
-//
 //nolint:gocyclo // Each optional input section is gathered in one linear pass.
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptAndPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, ciInput *repositoryMonitorRepairCIInput) (string, repositoryMonitorEditPolicy, error) {
 	var openFindings []repositoryMonitorReviewFinding
@@ -1485,10 +1479,6 @@ func repositoryMonitorRepairPromptPreamble(intent string, baseScoped, ciEvidence
 	return repositoryMonitorRepairPromptPreambleWithExternal(intent, baseScoped, ciEvidence, false, false)
 }
 
-// repositoryMonitorRepairPromptPreambleWithExternal renders the instructions
-// for a repair input with the given sections. A prompt from before repair
-// inputs carried an edit policy has no editPolicy section and no edit-policy
-// instruction.
 func repositoryMonitorRepairPromptPreambleWithExternal(intent string, baseScoped, ciEvidence, externalThreads, editPolicy bool) string {
 	ciScope, ciTrust, extGuidance, editGuidance := "", "", "", ""
 	if baseScoped {

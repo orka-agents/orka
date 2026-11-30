@@ -31,6 +31,4 @@ run_go_test ./internal/api 'Test(GitHubWebhook_LabelCommandIntakeRecordsOneDecis
 
 run_go_test ./internal/controller 'TestRepositoryMonitor(ItemSkippedIsRecordedOncePerHeadAndReason|BlockedImplementationRecordsDecisionEvent|FailedUpdateBranchRecordsDecisionEvent|UpdateBranchFailurePathsRecordOneEvent|RunAttemptsKeepTheirOwnEvents|EventPolicyNamesSpecClauses|RepairAppliesImplementationPathLimits)$'
 
-# Edit policy: implement and repair Tasks see which named files they may
-# change, and a run that could change none of them is refused before it starts.
 run_go_test ./internal/controller 'TestRepositoryMonitor(IssueNamedPaths|EditTargetsAreBoundedRelativePaths|EditPolicySplitsEditableAndReadOnlyTargets|ImplementationPathAllowedMatchesRuntimeGlobs|IssueActionPromptsCarryEditPolicy|ImplementationRefusesWhenNothingNamedIsEditable|FindingsRepairRefusesWhenNoFindingIsEditable|RepairEditPolicy|RepairPromptEditPolicyInstructionsMatch)$'

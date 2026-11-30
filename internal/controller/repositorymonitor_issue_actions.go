@@ -364,9 +364,6 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 		}
 		return 0, r.saveBlockedRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item)
 	}
-	// Refuse before the model run when the issue and its plan name files but
-	// the monitor may change none of them; the run could only fail the path
-	// limits after spending its budget.
 	priorActions, _, err := r.Store.ListActionRecords(ctx, store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, Limit: 10})
 	if err != nil {
 		return 0, err

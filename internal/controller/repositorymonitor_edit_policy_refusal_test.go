@@ -52,9 +52,6 @@ func repositoryMonitorPromptEditPolicy(t *testing.T, input map[string]json.RawMe
 	return policy
 }
 
-// The plan sees the paths implementation may change, so its allowedFiles can
-// stay inside them, and the implement Task sees which named files it may
-// change and which are context only.
 func TestRepositoryMonitorIssueActionPromptsCarryEditPolicy(t *testing.T) {
 	monitor := repositoryMonitorReviewIngestTestMonitor("edit-policy-prompts")
 	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md", "docs/**"}
@@ -86,9 +83,6 @@ func TestRepositoryMonitorIssueActionPromptsCarryEditPolicy(t *testing.T) {
 	}
 }
 
-// An implement command whose issue and plan name only files the monitor may
-// not change is refused before a Task exists, with a decision event and the
-// reason on the issue's status comment.
 func TestRepositoryMonitorImplementationRefusesWhenNothingNamedIsEditable(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -181,8 +175,6 @@ func TestRepositoryMonitorImplementationRefusesWhenNothingNamedIsEditable(t *tes
 	}
 }
 
-// assertRepositoryMonitorNoEditableTargetEvent checks a refusal event's
-// decision, reason, policy, command, and read-only files.
 func assertRepositoryMonitorNoEditableTargetEvent(t *testing.T, event store.MonitorEvent, commandID string, wantReadOnly ...string) {
 	t.Helper()
 	metadata := repositoryMonitorTestEventMetadata(t, event)
@@ -201,8 +193,6 @@ func assertRepositoryMonitorNoEditableTargetEvent(t *testing.T, event store.Moni
 	}
 }
 
-// A findings repair whose open findings all name files outside the allowed
-// paths is refused before its repair job or Task exists.
 func TestRepositoryMonitorFindingsRepairRefusesWhenNoFindingIsEditable(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -259,8 +249,6 @@ func TestRepositoryMonitorFindingsRepairRefusesWhenNoFindingIsEditable(t *testin
 	assertRepositoryMonitorNoEditableTargetEvent(t, refused[0], command.ID, "website/docs/setup.md", ".github/workflows/ci.yml")
 }
 
-// A findings repair with an editable finding starts and carries the split in
-// its prompt; CI and branch-update repairs never refuse.
 func TestRepositoryMonitorRepairEditPolicy(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -307,9 +295,6 @@ func TestRepositoryMonitorRepairEditPolicy(t *testing.T) {
 	}
 }
 
-// Prompts written before repair inputs carried an edit policy still match
-// their own instructions; the edit policy instruction needs the editPolicy
-// section and the reverse.
 func TestRepositoryMonitorRepairPromptEditPolicyInstructionsMatch(t *testing.T) {
 	withPolicy := "{\n  \"schemaVersion\": \"orka.prRepair.input.v1\",\n  \"editPolicy\": {\"deniesRepositoryControlPaths\": true}\n}\n"
 	withoutPolicy := "{\n  \"schemaVersion\": \"orka.prRepair.input.v1\"\n}\n"

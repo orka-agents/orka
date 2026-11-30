@@ -23,8 +23,6 @@ func TestRepositoryMonitorIssueNamedPaths(t *testing.T) {
 	if got := repositoryMonitorIssueNamedPaths("Contributing guide and Security policy", "See the License, the Makefile and `LICENSE`."); !slices.Equal(got, []string{"LICENSE", "Makefile"}) {
 		t.Fatalf("named paths = %q, want only the distinctive and code-formatted names", got)
 	}
-	// Code names, bare file names whose directory is unknown, and owner/repo
-	// names are not files; a directory in inline code needs its slash.
 	code := "Use `http.Client` and `ctx.Err()` in `reconcile.go`, see `orka-agents/orka` and `v1.2.3`, then update `docs/guides/` and `internal/controller`. " +
 		"Bump gopkg.in/yaml.v3 and `github.com/a/b.go`; Node.js/Deno and v1.2/v1.3 are prose, `.github/ISSUE_TEMPLATE/bug.yml` is a file."
 	if got := repositoryMonitorIssueNamedPaths("Retry on timeout", code); !slices.Equal(got, []string{"docs/guides", ".github/ISSUE_TEMPLATE/bug.yml"}) {
@@ -56,9 +54,6 @@ func TestRepositoryMonitorEditTargetsAreBoundedRelativePaths(t *testing.T) {
 	}
 }
 
-// A monitor that may edit only README.md gets an issue naming README.md and a
-// plan naming two other files: README.md is editable and the plan's files are
-// read-only context.
 func TestRepositoryMonitorEditPolicySplitsEditableAndReadOnlyTargets(t *testing.T) {
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md", "docs/**"}
@@ -92,8 +87,6 @@ func TestRepositoryMonitorEditPolicySplitsEditableAndReadOnlyTargets(t *testing.
 	}
 }
 
-// The controller's patch check and the runtime share one matcher, so a
-// pattern with a "**" between segments allows the same paths in both.
 func TestRepositoryMonitorImplementationPathAllowedMatchesRuntimeGlobs(t *testing.T) {
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"pkg/**/testdata/*.json"}

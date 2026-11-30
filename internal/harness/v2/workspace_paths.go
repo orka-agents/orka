@@ -5,11 +5,6 @@ import (
 	"strings"
 )
 
-// WorkspaceDeltaPathAllowed reports whether changedPath matches one of the
-// allowed path patterns. An empty pattern list allows every path. A pattern
-// ending in "/**" allows everything under its directory, a pattern equal to the
-// path allows it, and any other pattern is a glob with gitignore-style "**"
-// segments.
 func WorkspaceDeltaPathAllowed(changedPath string, patterns []string) bool {
 	if len(patterns) == 0 {
 		return true
@@ -29,9 +24,6 @@ func WorkspaceDeltaPathAllowed(changedPath string, patterns []string) bool {
 	return false
 }
 
-// WorkspaceDeltaRepositoryControlPath reports whether changedPath is a
-// repository-control path that write limits always protect: CI workflows,
-// RBAC configuration, and chart files that name secrets.
 func WorkspaceDeltaRepositoryControlPath(changedPath string) bool {
 	lower := strings.ToLower(strings.TrimPrefix(changedPath, "./"))
 	return strings.HasPrefix(lower, ".github/workflows/") ||
@@ -39,9 +31,6 @@ func WorkspaceDeltaRepositoryControlPath(changedPath string) bool {
 		(strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret"))
 }
 
-// workspaceDeltaPatternMatches applies gitignore-style glob semantics: a `**`
-// segment matches zero or more whole path segments, while every other segment
-// keeps path.Match single-segment semantics.
 func workspaceDeltaPatternMatches(patternValue, changedPath string) bool {
 	if !strings.Contains(patternValue, "**") {
 		matched, err := path.Match(patternValue, changedPath)
@@ -50,10 +39,6 @@ func workspaceDeltaPatternMatches(patternValue, changedPath string) bool {
 	return workspaceDeltaSegmentsMatch(strings.Split(patternValue, "/"), strings.Split(changedPath, "/"))
 }
 
-// workspaceDeltaSegmentsMatch uses the classic greedy wildcard algorithm at
-// segment granularity — backtracking only to the most recent `**` — so
-// matching stays O(pattern × path) even for agent-controlled paths against
-// patterns with many `**` segments.
 func workspaceDeltaSegmentsMatch(patternSegments, pathSegments []string) bool {
 	patternIndex, pathIndex := 0, 0
 	starPattern, starPath := -1, 0
