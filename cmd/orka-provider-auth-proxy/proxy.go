@@ -236,7 +236,7 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if providerproxy.HasDisallowedContentEncoding(response.Header) {
-		p.logUpstreamFailure(r, "compressed response refused", fmt.Sprintf("Content-Encoding %q", response.Header.Values("Content-Encoding")))
+		p.logUpstreamFailure(r, "compressed response refused", fmt.Sprintf("Content-Encoding %q", loggableContentEncodings(response.Header.Values("Content-Encoding"))))
 		providerproxy.WriteError(w, http.StatusBadGateway, "compressed provider responses are forbidden")
 		return
 	}
@@ -282,6 +282,24 @@ func upstreamErrorCause(err error) error {
 		return urlErr.Err
 	}
 	return err
+}
+
+var knownContentEncodings = map[string]bool{
+	"br": true, "compress": true, "deflate": true, "gzip": true, "identity": true, "x-compress": true, "x-gzip": true, "zstd": true,
+}
+
+func loggableContentEncodings(values []string) []string {
+	var names []string
+	for _, value := range values {
+		for token := range strings.SplitSeq(value, ",") {
+			name := strings.ToLower(strings.TrimSpace(token))
+			if !knownContentEncodings[name] {
+				name = "unrecognized"
+			}
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (p *providerAuthProxy) requestBody(r *http.Request, target *url.URL) (io.ReadCloser, string, error) {

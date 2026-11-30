@@ -701,7 +701,16 @@ func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCo
 	}
 	s.lastFailureSeq = seq
 	s.lastUpstreamStatus = statusCode
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
+}
+
+func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) string {
+	credential := string(s.credential)
+	values := []string{credential, openCodeServerPassword(credential)}
+	if s.proxy != nil {
+		values = append(values, string(s.proxy.upstreamToken))
+	}
+	return sanitizeProviderUpstreamDetail(newCredentialRedactor(values...).replace(detail))
 }
 
 func (s *providerProxySession) attachInferenceFailureDetail(promptID string, class providerRequestClass, seq uint64, detail string) {
@@ -713,7 +722,7 @@ func (s *providerProxySession) attachInferenceFailureDetail(promptID string, cla
 	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq != seq || s.lastUpstreamDetail != "" {
 		return
 	}
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
 }
 
 func (s *providerProxySession) markInferenceResponseStarted(promptID string, class providerRequestClass, now time.Time) {

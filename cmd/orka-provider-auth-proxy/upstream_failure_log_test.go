@@ -35,6 +35,10 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			w.Header().Set("Content-Encoding", "gzip")
 			_, _ = io.WriteString(w, "compressed")
 		}, want: `provider upstream compressed response refused: POST "/v1/responses": Content-Encoding ["gzip"]`},
+		"compressed with an unrecognized encoding": {upstream: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "GZIP, "+querySecret)
+			_, _ = io.WriteString(w, "compressed")
+		}, want: `provider upstream compressed response refused: POST "/v1/responses": Content-Encoding ["gzip" "unrecognized"]`},
 		"declared too large": {upstream: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "16")
 			_, _ = io.WriteString(w, strings.Repeat("x", 16))

@@ -52,3 +52,39 @@ func TestUpstreamFailureLogNamesTheFinalRequestWithoutSessionCredentials(t *test
 		t.Fatalf("upstreamDetail = %q in %s, want the cause without the session credential", detail, buffer.String())
 	}
 }
+
+func TestUpstreamFailureDetailRedactsCredentialsCutAtTheDetailLimit(t *testing.T) {
+	_, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
+	})
+	defer session.close()
+	prose := strings.TrimSpace(strings.Repeat("word ", (providerUpstreamDetailMaxBytes-6)/len("word ")))
+	for name, credential := range map[string]string{"proxy bearer": testUpstreamToken, "session credential": string(session.credential)} {
+		detail := prose + " " + credential + " tail"
+		if start := strings.Index(detail, credential); start >= providerUpstreamDetailMaxBytes || start+len(credential) <= providerUpstreamDetailMaxBytes {
+			t.Fatalf("%s: credential spans bytes %d-%d, want it cut by the %d-byte limit", name, start, start+len(credential), providerUpstreamDetailMaxBytes)
+		}
+		for path, record := range map[string]func(seq uint64){
+			"recorded": func(seq uint64) {
+				session.recordInferenceOutcome(testPromptOneID, providerRequestInference, seq, http.StatusBadGateway, detail)
+			},
+			"attached": func(seq uint64) {
+				session.recordInferenceOutcome(testPromptOneID, providerRequestInference, seq, http.StatusBadGateway, "")
+				session.attachInferenceFailureDetail(testPromptOneID, providerRequestInference, seq, detail)
+			},
+		} {
+			seq := testAllocateInferenceSeq(session)
+			if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			record(seq)
+			failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
+			if !failed || failure.inferenceSeq != seq || !strings.HasPrefix(failure.detail, "word word") {
+				t.Fatalf("%s %s: failure = %+v/%v, want request %d with its prose", name, path, failure, failed, seq)
+			}
+			if fragment := credential[:min(6, len(credential))]; strings.Contains(failure.detail, fragment) {
+				t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.detail, fragment)
+			}
+		}
+	}
+}
