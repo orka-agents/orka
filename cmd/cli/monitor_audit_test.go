@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -59,5 +63,38 @@ func TestPrintMonitorAuditTableShowsOneRowPerDecision(t *testing.T) {
 	if err := printMonitorAuditTable(&out, map[string]any{"items": []any{}, "metadata": map[string]any{"continue": "1000"}}); err != nil ||
 		strings.Contains(out.String(), "No decisions found.") || !strings.Contains(out.String(), "--continue 1000") {
 		t.Fatalf("empty page with more events = %q err=%v, want the continue token and no claim that nothing was found", out.String(), err)
+	}
+}
+
+func TestMonitorAuditSinceDefaultsOnlyWithoutUntil(t *testing.T) {
+	var queries []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/monitors/repositories/example-app/audit" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		queries = append(queries, r.URL.Query())
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}}) //nolint:errcheck
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, args := range [][]string{
+		{"monitor", "audit", "example-app"},
+		{"monitor", "audit", "example-app", "--until", "2026-11-01T00:00:00Z"},
+		{"monitor", "audit", "example-app", "--since", "48h", "--until", "24h"},
+	} {
+		if _, stderr, err := runCLISplit(t, srv.URL, args...); err != nil {
+			t.Fatalf("%v: err=%v stderr=%s", args, err, stderr)
+		}
+	}
+	want := []struct{ since, until string }{{"24h", ""}, {"", "2026-11-01T00:00:00Z"}, {"48h", "24h"}}
+	if len(queries) != len(want) {
+		t.Fatalf("requests = %d, want %d", len(queries), len(want))
+	}
+	for i, w := range want {
+		if got := queries[i]; got.Get("since") != w.since || got.Get("until") != w.until {
+			t.Errorf("request %d query = %v, want since=%q until=%q", i, got, w.since, w.until)
+		}
 	}
 }

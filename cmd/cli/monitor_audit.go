@@ -30,6 +30,9 @@ clause that decided it, and the command, Task and GitHub mutation it names.
 			if err != nil {
 				return err
 			}
+			if until != "" && !cmd.Flags().Changed("since") {
+				since = ""
+			}
 			q := mergeQuery(
 				map[string]string{},
 				"since", since,
@@ -51,7 +54,7 @@ clause that decided it, and the command, Task and GitHub mutation it names.
 		},
 	}
 	addOutputFlag(cmd, outputTable)
-	cmd.Flags().StringVar(&since, "since", "24h", "Start of the window: a duration before now or an RFC 3339 time")
+	cmd.Flags().StringVar(&since, "since", "24h", "Start of the window: a duration before now or an RFC 3339 time; open when only --until is given")
 	cmd.Flags().StringVar(&until, "until", "", "End of the window, exclusive: a duration before now or an RFC 3339 time")
 	cmd.Flags().StringVar(&decision, "decision", "", "Comma-separated decisions to keep: accepted, refused, held, blocked, acted, failed")
 	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum number of decisions")
