@@ -1654,8 +1654,9 @@ The wire currently serves `Describe` and `HealthCheck`, inter-agent messages,
 plan state, Task results, prompt result receipts, execution events (with their
 deduplicated, grouped and plan-carrying appends), the `Ownership` service,
 Session cleanup (intents, completions, identities and turn receipts), the
-controller epoch mirror, Task Job authority, Task data fences, the outbox
-and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
+controller epoch mirror, Task Job authority, Task data fences, the outbox,
+Sessions (records, transcripts, locks, chat turns, fenced writes, souls and
+lineage) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
 so its state provider answers `Ownership` for both, as it answers `Describe`.
@@ -1738,13 +1739,19 @@ artifact-fence cases run only in process.
   tell empty bytes from absent ones, so decoded bytes are never nil: a
   provider receives an empty result, receipt or artifact as an empty slice,
   as it would in process.
-- **List streaming.** `ListArtifacts` returns a list the contract does not
-  bound in length, so it is a server-streaming read whose response field
-  marked with the `list` option crosses in parts of at most 1 MiB of encoded
-  items (a single larger item travels alone). The header
+- **List streaming.** `ListArtifacts`, `ListExecutionEvents`, the Session
+  cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough` and
+  `GetSession` return
+  lists the contract does not bound in length, so each is a server-streaming
+  read whose field marked with the `list` option crosses in parts of at most
+  1 MiB of encoded items (a single larger item travels alone). The field sits
+  in the response or, like `GetSession`'s Session messages, in a message the
+  response holds through singular fields. The header
   `orka-storage-list-count` declares the number of items in all parts; the
-  first message carries every other response field and the first part, and
-  each later message only the next part, with at least one item. The client
+  first message carries every other field and the first part, and each later
+  message only the next part, with at least one item, and the singular
+  fields that lead to it. A record whose own field is marked, such as
+  `SessionRecord`, travels whole in a unary message such as `CreateSession`. The client
   joins the parts in order and refuses, as `ErrIncompatible`, a stream that
   carries more or fewer items than it declared or breaks the framing; a
   stream that ends with an error fails the call. A partial list is never
@@ -1755,7 +1762,8 @@ artifact-fence cases run only in process.
   never ignores a newer precondition. The protocol revision starts at 1, is 2
   since the result, receipt and artifact RPCs, 3 since the execution event
   RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
-  since the Session cleanup, Task data fence and outbox RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  since the Session cleanup, Task data fence and outbox RPCs and 7 since
+  the Session RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it
