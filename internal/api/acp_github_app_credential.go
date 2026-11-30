@@ -490,7 +490,7 @@ func (m *githubAppHTTPMinter) recordServiceUnavailableRetryAfter(scope githubApp
 	return bestDelay
 }
 
-func (m *githubAppHTTPMinter) recordExhaustedQuota(scope githubAppThrottleScope, header http.Header) {
+func (m *githubAppHTTPMinter) recordExhaustedQuota(scope githubAppThrottleScope, keyFingerprint string, expectedGen uint64, header http.Header) {
 	if strings.TrimSpace(header.Get("X-RateLimit-Remaining")) != "0" {
 		return
 	}
@@ -509,6 +509,9 @@ func (m *githubAppHTTPMinter) recordExhaustedQuota(scope githubAppThrottleScope,
 	}
 	m.cooldownMu.Lock()
 	defer m.cooldownMu.Unlock()
+	if scope.verified && keyFingerprint != "" && m.revocationGens[keyFingerprint].gen != expectedGen {
+		return
+	}
 	m.pruneExpiredFrontLocked(now)
 	keys := m.recordKeysLocked(scope, now)
 	for _, key := range keys {
@@ -694,7 +697,7 @@ func (m *githubAppHTTPMinter) MintInstallationToken(ctx context.Context, request
 	}
 	lookupGen := m.currentRevocationGen(keyFingerprint)
 	installationPath := "/repos/" + url.PathEscape(request.Owner) + "/" + url.PathEscape(request.Repositories[0]) + "/installation"
-	finalInstallationURL, err := m.do(ctx, verifiedKeys, scope, http.MethodGet, installationPath, appJWT, nil, http.StatusOK, &installation)
+	finalInstallationURL, err := m.do(ctx, verifiedKeys, scope, keyFingerprint, lookupGen, http.MethodGet, installationPath, appJWT, nil, http.StatusOK, &installation)
 	if err != nil {
 		return "", err
 	}
@@ -725,7 +728,7 @@ func (m *githubAppHTTPMinter) MintInstallationToken(ctx context.Context, request
 		Token string `json:"token"`
 	}
 	tokenPath := "/app/installations/" + strconv.FormatInt(installation.ID, 10) + "/access_tokens"
-	if _, err := m.do(ctx, verifiedKeys, scope, http.MethodPost, tokenPath, appJWT, body, http.StatusCreated, &token); err != nil {
+	if _, err := m.do(ctx, verifiedKeys, scope, keyFingerprint, lookupGen, http.MethodPost, tokenPath, appJWT, body, http.StatusCreated, &token); err != nil {
 		return "", err
 	}
 	token.Token = strings.TrimSpace(token.Token)
@@ -748,7 +751,7 @@ func parseGitHubInstallationRepositoryID(path string) (int64, bool) {
 	return id, true
 }
 
-func (m *githubAppHTTPMinter) do(ctx context.Context, checkKeys []string, recordScope githubAppThrottleScope, method, path, appJWT string, body any, wantStatus int, out any) (*url.URL, error) {
+func (m *githubAppHTTPMinter) do(ctx context.Context, checkKeys []string, recordScope githubAppThrottleScope, keyFingerprint string, expectedGen uint64, method, path, appJWT string, body any, wantStatus int, out any) (*url.URL, error) {
 	var encoded []byte
 	if body != nil {
 		var err error
@@ -781,7 +784,7 @@ func (m *githubAppHTTPMinter) do(ctx context.Context, checkKeys []string, record
 		if err != nil {
 			return nil, githubAppUnavailable()
 		}
-		nextURL, handled, err := m.handleResponse(response, recordScope, request.URL, wantStatus, out)
+		nextURL, handled, err := m.handleResponse(response, recordScope, keyFingerprint, expectedGen, request.URL, wantStatus, out)
 		_ = response.Body.Close()
 		if !handled {
 			if redirects >= maxGitHubAppRedirects {
@@ -794,7 +797,7 @@ func (m *githubAppHTTPMinter) do(ctx context.Context, checkKeys []string, record
 	}
 }
 
-func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScope githubAppThrottleScope, requestURL *url.URL, wantStatus int, out any) (string, bool, error) {
+func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScope githubAppThrottleScope, keyFingerprint string, expectedGen uint64, requestURL *url.URL, wantStatus int, out any) (string, bool, error) {
 	// If GitHub rejects authentication, drop any cached verification for this
 	// signing key before recording quota headers so a revoked key cannot
 	// attribute subsequent throttles to the App's replacement key.
@@ -817,7 +820,7 @@ func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScop
 	if response.StatusCode == wantStatus {
 		quotaScope.verified = true
 	}
-	m.recordExhaustedQuota(quotaScope, response.Header)
+	m.recordExhaustedQuota(quotaScope, keyFingerprint, expectedGen, response.Header)
 	if response.StatusCode == http.StatusServiceUnavailable {
 		if delay := m.recordServiceUnavailableRetryAfter(recordScope, response.Header); delay > 0 {
 			return "", true, githubAppUnavailableWithRetryAfter(delay)
@@ -940,9 +943,14 @@ func githubAppHeaderRateLimited(header http.Header) bool {
 }
 
 func githubAppBodyRateLimited(body []byte) bool {
-	lower := bytes.ToLower(body)
-	return bytes.Contains(lower, []byte("rate limit")) ||
-		bytes.Contains(lower, []byte("maximum number of login attempts exceeded"))
+	var response struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return false
+	}
+	message := strings.ToLower(response.Message)
+	return strings.Contains(message, "rate limit") || strings.Contains(message, "maximum number of login attempts exceeded")
 }
 
 // signGitHubAppJWT signs the short-lived RS256 App JWT GitHub requires for

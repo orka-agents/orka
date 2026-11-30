@@ -346,10 +346,10 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 		{name: "secondary rate limit", installation: http.StatusForbidden, header: map[string]string{"Retry-After": "60"}, wantErr: "github_app_rate_limited"},
 		{name: "secondary rate limit message", installation: http.StatusOK, tokenCode: http.StatusForbidden, tokenBody: `{"message": "You have exceeded a secondary rate limit."}`, wantErr: "github_app_rate_limited"},
 		{name: "login lockout message", installation: http.StatusOK, tokenCode: http.StatusForbidden, tokenBody: `{"message": "Maximum number of login attempts exceeded. Please try again later."}`, wantErr: "github_app_rate_limited"},
+		{name: "rate limit text outside message", installation: http.StatusOK, tokenCode: http.StatusForbidden, tokenBody: `{"message":"permission denied","documentation_url":"https://example.test/rate limit"}`, wantErr: "github_app_rejected"},
 		{name: "request timeout", installation: http.StatusRequestTimeout, wantErr: "github_app_unavailable"},
 		{name: "server error", installation: http.StatusOK, tokenCode: http.StatusBadGateway, wantErr: "github_app_unavailable"},
 		{name: "same-origin temporary redirect loop is retryable", installation: http.StatusTemporaryRedirect, header: map[string]string{"Location": "/repos/example/project/installation"}, wantErr: "github_app_unavailable"},
-		{name: "cross-origin redirect is not followed", installation: http.StatusFound, header: map[string]string{"Location": "https://example.com/"}, wantErr: "github_app_rejected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tokenBody string
@@ -400,6 +400,31 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cross-origin redirect is not followed", func(t *testing.T) {
+		destinationRequests := 0
+		destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			destinationRequests++
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer destination.Close()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", destination.URL)
+			w.WriteHeader(http.StatusFound)
+		}))
+		defer server.Close()
+
+		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+		minter.now = func() time.Time { return now }
+		if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
+			t.Fatal("cross-origin redirect: want error")
+		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_rejected" {
+			t.Fatalf("cross-origin redirect code = %q, want github_app_rejected", code)
+		}
+		if destinationRequests != 0 {
+			t.Fatalf("redirect destination requests = %d, want 0", destinationRequests)
+		}
+	})
+
 	if _, err := newGitHubAppHTTPMinter("http://127.0.0.1:1", nil).MintInstallationToken(context.Background(), request); err == nil {
 		t.Fatal("transport failure: want error")
 	} else if status, _, _ := githubAppErrorResponse(err); status != http.StatusServiceUnavailable {
@@ -595,7 +620,9 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 
 		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
 		minter.now = func() time.Time { return now }
-		if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
+		singleRepoReq := request
+		singleRepoReq.Repositories = []string{"project"}
+		if _, err := minter.MintInstallationToken(context.Background(), singleRepoReq); err == nil {
 			t.Fatal("mismatched installation owner: want error")
 		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_repository_invalid" {
 			t.Fatalf("mismatched installation owner code = %q, want github_app_repository_invalid", code)
@@ -689,6 +716,8 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 					if callNum == 1 {
 						close(inFlightStarted)
 						<-releaseInFlight
+						w.Header().Set("X-RateLimit-Remaining", "0")
+						w.Header().Set("X-RateLimit-Reset", "1800000120")
 						w.WriteHeader(http.StatusOK)
 						_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
 						return
@@ -753,13 +782,6 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 			t.Fatal("timed out waiting for released lookup to finish")
 		}
 
-		// Subsequent rate limit on oldKey must stay isolated and not block newKey.
-		mu.Lock()
-		stage = "old_rate_limited"
-		mu.Unlock()
-		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
-			t.Fatal("rate-limited revoked key: want rate limit error")
-		}
 		mu.Lock()
 		stage = "new_ok"
 		mu.Unlock()
@@ -767,6 +789,12 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 		newReq.PrivateKey = newKey
 		if token, err := minter.MintInstallationToken(context.Background(), newReq); err != nil || token != "ghs_replacement" {
 			t.Fatalf("replacement key after stale lookup race = (%q, %v), want ghs_replacement", token, err)
+		}
+		mu.Lock()
+		stage = "old_rate_limited"
+		mu.Unlock()
+		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
+			t.Fatal("rate-limited revoked key: want rate limit error")
 		}
 	})
 }
