@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -107,14 +108,36 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchFailure
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, reason string) error {
 	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 	item.SkipReason = reason
-	metadata := map[string]any{
-		repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation,
-		eventReasonField:                    reason,
+	if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, repositoryMonitorIssueActionImplementation, reason, fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, reason), nil); err != nil {
+		return err
 	}
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+		return err
+	}
+	return r.Store.UpsertMonitorItem(ctx, item)
+}
+
+func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, actionKind string) error {
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+		return err
+	}
+	if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+		return err
+	}
+	return r.Store.UpsertMonitorItem(ctx, item)
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorIssueActionBlocked(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, actionKind, reason, summary string, extra map[string]any) error {
+	metadata := maps.Clone(extra)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata[repositoryMonitorEventActionKindKey] = actionKind
+	metadata[eventReasonField] = reason
 	eventID := ""
 	if command != nil {
 		metadata[commandEventIDField] = command.ID
-		eventID = store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorEventIssueActionBlocked, reason, command.ID)
+		eventID = store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorEventIssueActionBlocked, actionKind, reason, command.ID)
 	}
 	runID := ""
 	if run != nil {
@@ -124,20 +147,14 @@ func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(
 		ID: eventID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: runID,
 		ItemKind: repositoryMonitorIssueKind, ItemNumber: item.Number, ItemSHA: item.SnapshotDigest,
 		EventType: repositoryMonitorEventIssueActionBlocked, Actor: controllerNameValue,
-		Summary:  fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, reason),
+		Summary:  summary,
 		Metadata: metadata,
 		Policy:   repositoryMonitorEventPolicy(monitor, repositoryMonitorIssueKind, metadata),
 	})
 	if err != nil {
 		return err
 	}
-	if err := store.RecordRepositoryMonitorEvent(ctx, r.Store, event); err != nil {
-		return err
-	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
-		return err
-	}
-	return r.Store.UpsertMonitorItem(ctx, item)
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
 func repositoryMonitorShortSHA(sha string) string {
