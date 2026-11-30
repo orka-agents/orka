@@ -14,7 +14,12 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-const repositoryMonitorRepairSkipLabelActorNotPermitted = "repair_label_actor_not_permitted"
+const (
+	repositoryMonitorRepairSkipLabelActorNotPermitted = "repair_label_actor_not_permitted"
+
+	githubPermissionRead   = "read"
+	githubPermissionTriage = "triage"
+)
 
 const repositoryMonitorRepairSkipScopeWithdrawn = "repair_scope_withdrawn"
 
@@ -225,7 +230,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCollaboratorPermission(ct
 		return "", err
 	}
 	switch role := strings.ToLower(strings.TrimSpace(response.RoleName)); role {
-	case "read", "triage", "write", githubPermissionMaintain, githubPermissionAdmin:
+	case githubPermissionRead, githubPermissionTriage, githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin:
 		return role, nil
 	}
 	return strings.ToLower(strings.TrimSpace(response.Permission)), nil
@@ -251,7 +256,7 @@ func repositoryMonitorRepairActorPermissionMeetsMinimum(spec corev1alpha1.Reposi
 }
 
 func repositoryMonitorStrongerPermission(current, candidate string) string {
-	ranks := []string{repositoryMonitorNoRepositoryPermission, "read", "triage", githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}
+	ranks := []string{repositoryMonitorNoRepositoryPermission, githubPermissionRead, githubPermissionTriage, githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}
 	if slices.Index(ranks, candidate) > slices.Index(ranks, current) {
 		return candidate
 	}
