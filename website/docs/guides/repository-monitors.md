@@ -271,7 +271,7 @@ Monitor events that record a decision carry the same three metadata fields:
 
 Command intake writes `command_accepted`, `command_rejected`, or `command_blocked` for each label or API command. A label command that reaches a monitor for its repository but falls outside its target scope (a closed issue, issue targets disabled, or an excluded or missing required label) writes `command_rejected` with no command record. A finished repair writes `repair_succeeded`, naming the push's GitHub mutation record, or `repair_failed` with its reason. A branch update that does not complete writes `update_branch_failed`. Events that describe the monitor's own lifecycle, such as `run_started` or `item_selected`, carry no decision.
 
-Event IDs are derived from the decision, so a step retried after a restart is recorded once. A `held` or `refused` decision is recorded once per item, head, reason, policy, and command, not on every poll: an unchanged draft pull request has one `item_skipped` event however often the monitor polls it, and a new head is recorded anew.
+Event IDs are derived from the decision, so a step retried after a restart is recorded once. A `held` or `refused` decision is recorded once per item, head, reason, policy, command, and Task, not on every poll: an unchanged draft pull request has one `item_skipped` event however often the monitor polls it, and a new head is recorded anew.
 
 ## Review workspace context
 

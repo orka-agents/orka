@@ -119,6 +119,7 @@ func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent
 				repositoryMonitorEventMetadataString(metadata, RepositoryMonitorEventReasonField),
 				policy,
 				repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventCommandIDField),
+				taskName,
 			}
 		case decision == RepositoryMonitorDecisionAccepted && taskName != "":
 			occurrence = []string{input.RunID, taskName}

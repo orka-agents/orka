@@ -84,10 +84,18 @@ func TestNewRepositoryMonitorEventIDs(t *testing.T) {
 		"new reason": id("item_skipped", "run-2", "head-a", "ci_not_green", "spec.targets.pullRequests.includeDrafts=false", nil),
 		"new policy": id("item_skipped", "run-2", "head-a", "draft", "", nil),
 		"command":    id("item_skipped", "run-2", "head-a", "draft", "spec.targets.pullRequests.includeDrafts=false", map[string]any{"commandEventID": "cmd-1"}),
+		"task":       id("item_skipped", "run-2", "head-a", "draft", "spec.targets.pullRequests.includeDrafts=false", map[string]any{"taskName": "review-2"}),
 	} {
 		if other == held {
 			t.Errorf("%s reused the hold's event ID", name)
 		}
+	}
+	rejected := id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"})
+	if rejected != id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"}) {
+		t.Fatal("a replayed rejection of one Task got a new event ID")
+	}
+	if rejected == id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-2"}) {
+		t.Fatal("rejections of two Tasks on one head share an event ID")
 	}
 	accepted := id("review_task_created", "run-1", "head-a", "", "", map[string]any{"taskName": "t"})
 	if accepted != id("review_task_created", "run-1", "head-a", "", "", map[string]any{"taskName": "t"}) {
