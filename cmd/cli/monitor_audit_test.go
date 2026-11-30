@@ -54,4 +54,10 @@ func TestPrintMonitorAuditTableShowsOneRowPerDecision(t *testing.T) {
 	if err := printMonitorAuditTable(&out, map[string]any{"items": []any{}}); err != nil || strings.TrimSpace(out.String()) != "No decisions found." {
 		t.Fatalf("empty table = %q err=%v", out.String(), err)
 	}
+
+	out.Reset()
+	if err := printMonitorAuditTable(&out, map[string]any{"items": []any{}, "metadata": map[string]any{"continue": "1000"}}); err != nil ||
+		strings.Contains(out.String(), "No decisions found.") || !strings.Contains(out.String(), "--continue 1000") {
+		t.Fatalf("empty page with more events = %q err=%v, want the continue token and no claim that nothing was found", out.String(), err)
+	}
 }
