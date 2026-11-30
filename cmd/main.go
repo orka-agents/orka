@@ -374,6 +374,9 @@ func main() {
 	var acpToolboxImagePullSecrets string
 	var acpToolboxNodeSelector string
 	var acpToolboxMountMethod string
+	var acpRuntimeNodeSelector string
+	var acpRuntimeTolerations string
+	var acpRuntimeClassName string
 	var acpSkillsEnabled bool
 	var acpWorkspaceDispatchEnabled bool
 	var operatorWorkspaceAccessEnabled bool
@@ -734,6 +737,12 @@ func main() {
 		"Comma-separated key=value node selector merged into runtime Pods that bind toolboxes.")
 	flag.StringVar(&acpToolboxMountMethod, "acp-toolbox-mount-method", envutil.String("ORKA_ACP_TOOLBOX_MOUNT_METHOD", string(controller.ACPToolboxMountCopy)),
 		"How toolbox files reach runtime Pods: copy (init-container copier, every Kubernetes version) or imageVolume (Kubernetes 1.36+ with containerd 2.2+ or CRI-O 1.33+).")
+	flag.StringVar(&acpRuntimeNodeSelector, "acp-runtime-node-selector", os.Getenv("ORKA_ACP_RUNTIME_NODE_SELECTOR"),
+		"Comma-separated key=value node selector merged into built-in RuntimePool Pods. kubernetes.io/os=linux is always kept and cannot be overridden.")
+	flag.StringVar(&acpRuntimeTolerations, "acp-runtime-tolerations", os.Getenv("ORKA_ACP_RUNTIME_TOLERATIONS"),
+		"JSON array of Kubernetes tolerations added to built-in RuntimePool Pods.")
+	flag.StringVar(&acpRuntimeClassName, "acp-runtime-class-name", os.Getenv("ORKA_ACP_RUNTIME_CLASS_NAME"),
+		"RuntimeClass name set on built-in RuntimePool Pods. Empty uses the cluster default.")
 	flag.BoolVar(&operatorWorkspaceAccessEnabled, "operator-workspace-access-enabled", false,
 		"Serve the operator workspace debugging API (orka task exec / orka task cp). Each call additionally "+
 			"requires the ExecutionWorkspaceClass acp.workspace.orka.ai/operator-access opt-in and the dedicated "+
@@ -1345,6 +1354,12 @@ func main() {
 		os.Exit(1)
 	}
 	acpToolboxPolicy.SkillsEnabled = acpSkillsEnabled
+	acpRuntimeScheduling, err := resolveACPRuntimeScheduling(acpRuntimeNodeSelector, acpRuntimeTolerations, acpRuntimeClassName,
+		acpToolboxPolicy.NodeSelector)
+	if err != nil {
+		setupLog.Error(err, "invalid ACP runtime scheduling configuration")
+		os.Exit(1)
+	}
 	mgrOptions := ctrl.Options{
 		Scheme:                        scheme,
 		Metrics:                       metricsServerOptions,
@@ -2016,6 +2031,7 @@ func main() {
 	runtimePoolReconciler.TelemetryCollectorEgress = runtimeTelemetryCollectorEgress
 	runtimePoolReconciler.E2EPromptWriteAmbiguityMarker = acpE2EPromptWriteAmbiguityMarker
 	runtimePoolReconciler.ToolboxPolicy = acpToolboxPolicy
+	runtimePoolReconciler.Scheduling = acpRuntimeScheduling
 
 	runtimePoolReconciler.AllowedImages = controller.ACPRuntimeImages{
 		Codex: acpCodexRuntimeImage, Claude: acpClaudeRuntimeImage, Copilot: acpCopilotRuntimeImage,
@@ -2815,6 +2831,35 @@ func resolveACPToolboxPolicy(
 		policy.NodeSelector = selector
 	}
 	return policy, nil
+}
+
+func resolveACPRuntimeScheduling(
+	nodeSelector, tolerations, runtimeClassName string, toolboxNodeSelector map[string]string,
+) (controller.RuntimePoolScheduling, error) {
+	var scheduling controller.RuntimePoolScheduling
+	if strings.TrimSpace(nodeSelector) != "" {
+		selector, err := parseExactLabels(nodeSelector)
+		if err != nil {
+			return controller.RuntimePoolScheduling{}, fmt.Errorf("--acp-runtime-node-selector: %w", err)
+		}
+		for key, value := range selector {
+			if toolboxValue, ok := toolboxNodeSelector[key]; ok && toolboxValue != value {
+				return controller.RuntimePoolScheduling{}, fmt.Errorf(
+					"--acp-runtime-node-selector %s=%q conflicts with --acp-toolbox-node-selector %s=%q", key, value, key, toolboxValue)
+			}
+		}
+		scheduling.NodeSelector = selector
+	}
+	parsed, err := controller.ParseRuntimePoolTolerations(tolerations)
+	if err != nil {
+		return controller.RuntimePoolScheduling{}, fmt.Errorf("--acp-runtime-tolerations: %w", err)
+	}
+	scheduling.Tolerations = parsed
+	scheduling.RuntimeClassName = strings.TrimSpace(runtimeClassName)
+	if err := scheduling.Validate(); err != nil {
+		return controller.RuntimePoolScheduling{}, err
+	}
+	return scheduling, nil
 }
 
 func checkACPToolboxImageVolumeSupport(
