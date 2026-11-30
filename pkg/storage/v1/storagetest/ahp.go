@@ -2,6 +2,7 @@ package storagetest
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +103,38 @@ func runAHP(t *testing.T, newProvider StateFactory) {
 		later := at.Add(time.Hour)
 		require.NoError(t, create("alice", "after-expiry", later, later.Add(time.Hour)),
 			"tokens expired by the new token's creation time do not count")
+		require.ErrorIs(t, create("alice", "after-expiry", later, later.Add(time.Hour)), storagev1.ErrConflict,
+			"a taken id is a conflict even at the limit")
+	})
+
+	t.Run("concurrent creates never exceed the maximum active tokens", func(t *testing.T) {
+		p, ctx := newProvider(t), t.Context()
+		const free, racers = 5, 20
+		for i := range storagev1.MaxAHPActiveTokensPerUser - free {
+			require.NoError(t, p.CreateAHPToken(ctx, storagev1.AHPToken{ID: fmt.Sprintf("held-%d", i), TokenHash: fmt.Sprintf("held-hash-%d", i),
+				UserKey: "alice", CreatedAt: at, ExpiresAt: at.Add(time.Hour)}))
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, racers)
+		for i := range racers {
+			wg.Go(func() {
+				errs[i] = p.CreateAHPToken(ctx, storagev1.AHPToken{ID: fmt.Sprintf("racer-%d", i), TokenHash: fmt.Sprintf("racer-hash-%d", i),
+					UserKey: "alice", CreatedAt: at, ExpiresAt: at.Add(time.Hour)})
+			})
+		}
+		wg.Wait()
+		created := 0
+		for _, err := range errs {
+			if err == nil {
+				created++
+				continue
+			}
+			require.ErrorIs(t, err, storagev1.ErrCapacity)
+		}
+		require.Equal(t, free, created)
+		list, err := p.ListAHPTokens(ctx, "alice")
+		require.NoError(t, err)
+		require.Len(t, list, storagev1.MaxAHPActiveTokensPerUser)
 	})
 
 	t.Run("clients stay bound to their first user", func(t *testing.T) {
