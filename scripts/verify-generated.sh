@@ -12,7 +12,7 @@ changed_files() {
 
 regenerate_command() {
   case $1 in
-  *zz_generated.*.go | *envelope_gen.go | internal/storageclient/storagefault/wrappers_gen.go)
+  *zz_generated.*.go | *envelope_gen.go | internal/storageclient/storagefault/wrappers_gen.go | internal/ahphost/versions_generated.go)
     echo "make generate"
     ;;
   config/crd/bases/* | config/rbac/role.yaml | config/webhook/manifests.yaml | manifest_staging/*)

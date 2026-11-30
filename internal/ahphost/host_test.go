@@ -659,6 +659,20 @@ func TestInitializePingAndVersionNegotiation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "0.9.0", result.ProtocolVersion)
 
+	newer := env.connect(minted.Token)
+	result, err = newer.Initialize(ctx, "client-d", []string{"1.0.0", "1.1.0"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "1.1.0", result.ProtocolVersion, "the host speaks the newest version a client offers")
+	require.NotNil(t, result.Environment)
+	require.Equal(t, ahptypes.PathStylePosix, *result.Environment.PathStyle)
+	require.Nil(t, result.MultipleChatProviders, "per-chat providers are not implemented")
+	require.Nil(t, result.TcpConnections, "TCP channels are not implemented")
+
+	onlyOld := env.connect(minted.Token)
+	result, err = onlyOld.Initialize(ctx, "client-e", []string{"1.0.0"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "1.0.0", result.ProtocolVersion, "a 1.0.0-only client is still served")
+
 	future, err := ahpws.Connect(ctx, env.wsURL(minted.Token))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = future.Close(context.Background()) })
@@ -713,6 +727,66 @@ func TestActionsAreFilteredByNegotiatedVersion(t *testing.T) {
 	only := nextAction(t, olderChat)
 	require.Equal(t, "chat/activityChanged", typeOf(t, only), "a 0.9.0 client never sees an action introduced later")
 	require.Equal(t, second.ServerSeq, only.ServerSeq)
+}
+
+func TestActionsFromProtocol110AreGatedByNegotiatedVersion(t *testing.T) {
+	env := newTestEnv(t, store.AHPJournalLimits{})
+	minted := env.mint("alice")
+	ctx := ctx5(t)
+	newer := env.connect(minted.Token)
+	_, err := newer.Initialize(ctx, "newer", []string{"1.1.0"}, nil)
+	require.NoError(t, err)
+	createSession(t, newer, "ahp-session:/one")
+	chat := chatURI("ahp-session:/one")
+	_, newerChat, err := newer.Subscribe(ctx, chat)
+	require.NoError(t, err)
+
+	var windowed ahptypes.SubscribeResult
+	require.NoError(t, newer.Request(ctx, "subscribe", ahptypes.SubscribeParams{Channel: "ahp-session:/one",
+		FlowControl: &ahptypes.SubscriptionFlowControlOptions{Receive: ahptypes.ChannelReceiveLimits{WindowBytes: 65536, MaxFrameBytes: 4096}}}, &windowed))
+	require.Nil(t, windowed.FlowControl, "windowed delivery is declined")
+	require.NotNil(t, windowed.Snapshot, "a declined offer gets an ordinary result")
+	err = newer.Request(ctx, "createTcpConnection", ahptypes.CreateTcpConnectionParams{
+		Channel: rootChannel, Host: "127.0.0.1", Port: 22}, nil)
+	require.Equal(t, ahptypes.ErrorCodeMethodNotFound, rpcCode(t, err))
+
+	older := env.connect(minted.Token)
+	_, err = older.Initialize(ctx, "older", []string{"1.0.0"}, nil)
+	require.NoError(t, err)
+	_, olderChat, err := older.Subscribe(ctx, chat)
+	require.NoError(t, err)
+
+	configChanged := ahptypes.StateAction{Value: &ahptypes.ChatConfigChangedAction{
+		Type: ahptypes.ActionTypeChatConfigChanged, Config: map[string]json.RawMessage{"mode": json.RawMessage(`"fast"`)}}}
+	_, err = older.Dispatch(ctx, chat, configChanged)
+	require.NoError(t, err)
+	rejected := nextAction(t, olderChat)
+	require.NotNil(t, rejected.RejectionReason)
+	require.Contains(t, *rejected.RejectionReason, "newer than the negotiated protocol version")
+
+	_, err = newer.Dispatch(ctx, chat, ahptypes.StateAction{Value: &ahptypes.ChatMovedAction{
+		Type: ahptypes.ActionTypeChatMoved, Session: "ahp-session:/two"}})
+	require.NoError(t, err)
+	rejected = nextAction(t, newerChat)
+	require.NotNil(t, rejected.RejectionReason)
+	require.Contains(t, *rejected.RejectionReason, "may not dispatch")
+
+	_, err = newer.Dispatch(ctx, chat, configChanged)
+	require.NoError(t, err)
+	accepted := nextAction(t, newerChat)
+	require.Nil(t, accepted.RejectionReason, "a 1.1.0 client's chat/configChanged reaches the backend")
+	require.Equal(t, "chat/configChanged", typeOf(t, accepted))
+
+	_, err = newer.Dispatch(ctx, "ahp-session:/one", ahptypes.StateAction{Value: &ahptypes.SessionTitleChangedAction{
+		Type: ahptypes.ActionTypeSessionTitleChanged, Title: "renamed"}})
+	require.NoError(t, err)
+	require.Equal(t, "chat/canvasesChanged", typeOf(t, nextAction(t, olderChat)),
+		"the 1.0.0 client never saw the accepted chat/configChanged")
+
+	snapshot, err := env.host.snapshot(ctx, mustPrincipal(t, env, minted.Token), chat)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot.State.Chat.Config)
+	require.JSONEq(t, `"fast"`, string(snapshot.State.Chat.Config.Values["mode"]))
 }
 
 func typeOf(t *testing.T, envelope ahptypes.ActionEnvelope) string {

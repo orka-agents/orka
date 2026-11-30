@@ -154,9 +154,10 @@ sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while
 	scripts/sync-helm-crds.sh
 
 .PHONY: generate
-generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
+generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers, the orka.storage.v1 wire code and the AHP host's protocol version tables.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
 	go generate ./internal/storageclient ./internal/storageclient/storagefault
+	scripts/generate-ahp-versions.sh
 
 .PHONY: verify-generated
 verify-generated: ## Fail when `make generate manifests` changes any file. Needs a clean working tree.

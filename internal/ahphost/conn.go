@@ -587,8 +587,10 @@ func (c *conn) initialize(ctx context.Context, id, raw json.RawMessage) (any, er
 		}
 		c.activate(params.ClientId, version, dialect, channels)
 		info := c.host.cfg.ServerInfo
+		pathStyle := ahptypes.PathStylePosix
 		c.respond(id, ahptypes.InitializeResult{
 			ProtocolVersion: version, ServerSeq: seq, ServerInfo: &info, Snapshots: snapshots,
+			Environment: &ahptypes.HostEnvironment{PathStyle: &pathStyle},
 		})
 		return nil
 	})
