@@ -8,6 +8,7 @@ package ahphost
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
@@ -56,6 +57,7 @@ func (b *queueBackend) AbandonClientAction(ctx context.Context, _ Principal, cha
 			Part: ahptypes.ErrorResponsePart{Kind: ahptypes.ResponsePartKindError, Error: ahptypes.ErrorInfo{ErrorType: "TurnNotStarted", Message: reason}},
 		}})
 	}
+	b.ReleaseClientAction(ctx, Principal{}, channel, action)
 	b.abandoned <- abandonment{channel: channel, action: action, reason: reason}
 }
 
@@ -159,10 +161,17 @@ func TestAQueuedActionWhoseTokenNoLongerPassesIsEndedNotRun(t *testing.T) {
 	}
 }
 
-func TestAQueuedActionThatOnlyWithdrawsWorkRunsAfterItsTokenIsRevoked(t *testing.T) {
+func TestAQueuedActionThatOnlyWithdrawsWorkRunsAfterItsTokenFailsAndTheConnectionCloses(t *testing.T) {
 	s, err := sqlite.OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))
 	require.NoError(t, err)
-	tokens := &TokenService{Store: s}
+	var refused atomic.Value
+	refused.Store("")
+	tokens := &TokenService{Store: s, Admit: func(p Principal) error {
+		if p.TokenID == refused.Load() {
+			return errors.New("no longer admitted")
+		}
+		return nil
+	}}
 	fake := &fakeBackend{}
 	backend := &queueBackend{fakeBackend: fake, entered: make(chan struct{}, 1), unblock: make(chan struct{}), abandoned: make(chan abandonment, 2)}
 	registry, err := NewRegistry(backend)
@@ -210,14 +219,19 @@ func TestAQueuedActionThatOnlyWithdrawsWorkRunsAfterItsTokenIsRevoked(t *testing
 	require.Nil(t, cancelled.RejectionReason)
 	require.Equal(t, "chat/turnCancelled", typeOf(t, cancelled), "the cancellation is admitted before the token is revoked")
 
-	require.NoError(t, tokens.Revoke(context.Background(), "https://issuer.example", "alice", minted.ID))
+	refused.Store(minted.ID)
 	close(backend.unblock)
 
 	require.Eventually(t, func() bool {
 		kinds := backend.handledKinds()
 		return len(kinds) == 3 && kinds[2] == ahptypes.ActionTypeChatTurnCancelled
-	}, 5*time.Second, 10*time.Millisecond, "the cancellation runs although its token was revoked")
+	}, 5*time.Second, 10*time.Millisecond, "the cancellation runs although its token no longer passes")
 	require.Empty(t, backend.abandoned, "nothing is abandoned")
+	select {
+	case <-dispatcher.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection whose token failed its recheck stays open")
+	}
 }
 
 func TestOnlyCancellationsAndDenialsWithdrawWork(t *testing.T) {

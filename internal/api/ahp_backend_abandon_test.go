@@ -9,6 +9,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,8 +116,12 @@ func TestAHPBackendShowsWhatIsStoredForAnAbandonedChange(t *testing.T) {
 	principal, err := env.tokens.Verify(ctx, minted.Token)
 	require.NoError(t, err)
 	kept := ahptypes.Message{Text: "kept", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}}
+	later := ahptypes.Message{Text: "later", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}}
 	require.NoError(t, env.backend.updateSession(ctx, principal.UserKey, ahpTestSession, func(s *ahpSession) {
-		s.Pending = []ahpPending{{ID: "kept", Kind: string(ahptypes.PendingMessageKindQueued), Message: kept}}
+		s.Pending = []ahpPending{
+			{ID: "kept", Kind: string(ahptypes.PendingMessageKindQueued), Message: kept},
+			{ID: "later", Kind: string(ahptypes.PendingMessageKindQueued), Message: later},
+		}
 	}))
 	allowAll, _ := json.Marshal(ahpApprovalAllowAll)
 	manual, _ := json.Marshal("manual")
@@ -135,22 +140,24 @@ func TestAHPBackendShowsWhatIsStoredForAnAbandonedChange(t *testing.T) {
 				Type: ahptypes.ActionTypeChatPendingMessageRemoved, Kind: ahptypes.PendingMessageKindQueued, Id: "new",
 			}}},
 		},
-		"a removed message is shown again": {
+		"a removed first message is shown again in its place": {
 			channel: chat,
 			action: ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{
 				Type: ahptypes.ActionTypeChatPendingMessageRemoved, Kind: ahptypes.PendingMessageKindQueued, Id: "kept",
 			}},
 			want: []ahptypes.StateAction{{Value: &ahptypes.ChatPendingMessageSetAction{
 				Type: ahptypes.ActionTypeChatPendingMessageSet, Kind: ahptypes.PendingMessageKindQueued, Id: "kept", Message: kept,
+			}}, {Value: &ahptypes.ChatQueuedMessagesReorderedAction{
+				Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: []string{"kept", "later"},
 			}}},
 		},
 		"the stored order is shown again": {
 			channel: chat,
 			action: ahptypes.StateAction{Value: &ahptypes.ChatQueuedMessagesReorderedAction{
-				Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: []string{"other", "kept"},
+				Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: []string{"later", "kept"},
 			}},
 			want: []ahptypes.StateAction{{Value: &ahptypes.ChatQueuedMessagesReorderedAction{
-				Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: []string{"kept"},
+				Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: []string{"kept", "later"},
 			}}},
 		},
 		"the stored approval mode is shown again": {
@@ -174,8 +181,46 @@ func TestAHPBackendShowsWhatIsStoredForAnAbandonedChange(t *testing.T) {
 			var record ahpSession
 			require.NoError(t, env.backend.getRecord(ctx, principal.UserKey, ahpRecordSession, ahpTestSession, &record))
 			require.Equal(t, "manual", record.ApprovalMode, "nothing the action asked for was stored")
-			require.Len(t, record.Pending, 1)
+			require.Len(t, record.Pending, 2)
 			require.Equal(t, "kept", record.Pending[0].ID)
 		})
 	}
+}
+
+type ahpReservationEmitter struct {
+	held func() bool
+	mu   sync.Mutex
+	seen []bool
+}
+
+func (e *ahpReservationEmitter) Emit(context.Context, string, ...ahptypes.StateAction) error {
+	held := e.held()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.seen = append(e.seen, held)
+	return nil
+}
+
+func TestAHPBackendHoldsAnAbandonedTurnsReservationUntilItIsShownEnded(t *testing.T) {
+	env := newAHPTestEnv(t)
+	c, minted := env.connectFor("alice", "client-alice", 0)
+	ctx := ahpCtx(t)
+	chat := env.setUpSession(c, "manual")
+	principal, err := env.tokens.Verify(ctx, minted.Token)
+	require.NoError(t, err)
+	require.True(t, env.backend.reserveTurn(principal.UserKey, ahpTestSession))
+
+	emitter := &ahpReservationEmitter{held: func() bool {
+		env.backend.mu.Lock()
+		defer env.backend.mu.Unlock()
+		_, held := env.backend.reserved[ahpTurnKey(principal.UserKey, ahpTestSession)]
+		return held
+	}}
+	env.backend.AbandonClientAction(ctx, principal, chat, ahpUserTurn("turn-1", "run it"), "the token is gone", emitter)
+
+	require.NotEmpty(t, emitter.seen)
+	for i, held := range emitter.seen {
+		require.True(t, held, "emission %d ran after the reservation was released", i)
+	}
+	require.True(t, env.backend.reserveTurn(principal.UserKey, ahpTestSession), "the reservation is released once the turn is shown ended")
 }

@@ -1227,16 +1227,20 @@ func (b *ahpBackend) HandleClientAction(ctx context.Context, principal ahphost.P
 func (b *ahpBackend) AbandonClientAction(ctx context.Context, principal ahphost.Principal, channel string, action ahptypes.StateAction, reason string, emit ahphost.Emitter) {
 	if strings.HasPrefix(channel, ahpTerminalScheme) {
 		b.abandonTerminalAction(ctx, principal, channel, action, emit)
+		b.ReleaseClientAction(ctx, principal, channel, action)
 		return
 	}
 	record, err := b.sessionForChannel(ctx, principal.UserKey, channel)
 	if err != nil {
+		b.ReleaseClientAction(ctx, principal, channel, action)
 		return
 	}
 	switch a := action.Value.(type) {
 	case *ahptypes.ChatTurnStartedAction:
 		b.emitTurnError(ctx, emit, record, a.TurnId, b.now().UTC(), "TurnNotStarted", reason)
+		b.releaseTurn(principal.UserKey, record.Session)
 		b.runPending(ctx, principal.UserKey, record.Session, emit)
+		return
 	case *ahptypes.ChatToolCallConfirmedAction:
 		if turn := b.activeTurn(principal.UserKey, record.Session); turn != nil && turn.id == a.TurnId {
 			turn.askAgain(a.ToolCallId)
@@ -1245,6 +1249,7 @@ func (b *ahpBackend) AbandonClientAction(ctx context.Context, principal ahphost.
 		b.showStoredPending(ctx, record, a.Id, a.Kind, emit)
 	case *ahptypes.ChatPendingMessageRemovedAction:
 		b.showStoredPending(ctx, record, a.Id, a.Kind, emit)
+		b.showStoredOrder(ctx, record, emit)
 	case *ahptypes.ChatQueuedMessagesReorderedAction:
 		b.showStoredOrder(ctx, record, emit)
 	case *ahptypes.SessionConfigChangedAction:
@@ -1252,6 +1257,7 @@ func (b *ahpBackend) AbandonClientAction(ctx context.Context, principal ahphost.
 			b.showStoredApprovalMode(ctx, principal.UserKey, record.Session, emit)
 		}
 	}
+	b.ReleaseClientAction(ctx, principal, channel, action)
 }
 
 func (b *ahpBackend) setApprovalMode(ctx context.Context, userKey, session, mode string, emit ahphost.Emitter, showSelection bool) error {

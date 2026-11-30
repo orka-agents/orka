@@ -79,11 +79,13 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   admitted action is applied to the user's shared state at once, but its backend side
   effect (such as creating a turn's Task) waits on the connection's queue behind earlier
   ones, including after the connection closes. The token is rechecked just before each
-  side effect runs. If it no longer passes, the side effect never runs, whatever the
-  action reserved is released, and the backend ends the applied action visibly where the
-  protocol allows: the turn ends with an error saying the token is no longer valid; a
-  queued message, queue order or approval mode shows what is stored again; a tool call
-  approval is asked for again; a terminal title shows its previous value. A turn
+  side effect runs, and a failed recheck always closes the connection. The side effect
+  then never runs, and the backend ends the applied action visibly where the protocol
+  allows: the turn ends with an error saying the token is no longer valid; a queued
+  message, its place in the queue, the queue order or the approval mode shows what is
+  stored again; a tool call approval is asked for again; a terminal title shows its
+  previous value. What the action reserved is released only after those corrective
+  updates, so a queued message cannot start a turn they would then hide. A turn
   cancellation and a tool call denial still run: they only withdraw work the token
   started while it was valid, so running them grants nothing, and the protocol cannot
   reopen an ended turn or a denied tool call, so skipping them would leave a turn every

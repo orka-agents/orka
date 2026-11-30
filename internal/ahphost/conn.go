@@ -1080,9 +1080,12 @@ func (c *conn) dispatchAction(ctx context.Context, raw json.RawMessage) {
 	handleCtx := context.WithoutCancel(ctx)
 	emit := emitter{host: c.host, principal: principal}
 	handle := func() {
-		if err := c.host.cfg.Tokens.Recheck(handleCtx, principal); err != nil && !onlyWithdrawsWork(action) {
-			c.abandonAction(handleCtx, backend, params.Channel, action, err, emit)
-			return
+		if err := c.host.cfg.Tokens.Recheck(handleCtx, principal); err != nil {
+			reason := c.refuseToken(err)
+			if !onlyWithdrawsWork(action) {
+				c.abandonAction(handleCtx, backend, params.Channel, action, reason, emit)
+				return
+			}
 		}
 		backend.HandleClientAction(handleCtx, principal, params.Channel, action, emit)
 	}
@@ -1105,18 +1108,23 @@ func onlyWithdrawsWork(action ahptypes.StateAction) bool {
 	}
 }
 
-func (c *conn) abandonAction(ctx context.Context, backend SessionBackend, channel string, action ahptypes.StateAction, err error, emit Emitter) {
+func (c *conn) refuseToken(err error) string {
 	reason := abandonedInvalidToken
 	if !errors.Is(err, ErrInvalidToken) {
 		c.host.cfg.Logger.Error(err, "recheck the AHP connection token before a client action runs", "user", c.principal.UserKey)
 		reason = abandonedUncheckedToken
 	}
 	c.closeWith(closeTokenInvalid, "the connection token is no longer valid")
-	if releaser, ok := backend.(ActionReleaser); ok {
-		releaser.ReleaseClientAction(ctx, c.principal, channel, action)
-	}
+	return reason
+}
+
+func (c *conn) abandonAction(ctx context.Context, backend SessionBackend, channel string, action ahptypes.StateAction, reason string, emit Emitter) {
 	if abandoner, ok := backend.(ActionAbandoner); ok {
 		abandoner.AbandonClientAction(ctx, c.principal, channel, action, reason, emit)
+		return
+	}
+	if releaser, ok := backend.(ActionReleaser); ok {
+		releaser.ReleaseClientAction(ctx, c.principal, channel, action)
 	}
 }
 
