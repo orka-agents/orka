@@ -1060,12 +1060,15 @@ func (b *ahpBackend) unqueue(ctx context.Context, record ahpSession, a *ahptypes
 }
 
 func (b *ahpBackend) showStoredPending(ctx context.Context, record ahpSession, id string, kind ahptypes.PendingMessageKind, emit ahphost.Emitter) {
+	_ = emit.Emit(ctx, record.Chat, ahpStoredPendingActions(record, id, kind)...)
+}
+
+func ahpStoredPendingActions(record ahpSession, id string, kind ahptypes.PendingMessageKind) []ahptypes.StateAction {
 	i := slices.IndexFunc(record.Pending, func(p ahpPending) bool { return p.ID == id })
 	if i < 0 {
-		_ = emit.Emit(ctx, record.Chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{
+		return []ahptypes.StateAction{{Value: &ahptypes.ChatPendingMessageRemovedAction{
 			Type: ahptypes.ActionTypeChatPendingMessageRemoved, Kind: kind, Id: id,
-		}})
-		return
+		}}}
 	}
 	var actions []ahptypes.StateAction
 	if kind == ahptypes.PendingMessageKindSteering {
@@ -1073,20 +1076,23 @@ func (b *ahpBackend) showStoredPending(ctx context.Context, record ahpSession, i
 			Type: ahptypes.ActionTypeChatPendingMessageRemoved, Kind: ahptypes.PendingMessageKindSteering, Id: id,
 		}})
 	}
-	actions = append(actions, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{
+	return append(actions, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{
 		Type: ahptypes.ActionTypeChatPendingMessageSet, Kind: ahptypes.PendingMessageKindQueued, Id: id, Message: record.Pending[i].Message,
 	}})
-	_ = emit.Emit(ctx, record.Chat, actions...)
 }
 
 func (b *ahpBackend) showStoredOrder(ctx context.Context, record ahpSession, emit ahphost.Emitter) {
+	_ = emit.Emit(ctx, record.Chat, ahpStoredOrderAction(record))
+}
+
+func ahpStoredOrderAction(record ahpSession) ahptypes.StateAction {
 	order := make([]string, 0, len(record.Pending))
 	for _, p := range record.Pending {
 		order = append(order, p.ID)
 	}
-	_ = emit.Emit(ctx, record.Chat, ahptypes.StateAction{Value: &ahptypes.ChatQueuedMessagesReorderedAction{
+	return ahptypes.StateAction{Value: &ahptypes.ChatQueuedMessagesReorderedAction{
 		Type: ahptypes.ActionTypeChatQueuedMessagesReordered, Order: order,
-	}})
+	}}
 }
 
 func (b *ahpBackend) showStoredApprovalMode(ctx context.Context, userKey, session string, emit ahphost.Emitter) {
@@ -1237,7 +1243,7 @@ func (b *ahpBackend) AbandonClientAction(ctx context.Context, principal ahphost.
 	}
 	switch a := action.Value.(type) {
 	case *ahptypes.ChatTurnStartedAction:
-		b.emitTurnError(ctx, emit, record, a.TurnId, b.now().UTC(), "TurnNotStarted", reason)
+		b.emitTurnError(ctx, emit, record, a.TurnId, b.now().UTC(), reason)
 		b.releaseTurn(principal.UserKey, record.Session)
 		b.runPending(ctx, principal.UserKey, record.Session, emit)
 		return
@@ -1248,10 +1254,15 @@ func (b *ahpBackend) AbandonClientAction(ctx context.Context, principal ahphost.
 	case *ahptypes.ChatPendingMessageSetAction:
 		b.showStoredPending(ctx, record, a.Id, a.Kind, emit)
 	case *ahptypes.ChatPendingMessageRemovedAction:
-		b.showStoredPending(ctx, record, a.Id, a.Kind, emit)
-		b.showStoredOrder(ctx, record, emit)
+		var current ahpSession
+		if b.getRecord(ctx, principal.UserKey, ahpRecordSession, record.Session, &current) == nil {
+			_ = emit.Emit(ctx, current.Chat, append(ahpStoredPendingActions(current, a.Id, a.Kind), ahpStoredOrderAction(current))...)
+		}
 	case *ahptypes.ChatQueuedMessagesReorderedAction:
-		b.showStoredOrder(ctx, record, emit)
+		var current ahpSession
+		if b.getRecord(ctx, principal.UserKey, ahpRecordSession, record.Session, &current) == nil {
+			b.showStoredOrder(ctx, current, emit)
+		}
 	case *ahptypes.SessionConfigChangedAction:
 		if _, ok := a.Config[ahpConfigApprovalMode]; ok {
 			b.showStoredApprovalMode(ctx, principal.UserKey, record.Session, emit)
