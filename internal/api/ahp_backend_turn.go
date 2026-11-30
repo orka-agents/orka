@@ -1041,6 +1041,16 @@ func (t *ahpTurn) askForConfirmation(id, title string, input json.RawMessage, de
 	t.chat(ahptypes.StateAction{Value: ready})
 }
 
+func (t *ahpTurn) askAgain(toolCallID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	call := t.tools[toolCallID]
+	if call == nil || call.completed || call.approval == "" {
+		return
+	}
+	t.askForConfirmation(toolCallID, call.title, call.input, call.denyOnly)
+}
+
 const ahpDenyOnlyNote = "(Orka cannot show this call's input after missing its live update, so it can only be denied; the agent can ask again.)"
 
 func ahpOptionAllows(approval *liveevents.Approval) bool {

@@ -75,6 +75,20 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   that check, as provenance.
 - Revocation or expiry closes every connection using the token and stops delivery,
   including queued output; passive subscribers are not exempt.
+- Revocation and expiry also reach client actions already admitted, failing closed. An
+  admitted action is applied to the user's shared state at once, but its backend side
+  effect (such as creating a turn's Task) waits on the connection's queue behind earlier
+  ones, including after the connection closes. The token is rechecked just before each
+  side effect runs. If it no longer passes, the side effect never runs, whatever the
+  action reserved is released, and the backend ends the applied action visibly where the
+  protocol allows: the turn ends with an error saying the token is no longer valid; a
+  queued message, queue order or approval mode shows what is stored again; a tool call
+  approval is asked for again; a terminal title shows its previous value. The protocol
+  cannot reopen an ended turn or a denied tool call, so a cancellation that did not run
+  leaves its Task running, with the session shown busy, until it ends, reaches its
+  deadline or is cancelled through Orka's Task API; a denial that did not run leaves the
+  turn waiting for a decision until it ends or another connection cancels it. A resize
+  that did not run leaves the shell at its previous size until the next one.
 - A token outlives the sign-in that minted it, so its owner is checked against the
   controller's current sign-in policy at connect and on every recheck: a token needs the
   configured OIDC issuer and a subject the allowlist still admits.

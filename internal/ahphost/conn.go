@@ -1078,10 +1078,35 @@ func (c *conn) dispatchAction(ctx context.Context, raw json.RawMessage) {
 	}
 	principal := c.principal
 	handleCtx := context.WithoutCancel(ctx)
+	emit := emitter{host: c.host, principal: principal}
 	handle := func() {
-		backend.HandleClientAction(handleCtx, principal, params.Channel, action, emitter{host: c.host, principal: principal})
+		if err := c.host.cfg.Tokens.Recheck(handleCtx, principal); err != nil {
+			c.abandonAction(handleCtx, backend, params.Channel, action, err, emit)
+			return
+		}
+		backend.HandleClientAction(handleCtx, principal, params.Channel, action, emit)
 	}
 	c.handled <- handle
+}
+
+const (
+	abandonedInvalidToken   = "the connection token was revoked, expired or is no longer admitted, so the action did not run"
+	abandonedUncheckedToken = "the connection token could not be rechecked, so the action did not run"
+)
+
+func (c *conn) abandonAction(ctx context.Context, backend SessionBackend, channel string, action ahptypes.StateAction, err error, emit Emitter) {
+	reason := abandonedInvalidToken
+	if !errors.Is(err, ErrInvalidToken) {
+		c.host.cfg.Logger.Error(err, "recheck the AHP connection token before a client action runs", "user", c.principal.UserKey)
+		reason = abandonedUncheckedToken
+	}
+	c.closeWith(closeTokenInvalid, "the connection token is no longer valid")
+	if releaser, ok := backend.(ActionReleaser); ok {
+		releaser.ReleaseClientAction(ctx, c.principal, channel, action)
+	}
+	if abandoner, ok := backend.(ActionAbandoner); ok {
+		abandoner.AbandonClientAction(ctx, c.principal, channel, action, reason, emit)
+	}
 }
 
 func (h *Host) updateActiveSessions(ctx context.Context, principal Principal) {
