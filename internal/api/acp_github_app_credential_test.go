@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -197,6 +198,9 @@ func TestPublisherCredentialBrokerGitHubAppEdgeCases(t *testing.T) {
 		{name: "PKCS#8 key", mutate: func(c *githubAppBrokerCase) {
 			c.secret.Data["privateKey"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
 		}, status: http.StatusOK, want: basic("ghs_minted"), minted: true},
+		{name: "Client ID", mutate: func(c *githubAppBrokerCase) {
+			c.secret.Data[corev1alpha1.GitHubAppIDSecretKey] = []byte("Iv1.8a61f9b3a7aba766")
+		}, status: http.StatusOK, want: basic("ghs_minted"), minted: true},
 		{name: "plain token path unchanged", mutate: func(c *githubAppBrokerCase) {
 			c.task.Spec.Workspace.ReadCredentialRef.Type = ""
 			c.secret.Type = corev1.SecretTypeOpaque
@@ -320,6 +324,16 @@ func TestPublisherCredentialBrokerGitHubAppEdgeCases(t *testing.T) {
 				t.Fatalf("response leaks the private key: %s", body)
 			}
 		})
+	}
+}
+
+func TestGitHubAppRetryAfterDoesNotOverflow(t *testing.T) {
+	_, _, retryAfter := githubAppErrorResponse(githubAppUnavailableWithRetryAfter(time.Duration(math.MaxInt64)))
+	if retryAfter != int64(math.MaxInt64)/int64(time.Second) {
+		t.Fatalf("retryAfter = %d, want largest whole-second duration", retryAfter)
+	}
+	if got := parseRetryAfterHeader(http.Header{"Retry-After": []string{"9223372036854775807"}}, time.Unix(0, 0)); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("parsed Retry-After = %s, want saturated duration %s", got, time.Duration(math.MaxInt64))
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -46,11 +47,26 @@ const (
 )
 
 func isCanonicalGitHubAppID(id string) bool {
-	if len(id) == 0 || len(id) > 20 || id[0] == '0' {
+	if len(id) == 0 {
 		return false
 	}
+	numeric := true
 	for i := range len(id) {
 		if id[i] < '0' || id[i] > '9' {
+			numeric = false
+			break
+		}
+	}
+	if numeric {
+		return len(id) <= 20 && id[0] != '0'
+	}
+	if len(id) < 4 || len(id) > 64 || !strings.HasPrefix(id, "Iv") {
+		return false
+	}
+	for i := 2; i < len(id); i++ {
+		character := id[i]
+		if (character < '0' || character > '9') && (character < 'A' || character > 'Z') &&
+			(character < 'a' || character > 'z') && character != '.' {
 			return false
 		}
 	}
@@ -89,14 +105,21 @@ func githubAppUnavailable() error {
 	return &githubAppMintError{status: http.StatusServiceUnavailable, code: githubAppErrorUnavailable}
 }
 
+func githubAppRetryAfterSeconds(retryAfter time.Duration) int64 {
+	const maxSeconds = int64(math.MaxInt64) / int64(time.Second)
+	seconds := int64(retryAfter / time.Second)
+	if retryAfter%time.Second != 0 && seconds < maxSeconds {
+		seconds++
+	}
+	return min(max(seconds, int64(1)), maxSeconds)
+}
+
 func githubAppUnavailableWithRetryAfter(retryAfter time.Duration) error {
-	seconds := max(int64((retryAfter+time.Second-1)/time.Second), int64(1))
-	return &githubAppMintError{status: http.StatusServiceUnavailable, code: githubAppErrorUnavailable, retryAfter: seconds}
+	return &githubAppMintError{status: http.StatusServiceUnavailable, code: githubAppErrorUnavailable, retryAfter: githubAppRetryAfterSeconds(retryAfter)}
 }
 
 func githubAppRateLimitUnavailable(retryAfter time.Duration) error {
-	seconds := max(int64((retryAfter+time.Second-1)/time.Second), int64(1))
-	return &githubAppMintError{status: http.StatusTooManyRequests, code: "github_app_rate_limited", retryAfter: seconds}
+	return &githubAppMintError{status: http.StatusTooManyRequests, code: "github_app_rate_limited", retryAfter: githubAppRetryAfterSeconds(retryAfter)}
 }
 
 func (s *Server) mintGitHubAppCredential(
@@ -833,6 +856,10 @@ func parseRetryAfterHeader(header http.Header, now time.Time) time.Duration {
 		return 0
 	}
 	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 {
+		const maxSeconds = int64(math.MaxInt64) / int64(time.Second)
+		if seconds > maxSeconds {
+			return time.Duration(math.MaxInt64)
+		}
 		return time.Duration(seconds) * time.Second
 	}
 	if when, err := http.ParseTime(raw); err == nil {

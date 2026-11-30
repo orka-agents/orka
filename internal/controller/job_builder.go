@@ -2132,10 +2132,7 @@ func (b *JobBuilder) validateDirectWorkspaceCredentialSecrets(ctx context.Contex
 		secret := &corev1.Secret{}
 		err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(reference.Name)}, secret)
 		if err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				continue
-			}
-			return fmt.Errorf("validate container workspace credential Secret %q: %w", reference.Name, err)
+			return fmt.Errorf("validate non-agent workspace credential Secret %q: %w", reference.Name, err)
 		}
 		if secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType) {
 			return fmt.Errorf("non-agent Tasks cannot reference Secrets of type %q", corev1alpha1.GitHubAppSecretType)

@@ -525,8 +525,8 @@ kubectl create secret generic project-publisher-app \
       type: GitHubApp
 ```
 
-`appId` holds the numeric GitHub App ID. `key` names the entry with the PEM
-private key (PKCS#1 or PKCS#8 RSA). For each operation, the broker looks up the
+`appId` holds the numeric GitHub App ID or the App's Client ID. `key` names the
+entry with the PEM private key (PKCS#1 or PKCS#8 RSA). For each operation, the broker looks up the
 App's installation on the Task's repository and asks GitHub for a token
 limited to that repository and the role's permission:
 
@@ -563,8 +563,10 @@ repository and role, but permission to reference the Secret spans the App's
 entire installation footprint rather than a single organization. Container and
 `ai` Tasks can't use `type: GitHubApp`. Container and `ai` Tasks also cannot
 reference a Secret of type `orka.ai/github-app` through any workspace credential
-role, even when the reference leaves `type` unset. Secrets of type `orka.ai/github-app` are
-never released as raw tokens or SSH signing keys.
+role, even when the reference leaves `type` unset. Tasks that use Orka's
+built-in GitHub tools still need a stored bearer-token reference because those
+tools do not use the publisher credential broker. Secrets of type
+`orka.ai/github-app` are never released as raw tokens or SSH signing keys.
 
 ## Pull request text
 

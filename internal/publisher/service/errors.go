@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -75,6 +76,10 @@ func parseRetryAfter(header http.Header, now time.Time) time.Duration {
 		return 0
 	}
 	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 {
+		const maxSeconds = int64(math.MaxInt64) / int64(time.Second)
+		if seconds > maxSeconds {
+			return time.Duration(math.MaxInt64)
+		}
 		return time.Duration(seconds) * time.Second
 	}
 	when, err := http.ParseTime(raw)
@@ -89,8 +94,13 @@ func setRetryAfterHeader(writer http.ResponseWriter, err error) {
 	if !errors.As(err, &retryError) || retryError.RetryAfter() <= 0 {
 		return
 	}
-	seconds := max(int64((retryError.RetryAfter()+time.Second-1)/time.Second), int64(1))
-	writer.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	const maxSeconds = int64(math.MaxInt64) / int64(time.Second)
+	delay := retryError.RetryAfter()
+	seconds := int64(delay / time.Second)
+	if delay%time.Second != 0 && seconds < maxSeconds {
+		seconds++
+	}
+	writer.Header().Set("Retry-After", strconv.FormatInt(min(max(seconds, int64(1)), maxSeconds), 10))
 }
 
 func invalidRequest(message string, cause error) error {

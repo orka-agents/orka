@@ -21,6 +21,16 @@ const (
 	maxACPWorkspaceCredentialBytes   = 32 << 10
 )
 
+type acpWorkspaceCredentialValidationError struct{ err error }
+
+func (e *acpWorkspaceCredentialValidationError) Error() string { return e.err.Error() }
+
+func (e *acpWorkspaceCredentialValidationError) Unwrap() error { return e.err }
+
+func workspaceCredentialValidationError(err error) error {
+	return &acpWorkspaceCredentialValidationError{err: err}
+}
+
 func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, task *corev1alpha1.Task) error {
 	if task == nil || task.Status.Execution == nil || task.Spec.Workspace == nil {
 		return nil
@@ -207,29 +217,44 @@ func validateWorkspaceCredentialSecretType(reference *corev1alpha1.WorkspaceCred
 	isAppSecret := secret != nil && secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType)
 	if reference != nil && reference.Type == corev1alpha1.WorkspaceCredentialGitHubApp {
 		if !isAppSecret {
-			return fmt.Errorf("secret %q must have type %q for GitHubApp credentials", secret.Name, corev1alpha1.GitHubAppSecretType)
+			return workspaceCredentialValidationError(fmt.Errorf("secret %q must have type %q for GitHubApp credentials", secret.Name, corev1alpha1.GitHubAppSecretType))
 		}
 		appID := strings.TrimSpace(string(secret.Data[corev1alpha1.GitHubAppIDSecretKey]))
 		if !isCanonicalGitHubAppID(appID) {
-			return fmt.Errorf("secret %q is missing a valid numeric %q entry", secret.Name, corev1alpha1.GitHubAppIDSecretKey)
+			return workspaceCredentialValidationError(fmt.Errorf("secret %q is missing a valid App ID or Client ID %q entry", secret.Name, corev1alpha1.GitHubAppIDSecretKey))
 		}
 		if err := validateGitHubAppRSAPrivateKey(secret.Data[key]); err != nil {
-			return fmt.Errorf("secret %q key %q is not a valid GitHub App RSA private key: %w", secret.Name, key, err)
+			return workspaceCredentialValidationError(fmt.Errorf("secret %q key %q is not a valid GitHub App RSA private key: %w", secret.Name, key, err))
 		}
 		return nil
 	}
 	if isAppSecret {
-		return fmt.Errorf("secret %q of type %q requires credential type GitHubApp", secret.Name, corev1alpha1.GitHubAppSecretType)
+		return workspaceCredentialValidationError(fmt.Errorf("secret %q of type %q requires credential type GitHubApp", secret.Name, corev1alpha1.GitHubAppSecretType))
 	}
 	return nil
 }
 
 func isCanonicalGitHubAppID(id string) bool {
-	if len(id) == 0 || len(id) > 20 || id[0] == '0' {
+	if len(id) == 0 {
 		return false
 	}
+	numeric := true
 	for i := range len(id) {
 		if id[i] < '0' || id[i] > '9' {
+			numeric = false
+			break
+		}
+	}
+	if numeric {
+		return len(id) <= 20 && id[0] != '0'
+	}
+	if len(id) < 4 || len(id) > 64 || !strings.HasPrefix(id, "Iv") {
+		return false
+	}
+	for i := 2; i < len(id); i++ {
+		character := id[i]
+		if (character < '0' || character > '9') && (character < 'A' || character > 'Z') &&
+			(character < 'a' || character > 'z') && character != '.' {
 			return false
 		}
 	}

@@ -32,6 +32,11 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 			Data:       map[string][]byte{"appId": []byte("1"), "privateKey": validPEM},
 		},
 		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "client-id-app", UID: "client-id-secret-uid"},
+			Type:       corev1.SecretType(corev1alpha1.GitHubAppSecretType),
+			Data:       map[string][]byte{"appId": []byte("Iv1.8a61f9b3a7aba766"), "privateKey": validPEM},
+		},
+		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "untyped-app", UID: "untyped-secret-uid"},
 			Type:       corev1.SecretTypeOpaque,
 			Data:       map[string][]byte{"appId": []byte("1"), "privateKey": validPEM},
@@ -88,6 +93,14 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	}}
 	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, rawRefTask); err == nil {
 		t.Fatal("GitHubApp Secret for untyped ref: want error")
+	}
+	clientIDTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
+		Workspace: &corev1alpha1.WorkspaceConfig{
+			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "client-id-app", Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp},
+		},
+	}}
+	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, clientIDTask); err != nil {
+		t.Fatalf("Client ID credential: %v", err)
 	}
 	for _, secretName := range []string{"bad-key-app", "missing-id-app"} {
 		badTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{

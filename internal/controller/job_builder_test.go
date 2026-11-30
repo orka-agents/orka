@@ -118,7 +118,14 @@ func setupJobBuilder() *JobBuilder {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+	names := []string{"my-git-creds", "git-credentials", "source-read", "publication-write", "target-write"}
+	objects := make([]client.Object, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: name}, Data: map[string][]byte{
+			defaultACPWorkspaceCredentialKey: []byte("token"), "source-token": []byte("token"), "target-token": []byte("token"),
+		}})
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	b := NewJobBuilder(fakeClient)
 	b.ControllerURL = testControllerURL
 	b.ControllerMode = executionmode.HarnessV2
@@ -1789,6 +1796,20 @@ func TestJobBuilderRejectsGitHubAppSecretsForDirectWorkspaceCredentials(t *testi
 				}
 			})
 		}
+	}
+}
+
+func TestJobBuilderRejectsUnresolvedDirectWorkspaceCredential(t *testing.T) {
+	builder := setupJobBuilder()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "missing-credential", Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Workspace: &corev1alpha1.WorkspaceConfig{
+			GitRepo:           "https://github.com/example/repo",
+			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "missing"},
+		}},
+	}
+	if _, err := builder.Build(context.Background(), task, nil, nil); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("Build() error = %v, want unresolved credential rejection", err)
 	}
 }
 

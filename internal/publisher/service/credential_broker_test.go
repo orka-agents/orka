@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,6 +67,12 @@ func TestBrokerCredentialProviderPreservesRetryAfter(t *testing.T) {
 	retryError, ok := err.(interface{ RetryAfter() time.Duration })
 	if !ok || retryError.RetryAfter() != 45*time.Second {
 		t.Fatalf("provider error = %v, retry-after = %v; want 45s", err, retryError)
+	}
+}
+
+func TestParseRetryAfterSaturatesOverflowingSeconds(t *testing.T) {
+	if got := parseRetryAfter(http.Header{"Retry-After": []string{"9223372036854775807"}}, time.Unix(0, 0)); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("parsed Retry-After = %s, want saturated duration %s", got, time.Duration(math.MaxInt64))
 	}
 }
 
