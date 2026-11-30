@@ -321,7 +321,7 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		if _, ok := seenKeys[item.ItemKey]; ok {
 			continue
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope && item.SkipReason == repositoryMonitorSkipReasonMissing {
+		if item.State == repositoryMonitorItemStateOutOfScope && (item.SkipReason == repositoryMonitorSkipReasonMissing || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand) {
 			continue
 		}
 		if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, &item, repositoryMonitorSkipReasonMissing); err != nil {
@@ -330,7 +330,9 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		item.State = repositoryMonitorItemStateOutOfScope
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = repositoryMonitorSkipReasonMissing
+		if item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+			item.SkipReason = repositoryMonitorSkipReasonMissing
+		}
 		if err := r.Store.UpsertMonitorItem(ctx, &item); err != nil {
 			return err
 		}

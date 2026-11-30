@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,8 +114,16 @@ func TestRepositoryMonitorIssueStopBeforeFirstInventoryBlocksLaterWork(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			issue := tc.issueAtStop
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/issues") {
+					if strings.Contains(issue, `"state":"open"`) {
+						_, _ = w.Write([]byte("[" + issue + "]"))
+						return
+					}
+					_, _ = w.Write([]byte("[]"))
+					return
+				}
 				_, _ = w.Write([]byte(issue))
 			}))
 			t.Cleanup(server.Close)
@@ -140,6 +149,10 @@ func TestRepositoryMonitorIssueStopBeforeFirstInventoryBlocksLaterWork(t *testin
 			item, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "78")
 			if err != nil || item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
 				t.Fatalf("item = %#v err = %v, want the stop persisted before any work", item, err)
+			}
+			scheduled := &store.MonitorRun{ID: "run-scheduled", MonitorNamespace: defaultNS, MonitorName: monitor.Name}
+			if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, scheduled, "orka-agents", "orka"); err != nil {
+				t.Fatalf("scheduled processIssueInventoryRun() error = %v", err)
 			}
 
 			issue = openIssue
