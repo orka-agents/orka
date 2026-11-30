@@ -1,0 +1,83 @@
+/*
+Copyright (c) 2026.
+
+MIT License - see LICENSE file for details.
+*/
+
+package controller
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+)
+
+func TestProviderProxyInEntraModeRefusesOnlyBuiltInClaude(t *testing.T) {
+	r := newUnitReconciler(newTestScheme())
+	agentFor := func(runtime corev1alpha1.AgentRuntimeType) *corev1alpha1.Agent {
+		return &corev1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: defaultNS},
+			Spec:       corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{Type: runtime}},
+		}
+	}
+	for name, tc := range map[string]struct {
+		entraIdentity string
+		runtime       corev1alpha1.AgentRuntimeType
+		path          agentExecutionPath
+		refuse        bool
+	}{
+		"claude in Entra mode":            {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeClaude, path: agentExecutionPathACP, refuse: true},
+		"codex in Entra mode":             {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeCodex, path: agentExecutionPathACP},
+		"copilot in Entra mode":           {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeCopilot, path: agentExecutionPathACP},
+		"opencode in Entra mode":          {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeOpencode, path: agentExecutionPathACP},
+		"claude without Entra mode":       {runtime: corev1alpha1.AgentRuntimeClaude, path: agentExecutionPathACP},
+		"external runtime in Entra mode":  {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeClaude, path: agentExecutionPathExternal},
+		"rejected plan stays as rejected": {entraIdentity: "models", runtime: corev1alpha1.AgentRuntimeClaude, path: agentExecutionPathRejected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.ACPProviderProxyEntraIdentity = tc.entraIdentity
+			err := r.checkBuiltInRuntimeServedByProviderProxy(agentFor(tc.runtime), tc.path)
+			if tc.refuse != (err != nil) {
+				t.Fatalf("check = %v, want refused=%v", err, tc.refuse)
+			}
+			if tc.refuse && !strings.Contains(err.Error(), "Anthropic Messages API") {
+				t.Fatalf("check = %v, want the reason to name the Messages API", err)
+			}
+		})
+	}
+}
+
+func TestClaudeAgentTaskFailsWhileTheProviderProxyUsesEntra(t *testing.T) {
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: defaultNS},
+		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
+			Type: corev1alpha1.AgentRuntimeClaude, ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
+		}},
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "review", Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent, AgentRef: &corev1alpha1.AgentReference{Name: agent.Name}, Prompt: "review",
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+	}
+	r := newUnitReconciler(newTestScheme(), task, agent)
+	r.ACPProviderProxyEntraIdentity = "models"
+
+	if _, err := r.handlePending(context.Background(), task); err != nil {
+		t.Fatalf("handlePending() error = %v", err)
+	}
+	updated := &corev1alpha1.Task{}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: task.Name, Namespace: task.Namespace}, updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || !strings.Contains(updated.Status.Message, "Anthropic Messages API") {
+		t.Fatalf("task = %s %q, want Failed naming the Messages API", updated.Status.Phase, updated.Status.Message)
+	}
+	assertNoJobsForTask(t, r, task)
+}

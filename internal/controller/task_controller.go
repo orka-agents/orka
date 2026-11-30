@@ -143,7 +143,7 @@ type TaskReconciler struct {
 	ACPRuntimeNamespace                   string
 	EnforceNamespaceIsolation             bool
 	ProviderUseAuthorization              bool
-	ACPProviderProxyEntra                 ACPProviderProxyEntra
+	ACPProviderProxyEntraIdentity         string
 	MaxTasksPerNamespace                  int32
 	WorkspaceProviderAPIEnabled           bool
 	WorkspaceSettlementProtected          bool
@@ -941,7 +941,7 @@ func (r *TaskReconciler) handlePending(ctx context.Context, task *corev1alpha1.T
 		case agentExecutionPathRejected:
 			return r.rejectPlannedAgentExecution(ctx, task, plan)
 		case agentExecutionPathACP, agentExecutionPathExternal:
-			if err := r.checkAgentTaskKeylessProvider(ctx, task, agent, plan.path); err != nil {
+			if err := r.checkBuiltInRuntimeServedByProviderProxy(agent, plan.path); err != nil {
 				return r.rejectPlannedAgentExecution(ctx, task, rejectAgentExecutionPlan(err.Error()))
 			}
 			if result, err, handled := r.ensureAgentExecutionBinding(ctx, task, agent); handled {

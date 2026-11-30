@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/orka-agents/orka/internal/provideridentity"
 )
 
 const (
@@ -203,9 +205,14 @@ func TestUpstreamEntraConfigurationFailsClosed(t *testing.T) {
 	}
 	const authority = "https://login.example"
 	tokenFile := testProxyCredentialFile(t)
+	allowed := upstreamEntraConfig{Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "models", TokenFile: tokenFile}
+	if _, err := newProviderAuthProxyWithTokenStore(proxyConfig{UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: allowed}, tokens); err != nil {
+		t.Fatalf("the allowed upstream did not start: %v", err)
+	}
+	if _, err := newProviderAuthProxyWithTokenStore(proxyConfig{UpstreamBaseURL: "https://other.openai.azure.com/openai", UpstreamEntra: allowed}, tokens); !errors.Is(err, provideridentity.ErrEndpointNotAllowed) {
+		t.Fatalf("upstream outside allowedEndpoints: err = %v, want %v", err, provideridentity.ErrEndpointNotAllowed)
+	}
 	for name, cfg := range map[string]proxyConfig{
-		"upstream outside allowedEndpoints": {UpstreamBaseURL: "https://other.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
-			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "models", TokenFile: tokenFile}},
 		"plain http upstream": {UpstreamBaseURL: "http://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{
 			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "models", TokenFile: tokenFile}},
 		"unknown identity": {UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{

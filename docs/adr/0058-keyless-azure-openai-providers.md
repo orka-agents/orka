@@ -78,16 +78,25 @@ where an agent Task's model calls go and with which credential.
   and forwards nothing.
 - The runtime's request body passes through unchanged, so each Agent's model or
   deployment name reaches the upstream.
-- The controller learns what the proxy serves from
-  `--acp-provider-proxy-entra-identity` and
-  `--acp-provider-proxy-entra-endpoint` (`ACPProviderProxyEntra`).
-  `checkAgentTaskKeylessProvider` admits an agent Task whose Agent names a
-  keyless Provider only on the built-in ACP path, and only when the Provider
-  uses the proxy's identity for the proxy's origin; matching compares origins,
-  not paths. An external runtime, a proxy without Entra mode, or any other
-  keyless Provider fails the Task closed with a message that names `spec.auth`.
-  Keyed Providers keep their current handling. The check only narrows
-  admission.
+- Agent Tasks never name a Provider: `validateTaskAgentCompatibility` and
+  `AgentReconciler.validateAgent` refuse an Agent that sets both `runtime` and
+  `providerRef`. The proxy alone decides where their model calls go, so the
+  controller has no Provider to match against the proxy's identity.
+- Azure OpenAI's `/openai` base serves the OpenAI APIs that the Codex, Copilot
+  and OpenCode runtimes call, not the Anthropic Messages API that Claude calls.
+  The chart passes `--acp-provider-proxy-entra-identity` to the controller in
+  Entra mode, and `checkBuiltInRuntimeServedByProviderProxy` then fails built-in
+  `claude` agent Tasks before a runtime starts, with a message that names the
+  Messages API. Routing Claude to Foundry's Anthropic endpoint would need
+  protocol-aware routing in the proxy, which this mode does not do.
+- The proxy's ServiceAccount is federated with the identity, so anything that
+  runs as it, or obtains a token for it, can get the identity's Entra tokens
+  and use them wherever the identity has a role. The chart renders
+  `orka.serviceAccountProtectionPolicy`, the rules of
+  `config/admission/controller_serviceaccount_protection.yaml`, for the proxy's
+  ServiceAccount and Deployment as it does for the controller's: only that
+  Deployment's Pods may run as it, and no TokenRequest except the kubelet's, no
+  token Secret, and no exec or attach into its Pods are allowed.
 
 ## Consequences
 

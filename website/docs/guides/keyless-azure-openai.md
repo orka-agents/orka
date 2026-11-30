@@ -216,11 +216,23 @@ authority and the upstream. If the identity issuer cannot issue a token, the
 proxy answers `503` and forwards nothing.
 
 The model each runtime sends reaches the upstream unchanged, so Agents can use
-different deployments behind the same origin. With the proxy in Entra mode, the
-chart also tells the controller which identity and origin the proxy serves. An
-agent Task whose Agent names a keyless Provider runs only on the built-in ACP
-path, and only when that Provider uses the same identity for the same origin.
-Any other keyless Provider fails the Task with a message that names `spec.auth`.
+different deployments behind the same origin. Agent Tasks never name a
+Provider: an Agent with a runtime cannot also set `providerRef`, so the proxy
+alone decides where their model calls go.
+
+Azure OpenAI's `/openai` base serves the OpenAI APIs that the Codex, Copilot
+and OpenCode runtimes call, but not the Anthropic Messages API that Claude
+calls. With the proxy in Entra mode, the chart passes
+`--acp-provider-proxy-entra-identity` to the controller, which then fails
+built-in `claude` agent Tasks with a message that names the Messages API
+instead of starting a runtime whose first model call would fail.
+
+Because the proxy's ServiceAccount is federated with the identity, the chart
+also protects it with the admission policy that protects the controller's
+ServiceAccount. Only the proxy Deployment's Pods may run as it, and nothing
+else in the namespace may request a token for it, create a token Secret for
+it, or exec or attach into the proxy's Pods. The policy is a
+ValidatingAdmissionPolicy, so the cluster must support them.
 
 ## Limits
 
