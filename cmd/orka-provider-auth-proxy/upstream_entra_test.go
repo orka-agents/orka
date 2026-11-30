@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,16 +25,15 @@ const (
 	testEntraClient      = "22222222-2222-2222-2222-222222222222"
 	testProxyCredential  = "proxy-sa-token"
 	testUpstreamToken    = "upstream-data-plane-token"
-	testUpstreamBasePath = "/openai/v1"
+	testUpstreamBasePath = "/openai"
+	testRuntimePath      = "/v1/responses"
 )
 
-// fakeAzureResource serves an Entra token endpoint and an Azure OpenAI v1
-// endpoint on one https origin.
 type fakeAzureResource struct {
-	mu          sync.Mutex
-	issuerState int // http status the token endpoint answers; 0 means 200
-	tokenForms  []map[string]string
-	modelCalls  []modelCall
+	mu                  sync.Mutex
+	issuerFailureStatus int
+	tokenForms          []map[string]string
+	modelCalls          []modelCall
 }
 
 type modelCall struct {
@@ -51,7 +51,7 @@ func (f *fakeAzureResource) handler(t *testing.T) http.Handler {
 			"client_id": r.PostForm.Get("client_id"), "scope": r.PostForm.Get("scope"),
 			"client_assertion": r.PostForm.Get("client_assertion"),
 		})
-		status := f.issuerState
+		status := f.issuerFailureStatus
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if status != 0 {
@@ -61,7 +61,7 @@ func (f *fakeAzureResource) handler(t *testing.T) http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": testUpstreamToken, "expires_in": 3599})
 	})
-	mux.HandleFunc("POST "+testUpstreamBasePath+"/responses", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+testUpstreamBasePath+testRuntimePath, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Model string `json:"model"`
 		}
@@ -104,8 +104,6 @@ func testProxyCredentialFile(t *testing.T) string {
 	return path
 }
 
-// newEntraTestProxy returns a proxy whose upstream is server's Azure OpenAI
-// v1 base URL, authenticated with the "models" identity.
 func newEntraTestProxy(t *testing.T, server *httptest.Server) *providerAuthProxy {
 	t.Helper()
 	tokens, err := newStaticBearerTokenStore([]byte(testSharedProviderToken))
@@ -122,14 +120,13 @@ func newEntraTestProxy(t *testing.T, server *httptest.Server) *providerAuthProxy
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Trust the test server's certificate for both the issuer and upstream.
 	proxy.client.Transport = server.Client().Transport
 	proxy.upstreamEntra.source.HTTPClient = server.Client()
 	return proxy
 }
 
 func sendThroughProxy(proxy *providerAuthProxy, model string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/responses", strings.NewReader(`{"model":"`+model+`","input":"hi"}`))
+	request := httptest.NewRequest(http.MethodPost, testRuntimePath, strings.NewReader(`{"model":"`+model+`","input":"hi"}`))
 	request.Header.Set(authorizationHeader, "Bearer "+testSharedProviderToken)
 	request.Header.Set("Api-Key", "caller-key")
 	response := httptest.NewRecorder()
@@ -137,8 +134,6 @@ func sendThroughProxy(proxy *providerAuthProxy, model string) *httptest.Response
 	return response
 }
 
-// The upstream sees only the proxy's own Entra token, under the v1 base
-// path, with the caller's model unchanged; the caller never sees the token.
 func TestUpstreamEntraAuthenticatesTheUpstreamWithTheProxysIdentity(t *testing.T) {
 	fake := &fakeAzureResource{}
 	server := httptest.NewTLSServer(fake.handler(t))
@@ -159,8 +154,8 @@ func TestUpstreamEntraAuthenticatesTheUpstreamWithTheProxysIdentity(t *testing.T
 		t.Fatalf("model calls = %+v, want each caller's model unchanged", calls)
 	}
 	for _, call := range calls {
-		if call.authorization != "Bearer "+testUpstreamToken || call.apiKey != "" || call.path != testUpstreamBasePath+"/responses" {
-			t.Fatalf("upstream call = %+v, want only the proxy's Entra token at %s/responses", call, testUpstreamBasePath)
+		if call.authorization != "Bearer "+testUpstreamToken || call.apiKey != "" || call.path != testUpstreamBasePath+testRuntimePath {
+			t.Fatalf("upstream call = %+v, want only the proxy's Entra token at %s%s", call, testUpstreamBasePath, testRuntimePath)
 		}
 	}
 	if len(forms) != 1 {
@@ -172,12 +167,10 @@ func TestUpstreamEntraAuthenticatesTheUpstreamWithTheProxysIdentity(t *testing.T
 	}
 }
 
-// Without a token the proxy forwards nothing and answers a retryable 503;
-// the next request after the issuer recovers succeeds.
 func TestUpstreamEntraTokenFailureFailsClosedAndRecovers(t *testing.T) {
 	for name, status := range map[string]int{"refused": http.StatusUnauthorized, "unavailable": http.StatusServiceUnavailable} {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeAzureResource{issuerState: status}
+			fake := &fakeAzureResource{issuerFailureStatus: status}
 			server := httptest.NewTLSServer(fake.handler(t))
 			t.Cleanup(server.Close)
 			proxy := newEntraTestProxy(t, server)
@@ -194,7 +187,7 @@ func TestUpstreamEntraTokenFailureFailsClosedAndRecovers(t *testing.T) {
 			}
 
 			fake.mu.Lock()
-			fake.issuerState = 0
+			fake.issuerFailureStatus = 0
 			fake.mu.Unlock()
 			if response := sendThroughProxy(proxy, "gpt-6-luna"); response.Code != http.StatusOK {
 				t.Fatalf("status after recovery = %d, want 200", response.Code)
@@ -213,13 +206,13 @@ func TestUpstreamEntraConfigurationFailsClosed(t *testing.T) {
 	for name, cfg := range map[string]proxyConfig{
 		"upstream outside allowedEndpoints": {UpstreamBaseURL: "https://other.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
 			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "models", TokenFile: tokenFile}},
-		"plain http upstream": {UpstreamBaseURL: "http://res.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
+		"plain http upstream": {UpstreamBaseURL: "http://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{
 			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "models", TokenFile: tokenFile}},
-		"unknown identity": {UpstreamBaseURL: "https://res.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
+		"unknown identity": {UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{
 			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), Identity: "other", TokenFile: tokenFile}},
-		"identity without identities": {UpstreamBaseURL: "https://res.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
+		"identity without identities": {UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{
 			Identity: "models", TokenFile: tokenFile}},
-		"identities without identity": {UpstreamBaseURL: "https://res.openai.azure.com/openai/v1", UpstreamEntra: upstreamEntraConfig{
+		"identities without identity": {UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: upstreamEntraConfig{
 			Identities: testEntraIdentities(t, authority, "https://res.openai.azure.com"), TokenFile: tokenFile}},
 	} {
 		if _, err := newProviderAuthProxyWithTokenStore(cfg, tokens); err == nil {
@@ -228,13 +221,32 @@ func TestUpstreamEntraConfigurationFailsClosed(t *testing.T) {
 	}
 }
 
-// The token is attached only to the pinned upstream origin.
+func TestUpstreamEntraRejectsAnUpstreamBaseEndingInV1(t *testing.T) {
+	tokens, err := newStaticBearerTokenStore([]byte(testSharedProviderToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamEntra := upstreamEntraConfig{
+		Identities: testEntraIdentities(t, "https://login.example", "https://res.openai.azure.com"),
+		Identity:   "models", TokenFile: testProxyCredentialFile(t),
+	}
+	for _, base := range []string{"https://res.openai.azure.com/openai/v1", "https://res.openai.azure.com/openai/v1/", "https://res.openai.azure.com/V1"} {
+		_, err := newProviderAuthProxyWithTokenStore(proxyConfig{UpstreamBaseURL: base, UpstreamEntra: upstreamEntra}, tokens)
+		if !errors.Is(err, errUpstreamVersionedBasePath) || !strings.Contains(err.Error(), "/openai base URL") {
+			t.Errorf("upstream %s: err = %v, want %v", base, err, errUpstreamVersionedBasePath)
+		}
+	}
+	if _, err := newProviderAuthProxyWithTokenStore(proxyConfig{UpstreamBaseURL: "https://res.openai.azure.com/openai", UpstreamEntra: upstreamEntra}, tokens); err != nil {
+		t.Fatalf("upstream /openai base: %v", err)
+	}
+}
+
 func TestUpstreamEntraTokenStaysOnTheUpstreamOrigin(t *testing.T) {
 	fake := &fakeAzureResource{}
 	server := httptest.NewTLSServer(fake.handler(t))
 	t.Cleanup(server.Close)
 	proxy := newEntraTestProxy(t, server)
-	for _, target := range []string{"https://attacker.example/openai/v1/responses", "http" + strings.TrimPrefix(server.URL, "https") + "/openai/v1/responses"} {
+	for _, target := range []string{"https://attacker.example" + testUpstreamBasePath + testRuntimePath, "http" + strings.TrimPrefix(server.URL, "https") + testUpstreamBasePath + testRuntimePath} {
 		request, _ := http.NewRequest(http.MethodPost, target, nil)
 		if err := proxy.upstreamEntra.authenticate(context.Background(), request); err == nil || request.Header.Get(authorizationHeader) != "" {
 			t.Fatalf("authenticate(%s) = %v, Authorization %q; want a refusal", target, err, request.Header.Get(authorizationHeader))

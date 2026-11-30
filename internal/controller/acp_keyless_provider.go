@@ -17,21 +17,11 @@ import (
 	"github.com/orka-agents/orka/internal/provideridentity"
 )
 
-// ACPProviderProxyEntra names the Entra identity and upstream origin that the
-// provider auth proxy authenticates with in its Entra mode. Built-in ACP
-// runtimes reach models only through that proxy, so it, not the Task's
-// Provider, decides where an agent Task's model calls go and with which
-// credential.
 type ACPProviderProxyEntra struct {
-	// Identity is the proxy's --upstream-entra-identity.
 	Identity string
-	// Endpoint is the proxy's upstream origin, such as
-	// https://example.openai.azure.com.
 	Endpoint string
 }
 
-// serves reports whether the proxy authenticates with the Provider's identity
-// to the Provider's origin.
 func (c ACPProviderProxyEntra) serves(provider *corev1alpha1.Provider) bool {
 	if c.Identity == "" || provider.EntraIdentity() != c.Identity {
 		return false
@@ -44,12 +34,6 @@ func (c ACPProviderProxyEntra) serves(provider *corev1alpha1.Provider) bool {
 	return err == nil && got == want
 }
 
-// checkAgentTaskKeylessProvider refuses an agent Task whose Agent names a
-// keyless Provider that its execution path cannot authenticate. A built-in
-// ACP runtime holds no Provider credential: its model calls go through the
-// provider auth proxy, so a keyless Provider is admitted only on the ACP path
-// and only when the proxy's Entra mode uses the same identity for the same
-// origin. Keyed Providers keep their current handling.
 func (r *TaskReconciler) checkAgentTaskKeylessProvider(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, path agentExecutionPath) error {
 	if task.Spec.Type != corev1alpha1.TaskTypeAgent || agent == nil || agent.Spec.ProviderRef == nil {
 		return nil

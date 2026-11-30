@@ -193,8 +193,8 @@ token only to the upstream's origin. Runtime and supervisor Pods never hold it.
 ```yaml
 providerProxy:
   enabled: true
-  # Azure OpenAI or Foundry's OpenAI-compatible v1 base URL.
-  upstreamBaseURL: https://<resource>.openai.azure.com/openai/v1
+  # The resource's /openai base. Runtimes add /v1/... to it.
+  upstreamBaseURL: https://<resource>.openai.azure.com/openai
   entra:
     identity: models
     identities:
@@ -203,6 +203,11 @@ providerProxy:
         clientID: <client-id>
         allowedEndpoints: [https://<resource>.openai.azure.com]
 ```
+
+Set `upstreamBaseURL` to the resource's `/openai` base, not `/openai/v1`. The
+proxy appends each runtime's request path, such as `/v1/responses`, to it, so a
+`/openai/v1` base would send requests to `/openai/v1/v1/responses`. In Entra
+mode the proxy refuses to start with a base that ends in `/v1`.
 
 Federate the identity with the proxy's ServiceAccount
 (`system:serviceaccount:<namespace>:<release>-provider-auth-proxy`), give it a

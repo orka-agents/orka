@@ -16,8 +16,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-// An agent Task reaches a keyless Provider only through the provider auth
-// proxy's Entra mode, for the same identity and origin, on the ACP path.
 func TestAgentTaskAdmitsAKeylessProviderOnlyOnTheProxyPath(t *testing.T) {
 	scheme := newTestScheme()
 	keyed := &corev1alpha1.Provider{
@@ -47,8 +45,10 @@ func TestAgentTaskAdmitsAKeylessProviderOnlyOnTheProxyPath(t *testing.T) {
 		admit    bool
 	}{
 		"matching proxy on the ACP path": {proxy: matching, provider: "azure", path: agentExecutionPathACP, admit: true},
-		"no proxy Entra mode":            {provider: "azure", path: agentExecutionPathACP},
-		"other identity":                 {proxy: ACPProviderProxyEntra{Identity: "other", Endpoint: matching.Endpoint}, provider: "azure", path: agentExecutionPathACP},
+		"proxy upstream at the /openai base": {proxy: ACPProviderProxyEntra{Identity: "models", Endpoint: "https://example.openai.azure.com/openai"},
+			provider: "azure", path: agentExecutionPathACP, admit: true},
+		"no proxy Entra mode": {provider: "azure", path: agentExecutionPathACP},
+		"other identity":      {proxy: ACPProviderProxyEntra{Identity: "other", Endpoint: matching.Endpoint}, provider: "azure", path: agentExecutionPathACP},
 		"other origin": {proxy: ACPProviderProxyEntra{Identity: "models", Endpoint: "https://other.openai.azure.com"},
 			provider: "azure", path: agentExecutionPathACP},
 		"external runtime": {proxy: matching, provider: "azure", path: agentExecutionPathExternal},

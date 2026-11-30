@@ -47,9 +47,7 @@ type proxyConfig struct {
 	MaxResponseBytes      int64
 	ResponseHeaderTimeout time.Duration
 	MaxConcurrentRequests int
-	// UpstreamEntra, when enabled, authenticates every upstream request with
-	// an Entra token of the proxy's own workload identity.
-	UpstreamEntra upstreamEntraConfig
+	UpstreamEntra         upstreamEntraConfig
 }
 
 type providerAuthProxy struct {

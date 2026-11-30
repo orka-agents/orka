@@ -5,8 +5,10 @@ Date: 2026-11-20
 ## Status
 
 Accepted. Covers `Provider.spec.auth.entra` for `azure-openai` Providers in the
-controller and for `type: ai` Tasks through a controller relay. Other provider
-types, other Task types, and read-only AI Tasks stay key-based.
+controller and for `type: ai` Tasks through a controller relay, and keyless
+upstream authentication in the provider auth proxy for agent Tasks on built-in
+ACP runtimes. Other provider types, other Task types, and read-only AI Tasks
+stay key-based.
 
 ## Context
 
@@ -50,6 +52,42 @@ anything the Task runs could copy it and use it elsewhere until it expires.
   the token and filters headers both ways like the provider proxy.
 - Read-only AI Tasks, whose Pods have no ServiceAccount token, and other Task
   types fail with a clear message when they would use a keyless Provider.
+
+### Agent Tasks through the provider auth proxy
+
+Built-in ACP runtimes never use a Task's Provider: every model call goes
+through `orka-provider-auth-proxy`, so the proxy, not the Provider, decides
+where an agent Task's model calls go and with which credential.
+
+- The proxy's Entra mode (`upstreamEntra`, enabled by
+  `--upstream-entra-identities`, `--upstream-entra-identity` and
+  `--upstream-entra-token-file`) exchanges the proxy's own projected
+  ServiceAccount token for an Entra token of one identity, in the controller's
+  `--provider-identities` format. Only the proxy Pod holds that credential and
+  token; runtime and supervisor Pods keep only the proxy's shared bearer.
+- `newUpstreamEntra` refuses to start the proxy unless the upstream is https,
+  its origin is in the identity's allowed endpoints, and its path does not end
+  in `/v1`. Runtimes send `/v1/...` paths and `providerproxy.Target` appends
+  them to the upstream base, so the base must be the resource's `/openai` path;
+  a `/openai/v1` base would reach `/openai/v1/v1/...`.
+- `upstreamEntra.authenticate` checks every request's origin against the pinned
+  upstream origin before it attaches the token, even though `ServeHTTP` always
+  joins the request path onto the upstream base, so the token stays pinned if
+  that routing changes. The token is never logged or returned to the caller.
+- When no token can be obtained (`errUpstreamToken`), the proxy answers `503`
+  and forwards nothing.
+- The runtime's request body passes through unchanged, so each Agent's model or
+  deployment name reaches the upstream.
+- The controller learns what the proxy serves from
+  `--acp-provider-proxy-entra-identity` and
+  `--acp-provider-proxy-entra-endpoint` (`ACPProviderProxyEntra`).
+  `checkAgentTaskKeylessProvider` admits an agent Task whose Agent names a
+  keyless Provider only on the built-in ACP path, and only when the Provider
+  uses the proxy's identity for the proxy's origin; matching compares origins,
+  not paths. An external runtime, a proxy without Entra mode, or any other
+  keyless Provider fails the Task closed with a message that names `spec.auth`.
+  Keyed Providers keep their current handling. The check only narrows
+  admission.
 
 ## Consequences
 
