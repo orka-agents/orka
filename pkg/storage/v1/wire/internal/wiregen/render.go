@@ -504,7 +504,11 @@ func renderClientMethod(f *goFile, method *rpcMethod) {
 		case streamDownload:
 			helper, open = "download", fmt.Sprintf("client.bulk.%s.%s(ctx, wireRequest, opts...)", stub, method.name)
 		case streamList:
-			helper, open = "list", fmt.Sprintf("client.stubs.%s.%s(ctx, wireRequest, opts...)", stub, method.name)
+			stubs := "stubs"
+			if method.itemBlobs {
+				stubs = "bulk"
+			}
+			helper, open = "list", fmt.Sprintf("client.%s.%s.%s(ctx, wireRequest, opts...)", stubs, stub, method.name)
 		}
 		f.printf("wireResponse := &%s{}\n", wireMessage(f, method.desc.Output()))
 		f.printf("if err := client.%s(ctx, &method%s, wireRequest, wireResponse, "+

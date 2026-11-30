@@ -53,6 +53,7 @@ type rpcMethod struct {
 	class      storagev1.CallClass
 	since      int
 	stream     streamShape
+	itemBlobs  bool
 	params     []*binding
 	request    *record
 	results    []*binding
@@ -420,6 +421,9 @@ func (b *builder) checkBlobs(method *rpcMethod) {
 	where := string(method.desc.FullName())
 	request := blobPaths(method.desc.Input(), nil, map[protoreflect.FullName]bool{})
 	response := blobPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
+	if method.stream == streamList {
+		response = b.checkItemBlobs(method, response)
+	}
 	for _, path := range append(append([]blobPath(nil), request...), response...) {
 		if path.problem != "" {
 			b.problemf("%s: %s", where, path.problem)
@@ -427,10 +431,59 @@ func (b *builder) checkBlobs(method *rpcMethod) {
 	}
 	want := map[streamShape][2]int{streamNone: {0, 0}, streamUpload: {1, 0}, streamDownload: {0, 1}, streamList: {0, 0}}[method.stream]
 	if len(request) != want[0] || len(response) != want[1] {
-		b.problemf("%s has %d blob fields in its request and %d in its response; a unary RPC and a list stream "+
-			"have none, and a blob stream exactly one, in the direction it streams", where, len(request), len(response))
+		b.problemf("%s has %d blob fields in its request and %d in its response; a unary RPC has none, a list "+
+			"stream none outside its lists' items, and a blob stream exactly one, in the direction it streams",
+			where, len(request), len(response))
 	}
 	b.checkLists(method)
+}
+
+func (b *builder) checkItemBlobs(method *rpcMethod, paths []blobPath) []blobPath {
+	where := string(method.desc.FullName())
+	others := paths
+	for _, list := range listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{}) {
+		if list.problem != "" {
+			continue
+		}
+		var outside []blobPath
+		for _, path := range others {
+			if !hasFieldPrefix(path.fields, list.fields) {
+				outside = append(outside, path)
+			}
+		}
+		if len(outside) == len(others) {
+			continue
+		}
+		others = outside
+		field := list.fields[len(list.fields)-1]
+		found := blobPaths(field.Message(), nil, map[protoreflect.FullName]bool{})
+		for _, path := range found {
+			if path.problem != "" {
+				b.problemf("%s: %s", where, path.problem)
+			}
+		}
+		if len(found) != 1 {
+			b.problemf("%s: the items of %s carry %d blob fields; an item carries at most one", where, field.FullName(), len(found))
+		}
+		method.itemBlobs = true
+	}
+	if method.itemBlobs && method.class != storagev1.CallBulk {
+		b.problemf("%s streams blobs in its lists' items, but the method catalog gives class %s rather than bulk",
+			where, method.class)
+	}
+	return others
+}
+
+func hasFieldPrefix(path, prefix []protoreflect.FieldDescriptor) bool {
+	if len(path) <= len(prefix) {
+		return false
+	}
+	for index, field := range prefix {
+		if path[index].FullName() != field.FullName() {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *builder) checkLists(method *rpcMethod) {
@@ -445,12 +498,10 @@ func (b *builder) checkLists(method *rpcMethod) {
 		}
 		return
 	}
-	if len(lists) != 1 {
-		b.problemf("%s marks %d list fields; a list stream has exactly one", where, len(lists))
-		return
-	}
-	if lists[0].problem != "" {
-		b.problemf("%s: %s", where, lists[0].problem)
+	for _, list := range lists {
+		if list.problem != "" {
+			b.problemf("%s: %s", where, list.problem)
+		}
 	}
 }
 
