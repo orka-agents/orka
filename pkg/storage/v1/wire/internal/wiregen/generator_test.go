@@ -434,7 +434,8 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"LoadTranscriptThrough", "SearchTranscript", "UpdateTokenCounts", "GetSessionType", "GetSessionCreatedAt",
 		"AcquireChatTurn", "ReleaseChatTurn", "CommitSessionTurn", "AppendMessagesWithLock", "UpdateTokenCountsWithLock",
 		"ReleaseLockWithTokenUsage", "ReadSessionSoul", "EnsureSessionSoulWithLock", "ProjectSessionLineage",
-		"GetSessionLineage"} {
+		"GetSessionLineage", "CreateSessionTurnRecord", "GetSessionTurn", "ReadSessionTurnFinalizationBasis",
+		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -452,7 +453,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt", "SessionCleanupIntent", "SessionTurn",
 		"SessionCleanupCompletion", "CompleteSessionCleanupRequest", "OutboxProjection", "ClaimOutboxProjectionsRequest",
 		"CompleteOutboxProjectionRequest", "SessionRecord", "SessionMessage", "SessionMetadata", "SessionPageCursor",
-		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult"} {
+		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult",
+		"CreateSessionTurnRecordRequest", "SealedNativeSession", "SessionTurnFinalizationBasis",
+		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -577,4 +580,21 @@ func TestGenerationFailsOnARequestList(t *testing.T) {
 	})
 	expectProblem(t, testContractDir, files,
 		"orka.storage.v1.Sessions.AppendMessages marks request field orka.storage.v1.AppendMessagesRequest.messages as a list")
+}
+
+func TestGenerationStreamsNestedNativeSessionBlobs(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+		}
+	}
+	if shapes["ReadSessionTurnFinalizationBasis"] != streamDownload ||
+		shapes["CommitSealedSessionTurnFinalization"] != streamUpload ||
+		shapes["CreateSessionTurnRecord"] != streamNone {
+		t.Fatalf("basis read streams %v, sealed commit %v and turn create %v; want a download, an upload and a unary call",
+			shapes["ReadSessionTurnFinalizationBasis"], shapes["CommitSealedSessionTurnFinalization"],
+			shapes["CreateSessionTurnRecord"])
+	}
 }
