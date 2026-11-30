@@ -80,15 +80,19 @@ var overlayMethods = []string{
 	"SaveResult",
 	"AcquireChatTurn",
 	"AcquireLock",
+	"ActivateSessionTurnProjection",
 	"AppendMessages",
 	"AppendMessagesWithLock",
+	"CommitSealedSessionTurnFinalization",
 	"CommitSessionTurn",
 	"CreateSession",
+	"CreateSessionTurnRecord",
 	"DeleteSession",
 	"EnsureSessionSoulWithLock",
 	"GetSession",
 	"GetSessionCreatedAt",
 	"GetSessionLineage",
+	"GetSessionTurn",
 	"GetSessionType",
 	"IsLocked",
 	"ListSessions",
@@ -97,6 +101,7 @@ var overlayMethods = []string{
 	"LoadTranscriptThrough",
 	"ProjectSessionLineage",
 	"ReadSessionSoul",
+	"ReadSessionTurnFinalizationBasis",
 	"ReleaseChatTurn",
 	"ReleaseLock",
 	"ReleaseLockWithTokenUsage",
@@ -349,6 +354,10 @@ func (overlay stateOverlay) AcquireLock(ctx context.Context, namespace string, n
 	return overlay.client.AcquireLock(ctx, namespace, name, taskName, taskUID, now)
 }
 
+func (overlay stateOverlay) ActivateSessionTurnProjection(ctx context.Context, request storagev1.ActivateSessionTurnProjectionRequest) (*storagev1.OutboxProjection, error) {
+	return overlay.client.ActivateSessionTurnProjection(ctx, request)
+}
+
 func (overlay stateOverlay) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
 	return overlay.client.AppendMessages(ctx, namespace, name, messages)
 }
@@ -357,12 +366,20 @@ func (overlay stateOverlay) AppendMessagesWithLock(ctx context.Context, owner st
 	return overlay.client.AppendMessagesWithLock(ctx, owner, messages)
 }
 
+func (overlay stateOverlay) CommitSealedSessionTurnFinalization(ctx context.Context, finalization storagev1.SealedSessionTurnFinalization) (*storagev1.SessionTurn, error) {
+	return overlay.client.CommitSealedSessionTurnFinalization(ctx, finalization)
+}
+
 func (overlay stateOverlay) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
 	return overlay.client.CommitSessionTurn(ctx, request)
 }
 
 func (overlay stateOverlay) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
 	return overlay.client.CreateSession(ctx, session)
+}
+
+func (overlay stateOverlay) CreateSessionTurnRecord(ctx context.Context, request storagev1.CreateSessionTurnRecordRequest) (*storagev1.SessionTurn, error) {
+	return overlay.client.CreateSessionTurnRecord(ctx, request)
 }
 
 func (overlay stateOverlay) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
@@ -383,6 +400,10 @@ func (overlay stateOverlay) GetSessionCreatedAt(ctx context.Context, namespace s
 
 func (overlay stateOverlay) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
 	return overlay.client.GetSessionLineage(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionTurn(ctx context.Context, turnID string) (*storagev1.SessionTurn, error) {
+	return overlay.client.GetSessionTurn(ctx, turnID)
 }
 
 func (overlay stateOverlay) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
@@ -415,6 +436,10 @@ func (overlay stateOverlay) ProjectSessionLineage(ctx context.Context, lineage s
 
 func (overlay stateOverlay) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
 	return overlay.client.ReadSessionSoul(ctx, namespace, name, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ReadSessionTurnFinalizationBasis(ctx context.Context, turnID string, namespace string, sessionName string) (*storagev1.SessionTurnFinalizationBasis, error) {
+	return overlay.client.ReadSessionTurnFinalizationBasis(ctx, turnID, namespace, sessionName)
 }
 
 func (overlay stateOverlay) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {

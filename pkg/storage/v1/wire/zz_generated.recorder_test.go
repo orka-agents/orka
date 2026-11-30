@@ -75,15 +75,19 @@ var wireMethods = []string{
 	"SaveResult",
 	"AcquireChatTurn",
 	"AcquireLock",
+	"ActivateSessionTurnProjection",
 	"AppendMessages",
 	"AppendMessagesWithLock",
+	"CommitSealedSessionTurnFinalization",
 	"CommitSessionTurn",
 	"CreateSession",
+	"CreateSessionTurnRecord",
 	"DeleteSession",
 	"EnsureSessionSoulWithLock",
 	"GetSession",
 	"GetSessionCreatedAt",
 	"GetSessionLineage",
+	"GetSessionTurn",
 	"GetSessionType",
 	"IsLocked",
 	"ListSessions",
@@ -92,6 +96,7 @@ var wireMethods = []string{
 	"LoadTranscriptThrough",
 	"ProjectSessionLineage",
 	"ReadSessionSoul",
+	"ReadSessionTurnFinalizationBasis",
 	"ReleaseChatTurn",
 	"ReleaseLock",
 	"ReleaseLockWithTokenUsage",
@@ -454,6 +459,11 @@ func (p *recordingProvider) AcquireLock(ctx context.Context, namespace string, n
 	return err
 }
 
+func (p *recordingProvider) ActivateSessionTurnProjection(ctx context.Context, request storagev1.ActivateSessionTurnProjectionRequest) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "ActivateSessionTurnProjection", request)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
 func (p *recordingProvider) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
 	results, err := p.called(ctx, "AppendMessages", namespace, name, messages)
 	_ = results
@@ -466,6 +476,11 @@ func (p *recordingProvider) AppendMessagesWithLock(ctx context.Context, owner st
 	return err
 }
 
+func (p *recordingProvider) CommitSealedSessionTurnFinalization(ctx context.Context, finalization storagev1.SealedSessionTurnFinalization) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "CommitSealedSessionTurnFinalization", finalization)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
+}
+
 func (p *recordingProvider) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
 	results, err := p.called(ctx, "CommitSessionTurn", request)
 	_ = results
@@ -476,6 +491,11 @@ func (p *recordingProvider) CreateSession(ctx context.Context, session *storagev
 	results, err := p.called(ctx, "CreateSession", session)
 	_ = results
 	return err
+}
+
+func (p *recordingProvider) CreateSessionTurnRecord(ctx context.Context, request storagev1.CreateSessionTurnRecordRequest) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "CreateSessionTurnRecord", request)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
 }
 
 func (p *recordingProvider) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
@@ -503,6 +523,11 @@ func (p *recordingProvider) GetSessionCreatedAt(ctx context.Context, namespace s
 func (p *recordingProvider) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
 	results, err := p.called(ctx, "GetSessionLineage", namespace, sessionName)
 	return resultAs[*storagev1.SessionLineage](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionTurn(ctx context.Context, turnID string) (*storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "GetSessionTurn", turnID)
+	return resultAs[*storagev1.SessionTurn](results, 0), err
 }
 
 func (p *recordingProvider) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
@@ -543,6 +568,11 @@ func (p *recordingProvider) ProjectSessionLineage(ctx context.Context, lineage s
 func (p *recordingProvider) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
 	results, err := p.called(ctx, "ReadSessionSoul", namespace, name, taskName, taskUID)
 	return resultAs[storagev1.SessionSoulState](results, 0), err
+}
+
+func (p *recordingProvider) ReadSessionTurnFinalizationBasis(ctx context.Context, turnID string, namespace string, sessionName string) (*storagev1.SessionTurnFinalizationBasis, error) {
+	results, err := p.called(ctx, "ReadSessionTurnFinalizationBasis", turnID, namespace, sessionName)
+	return resultAs[*storagev1.SessionTurnFinalizationBasis](results, 0), err
 }
 
 func (p *recordingProvider) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
