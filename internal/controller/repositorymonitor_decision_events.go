@@ -14,13 +14,17 @@ const (
 	repositoryMonitorEventRepairSucceeded = "repair_succeeded"
 	repositoryMonitorEventRepairFailed    = "repair_failed"
 
+	repositoryMonitorEventIssueActionBlocked = "issue_action_blocked"
+
 	repositoryMonitorRepairTaskNotSucceededReason = "repair_task_not_succeeded"
 	repositoryMonitorRepairBranchMismatchReason   = "repair_delivery_branch_mismatch"
 	repositoryMonitorRepairDeliveryFailedReason   = "repair_delivery_failed"
 	repositoryMonitorUpdateBranchBaseMissing      = "update_branch_base_missing"
 	repositoryMonitorRepairNotCompletedReason     = "repair_not_completed"
 
-	repositoryMonitorEventMutationIDField = "mutationID"
+	repositoryMonitorEventMutationIDField   = "mutationID"
+	repositoryMonitorEventPermissionField   = "permission"
+	repositoryMonitorNoRepositoryPermission = "none"
 
 	repositoryMonitorSkipReasonDraft          = "draft"
 	repositoryMonitorForkPRNotWritableReason  = "fork_pr_repair_not_writable"
@@ -100,22 +104,40 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchFailure
 	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
-func (r *RepositoryMonitorReconciler) saveBlockedRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
-	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-		return err
-	}
+func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, reason string) error {
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = reason
 	metadata := map[string]any{
 		repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation,
-		eventReasonField:                    item.SkipReason,
+		eventReasonField:                    reason,
 	}
+	eventID := ""
 	if command != nil {
 		metadata[commandEventIDField] = command.ID
+		eventID = store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorEventIssueActionBlocked, reason, command.ID)
 	}
 	runID := ""
 	if run != nil {
 		runID = run.ID
 	}
-	return r.createMonitorEvent(ctx, monitor, runID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, item.SkipReason), metadata)
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID: eventID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: runID,
+		ItemKind: repositoryMonitorIssueKind, ItemNumber: item.Number, ItemSHA: item.SnapshotDigest,
+		EventType: repositoryMonitorEventIssueActionBlocked, Actor: controllerNameValue,
+		Summary:  fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, reason),
+		Metadata: metadata,
+		Policy:   repositoryMonitorEventPolicy(monitor, repositoryMonitorIssueKind, metadata),
+	})
+	if err != nil {
+		return err
+	}
+	if err := store.RecordRepositoryMonitorEvent(ctx, r.Store, event); err != nil {
+		return err
+	}
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+		return err
+	}
+	return r.Store.UpsertMonitorItem(ctx, item)
 }
 
 func repositoryMonitorShortSHA(sha string) string {
@@ -167,11 +189,12 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 	case repositoryMonitorValidationRetryExhaustedReason:
 		return fmt.Sprintf("spec.repair.maxValidationRetries=%d", repositoryMonitorMaxValidationRetries(spec))
 	case repositoryMonitorRepairSkipLabelActorNotPermitted:
-		return "spec.triggers.github.labels.requireActorPermission=" + repositoryMonitorRequiredActorPermission(spec)
+		return repositoryMonitorRepairLabelActorPolicy(spec, metadata)
 	case repositoryMonitorSkipReasonDraft, repositoryMonitorPublishSkipDraftPR:
 		return "spec.targets.pullRequests.includeDrafts=false"
 	case repositoryMonitorSkipReasonBlockedLabel:
-		if repositoryMonitorMatchingLabel(spec.Policy.ProtectedLabels, repositoryMonitorEventLabels(metadata)) != "" {
+		guard := repositoryMonitorBlockedLabel(spec, repositoryMonitorEventLabels(metadata))
+		if guard != "" && repositoryMonitorMatchingLabel(spec.Policy.ProtectedLabels, []string{guard}) != "" {
 			return "spec.policy.protectedLabels"
 		}
 		return "spec.policy.pauseLabels"
@@ -294,6 +317,29 @@ func repositoryMonitorMaxValidationRetries(spec corev1alpha1.RepositoryMonitorSp
 		return int(*spec.Repair.MaxValidationRetries)
 	}
 	return 2
+}
+
+func repositoryMonitorRepairRefusalMetadata(reason, permission string, metadata map[string]any) map[string]any {
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata[eventReasonField] = reason
+	if permission = strings.TrimSpace(permission); permission != "" {
+		metadata[repositoryMonitorEventPermissionField] = permission
+	}
+	return metadata
+}
+
+func repositoryMonitorRepairLabelActorPolicy(spec corev1alpha1.RepositoryMonitorSpec, metadata map[string]any) string {
+	permission, _ := metadata[repositoryMonitorEventPermissionField].(string)
+	permission = strings.ToLower(strings.TrimSpace(permission))
+	if permission == "" {
+		return ""
+	}
+	if !repositoryMonitorRepairActorPermissionMeetsMinimum(spec, permission) {
+		return "spec.triggers.github.labels.requireActorPermission=" + repositoryMonitorRequiredActorPermission(spec)
+	}
+	return "spec.policy.allowedRepositoryPermissions"
 }
 
 func repositoryMonitorRequiredActorPermission(spec corev1alpha1.RepositoryMonitorSpec) string {
