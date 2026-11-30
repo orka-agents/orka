@@ -695,3 +695,40 @@ func TestInvitesLostInARestartFreeTheirSlotsAndAreCleanedUp(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 }
+
+type outcomeRefusingStore struct {
+	store.AHPStore
+	refuse atomic.Bool
+}
+
+func (s *outcomeRefusingStore) PutAHPRecord(ctx context.Context, record store.AHPRecord) error {
+	if s.refuse.Load() && !bytes.Contains(record.Value, []byte(`"state":"`+InvitePending+`"`)) {
+		return errors.New("store unavailable")
+	}
+	return s.AHPStore.PutAHPRecord(ctx, record)
+}
+
+func TestAnInviteOutcomeTheStoreRefusedIsKeptUntilItIsStored(t *testing.T) {
+	h, _ := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
+	records := &outcomeRefusingStore{AHPStore: h.store}
+	records.refuse.Store(true)
+	h.handlers.invites.records = records
+	_, invite := h.invite("alice")
+
+	outcome := h.inviteOutcome(invite.ID)
+	if outcome.State != InviteAccepted {
+		t.Fatalf("outcome while the store refuses it = %+v, want Accepted", outcome)
+	}
+	read := h.restartedInviteReader()
+	if _, stored := read(invite.ID); stored.State != InviteExpired {
+		t.Fatalf("stored invite while the store refuses the outcome = %+v", stored)
+	}
+
+	records.refuse.Store(false)
+	if again := h.inviteOutcome(invite.ID); again != outcome {
+		t.Fatalf("outcome after the store recovers = %+v, want %+v", again, outcome)
+	}
+	if status, stored := read(invite.ID); status != http.StatusOK || stored != outcome {
+		t.Fatalf("another API server reads %d %+v once the store recovers, want %+v", status, stored, outcome)
+	}
+}

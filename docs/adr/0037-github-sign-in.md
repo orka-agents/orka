@@ -162,7 +162,9 @@ context-token subjects. A GitHub session also owns Connections, as issuer
   expired and ask the inviter to invite again. Deciding this on read needs no startup
   sweep and stays correct however the restart happened. A lost invite holds no slot of
   the pending-invite cap, and ended or lost invites are deleted an hour after their code
-  expired. A store shared by several controllers would report another controller's
+  expired. An outcome the store refuses stays in the controller's memory, is what reads
+  return, and is written again on every later read or invite until the store takes it, so
+  a store outage never turns an accepted invite into a lost one. A store shared by several controllers would report another controller's
   pending invite as lost, so sharing invites across replicas needs an owner record and a
   store several replicas can use first.
 - Invited people cannot manage their host themselves. Keep idle suspension off for them,
