@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,7 +29,10 @@ import (
 	"github.com/orka-agents/orka/internal/connectors"
 	"github.com/orka-agents/orka/internal/controller"
 	"github.com/orka-agents/orka/internal/githubauth"
+	"github.com/orka-agents/orka/internal/store"
 )
+
+const inviteTestDeviceCode = "gh-device-code-never-stored"
 
 type inviteGitHub struct {
 	mu        sync.Mutex
@@ -47,7 +52,7 @@ func newInviteHarness(t *testing.T, approved map[string]any) (*connectorTestHarn
 		switch r.URL.Path {
 		case "/login/device/code":
 			gh.codes.Add(1)
-			_ = json.NewEncoder(w).Encode(githubauth.DeviceCode{DeviceCode: "dev", UserCode: "ABCD-1234", VerificationURI: "https://github.com/login/device", ExpiresIn: 900})
+			_ = json.NewEncoder(w).Encode(githubauth.DeviceCode{DeviceCode: inviteTestDeviceCode, UserCode: "ABCD-1234", VerificationURI: "https://github.com/login/device", ExpiresIn: 900})
 		case "/login/oauth/access_token":
 			gh.mu.Lock()
 			defer gh.mu.Unlock()
@@ -84,7 +89,7 @@ func (h *connectorTestHarness) inviteOutcome(id string) InviteResponse {
 	h.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if invite, ok := h.handlers.invites.get(id); ok && invite.State != InvitePending {
+		if invite, err := h.handlers.invites.get(context.Background(), id); err == nil && invite.State != InvitePending {
 			return invite
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -512,7 +517,7 @@ func TestInviteForAWorkingLinkRevokesTheUnusedToken(t *testing.T) {
 func TestInvitesReserveCapacityBeforeStartingTheDeviceFlow(t *testing.T) {
 	h, gh := newInviteHarness(t, nil)
 	for i := range maxPendingInvites {
-		if err := h.handlers.invites.add(&InviteResponse{ID: fmt.Sprint(i), State: InvitePending, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		if err := h.handlers.invites.add(context.Background(), InviteResponse{ID: fmt.Sprint(i), State: InvitePending, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -570,5 +575,123 @@ func TestInvitesNeedKubernetesCredentials(t *testing.T) {
 		if status, _ := h.invite("alice"); status != http.StatusForbidden {
 			t.Fatalf("%s: %d, want 403", identity.AuthType, status)
 		}
+	}
+}
+
+func (h *connectorTestHarness) restartedInviteReader() func(id string) (int, InviteResponse) {
+	h.t.Helper()
+	restarted := NewHandlers(HandlersConfig{Client: h.client, APIReader: h.client, WatchNamespace: connectorTestNamespace,
+		GitHubSignIn: h.handlers.githubSignIn})
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals(UserInfoContextKey, h.identity)
+		return c.Next()
+	})
+	app.Get("/api/v1/agent-hosts/invites/:id", restarted.GetInvite)
+	return func(id string) (int, InviteResponse) {
+		h.t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/agent-hosts/invites/"+id, nil))
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var invite InviteResponse
+		_ = json.NewDecoder(resp.Body).Decode(&invite)
+		return resp.StatusCode, invite
+	}
+}
+
+func (h *connectorTestHarness) requireNoInviteSecrets(secrets ...string) {
+	h.t.Helper()
+	records, err := h.store.ListAHPRecords(context.Background(), inviteRecordUserKey, inviteRecordKind)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if len(records) == 0 {
+		h.t.Fatal("no invite was stored")
+	}
+	for _, record := range records {
+		for _, secret := range secrets {
+			if bytes.Contains(record.Value, []byte(secret)) {
+				h.t.Fatalf("invite %s stores %q: %s", record.Key, secret, record.Value)
+			}
+		}
+	}
+}
+
+func TestInviteStillPendingIsReportedLostAfterARestart(t *testing.T) {
+	h, gh := newInviteHarness(t, map[string]any{"error": "authorization_pending"})
+	status, invite := h.invite("alice")
+	if status != http.StatusCreated || invite.State != InvitePending {
+		t.Fatalf("invite: %d %+v", status, invite)
+	}
+	resp, raw := h.do(http.MethodGet, "/api/v1/agent-hosts/invites/"+invite.ID, nil)
+	var held InviteResponse
+	if err := json.Unmarshal(raw, &held); err != nil || resp.StatusCode != http.StatusOK || held.State != InvitePending || held.UserCode != "ABCD-1234" {
+		t.Fatalf("get before the restart: %d %s", resp.StatusCode, raw)
+	}
+	h.requireNoInviteSecrets(inviteTestDeviceCode)
+	status, lost := h.restartedInviteReader()(invite.ID)
+	if status != http.StatusOK || lost.ID != invite.ID || lost.Login != "alice" || lost.State != InviteExpired ||
+		lost.Message != inviteLostMessage || lost.UserCode != "" || lost.VerificationURI != "" || !lost.ExpiresAt.Equal(invite.ExpiresAt) {
+		t.Fatalf("get after the restart: %d %+v", status, lost)
+	}
+	gh.mu.Lock()
+	gh.approved = map[string]any{"error": "access_denied"}
+	gh.mu.Unlock()
+	if outcome := h.inviteOutcome(invite.ID); outcome.State != InviteExpired || outcome.Message == inviteLostMessage {
+		t.Fatalf("outcome on the creating server = %+v", outcome)
+	}
+}
+
+func TestInviteOutcomeIsReadableFromAnotherAPIServer(t *testing.T) {
+	h, _ := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
+	_, invite := h.invite("alice")
+	outcome := h.inviteOutcome(invite.ID)
+	if outcome.State != InviteAccepted {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	read := h.restartedInviteReader()
+	status, other := read(invite.ID)
+	if status != http.StatusOK || other != outcome {
+		t.Fatalf("another API server reads %d %+v, want %+v", status, other, outcome)
+	}
+	if status, _ := read("unknown"); status != http.StatusNotFound {
+		t.Fatalf("unknown invite = %d, want 404", status)
+	}
+	h.requireNoInviteSecrets(inviteTestDeviceCode, "ghu_", "ghr_")
+}
+
+func TestInvitesLostInARestartFreeTheirSlotsAndAreCleanedUp(t *testing.T) {
+	h, gh := newInviteHarness(t, map[string]any{"error": "access_denied"})
+	ctx := context.Background()
+	before := newGitHubInvites(h.store)
+	for i := range maxPendingInvites {
+		if err := before.add(ctx, InviteResponse{ID: fmt.Sprint(i), State: InvitePending, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := before.add(ctx, InviteResponse{ID: "stale", State: InvitePending, ExpiresAt: time.Now().Add(-2 * time.Hour)}); !errors.Is(err, errTooManyInvites) {
+		t.Fatalf("add past the cap = %v, want %v", err, errTooManyInvites)
+	}
+	if err := before.records.PutAHPRecord(ctx, store.AHPRecord{UserKey: inviteRecordUserKey, Kind: inviteRecordKind, Key: "stale",
+		Value: []byte(`{"id":"stale","login":"bob","state":"Pending","expiresAt":"` + time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339) + `"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	status, invite := h.invite("alice")
+	if status != http.StatusCreated {
+		t.Fatalf("invite after a restart lost %d pending invites = %d, want 201", maxPendingInvites, status)
+	}
+	if got := gh.codes.Load(); got != 1 {
+		t.Fatalf("%d device flows started, want 1", got)
+	}
+	if _, err := h.store.GetAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, "stale"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("stale lost invite = %v, want it deleted", err)
+	}
+	if _, err := h.store.GetAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, "0"); err != nil {
+		t.Fatalf("a recently lost invite stays readable: %v", err)
+	}
+	if outcome := h.inviteOutcome(invite.ID); outcome.State != InviteExpired {
+		t.Fatalf("outcome = %+v", outcome)
 	}
 }

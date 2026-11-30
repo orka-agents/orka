@@ -153,6 +153,18 @@ context-token subjects. A GitHub session also owns Connections, as issuer
   It issues no session token: the invited person needs only a browser and the Copilot app.
 - An invite is single-use and lasts as long as its code. `orka host invite` waits for the
   outcome and prints it.
+- Orka keeps each invite's state, login, user code, verification URL, expiry and outcome in
+  its store, so a restart does not forget it. It never stores the device code or any
+  token: whoever holds the device code can poll for the person's token. The controller
+  that created an invite is the only one polling for it, and with the SQLite store the
+  chart runs exactly one controller replica, so a pending invite that the running
+  controller is not polling was orphaned by a restart. Reads report such an invite as
+  expired and ask the inviter to invite again. Deciding this on read needs no startup
+  sweep and stays correct however the restart happened. A lost invite holds no slot of
+  the pending-invite cap, and ended or lost invites are deleted an hour after their code
+  expired. A store shared by several controllers would report another controller's
+  pending invite as lost, so sharing invites across replicas needs an owner record and a
+  store several replicas can use first.
 - Invited people cannot manage their host themselves. Keep idle suspension off for them,
   or an operator wakes their hosts. If they later sign in with `orka login`, they reach the
   same Connection, and so the same host.

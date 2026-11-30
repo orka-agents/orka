@@ -10,7 +10,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/connectors"
 	"github.com/orka-agents/orka/internal/githubauth"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
@@ -47,63 +50,141 @@ type InviteResponse struct {
 	AgentHost       bool      `json:"agentHost"`
 }
 
+const (
+	inviteRecordUserKey = "orka.ai/github-invites"
+	inviteRecordKind    = "invite"
+)
+
+const inviteLostMessage = "the controller restarted before this invite finished, and Orka keeps no device code to resume it; run the command again for a new code"
+
+var errTooManyInvites = errors.New("too many invites are pending")
+
 type githubInvites struct {
 	mu      sync.Mutex
-	invites map[string]*InviteResponse
+	records store.AHPStore
+	polling map[string]bool
 }
 
-func (i *githubInvites) get(id string) (InviteResponse, bool) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	invite, ok := i.invites[id]
-	if !ok {
-		return InviteResponse{}, false
+func newGitHubInvites(records store.AHPStore) *githubInvites {
+	return &githubInvites{records: records, polling: map[string]bool{}}
+}
+
+func (i *githubInvites) view(invite InviteResponse) InviteResponse {
+	if invite.State == InvitePending && !i.polling[invite.ID] {
+		invite.State, invite.Message = InviteExpired, inviteLostMessage
+		invite.UserCode, invite.VerificationURI = "", ""
 	}
-	return *invite, true
+	return invite
 }
 
-func (i *githubInvites) add(invite *InviteResponse) error {
+func (i *githubInvites) load(ctx context.Context, id string) (InviteResponse, error) {
+	record, err := i.records.GetAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, id)
+	if err != nil {
+		return InviteResponse{}, err
+	}
+	var invite InviteResponse
+	if err := json.Unmarshal(record.Value, &invite); err != nil {
+		return InviteResponse{}, fmt.Errorf("decode invite %s: %w", id, err)
+	}
+	return invite, nil
+}
+
+func (i *githubInvites) save(ctx context.Context, invite InviteResponse) error {
+	raw, err := json.Marshal(invite)
+	if err != nil {
+		return err
+	}
+	return i.records.PutAHPRecord(ctx, store.AHPRecord{
+		UserKey: inviteRecordUserKey, Kind: inviteRecordKind, Key: invite.ID, Value: raw, UpdatedAt: time.Now().UTC(),
+	})
+}
+
+func (i *githubInvites) get(ctx context.Context, id string) (InviteResponse, error) {
+	if i.records == nil {
+		return InviteResponse{}, store.ErrNotFound
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	invite, err := i.load(ctx, id)
+	if err != nil {
+		return InviteResponse{}, err
+	}
+	return i.view(invite), nil
+}
+
+func (i *githubInvites) add(ctx context.Context, invite InviteResponse) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	records, err := i.records.ListAHPRecords(ctx, inviteRecordUserKey, inviteRecordKind)
+	if err != nil {
+		return err
+	}
 	pending := 0
-	for id, held := range i.invites {
+	for _, record := range records {
+		var held InviteResponse
+		if json.Unmarshal(record.Value, &held) != nil {
+			continue
+		}
 		switch {
-		case held.State == InvitePending:
+		case i.view(held).State == InvitePending:
 			pending++
 		case time.Since(held.ExpiresAt) > time.Hour:
-			delete(i.invites, id)
+			if err := i.records.DeleteAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, record.Key); err != nil {
+				return err
+			}
 		}
 	}
 	if pending >= maxPendingInvites {
-		return errors.New("too many invites are pending")
+		return errTooManyInvites
 	}
-	if i.invites == nil {
-		i.invites = map[string]*InviteResponse{}
+	if err := i.save(ctx, invite); err != nil {
+		return err
 	}
-	i.invites[invite.ID] = invite
+	i.polling[invite.ID] = true
 	return nil
 }
 
-func (i *githubInvites) started(id string, code githubauth.DeviceCode, expires time.Time, agentHost bool) InviteResponse {
+func (i *githubInvites) started(ctx context.Context, id string, code githubauth.DeviceCode, expires time.Time, agentHost bool) (InviteResponse, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	invite := i.invites[id]
+	invite, err := i.load(ctx, id)
+	if err != nil {
+		return InviteResponse{}, err
+	}
 	invite.UserCode, invite.VerificationURI, invite.ExpiresAt, invite.AgentHost = code.UserCode, code.VerificationURI, expires, agentHost
-	return *invite
+	if err := i.save(ctx, invite); err != nil {
+		return InviteResponse{}, err
+	}
+	return invite, nil
 }
 
-func (i *githubInvites) drop(id string) {
+func (i *githubInvites) drop(ctx context.Context, id string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	delete(i.invites, id)
+	delete(i.polling, id)
+	if err := i.records.DeleteAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, id); err != nil {
+		log.Error(err, "could not delete an invite that never started", "invite", id)
+	}
 }
 
 func (i *githubInvites) finish(id, state, message, connection string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if invite, ok := i.invites[id]; ok && invite.State == InvitePending {
-		invite.State, invite.Message, invite.Connection = state, message, connection
-		invite.UserCode, invite.VerificationURI = "", ""
+	delete(i.polling, id)
+	ctx, cancel := context.WithTimeout(context.Background(), inviteCompletionTimeout)
+	defer cancel()
+	invite, err := i.load(ctx, id)
+	if err != nil {
+		log.Error(err, "could not read an invite to record its outcome", "invite", id, "state", state)
+		return
+	}
+	if invite.State != InvitePending {
+		return
+	}
+	invite.State, invite.Message, invite.Connection = state, message, connection
+	invite.UserCode, invite.VerificationURI = "", ""
+	if err := i.save(ctx, invite); err != nil {
+		log.Error(err, "could not record an invite's outcome", "invite", id, "state", state)
 	}
 }
 
@@ -119,6 +200,9 @@ func (h *Handlers) CreateInvite(c fiber.Ctx) error {
 	cfg := h.githubSignIn
 	if !cfg.Enabled || !h.connectors.Enabled {
 		return fiber.NewError(fiber.StatusNotImplemented, "GitHub sign-in is not enabled on this controller")
+	}
+	if h.invites.records == nil {
+		return fiber.NewError(fiber.StatusNotImplemented, "this controller has no store to hold invites")
 	}
 	if !cfg.CreateHosts {
 		return fiber.NewError(fiber.StatusNotImplemented, "this controller starts no agent hosts for sign-ins (--github-sign-in-create-hosts=false), so it has nothing to invite to")
@@ -145,16 +229,26 @@ func (h *Handlers) CreateInvite(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "could not create the invite")
 	}
 	id := hex.EncodeToString(idBytes)
-	if err := h.invites.add(&InviteResponse{ID: id, Login: login, State: InvitePending, ExpiresAt: cfg.now().Add(time.Hour).UTC()}); err != nil {
+	err = h.invites.add(ctx, InviteResponse{ID: id, Login: login, State: InvitePending, ExpiresAt: cfg.now().Add(time.Hour).UTC()})
+	if errors.Is(err, errTooManyInvites) {
 		return fiber.NewError(fiber.StatusTooManyRequests, err.Error())
+	}
+	if err != nil {
+		log.Error(err, "could not record an invite")
+		return fiber.NewError(fiber.StatusServiceUnavailable, "could not record the invite")
 	}
 	code, err := cfg.GitHub.StartDeviceFlow(ctx, provider.Spec.OAuth.ClientID)
 	if err != nil {
-		h.invites.drop(id)
+		h.invites.drop(context.WithoutCancel(ctx), id)
 		return fiber.NewError(fiber.StatusBadGateway, "could not start GitHub's device flow")
 	}
 	expires := cfg.now().Add(time.Duration(max(code.ExpiresIn, 60)) * time.Second).UTC()
-	response := h.invites.started(id, code, expires, provider.Spec.AgentHost != nil && cfg.CreateHosts)
+	response, err := h.invites.started(ctx, id, code, expires, provider.Spec.AgentHost != nil && cfg.CreateHosts)
+	if err != nil {
+		log.Error(err, "could not record an invite's device code", "invite", id)
+		h.invites.drop(context.WithoutCancel(ctx), id)
+		return fiber.NewError(fiber.StatusServiceUnavailable, "could not record the invite")
+	}
 	go h.completeInvite(id, login, provider.DeepCopy(), created, code, expires)
 	return c.Status(fiber.StatusCreated).JSON(response)
 }
@@ -163,9 +257,13 @@ func (h *Handlers) GetInvite(c fiber.Ctx) error {
 	if ui := GetUserInfo(c); ui == nil || ui.AuthType != AuthTypeTokenReview {
 		return fiber.NewError(fiber.StatusForbidden, "invites need Kubernetes credentials allowed to create agenthosts")
 	}
-	invite, ok := h.invites.get(c.Params("id"))
-	if !ok {
+	invite, err := h.invites.get(c.Context(), c.Params("id"))
+	if errors.Is(err, store.ErrNotFound) {
 		return fiber.NewError(fiber.StatusNotFound, "no such invite")
+	}
+	if err != nil {
+		log.Error(err, "could not read an invite")
+		return fiber.NewError(fiber.StatusServiceUnavailable, "could not read the invite")
 	}
 	return c.JSON(invite)
 }
