@@ -4526,6 +4526,538 @@ func (x *ActivateSessionTurnProjectionResponse) GetProjection() *OutboxProjectio
 	return nil
 }
 
+type GetSealedNativeSessionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	SessionName   string                 `protobuf:"bytes,2,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	SessionUid    string                 `protobuf:"bytes,3,opt,name=session_uid,json=sessionUid,proto3" json:"session_uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSealedNativeSessionRequest) Reset() {
+	*x = GetSealedNativeSessionRequest{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSealedNativeSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSealedNativeSessionRequest) ProtoMessage() {}
+
+func (x *GetSealedNativeSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSealedNativeSessionRequest.ProtoReflect.Descriptor instead.
+func (*GetSealedNativeSessionRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *GetSealedNativeSessionRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *GetSealedNativeSessionRequest) GetSessionName() string {
+	if x != nil {
+		return x.SessionName
+	}
+	return ""
+}
+
+func (x *GetSealedNativeSessionRequest) GetSessionUid() string {
+	if x != nil {
+		return x.SessionUid
+	}
+	return ""
+}
+
+type GetSealedNativeSessionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SealedNativeSession   `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSealedNativeSessionResponse) Reset() {
+	*x = GetSealedNativeSessionResponse{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSealedNativeSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSealedNativeSessionResponse) ProtoMessage() {}
+
+func (x *GetSealedNativeSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSealedNativeSessionResponse.ProtoReflect.Descriptor instead.
+func (*GetSealedNativeSessionResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *GetSealedNativeSessionResponse) GetSession() *SealedNativeSession {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+// SaveSealedNativeSessionRequest is both the contract record
+// SaveSealedNativeSession takes and the RPC's request message.
+type SaveSealedNativeSessionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Record        *SealedNativeSession   `protobuf:"bytes,1,opt,name=record,proto3" json:"record,omitempty"`
+	RequestDigest string                 `protobuf:"bytes,2,opt,name=request_digest,json=requestDigest,proto3" json:"request_digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveSealedNativeSessionRequest) Reset() {
+	*x = SaveSealedNativeSessionRequest{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveSealedNativeSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveSealedNativeSessionRequest) ProtoMessage() {}
+
+func (x *SaveSealedNativeSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveSealedNativeSessionRequest.ProtoReflect.Descriptor instead.
+func (*SaveSealedNativeSessionRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *SaveSealedNativeSessionRequest) GetRecord() *SealedNativeSession {
+	if x != nil {
+		return x.Record
+	}
+	return nil
+}
+
+func (x *SaveSealedNativeSessionRequest) GetRequestDigest() string {
+	if x != nil {
+		return x.RequestDigest
+	}
+	return ""
+}
+
+type SaveSealedNativeSessionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveSealedNativeSessionResponse) Reset() {
+	*x = SaveSealedNativeSessionResponse{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveSealedNativeSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveSealedNativeSessionResponse) ProtoMessage() {}
+
+func (x *SaveSealedNativeSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveSealedNativeSessionResponse.ProtoReflect.Descriptor instead.
+func (*SaveSealedNativeSessionResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{77}
+}
+
+type NativeSessionImportReceipt struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Namespace         string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	SessionName       string                 `protobuf:"bytes,2,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	OperationId       string                 `protobuf:"bytes,3,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	RequestDigest     string                 `protobuf:"bytes,4,opt,name=request_digest,json=requestDigest,proto3" json:"request_digest,omitempty"`
+	DataDigest        string                 `protobuf:"bytes,5,opt,name=data_digest,json=dataDigest,proto3" json:"data_digest,omitempty"`
+	ProviderSessionId string                 `protobuf:"bytes,6,opt,name=provider_session_id,json=providerSessionId,proto3" json:"provider_session_id,omitempty"`
+	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *NativeSessionImportReceipt) Reset() {
+	*x = NativeSessionImportReceipt{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NativeSessionImportReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NativeSessionImportReceipt) ProtoMessage() {}
+
+func (x *NativeSessionImportReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NativeSessionImportReceipt.ProtoReflect.Descriptor instead.
+func (*NativeSessionImportReceipt) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *NativeSessionImportReceipt) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetSessionName() string {
+	if x != nil {
+		return x.SessionName
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetRequestDigest() string {
+	if x != nil {
+		return x.RequestDigest
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetDataDigest() string {
+	if x != nil {
+		return x.DataDigest
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetProviderSessionId() string {
+	if x != nil {
+		return x.ProviderSessionId
+	}
+	return ""
+}
+
+func (x *NativeSessionImportReceipt) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+// StageSealedNativeSessionImportRequest is both the contract record
+// StageSealedNativeSessionImport takes and the RPC's request message.
+type StageSealedNativeSessionImportRequest struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Record        *SealedNativeSession        `protobuf:"bytes,1,opt,name=record,proto3" json:"record,omitempty"`
+	Receipt       *NativeSessionImportReceipt `protobuf:"bytes,2,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StageSealedNativeSessionImportRequest) Reset() {
+	*x = StageSealedNativeSessionImportRequest{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageSealedNativeSessionImportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageSealedNativeSessionImportRequest) ProtoMessage() {}
+
+func (x *StageSealedNativeSessionImportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageSealedNativeSessionImportRequest.ProtoReflect.Descriptor instead.
+func (*StageSealedNativeSessionImportRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *StageSealedNativeSessionImportRequest) GetRecord() *SealedNativeSession {
+	if x != nil {
+		return x.Record
+	}
+	return nil
+}
+
+func (x *StageSealedNativeSessionImportRequest) GetReceipt() *NativeSessionImportReceipt {
+	if x != nil {
+		return x.Receipt
+	}
+	return nil
+}
+
+type StageSealedNativeSessionImportResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Receipt       *NativeSessionImportReceipt `protobuf:"bytes,1,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StageSealedNativeSessionImportResponse) Reset() {
+	*x = StageSealedNativeSessionImportResponse{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageSealedNativeSessionImportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageSealedNativeSessionImportResponse) ProtoMessage() {}
+
+func (x *StageSealedNativeSessionImportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageSealedNativeSessionImportResponse.ProtoReflect.Descriptor instead.
+func (*StageSealedNativeSessionImportResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *StageSealedNativeSessionImportResponse) GetReceipt() *NativeSessionImportReceipt {
+	if x != nil {
+		return x.Receipt
+	}
+	return nil
+}
+
+type SealedNativeSessionPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []*SealedNativeSession `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SealedNativeSessionPage) Reset() {
+	*x = SealedNativeSessionPage{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SealedNativeSessionPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SealedNativeSessionPage) ProtoMessage() {}
+
+func (x *SealedNativeSessionPage) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SealedNativeSessionPage.ProtoReflect.Descriptor instead.
+func (*SealedNativeSessionPage) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *SealedNativeSessionPage) GetSessions() []*SealedNativeSession {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *SealedNativeSessionPage) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+type ListSealedNativeSessionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cursor        string                 `protobuf:"bytes,1,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         int64                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSealedNativeSessionsRequest) Reset() {
+	*x = ListSealedNativeSessionsRequest{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSealedNativeSessionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSealedNativeSessionsRequest) ProtoMessage() {}
+
+func (x *ListSealedNativeSessionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSealedNativeSessionsRequest.ProtoReflect.Descriptor instead.
+func (*ListSealedNativeSessionsRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *ListSealedNativeSessionsRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ListSealedNativeSessionsRequest) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListSealedNativeSessionsResponse struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Page          *SealedNativeSessionPage `protobuf:"bytes,1,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSealedNativeSessionsResponse) Reset() {
+	*x = ListSealedNativeSessionsResponse{}
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSealedNativeSessionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSealedNativeSessionsResponse) ProtoMessage() {}
+
+func (x *ListSealedNativeSessionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_sessions_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSealedNativeSessionsResponse.ProtoReflect.Descriptor instead.
+func (*ListSealedNativeSessionsResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_sessions_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *ListSealedNativeSessionsResponse) GetPage() *SealedNativeSessionPage {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 var File_orka_storage_v1_sessions_proto protoreflect.FileDescriptor
 
 const file_orka_storage_v1_sessions_proto_rawDesc = "" +
@@ -4871,7 +5403,42 @@ const file_orka_storage_v1_sessions_proto_rawDesc = "" +
 	"%ActivateSessionTurnProjectionResponse\x12A\n" +
 	"\n" +
 	"projection\x18\x01 \x01(\v2!.orka.storage.v1.OutboxProjectionR\n" +
-	"projection2\x9a\x1e\n" +
+	"projection\"\x81\x01\n" +
+	"\x1dGetSealedNativeSessionRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12!\n" +
+	"\fsession_name\x18\x02 \x01(\tR\vsessionName\x12\x1f\n" +
+	"\vsession_uid\x18\x03 \x01(\tR\n" +
+	"sessionUid\"`\n" +
+	"\x1eGetSealedNativeSessionResponse\x12>\n" +
+	"\asession\x18\x01 \x01(\v2$.orka.storage.v1.SealedNativeSessionR\asession\"\x85\x01\n" +
+	"\x1eSaveSealedNativeSessionRequest\x12<\n" +
+	"\x06record\x18\x01 \x01(\v2$.orka.storage.v1.SealedNativeSessionR\x06record\x12%\n" +
+	"\x0erequest_digest\x18\x02 \x01(\tR\rrequestDigest\"!\n" +
+	"\x1fSaveSealedNativeSessionResponse\"\xb3\x02\n" +
+	"\x1aNativeSessionImportReceipt\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12!\n" +
+	"\fsession_name\x18\x02 \x01(\tR\vsessionName\x12!\n" +
+	"\foperation_id\x18\x03 \x01(\tR\voperationId\x12%\n" +
+	"\x0erequest_digest\x18\x04 \x01(\tR\rrequestDigest\x12\x1f\n" +
+	"\vdata_digest\x18\x05 \x01(\tR\n" +
+	"dataDigest\x12.\n" +
+	"\x13provider_session_id\x18\x06 \x01(\tR\x11providerSessionId\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xac\x01\n" +
+	"%StageSealedNativeSessionImportRequest\x12<\n" +
+	"\x06record\x18\x01 \x01(\v2$.orka.storage.v1.SealedNativeSessionR\x06record\x12E\n" +
+	"\areceipt\x18\x02 \x01(\v2+.orka.storage.v1.NativeSessionImportReceiptR\areceipt\"o\n" +
+	"&StageSealedNativeSessionImportResponse\x12E\n" +
+	"\areceipt\x18\x01 \x01(\v2+.orka.storage.v1.NativeSessionImportReceiptR\areceipt\"\x82\x01\n" +
+	"\x17SealedNativeSessionPage\x12F\n" +
+	"\bsessions\x18\x01 \x03(\v2$.orka.storage.v1.SealedNativeSessionB\x04\xe0\xf5\x18\x01R\bsessions\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\"O\n" +
+	"\x1fListSealedNativeSessionsRequest\x12\x16\n" +
+	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x03R\x05limit\"`\n" +
+	" ListSealedNativeSessionsResponse\x12<\n" +
+	"\x04page\x18\x01 \x01(\v2(.orka.storage.v1.SealedNativeSessionPageR\x04page2\xf7\"\n" +
 	"\bSessions\x12h\n" +
 	"\rCreateSession\x12%.orka.storage.v1.CreateSessionRequest\x1a&.orka.storage.v1.CreateSessionResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\a\x12a\n" +
 	"\n" +
@@ -4903,7 +5470,15 @@ const file_orka_storage_v1_sessions_proto_rawDesc = "" +
 	"\x0eGetSessionTurn\x12&.orka.storage.v1.GetSessionTurnRequest\x1a'.orka.storage.v1.GetSessionTurnResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\b\x12\xa3\x01\n" +
 	" ReadSessionTurnFinalizationBasis\x128.orka.storage.v1.ReadSessionTurnFinalizationBasisRequest\x1a9.orka.storage.v1.ReadSessionTurnFinalizationBasisResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\b0\x01\x12\xac\x01\n" +
 	"#CommitSealedSessionTurnFinalization\x12;.orka.storage.v1.CommitSealedSessionTurnFinalizationRequest\x1a<.orka.storage.v1.CommitSealedSessionTurnFinalizationResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\b(\x01\x12\x98\x01\n" +
-	"\x1dActivateSessionTurnProjection\x125.orka.storage.v1.ActivateSessionTurnProjectionRequest\x1a6.orka.storage.v1.ActivateSessionTurnProjectionResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\b\x1a\xcc\x01\xca\xf3\x18\fSessionStore\xca\xf3\x18\x11SessionTypeReader\xca\xf3\x18\x15SessionCreationReader\xca\xf3\x18\x14SessionTurnCommitter\xca\xf3\x18\x17FencedSessionWriteStore\xca\xf3\x18\x11SessionSoulReader\xca\xf3\x18\x11SessionSoulWriter\xca\xf3\x18\x13SessionLineageStore\xca\xf3\x18\x16SessionTurnRecordStoreBEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
+	"\x1dActivateSessionTurnProjection\x125.orka.storage.v1.ActivateSessionTurnProjectionRequest\x1a6.orka.storage.v1.ActivateSessionTurnProjectionResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\b\x12\x85\x01\n" +
+	"\x16GetSealedNativeSession\x12..orka.storage.v1.GetSealedNativeSessionRequest\x1a/.orka.storage.v1.GetSealedNativeSessionResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\n" +
+	"0\x01\x12\x88\x01\n" +
+	"\x17SaveSealedNativeSession\x12/.orka.storage.v1.SaveSealedNativeSessionRequest\x1a0.orka.storage.v1.SaveSealedNativeSessionResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\n" +
+	"(\x01\x12\x9d\x01\n" +
+	"\x1eStageSealedNativeSessionImport\x126.orka.storage.v1.StageSealedNativeSessionImportRequest\x1a7.orka.storage.v1.StageSealedNativeSessionImportResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\n" +
+	"(\x01\x12\x8b\x01\n" +
+	"\x18ListSealedNativeSessions\x120.orka.storage.v1.ListSealedNativeSessionsRequest\x1a1.orka.storage.v1.ListSealedNativeSessionsResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\n" +
+	"0\x01\x1a\xe8\x01\xca\xf3\x18\fSessionStore\xca\xf3\x18\x11SessionTypeReader\xca\xf3\x18\x15SessionCreationReader\xca\xf3\x18\x14SessionTurnCommitter\xca\xf3\x18\x17FencedSessionWriteStore\xca\xf3\x18\x11SessionSoulReader\xca\xf3\x18\x11SessionSoulWriter\xca\xf3\x18\x13SessionLineageStore\xca\xf3\x18\x16SessionTurnRecordStore\xca\xf3\x18\x18SealedNativeSessionStoreBEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
 
 var (
 	file_orka_storage_v1_sessions_proto_rawDescOnce sync.Once
@@ -4917,7 +5492,7 @@ func file_orka_storage_v1_sessions_proto_rawDescGZIP() []byte {
 	return file_orka_storage_v1_sessions_proto_rawDescData
 }
 
-var file_orka_storage_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 75)
+var file_orka_storage_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 85)
 var file_orka_storage_v1_sessions_proto_goTypes = []any{
 	(*SessionMessage)(nil),                              // 0: orka.storage.v1.SessionMessage
 	(*SessionRecord)(nil),                               // 1: orka.storage.v1.SessionRecord
@@ -4993,145 +5568,171 @@ var file_orka_storage_v1_sessions_proto_goTypes = []any{
 	(*CommitSealedSessionTurnFinalizationResponse)(nil), // 71: orka.storage.v1.CommitSealedSessionTurnFinalizationResponse
 	(*ActivateSessionTurnProjectionRequest)(nil),        // 72: orka.storage.v1.ActivateSessionTurnProjectionRequest
 	(*ActivateSessionTurnProjectionResponse)(nil),       // 73: orka.storage.v1.ActivateSessionTurnProjectionResponse
-	nil,                           // 74: orka.storage.v1.SessionMessage.MetadataEntry
-	(*JSONValue)(nil),             // 75: orka.storage.v1.JSONValue
-	(*timestamppb.Timestamp)(nil), // 76: google.protobuf.Timestamp
-	(*SessionTurn)(nil),           // 77: orka.storage.v1.SessionTurn
-	(*ControllerEpochFence)(nil),  // 78: orka.storage.v1.ControllerEpochFence
-	(*SessionTurnKey)(nil),        // 79: orka.storage.v1.SessionTurnKey
-	(*PublicationReceipt)(nil),    // 80: orka.storage.v1.PublicationReceipt
-	(*OutboxProjection)(nil),      // 81: orka.storage.v1.OutboxProjection
+	(*GetSealedNativeSessionRequest)(nil),               // 74: orka.storage.v1.GetSealedNativeSessionRequest
+	(*GetSealedNativeSessionResponse)(nil),              // 75: orka.storage.v1.GetSealedNativeSessionResponse
+	(*SaveSealedNativeSessionRequest)(nil),              // 76: orka.storage.v1.SaveSealedNativeSessionRequest
+	(*SaveSealedNativeSessionResponse)(nil),             // 77: orka.storage.v1.SaveSealedNativeSessionResponse
+	(*NativeSessionImportReceipt)(nil),                  // 78: orka.storage.v1.NativeSessionImportReceipt
+	(*StageSealedNativeSessionImportRequest)(nil),       // 79: orka.storage.v1.StageSealedNativeSessionImportRequest
+	(*StageSealedNativeSessionImportResponse)(nil),      // 80: orka.storage.v1.StageSealedNativeSessionImportResponse
+	(*SealedNativeSessionPage)(nil),                     // 81: orka.storage.v1.SealedNativeSessionPage
+	(*ListSealedNativeSessionsRequest)(nil),             // 82: orka.storage.v1.ListSealedNativeSessionsRequest
+	(*ListSealedNativeSessionsResponse)(nil),            // 83: orka.storage.v1.ListSealedNativeSessionsResponse
+	nil,                                                 // 84: orka.storage.v1.SessionMessage.MetadataEntry
+	(*JSONValue)(nil),                                   // 85: orka.storage.v1.JSONValue
+	(*timestamppb.Timestamp)(nil),                       // 86: google.protobuf.Timestamp
+	(*SessionTurn)(nil),                                 // 87: orka.storage.v1.SessionTurn
+	(*ControllerEpochFence)(nil),                        // 88: orka.storage.v1.ControllerEpochFence
+	(*SessionTurnKey)(nil),                              // 89: orka.storage.v1.SessionTurnKey
+	(*PublicationReceipt)(nil),                          // 90: orka.storage.v1.PublicationReceipt
+	(*OutboxProjection)(nil),                            // 91: orka.storage.v1.OutboxProjection
 }
 var file_orka_storage_v1_sessions_proto_depIdxs = []int32{
-	75, // 0: orka.storage.v1.SessionMessage.input:type_name -> orka.storage.v1.JSONValue
-	75, // 1: orka.storage.v1.SessionMessage.tool_calls:type_name -> orka.storage.v1.JSONValue
-	74, // 2: orka.storage.v1.SessionMessage.metadata:type_name -> orka.storage.v1.SessionMessage.MetadataEntry
-	76, // 3: orka.storage.v1.SessionMessage.timestamp:type_name -> google.protobuf.Timestamp
-	76, // 4: orka.storage.v1.SessionRecord.created_at:type_name -> google.protobuf.Timestamp
-	76, // 5: orka.storage.v1.SessionRecord.updated_at:type_name -> google.protobuf.Timestamp
-	0,  // 6: orka.storage.v1.SessionRecord.messages:type_name -> orka.storage.v1.SessionMessage
-	1,  // 7: orka.storage.v1.CreateSessionRequest.session:type_name -> orka.storage.v1.SessionRecord
-	1,  // 8: orka.storage.v1.GetSessionResponse.session:type_name -> orka.storage.v1.SessionRecord
-	76, // 9: orka.storage.v1.SessionMetadata.created_at:type_name -> google.protobuf.Timestamp
-	76, // 10: orka.storage.v1.SessionMetadata.updated_at:type_name -> google.protobuf.Timestamp
-	7,  // 11: orka.storage.v1.ListSessionsResponse.sessions:type_name -> orka.storage.v1.SessionMetadata
-	76, // 12: orka.storage.v1.SessionPageCursor.created_at:type_name -> google.protobuf.Timestamp
-	9,  // 13: orka.storage.v1.ListSessionsPageRequest.after:type_name -> orka.storage.v1.SessionPageCursor
-	7,  // 14: orka.storage.v1.ListSessionsPageResponse.items:type_name -> orka.storage.v1.SessionMetadata
-	76, // 15: orka.storage.v1.DeleteSessionRequest.now:type_name -> google.protobuf.Timestamp
-	76, // 16: orka.storage.v1.AcquireLockRequest.now:type_name -> google.protobuf.Timestamp
-	76, // 17: orka.storage.v1.IsLockedRequest.now:type_name -> google.protobuf.Timestamp
-	0,  // 18: orka.storage.v1.AppendMessagesRequest.messages:type_name -> orka.storage.v1.SessionMessage
-	0,  // 19: orka.storage.v1.LoadTranscriptResponse.messages:type_name -> orka.storage.v1.SessionMessage
-	0,  // 20: orka.storage.v1.LoadTranscriptThroughResponse.messages:type_name -> orka.storage.v1.SessionMessage
-	26, // 21: orka.storage.v1.TranscriptSearchFilter.history_bounds:type_name -> orka.storage.v1.TranscriptSearchHistoryBound
-	27, // 22: orka.storage.v1.SearchTranscriptRequest.filter:type_name -> orka.storage.v1.TranscriptSearchFilter
-	76, // 23: orka.storage.v1.TranscriptSearchResult.created_at:type_name -> google.protobuf.Timestamp
-	29, // 24: orka.storage.v1.SearchTranscriptResponse.results:type_name -> orka.storage.v1.TranscriptSearchResult
-	1,  // 25: orka.storage.v1.AcquireChatTurnRequest.session:type_name -> orka.storage.v1.SessionRecord
-	76, // 26: orka.storage.v1.AcquireChatTurnRequest.expires_at:type_name -> google.protobuf.Timestamp
-	76, // 27: orka.storage.v1.AcquireChatTurnRequest.now:type_name -> google.protobuf.Timestamp
-	1,  // 28: orka.storage.v1.CommitSessionTurnRequest.session:type_name -> orka.storage.v1.SessionRecord
-	0,  // 29: orka.storage.v1.CommitSessionTurnRequest.messages:type_name -> orka.storage.v1.SessionMessage
-	76, // 30: orka.storage.v1.CommitSessionTurnRequest.now:type_name -> google.protobuf.Timestamp
-	57, // 31: orka.storage.v1.AppendMessagesWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
-	0,  // 32: orka.storage.v1.AppendMessagesWithLockRequest.messages:type_name -> orka.storage.v1.SessionMessage
-	57, // 33: orka.storage.v1.UpdateTokenCountsWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
-	57, // 34: orka.storage.v1.ReleaseLockWithTokenUsageRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
-	48, // 35: orka.storage.v1.ReadSessionSoulResponse.state:type_name -> orka.storage.v1.SessionSoulState
-	57, // 36: orka.storage.v1.EnsureSessionSoulWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
-	76, // 37: orka.storage.v1.SessionLineage.created_at:type_name -> google.protobuf.Timestamp
-	76, // 38: orka.storage.v1.SessionLineage.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 39: orka.storage.v1.ProjectSessionLineageRequest.lineage:type_name -> orka.storage.v1.SessionLineage
-	52, // 40: orka.storage.v1.ProjectSessionLineageResponse.lineage:type_name -> orka.storage.v1.SessionLineage
-	52, // 41: orka.storage.v1.GetSessionLineageResponse.lineage:type_name -> orka.storage.v1.SessionLineage
-	76, // 42: orka.storage.v1.SessionOwnerWrite.now:type_name -> google.protobuf.Timestamp
-	76, // 43: orka.storage.v1.GetSessionCreatedAtResponse.created_at:type_name -> google.protobuf.Timestamp
-	77, // 44: orka.storage.v1.CreateSessionTurnRecordRequest.turn:type_name -> orka.storage.v1.SessionTurn
-	78, // 45: orka.storage.v1.CreateSessionTurnRecordRequest.fence:type_name -> orka.storage.v1.ControllerEpochFence
-	77, // 46: orka.storage.v1.CreateSessionTurnRecordResponse.turn:type_name -> orka.storage.v1.SessionTurn
-	77, // 47: orka.storage.v1.GetSessionTurnResponse.turn:type_name -> orka.storage.v1.SessionTurn
-	77, // 48: orka.storage.v1.SessionTurnFinalizationBasis.turn:type_name -> orka.storage.v1.SessionTurn
-	64, // 49: orka.storage.v1.SessionTurnFinalizationBasis.native_session:type_name -> orka.storage.v1.SealedNativeSession
-	65, // 50: orka.storage.v1.ReadSessionTurnFinalizationBasisResponse.basis:type_name -> orka.storage.v1.SessionTurnFinalizationBasis
-	64, // 51: orka.storage.v1.SealedNativeSessionFinalization.record:type_name -> orka.storage.v1.SealedNativeSession
-	79, // 52: orka.storage.v1.SealedSessionTurnFinalization.key:type_name -> orka.storage.v1.SessionTurnKey
-	78, // 53: orka.storage.v1.SealedSessionTurnFinalization.fence:type_name -> orka.storage.v1.ControllerEpochFence
-	80, // 54: orka.storage.v1.SealedSessionTurnFinalization.publication_receipt:type_name -> orka.storage.v1.PublicationReceipt
-	81, // 55: orka.storage.v1.SealedSessionTurnFinalization.projection:type_name -> orka.storage.v1.OutboxProjection
-	76, // 56: orka.storage.v1.SealedSessionTurnFinalization.finalized_at:type_name -> google.protobuf.Timestamp
-	68, // 57: orka.storage.v1.SealedSessionTurnFinalization.native_session:type_name -> orka.storage.v1.SealedNativeSessionFinalization
-	69, // 58: orka.storage.v1.CommitSealedSessionTurnFinalizationRequest.finalization:type_name -> orka.storage.v1.SealedSessionTurnFinalization
-	77, // 59: orka.storage.v1.CommitSealedSessionTurnFinalizationResponse.turn:type_name -> orka.storage.v1.SessionTurn
-	78, // 60: orka.storage.v1.ActivateSessionTurnProjectionRequest.fence:type_name -> orka.storage.v1.ControllerEpochFence
-	76, // 61: orka.storage.v1.ActivateSessionTurnProjectionRequest.available_at:type_name -> google.protobuf.Timestamp
-	76, // 62: orka.storage.v1.ActivateSessionTurnProjectionRequest.updated_at:type_name -> google.protobuf.Timestamp
-	81, // 63: orka.storage.v1.ActivateSessionTurnProjectionResponse.projection:type_name -> orka.storage.v1.OutboxProjection
-	2,  // 64: orka.storage.v1.Sessions.CreateSession:input_type -> orka.storage.v1.CreateSessionRequest
-	4,  // 65: orka.storage.v1.Sessions.GetSession:input_type -> orka.storage.v1.GetSessionRequest
-	6,  // 66: orka.storage.v1.Sessions.ListSessions:input_type -> orka.storage.v1.ListSessionsRequest
-	10, // 67: orka.storage.v1.Sessions.ListSessionsPage:input_type -> orka.storage.v1.ListSessionsPageRequest
-	12, // 68: orka.storage.v1.Sessions.DeleteSession:input_type -> orka.storage.v1.DeleteSessionRequest
-	14, // 69: orka.storage.v1.Sessions.AcquireLock:input_type -> orka.storage.v1.AcquireLockRequest
-	16, // 70: orka.storage.v1.Sessions.ReleaseLock:input_type -> orka.storage.v1.ReleaseLockRequest
-	18, // 71: orka.storage.v1.Sessions.IsLocked:input_type -> orka.storage.v1.IsLockedRequest
-	20, // 72: orka.storage.v1.Sessions.AppendMessages:input_type -> orka.storage.v1.AppendMessagesRequest
-	22, // 73: orka.storage.v1.Sessions.LoadTranscript:input_type -> orka.storage.v1.LoadTranscriptRequest
-	24, // 74: orka.storage.v1.Sessions.LoadTranscriptThrough:input_type -> orka.storage.v1.LoadTranscriptThroughRequest
-	28, // 75: orka.storage.v1.Sessions.SearchTranscript:input_type -> orka.storage.v1.SearchTranscriptRequest
-	31, // 76: orka.storage.v1.Sessions.UpdateTokenCounts:input_type -> orka.storage.v1.UpdateTokenCountsRequest
-	33, // 77: orka.storage.v1.Sessions.GetSessionType:input_type -> orka.storage.v1.GetSessionTypeRequest
-	35, // 78: orka.storage.v1.Sessions.AcquireChatTurn:input_type -> orka.storage.v1.AcquireChatTurnRequest
-	37, // 79: orka.storage.v1.Sessions.ReleaseChatTurn:input_type -> orka.storage.v1.ReleaseChatTurnRequest
-	39, // 80: orka.storage.v1.Sessions.CommitSessionTurn:input_type -> orka.storage.v1.CommitSessionTurnRequest
-	41, // 81: orka.storage.v1.Sessions.AppendMessagesWithLock:input_type -> orka.storage.v1.AppendMessagesWithLockRequest
-	43, // 82: orka.storage.v1.Sessions.UpdateTokenCountsWithLock:input_type -> orka.storage.v1.UpdateTokenCountsWithLockRequest
-	45, // 83: orka.storage.v1.Sessions.ReleaseLockWithTokenUsage:input_type -> orka.storage.v1.ReleaseLockWithTokenUsageRequest
-	47, // 84: orka.storage.v1.Sessions.ReadSessionSoul:input_type -> orka.storage.v1.ReadSessionSoulRequest
-	50, // 85: orka.storage.v1.Sessions.EnsureSessionSoulWithLock:input_type -> orka.storage.v1.EnsureSessionSoulWithLockRequest
-	53, // 86: orka.storage.v1.Sessions.ProjectSessionLineage:input_type -> orka.storage.v1.ProjectSessionLineageRequest
-	55, // 87: orka.storage.v1.Sessions.GetSessionLineage:input_type -> orka.storage.v1.GetSessionLineageRequest
-	58, // 88: orka.storage.v1.Sessions.GetSessionCreatedAt:input_type -> orka.storage.v1.GetSessionCreatedAtRequest
-	60, // 89: orka.storage.v1.Sessions.CreateSessionTurnRecord:input_type -> orka.storage.v1.CreateSessionTurnRecordRequest
-	62, // 90: orka.storage.v1.Sessions.GetSessionTurn:input_type -> orka.storage.v1.GetSessionTurnRequest
-	66, // 91: orka.storage.v1.Sessions.ReadSessionTurnFinalizationBasis:input_type -> orka.storage.v1.ReadSessionTurnFinalizationBasisRequest
-	70, // 92: orka.storage.v1.Sessions.CommitSealedSessionTurnFinalization:input_type -> orka.storage.v1.CommitSealedSessionTurnFinalizationRequest
-	72, // 93: orka.storage.v1.Sessions.ActivateSessionTurnProjection:input_type -> orka.storage.v1.ActivateSessionTurnProjectionRequest
-	3,  // 94: orka.storage.v1.Sessions.CreateSession:output_type -> orka.storage.v1.CreateSessionResponse
-	5,  // 95: orka.storage.v1.Sessions.GetSession:output_type -> orka.storage.v1.GetSessionResponse
-	8,  // 96: orka.storage.v1.Sessions.ListSessions:output_type -> orka.storage.v1.ListSessionsResponse
-	11, // 97: orka.storage.v1.Sessions.ListSessionsPage:output_type -> orka.storage.v1.ListSessionsPageResponse
-	13, // 98: orka.storage.v1.Sessions.DeleteSession:output_type -> orka.storage.v1.DeleteSessionResponse
-	15, // 99: orka.storage.v1.Sessions.AcquireLock:output_type -> orka.storage.v1.AcquireLockResponse
-	17, // 100: orka.storage.v1.Sessions.ReleaseLock:output_type -> orka.storage.v1.ReleaseLockResponse
-	19, // 101: orka.storage.v1.Sessions.IsLocked:output_type -> orka.storage.v1.IsLockedResponse
-	21, // 102: orka.storage.v1.Sessions.AppendMessages:output_type -> orka.storage.v1.AppendMessagesResponse
-	23, // 103: orka.storage.v1.Sessions.LoadTranscript:output_type -> orka.storage.v1.LoadTranscriptResponse
-	25, // 104: orka.storage.v1.Sessions.LoadTranscriptThrough:output_type -> orka.storage.v1.LoadTranscriptThroughResponse
-	30, // 105: orka.storage.v1.Sessions.SearchTranscript:output_type -> orka.storage.v1.SearchTranscriptResponse
-	32, // 106: orka.storage.v1.Sessions.UpdateTokenCounts:output_type -> orka.storage.v1.UpdateTokenCountsResponse
-	34, // 107: orka.storage.v1.Sessions.GetSessionType:output_type -> orka.storage.v1.GetSessionTypeResponse
-	36, // 108: orka.storage.v1.Sessions.AcquireChatTurn:output_type -> orka.storage.v1.AcquireChatTurnResponse
-	38, // 109: orka.storage.v1.Sessions.ReleaseChatTurn:output_type -> orka.storage.v1.ReleaseChatTurnResponse
-	40, // 110: orka.storage.v1.Sessions.CommitSessionTurn:output_type -> orka.storage.v1.CommitSessionTurnResponse
-	42, // 111: orka.storage.v1.Sessions.AppendMessagesWithLock:output_type -> orka.storage.v1.AppendMessagesWithLockResponse
-	44, // 112: orka.storage.v1.Sessions.UpdateTokenCountsWithLock:output_type -> orka.storage.v1.UpdateTokenCountsWithLockResponse
-	46, // 113: orka.storage.v1.Sessions.ReleaseLockWithTokenUsage:output_type -> orka.storage.v1.ReleaseLockWithTokenUsageResponse
-	49, // 114: orka.storage.v1.Sessions.ReadSessionSoul:output_type -> orka.storage.v1.ReadSessionSoulResponse
-	51, // 115: orka.storage.v1.Sessions.EnsureSessionSoulWithLock:output_type -> orka.storage.v1.EnsureSessionSoulWithLockResponse
-	54, // 116: orka.storage.v1.Sessions.ProjectSessionLineage:output_type -> orka.storage.v1.ProjectSessionLineageResponse
-	56, // 117: orka.storage.v1.Sessions.GetSessionLineage:output_type -> orka.storage.v1.GetSessionLineageResponse
-	59, // 118: orka.storage.v1.Sessions.GetSessionCreatedAt:output_type -> orka.storage.v1.GetSessionCreatedAtResponse
-	61, // 119: orka.storage.v1.Sessions.CreateSessionTurnRecord:output_type -> orka.storage.v1.CreateSessionTurnRecordResponse
-	63, // 120: orka.storage.v1.Sessions.GetSessionTurn:output_type -> orka.storage.v1.GetSessionTurnResponse
-	67, // 121: orka.storage.v1.Sessions.ReadSessionTurnFinalizationBasis:output_type -> orka.storage.v1.ReadSessionTurnFinalizationBasisResponse
-	71, // 122: orka.storage.v1.Sessions.CommitSealedSessionTurnFinalization:output_type -> orka.storage.v1.CommitSealedSessionTurnFinalizationResponse
-	73, // 123: orka.storage.v1.Sessions.ActivateSessionTurnProjection:output_type -> orka.storage.v1.ActivateSessionTurnProjectionResponse
-	94, // [94:124] is the sub-list for method output_type
-	64, // [64:94] is the sub-list for method input_type
-	64, // [64:64] is the sub-list for extension type_name
-	64, // [64:64] is the sub-list for extension extendee
-	0,  // [0:64] is the sub-list for field type_name
+	85,  // 0: orka.storage.v1.SessionMessage.input:type_name -> orka.storage.v1.JSONValue
+	85,  // 1: orka.storage.v1.SessionMessage.tool_calls:type_name -> orka.storage.v1.JSONValue
+	84,  // 2: orka.storage.v1.SessionMessage.metadata:type_name -> orka.storage.v1.SessionMessage.MetadataEntry
+	86,  // 3: orka.storage.v1.SessionMessage.timestamp:type_name -> google.protobuf.Timestamp
+	86,  // 4: orka.storage.v1.SessionRecord.created_at:type_name -> google.protobuf.Timestamp
+	86,  // 5: orka.storage.v1.SessionRecord.updated_at:type_name -> google.protobuf.Timestamp
+	0,   // 6: orka.storage.v1.SessionRecord.messages:type_name -> orka.storage.v1.SessionMessage
+	1,   // 7: orka.storage.v1.CreateSessionRequest.session:type_name -> orka.storage.v1.SessionRecord
+	1,   // 8: orka.storage.v1.GetSessionResponse.session:type_name -> orka.storage.v1.SessionRecord
+	86,  // 9: orka.storage.v1.SessionMetadata.created_at:type_name -> google.protobuf.Timestamp
+	86,  // 10: orka.storage.v1.SessionMetadata.updated_at:type_name -> google.protobuf.Timestamp
+	7,   // 11: orka.storage.v1.ListSessionsResponse.sessions:type_name -> orka.storage.v1.SessionMetadata
+	86,  // 12: orka.storage.v1.SessionPageCursor.created_at:type_name -> google.protobuf.Timestamp
+	9,   // 13: orka.storage.v1.ListSessionsPageRequest.after:type_name -> orka.storage.v1.SessionPageCursor
+	7,   // 14: orka.storage.v1.ListSessionsPageResponse.items:type_name -> orka.storage.v1.SessionMetadata
+	86,  // 15: orka.storage.v1.DeleteSessionRequest.now:type_name -> google.protobuf.Timestamp
+	86,  // 16: orka.storage.v1.AcquireLockRequest.now:type_name -> google.protobuf.Timestamp
+	86,  // 17: orka.storage.v1.IsLockedRequest.now:type_name -> google.protobuf.Timestamp
+	0,   // 18: orka.storage.v1.AppendMessagesRequest.messages:type_name -> orka.storage.v1.SessionMessage
+	0,   // 19: orka.storage.v1.LoadTranscriptResponse.messages:type_name -> orka.storage.v1.SessionMessage
+	0,   // 20: orka.storage.v1.LoadTranscriptThroughResponse.messages:type_name -> orka.storage.v1.SessionMessage
+	26,  // 21: orka.storage.v1.TranscriptSearchFilter.history_bounds:type_name -> orka.storage.v1.TranscriptSearchHistoryBound
+	27,  // 22: orka.storage.v1.SearchTranscriptRequest.filter:type_name -> orka.storage.v1.TranscriptSearchFilter
+	86,  // 23: orka.storage.v1.TranscriptSearchResult.created_at:type_name -> google.protobuf.Timestamp
+	29,  // 24: orka.storage.v1.SearchTranscriptResponse.results:type_name -> orka.storage.v1.TranscriptSearchResult
+	1,   // 25: orka.storage.v1.AcquireChatTurnRequest.session:type_name -> orka.storage.v1.SessionRecord
+	86,  // 26: orka.storage.v1.AcquireChatTurnRequest.expires_at:type_name -> google.protobuf.Timestamp
+	86,  // 27: orka.storage.v1.AcquireChatTurnRequest.now:type_name -> google.protobuf.Timestamp
+	1,   // 28: orka.storage.v1.CommitSessionTurnRequest.session:type_name -> orka.storage.v1.SessionRecord
+	0,   // 29: orka.storage.v1.CommitSessionTurnRequest.messages:type_name -> orka.storage.v1.SessionMessage
+	86,  // 30: orka.storage.v1.CommitSessionTurnRequest.now:type_name -> google.protobuf.Timestamp
+	57,  // 31: orka.storage.v1.AppendMessagesWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
+	0,   // 32: orka.storage.v1.AppendMessagesWithLockRequest.messages:type_name -> orka.storage.v1.SessionMessage
+	57,  // 33: orka.storage.v1.UpdateTokenCountsWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
+	57,  // 34: orka.storage.v1.ReleaseLockWithTokenUsageRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
+	48,  // 35: orka.storage.v1.ReadSessionSoulResponse.state:type_name -> orka.storage.v1.SessionSoulState
+	57,  // 36: orka.storage.v1.EnsureSessionSoulWithLockRequest.owner:type_name -> orka.storage.v1.SessionOwnerWrite
+	86,  // 37: orka.storage.v1.SessionLineage.created_at:type_name -> google.protobuf.Timestamp
+	86,  // 38: orka.storage.v1.SessionLineage.updated_at:type_name -> google.protobuf.Timestamp
+	52,  // 39: orka.storage.v1.ProjectSessionLineageRequest.lineage:type_name -> orka.storage.v1.SessionLineage
+	52,  // 40: orka.storage.v1.ProjectSessionLineageResponse.lineage:type_name -> orka.storage.v1.SessionLineage
+	52,  // 41: orka.storage.v1.GetSessionLineageResponse.lineage:type_name -> orka.storage.v1.SessionLineage
+	86,  // 42: orka.storage.v1.SessionOwnerWrite.now:type_name -> google.protobuf.Timestamp
+	86,  // 43: orka.storage.v1.GetSessionCreatedAtResponse.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 44: orka.storage.v1.CreateSessionTurnRecordRequest.turn:type_name -> orka.storage.v1.SessionTurn
+	88,  // 45: orka.storage.v1.CreateSessionTurnRecordRequest.fence:type_name -> orka.storage.v1.ControllerEpochFence
+	87,  // 46: orka.storage.v1.CreateSessionTurnRecordResponse.turn:type_name -> orka.storage.v1.SessionTurn
+	87,  // 47: orka.storage.v1.GetSessionTurnResponse.turn:type_name -> orka.storage.v1.SessionTurn
+	87,  // 48: orka.storage.v1.SessionTurnFinalizationBasis.turn:type_name -> orka.storage.v1.SessionTurn
+	64,  // 49: orka.storage.v1.SessionTurnFinalizationBasis.native_session:type_name -> orka.storage.v1.SealedNativeSession
+	65,  // 50: orka.storage.v1.ReadSessionTurnFinalizationBasisResponse.basis:type_name -> orka.storage.v1.SessionTurnFinalizationBasis
+	64,  // 51: orka.storage.v1.SealedNativeSessionFinalization.record:type_name -> orka.storage.v1.SealedNativeSession
+	89,  // 52: orka.storage.v1.SealedSessionTurnFinalization.key:type_name -> orka.storage.v1.SessionTurnKey
+	88,  // 53: orka.storage.v1.SealedSessionTurnFinalization.fence:type_name -> orka.storage.v1.ControllerEpochFence
+	90,  // 54: orka.storage.v1.SealedSessionTurnFinalization.publication_receipt:type_name -> orka.storage.v1.PublicationReceipt
+	91,  // 55: orka.storage.v1.SealedSessionTurnFinalization.projection:type_name -> orka.storage.v1.OutboxProjection
+	86,  // 56: orka.storage.v1.SealedSessionTurnFinalization.finalized_at:type_name -> google.protobuf.Timestamp
+	68,  // 57: orka.storage.v1.SealedSessionTurnFinalization.native_session:type_name -> orka.storage.v1.SealedNativeSessionFinalization
+	69,  // 58: orka.storage.v1.CommitSealedSessionTurnFinalizationRequest.finalization:type_name -> orka.storage.v1.SealedSessionTurnFinalization
+	87,  // 59: orka.storage.v1.CommitSealedSessionTurnFinalizationResponse.turn:type_name -> orka.storage.v1.SessionTurn
+	88,  // 60: orka.storage.v1.ActivateSessionTurnProjectionRequest.fence:type_name -> orka.storage.v1.ControllerEpochFence
+	86,  // 61: orka.storage.v1.ActivateSessionTurnProjectionRequest.available_at:type_name -> google.protobuf.Timestamp
+	86,  // 62: orka.storage.v1.ActivateSessionTurnProjectionRequest.updated_at:type_name -> google.protobuf.Timestamp
+	91,  // 63: orka.storage.v1.ActivateSessionTurnProjectionResponse.projection:type_name -> orka.storage.v1.OutboxProjection
+	64,  // 64: orka.storage.v1.GetSealedNativeSessionResponse.session:type_name -> orka.storage.v1.SealedNativeSession
+	64,  // 65: orka.storage.v1.SaveSealedNativeSessionRequest.record:type_name -> orka.storage.v1.SealedNativeSession
+	86,  // 66: orka.storage.v1.NativeSessionImportReceipt.created_at:type_name -> google.protobuf.Timestamp
+	64,  // 67: orka.storage.v1.StageSealedNativeSessionImportRequest.record:type_name -> orka.storage.v1.SealedNativeSession
+	78,  // 68: orka.storage.v1.StageSealedNativeSessionImportRequest.receipt:type_name -> orka.storage.v1.NativeSessionImportReceipt
+	78,  // 69: orka.storage.v1.StageSealedNativeSessionImportResponse.receipt:type_name -> orka.storage.v1.NativeSessionImportReceipt
+	64,  // 70: orka.storage.v1.SealedNativeSessionPage.sessions:type_name -> orka.storage.v1.SealedNativeSession
+	81,  // 71: orka.storage.v1.ListSealedNativeSessionsResponse.page:type_name -> orka.storage.v1.SealedNativeSessionPage
+	2,   // 72: orka.storage.v1.Sessions.CreateSession:input_type -> orka.storage.v1.CreateSessionRequest
+	4,   // 73: orka.storage.v1.Sessions.GetSession:input_type -> orka.storage.v1.GetSessionRequest
+	6,   // 74: orka.storage.v1.Sessions.ListSessions:input_type -> orka.storage.v1.ListSessionsRequest
+	10,  // 75: orka.storage.v1.Sessions.ListSessionsPage:input_type -> orka.storage.v1.ListSessionsPageRequest
+	12,  // 76: orka.storage.v1.Sessions.DeleteSession:input_type -> orka.storage.v1.DeleteSessionRequest
+	14,  // 77: orka.storage.v1.Sessions.AcquireLock:input_type -> orka.storage.v1.AcquireLockRequest
+	16,  // 78: orka.storage.v1.Sessions.ReleaseLock:input_type -> orka.storage.v1.ReleaseLockRequest
+	18,  // 79: orka.storage.v1.Sessions.IsLocked:input_type -> orka.storage.v1.IsLockedRequest
+	20,  // 80: orka.storage.v1.Sessions.AppendMessages:input_type -> orka.storage.v1.AppendMessagesRequest
+	22,  // 81: orka.storage.v1.Sessions.LoadTranscript:input_type -> orka.storage.v1.LoadTranscriptRequest
+	24,  // 82: orka.storage.v1.Sessions.LoadTranscriptThrough:input_type -> orka.storage.v1.LoadTranscriptThroughRequest
+	28,  // 83: orka.storage.v1.Sessions.SearchTranscript:input_type -> orka.storage.v1.SearchTranscriptRequest
+	31,  // 84: orka.storage.v1.Sessions.UpdateTokenCounts:input_type -> orka.storage.v1.UpdateTokenCountsRequest
+	33,  // 85: orka.storage.v1.Sessions.GetSessionType:input_type -> orka.storage.v1.GetSessionTypeRequest
+	35,  // 86: orka.storage.v1.Sessions.AcquireChatTurn:input_type -> orka.storage.v1.AcquireChatTurnRequest
+	37,  // 87: orka.storage.v1.Sessions.ReleaseChatTurn:input_type -> orka.storage.v1.ReleaseChatTurnRequest
+	39,  // 88: orka.storage.v1.Sessions.CommitSessionTurn:input_type -> orka.storage.v1.CommitSessionTurnRequest
+	41,  // 89: orka.storage.v1.Sessions.AppendMessagesWithLock:input_type -> orka.storage.v1.AppendMessagesWithLockRequest
+	43,  // 90: orka.storage.v1.Sessions.UpdateTokenCountsWithLock:input_type -> orka.storage.v1.UpdateTokenCountsWithLockRequest
+	45,  // 91: orka.storage.v1.Sessions.ReleaseLockWithTokenUsage:input_type -> orka.storage.v1.ReleaseLockWithTokenUsageRequest
+	47,  // 92: orka.storage.v1.Sessions.ReadSessionSoul:input_type -> orka.storage.v1.ReadSessionSoulRequest
+	50,  // 93: orka.storage.v1.Sessions.EnsureSessionSoulWithLock:input_type -> orka.storage.v1.EnsureSessionSoulWithLockRequest
+	53,  // 94: orka.storage.v1.Sessions.ProjectSessionLineage:input_type -> orka.storage.v1.ProjectSessionLineageRequest
+	55,  // 95: orka.storage.v1.Sessions.GetSessionLineage:input_type -> orka.storage.v1.GetSessionLineageRequest
+	58,  // 96: orka.storage.v1.Sessions.GetSessionCreatedAt:input_type -> orka.storage.v1.GetSessionCreatedAtRequest
+	60,  // 97: orka.storage.v1.Sessions.CreateSessionTurnRecord:input_type -> orka.storage.v1.CreateSessionTurnRecordRequest
+	62,  // 98: orka.storage.v1.Sessions.GetSessionTurn:input_type -> orka.storage.v1.GetSessionTurnRequest
+	66,  // 99: orka.storage.v1.Sessions.ReadSessionTurnFinalizationBasis:input_type -> orka.storage.v1.ReadSessionTurnFinalizationBasisRequest
+	70,  // 100: orka.storage.v1.Sessions.CommitSealedSessionTurnFinalization:input_type -> orka.storage.v1.CommitSealedSessionTurnFinalizationRequest
+	72,  // 101: orka.storage.v1.Sessions.ActivateSessionTurnProjection:input_type -> orka.storage.v1.ActivateSessionTurnProjectionRequest
+	74,  // 102: orka.storage.v1.Sessions.GetSealedNativeSession:input_type -> orka.storage.v1.GetSealedNativeSessionRequest
+	76,  // 103: orka.storage.v1.Sessions.SaveSealedNativeSession:input_type -> orka.storage.v1.SaveSealedNativeSessionRequest
+	79,  // 104: orka.storage.v1.Sessions.StageSealedNativeSessionImport:input_type -> orka.storage.v1.StageSealedNativeSessionImportRequest
+	82,  // 105: orka.storage.v1.Sessions.ListSealedNativeSessions:input_type -> orka.storage.v1.ListSealedNativeSessionsRequest
+	3,   // 106: orka.storage.v1.Sessions.CreateSession:output_type -> orka.storage.v1.CreateSessionResponse
+	5,   // 107: orka.storage.v1.Sessions.GetSession:output_type -> orka.storage.v1.GetSessionResponse
+	8,   // 108: orka.storage.v1.Sessions.ListSessions:output_type -> orka.storage.v1.ListSessionsResponse
+	11,  // 109: orka.storage.v1.Sessions.ListSessionsPage:output_type -> orka.storage.v1.ListSessionsPageResponse
+	13,  // 110: orka.storage.v1.Sessions.DeleteSession:output_type -> orka.storage.v1.DeleteSessionResponse
+	15,  // 111: orka.storage.v1.Sessions.AcquireLock:output_type -> orka.storage.v1.AcquireLockResponse
+	17,  // 112: orka.storage.v1.Sessions.ReleaseLock:output_type -> orka.storage.v1.ReleaseLockResponse
+	19,  // 113: orka.storage.v1.Sessions.IsLocked:output_type -> orka.storage.v1.IsLockedResponse
+	21,  // 114: orka.storage.v1.Sessions.AppendMessages:output_type -> orka.storage.v1.AppendMessagesResponse
+	23,  // 115: orka.storage.v1.Sessions.LoadTranscript:output_type -> orka.storage.v1.LoadTranscriptResponse
+	25,  // 116: orka.storage.v1.Sessions.LoadTranscriptThrough:output_type -> orka.storage.v1.LoadTranscriptThroughResponse
+	30,  // 117: orka.storage.v1.Sessions.SearchTranscript:output_type -> orka.storage.v1.SearchTranscriptResponse
+	32,  // 118: orka.storage.v1.Sessions.UpdateTokenCounts:output_type -> orka.storage.v1.UpdateTokenCountsResponse
+	34,  // 119: orka.storage.v1.Sessions.GetSessionType:output_type -> orka.storage.v1.GetSessionTypeResponse
+	36,  // 120: orka.storage.v1.Sessions.AcquireChatTurn:output_type -> orka.storage.v1.AcquireChatTurnResponse
+	38,  // 121: orka.storage.v1.Sessions.ReleaseChatTurn:output_type -> orka.storage.v1.ReleaseChatTurnResponse
+	40,  // 122: orka.storage.v1.Sessions.CommitSessionTurn:output_type -> orka.storage.v1.CommitSessionTurnResponse
+	42,  // 123: orka.storage.v1.Sessions.AppendMessagesWithLock:output_type -> orka.storage.v1.AppendMessagesWithLockResponse
+	44,  // 124: orka.storage.v1.Sessions.UpdateTokenCountsWithLock:output_type -> orka.storage.v1.UpdateTokenCountsWithLockResponse
+	46,  // 125: orka.storage.v1.Sessions.ReleaseLockWithTokenUsage:output_type -> orka.storage.v1.ReleaseLockWithTokenUsageResponse
+	49,  // 126: orka.storage.v1.Sessions.ReadSessionSoul:output_type -> orka.storage.v1.ReadSessionSoulResponse
+	51,  // 127: orka.storage.v1.Sessions.EnsureSessionSoulWithLock:output_type -> orka.storage.v1.EnsureSessionSoulWithLockResponse
+	54,  // 128: orka.storage.v1.Sessions.ProjectSessionLineage:output_type -> orka.storage.v1.ProjectSessionLineageResponse
+	56,  // 129: orka.storage.v1.Sessions.GetSessionLineage:output_type -> orka.storage.v1.GetSessionLineageResponse
+	59,  // 130: orka.storage.v1.Sessions.GetSessionCreatedAt:output_type -> orka.storage.v1.GetSessionCreatedAtResponse
+	61,  // 131: orka.storage.v1.Sessions.CreateSessionTurnRecord:output_type -> orka.storage.v1.CreateSessionTurnRecordResponse
+	63,  // 132: orka.storage.v1.Sessions.GetSessionTurn:output_type -> orka.storage.v1.GetSessionTurnResponse
+	67,  // 133: orka.storage.v1.Sessions.ReadSessionTurnFinalizationBasis:output_type -> orka.storage.v1.ReadSessionTurnFinalizationBasisResponse
+	71,  // 134: orka.storage.v1.Sessions.CommitSealedSessionTurnFinalization:output_type -> orka.storage.v1.CommitSealedSessionTurnFinalizationResponse
+	73,  // 135: orka.storage.v1.Sessions.ActivateSessionTurnProjection:output_type -> orka.storage.v1.ActivateSessionTurnProjectionResponse
+	75,  // 136: orka.storage.v1.Sessions.GetSealedNativeSession:output_type -> orka.storage.v1.GetSealedNativeSessionResponse
+	77,  // 137: orka.storage.v1.Sessions.SaveSealedNativeSession:output_type -> orka.storage.v1.SaveSealedNativeSessionResponse
+	80,  // 138: orka.storage.v1.Sessions.StageSealedNativeSessionImport:output_type -> orka.storage.v1.StageSealedNativeSessionImportResponse
+	83,  // 139: orka.storage.v1.Sessions.ListSealedNativeSessions:output_type -> orka.storage.v1.ListSealedNativeSessionsResponse
+	106, // [106:140] is the sub-list for method output_type
+	72,  // [72:106] is the sub-list for method input_type
+	72,  // [72:72] is the sub-list for extension type_name
+	72,  // [72:72] is the sub-list for extension extendee
+	0,   // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_orka_storage_v1_sessions_proto_init() }
@@ -5148,7 +5749,7 @@ func file_orka_storage_v1_sessions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orka_storage_v1_sessions_proto_rawDesc), len(file_orka_storage_v1_sessions_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   75,
+			NumMessages:   85,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

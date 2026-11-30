@@ -49,6 +49,13 @@ var wireMethods = []string{
 	"GetLatestExecutionEventSeqs",
 	"ListExecutionEvents",
 	"ListSessionExecutionEvents",
+	"CountAgentExecutionSnapshotReferences",
+	"CreateSealedAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshots",
+	"GetSealedAgentExecutionSnapshot",
+	"ListAgentExecutionSnapshotMetadataBefore",
+	"ListSealedAgentExecutionSnapshots",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
@@ -84,12 +91,14 @@ var wireMethods = []string{
 	"CreateSessionTurnRecord",
 	"DeleteSession",
 	"EnsureSessionSoulWithLock",
+	"GetSealedNativeSession",
 	"GetSession",
 	"GetSessionCreatedAt",
 	"GetSessionLineage",
 	"GetSessionTurn",
 	"GetSessionType",
 	"IsLocked",
+	"ListSealedNativeSessions",
 	"ListSessions",
 	"ListSessionsPage",
 	"LoadTranscript",
@@ -100,7 +109,9 @@ var wireMethods = []string{
 	"ReleaseChatTurn",
 	"ReleaseLock",
 	"ReleaseLockWithTokenUsage",
+	"SaveSealedNativeSession",
 	"SearchTranscript",
+	"StageSealedNativeSessionImport",
 	"UpdateTokenCounts",
 	"UpdateTokenCountsWithLock",
 	"LinkUsagePullRequest",
@@ -328,6 +339,44 @@ func (p *recordingProvider) ListSessionExecutionEvents(ctx context.Context, filt
 	return resultAs[[]storagev1.SessionExecutionEvent](results, 0), resultAs[int64](results, 1), err
 }
 
+func (p *recordingProvider) CountAgentExecutionSnapshotReferences(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (storagev1.AgentExecutionSnapshotReferenceCounts, error) {
+	results, err := p.called(ctx, "CountAgentExecutionSnapshotReferences", key)
+	return resultAs[storagev1.AgentExecutionSnapshotReferenceCounts](results, 0), err
+}
+
+func (p *recordingProvider) CreateSealedAgentExecutionSnapshot(ctx context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
+	results, err := p.called(ctx, "CreateSealedAgentExecutionSnapshot", snapshot)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) error {
+	results, err := p.called(ctx, "DeleteAgentExecutionSnapshot", key)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteAgentExecutionSnapshots(ctx context.Context, taskUID string) error {
+	results, err := p.called(ctx, "DeleteAgentExecutionSnapshots", taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetSealedAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (*storagev1.SealedAgentExecutionSnapshot, error) {
+	results, err := p.called(ctx, "GetSealedAgentExecutionSnapshot", key)
+	return resultAs[*storagev1.SealedAgentExecutionSnapshot](results, 0), err
+}
+
+func (p *recordingProvider) ListAgentExecutionSnapshotMetadataBefore(ctx context.Context, cutoff time.Time) ([]storagev1.AgentExecutionSnapshotMetadata, error) {
+	results, err := p.called(ctx, "ListAgentExecutionSnapshotMetadataBefore", cutoff)
+	return resultAs[[]storagev1.AgentExecutionSnapshotMetadata](results, 0), err
+}
+
+func (p *recordingProvider) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	results, err := p.called(ctx, "ListSealedAgentExecutionSnapshots", cursor, limit)
+	return resultAs[*storagev1.SealedAgentExecutionSnapshotPage](results, 0), err
+}
+
 func (p *recordingProvider) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
 	results, err := p.called(ctx, "ConsumeMessages", request)
 	return resultAs[[]storagev1.Message](results, 0), err
@@ -520,6 +569,11 @@ func (p *recordingProvider) EnsureSessionSoulWithLock(ctx context.Context, owner
 	return err
 }
 
+func (p *recordingProvider) GetSealedNativeSession(ctx context.Context, namespace string, sessionName string, sessionUID string) (*storagev1.SealedNativeSession, error) {
+	results, err := p.called(ctx, "GetSealedNativeSession", namespace, sessionName, sessionUID)
+	return resultAs[*storagev1.SealedNativeSession](results, 0), err
+}
+
 func (p *recordingProvider) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
 	results, err := p.called(ctx, "GetSession", namespace, name)
 	return resultAs[*storagev1.SessionRecord](results, 0), err
@@ -548,6 +602,11 @@ func (p *recordingProvider) GetSessionType(ctx context.Context, namespace string
 func (p *recordingProvider) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
 	results, err := p.called(ctx, "IsLocked", namespace, name, currentTask, currentTaskUID, now)
 	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	results, err := p.called(ctx, "ListSealedNativeSessions", cursor, limit)
+	return resultAs[*storagev1.SealedNativeSessionPage](results, 0), err
 }
 
 func (p *recordingProvider) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
@@ -603,9 +662,20 @@ func (p *recordingProvider) ReleaseLockWithTokenUsage(ctx context.Context, owner
 	return err
 }
 
+func (p *recordingProvider) SaveSealedNativeSession(ctx context.Context, request storagev1.SaveSealedNativeSessionRequest) error {
+	results, err := p.called(ctx, "SaveSealedNativeSession", request)
+	_ = results
+	return err
+}
+
 func (p *recordingProvider) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
 	results, err := p.called(ctx, "SearchTranscript", filter)
 	return resultAs[[]storagev1.TranscriptSearchResult](results, 0), err
+}
+
+func (p *recordingProvider) StageSealedNativeSessionImport(ctx context.Context, request storagev1.StageSealedNativeSessionImportRequest) (*storagev1.NativeSessionImportReceipt, error) {
+	results, err := p.called(ctx, "StageSealedNativeSessionImport", request)
+	return resultAs[*storagev1.NativeSessionImportReceipt](results, 0), err
 }
 
 func (p *recordingProvider) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {

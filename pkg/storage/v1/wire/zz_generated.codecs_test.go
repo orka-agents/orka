@@ -44,6 +44,39 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "AgentExecutionSnapshotKey",
+		goType:  reflect.TypeFor[storagev1.AgentExecutionSnapshotKey](),
+		newWire: func() proto.Message { return &storagepb.AgentExecutionSnapshotKey{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireAgentExecutionSnapshotKey(value.(storagev1.AgentExecutionSnapshotKey))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireAgentExecutionSnapshotKey(message.(*storagepb.AgentExecutionSnapshotKey), exact)
+		},
+	},
+	{
+		name:    "AgentExecutionSnapshotMetadata",
+		goType:  reflect.TypeFor[storagev1.AgentExecutionSnapshotMetadata](),
+		newWire: func() proto.Message { return &storagepb.AgentExecutionSnapshotMetadata{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireAgentExecutionSnapshotMetadata(value.(storagev1.AgentExecutionSnapshotMetadata))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireAgentExecutionSnapshotMetadata(message.(*storagepb.AgentExecutionSnapshotMetadata), exact)
+		},
+	},
+	{
+		name:    "AgentExecutionSnapshotReferenceCounts",
+		goType:  reflect.TypeFor[storagev1.AgentExecutionSnapshotReferenceCounts](),
+		newWire: func() proto.Message { return &storagepb.AgentExecutionSnapshotReferenceCounts{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireAgentExecutionSnapshotReferenceCounts(value.(storagev1.AgentExecutionSnapshotReferenceCounts))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireAgentExecutionSnapshotReferenceCounts(message.(*storagepb.AgentExecutionSnapshotReferenceCounts), exact)
+		},
+	},
+	{
 		name:    "ArtifactKey",
 		goType:  reflect.TypeFor[storagev1.ArtifactKey](),
 		newWire: func() proto.Message { return &storagepb.ArtifactKey{} },
@@ -338,6 +371,17 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "NativeSessionImportReceipt",
+		goType:  reflect.TypeFor[storagev1.NativeSessionImportReceipt](),
+		newWire: func() proto.Message { return &storagepb.NativeSessionImportReceipt{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireNativeSessionImportReceipt(value.(storagev1.NativeSessionImportReceipt))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireNativeSessionImportReceipt(message.(*storagepb.NativeSessionImportReceipt), exact)
+		},
+	},
+	{
 		name:    "OperationOutcome",
 		goType:  reflect.TypeFor[storagev1.OperationOutcome](),
 		newWire: func() proto.Message { return &storagepb.OperationOutcome{} },
@@ -484,6 +528,39 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "SaveSealedNativeSessionRequest",
+		goType:  reflect.TypeFor[storagev1.SaveSealedNativeSessionRequest](),
+		newWire: func() proto.Message { return &storagepb.SaveSealedNativeSessionRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSaveSealedNativeSessionRequest(value.(storagev1.SaveSealedNativeSessionRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSaveSealedNativeSessionRequest(message.(*storagepb.SaveSealedNativeSessionRequest), exact)
+		},
+	},
+	{
+		name:    "SealedAgentExecutionSnapshot",
+		goType:  reflect.TypeFor[storagev1.SealedAgentExecutionSnapshot](),
+		newWire: func() proto.Message { return &storagepb.SealedAgentExecutionSnapshot{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedAgentExecutionSnapshot(value.(storagev1.SealedAgentExecutionSnapshot))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedAgentExecutionSnapshot(message.(*storagepb.SealedAgentExecutionSnapshot), exact)
+		},
+	},
+	{
+		name:    "SealedAgentExecutionSnapshotPage",
+		goType:  reflect.TypeFor[storagev1.SealedAgentExecutionSnapshotPage](),
+		newWire: func() proto.Message { return &storagepb.SealedAgentExecutionSnapshotPage{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedAgentExecutionSnapshotPage(value.(storagev1.SealedAgentExecutionSnapshotPage))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedAgentExecutionSnapshotPage(message.(*storagepb.SealedAgentExecutionSnapshotPage), exact)
+		},
+	},
+	{
 		name:    "SealedNativeSession",
 		goType:  reflect.TypeFor[storagev1.SealedNativeSession](),
 		newWire: func() proto.Message { return &storagepb.SealedNativeSession{} },
@@ -503,6 +580,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireSealedNativeSessionFinalization(message.(*storagepb.SealedNativeSessionFinalization), exact)
+		},
+	},
+	{
+		name:    "SealedNativeSessionPage",
+		goType:  reflect.TypeFor[storagev1.SealedNativeSessionPage](),
+		newWire: func() proto.Message { return &storagepb.SealedNativeSessionPage{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedNativeSessionPage(value.(storagev1.SealedNativeSessionPage))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedNativeSessionPage(message.(*storagepb.SealedNativeSessionPage), exact)
 		},
 	},
 	{
@@ -680,6 +768,17 @@ var recordCodecs = []recordCodec{
 		toWire:  func(value any) (proto.Message, error) { return toWireSessionTurnKey(value.(storagev1.SessionTurnKey)) },
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireSessionTurnKey(message.(*storagepb.SessionTurnKey), exact)
+		},
+	},
+	{
+		name:    "StageSealedNativeSessionImportRequest",
+		goType:  reflect.TypeFor[storagev1.StageSealedNativeSessionImportRequest](),
+		newWire: func() proto.Message { return &storagepb.StageSealedNativeSessionImportRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireStageSealedNativeSessionImportRequest(value.(storagev1.StageSealedNativeSessionImportRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireStageSealedNativeSessionImportRequest(message.(*storagepb.StageSealedNativeSessionImportRequest), exact)
 		},
 	},
 	{
