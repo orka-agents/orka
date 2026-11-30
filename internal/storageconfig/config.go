@@ -58,7 +58,26 @@ type TLSConfig struct {
 }
 
 type ClientAuth struct {
-	BearerTokenSecretRef *SecretKeyRef `json:"bearerTokenSecretRef,omitempty"`
+	BearerTokenSecretRef *SecretKeyRef            `json:"bearerTokenSecretRef,omitempty"`
+	ServiceAccountToken  *ServiceAccountTokenAuth `json:"serviceAccountToken,omitempty"`
+}
+
+type ServiceAccountTokenAuth struct {
+	Audience          string `json:"audience"`
+	ExpirationSeconds int64  `json:"expirationSeconds"`
+	TokenPath         string `json:"tokenPath"`
+}
+
+const (
+	DefaultServiceAccountTokenExpirationSeconds int64 = 3600
+	MinServiceAccountTokenExpirationSeconds     int64 = 600
+	MaxServiceAccountTokenExpirationSeconds     int64 = 1 << 32
+	MaxServiceAccountTokenAudienceLength              = 253
+	MaxServiceAccountTokenPathLength                  = 1024
+)
+
+func DefaultServiceAccountTokenAudience(adapter string) string {
+	return "orka.ai/storage/" + adapter
 }
 
 type SecretKeyRef struct {
