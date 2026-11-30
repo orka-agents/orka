@@ -710,7 +710,7 @@ func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) s
 	if s.proxy != nil {
 		values = append(values, string(s.proxy.upstreamToken))
 	}
-	return sanitizeProviderUpstreamDetail(newCredentialRedactor(values...).replace(detail))
+	return sanitizeProviderUpstreamDetail(newCredentialRedactor(values...).replace(printableProviderUpstreamText(detail)))
 }
 
 func (s *providerProxySession) attachInferenceFailureDetail(promptID string, class providerRequestClass, seq uint64, detail string) {
@@ -781,7 +781,7 @@ func (s *providerProxySession) unrecoveredUpstreamFailure(promptID string) (prov
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
 
-func sanitizeProviderUpstreamDetail(detail string) string {
+func printableProviderUpstreamText(detail string) string {
 	var printable strings.Builder
 	for _, r := range detail {
 		switch {
@@ -791,7 +791,11 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 			printable.WriteRune(r)
 		}
 	}
-	fields := strings.Fields(printable.String())
+	return printable.String()
+}
+
+func sanitizeProviderUpstreamDetail(detail string) string {
+	fields := strings.Fields(printableProviderUpstreamText(detail))
 	kept := fields[:0]
 	for _, field := range fields {
 		if strings.Contains(field, providerProxyPathPrefix) {

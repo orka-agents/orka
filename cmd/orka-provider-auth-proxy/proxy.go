@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -267,7 +268,7 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := providerproxy.StreamBoundedResponse(w, response.Body, p.maxResponseBytes, flusher); err != nil {
 		if r.Context().Err() == nil {
-			p.logUpstreamFailure(r, "response stream aborted", err)
+			p.logUpstreamFailure(r, "response stream aborted", upstreamErrorCause(err))
 		}
 		panic(http.ErrAbortHandler)
 	}
@@ -277,11 +278,38 @@ func (p *providerAuthProxy) logUpstreamFailure(r *http.Request, failure string, 
 	p.failureLog.Printf("provider upstream %s: %s %q: %v", failure, r.Method, r.URL.Path, cause)
 }
 
-func upstreamErrorCause(err error) error {
-	if urlErr, ok := errors.AsType[*url.Error](err); ok {
-		return urlErr.Err
+const withheldUpstreamErrorCause = "unrecognized error (details withheld)"
+
+func upstreamErrorCause(err error) string {
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	var opErr *net.OpError
+	var netErr net.Error
+	switch {
+	case errors.Is(err, providerproxy.ErrResponseTooLarge):
+		return providerproxy.ErrResponseTooLarge.Error()
+	case errors.Is(err, providerproxy.ErrDestinationWrite):
+		return providerproxy.ErrDestinationWrite.Error()
+	case errors.Is(err, context.Canceled):
+		return context.Canceled.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded.Error()
+	case errors.As(err, &dnsErr):
+		return dnsErr.Error()
+	case errors.As(err, &certErr):
+		return certErr.Error()
+	case errors.As(err, &recordErr):
+		return recordErr.Error()
+	case errors.As(err, &opErr):
+		return opErr.Error()
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "connection closed before a complete response"
+	default:
+		return withheldUpstreamErrorCause
 	}
-	return err
 }
 
 var knownContentEncodings = map[string]bool{

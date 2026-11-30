@@ -7,9 +7,11 @@ MIT License - see LICENSE file for details.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +25,7 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 	closed.Close()
 	for name, tc := range map[string]struct {
 		upstream         http.HandlerFunc
+		rawResponse      string
 		maxResponseBytes int64
 		want             string
 	}{
@@ -47,11 +50,22 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
 			_, _ = io.WriteString(w, strings.Repeat("x", 16))
-		}, maxResponseBytes: 4, want: `provider upstream response stream aborted: POST "/v1/responses": `},
+		}, maxResponseBytes: 4, want: `provider upstream response stream aborted: POST "/v1/responses": provider upstream response exceeds limit`},
+		"malformed header line": {
+			rawResponse: "HTTP/1.1 200 OK\r\nReflected " + querySecret + "\r\nContent-Length: 0\r\n\r\n",
+			want:        `provider upstream request failed: POST "/v1/responses": ` + withheldUpstreamErrorCause,
+		},
+		"malformed status line": {
+			rawResponse: "HTTP/1.1 " + querySecret + " OK\r\nContent-Length: 0\r\n\r\n",
+			want:        `provider upstream request failed: POST "/v1/responses": ` + withheldUpstreamErrorCause,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			upstreamURL := closedURL
-			if tc.upstream != nil {
+			switch {
+			case tc.rawResponse != "":
+				upstreamURL = rawResponseUpstream(t, tc.rawResponse)
+			case tc.upstream != nil:
 				upstream := httptest.NewServer(tc.upstream)
 				t.Cleanup(upstream.Close)
 				upstreamURL = upstream.URL
@@ -87,4 +101,31 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			}
 		})
 	}
+}
+
+func rawResponseUpstream(t *testing.T, response string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				request, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				_, _ = io.Copy(io.Discard, request.Body)
+				_, _ = io.WriteString(conn, response)
+			}()
+		}
+	}()
+	return "http://" + listener.Addr().String()
 }
