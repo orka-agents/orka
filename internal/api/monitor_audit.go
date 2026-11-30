@@ -15,14 +15,10 @@ import (
 )
 
 const (
-	// repositoryMonitorAuditMaxPages bounds the event pages one audit request
-	// reads to fill a page of decisions; the continue token resumes the rest.
 	repositoryMonitorAuditMaxPages = 20
 	repositoryMonitorAuditMaxLimit = 500
 )
 
-// RepositoryMonitorAuditRecord is one monitor decision joined with the
-// command, Task and GitHub mutation it names.
 type RepositoryMonitorAuditRecord struct {
 	ID         string                              `json:"id"`
 	CreatedAt  time.Time                           `json:"createdAt"`
@@ -41,7 +37,6 @@ type RepositoryMonitorAuditRecord struct {
 	Mutations  []RepositoryMonitorAuditMutationRef `json:"mutations,omitempty"`
 }
 
-// RepositoryMonitorAuditCommandRef names the command behind a decision.
 type RepositoryMonitorAuditCommandRef struct {
 	ID     string `json:"id"`
 	Intent string `json:"intent,omitempty"`
@@ -50,12 +45,10 @@ type RepositoryMonitorAuditCommandRef struct {
 	Status string `json:"status,omitempty"`
 }
 
-// RepositoryMonitorAuditTaskRef names the Task a decision created or settled.
 type RepositoryMonitorAuditTaskRef struct {
 	Name string `json:"name"`
 }
 
-// RepositoryMonitorAuditMutationRef names a GitHub write a decision made.
 type RepositoryMonitorAuditMutationRef struct {
 	ID        string `json:"id"`
 	Operation string `json:"operation,omitempty"`
@@ -63,8 +56,6 @@ type RepositoryMonitorAuditMutationRef struct {
 	GitHubURL string `json:"githubURL,omitempty"`
 }
 
-// ListRepositoryMonitorAudit lists a monitor's decisions in a time window,
-// newest first, each joined with its command, Task and GitHub mutation.
 func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -108,8 +99,6 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	records := make([]RepositoryMonitorAuditRecord, 0, limit)
 	cursor := monitorListCursor(c)
 	for range repositoryMonitorAuditMaxPages {
-		// Each read asks for the room left on the page, so the store's own
-		// cursor resumes exactly where this page stops.
 		events, next, err := h.repositoryMonitorStore.ListMonitorEvents(c.Context(), store.MonitorEventFilter{
 			Namespace:   namespace,
 			MonitorName: monitor.Name,
@@ -138,8 +127,6 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: cursor}})
 }
 
-// parseRepositoryMonitorAuditTime reads a window bound as a duration before
-// now ("24h") or an RFC 3339 time. An empty value is unbounded.
 func parseRepositoryMonitorAuditTime(value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -176,8 +163,6 @@ func parseRepositoryMonitorAuditDecisions(value string) (map[string]struct{}, er
 	return decisions, nil
 }
 
-// repositoryMonitorAuditJoiner resolves the records a decision names, once
-// per request for each command and mutation.
 type repositoryMonitorAuditJoiner struct {
 	store       store.RepositoryMonitorStore
 	namespace   string
@@ -190,7 +175,6 @@ func (j *repositoryMonitorAuditJoiner) record(ctx context.Context, event *store.
 	var metadata map[string]any
 	if strings.TrimSpace(event.MetadataJSON) != "" {
 		if err := json.Unmarshal([]byte(event.MetadataJSON), &metadata); err != nil {
-			// A record that cannot be read records no decision.
 			return RepositoryMonitorAuditRecord{}, false, nil
 		}
 	}
@@ -245,7 +229,6 @@ func (j *repositoryMonitorAuditJoiner) command(ctx context.Context, id string) (
 	case err == nil && command.MonitorName == j.monitorName:
 		ref.Intent, ref.Source, ref.Author, ref.Status = command.Intent, command.Source, command.Author, command.Status
 	case err == nil:
-		// A record of another monitor is not this monitor's to show.
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
 	}
@@ -266,7 +249,6 @@ func (j *repositoryMonitorAuditJoiner) mutation(ctx context.Context, id string) 
 	case err == nil && mutation.MonitorName == j.monitorName:
 		ref.Operation, ref.Status, ref.GitHubURL = mutation.Operation, mutation.Status, mutation.GitHubURL
 	case err == nil:
-		// A record of another monitor is not this monitor's to show.
 	case !errors.Is(err, store.ErrNotFound):
 		return RepositoryMonitorAuditMutationRef{}, err
 	}

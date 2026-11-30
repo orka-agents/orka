@@ -59,8 +59,6 @@ clause that decided it, and the command, Task and GitHub mutation it names.
 	return cmd
 }
 
-// printMonitorAuditTable prints one row per decision. Every cell is
-// sanitized: summaries and refs can carry forge-supplied text.
 func printMonitorAuditTable(w io.Writer, result any) error {
 	items := listItems(result)
 	if len(items) == 0 {
@@ -104,8 +102,6 @@ func monitorAuditItem(item map[string]any) string {
 	return kind + number
 }
 
-// monitorAuditActor shows the command author when a person triggered the
-// decision, and the recording component otherwise.
 func monitorAuditActor(item map[string]any) string {
 	if author := nestedString(item, "command", "author"); author != "" {
 		return author

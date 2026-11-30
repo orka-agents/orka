@@ -32,9 +32,6 @@ func repositoryMonitorAuditTestMonitor(name string) *corev1alpha1.RepositoryMoni
 	}
 }
 
-// seedRepositoryMonitorAudit records, for monitor "audit-monitor", decisions
-// inside and outside a 24h window, a lifecycle event between them, and refs
-// to a command and mutation of its own and a command of another monitor.
 func seedRepositoryMonitorAudit(t *testing.T, handlers *Handlers, now time.Time) {
 	t.Helper()
 	ctx := t.Context()
@@ -119,8 +116,6 @@ func TestRepositoryMonitorAuditJoinsDecisionsInWindow(t *testing.T) {
 	require.Len(t, absolute.Items, 3)
 }
 
-// A page holds at most limit decisions; lifecycle events between them never
-// make a page skip or repeat a decision.
 func TestRepositoryMonitorAuditPagesAcrossLifecycleEvents(t *testing.T) {
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
 		repositoryMonitorAuditTestMonitor("audit-monitor"), repositoryMonitorAuditTestMonitor("other-monitor"))
