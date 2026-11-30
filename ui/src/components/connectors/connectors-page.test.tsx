@@ -230,6 +230,9 @@ describe('ConnectorsPage', () => {
     await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
     expect(completions).toBe(2)
     expect(window.location.hash).toBe('')
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    expect(screen.queryByText(/Could not finish linking/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
   it('keeps the retryable failure and Retry when the user switches namespace after it fails', async () => {

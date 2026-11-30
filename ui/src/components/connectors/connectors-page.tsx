@@ -71,6 +71,7 @@ function useConsentCompletion(namespace: string, search: ConnectorCallbackSearch
       if (linkedIn && linkedIn !== namespace) {
         toast.success(`Linked ${connection.provider} (${connection.mode}) in ${linkedIn}`)
         void invalidate(linkedIn)
+        setNotice(null)
         setNamespace(linkedIn)
         return
       }
