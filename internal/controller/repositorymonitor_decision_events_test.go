@@ -170,6 +170,50 @@ func TestRepositoryMonitorBlockedImplementationRecordsDecisionEvent(t *testing.T
 	}
 }
 
+type repositoryMonitorFailingWorkActionStore struct {
+	store.RepositoryMonitorStore
+	failures int
+}
+
+func (s *repositoryMonitorFailingWorkActionStore) CreateWorkAction(ctx context.Context, action *store.WorkAction) error {
+	if s.failures > 0 {
+		s.failures--
+		return errors.New("work action store unavailable")
+	}
+	return s.RepositoryMonitorStore.CreateWorkAction(ctx, action)
+}
+
+func TestRepositoryMonitorBlockedImplementationEventPrecedesTerminalState(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := &repositoryMonitorFailingWorkActionStore{RepositoryMonitorStore: setupControllerSQLiteStore(t), failures: 1}
+	monitor := repositoryMonitorReviewIngestTestMonitor("blocked-implementation-order")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+	reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
+	command := &store.CommandEvent{ID: "cmd-blocked-order", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(runID string) error {
+		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, SnapshotDigest: "sha256:blocked", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered}
+		run := &store.MonitorRun{ID: runID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 42, StartedAt: time.Now()}
+		_, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
+		return err
+	}
+	if err := attempt("run-first"); err == nil {
+		t.Fatal("processIssueCommandRun() succeeded with a failing work action store")
+	}
+	if blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked); len(blocked) != 1 {
+		t.Fatalf("issue_action_blocked events after a failed work action write = %#v, want the decision recorded first", blocked)
+	}
+	if err := attempt("run-retry"); err != nil {
+		t.Fatalf("retry processIssueCommandRun() error = %v", err)
+	}
+	if blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked); len(blocked) != 1 {
+		t.Fatalf("issue_action_blocked events after the retry = %#v, want one per command and reason", blocked)
+	}
+}
+
 func TestRepositoryMonitorFailedUpdateBranchRecordsDecisionEvent(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -285,6 +329,7 @@ func TestRepositoryMonitorEventPolicyNamesSpecClauses(t *testing.T) {
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.Repair.MaxRepairsPerPR = new(int32(3))
 	monitor.Spec.Policy.ProtectedLabels = []string{"security-sensitive"}
+	monitor.Spec.Policy.AllowedRepositoryPermissions = []string{githubPermissionAdmin}
 	monitor.Spec.Review.RequireGreenCI = true
 	monitor.Spec.Review.MaxRounds = new(int32(4))
 	tests := []struct {
@@ -298,9 +343,14 @@ func TestRepositoryMonitorEventPolicyNamesSpecClauses(t *testing.T) {
 		{name: "repair disabled", metadata: map[string]any{eventReasonField: "repair_disabled"}, want: "spec.repair.enabled=false"},
 		{name: "fork not allowed", metadata: map[string]any{eventReasonField: "fork_pr_repair_not_writable"}, want: "spec.repair.allowForkPullRequests=false"},
 		{name: "fork edits are GitHub state", metadata: map[string]any{eventReasonField: "fork_pr_maintainer_edits_disabled"}},
-		{name: "label actor", metadata: map[string]any{eventReasonField: repositoryMonitorRepairSkipLabelActorNotPermitted}, want: "spec.triggers.github.labels.requireActorPermission=write"},
+		{name: "label actor below the minimum", metadata: map[string]any{eventReasonField: repositoryMonitorRepairSkipLabelActorNotPermitted, repositoryMonitorEventPermissionField: "triage"}, want: "spec.triggers.github.labels.requireActorPermission=write"},
+		{name: "label actor without repository access", metadata: map[string]any{eventReasonField: repositoryMonitorRepairSkipLabelActorNotPermitted, repositoryMonitorEventPermissionField: repositoryMonitorNoRepositoryPermission}, want: "spec.triggers.github.labels.requireActorPermission=write"},
+		{name: "label actor outside the allowlist", metadata: map[string]any{eventReasonField: repositoryMonitorRepairSkipLabelActorNotPermitted, repositoryMonitorEventPermissionField: githubPermissionMaintain}, want: "spec.policy.allowedRepositoryPermissions"},
+		{name: "label actor unresolved", metadata: map[string]any{eventReasonField: repositoryMonitorRepairSkipLabelActorNotPermitted}},
 		{name: "protected label", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonBlockedLabel, objectLabelsField: []any{"Security-Sensitive"}}, want: "spec.policy.protectedLabels"},
 		{name: "pause label", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonBlockedLabel, objectLabelsField: []string{"orka:pause"}}, want: "spec.policy.pauseLabels"},
+		{name: "pause label listed before a protected label", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonBlockedLabel, objectLabelsField: []string{"orka:pause", "security-sensitive"}}, want: "spec.policy.pauseLabels"},
+		{name: "protected label listed before a pause label", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonBlockedLabel, objectLabelsField: []string{"security-sensitive", "orka:pause"}}, want: "spec.policy.protectedLabels"},
 		{name: "publication protected label", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipBlockedLabel, repositoryMonitorEventLabelField: "security-sensitive"}, want: "spec.policy.protectedLabels"},
 		{name: "publication pause label", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipBlockedLabel, repositoryMonitorEventLabelField: "orka:pause"}, want: "spec.policy.pauseLabels"},
 		{name: "publication draft", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipDraftPR}, want: "spec.targets.pullRequests.includeDrafts=false"},

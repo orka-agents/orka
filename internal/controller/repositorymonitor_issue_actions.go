@@ -339,31 +339,16 @@ func repositoryMonitorRequirePlan(monitor *corev1alpha1.RepositoryMonitor) bool 
 
 func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, owner, repository, planID string) (int, error) {
 	if !repositoryMonitorIssuePhaseEnabled(monitor, repositoryMonitorIssueActionImplementation) {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "issue_workflow_phase_disabled"
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		return 0, r.saveBlockedRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, repositoryMonitorIssuePhaseDisabledReason)
 	}
 	if monitor.Spec.Agents.Implementer == nil || strings.TrimSpace(monitor.Spec.Agents.Implementer.Name) == "" {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "missing_agent_" + repositoryMonitorIssueActionImplementation
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		return 0, r.saveBlockedRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, repositoryMonitorMissingAgentReasonPrefix+repositoryMonitorIssueActionImplementation)
 	}
 	existingTaskName := repositoryMonitorIssueActionTaskName(monitor, run, item, repositoryMonitorIssueActionImplementation)
 	if reason, err := r.issueImplementationBudgetBlockReason(ctx, monitor, item, existingTaskName); err != nil {
 		return 0, err
 	} else if reason != "" {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = reason
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
-			return 0, err
-		}
-		return 0, r.saveBlockedRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, reason)
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer)
 	if err != nil {
