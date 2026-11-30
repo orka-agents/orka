@@ -158,3 +158,71 @@ func TestAQueuedActionWhoseTokenNoLongerPassesIsEndedNotRun(t *testing.T) {
 		})
 	}
 }
+
+func TestAQueuedActionThatOnlyWithdrawsWorkRunsAfterItsTokenIsRevoked(t *testing.T) {
+	s, err := sqlite.OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))
+	require.NoError(t, err)
+	tokens := &TokenService{Store: s}
+	fake := &fakeBackend{}
+	backend := &queueBackend{fakeBackend: fake, entered: make(chan struct{}, 1), unblock: make(chan struct{}), abandoned: make(chan abandonment, 2)}
+	registry, err := NewRegistry(backend)
+	require.NoError(t, err)
+	host, err := New(Config{Store: s, Tokens: tokens, Backends: registry, Logger: logr.Discard()})
+	require.NoError(t, err)
+	tokens.OnRevoke = host.CloseToken
+	server := httptest.NewServer(host)
+	t.Cleanup(server.Close)
+	env := &testEnv{t: t, host: host, tokens: tokens, store: s, backend: fake, server: server}
+	minted, err := tokens.Mint(context.Background(), MintRequest{Issuer: "https://issuer.example", Subject: "alice", TTL: time.Hour})
+	require.NoError(t, err)
+	observerToken, err := tokens.Mint(context.Background(), MintRequest{Issuer: "https://issuer.example", Subject: "alice", TTL: time.Hour})
+	require.NoError(t, err)
+	ctx := ctx5(t)
+
+	dispatcher := env.connect(minted.Token)
+	_, err = dispatcher.Initialize(ctx, "client-a", ahptypes.SupportedProtocolVersions(), nil)
+	require.NoError(t, err)
+	createSession(t, dispatcher, "ahp-session:/one")
+	chat := chatURI("ahp-session:/one")
+	observer := env.connect(observerToken.Token)
+	_, err = observer.Initialize(ctx, "client-b", ahptypes.SupportedProtocolVersions(), nil)
+	require.NoError(t, err)
+	_, chatSub, err := observer.Subscribe(ctx, chat)
+	require.NoError(t, err)
+	_, err = dispatcher.Dispatch(ctx, chat, ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{
+		Type: ahptypes.ActionTypeChatTurnStarted, TurnId: "turn-1", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Message: ahptypes.Message{Text: "hello", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}})
+	require.NoError(t, err)
+	_, err = dispatcher.Dispatch(ctx, "ahp-session:/one", ahptypes.StateAction{Value: &ahptypes.SessionTitleChangedAction{
+		Type: ahptypes.ActionTypeSessionTitleChanged, Title: "slow"}})
+	require.NoError(t, err)
+	select {
+	case <-backend.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the slow side effect never started")
+	}
+	_, err = dispatcher.Dispatch(ctx, chat, ahptypes.StateAction{Value: &ahptypes.ChatTurnCancelledAction{
+		Type: ahptypes.ActionTypeChatTurnCancelled, TurnId: "turn-1"}})
+	require.NoError(t, err)
+	require.Equal(t, "chat/turnStarted", typeOf(t, nextAction(t, chatSub)))
+	cancelled := nextAction(t, chatSub)
+	require.Nil(t, cancelled.RejectionReason)
+	require.Equal(t, "chat/turnCancelled", typeOf(t, cancelled), "the cancellation is admitted before the token is revoked")
+
+	require.NoError(t, tokens.Revoke(context.Background(), "https://issuer.example", "alice", minted.ID))
+	close(backend.unblock)
+
+	require.Eventually(t, func() bool {
+		kinds := backend.handledKinds()
+		return len(kinds) == 3 && kinds[2] == ahptypes.ActionTypeChatTurnCancelled
+	}, 5*time.Second, 10*time.Millisecond, "the cancellation runs although its token was revoked")
+	require.Empty(t, backend.abandoned, "nothing is abandoned")
+}
+
+func TestOnlyCancellationsAndDenialsWithdrawWork(t *testing.T) {
+	require.True(t, onlyWithdrawsWork(ahptypes.StateAction{Value: &ahptypes.ChatTurnCancelledAction{Type: ahptypes.ActionTypeChatTurnCancelled}}))
+	require.True(t, onlyWithdrawsWork(ahptypes.StateAction{Value: &ahptypes.ChatToolCallConfirmedAction{Type: ahptypes.ActionTypeChatToolCallConfirmed, Approved: false}}))
+	require.False(t, onlyWithdrawsWork(ahptypes.StateAction{Value: &ahptypes.ChatToolCallConfirmedAction{Type: ahptypes.ActionTypeChatToolCallConfirmed, Approved: true}}))
+	require.False(t, onlyWithdrawsWork(ahptypes.StateAction{Value: &ahptypes.ChatTurnStartedAction{Type: ahptypes.ActionTypeChatTurnStarted}}))
+}

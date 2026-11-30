@@ -83,12 +83,12 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   action reserved is released, and the backend ends the applied action visibly where the
   protocol allows: the turn ends with an error saying the token is no longer valid; a
   queued message, queue order or approval mode shows what is stored again; a tool call
-  approval is asked for again; a terminal title shows its previous value. The protocol
-  cannot reopen an ended turn or a denied tool call, so a cancellation that did not run
-  leaves its Task running, with the session shown busy, until it ends, reaches its
-  deadline or is cancelled through Orka's Task API; a denial that did not run leaves the
-  turn waiting for a decision until it ends or another connection cancels it. A resize
-  that did not run leaves the shell at its previous size until the next one.
+  approval is asked for again; a terminal title shows its previous value. A turn
+  cancellation and a tool call denial still run: they only withdraw work the token
+  started while it was valid, so running them grants nothing, and the protocol cannot
+  reopen an ended turn or a denied tool call, so skipping them would leave a turn every
+  client shows as stopped still running and able to publish. A resize that did not run
+  leaves the shell at its previous size until the next one.
 - A token outlives the sign-in that minted it, so its owner is checked against the
   controller's current sign-in policy at connect and on every recheck: a token needs the
   configured OIDC issuer and a subject the allowlist still admits.

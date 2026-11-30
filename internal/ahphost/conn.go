@@ -1080,7 +1080,7 @@ func (c *conn) dispatchAction(ctx context.Context, raw json.RawMessage) {
 	handleCtx := context.WithoutCancel(ctx)
 	emit := emitter{host: c.host, principal: principal}
 	handle := func() {
-		if err := c.host.cfg.Tokens.Recheck(handleCtx, principal); err != nil {
+		if err := c.host.cfg.Tokens.Recheck(handleCtx, principal); err != nil && !onlyWithdrawsWork(action) {
 			c.abandonAction(handleCtx, backend, params.Channel, action, err, emit)
 			return
 		}
@@ -1093,6 +1093,17 @@ const (
 	abandonedInvalidToken   = "the connection token was revoked, expired or is no longer admitted, so the action did not run"
 	abandonedUncheckedToken = "the connection token could not be rechecked, so the action did not run"
 )
+
+func onlyWithdrawsWork(action ahptypes.StateAction) bool {
+	switch action := action.Value.(type) {
+	case *ahptypes.ChatTurnCancelledAction:
+		return true
+	case *ahptypes.ChatToolCallConfirmedAction:
+		return !action.Approved
+	default:
+		return false
+	}
+}
 
 func (c *conn) abandonAction(ctx context.Context, backend SessionBackend, channel string, action ahptypes.StateAction, err error, emit Emitter) {
 	reason := abandonedInvalidToken
