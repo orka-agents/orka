@@ -187,6 +187,25 @@ describe('ConnectorsPage', () => {
     expect(window.location.hash).toBe('')
   })
 
+  it("stays in the just-linked namespace when the caller's namespace arrives after the link", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=orka-system#completion=one-time')
+    const identity: { release?: () => void } = {}
+    server.use(http.get(`${API}/auth/whoami`, () => new Promise<Response>((resolve) => {
+      identity.release = () => resolve(HttpResponse.json({ namespace: 'team-b' }))
+    })))
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => HttpResponse.json({ ...linked, mode: 'readWrite' })))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'orka-system' }} />
+    }
+    render(<SignedInConnectors />)
+    expect(await screen.findByText('Linked github (readWrite).')).toBeInTheDocument()
+    identity.release?.()
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+  })
+
   it('keeps the retryable failure and Retry when the user switches namespace before it fails', async () => {
     useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
     window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')

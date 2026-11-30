@@ -74,6 +74,7 @@ function useConsentCompletion(namespace: string, search: ConnectorCallbackSearch
         setNamespace(linkedIn)
         return
       }
+      setNamespace(namespace)
       setNotice({ tone: 'info', text: `Linked ${connection.provider} (${connection.mode}).` })
       applyConnectionTo(queryClient, namespace, connection)
       void invalidate(namespace)
