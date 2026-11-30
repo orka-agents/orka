@@ -91,6 +91,7 @@ describe('Header', () => {
 
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('alert')).toHaveTextContent('DNS-1123')
+    expect(screen.getByRole('alert')).not.toHaveClass('hidden')
     expect(useUIStore.getState().namespace).toBe('default')
 
     await user.keyboard('{Escape}')

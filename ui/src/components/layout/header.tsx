@@ -50,7 +50,7 @@ function NamespacePicker() {
   if (typing) {
     return (
       <form
-        className="flex items-center gap-2"
+        className="relative flex items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault()
           if (!isKubernetesNamespace(typed)) return
@@ -78,7 +78,11 @@ function NamespacePicker() {
           }}
         />
         {invalid && (
-          <span id="namespace-name-error" role="alert" className="hidden text-xs text-destructive sm:inline">
+          <span
+            id="namespace-name-error"
+            role="alert"
+            className="absolute left-0 top-full mt-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs text-destructive shadow-sm sm:static sm:mt-0 sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none"
+          >
             Use a lowercase DNS-1123 label
           </span>
         )}
