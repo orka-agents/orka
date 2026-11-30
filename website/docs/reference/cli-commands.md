@@ -2118,7 +2118,7 @@ Flags:
   -h, --help              help for audit
       --limit int         Maximum number of decisions (default 50)
   -o, --output string     Output format: table, json, yaml (default "table")
-      --since string      Start of the window: a duration before now or an RFC 3339 time (default "24h")
+      --since string      Start of the window: a duration before now or an RFC 3339 time; open when only --until is given (default "24h")
       --until string      End of the window, exclusive: a duration before now or an RFC 3339 time
 
 Global Flags:
