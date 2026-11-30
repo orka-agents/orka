@@ -10,9 +10,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
@@ -80,4 +82,78 @@ func TestClaudeAgentTaskFailsWhileTheProviderProxyUsesEntra(t *testing.T) {
 		t.Fatalf("task = %s %q, want Failed naming the Messages API", updated.Status.Phase, updated.Status.Message)
 	}
 	assertNoJobsForTask(t, r, task)
+}
+
+func TestProviderProxyInEntraModeRefusesOnlyBoundBuiltInClaude(t *testing.T) {
+	r := newUnitReconciler(newTestScheme())
+	for name, tc := range map[string]struct {
+		entraIdentity string
+		backend       corev1alpha1.AgentExecutionBackend
+		runtime       corev1alpha1.AgentRuntimeType
+		refuse        bool
+	}{
+		"claude in Entra mode": {
+			entraIdentity: "models", backend: corev1alpha1.AgentExecutionBackendRuntimePool, runtime: corev1alpha1.AgentRuntimeClaude, refuse: true,
+		},
+		"codex in Entra mode": {
+			entraIdentity: "models", backend: corev1alpha1.AgentExecutionBackendRuntimePool, runtime: corev1alpha1.AgentRuntimeCodex,
+		},
+		"claude without Entra mode": {
+			backend: corev1alpha1.AgentExecutionBackendRuntimePool, runtime: corev1alpha1.AgentRuntimeClaude,
+		},
+		"external endpoint in Entra mode": {
+			entraIdentity: "models", backend: corev1alpha1.AgentExecutionBackendExternalEndpoint, runtime: corev1alpha1.AgentRuntimeClaude,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.ACPProviderProxyEntraIdentity = tc.entraIdentity
+			binding := &corev1alpha1.AgentExecutionBinding{
+				Backend: tc.backend, RuntimeType: tc.runtime,
+				Agent: &corev1alpha1.AgentExecutionAgentRef{Name: "reviewer"},
+			}
+			err := r.checkBoundRuntimeServedByProviderProxy(binding)
+			if tc.refuse != (err != nil) {
+				t.Fatalf("check = %v, want refused=%v", err, tc.refuse)
+			}
+			if tc.refuse && !strings.Contains(err.Error(), `agent "reviewer"`) {
+				t.Fatalf("check = %v, want the reason to name the bound Agent", err)
+			}
+		})
+	}
+}
+
+func TestClaudeTaskBoundBeforeEntraModeFailsBeforeItIsQueued(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	task := bindingTestTask()
+	task.Status.Phase = corev1alpha1.TaskPhasePending
+	agent := bindingTestAgent()
+	agent.Spec.Runtime.Type = corev1alpha1.AgentRuntimeClaude
+	r, _ := newBindingTestReconciler(t, task, bindingTestNamespace(), agent.DeepCopy())
+	r.ACPRuntimeImages = ACPRuntimeImages{Claude: "docker.io/example/claude@sha256:" + strings.Repeat("a", 64)}
+	if _, err, handled := r.ensureAgentExecutionBinding(ctx, task.DeepCopy(), agent); err != nil || handled {
+		t.Fatalf("binding before Entra mode = handled=%v err=%v", handled, err)
+	}
+	bound := &corev1alpha1.Task{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(task), bound); err != nil {
+		t.Fatal(err)
+	}
+	if bound.Status.AgentExecutionBinding == nil || bound.Status.AgentExecutionBinding.RuntimeType != corev1alpha1.AgentRuntimeClaude {
+		t.Fatalf("binding = %#v, want a claude binding", bound.Status.AgentExecutionBinding)
+	}
+
+	r.ACPProviderProxyEntraIdentity = "models"
+	if _, err := r.handlePending(ctx, bound); err != nil {
+		t.Fatalf("handlePending() error = %v", err)
+	}
+	updated := &corev1alpha1.Task{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(task), updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || !strings.Contains(updated.Status.Message, "Anthropic Messages API") {
+		t.Fatalf("task = %s %q, want Failed naming the Messages API", updated.Status.Phase, updated.Status.Message)
+	}
+	if updated.Status.Execution == nil || updated.Status.Execution.Reason != "InvalidRuntimeProfile" {
+		t.Fatalf("execution = %#v, want a failed InvalidRuntimeProfile planning outcome", updated.Status.Execution)
+	}
 }

@@ -87,7 +87,10 @@ where an agent Task's model calls go and with which credential.
   The chart passes `--acp-provider-proxy-entra-identity` to the controller in
   Entra mode, and `checkBuiltInRuntimeServedByProviderProxy` then fails built-in
   `claude` agent Tasks before a runtime starts, with a message that names the
-  Messages API. Routing Claude to Foundry's Anthropic endpoint would need
+  Messages API. A Task bound before Entra mode was turned on skips planning, so
+  `queueACPRuntimeTask` applies the same check to the verified binding's frozen
+  runtime type (`checkBoundRuntimeServedByProviderProxy`) and fails it before it
+  is queued. Routing Claude to Foundry's Anthropic endpoint would need
   protocol-aware routing in the proxy, which this mode does not do.
 - The proxy's ServiceAccount is federated with the identity, so anything that
   runs as it, or obtains a token for it, can get the identity's Entra tokens

@@ -227,7 +227,9 @@ and OpenCode runtimes call, but not the Anthropic Messages API that Claude
 calls. With the proxy in Entra mode, the chart passes
 `--acp-provider-proxy-entra-identity` to the controller, which then fails
 built-in `claude` agent Tasks with a message that names the Messages API
-instead of starting a runtime whose first model call would fail.
+instead of starting a runtime whose first model call would fail. That includes
+`claude` Tasks bound before Entra mode was turned on, which fail before they
+are queued.
 
 Because the proxy's ServiceAccount is federated with the identity, the chart
 also protects it with the admission policy that protects the controller's
