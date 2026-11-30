@@ -61,6 +61,38 @@ var overlayMethods = []string{
 	"GetSealedAgentExecutionSnapshot",
 	"ListAgentExecutionSnapshotMetadataBefore",
 	"ListSealedAgentExecutionSnapshots",
+	"AdmitGatewayEvent",
+	"ClaimNextGatewayDelivery",
+	"ClaimNextGatewayEvent",
+	"CreateGatewayDelivery",
+	"DeferGatewayEventProjection",
+	"DeleteGatewayTaskCleanupReceipt",
+	"EnqueueGatewayMessage",
+	"ExpireGatewayEvent",
+	"ExpireGatewayEventWithDelivery",
+	"FreezeGatewayEventTaskRuntimeAllowedTools",
+	"GetGatewayDelivery",
+	"GetGatewayEvent",
+	"GetGatewayEventDuplicate",
+	"GetGatewayEventForTask",
+	"GetGatewayMessageBudget",
+	"GetGatewayQueueStats",
+	"GetGatewayTaskCleanupReceipt",
+	"HasGatewayTaskTombstone",
+	"ListGatewayDeliveries",
+	"ListGatewayEvents",
+	"ListGatewaySessionCleanupCandidates",
+	"ListGatewayTaskCleanupReceipts",
+	"MaintainGatewayRecords",
+	"MarkExpiredGatewayEventDeadLettered",
+	"MarkGatewayDeliveryDelivered",
+	"MarkGatewayDeliveryTerminal",
+	"MarkGatewayEventTaskCreated",
+	"ProjectGatewayTerminal",
+	"RenewGatewayEventClaim",
+	"RetryGatewayDelivery",
+	"RetryGatewayEvent",
+	"ScheduleGatewayDeliveryRetry",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
@@ -343,6 +375,134 @@ func (overlay stateOverlay) ListAgentExecutionSnapshotMetadataBefore(ctx context
 
 func (overlay stateOverlay) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
 	return overlay.client.ListSealedAgentExecutionSnapshots(ctx, cursor, limit)
+}
+
+func (overlay stateOverlay) AdmitGatewayEvent(ctx context.Context, admission storagev1.GatewayEventAdmission) (*storagev1.GatewayEvent, bool, error) {
+	return overlay.client.AdmitGatewayEvent(ctx, admission)
+}
+
+func (overlay stateOverlay) ClaimNextGatewayDelivery(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.ClaimNextGatewayDelivery(ctx, namespace, owner, now, lease)
+}
+
+func (overlay stateOverlay) ClaimNextGatewayEvent(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	return overlay.client.ClaimNextGatewayEvent(ctx, namespace, owner, now, lease)
+}
+
+func (overlay stateOverlay) CreateGatewayDelivery(ctx context.Context, delivery *storagev1.GatewayDelivery) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.CreateGatewayDelivery(ctx, delivery)
+}
+
+func (overlay stateOverlay) DeferGatewayEventProjection(ctx context.Context, namespace string, id string, nextAttemptAt time.Time) error {
+	return overlay.client.DeferGatewayEventProjection(ctx, namespace, id, nextAttemptAt)
+}
+
+func (overlay stateOverlay) DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	return overlay.client.DeleteGatewayTaskCleanupReceipt(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) EnqueueGatewayMessage(ctx context.Context, request storagev1.GatewayMessageEnqueue) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.EnqueueGatewayMessage(ctx, request)
+}
+
+func (overlay stateOverlay) ExpireGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, now time.Time) error {
+	return overlay.client.ExpireGatewayEvent(ctx, namespace, id, owner, reason, now)
+}
+
+func (overlay stateOverlay) ExpireGatewayEventWithDelivery(ctx context.Context, projection storagev1.GatewayExpiryProjection) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.ExpireGatewayEventWithDelivery(ctx, projection)
+}
+
+func (overlay stateOverlay) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, namespace string, id string, owner string, allowedTools []string, now time.Time) (*storagev1.GatewayEvent, error) {
+	return overlay.client.FreezeGatewayEventTaskRuntimeAllowedTools(ctx, namespace, id, owner, allowedTools, now)
+}
+
+func (overlay stateOverlay) GetGatewayDelivery(ctx context.Context, namespace string, id string) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.GetGatewayDelivery(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGatewayEvent(ctx context.Context, namespace string, id string) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEvent(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGatewayEventDuplicate(ctx context.Context, candidate *storagev1.GatewayEvent, now time.Time) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEventDuplicate(ctx, candidate, now)
+}
+
+func (overlay stateOverlay) GetGatewayEventForTask(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEventForTask(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) GetGatewayMessageBudget(ctx context.Context, query storagev1.GatewayMessageBudgetQuery) (*storagev1.GatewayMessageBudget, error) {
+	return overlay.client.GetGatewayMessageBudget(ctx, query)
+}
+
+func (overlay stateOverlay) GetGatewayQueueStats(ctx context.Context, namespace string) (storagev1.GatewayQueueStats, error) {
+	return overlay.client.GetGatewayQueueStats(ctx, namespace)
+}
+
+func (overlay stateOverlay) GetGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayTaskCleanupReceipt, error) {
+	return overlay.client.GetGatewayTaskCleanupReceipt(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) HasGatewayTaskTombstone(ctx context.Context, namespace string, taskName string, taskUID string) (bool, error) {
+	return overlay.client.HasGatewayTaskTombstone(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ListGatewayDeliveries(ctx context.Context, filter storagev1.GatewayDeliveryFilter) ([]storagev1.GatewayDelivery, error) {
+	return overlay.client.ListGatewayDeliveries(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
+	return overlay.client.ListGatewayEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
+	return overlay.client.ListGatewaySessionCleanupCandidates(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayTaskCleanupReceipts(ctx context.Context, filter storagev1.GatewayTaskCleanupReceiptFilter) ([]storagev1.GatewayTaskCleanupReceipt, error) {
+	return overlay.client.ListGatewayTaskCleanupReceipts(ctx, filter)
+}
+
+func (overlay stateOverlay) MaintainGatewayRecords(ctx context.Context, namespace string, now time.Time, terminalCutoff time.Time) (storagev1.GatewayMaintenanceResult, error) {
+	return overlay.client.MaintainGatewayRecords(ctx, namespace, now, terminalCutoff)
+}
+
+func (overlay stateOverlay) MarkExpiredGatewayEventDeadLettered(ctx context.Context, namespace string, id string, reason string, now time.Time) error {
+	return overlay.client.MarkExpiredGatewayEventDeadLettered(ctx, namespace, id, reason, now)
+}
+
+func (overlay stateOverlay) MarkGatewayDeliveryDelivered(ctx context.Context, namespace string, id string, owner string, providerMessageID string, now time.Time) error {
+	return overlay.client.MarkGatewayDeliveryDelivered(ctx, namespace, id, owner, providerMessageID, now)
+}
+
+func (overlay stateOverlay) MarkGatewayDeliveryTerminal(ctx context.Context, namespace string, id string, owner string, state storagev1.GatewayDeliveryState, reason string, now time.Time) error {
+	return overlay.client.MarkGatewayDeliveryTerminal(ctx, namespace, id, owner, state, reason, now)
+}
+
+func (overlay stateOverlay) MarkGatewayEventTaskCreated(ctx context.Context, namespace string, id string, taskName string, taskUID string, owner string, now time.Time) error {
+	return overlay.client.MarkGatewayEventTaskCreated(ctx, namespace, id, taskName, taskUID, owner, now)
+}
+
+func (overlay stateOverlay) ProjectGatewayTerminal(ctx context.Context, projection storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.ProjectGatewayTerminal(ctx, projection)
+}
+
+func (overlay stateOverlay) RenewGatewayEventClaim(ctx context.Context, namespace string, id string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	return overlay.client.RenewGatewayEventClaim(ctx, namespace, id, owner, now, lease)
+}
+
+func (overlay stateOverlay) RetryGatewayDelivery(ctx context.Context, namespace string, id string, now time.Time, expiresAt time.Time) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.RetryGatewayDelivery(ctx, namespace, id, now, expiresAt)
+}
+
+func (overlay stateOverlay) RetryGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	return overlay.client.RetryGatewayEvent(ctx, namespace, id, owner, reason, nextAttemptAt)
+}
+
+func (overlay stateOverlay) ScheduleGatewayDeliveryRetry(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	return overlay.client.ScheduleGatewayDeliveryRetry(ctx, namespace, id, owner, reason, nextAttemptAt)
 }
 
 func (overlay stateOverlay) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
