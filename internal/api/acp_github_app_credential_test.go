@@ -58,8 +58,6 @@ type githubAppBrokerCase struct {
 	request publisherservice.CredentialMaterialRequest
 }
 
-// newGitHubAppBrokerCase builds a Task whose credential for one publisher
-// operation is a GitHub App Secret, with its frozen binding and parent effect.
 func newGitHubAppBrokerCase(operation publisherservice.Operation) *githubAppBrokerCase {
 	ref := &corev1alpha1.WorkspaceCredentialReference{Name: "publisher-app", Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp}
 	workspace := &corev1alpha1.WorkspaceConfig{
@@ -192,7 +190,7 @@ func TestPublisherCredentialBrokerGitHubAppEdgeCases(t *testing.T) {
 		mutate         func(*githubAppBrokerCase)
 		mintErr        error
 		status         int
-		want           string // material for 200, error code otherwise
+		want           string
 		wantRetryAfter string
 		minted         bool
 	}{
@@ -331,13 +329,7 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 		AppID: "123456", PrivateKey: key, Owner: "example", Repositories: []string{"project", "project-fork"},
 		Permissions: map[string]string{"pull_requests": "write", "contents": "read"},
 	}
-	for _, tc := range []struct {
-		name                    string
-		installation, tokenCode int
-		header                  map[string]string
-		tokenBody               string
-		wantErr                 string // empty for success; else the broker error code
-	}{
+	for _, tc := range []githubAppHTTPMinterScenario{
 		{name: "mints scoped token", installation: http.StatusOK, tokenCode: http.StatusCreated, tokenBody: `{"token": "ghs_scoped"}`},
 		{name: "not installed", installation: http.StatusNotFound, wantErr: "github_app_not_installed"},
 		{name: "bad JWT", installation: http.StatusUnauthorized, wantErr: "github_app_rejected"},
@@ -352,77 +344,11 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 		{name: "same-origin temporary redirect loop is retryable", installation: http.StatusTemporaryRedirect, header: map[string]string{"Location": "/repos/example/project/installation"}, wantErr: "github_app_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var tokenBody string
-			requests := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
-				for name, value := range tc.header {
-					w.Header().Set(name, value)
-				}
-				if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
-					w.WriteHeader(tc.installation)
-					_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-					return
-				}
-				if r.Method != http.MethodPost || r.URL.Path != "/app/installations/42/access_tokens" {
-					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-				}
-				data, _ := io.ReadAll(r.Body)
-				tokenBody = string(data)
-				w.WriteHeader(tc.tokenCode)
-				_, _ = io.WriteString(w, tc.tokenBody)
-			}))
-			defer server.Close()
-			minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-			minter.now = func() time.Time { return now }
-			token, err := minter.MintInstallationToken(context.Background(), request)
-			if tc.wantErr == "" {
-				if err != nil || token != "ghs_scoped" ||
-					tokenBody != `{"permissions":{"contents":"read","pull_requests":"write"},"repositories":["project","project-fork"]}` {
-					t.Fatalf("token = %q err = %v body = %s", token, err, tokenBody)
-				}
-				return
-			}
-			status, code, retryAfter := githubAppErrorResponse(err)
-			if err == nil || code != tc.wantErr {
-				t.Fatalf("err = %v, want %q", err, tc.wantErr)
-			}
-			if tc.wantErr == "github_app_rate_limited" {
-				if status != http.StatusTooManyRequests || retryAfter < 1 {
-					t.Fatalf("rate limit status=%d retryAfter=%d, want 429 and >0", status, retryAfter)
-				}
-				// A retry during cooldown must not hit GitHub again.
-				before := requests
-				if _, retryErr := minter.MintInstallationToken(context.Background(), request); retryErr == nil || requests != before {
-					t.Fatalf("during cooldown: err=%v requests=%d (was %d)", retryErr, requests, before)
-				}
-			}
+			testGitHubAppHTTPMinterScenario(t, key, now, request, tc)
 		})
 	}
 	t.Run("cross-origin redirect is not followed", func(t *testing.T) {
-		destinationRequests := 0
-		destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			destinationRequests++
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer destination.Close()
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Location", destination.URL)
-			w.WriteHeader(http.StatusFound)
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-		if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
-			t.Fatal("cross-origin redirect: want error")
-		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_rejected" {
-			t.Fatalf("cross-origin redirect code = %q, want github_app_rejected", code)
-		}
-		if destinationRequests != 0 {
-			t.Fatalf("redirect destination requests = %d, want 0", destinationRequests)
-		}
+		testGitHubAppHTTPMinterCrossOriginRedirect(t, now, request)
 	})
 
 	if _, err := newGitHubAppHTTPMinter("http://127.0.0.1:1", nil).MintInstallationToken(context.Background(), request); err == nil {
@@ -432,371 +358,465 @@ func TestGitHubAppHTTPMinter(t *testing.T) {
 	}
 
 	t.Run("consecutive secondary rate limits back off and reset after success", func(t *testing.T) {
-		attempt := 0
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
-				attempt++
-				if attempt <= 2 || attempt == 4 {
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
-					return
-				}
-				w.WriteHeader(http.StatusOK)
-				_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"token": "ghs_recovered"}`)
-		}))
-		defer server.Close()
-		cur := now
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return cur }
-
-		_, err := minter.MintInstallationToken(context.Background(), request)
-		_, _, firstRetry := githubAppErrorResponse(err)
-		if firstRetry != 60 {
-			t.Fatalf("first secondary limit retryAfter = %d, want 60", firstRetry)
-		}
-		cur = cur.Add(61 * time.Second)
-		_, err = minter.MintInstallationToken(context.Background(), request)
-		_, _, secondRetry := githubAppErrorResponse(err)
-		if secondRetry != 120 {
-			t.Fatalf("second secondary limit retryAfter = %d, want 120", secondRetry)
-		}
-		cur = cur.Add(121 * time.Second)
-		token, err := minter.MintInstallationToken(context.Background(), request)
-		if err != nil || token != "ghs_recovered" {
-			t.Fatalf("recovered mint = (%q, %v), want ghs_recovered", token, err)
-		}
-		_, err = minter.MintInstallationToken(context.Background(), request)
-		_, _, resetRetry := githubAppErrorResponse(err)
-		if resetRetry != 60 {
-			t.Fatalf("post-recovery secondary limit retryAfter = %d, want 60 after reset", resetRetry)
-		}
+		testGitHubAppHTTPMinterSecondaryRateLimitBackoff(t, now, request)
 	})
 
 	t.Run("unverified key lookup throttle stays isolated while verified App cooldown is shared", func(t *testing.T) {
-		rogueKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate rogue key: %v", err)
-		}
-		goodKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate good key: %v", err)
-		}
-		secondGoodKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate second good key: %v", err)
-		}
-		stage := "rogue_throttled"
-		requests := 0
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			requests++
-			if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
-				if stage == "rogue_throttled" {
-					w.Header().Set("Retry-After", "60")
-					w.WriteHeader(http.StatusTooManyRequests)
-					return
-				}
-				w.WriteHeader(http.StatusOK)
-				_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-				return
-			}
-			if stage == "token_throttled" {
-				w.Header().Set("Retry-After", "90")
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"token": "ghs_good"}`)
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-
-		rogueReq := request
-		rogueReq.PrivateKey = rogueKey
-		if _, err := minter.MintInstallationToken(context.Background(), rogueReq); err == nil {
-			t.Fatal("rogue throttled lookup: want error")
-		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_rate_limited" {
-			t.Fatalf("rogue throttled lookup code = %q, want github_app_rate_limited", code)
-		}
-
-		// A legitimate key for the same App ID must not be blocked by the unverified key's lookup throttle.
-		stage = "good_succeeds"
-		goodReq := request
-		goodReq.PrivateKey = goodKey
-		token, err := minter.MintInstallationToken(context.Background(), goodReq)
-		if err != nil || token != "ghs_good" {
-			t.Fatalf("good key after unverified throttle = (%q, %v), want ghs_good", token, err)
-		}
-
-		// Once authenticated, a cooldown recorded for the App must block another key for the same App without hitting GitHub.
-		stage = "token_throttled"
-		if _, err := minter.MintInstallationToken(context.Background(), goodReq); err == nil {
-			t.Fatal("verified key token throttle: want error")
-		} else if _, code, retryAfter := githubAppErrorResponse(err); code != "github_app_rate_limited" || retryAfter != 90 {
-			t.Fatalf("verified key token throttle = (%q, %d), want (github_app_rate_limited, 90)", code, retryAfter)
-		}
-		before := requests
-		secondReq := request
-		secondReq.PrivateKey = secondGoodKey
-		if _, err := minter.MintInstallationToken(context.Background(), secondReq); err == nil {
-			t.Fatal("second key during verified App cooldown: want error")
-		} else if _, code, retryAfter := githubAppErrorResponse(err); code != "github_app_rate_limited" || retryAfter != 90 {
-			t.Fatalf("second key during verified App cooldown = (%q, %d), want (github_app_rate_limited, 90)", code, retryAfter)
-		}
-		if requests != before {
-			t.Fatalf("second key hit GitHub during App-wide cooldown: requests=%d (was %d)", requests, before)
-		}
+		testGitHubAppHTTPMinterKeyThrottleIsolation(t, now, request)
 	})
 
 	t.Run("follows same-origin redirects during installation lookup and token minting", func(t *testing.T) {
-		var redirectedTokenBody string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
-			switch {
-			case r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation":
-				w.Header().Set("Location", "/repositories/99/installation")
-				w.WriteHeader(http.StatusMovedPermanently)
-			case r.Method == http.MethodGet && r.URL.Path == "/repositories/99/installation":
-				w.WriteHeader(http.StatusOK)
-				_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-			case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
-				w.Header().Set("Location", "/app/installations/42/access_tokens/v2")
-				w.WriteHeader(http.StatusMovedPermanently)
-			case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens/v2":
-				data, _ := io.ReadAll(r.Body)
-				redirectedTokenBody = string(data)
-				w.WriteHeader(http.StatusCreated)
-				_, _ = io.WriteString(w, `{"token": "ghs_redirected"}`)
-			default:
-				t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-		singleRepoReq := request
-		singleRepoReq.Repositories = []string{"project"}
-		token, err := minter.MintInstallationToken(context.Background(), singleRepoReq)
-		if err != nil || token != "ghs_redirected" ||
-			redirectedTokenBody != `{"permissions":{"contents":"read","pull_requests":"write"},"repository_ids":[99]}` {
-			t.Fatalf("redirected mint = (%q, %v) body = %s, want ghs_redirected bound to repository_ids [99]", token, err, redirectedTokenBody)
-		}
-		// Multi-repository requests fail closed when the lookup redirects away
-		// from the named repository path because the second repo's ID is unknown.
-		if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
-			t.Fatal("multi-repo redirected lookup: want error")
-		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_repository_invalid" {
-			t.Fatalf("multi-repo redirected lookup code = %q, want github_app_repository_invalid", code)
-		}
+		testGitHubAppHTTPMinterSameOriginRedirects(t, key, now, request)
 	})
 
 	t.Run("rejects installation owned by a different account after redirect", func(t *testing.T) {
-		tokenRequested := false
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
-			switch {
-			case r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation":
-				w.Header().Set("Location", "/repositories/99/installation")
-				w.WriteHeader(http.StatusMovedPermanently)
-			case r.Method == http.MethodGet && r.URL.Path == "/repositories/99/installation":
-				w.WriteHeader(http.StatusOK)
-				_, _ = io.WriteString(w, `{"id": 99, "account": {"login": "transferred-org"}}`)
-			case r.Method == http.MethodPost:
-				tokenRequested = true
-				w.WriteHeader(http.StatusCreated)
-				_, _ = io.WriteString(w, `{"token": "ghs_wrong_owner"}`)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-		singleRepoReq := request
-		singleRepoReq.Repositories = []string{"project"}
-		if _, err := minter.MintInstallationToken(context.Background(), singleRepoReq); err == nil {
-			t.Fatal("mismatched installation owner: want error")
-		} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_repository_invalid" {
-			t.Fatalf("mismatched installation owner code = %q, want github_app_repository_invalid", code)
-		}
-		if tokenRequested {
-			t.Fatal("broker minted a token for a mismatched installation owner")
-		}
+		testGitHubAppHTTPMinterMismatchedInstallationOwner(t, key, now, request)
 	})
 
 	t.Run("revoked key 401 invalidates verification so later throttles do not block replacement key", func(t *testing.T) {
-		oldKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate old key: %v", err)
-		}
-		newKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate new key: %v", err)
-		}
-		stage := "old_ok"
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
-				switch stage {
-				case "old_revoked":
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				case "old_rate_limited":
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
-					return
-				default:
-					w.WriteHeader(http.StatusOK)
-					_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-					return
-				}
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"token": "ghs_replacement"}`)
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-
-		oldReq := request
-		oldReq.PrivateKey = oldKey
-		if token, err := minter.MintInstallationToken(context.Background(), oldReq); err != nil || token == "" {
-			t.Fatalf("initial old key mint = (%q, %v), want success", token, err)
-		}
-		// Revoke oldKey -> 401 must drop its verified association.
-		stage = "old_revoked"
-		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
-			t.Fatal("revoked key: want 401 error")
-		}
-		// Subsequent rate limit on oldKey must stay isolated to oldKey.
-		stage = "old_rate_limited"
-		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
-			t.Fatal("rate-limited revoked key: want rate limit error")
-		}
-		// Replacement key for the same App must still mint without being blocked.
-		stage = "new_ok"
-		newReq := request
-		newReq.PrivateKey = newKey
-		if token, err := minter.MintInstallationToken(context.Background(), newReq); err != nil || token != "ghs_replacement" {
-			t.Fatalf("replacement key after old key revocation = (%q, %v), want ghs_replacement", token, err)
-		}
+		testGitHubAppHTTPMinterRevokedKey(t, now, request)
 	})
 
 	t.Run("in-flight lookup finishing after 401 does not re-verify revoked key", func(t *testing.T) {
-		oldKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate old key: %v", err)
+		testGitHubAppHTTPMinterInFlightRevokedKey(t, now, request)
+	})
+}
+
+type githubAppHTTPMinterScenario struct {
+	name                    string
+	installation, tokenCode int
+	header                  map[string]string
+	tokenBody               string
+	wantErr                 string
+}
+
+func testGitHubAppHTTPMinterScenario(t *testing.T, key *rsa.PrivateKey, now time.Time, request githubAppMintRequest, tc githubAppHTTPMinterScenario) {
+	var tokenBody string
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
+		for name, value := range tc.header {
+			w.Header().Set(name, value)
 		}
-		newKey, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatalf("generate new key: %v", err)
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
+			w.WriteHeader(tc.installation)
+			_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
+			return
 		}
-		inFlightStarted := make(chan struct{})
-		releaseInFlight := make(chan struct{})
-		var lookupCalls int
-		var mu sync.Mutex
-		stage := "race"
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
-				mu.Lock()
-				curStage := stage
-				lookupCalls++
-				callNum := lookupCalls
-				mu.Unlock()
-				switch curStage {
-				case "race":
-					if callNum == 1 {
-						close(inFlightStarted)
-						<-releaseInFlight
-						w.Header().Set("X-RateLimit-Remaining", "0")
-						w.Header().Set("X-RateLimit-Reset", "1800000120")
-						w.WriteHeader(http.StatusOK)
-						_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
-						return
-					}
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				case "old_rate_limited":
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
-					return
-				default:
+		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/42/access_tokens" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		data, _ := io.ReadAll(r.Body)
+		tokenBody = string(data)
+		w.WriteHeader(tc.tokenCode)
+		_, _ = io.WriteString(w, tc.tokenBody)
+	}))
+	defer server.Close()
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+	token, err := minter.MintInstallationToken(context.Background(), request)
+	if tc.wantErr == "" {
+		if err != nil || token != "ghs_scoped" ||
+			tokenBody != `{"permissions":{"contents":"read","pull_requests":"write"},"repositories":["project","project-fork"]}` {
+			t.Fatalf("token = %q err = %v body = %s", token, err, tokenBody)
+		}
+		return
+	}
+	status, code, retryAfter := githubAppErrorResponse(err)
+	if err == nil || code != tc.wantErr {
+		t.Fatalf("err = %v, want %q", err, tc.wantErr)
+	}
+	if tc.wantErr == "github_app_rate_limited" {
+		if status != http.StatusTooManyRequests || retryAfter < 1 {
+			t.Fatalf("rate limit status=%d retryAfter=%d, want 429 and >0", status, retryAfter)
+		}
+		before := requests
+		if _, retryErr := minter.MintInstallationToken(context.Background(), request); retryErr == nil || requests != before {
+			t.Fatalf("during cooldown: err=%v requests=%d (was %d)", retryErr, requests, before)
+		}
+	}
+}
+
+func testGitHubAppHTTPMinterCrossOriginRedirect(t *testing.T, now time.Time, request githubAppMintRequest) {
+	destinationRequests := 0
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		destinationRequests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer destination.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", destination.URL)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+	if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
+		t.Fatal("cross-origin redirect: want error")
+	} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_rejected" {
+		t.Fatalf("cross-origin redirect code = %q, want github_app_rejected", code)
+	}
+	if destinationRequests != 0 {
+		t.Fatalf("redirect destination requests = %d, want 0", destinationRequests)
+	}
+}
+
+func testGitHubAppHTTPMinterSecondaryRateLimitBackoff(t *testing.T, now time.Time, request githubAppMintRequest) {
+	attempt := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
+			attempt++
+			if attempt <= 2 || attempt == 4 {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"token": "ghs_recovered"}`)
+	}))
+	defer server.Close()
+	cur := now
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return cur }
+
+	_, err := minter.MintInstallationToken(context.Background(), request)
+	_, _, firstRetry := githubAppErrorResponse(err)
+	if firstRetry != 60 {
+		t.Fatalf("first secondary limit retryAfter = %d, want 60", firstRetry)
+	}
+	cur = cur.Add(61 * time.Second)
+	_, err = minter.MintInstallationToken(context.Background(), request)
+	_, _, secondRetry := githubAppErrorResponse(err)
+	if secondRetry != 120 {
+		t.Fatalf("second secondary limit retryAfter = %d, want 120", secondRetry)
+	}
+	cur = cur.Add(121 * time.Second)
+	token, err := minter.MintInstallationToken(context.Background(), request)
+	if err != nil || token != "ghs_recovered" {
+		t.Fatalf("recovered mint = (%q, %v), want ghs_recovered", token, err)
+	}
+	_, err = minter.MintInstallationToken(context.Background(), request)
+	_, _, resetRetry := githubAppErrorResponse(err)
+	if resetRetry != 60 {
+		t.Fatalf("post-recovery secondary limit retryAfter = %d, want 60 after reset", resetRetry)
+	}
+}
+
+func testGitHubAppHTTPMinterKeyThrottleIsolation(t *testing.T, now time.Time, request githubAppMintRequest) {
+	rogueKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rogue key: %v", err)
+	}
+	goodKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate good key: %v", err)
+	}
+	secondGoodKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate second good key: %v", err)
+	}
+	stage := "rogue_throttled"
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
+			if stage == "rogue_throttled" {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
+			return
+		}
+		if stage == "token_throttled" {
+			w.Header().Set("Retry-After", "90")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"token": "ghs_good"}`)
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+
+	rogueReq := request
+	rogueReq.PrivateKey = rogueKey
+	if _, err := minter.MintInstallationToken(context.Background(), rogueReq); err == nil {
+		t.Fatal("rogue throttled lookup: want error")
+	} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_rate_limited" {
+		t.Fatalf("rogue throttled lookup code = %q, want github_app_rate_limited", code)
+	}
+
+	stage = "good_succeeds"
+	goodReq := request
+	goodReq.PrivateKey = goodKey
+	token, err := minter.MintInstallationToken(context.Background(), goodReq)
+	if err != nil || token != "ghs_good" {
+		t.Fatalf("good key after unverified throttle = (%q, %v), want ghs_good", token, err)
+	}
+
+	stage = "token_throttled"
+	if _, err := minter.MintInstallationToken(context.Background(), goodReq); err == nil {
+		t.Fatal("verified key token throttle: want error")
+	} else if _, code, retryAfter := githubAppErrorResponse(err); code != "github_app_rate_limited" || retryAfter != 90 {
+		t.Fatalf("verified key token throttle = (%q, %d), want (github_app_rate_limited, 90)", code, retryAfter)
+	}
+	before := requests
+	secondReq := request
+	secondReq.PrivateKey = secondGoodKey
+	if _, err := minter.MintInstallationToken(context.Background(), secondReq); err == nil {
+		t.Fatal("second key during verified App cooldown: want error")
+	} else if _, code, retryAfter := githubAppErrorResponse(err); code != "github_app_rate_limited" || retryAfter != 90 {
+		t.Fatalf("second key during verified App cooldown = (%q, %d), want (github_app_rate_limited, 90)", code, retryAfter)
+	}
+	if requests != before {
+		t.Fatalf("second key hit GitHub during App-wide cooldown: requests=%d (was %d)", requests, before)
+	}
+}
+
+func testGitHubAppHTTPMinterSameOriginRedirects(t *testing.T, key *rsa.PrivateKey, now time.Time, request githubAppMintRequest) {
+	var redirectedTokenBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation":
+			w.Header().Set("Location", "/repositories/99/installation")
+			w.WriteHeader(http.StatusMovedPermanently)
+		case r.Method == http.MethodGet && r.URL.Path == "/repositories/99/installation":
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
+			w.Header().Set("Location", "/app/installations/42/access_tokens/v2")
+			w.WriteHeader(http.StatusMovedPermanently)
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens/v2":
+			data, _ := io.ReadAll(r.Body)
+			redirectedTokenBody = string(data)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token": "ghs_redirected"}`)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+	singleRepoReq := request
+	singleRepoReq.Repositories = []string{"project"}
+	token, err := minter.MintInstallationToken(context.Background(), singleRepoReq)
+	if err != nil || token != "ghs_redirected" ||
+		redirectedTokenBody != `{"permissions":{"contents":"read","pull_requests":"write"},"repository_ids":[99]}` {
+		t.Fatalf("redirected mint = (%q, %v) body = %s, want ghs_redirected bound to repository_ids [99]", token, err, redirectedTokenBody)
+	}
+	if _, err := minter.MintInstallationToken(context.Background(), request); err == nil {
+		t.Fatal("multi-repo redirected lookup: want error")
+	} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_repository_invalid" {
+		t.Fatalf("multi-repo redirected lookup code = %q, want github_app_repository_invalid", code)
+	}
+}
+
+func testGitHubAppHTTPMinterMismatchedInstallationOwner(t *testing.T, key *rsa.PrivateKey, now time.Time, request githubAppMintRequest) {
+	tokenRequested := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyGitHubAppTestJWT(t, r.Header.Get("Authorization"), &key.PublicKey, now)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation":
+			w.Header().Set("Location", "/repositories/99/installation")
+			w.WriteHeader(http.StatusMovedPermanently)
+		case r.Method == http.MethodGet && r.URL.Path == "/repositories/99/installation":
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"id": 99, "account": {"login": "transferred-org"}}`)
+		case r.Method == http.MethodPost:
+			tokenRequested = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token": "ghs_wrong_owner"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+	singleRepoReq := request
+	singleRepoReq.Repositories = []string{"project"}
+	if _, err := minter.MintInstallationToken(context.Background(), singleRepoReq); err == nil {
+		t.Fatal("mismatched installation owner: want error")
+	} else if _, code, _ := githubAppErrorResponse(err); code != "github_app_repository_invalid" {
+		t.Fatalf("mismatched installation owner code = %q, want github_app_repository_invalid", code)
+	}
+	if tokenRequested {
+		t.Fatal("broker minted a token for a mismatched installation owner")
+	}
+}
+
+func testGitHubAppHTTPMinterRevokedKey(t *testing.T, now time.Time, request githubAppMintRequest) {
+	oldKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate old key: %v", err)
+	}
+	newKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate new key: %v", err)
+	}
+	stage := "old_ok"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
+			switch stage {
+			case "old_revoked":
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			case "old_rate_limited":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
+				return
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"token": "ghs_replacement"}`)
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+
+	oldReq := request
+	oldReq.PrivateKey = oldKey
+	if token, err := minter.MintInstallationToken(context.Background(), oldReq); err != nil || token == "" {
+		t.Fatalf("initial old key mint = (%q, %v), want success", token, err)
+	}
+	stage = "old_revoked"
+	if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
+		t.Fatal("revoked key: want 401 error")
+	}
+	stage = "old_rate_limited"
+	if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
+		t.Fatal("rate-limited revoked key: want rate limit error")
+	}
+	stage = "new_ok"
+	newReq := request
+	newReq.PrivateKey = newKey
+	if token, err := minter.MintInstallationToken(context.Background(), newReq); err != nil || token != "ghs_replacement" {
+		t.Fatalf("replacement key after old key revocation = (%q, %v), want ghs_replacement", token, err)
+	}
+}
+
+func testGitHubAppHTTPMinterInFlightRevokedKey(t *testing.T, now time.Time, request githubAppMintRequest) {
+	oldKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate old key: %v", err)
+	}
+	newKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate new key: %v", err)
+	}
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	var lookupCalls int
+	var mu sync.Mutex
+	stage := "race"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/example/project/installation" {
+			mu.Lock()
+			curStage := stage
+			lookupCalls++
+			callNum := lookupCalls
+			mu.Unlock()
+			switch curStage {
+			case "race":
+				if callNum == 1 {
+					close(inFlightStarted)
+					<-releaseInFlight
+					w.Header().Set("X-RateLimit-Remaining", "0")
+					w.Header().Set("X-RateLimit-Reset", "1800000120")
 					w.WriteHeader(http.StatusOK)
 					_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
 					return
 				}
-			}
-			mu.Lock()
-			curStage := stage
-			mu.Unlock()
-			if curStage == "race" {
-				// Return a non-invalidating 503 (without Retry-After) so the
-				// token POST itself cannot clear a mistakenly re-verified key.
-				w.WriteHeader(http.StatusServiceUnavailable)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			case "old_rate_limited":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"message": "You have exceeded a secondary rate limit."}`)
+				return
+			default:
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"id": 42, "account": {"login": "example"}}`)
 				return
 			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"token": "ghs_replacement"}`)
-		}))
-		defer server.Close()
-
-		minter := newGitHubAppHTTPMinter(server.URL, server.Client())
-		minter.now = func() time.Time { return now }
-
-		var releaseOnce sync.Once
-		release := func() { releaseOnce.Do(func() { close(releaseInFlight) }) }
-		defer release()
-
-		oldReq := request
-		oldReq.PrivateKey = oldKey
-		done := make(chan error, 1)
-		go func() {
-			_, err := minter.MintInstallationToken(context.Background(), oldReq)
-			done <- err
-		}()
-		select {
-		case <-inFlightStarted:
-		case err := <-done:
-			t.Fatalf("in-flight lookup returned before reaching handler: %v", err)
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for in-flight lookup to reach handler")
-		}
-
-		// Concurrent request sees 401 and invalidates oldKey while call 1 is in flight.
-		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
-			t.Fatal("concurrent revoked lookup: want 401 error")
-		}
-		// Release the stale lookup; it must not re-verify oldKey.
-		release()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for released lookup to finish")
-		}
-
-		mu.Lock()
-		stage = "new_ok"
-		mu.Unlock()
-		newReq := request
-		newReq.PrivateKey = newKey
-		if token, err := minter.MintInstallationToken(context.Background(), newReq); err != nil || token != "ghs_replacement" {
-			t.Fatalf("replacement key after stale lookup race = (%q, %v), want ghs_replacement", token, err)
 		}
 		mu.Lock()
-		stage = "old_rate_limited"
+		curStage := stage
 		mu.Unlock()
-		if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
-			t.Fatal("rate-limited revoked key: want rate limit error")
+		if curStage == "race" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
-	})
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"token": "ghs_replacement"}`)
+	}))
+	defer server.Close()
+
+	minter := newGitHubAppHTTPMinter(server.URL, server.Client())
+	minter.now = func() time.Time { return now }
+
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseInFlight) }) }
+	defer release()
+
+	oldReq := request
+	oldReq.PrivateKey = oldKey
+	done := make(chan error, 1)
+	go func() {
+		_, err := minter.MintInstallationToken(context.Background(), oldReq)
+		done <- err
+	}()
+	select {
+	case <-inFlightStarted:
+	case err := <-done:
+		t.Fatalf("in-flight lookup returned before reaching handler: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for in-flight lookup to reach handler")
+	}
+
+	if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
+		t.Fatal("concurrent revoked lookup: want 401 error")
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for released lookup to finish")
+	}
+
+	mu.Lock()
+	stage = "new_ok"
+	mu.Unlock()
+	newReq := request
+	newReq.PrivateKey = newKey
+	if token, err := minter.MintInstallationToken(context.Background(), newReq); err != nil || token != "ghs_replacement" {
+		t.Fatalf("replacement key after stale lookup race = (%q, %v), want ghs_replacement", token, err)
+	}
+	mu.Lock()
+	stage = "old_rate_limited"
+	mu.Unlock()
+	if _, err := minter.MintInstallationToken(context.Background(), oldReq); err == nil {
+		t.Fatal("rate-limited revoked key: want rate limit error")
+	}
 }
 
 func verifyGitHubAppTestJWT(t *testing.T, authorization string, publicKey *rsa.PublicKey, now time.Time) {

@@ -71,27 +71,7 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 	}
 	key := expectedSecretKey
 	if reference.Type == corev1alpha1.WorkspaceCredentialGitHubApp {
-		if !isGitHubAppSecret(secret) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: "github_app_secret_invalid"})
-		}
-		privateKey := secret.Data[key]
-		if len(privateKey) > maxBrokeredCredentialBytes {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: "github_app_secret_invalid"})
-		}
-		token, err := s.mintGitHubAppCredential(c.Context(), task.Spec.Workspace, publisherservice.CredentialRole(credentialRole),
-			secret.Data[corev1alpha1.GitHubAppIDSecretKey], privateKey)
-		if err != nil {
-			status, code, retryAfter := githubAppErrorResponse(err)
-			if retryAfter > 0 {
-				c.Set("Retry-After", strconv.FormatInt(retryAfter, 10))
-			}
-			return c.Status(status).JSON(fiber.Map{apiFieldError: code})
-		}
-		material, err := formatPublisherCredential(request.Reference.Kind, []byte(token))
-		if err != nil {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
-		}
-		return c.JSON(publisherservice.CredentialMaterialResponse{Material: material, ResourceVersion: secret.ResourceVersion})
+		return s.issueGitHubAppPublisherCredential(c, task, request, credentialRole, secret, key)
 	}
 	if isGitHubAppSecret(secret) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
@@ -105,6 +85,37 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
 	}
 	material, err := formatPublisherCredential(request.Reference.Kind, value)
+	if err != nil {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
+	}
+	return c.JSON(publisherservice.CredentialMaterialResponse{Material: material, ResourceVersion: secret.ResourceVersion})
+}
+
+func (s *Server) issueGitHubAppPublisherCredential(
+	c fiber.Ctx,
+	task *corev1alpha1.Task,
+	request publisherservice.CredentialMaterialRequest,
+	credentialRole string,
+	secret *corev1.Secret,
+	key string,
+) error {
+	if !isGitHubAppSecret(secret) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: "github_app_secret_invalid"})
+	}
+	privateKey := secret.Data[key]
+	if len(privateKey) > maxBrokeredCredentialBytes {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: "github_app_secret_invalid"})
+	}
+	token, err := s.mintGitHubAppCredential(c.Context(), task.Spec.Workspace, publisherservice.CredentialRole(credentialRole),
+		secret.Data[corev1alpha1.GitHubAppIDSecretKey], privateKey)
+	if err != nil {
+		status, code, retryAfter := githubAppErrorResponse(err)
+		if retryAfter > 0 {
+			c.Set("Retry-After", strconv.FormatInt(retryAfter, 10))
+		}
+		return c.Status(status).JSON(fiber.Map{apiFieldError: code})
+	}
+	material, err := formatPublisherCredential(request.Reference.Kind, []byte(token))
 	if err != nil {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
 	}

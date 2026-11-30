@@ -42,12 +42,9 @@ const (
 	maxGitHubAppThrottleEntries   = 4096
 
 	githubAppContentsPermission = "contents"
+	githubAppErrorUnavailable   = "github_app_unavailable"
 )
 
-// isGitHubAppSecret reports whether secret is explicitly typed as a GitHub App
-// credential Secret (orka.ai/github-app). Because the designation lives on the
-// Secret itself, the broker refuses raw token or SSH-signing release from it
-// regardless of the Task's reference type or whether the key parses.
 func isCanonicalGitHubAppID(id string) bool {
 	if len(id) == 0 || len(id) > 20 || id[0] == '0' {
 		return false
@@ -64,8 +61,6 @@ func isGitHubAppSecret(secret *corev1.Secret) bool {
 	return secret != nil && secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType)
 }
 
-// githubAppMintRequest is one installation-token request: the App, the
-// repositories the token covers (all in one installation) and the permissions.
 type githubAppMintRequest struct {
 	AppID        string
 	PrivateKey   *rsa.PrivateKey
@@ -74,14 +69,10 @@ type githubAppMintRequest struct {
 	Permissions  map[string]string
 }
 
-// githubAppTokenMinter mints a GitHub App installation token. It is an
-// interface so broker tests can run without GitHub.
 type githubAppTokenMinter interface {
 	MintInstallationToken(ctx context.Context, request githubAppMintRequest) (string, error)
 }
 
-// githubAppMintError carries the broker status, a non-secret error code, and
-// an optional Retry-After delay in whole seconds when GitHub throttles minting.
 type githubAppMintError struct {
 	status     int
 	code       string
@@ -95,12 +86,12 @@ func githubAppRefused(code string) error {
 }
 
 func githubAppUnavailable() error {
-	return &githubAppMintError{status: http.StatusServiceUnavailable, code: "github_app_unavailable"}
+	return &githubAppMintError{status: http.StatusServiceUnavailable, code: githubAppErrorUnavailable}
 }
 
 func githubAppUnavailableWithRetryAfter(retryAfter time.Duration) error {
 	seconds := max(int64((retryAfter+time.Second-1)/time.Second), int64(1))
-	return &githubAppMintError{status: http.StatusServiceUnavailable, code: "github_app_unavailable", retryAfter: seconds}
+	return &githubAppMintError{status: http.StatusServiceUnavailable, code: githubAppErrorUnavailable, retryAfter: seconds}
 }
 
 func githubAppRateLimitUnavailable(retryAfter time.Duration) error {
@@ -108,8 +99,6 @@ func githubAppRateLimitUnavailable(retryAfter time.Duration) error {
 	return &githubAppMintError{status: http.StatusTooManyRequests, code: "github_app_rate_limited", retryAfter: seconds}
 }
 
-// mintGitHubAppCredential turns a GitHubApp Secret into an installation token
-// for the Task's repository and the role's permission.
 func (s *Server) mintGitHubAppCredential(
 	ctx context.Context,
 	workspace *corev1alpha1.WorkspaceConfig,
@@ -137,11 +126,6 @@ func (s *Server) mintGitHubAppCredential(
 	return minter.MintInstallationToken(ctx, request)
 }
 
-// githubAppRequestForRole selects the repositories and permissions for one
-// credential role. Source reads cover the source repository; target reads and
-// writes cover the publication repository; the forge role covers the pull
-// request base and head, because reconciliation reads the head ref and opens
-// the pull request on the base.
 func githubAppRequestForRole(workspace *corev1alpha1.WorkspaceConfig, role publisherservice.CredentialRole) (githubAppMintRequest, error) {
 	if workspace == nil {
 		return githubAppMintRequest{}, githubAppRefused("github_app_repository_invalid")
@@ -175,7 +159,6 @@ func githubAppRequestForRole(workspace *corev1alpha1.WorkspaceConfig, role publi
 		if request.Owner == "" {
 			request.Owner = owner
 		} else if !strings.EqualFold(request.Owner, owner) {
-			// One installation token covers one account's repositories.
 			return githubAppMintRequest{}, githubAppRefused("github_app_repository_invalid")
 		}
 		duplicate := false
@@ -296,9 +279,6 @@ func (m *githubAppHTTPMinter) setThrottleLocked(key string, state githubAppThrot
 		return
 	}
 	if len(m.throttles) >= maxGitHubAppThrottleEntries {
-		// Evict oldest expired-idle entries first, then oldest inactive entries,
-		// so active cooldowns are preserved and cache growth stays bounded in O(1)
-		// amortized work per insert.
 		evicted := false
 		for elem := m.throttleOrder.Front(); elem != nil && len(m.throttles) >= maxGitHubAppThrottleEntries; {
 			next := elem.Next()
@@ -308,14 +288,11 @@ func (m *githubAppHTTPMinter) setThrottleLocked(key string, state githubAppThrot
 				evicted = true
 			} else if !evicted && !s.until.After(now) {
 				m.deleteThrottleLocked(k)
-				evicted = true
 				break
 			}
 			elem = next
 		}
 		if len(m.throttles) >= maxGitHubAppThrottleEntries {
-			// All entries have active cooldowns; evict the oldest unverified key
-			// entry first, or the oldest entry overall as a last resort.
 			var fallback string
 			for elem := m.throttleOrder.Front(); elem != nil; elem = elem.Next() {
 				k := elem.Value.(string)
@@ -371,8 +348,6 @@ func (m *githubAppHTTPMinter) activeCooldownError(keys []string) error {
 }
 
 func (m *githubAppHTTPMinter) pruneExpiredFrontLocked(now time.Time) {
-	// Trim expired-idle entries from the oldest end in O(1) amortized time
-	// instead of scanning the entire map on every insertion.
 	for elem := m.throttleOrder.Front(); elem != nil; {
 		next := elem.Next()
 		key := elem.Value.(string)
@@ -431,9 +406,6 @@ func (m *githubAppHTTPMinter) recordRateLimit(scope githubAppThrottleScope, head
 			continue
 		}
 		if state.secondaryUntil.After(now) {
-			// A secondary-limit cooldown is already active for this round; do not
-			// compound backoff for concurrent responses, but still honor the current
-			// response's explicit header or secondary-limit minimum.
 			minDelay := githubAppRetryDelay(header, now, 1, 0)
 			state.lastDelay = max(state.lastDelay, minDelay)
 			if until := now.Add(minDelay); !until.Before(state.until) {
@@ -531,9 +503,6 @@ func (m *githubAppHTTPMinter) resetRateLimit(appID string, keys []string) {
 	defer m.cooldownMu.Unlock()
 	resetKey := func(key string) {
 		if state, ok := m.throttles[key]; ok && state.until.After(now) {
-			// Preserve secondary backoff counters if a concurrent secondary
-			// rate limit is currently active; otherwise (e.g. a primary quota
-			// reset from this successful response), clear secondary history.
 			if !state.secondaryUntil.After(now) {
 				state.consecutive = 0
 				state.lastDelay = 0
@@ -606,7 +575,6 @@ func (m *githubAppHTTPMinter) markKeyVerifiedForApp(keyFingerprint, appID string
 		return
 	}
 	if _, exists := m.verifiedKeys[keyFingerprint]; !exists && len(m.verifiedKeys) >= maxGitHubAppVerifiedKeys {
-		// Evict the least-recently-used entry rather than discarding active associations.
 		var oldestKey string
 		var oldestTime time.Time
 		for fp, entry := range m.verifiedKeys {
@@ -620,9 +588,6 @@ func (m *githubAppHTTPMinter) markKeyVerifiedForApp(keyFingerprint, appID string
 		}
 	}
 	m.verifiedKeys[keyFingerprint] = githubAppVerifiedKey{appID: appID, lastUsed: now}
-	// Promote any unexpired key-only throttle or secondary backoff history
-	// recorded before verification onto the shared App scope so other signing
-	// keys for this App honor both active cooldowns and consecutive backoff.
 	keyState, ok := m.throttles[keyFingerprint]
 	if !ok || throttleStateExpiredIdle(keyState, now) {
 		return
@@ -667,10 +632,6 @@ func (m *githubAppHTTPMinter) MintInstallationToken(ctx context.Context, request
 	if request.PrivateKey == nil || request.AppID == "" || request.Owner == "" || len(request.Repositories) == 0 {
 		return "", githubAppRefused("github_app_secret_invalid")
 	}
-	// Before GitHub has ever authenticated this signing key for request.AppID
-	// (or after a 401 invalidates a revoked key), key failure cooldowns only by
-	// the signing-key fingerprint so an unverified or revoked key cannot poison
-	// another key's cooldown. While verified, share cooldowns across the App.
 	keyOnlyKeys := githubAppKeyThrottleKeys(request)
 	verifiedKeys := githubAppVerifiedThrottleKeys(request)
 	scope := githubAppThrottleScope{
@@ -720,8 +681,6 @@ func (m *githubAppHTTPMinter) MintInstallationToken(ctx context.Context, request
 	} else if repoID, ok := parseGitHubInstallationRepositoryID(finalInstallationURL.Path); ok && len(request.Repositories) == 1 {
 		body["repository_ids"] = []int64{repoID}
 	} else {
-		// The lookup redirected away from the named repository path and the
-		// broker cannot bind every requested repository to an immutable ID.
 		return "", githubAppRefused("github_app_repository_invalid")
 	}
 	var token struct {
@@ -798,24 +757,15 @@ func (m *githubAppHTTPMinter) do(ctx context.Context, checkKeys []string, record
 }
 
 func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScope githubAppThrottleScope, keyFingerprint string, expectedGen uint64, requestURL *url.URL, wantStatus int, out any) (string, bool, error) {
-	// If GitHub rejects authentication, drop any cached verification for this
-	// signing key before recording quota headers so a revoked key cannot
-	// attribute subsequent throttles to the App's replacement key.
 	if response.StatusCode == http.StatusUnauthorized {
 		m.invalidateVerifiedKey(recordScope)
 		recordScope.verified = false
 	}
-	// Handle status/header-indicated throttling before reading the body so a
-	// truncated 429 or header-bearing 403 still records GitHub's retry delay.
 	if response.StatusCode == http.StatusTooManyRequests ||
 		(response.StatusCode == http.StatusForbidden && githubAppHeaderRateLimited(response.Header)) {
 		delay := m.recordRateLimit(recordScope, response.Header)
 		return "", true, githubAppRateLimitUnavailable(delay)
 	}
-	// Record exhausted primary quota as soon as headers arrive, regardless of
-	// status code or whether the response body can be read completely. Once
-	// GitHub returns the expected authenticated status, share the quota reset
-	// across all verified keys for the App (including App ID).
 	quotaScope := recordScope
 	if response.StatusCode == wantStatus {
 		quotaScope.verified = true
@@ -826,8 +776,6 @@ func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScop
 			return "", true, githubAppUnavailableWithRetryAfter(delay)
 		}
 	}
-	// Classify definitive non-body-dependent statuses before reading the body so
-	// truncated or oversized error bodies never turn them into retryable 503s.
 	switch response.StatusCode {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		nextURL, sameOrigin := m.resolveSameOriginLocation(requestURL, response.Header.Get("Location"))
@@ -852,8 +800,6 @@ func (m *githubAppHTTPMinter) handleResponse(response *http.Response, recordScop
 	case response.StatusCode == http.StatusRequestTimeout || response.StatusCode >= http.StatusInternalServerError:
 		return "", true, githubAppUnavailable()
 	default:
-		// 403 (permission or repository not granted to the installation) and
-		// anything unexpected.
 		return "", true, githubAppRefused("github_app_rejected")
 	}
 	if err := json.Unmarshal(data, out); err != nil {
@@ -911,12 +857,6 @@ func githubAppExplicitRetryDelay(header http.Header, now time.Time) time.Duratio
 	return best
 }
 
-// githubAppRetryDelay extracts the wait duration requested by GitHub's
-// Retry-After and (when primary quota is exhausted) X-RateLimit-Reset headers,
-// returning the longer applicable delay. For repeated secondary rate limits
-// (when primary quota is not exhausted), it treats Retry-After as a minimum
-// and backs off exponentially from the prior effective delay across
-// consecutive rounds.
 func githubAppRetryDelay(header http.Header, now time.Time, consecutive int, priorDelay time.Duration) time.Duration {
 	best := githubAppExplicitRetryDelay(header, now)
 	primaryExhausted := strings.TrimSpace(header.Get("X-RateLimit-Remaining")) == "0"
@@ -936,8 +876,6 @@ func githubAppRetryDelay(header http.Header, now time.Time, consecutive int, pri
 	return max(best, backoff)
 }
 
-// githubAppHeaderRateLimited reports response headers that establish GitHub
-// throttling without needing to inspect the body.
 func githubAppHeaderRateLimited(header http.Header) bool {
 	return strings.TrimSpace(header.Get("X-RateLimit-Remaining")) == "0" || strings.TrimSpace(header.Get("Retry-After")) != ""
 }
@@ -953,9 +891,6 @@ func githubAppBodyRateLimited(body []byte) bool {
 	return strings.Contains(message, "rate limit") || strings.Contains(message, "maximum number of login attempts exceeded")
 }
 
-// signGitHubAppJWT signs the short-lived RS256 App JWT GitHub requires for
-// App-level endpoints. iat is backdated for clock skew; exp stays under
-// GitHub's ten-minute limit.
 func signGitHubAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, error) {
 	header, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT"})
 	if err != nil {
@@ -982,5 +917,5 @@ func githubAppErrorResponse(err error) (int, string, int64) {
 	if mintErr, ok := errors.AsType[*githubAppMintError](err); ok {
 		return mintErr.status, mintErr.code, mintErr.retryAfter
 	}
-	return http.StatusServiceUnavailable, "github_app_unavailable", 0
+	return http.StatusServiceUnavailable, githubAppErrorUnavailable, 0
 }

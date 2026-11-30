@@ -458,10 +458,7 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 }
 
 func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
-	if err := validateContainerPublicationWorkspace(task); err != nil {
-		return nil, err
-	}
-	if err := b.validateContainerWorkspaceCredentialSecrets(ctx, task, opts); err != nil {
+	if err := b.validateContainerWorkspace(ctx, task, opts); err != nil {
 		return nil, err
 	}
 	secretUseGranted, err := b.containerTaskSecretUseGranted(ctx, task)
@@ -2100,6 +2097,13 @@ func mainWorkspaceCredentialVolume(task *corev1alpha1.Task, workspace *corev1alp
 
 func taskNeedsWorkspace(task *corev1alpha1.Task) bool {
 	return task != nil && effectiveWorkspace(task) != nil
+}
+
+func (b *JobBuilder) validateContainerWorkspace(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
+	if err := validateContainerPublicationWorkspace(task); err != nil {
+		return err
+	}
+	return b.validateContainerWorkspaceCredentialSecrets(ctx, task, opts)
 }
 
 func (b *JobBuilder) validateContainerWorkspaceCredentialSecrets(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {

@@ -17,8 +17,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// A GitHubApp reference freezes the App Secret as a token reference freezes
-// its Secret: the binding names the private-key entry, and a PEM is accepted.
 func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -68,12 +66,10 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	if version, err := dispatcher.workspaceCredentialResourceVersion(context.Background(), task, ref); err != nil || version != versions.SourceRead {
 		t.Fatalf("frozen version = %q, err = %v", version, err)
 	}
-	// Leaving key at its default misses the private key, so reservation fails.
 	if _, err := dispatcher.workspaceCredentialResourceVersion(context.Background(), task,
 		&corev1alpha1.WorkspaceCredentialReference{Name: "publisher-app", Type: corev1alpha1.WorkspaceCredentialGitHubApp}); err == nil {
 		t.Fatal("default key on an App Secret: want error")
 	}
-	// An untyped Secret is refused for a GitHubApp reference before freezing.
 	untypedTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
 		Workspace: &corev1alpha1.WorkspaceConfig{
 			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "untyped-app", Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp},
@@ -85,7 +81,6 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	if _, err := dispatcher.workspaceCredentialResourceVersion(context.Background(), untypedTask, untypedTask.Spec.Workspace.ReadCredentialRef); err == nil {
 		t.Fatal("untyped Secret workspaceCredentialResourceVersion: want error")
 	}
-	// An orka.ai/github-app Secret is refused for a plain Token reference before freezing.
 	rawRefTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
 		Workspace: &corev1alpha1.WorkspaceConfig{
 			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "publisher-app", Key: "privateKey"},
@@ -94,7 +89,6 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, rawRefTask); err == nil {
 		t.Fatal("GitHubApp Secret for untyped ref: want error")
 	}
-	// A malformed private key or missing appId is rejected before freezing.
 	for _, secretName := range []string{"bad-key-app", "missing-id-app"} {
 		badTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
 			Workspace: &corev1alpha1.WorkspaceConfig{

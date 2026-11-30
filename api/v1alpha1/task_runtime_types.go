@@ -26,22 +26,12 @@ const (
 type WorkspaceCredentialType string
 
 const (
-	// WorkspaceCredentialToken releases the stored token or Authorization
-	// header as it is.
-	WorkspaceCredentialToken WorkspaceCredentialType = "Token"
-	// WorkspaceCredentialGitHubApp mints a GitHub App installation token for
-	// each operation, limited to the Task's repository and the role's
-	// permission.
+	WorkspaceCredentialToken     WorkspaceCredentialType = "Token"
 	WorkspaceCredentialGitHubApp WorkspaceCredentialType = "GitHubApp"
 )
 
-// GitHubAppIDSecretKey is the Secret data key that holds the numeric GitHub
-// App ID for a GitHubApp credential reference.
 const GitHubAppIDSecretKey = "appId"
 
-// GitHubAppSecretType is the Kubernetes Secret type required for GitHubApp
-// workspace credentials so the credential broker can identify non-exportable
-// App Secrets independently of the Task's reference type.
 const GitHubAppSecretType = "orka.ai/github-app"
 
 // WorkspaceCredentialReference references a Secret in the Task namespace. The
