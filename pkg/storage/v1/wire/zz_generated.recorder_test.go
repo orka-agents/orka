@@ -61,6 +61,52 @@ var wireMethods = []string{
 	"DeleteTaskMessages",
 	"ListUnreadMessages",
 	"SendMessage",
+	"CancelWorkActions",
+	"CountImplementationJobs",
+	"CreateActionRecord",
+	"CreateCommandEvent",
+	"CreateGitHubMutationRecord",
+	"CreateImplementationJob",
+	"CreateMonitorEvent",
+	"CreateMonitorRun",
+	"CreateRepairJob",
+	"CreateReviewPublishRecord",
+	"CreateReviewRecord",
+	"CreateWorkAction",
+	"DeleteRepositoryMonitor",
+	"GetActionRecord",
+	"GetCommandEvent",
+	"GetGitHubMutationRecord",
+	"GetImplementationJob",
+	"GetMonitorItem",
+	"GetMonitorRun",
+	"GetRepairJob",
+	"GetRepositoryMonitor",
+	"GetReviewPublishRecord",
+	"GetReviewRecord",
+	"GetWorkAction",
+	"ListActionRecords",
+	"ListCommandEvents",
+	"ListGitHubMutationRecords",
+	"ListImplementationJobs",
+	"ListMonitorEvents",
+	"ListMonitorItems",
+	"ListMonitorRuns",
+	"ListRepairJobs",
+	"ListReviewPublishRecords",
+	"ListReviewRecords",
+	"ListWorkActions",
+	"MarkWorkActionRetryPending",
+	"UpdateActionRecord",
+	"UpdateCommandEvent",
+	"UpdateGitHubMutationRecord",
+	"UpdateImplementationJob",
+	"UpdateMonitorRun",
+	"UpdateRepairJob",
+	"UpdateReviewPublishRecord",
+	"UpdateWorkAction",
+	"UpsertMonitorItem",
+	"UpsertRepositoryMonitor",
 	"AdvanceControllerEpoch",
 	"AdvanceWriteWatermark",
 	"BindDataset",
@@ -129,7 +175,27 @@ var wireMethods = []string{
 // wireWriteBacks lists, for each method that writes back into a record
 // argument, the positions of those arguments after the context.
 var wireWriteBacks = map[string][]int{
-	"SendMessage": {1},
+	"SendMessage":                {1},
+	"CreateActionRecord":         {1},
+	"CreateCommandEvent":         {1},
+	"CreateGitHubMutationRecord": {1},
+	"CreateImplementationJob":    {1},
+	"CreateMonitorEvent":         {1},
+	"CreateMonitorRun":           {1},
+	"CreateRepairJob":            {1},
+	"CreateReviewPublishRecord":  {1},
+	"CreateReviewRecord":         {1},
+	"CreateWorkAction":           {1},
+	"UpdateActionRecord":         {1},
+	"UpdateCommandEvent":         {1},
+	"UpdateGitHubMutationRecord": {1},
+	"UpdateImplementationJob":    {1},
+	"UpdateMonitorRun":           {1},
+	"UpdateRepairJob":            {1},
+	"UpdateReviewPublishRecord":  {1},
+	"UpdateWorkAction":           {1},
+	"UpsertMonitorItem":          {1},
+	"UpsertRepositoryMonitor":    {1},
 }
 
 func (p *recordingProvider) DeleteArtifacts(ctx context.Context, owner storagev1.ArtifactOwner) error {
@@ -402,6 +468,277 @@ func (p *recordingProvider) ListUnreadMessages(ctx context.Context, namespace st
 func (p *recordingProvider) SendMessage(ctx context.Context, msg *storagev1.Message) error {
 	results, err := p.called(ctx, "SendMessage", msg)
 	writeBackInto(p.writtenFor("SendMessage"), 0, msg)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CancelWorkActions(ctx context.Context, namespace string, monitorName string, targetKind string, targetNumber int64, reason string, exceptActionID string) (int, error) {
+	results, err := p.called(ctx, "CancelWorkActions", namespace, monitorName, targetKind, targetNumber, reason, exceptActionID)
+	return resultAs[int](results, 0), err
+}
+
+func (p *recordingProvider) CountImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) (int, error) {
+	results, err := p.called(ctx, "CountImplementationJobs", filter)
+	return resultAs[int](results, 0), err
+}
+
+func (p *recordingProvider) CreateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	results, err := p.called(ctx, "CreateActionRecord", record)
+	writeBackInto(p.writtenFor("CreateActionRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	results, err := p.called(ctx, "CreateCommandEvent", event)
+	writeBackInto(p.writtenFor("CreateCommandEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	results, err := p.called(ctx, "CreateGitHubMutationRecord", record)
+	writeBackInto(p.writtenFor("CreateGitHubMutationRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	results, err := p.called(ctx, "CreateImplementationJob", job)
+	writeBackInto(p.writtenFor("CreateImplementationJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateMonitorEvent(ctx context.Context, event *storagev1.MonitorEvent) error {
+	results, err := p.called(ctx, "CreateMonitorEvent", event)
+	writeBackInto(p.writtenFor("CreateMonitorEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	results, err := p.called(ctx, "CreateMonitorRun", run)
+	writeBackInto(p.writtenFor("CreateMonitorRun"), 0, run)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	results, err := p.called(ctx, "CreateRepairJob", job)
+	writeBackInto(p.writtenFor("CreateRepairJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	results, err := p.called(ctx, "CreateReviewPublishRecord", record)
+	writeBackInto(p.writtenFor("CreateReviewPublishRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateReviewRecord(ctx context.Context, record *storagev1.ReviewRecord) error {
+	results, err := p.called(ctx, "CreateReviewRecord", record)
+	writeBackInto(p.writtenFor("CreateReviewRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	results, err := p.called(ctx, "CreateWorkAction", action)
+	writeBackInto(p.writtenFor("CreateWorkAction"), 0, action)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteRepositoryMonitor(ctx context.Context, namespace string, name string) error {
+	results, err := p.called(ctx, "DeleteRepositoryMonitor", namespace, name)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetActionRecord(ctx context.Context, namespace string, id string) (*storagev1.ActionRecord, error) {
+	results, err := p.called(ctx, "GetActionRecord", namespace, id)
+	return resultAs[*storagev1.ActionRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetCommandEvent(ctx context.Context, namespace string, id string) (*storagev1.CommandEvent, error) {
+	results, err := p.called(ctx, "GetCommandEvent", namespace, id)
+	return resultAs[*storagev1.CommandEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGitHubMutationRecord(ctx context.Context, namespace string, id string) (*storagev1.GitHubMutationRecord, error) {
+	results, err := p.called(ctx, "GetGitHubMutationRecord", namespace, id)
+	return resultAs[*storagev1.GitHubMutationRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetImplementationJob(ctx context.Context, namespace string, id string) (*storagev1.ImplementationJob, error) {
+	results, err := p.called(ctx, "GetImplementationJob", namespace, id)
+	return resultAs[*storagev1.ImplementationJob](results, 0), err
+}
+
+func (p *recordingProvider) GetMonitorItem(ctx context.Context, namespace string, monitorName string, kind string, itemKey string) (*storagev1.MonitorItem, error) {
+	results, err := p.called(ctx, "GetMonitorItem", namespace, monitorName, kind, itemKey)
+	return resultAs[*storagev1.MonitorItem](results, 0), err
+}
+
+func (p *recordingProvider) GetMonitorRun(ctx context.Context, namespace string, id string) (*storagev1.MonitorRun, error) {
+	results, err := p.called(ctx, "GetMonitorRun", namespace, id)
+	return resultAs[*storagev1.MonitorRun](results, 0), err
+}
+
+func (p *recordingProvider) GetRepairJob(ctx context.Context, namespace string, id string) (*storagev1.RepairJob, error) {
+	results, err := p.called(ctx, "GetRepairJob", namespace, id)
+	return resultAs[*storagev1.RepairJob](results, 0), err
+}
+
+func (p *recordingProvider) GetRepositoryMonitor(ctx context.Context, namespace string, name string) (*storagev1.RepositoryMonitorRecord, error) {
+	results, err := p.called(ctx, "GetRepositoryMonitor", namespace, name)
+	return resultAs[*storagev1.RepositoryMonitorRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetReviewPublishRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewPublishRecord, error) {
+	results, err := p.called(ctx, "GetReviewPublishRecord", namespace, id)
+	return resultAs[*storagev1.ReviewPublishRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetReviewRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewRecord, error) {
+	results, err := p.called(ctx, "GetReviewRecord", namespace, id)
+	return resultAs[*storagev1.ReviewRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetWorkAction(ctx context.Context, namespace string, id string) (*storagev1.WorkAction, error) {
+	results, err := p.called(ctx, "GetWorkAction", namespace, id)
+	return resultAs[*storagev1.WorkAction](results, 0), err
+}
+
+func (p *recordingProvider) ListActionRecords(ctx context.Context, filter storagev1.ActionRecordFilter) ([]storagev1.ActionRecord, string, error) {
+	results, err := p.called(ctx, "ListActionRecords", filter)
+	return resultAs[[]storagev1.ActionRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListCommandEvents(ctx context.Context, filter storagev1.CommandEventFilter) ([]storagev1.CommandEvent, string, error) {
+	results, err := p.called(ctx, "ListCommandEvents", filter)
+	return resultAs[[]storagev1.CommandEvent](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListGitHubMutationRecords(ctx context.Context, filter storagev1.GitHubMutationRecordFilter) ([]storagev1.GitHubMutationRecord, string, error) {
+	results, err := p.called(ctx, "ListGitHubMutationRecords", filter)
+	return resultAs[[]storagev1.GitHubMutationRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) ([]storagev1.ImplementationJob, string, error) {
+	results, err := p.called(ctx, "ListImplementationJobs", filter)
+	return resultAs[[]storagev1.ImplementationJob](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorEvents(ctx context.Context, filter storagev1.MonitorEventFilter) ([]storagev1.MonitorEvent, string, error) {
+	results, err := p.called(ctx, "ListMonitorEvents", filter)
+	return resultAs[[]storagev1.MonitorEvent](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorItems(ctx context.Context, filter storagev1.MonitorItemFilter) ([]storagev1.MonitorItem, string, error) {
+	results, err := p.called(ctx, "ListMonitorItems", filter)
+	return resultAs[[]storagev1.MonitorItem](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListMonitorRuns(ctx context.Context, filter storagev1.MonitorRunFilter) ([]storagev1.MonitorRun, string, error) {
+	results, err := p.called(ctx, "ListMonitorRuns", filter)
+	return resultAs[[]storagev1.MonitorRun](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListRepairJobs(ctx context.Context, filter storagev1.RepairJobFilter) ([]storagev1.RepairJob, string, error) {
+	results, err := p.called(ctx, "ListRepairJobs", filter)
+	return resultAs[[]storagev1.RepairJob](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListReviewPublishRecords(ctx context.Context, filter storagev1.ReviewPublishRecordFilter) ([]storagev1.ReviewPublishRecord, string, error) {
+	results, err := p.called(ctx, "ListReviewPublishRecords", filter)
+	return resultAs[[]storagev1.ReviewPublishRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListReviewRecords(ctx context.Context, filter storagev1.ReviewRecordFilter) ([]storagev1.ReviewRecord, string, error) {
+	results, err := p.called(ctx, "ListReviewRecords", filter)
+	return resultAs[[]storagev1.ReviewRecord](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListWorkActions(ctx context.Context, filter storagev1.WorkActionFilter) ([]storagev1.WorkAction, string, error) {
+	results, err := p.called(ctx, "ListWorkActions", filter)
+	return resultAs[[]storagev1.WorkAction](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) MarkWorkActionRetryPending(ctx context.Context, request storagev1.MarkWorkActionRetryPendingRequest) (bool, error) {
+	results, err := p.called(ctx, "MarkWorkActionRetryPending", request)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) UpdateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	results, err := p.called(ctx, "UpdateActionRecord", record)
+	writeBackInto(p.writtenFor("UpdateActionRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	results, err := p.called(ctx, "UpdateCommandEvent", event)
+	writeBackInto(p.writtenFor("UpdateCommandEvent"), 0, event)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	results, err := p.called(ctx, "UpdateGitHubMutationRecord", record)
+	writeBackInto(p.writtenFor("UpdateGitHubMutationRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	results, err := p.called(ctx, "UpdateImplementationJob", job)
+	writeBackInto(p.writtenFor("UpdateImplementationJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	results, err := p.called(ctx, "UpdateMonitorRun", run)
+	writeBackInto(p.writtenFor("UpdateMonitorRun"), 0, run)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	results, err := p.called(ctx, "UpdateRepairJob", job)
+	writeBackInto(p.writtenFor("UpdateRepairJob"), 0, job)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	results, err := p.called(ctx, "UpdateReviewPublishRecord", record)
+	writeBackInto(p.writtenFor("UpdateReviewPublishRecord"), 0, record)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	results, err := p.called(ctx, "UpdateWorkAction", action)
+	writeBackInto(p.writtenFor("UpdateWorkAction"), 0, action)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertMonitorItem(ctx context.Context, item *storagev1.MonitorItem) error {
+	results, err := p.called(ctx, "UpsertMonitorItem", item)
+	writeBackInto(p.writtenFor("UpsertMonitorItem"), 0, item)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertRepositoryMonitor(ctx context.Context, monitor *storagev1.RepositoryMonitorRecord) error {
+	results, err := p.called(ctx, "UpsertRepositoryMonitor", monitor)
+	writeBackInto(p.writtenFor("UpsertRepositoryMonitor"), 0, monitor)
 	_ = results
 	return err
 }
