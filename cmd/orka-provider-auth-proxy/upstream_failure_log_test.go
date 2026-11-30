@@ -36,6 +36,7 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 		rawResponse      string
 		tlsCertificate   string
 		path             string
+		method           string
 		maxResponseBytes int64
 		want             string
 	}{
@@ -43,6 +44,10 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 		"unlisted path carrying a credential": {
 			path: "/v1/responses/" + testSharedProviderToken,
 			want: `provider upstream request failed: POST (unlisted path): dial tcp`,
+		},
+		"unlisted method carrying a credential": {
+			method: "X" + testSharedProviderToken,
+			want:   `provider upstream request failed: (unlisted method) "/v1/responses": dial tcp`,
 		},
 		"untrusted certificate naming the query": {
 			tlsCertificate: "untrusted",
@@ -111,7 +116,11 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			if path == "" {
 				path = "/v1/responses"
 			}
-			request, err := http.NewRequest(http.MethodPost, server.URL+path+"?api-version=1&sig="+querySecret, strings.NewReader(`{"model":"m"}`))
+			method := tc.method
+			if method == "" {
+				method = http.MethodPost
+			}
+			request, err := http.NewRequest(method, server.URL+path+"?api-version=1&sig="+querySecret, strings.NewReader(`{"model":"m"}`))
 			if err != nil {
 				t.Fatal(err)
 			}

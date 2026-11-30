@@ -277,7 +277,19 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *providerAuthProxy) logUpstreamFailure(r *http.Request, failure string, cause any) {
-	p.failureLog.Printf("provider upstream %s: %s %s: %v", failure, r.Method, loggableRequestPath(r.URL.Path), cause)
+	p.failureLog.Printf("provider upstream %s: %s %s: %v", failure, loggableRequestMethod(r.Method), loggableRequestPath(r.URL.Path), cause)
+}
+
+var knownRequestMethods = map[string]bool{
+	http.MethodDelete: true, http.MethodGet: true, http.MethodHead: true, http.MethodOptions: true,
+	http.MethodPatch: true, http.MethodPost: true, http.MethodPut: true,
+}
+
+func loggableRequestMethod(method string) string {
+	if knownRequestMethods[method] {
+		return method
+	}
+	return "(unlisted method)"
 }
 
 var knownProviderRequestPaths = map[string]bool{
