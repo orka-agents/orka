@@ -173,6 +173,9 @@ func TestParseRuntimePoolTolerations(t *testing.T) {
 		`{"key":"pool"}`,
 		`[{"key":"pool","opertor":"Exists"}]`,
 		`[{"key":"pool","operator":"Exists"}] []`,
+		`[{"key":"pool","operator":"Exists"}]]`,
+		`[{"key":"pool","operator":"Exists"}]}`,
+		`null`,
 		`not json`,
 	} {
 		if _, err := ParseRuntimePoolTolerations(raw); err == nil {

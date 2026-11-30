@@ -4,7 +4,9 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"strings"
 
@@ -31,7 +33,10 @@ func ParseRuntimePoolTolerations(raw string) ([]corev1.Toleration, error) {
 	if err := decoder.Decode(&tolerations); err != nil {
 		return nil, fmt.Errorf("must be a JSON array of Kubernetes tolerations: %w", err)
 	}
-	if decoder.More() {
+	if tolerations == nil {
+		return nil, fmt.Errorf("must be a JSON array of Kubernetes tolerations, not null")
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("must be a single JSON array of Kubernetes tolerations")
 	}
 	return tolerations, nil
