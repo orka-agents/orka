@@ -393,9 +393,9 @@ startup with a stable reason, and Kubernetes restarts the Pod:
 | `AdapterUnavailable` | The adapter did not answer within `--storage-adapter-connect-timeout` (default `2m`). The controller retries with backoff until then. An unreadable token counts here and is named in the message. |
 | `AdapterTLSFailed` | The adapter's certificate does not verify for the server name and CA, or the TLS handshake is refused. Not retried. |
 | `AdapterAuthRefused` | The adapter rejected the controller's credentials. Not retried. |
-| `AdapterIncompatible` | The adapter implements another contract version, an older contract revision, or an older protocol revision than this controller, or it reports its dataset as incompatible. |
+| `AdapterIncompatible` | The adapter implements another contract version, an older contract revision, or an older protocol revision than this controller, reports its dataset as incompatible, or declares no contract families because it was built with an older storage library. |
 | `AdapterContractMissing` | The adapter does not serve a contract bound to it. |
-| `AdapterWireIncomplete` | The storage wire does not carry every contract family. See below. |
+| `AdapterWireIncomplete` | The adapter does not implement a contract family every controller needs, or the storage wire does not carry every contract family. See below. |
 
 Next, the controller loads the snapshot key. A new key is minted into the
 chart-created Secret only for a dataset the adapter created empty that is
@@ -427,10 +427,12 @@ missing families. With it, the controller logs a warning and starts:
   families are missing, naming the flag.
 - Snapshot key activation skips sealed families the wire does not carry; it
   verifies them once they are on the wire.
-- An adapter built with an older storage library is accepted, and the families
-  newer than its protocol revision count as missing. It must still serve the
-  families every controller needs: describing the dataset, its controller
-  epoch and write watermark, operation receipts and dataset bootstrap.
+- The adapter declares the families it implements, and those it doesn't count
+  as missing. It must implement every family the wire carries except the
+  gateway's delivery and cleanup families, which only `--gateway-enabled`
+  needs; otherwise startup refuses it with `AdapterWireIncomplete`, naming the
+  families. An adapter that declares no families was built with an older
+  storage library, and startup refuses it with `AdapterIncompatible`.
 
 Use it only to develop against an adapter, never in production.
 

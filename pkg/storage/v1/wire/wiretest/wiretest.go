@@ -70,7 +70,7 @@ func serve(t testing.TB, config wire.ServerConfig) func() *grpc.ClientConn {
 	if err != nil {
 		t.Fatalf("create loopback TLS material: %v", err)
 	}
-	if config.Info == (wire.ServerInfo{}) {
+	if config.Info.AdapterName == "" && config.Info.AdapterVersion == "" {
 		config.Info = wire.ServerInfo{AdapterName: "wiretest", AdapterVersion: "test"}
 	}
 	if config.Authenticator == nil {

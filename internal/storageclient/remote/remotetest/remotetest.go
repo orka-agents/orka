@@ -33,11 +33,27 @@ import (
 const ServerName = "storage-adapter.remotetest.invalid"
 
 type Config struct {
-	State            storagev1.StateProvider
-	Artifacts        storagev1.ArtifactProvider
-	ProtocolRevision int64
-	Listener         net.Listener
+	State             storagev1.StateProvider
+	Artifacts         storagev1.ArtifactProvider
+	ProtocolRevision  int64
+	Unimplemented     []string
+	DeclareNoFamilies bool
+	Listener          net.Listener
 }
+
+type partialState struct {
+	storagev1.StateProvider
+	unimplemented []string
+}
+
+func (p partialState) UnimplementedMethods() []string { return p.unimplemented }
+
+type partialArtifacts struct {
+	storagev1.ArtifactProvider
+	unimplemented []string
+}
+
+func (p partialArtifacts) UnimplementedMethods() []string { return p.unimplemented }
 
 type Adapter struct {
 	Address  string
@@ -68,8 +84,17 @@ func Serve(t testing.TB, config Config) *Adapter {
 		t.Fatalf("create test token: %v", err)
 	}
 	bearer := []byte(hex.EncodeToString(token))
+	state, artifacts := config.State, config.Artifacts
+	if len(config.Unimplemented) > 0 {
+		if state != nil {
+			state = partialState{StateProvider: state, unimplemented: config.Unimplemented}
+		}
+		if artifacts != nil {
+			artifacts = partialArtifacts{ArtifactProvider: artifacts, unimplemented: config.Unimplemented}
+		}
+	}
 	storageServer, err := wire.NewServer(wire.ServerConfig{
-		State: config.State, Artifacts: config.Artifacts,
+		State: state, Artifacts: artifacts,
 		Info:          wire.ServerInfo{AdapterName: "remotetest", AdapterVersion: "test"},
 		Authenticator: bearerAuthenticator{token: bearer},
 	})
@@ -79,8 +104,8 @@ func Serve(t testing.TB, config Config) *Adapter {
 	options := append(storageServer.ServerOptions(),
 		grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{material.certificate}})),
 		grpc.WaitForHandlers(true))
-	if config.ProtocolRevision > 0 {
-		options = append(options, grpc.ChainUnaryInterceptor(reportRevision(config.ProtocolRevision)))
+	if config.ProtocolRevision > 0 || config.DeclareNoFamilies {
+		options = append(options, grpc.ChainUnaryInterceptor(rewriteDescribe(config)))
 	}
 	server := grpc.NewServer(options...)
 	storageServer.Register(server)
@@ -116,11 +141,18 @@ func (a *Adapter) Options() remote.Options {
 
 func (a *Adapter) Stop() { a.server.Stop() }
 
-func reportRevision(revision int64) grpc.UnaryServerInterceptor {
+func rewriteDescribe(config Config) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		resp, err := handler(ctx, req)
-		if described, ok := resp.(*storagepb.DescribeResponse); ok && described.GetServer() != nil {
-			described.Server.ProtocolRevision = revision
+		described, ok := resp.(*storagepb.DescribeResponse)
+		if !ok || described.GetServer() == nil {
+			return resp, err
+		}
+		if config.ProtocolRevision > 0 {
+			described.Server.ProtocolRevision = config.ProtocolRevision
+		}
+		if config.DeclareNoFamilies {
+			described.Server.Families = nil
 		}
 		return resp, err
 	}

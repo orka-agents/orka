@@ -2370,9 +2370,9 @@ provider's limits. The checks run in this order, each with a stable reason:
 | `AdapterUnavailable` | No answer to `Describe` before `--storage-adapter-connect-timeout` (default two minutes) | With backoff until the timeout; each retry also resets gRPC's reconnect backoff |
 | `AdapterTLSFailed` | The handshake failed on certificate verification, a TLS alert or a non-TLS peer | No |
 | `AdapterAuthRefused` | `Describe` returned `ErrUnauthenticated` | No |
-| `AdapterIncompatible` | `Describe` returned `ErrIncompatible`; another `ContractVersion`; a `ContractRevision` below this client's; a protocol revision below `wire.ProtocolRevision` (below the revision of the required families on a partial wire); `DatasetIncompatible`; or no dataset ID | No |
+| `AdapterIncompatible` | `Describe` returned `ErrIncompatible`; another `ContractVersion`; a `ContractRevision` below this client's; a protocol revision below `wire.ProtocolRevision` (on a partial wire, one that does not serve every required family); `DatasetIncompatible`; no dataset ID; or no declared families | No |
 | `AdapterContractMissing` | `Describe.Contracts` lacks a contract part bound to the adapter | No |
-| `AdapterWireIncomplete` | `wire.UnservedFamilies` is not empty and the partial wire is off | No |
+| `AdapterWireIncomplete` | The adapter does not declare a required family; or, with the partial wire off, the wire does not carry a family or the adapter does not declare one | No |
 
 The connection serves both contracts through one `wire.Provider`, which the
 storage client takes as `State`, `Artifacts` and `Embedded`, so the same-store
@@ -2384,6 +2384,26 @@ treat it as permanent, never as a temporary `ErrUnavailable` they would requeue
 forever) and the tables behind `wire.UnservedFamilies(serverRevision)`. Wiring a
 family removes its stubs on the next generation. A client bound to an older
 server refuses a method newer than the server's revision with the same error.
+
+`Describe` also lists the families the adapter implements, so an adapter on the
+current revision that stubs part of the contract is refused at startup rather
+than when a stubbed method is first called. `wire.NewServer` declares each
+family on the wire whose methods its providers all implement. A provider that
+stubs methods implements `wire.PartialProvider`, whose `UnimplementedMethods`
+names them; one stubbed method withholds its whole family, and a name that is
+not a contract method fails `NewServer`. `adapterkit.Serve` hands its providers
+to `NewServer`, so an adapter names the methods it stubs and never maintains a
+family list. A server built before the list declares nothing, and the
+controller refuses it with `AdapterIncompatible`, since it cannot tell what
+such an adapter stubs. This breaks no released adapter: every released library
+serves a protocol revision the controller already refuses. Unserved families
+are those newer than the server's revision plus those the server does not
+declare. Every family on the wire is required (`remote.RequiredFamilies`)
+except the gateway's delivery and cleanup families (`remote.OptionalFamilies`),
+which only `--gateway-enabled` uses; a family added to the wire is required
+until it is listed as optional and mapped to the feature flag that uses it.
+The client refuses a method of an undeclared family with an
+`UnservedFamilyError` without sending it.
 
 Startup on an adapter (`openControllerAdapterStore`) then:
 
@@ -2410,12 +2430,12 @@ dataset and refuses any other installation with `ErrFenced`. The takeover's
 dataset identity, `DatasetChanged` hold and incarnation checks are unchanged.
 
 Fails closed: contracts on different backends, SQLite with an adapter, an
-incomplete wire without the flag, an enabled feature whose families are
-missing, a dataset that needs a key the Secret lacks, and every refusal in the
-table. In the API, `storageHTTPError` is the one mapping from storage errors:
-`ErrNotReady` and `ErrUnavailable` answer `503` with `Retry-After`,
-`ErrOutcomeUnknown` answers `409` without one, and `UnservedFamilyError` answers
-`501` naming the family.
+incomplete wire without the flag, an adapter that declares no families or
+lacks a required one, an enabled feature whose families are missing, a dataset
+that needs a key the Secret lacks, and every refusal in the table. In the API,
+`storageHTTPError` is the one mapping from storage errors: `ErrNotReady` and
+`ErrUnavailable` answer `503` with `Retry-After`, `ErrOutcomeUnknown` answers
+`409` without one, and `UnservedFamilyError` answers `501` naming the family.
 
 ### Envelopes in the storage client
 

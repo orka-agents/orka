@@ -85,9 +85,14 @@ func NewServer(config ServerConfig) (*Server, error) {
 	if config.State == nil && config.Artifacts == nil {
 		return nil, errors.New("storage server requires a state or artifacts provider")
 	}
+	families, err := implementedFamilies(config.State, config.Artifacts)
+	if err != nil {
+		return nil, err
+	}
 	info := config.Info
 	info.ProtocolRevision = ProtocolRevision
 	info.LibraryVersion = libraryVersion()
+	info.Families = families
 	logger := config.Logger
 	if logger == nil {
 		logger = slog.Default()
