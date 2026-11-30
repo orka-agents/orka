@@ -21,7 +21,7 @@ function whoami(namespace?: string) {
 
 beforeEach(() => {
   useAuthStore.setState({ token: 'oidc-token' })
-  useUIStore.setState({ namespace: 'orka-system', recentNamespaces: [], callerNamespace: null })
+  useUIStore.setState({ namespace: 'orka-system', recentNamespaces: [], callerNamespace: null, namespacePicks: 0 })
 })
 
 describe('useCallerNamespace', () => {
@@ -56,6 +56,21 @@ describe('useCallerNamespace', () => {
     renderHook(() => useCallerNamespace())
     expect(calls()).toBe(0)
     expect(useUIStore.getState().namespace).toBe('orka-system')
+  })
+
+  it('keeps a namespace the user picked while whoami was pending', async () => {
+    const pending: { release?: () => void } = {}
+    server.use(http.get('/api/v1/auth/whoami', () => new Promise<Response>((resolve) => {
+      pending.release = () => resolve(HttpResponse.json({ namespace: 'team-a' }))
+    })))
+    renderHook(() => useCallerNamespace())
+    await waitFor(() => expect(pending.release).toBeDefined())
+    act(() => useUIStore.getState().setNamespace('team-b'))
+    pending.release?.()
+
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-a'))
+    expect(useUIStore.getState().namespace).toBe('team-b')
+    expect(useUIStore.getState().recentNamespaces).toEqual(['team-b'])
   })
 
   it('ignores an answer for a token that was replaced', async () => {

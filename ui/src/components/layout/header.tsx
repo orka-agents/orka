@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Monitor, Moon, Sun, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,10 +30,19 @@ function NamespacePicker() {
   const setNamespace = useUIStore((s) => s.setNamespace)
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const focusTriggerOnReturn = useRef(false)
   const typed = draft.trim()
   const invalid = typed !== '' && !isKubernetesNamespace(typed)
 
-  const stopTyping = () => {
+  useEffect(() => {
+    if (typing || !focusTriggerOnReturn.current) return
+    focusTriggerOnReturn.current = false
+    triggerRef.current?.focus()
+  }, [typing])
+
+  const stopTyping = (focusTrigger: boolean) => {
+    focusTriggerOnReturn.current = focusTrigger
     setTyping(false)
     setDraft('')
   }
@@ -46,7 +55,7 @@ function NamespacePicker() {
           event.preventDefault()
           if (!isKubernetesNamespace(typed)) return
           setNamespace(typed)
-          stopTyping()
+          stopTyping(true)
         }}
       >
         <Input
@@ -62,10 +71,10 @@ function NamespacePicker() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') stopTyping()
+            if (event.key === 'Escape') stopTyping(true)
           }}
           onBlur={() => {
-            if (typed === '') stopTyping()
+            if (typed === '') stopTyping(false)
           }}
         />
         {invalid && (
@@ -82,7 +91,7 @@ function NamespacePicker() {
       value={namespace}
       onValueChange={(value) => (value === OTHER_NAMESPACE ? setTyping(true) : setNamespace(value))}
     >
-      <SelectTrigger className="w-48" aria-label="Namespace">
+      <SelectTrigger ref={triggerRef} className="w-48" aria-label="Namespace">
         <SelectValue placeholder="Namespace" />
       </SelectTrigger>
       <SelectContent>

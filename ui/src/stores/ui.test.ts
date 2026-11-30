@@ -74,6 +74,22 @@ describe('useUIStore', () => {
     expect(useUIStore.getState().namespace).toBe('team-c')
   })
 
+  it('adoptCallerNamespace can record the caller without leaving a picked namespace', () => {
+    useUIStore.getState().setNamespace('team-b')
+    useUIStore.getState().adoptCallerNamespace('team-a', { keepNamespace: true })
+    expect(useUIStore.getState()).toMatchObject({ namespace: 'team-b', callerNamespace: 'team-a', recentNamespaces: ['team-b'] })
+    useUIStore.getState().adoptCallerNamespace('team-a')
+    expect(useUIStore.getState().namespace).toBe('team-b')
+  })
+
+  it('setNamespace counts explicit picks without persisting the count', () => {
+    const before = useUIStore.getState().namespacePicks
+    useUIStore.getState().setNamespace('team-b')
+    useUIStore.getState().setNamespace('Not Valid')
+    expect(useUIStore.getState().namespacePicks).toBe(before + 1)
+    expect(persistedUIState(useUIStore.getState())).not.toHaveProperty('namespacePicks')
+  })
+
   it('adoptCallerNamespace forgets the caller when it has no namespace', () => {
     useUIStore.getState().adoptCallerNamespace('team-a')
     useUIStore.getState().setNamespace('team-b')

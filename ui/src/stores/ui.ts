@@ -13,11 +13,12 @@ interface UIState {
   namespace: string
   recentNamespaces: string[]
   callerNamespace: string | null
+  namespacePicks: number
   toggleSidebar: () => void
   setMobileSidebarOpen: (open: boolean) => void
   setTheme: (theme: ThemePreference) => void
   setNamespace: (namespace: string) => void
-  adoptCallerNamespace: (namespace: string | undefined) => void
+  adoptCallerNamespace: (namespace: string | undefined, options?: { keepNamespace?: boolean }) => void
 }
 
 export const persistedUIState = (state: UIState) => ({
@@ -53,19 +54,28 @@ export const useUIStore = create<UIState>()(
       namespace: 'orka-system',
       recentNamespaces: [],
       callerNamespace: null,
+      namespacePicks: 0,
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
       setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
       setTheme: (theme) => set({ theme }),
       setNamespace: (namespace) => {
         if (!isKubernetesNamespace(namespace)) return
-        set({ namespace, recentNamespaces: rememberNamespace(get().recentNamespaces, namespace) })
+        set({
+          namespace,
+          recentNamespaces: rememberNamespace(get().recentNamespaces, namespace),
+          namespacePicks: get().namespacePicks + 1,
+        })
       },
-      adoptCallerNamespace: (namespace) => {
+      adoptCallerNamespace: (namespace, options) => {
         if (!isKubernetesNamespace(namespace)) {
           if (get().callerNamespace !== null) set({ callerNamespace: null })
           return
         }
         if (namespace === get().callerNamespace) return
+        if (options?.keepNamespace) {
+          set({ callerNamespace: namespace })
+          return
+        }
         set({
           namespace,
           callerNamespace: namespace,

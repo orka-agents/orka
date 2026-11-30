@@ -66,6 +66,19 @@ describe('Header', () => {
     expect(useUIStore.getState().namespace).toBe('team-c')
     expect(useUIStore.getState().recentNamespaces).toEqual(['team-c', 'default'])
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('team-c')
+    expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveFocus()
+  })
+
+  it('leaves focus where the user moved it when an empty field loses focus', async () => {
+    const user = userEvent.setup()
+    render(<Header />)
+    await user.click(screen.getByRole('combobox', { name: 'Namespace' }))
+    await user.click(await screen.findByRole('option', { name: 'Other namespace…' }))
+    expect(screen.getByRole('textbox', { name: 'Namespace name' })).toHaveFocus()
+    await user.tab()
+
+    expect(screen.queryByRole('textbox', { name: 'Namespace name' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Theme: Light' })).toHaveFocus()
   })
 
   it('rejects a typed namespace that is not a DNS-1123 label', async () => {
@@ -82,6 +95,7 @@ describe('Header', () => {
 
     await user.keyboard('{Escape}')
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')
+    expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveFocus()
   })
 
   it('exposes accessible names on the icon-only theme + logout buttons', () => {

@@ -13,11 +13,12 @@ export function useCallerNamespace() {
   useEffect(() => {
     if (!token) return
     let current = true
+    const picksBeforeRequest = useUIStore.getState().namespacePicks
     api.get<WhoAmI>('/auth/whoami')
       .then((identity) => {
-        if (current && useAuthStore.getState().token === token) {
-          useUIStore.getState().adoptCallerNamespace(identity?.namespace)
-        }
+        if (!current || useAuthStore.getState().token !== token) return
+        const { namespacePicks, adoptCallerNamespace } = useUIStore.getState()
+        adoptCallerNamespace(identity?.namespace, { keepNamespace: namespacePicks !== picksBeforeRequest })
       })
       .catch(() => {})
     return () => {
