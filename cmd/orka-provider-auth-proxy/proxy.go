@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -58,6 +59,7 @@ type providerAuthProxy struct {
 	maxResponseBytes int64
 	client           *http.Client
 	requestSlots     chan struct{}
+	failureLog       *log.Logger
 }
 
 func newProviderAuthProxyWithTokenStore(cfg proxyConfig, tokens *bearerTokenStore) (*providerAuthProxy, error) {
@@ -101,6 +103,7 @@ func newProviderAuthProxyWithTokenStore(cfg proxyConfig, tokens *bearerTokenStor
 			},
 		},
 		requestSlots: make(chan struct{}, normalized.MaxConcurrentRequests),
+		failureLog:   log.Default(),
 	}, nil
 }
 
@@ -208,6 +211,7 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	upstreamRequest, err := http.NewRequestWithContext(ctx, r.Method, target.String(), body)
 	if err != nil {
+		p.logUpstreamFailure(r, "request could not be prepared", upstreamErrorCause(err))
 		providerproxy.WriteError(w, http.StatusBadGateway, "provider request could not be prepared")
 		return
 	}
@@ -221,19 +225,23 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			providerproxy.WriteError(w, http.StatusRequestEntityTooLarge, "provider request body exceeds limit")
 			return
 		}
+		p.logUpstreamFailure(r, "request failed", upstreamErrorCause(err))
 		providerproxy.WriteError(w, http.StatusBadGateway, "provider upstream request failed")
 		return
 	}
 	defer response.Body.Close() //nolint:errcheck
 	if response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest {
+		p.logUpstreamFailure(r, "redirect refused", fmt.Sprintf("HTTP %d", response.StatusCode))
 		providerproxy.WriteError(w, http.StatusBadGateway, "provider upstream redirects are forbidden")
 		return
 	}
 	if providerproxy.HasDisallowedContentEncoding(response.Header) {
+		p.logUpstreamFailure(r, "compressed response refused", fmt.Sprintf("Content-Encoding %q", response.Header.Values("Content-Encoding")))
 		providerproxy.WriteError(w, http.StatusBadGateway, "compressed provider responses are forbidden")
 		return
 	}
 	if response.ContentLength > p.maxResponseBytes {
+		p.logUpstreamFailure(r, "response refused as too large", fmt.Sprintf("declared %d bytes, limit %d", response.ContentLength, p.maxResponseBytes))
 		providerproxy.WriteError(w, http.StatusBadGateway, "provider upstream response exceeds limit")
 		return
 	}
@@ -258,8 +266,22 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := providerproxy.StreamBoundedResponse(w, response.Body, p.maxResponseBytes, flusher); err != nil {
+		if r.Context().Err() == nil {
+			p.logUpstreamFailure(r, "response stream aborted", err)
+		}
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (p *providerAuthProxy) logUpstreamFailure(r *http.Request, failure string, cause any) {
+	p.failureLog.Printf("provider upstream %s: %s %q: %v", failure, r.Method, r.URL.Path, cause)
+}
+
+func upstreamErrorCause(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return urlErr.Err
+	}
+	return err
 }
 
 func (p *providerAuthProxy) requestBody(r *http.Request, target *url.URL) (io.ReadCloser, string, error) {

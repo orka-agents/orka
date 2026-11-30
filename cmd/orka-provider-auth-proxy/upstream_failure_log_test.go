@@ -1,0 +1,86 @@
+/*
+Copyright (c) 2026.
+
+MIT License - see LICENSE file for details.
+*/
+
+package main
+
+import (
+	"bytes"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentials(t *testing.T) {
+	const querySecret = "query-secret-0123456789"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+	for name, tc := range map[string]struct {
+		upstream         http.HandlerFunc
+		maxResponseBytes int64
+		want             string
+	}{
+		"unreachable upstream": {want: `provider upstream request failed: POST "/v1/responses": dial tcp`},
+		"redirect": {upstream: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", "http://elsewhere.example/?"+querySecret)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}, want: `provider upstream redirect refused: POST "/v1/responses": HTTP 307`},
+		"compressed": {upstream: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = io.WriteString(w, "compressed")
+		}, want: `provider upstream compressed response refused: POST "/v1/responses": Content-Encoding ["gzip"]`},
+		"declared too large": {upstream: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "16")
+			_, _ = io.WriteString(w, strings.Repeat("x", 16))
+		}, maxResponseBytes: 4, want: `provider upstream response refused as too large: POST "/v1/responses": declared 16 bytes, limit 4`},
+		"stream too large": {upstream: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, strings.Repeat("x", 16))
+		}, maxResponseBytes: 4, want: `provider upstream response stream aborted: POST "/v1/responses": `},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstreamURL := closedURL
+			if tc.upstream != nil {
+				upstream := httptest.NewServer(tc.upstream)
+				t.Cleanup(upstream.Close)
+				upstreamURL = upstream.URL
+			}
+			proxy, err := newProviderAuthProxy(proxyConfig{UpstreamBaseURL: upstreamURL, MaxResponseBytes: tc.maxResponseBytes}, []byte(testSharedProviderToken))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logged bytes.Buffer
+			proxy.failureLog = log.New(&logged, "", 0)
+			server := httptest.NewServer(proxy)
+			t.Cleanup(server.Close)
+
+			request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/responses?api-version=1&sig="+querySecret, strings.NewReader(`{"model":"m"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set(authorizationHeader, "Bearer "+testSharedProviderToken)
+			if response, err := server.Client().Do(request); err == nil {
+				_, _ = io.Copy(io.Discard, response.Body)
+				_ = response.Body.Close()
+			}
+			server.Close()
+
+			line := logged.String()
+			if !strings.Contains(line, tc.want) {
+				t.Fatalf("log = %q, want it to contain %q", line, tc.want)
+			}
+			for _, secret := range []string{querySecret, testSharedProviderToken, "api-version"} {
+				if strings.Contains(line, secret) {
+					t.Fatalf("log = %q, leaked %q", line, secret)
+				}
+			}
+		})
+	}
+}

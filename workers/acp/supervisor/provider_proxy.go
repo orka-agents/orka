@@ -738,16 +738,36 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
+type providerUpstreamFailure struct {
+	inferenceSeq uint64
+	status       int
+	detail       string
+}
+
+func (f providerUpstreamFailure) logAttrs(promptID string, redactor *credentialRedactor) []any {
+	return []any{
+		"promptID", promptID,
+		"inferenceSeq", f.inferenceSeq,
+		"upstreamStatus", f.status,
+		"upstreamDetail", redactor.replace(sanitizeProviderUpstreamDetail(f.detail)),
+	}
+}
+
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
+	failure, failed := s.unrecoveredUpstreamFailure(promptID)
+	return failed, failure.status, failure.detail
+}
+
+func (s *providerProxySession) unrecoveredUpstreamFailure(promptID string) (providerUpstreamFailure, bool) {
 	if s == nil {
-		return false, 0, ""
+		return providerUpstreamFailure{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq == 0 || s.lastFailureSeq < s.lastSuccessSeq {
-		return false, 0, ""
+		return providerUpstreamFailure{}, false
 	}
-	return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	return providerUpstreamFailure{inferenceSeq: s.lastFailureSeq, status: s.lastUpstreamStatus, detail: s.lastUpstreamDetail}, true
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
