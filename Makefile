@@ -154,13 +154,16 @@ sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while
 	scripts/sync-helm-crds.sh
 
 .PHONY: generate
-generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers, the orka.storage.v1 wire code and the AHP host's protocol version tables.
+generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
 	go generate ./internal/storageclient ./internal/storageclient/storagefault
+
+.PHONY: generate-ahp-versions
+generate-ahp-versions: ## Regenerate the AHP host's protocol version tables from the pinned module's upstream release tag. Needs network.
 	scripts/generate-ahp-versions.sh
 
 .PHONY: verify-generated
-verify-generated: ## Fail when `make generate manifests` changes any file. Needs a clean working tree.
+verify-generated: ## Fail when `make generate manifests generate-ahp-versions` changes any file. Needs a clean working tree.
 	MAKE="$(MAKE)" scripts/verify-generated.sh
 
 # The storage contract is a nested Go module (pkg/storage). The root module's

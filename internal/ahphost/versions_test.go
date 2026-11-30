@@ -18,7 +18,7 @@ func TestVersionTablesMatchTheProtocolModule(t *testing.T) {
 	src, err := os.ReadFile("versions_generated.go")
 	require.NoError(t, err)
 	require.Contains(t, string(src), "the Agent Host Protocol "+ahptypes.ProtocolVersion+" TypeScript sources",
-		"run make generate after changing the agent-host-protocol module version")
+		"run make generate-ahp-versions after changing the agent-host-protocol module version")
 	require.Len(t, clientDispatchable, len(actionIntroducedIn))
 	for action, version := range actionIntroducedIn {
 		require.LessOrEqual(t, compareVersions(version, ahptypes.ProtocolVersion), 0, action)

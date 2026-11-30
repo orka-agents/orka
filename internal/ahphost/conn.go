@@ -555,7 +555,7 @@ func (c *conn) initialize(ctx context.Context, id, raw json.RawMessage) (any, er
 	if !validClientID(params.ClientId) {
 		return nil, rpcErr(ahptypes.ErrorCodeInvalidParams, "a valid clientId is required")
 	}
-	version, err := ahptypes.NegotiateProtocolVersion(params.ProtocolVersions)
+	version, err := ahptypes.NegotiateProtocolVersion(implementedVersions(params.ProtocolVersions))
 	if err != nil || version == "" {
 		data, _ := json.Marshal(map[string]any{"supportedVersions": ahptypes.SupportedProtocolVersions()})
 		return nil, &rpcError{Code: ahptypes.ErrorCodeUnsupportedProtocolVersion,

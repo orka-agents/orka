@@ -8,6 +8,7 @@ package ahphost
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/microsoft/agent-host-protocol/clients/go/ahptypes"
 )
@@ -60,6 +61,13 @@ func parseVersion(version string) ([3]uint64, bool) {
 		}
 	}
 	return parts, index == 2 && digits > 0
+}
+
+func implementedVersions(offered []string) []string {
+	return slices.DeleteFunc(slices.Clone(offered), func(version string) bool {
+		_, valid := parseVersion(version)
+		return valid && compareVersions(version, ahptypes.ProtocolVersion) > 0
+	})
 }
 
 func actionKnownTo(actionType ahptypes.ActionType, version string) bool {

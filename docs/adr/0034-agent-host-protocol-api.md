@@ -32,7 +32,7 @@ AHP-over-ACP hosts and the AHP issue tracker:
   (`github.com/microsoft/agent-host-protocol/clients/go`, MIT) provides wire types,
   pure reducers and a WebSocket transport. The per-action version table and the table of
   client-dispatchable actions exist only in the TypeScript sources, so Orka generates its
-  copy (`make generate`) from the release tag of the Go module it pins, and refuses a tag
+  copy (`make generate-ahp-versions`, kept out of the offline `make generate`) from the release tag of the Go module it pins, and refuses a tag
   whose Go types differ from that module.
 - The protocol has one `serverSeq` per host and no user concept. Hosts that keep that
   sequence in memory break reconnect after a restart; an empty replay to an unknown client
@@ -99,7 +99,8 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
 - Every client action is validated before it is applied; a rejected action is echoed back
   with `rejectionReason`.
 - The host speaks AHP 1.1.0. Each connection negotiates its version independently with the
-  Go module's caret rule (0.9.x and 1.x), so a client that offers only 1.0.0 or 0.9.0 is
+  Go module's caret rule (0.9.x and 1.x), capped at the module's protocol version so the host
+  never agrees to a newer minor it does not implement, and a client that offers only 1.0.0 or 0.9.0 is
   still served, and the host never sends an action newer than the negotiated version, in
   live delivery, replay or snapshots. A client action newer than the negotiated version is
   rejected, and so is any action the host does not implement.
