@@ -175,6 +175,83 @@ func TestRepositoryMonitorImplementationRefusesWhenNothingNamedIsEditable(t *tes
 	}
 }
 
+func TestRepositoryMonitorImplementationRefusalPrecedesTerminalState(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := &repositoryMonitorFailingWorkActionStore{RepositoryMonitorStore: setupControllerSQLiteStore(t), failures: 1}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	posts, updates := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/42/comments":
+			posts++
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/4242":
+			updates++
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":4242,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4242"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	monitor := repositoryMonitorReviewIngestTestMonitor("no-editable-target-order")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md"}
+	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestForgeCredential}
+	forgeSecret := repositoryMonitorControllerTestSecret(repositoryMonitorTestForgeCredential, map[string][]byte{repositoryMonitorTokenKey: []byte("forge-token")})
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, State: "open",
+		Title: "Contributing guide is out of date", Body: "Update `website/docs/contributing.md` to match the new process.", SnapshotDigest: "sha256:no-editable", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered}
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := &store.CommandEvent{ID: "cmd-no-editable-order", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(runID string) error {
+		run := &store.MonitorRun{ID: runID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 42, StartedAt: time.Now()}
+		_, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
+		return err
+	}
+
+	if err := attempt("run-first"); err == nil {
+		t.Fatal("processIssueCommandRun() succeeded with a failing work action store")
+	}
+	if refused := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorIssueActionRefused); len(refused) != 1 {
+		t.Fatalf("issue_action_refused events after a failed work action write = %#v, want the refusal recorded first", refused)
+	}
+	if err := attempt("run-retry"); err != nil {
+		t.Fatalf("retry processIssueCommandRun() error = %v", err)
+	}
+	if refused := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorIssueActionRefused); len(refused) != 1 {
+		t.Fatalf("issue_action_refused events after the retry = %#v, want one", refused)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionImplementation)))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked {
+		t.Fatalf("work action = %#v err=%v, want blocked after the retry", action, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 1 {
+		t.Fatalf("status comment posts = %d (updates %d), want one comment across the retry", posts, updates)
+	}
+}
+
 func assertRepositoryMonitorNoEditableTargetEvent(t *testing.T, event store.MonitorEvent, commandID string, wantReadOnly ...string) {
 	t.Helper()
 	metadata := repositoryMonitorTestEventMetadata(t, event)
