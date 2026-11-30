@@ -678,6 +678,11 @@ func TestInitializePingAndVersionNegotiation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ahptypes.ProtocolVersion, result.ProtocolVersion, "the host never agrees to a minor newer than it implements")
 
+	unparsed := env.connect(minted.Token)
+	result, err = unparsed.Initialize(ctx, "client-g", []string{"1.0.0", "1.1000000000.0"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "1.0.0", result.ProtocolVersion, "a version the host cannot parse is never agreed to")
+
 	future, err := ahpws.Connect(ctx, env.wsURL(minted.Token))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = future.Close(context.Background()) })

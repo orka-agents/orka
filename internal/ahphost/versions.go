@@ -66,7 +66,7 @@ func parseVersion(version string) ([3]uint64, bool) {
 func implementedVersions(offered []string) []string {
 	return slices.DeleteFunc(slices.Clone(offered), func(version string) bool {
 		_, valid := parseVersion(version)
-		return valid && compareVersions(version, ahptypes.ProtocolVersion) > 0
+		return !valid || compareVersions(version, ahptypes.ProtocolVersion) > 0
 	})
 }
 
