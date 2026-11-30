@@ -108,6 +108,16 @@ var overlayMethods = []string{
 	"SearchTranscript",
 	"UpdateTokenCounts",
 	"UpdateTokenCountsWithLock",
+	"LinkUsagePullRequest",
+	"ListTaskCounterObservations",
+	"ListUsagePullRequestLinks",
+	"ListUsageTasksInSessions",
+	"LoadUsage",
+	"PruneUsage",
+	"RecordUsage",
+	"RecordUsagePullRequest",
+	"RegisterUsageTask",
+	"RegisterUsageWork",
 }
 
 func (overlay stateOverlay) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
@@ -464,6 +474,46 @@ func (overlay stateOverlay) UpdateTokenCounts(ctx context.Context, namespace str
 
 func (overlay stateOverlay) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
 	return overlay.client.UpdateTokenCountsWithLock(ctx, owner, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) LinkUsagePullRequest(ctx context.Context, link storagev1.UsagePRLink) error {
+	return overlay.client.LinkUsagePullRequest(ctx, link)
+}
+
+func (overlay stateOverlay) ListTaskCounterObservations(ctx context.Context, namespace string, taskUID string) ([]storagev1.UsageObservation, error) {
+	return overlay.client.ListTaskCounterObservations(ctx, namespace, taskUID)
+}
+
+func (overlay stateOverlay) ListUsagePullRequestLinks(ctx context.Context, namespace string, monitorUID string, before time.Time, limit int) ([]storagev1.UsagePRLink, error) {
+	return overlay.client.ListUsagePullRequestLinks(ctx, namespace, monitorUID, before, limit)
+}
+
+func (overlay stateOverlay) ListUsageTasksInSessions(ctx context.Context, namespace string, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]storagev1.UsageTask, error) {
+	return overlay.client.ListUsageTasksInSessions(ctx, namespace, namespaceUID, sessions, startedBy, limit)
+}
+
+func (overlay stateOverlay) LoadUsage(ctx context.Context, filter storagev1.UsageFilter) (storagev1.UsageData, error) {
+	return overlay.client.LoadUsage(ctx, filter)
+}
+
+func (overlay stateOverlay) PruneUsage(ctx context.Context, before time.Time) error {
+	return overlay.client.PruneUsage(ctx, before)
+}
+
+func (overlay stateOverlay) RecordUsage(ctx context.Context, observation storagev1.UsageObservation) error {
+	return overlay.client.RecordUsage(ctx, observation)
+}
+
+func (overlay stateOverlay) RecordUsagePullRequest(ctx context.Context, pullRequest storagev1.UsagePullRequest) error {
+	return overlay.client.RecordUsagePullRequest(ctx, pullRequest)
+}
+
+func (overlay stateOverlay) RegisterUsageTask(ctx context.Context, task storagev1.UsageTask) error {
+	return overlay.client.RegisterUsageTask(ctx, task)
+}
+
+func (overlay stateOverlay) RegisterUsageWork(ctx context.Context, work storagev1.UsageWorkRequest) error {
+	return overlay.client.RegisterUsageWork(ctx, work)
 }
 
 // artifactsOverlay serves the artifacts families that have wire RPCs through the
