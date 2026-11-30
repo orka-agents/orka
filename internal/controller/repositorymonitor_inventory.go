@@ -1507,9 +1507,6 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 	return respBody, nil
 }
 
-// createMonitorEvent records one monitor audit event with its decision and
-// the policy clause behind its reason. The event ID is deterministic, so a
-// replayed step or a repeated hold is recorded once.
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
 	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		MonitorNamespace: monitor.Namespace,

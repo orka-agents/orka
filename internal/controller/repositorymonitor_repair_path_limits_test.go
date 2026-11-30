@@ -112,8 +112,6 @@ func TestRepositoryMonitorRepairAppliesImplementationPathLimits(t *testing.T) {
 				t.Fatalf("push mutation = %#v, want status %q with pushed SHA %q and error %q", pushMutation, wantStatus, tt.wantPushedSHA, tt.wantError)
 			}
 
-			// The outcome is one decision event that names the push record.
-			// An ingestion retried before the job settled records it once.
 			job.Phase = repositoryMonitorRepairPhaseQueued
 			if err := monitorStore.UpdateRepairJob(ctx, job); err != nil {
 				t.Fatal(err)
@@ -152,8 +150,6 @@ func TestRepositoryMonitorWorkspacePathRejectionReasonIgnoresOtherFailures(t *te
 	}
 }
 
-// assertRepositoryMonitorRepairOutcomeEvent checks that a repair's outcome is
-// one decision event linked to its run, head, push record and Task.
 func assertRepositoryMonitorRepairOutcomeEvent(t *testing.T, monitorStore store.RepositoryMonitorStore, monitor *corev1alpha1.RepositoryMonitor, eventType, wantDecision, wantReason, wantPolicy, headSHA, mutationID, taskName string) {
 	t.Helper()
 	events := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, eventType)

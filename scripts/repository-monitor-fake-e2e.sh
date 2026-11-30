@@ -25,8 +25,6 @@ run_go_test ./internal/store/sqlite 'TestMonitorWorkflowStoresActionsJobsAndMuta
 
 run_go_test ./workers/ai '^TestUsageIssueToMergedPRWorkflowE2E$'
 
-# Decision events: each monitor decision is recorded once, with its reason and
-# the policy clause that decided it.
 run_go_test ./internal/store 'Test(RepositoryMonitorEventDecisionCoversDecisionTypesOnly|NewRepositoryMonitorEventStampsDecisionAndPolicy|NewRepositoryMonitorEventIDs|RecordRepositoryMonitorEventTreatsConflictAsRecorded)$'
 
 run_go_test ./internal/api 'Test(GitHubWebhook_LabelCommandIntakeRecordsOneDecisionEvent|GitHubWebhook_OutOfScopeLabelCommandRecordsRejectionWithoutCommand|RepositoryMonitorPermissionPolicyNamesTheDecidingClause|RepositoryMonitorCommandDecisionKeepsOneReceiptPerCommand)$'

@@ -781,8 +781,6 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
 		return nil, 0, err
 	}
-	// A retried run starts again under the same ID; its start time tells the
-	// attempts' events apart.
 	attempt := repositoryMonitorRunAttempt(&run)
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", "run_started", "Repository monitor run started", map[string]any{repositoryMonitorRunAttemptField: attempt}); err != nil {
 		completedAt := time.Now()

@@ -60,9 +60,6 @@ func TestNewRepositoryMonitorEventStampsDecisionAndPolicy(t *testing.T) {
 	}
 }
 
-// Holds and refusals are identified without their run, so repeated polls
-// collapse into one event per head, reason and policy; other decisions keep
-// one event per run step.
 func TestNewRepositoryMonitorEventIDs(t *testing.T) {
 	id := func(eventType, runID, head, reason, policy string, extra map[string]any) string {
 		t.Helper()

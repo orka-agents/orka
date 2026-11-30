@@ -11,12 +11,10 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Reason codes for command intake decisions.
 const (
 	repositoryMonitorCommandReasonPermission = "actor_permission_not_allowed"
 	repositoryMonitorCommandReasonGuardLabel = "guard_label"
 
-	// Reason codes for label commands outside a monitor's target scope.
 	repositoryMonitorCommandReasonTargetNotOpen        = "target_not_open"
 	repositoryMonitorCommandReasonIssueTargetsDisabled = "issue_targets_disabled"
 	repositoryMonitorCommandReasonExcludedLabel        = "target_excluded_label"
@@ -29,17 +27,9 @@ const (
 	repositoryMonitorEventDeliveryField = "delivery"
 	repositoryMonitorEventIntentField   = "intent"
 
-	// repositoryMonitorReadOnlyCommandPermissionPolicy names the fixed
-	// triage-or-better rule for read-only commands, which no monitor setting
-	// changes.
 	repositoryMonitorReadOnlyCommandPermissionPolicy = "builtin:read-only-command-permission"
 )
 
-// recordRepositoryMonitorCommandDecision records the intake decision for
-// command as a monitor event. Its ID is derived from the command and the
-// decision alone, so a redelivered command keeps its original receipt even
-// when the monitor's policy has changed since. labels are the target's current
-// labels, which name the guard behind a blocked command.
 func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, labels []string) error {
 	if monitor == nil || command == nil || h.repositoryMonitorStore == nil {
 		return nil
@@ -57,7 +47,6 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 		reason = repositoryMonitorCommandReasonGuardLabel
 		policy = repositoryMonitorGuardLabelPolicy(monitor, labels)
 	default:
-		// Other statuses settle work an earlier decision already recorded.
 		return nil
 	}
 	metadata := map[string]any{
@@ -100,8 +89,6 @@ func repositoryMonitorCommandDecisionActor(command *store.CommandEvent) string {
 	return repositoryMonitorWebhookEventActor
 }
 
-// repositoryMonitorPermissionPolicy names the clause that refused permission
-// for intent, mirroring repositoryMonitorPermissionAllowedForIntent.
 func repositoryMonitorPermissionPolicy(monitor *corev1alpha1.RepositoryMonitor, permission, intent string) string {
 	readOnly := repositoryMonitorReadOnlyCommandIntent(intent) && (strings.TrimSpace(intent) != githubActionReview || !monitor.Spec.Review.Publish.Enabled)
 	if readOnly {
@@ -117,8 +104,6 @@ func repositoryMonitorPermissionPolicy(monitor *corev1alpha1.RepositoryMonitor, 
 	return "spec.policy.allowedRepositoryPermissions"
 }
 
-// repositoryMonitorGuardLabelPolicy names the label list that holds the
-// target's guard label.
 func repositoryMonitorGuardLabelPolicy(monitor *corev1alpha1.RepositoryMonitor, labels []string) string {
 	guard := repositoryMonitorCommandGuardLabel(monitor, labels)
 	if guard == "" {
@@ -130,10 +115,6 @@ func repositoryMonitorGuardLabelPolicy(monitor *corev1alpha1.RepositoryMonitor, 
 	return "spec.policy.pauseLabels"
 }
 
-// recordRepositoryMonitorOutOfScopeLabelCommand records a label command that
-// reached a monitor for its repository but falls outside the monitor's target
-// scope. No command is recorded for it, so the event is keyed by the delivery
-// and label: a redelivery records it once.
 func (h *Handlers) recordRepositoryMonitorOutOfScopeLabelCommand(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, payload githubLabelWebhookPayload, target githubLabelTarget, intent, delivery string) error {
 	reason, policy := repositoryMonitorLabelCommandScopeRejection(monitor, payload.Repository, target, intent)
 	if reason == "" {
@@ -173,11 +154,6 @@ func (h *Handlers) recordRepositoryMonitorOutOfScopeLabelCommand(c fiber.Ctx, mo
 	return nil
 }
 
-// repositoryMonitorLabelCommandScopeRejection returns why a label command
-// that repositoryMonitorAcceptsLabelCommand refused falls outside the
-// monitor's target scope, and the clause that decided. It returns no reason
-// when the command was not addressed to the monitor: label intake is off,
-// the monitor is suspended, or the webhook is for another repository.
 func repositoryMonitorLabelCommandScopeRejection(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, target githubLabelTarget, intent string) (string, string) {
 	if monitor == nil || repositoryMonitorWebhookSuspended(monitor) || !monitor.Spec.Triggers.GitHub.Labels.Enabled {
 		return "", ""

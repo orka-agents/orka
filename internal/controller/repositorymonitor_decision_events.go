@@ -10,8 +10,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Monitor audit decisions for completed repairs and the reason codes their
-// failures record.
 const (
 	repositoryMonitorEventRepairSucceeded = "repair_succeeded"
 	repositoryMonitorEventRepairFailed    = "repair_failed"
@@ -29,15 +27,9 @@ const (
 	repositoryMonitorIssuePhaseDisabledReason = "issue_workflow_phase_disabled"
 	repositoryMonitorMissingAgentReasonPrefix = "missing_agent_"
 
-	// repositoryMonitorRepositoryControlPathsPolicy names the fixed deny list
-	// of repository control paths that no monitor setting can lift.
 	repositoryMonitorRepositoryControlPathsPolicy = "builtin:repository-control-paths"
 )
 
-// recordRepositoryMonitorRepairOutcome records the decision a finished
-// repair Task reached: the push it delivered, or why it delivered none. It
-// runs before the repair job is settled, and its event ID is derived from
-// the job and outcome, so a retried ingestion records it once.
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, commandID, mutationID string) error {
 	metadata := map[string]any{
 		"repairJobID":                         job.ID,
@@ -63,9 +55,6 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 	return r.createMonitorEvent(ctx, monitor, runID, repositoryMonitorPullRequestKind, job.PRNumber, job.HeadSHA, repositoryMonitorEventRepairFailed, summary, metadata)
 }
 
-// repositoryMonitorRepairFailureReason classifies why a finished repair
-// delivered no push. It reads only controller-authored state, never Task or
-// runtime text, so the reason is safe to show.
 func repositoryMonitorRepairFailureReason(job *store.RepairJob, task *corev1alpha1.Task) string {
 	if reason := repositoryMonitorWorkspacePathRejectionReason(task); reason != "" {
 		return reason
@@ -85,11 +74,6 @@ func repositoryMonitorRepairFailureReason(job *store.RepairJob, task *corev1alph
 	}
 }
 
-// recordRepositoryMonitorUpdateBranchFailure records that a branch update
-// ended without updating the branch. The event keeps a reason code; the
-// mutation record it names keeps the failure detail. A mutation fails once,
-// so the event is keyed by the mutation and every path that ends it, or
-// replays its end, records one event.
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, mutation *store.GitHubMutationRecord, detail string) error {
 	reason := repositoryMonitorUpdateBranchFailure
 	if detail == repositoryMonitorUpdateBranchTimeoutReason {
@@ -116,8 +100,6 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchFailure
 	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
-// saveBlockedRepositoryMonitorIssueImplementation saves an issue whose
-// implementation was blocked before a Task existed and records the block.
 func (r *RepositoryMonitorReconciler) saveBlockedRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
@@ -144,23 +126,14 @@ func repositoryMonitorShortSHA(sha string) string {
 	return sha
 }
 
-// repositoryMonitorRunAttemptField names the metadata that tells the
-// attempts of a retried run apart: each attempt starts the run anew.
 const repositoryMonitorRunAttemptField = "attemptStartedAt"
 
-// repositoryMonitorEventLabelField is the single label a publication hold
-// names.
 const repositoryMonitorEventLabelField = "label"
 
 func repositoryMonitorRunAttempt(run *store.MonitorRun) string {
 	return run.StartedAt.UTC().Format(time.RFC3339Nano)
 }
 
-// repositoryMonitorEventPolicy names the RepositoryMonitor spec clause behind
-// the reason in an event's metadata, with its effective value when that value
-// is a scalar. It returns "" when no monitor setting decided, for example
-// when GitHub state or a runtime failure did.
-//
 //nolint:gocyclo // One flat table keeps every reason-to-clause mapping reviewable in one place.
 func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemKind string, metadata map[string]any) string {
 	if monitor == nil {
@@ -172,7 +145,6 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 		return ""
 	}
 	spec := monitor.Spec
-	// The CI gate records the CI state as the skip reason.
 	if ciState, _ := metadata["ciState"].(string); ciState == reason && spec.Review.RequireGreenCI {
 		return "spec.review.requireGreenCI=true"
 	}
@@ -242,8 +214,6 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 	return ""
 }
 
-// repositoryMonitorPublishVerdictPolicy names the publish flag that turned
-// off posting a review with verdict.
 func repositoryMonitorPublishVerdictPolicy(verdict string) string {
 	switch strings.TrimSpace(verdict) {
 	case repositoryMonitorReviewVerdictPassed:
@@ -287,8 +257,6 @@ func repositoryMonitorIssuePhasePolicy(actionKind string) string {
 	}
 }
 
-// repositoryMonitorEventLabels returns the labels an event names: the
-// observed label list, or the single blocking label a publication hold names.
 func repositoryMonitorEventLabels(metadata map[string]any) []string {
 	var out []string
 	switch labels := metadata[objectLabelsField].(type) {

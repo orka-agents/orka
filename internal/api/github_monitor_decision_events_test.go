@@ -13,9 +13,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Every label command's intake decision is recorded as one monitor event,
-// with the reason and the policy clause that decided, however often GitHub
-// redelivers the webhook.
 func TestGitHubWebhook_LabelCommandIntakeRecordsOneDecisionEvent(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -130,9 +127,6 @@ func TestRepositoryMonitorPermissionPolicyNamesTheDecidingClause(t *testing.T) {
 	}
 }
 
-// A label command that reaches a monitor for its repository but falls
-// outside the monitor's target scope records one command_rejected event and
-// no command. Monitors the command is not addressed to record nothing.
 func TestGitHubWebhook_OutOfScopeLabelCommandRecordsRejectionWithoutCommand(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -232,8 +226,6 @@ func TestGitHubWebhook_OutOfScopeLabelCommandRecordsRejectionWithoutCommand(t *t
 	}
 }
 
-// A redelivered command keeps its original intake receipt after the
-// monitor's policy changes, and each command gets its own receipt.
 func TestRepositoryMonitorCommandDecisionKeepsOneReceiptPerCommand(t *testing.T) {
 	monitor := &corev1alpha1.RepositoryMonitor{
 		ObjectMeta: metav1.ObjectMeta{Name: "receipt-monitor", Namespace: "demo"},

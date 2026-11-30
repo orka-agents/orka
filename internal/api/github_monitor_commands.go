@@ -242,9 +242,6 @@ func (h *Handlers) recordRepositoryMonitorCommandEvent(c fiber.Ctx, monitor *cor
 	return command, false, h.recordRepositoryMonitorCommandIntakeDecision(c, monitor, command, target)
 }
 
-// recordRepositoryMonitorCommandIntakeDecision records a webhook command's
-// intake decision. It runs for redeliveries too, so a decision whose event
-// write failed earlier is recorded by the next delivery.
 func (h *Handlers) recordRepositoryMonitorCommandIntakeDecision(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, target githubLabelTarget) error {
 	if err := h.recordRepositoryMonitorCommandDecision(c.Context(), monitor, command, target.Labels); err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor command decision: %v", err))

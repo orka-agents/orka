@@ -27,8 +27,6 @@ func repositoryMonitorTestEventMetadata(t *testing.T, event store.MonitorEvent) 
 	return metadata
 }
 
-// repositoryMonitorTestOptionalString returns value as it appears in decoded
-// event metadata: absent when empty.
 func repositoryMonitorTestOptionalString(value string) any {
 	if value == "" {
 		return nil
@@ -45,9 +43,6 @@ func repositoryMonitorTestEventsOfType(t *testing.T, monitorStore store.Reposito
 	return events
 }
 
-// A held pull request is recorded once per head and reason, not on every
-// poll: each repeated poll of an unchanged draft writes nothing new, and a
-// new head is held anew.
 func TestRepositoryMonitorItemSkippedIsRecordedOncePerHeadAndReason(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
@@ -110,8 +105,6 @@ func TestRepositoryMonitorItemSkippedIsRecordedOncePerHeadAndReason(t *testing.T
 	}
 }
 
-// An implement command blocked before its Task exists records the block as an
-// event naming the reason and the spec clause, alongside the work action.
 func TestRepositoryMonitorBlockedImplementationRecordsDecisionEvent(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -177,8 +170,6 @@ func TestRepositoryMonitorBlockedImplementationRecordsDecisionEvent(t *testing.T
 	}
 }
 
-// A branch update that ends without updating the branch records a failed
-// decision with a reason code; the free-text detail stays on the mutation.
 func TestRepositoryMonitorFailedUpdateBranchRecordsDecisionEvent(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -207,8 +198,6 @@ func TestRepositoryMonitorFailedUpdateBranchRecordsDecisionEvent(t *testing.T) {
 	}
 }
 
-// Every path that ends a branch update without updating the branch records
-// the failure once, keyed by its mutation, whichever path ends it first.
 func TestRepositoryMonitorUpdateBranchFailurePathsRecordOneEvent(t *testing.T) {
 	ctx := context.Background()
 	setup := func(t *testing.T, name string) (*RepositoryMonitorReconciler, store.RepositoryMonitorStore, *corev1alpha1.RepositoryMonitor, *store.CommandEvent, *store.MonitorItem, *store.GitHubMutationRecord) {
@@ -272,8 +261,6 @@ func TestRepositoryMonitorUpdateBranchFailurePathsRecordOneEvent(t *testing.T) {
 	})
 }
 
-// A retried run starts under the same ID; each attempt keeps its own
-// run_started and run_failed, which the retry budget counts.
 func TestRepositoryMonitorRunAttemptsKeepTheirOwnEvents(t *testing.T) {
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
