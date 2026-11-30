@@ -652,10 +652,7 @@ func TestInviteOutcomeIsReadableFromAnotherAPIServer(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	read := h.restartedInviteReader()
-	status, other := read(invite.ID)
-	if status != http.StatusOK || other != outcome {
-		t.Fatalf("another API server reads %d %+v, want %+v", status, other, outcome)
-	}
+	readEventually(t, read, invite.ID, outcome)
 	if status, _ := read("unknown"); status != http.StatusNotFound {
 		t.Fatalf("unknown invite = %d, want 404", status)
 	}
@@ -725,10 +722,63 @@ func TestAnInviteOutcomeTheStoreRefusedIsKeptUntilItIsStored(t *testing.T) {
 	}
 
 	records.refuse.Store(false)
+	readEventually(t, read, invite.ID, outcome)
 	if again := h.inviteOutcome(invite.ID); again != outcome {
 		t.Fatalf("outcome after the store recovers = %+v, want %+v", again, outcome)
 	}
-	if status, stored := read(invite.ID); status != http.StatusOK || stored != outcome {
-		t.Fatalf("another API server reads %d %+v once the store recovers, want %+v", status, stored, outcome)
+}
+
+func readEventually(t *testing.T, read func(id string) (int, InviteResponse), id string, want InviteResponse) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		status, stored := read(id)
+		if status == http.StatusOK && stored == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("another API server reads %d %+v, want %+v", status, stored, want)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+type blockingOutcomeStore struct {
+	store.AHPStore
+	block   chan struct{}
+	blocked chan struct{}
+}
+
+func (s *blockingOutcomeStore) PutAHPRecord(ctx context.Context, record store.AHPRecord) error {
+	if !bytes.Contains(record.Value, []byte(`"state":"`+InvitePending+`"`)) {
+		s.blocked <- struct{}{}
+		<-s.block
+	}
+	return s.AHPStore.PutAHPRecord(ctx, record)
+}
+
+func TestAnInviteIsReadableWhileItsOutcomeIsBeingStored(t *testing.T) {
+	h, _ := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
+	records := &blockingOutcomeStore{AHPStore: h.store, block: make(chan struct{}), blocked: make(chan struct{}, 1)}
+	h.handlers.invites.records = records
+	_, invite := h.invite("alice")
+	select {
+	case <-records.blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the outcome was never stored")
+	}
+	read := make(chan InviteResponse, 1)
+	go func() {
+		outcome, _ := h.handlers.invites.get(context.Background(), invite.ID)
+		read <- outcome
+	}()
+	select {
+	case outcome := <-read:
+		if outcome.State != InviteAccepted {
+			t.Fatalf("outcome while it is being stored = %+v, want Accepted", outcome)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a read waits for the outcome's store write")
+	}
+	close(records.block)
 }

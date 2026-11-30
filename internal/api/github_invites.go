@@ -38,6 +38,10 @@ const maxPendingInvites = 64
 
 const inviteCompletionTimeout = 2 * time.Minute
 
+const inviteRetention = time.Hour
+
+const inviteOutcomeRetry = time.Second
+
 type InviteResponse struct {
 	ID              string    `json:"id"`
 	Login           string    `json:"login"`
@@ -103,23 +107,12 @@ func (i *githubInvites) save(ctx context.Context, invite InviteResponse) error {
 	})
 }
 
-func (i *githubInvites) storeOutcomes(ctx context.Context) {
-	for id, outcome := range i.unstored {
-		if err := i.save(ctx, outcome); err != nil {
-			log.Error(err, "could not record an invite's outcome", "invite", id, "state", outcome.State)
-			return
-		}
-		delete(i.unstored, id)
-	}
-}
-
 func (i *githubInvites) get(ctx context.Context, id string) (InviteResponse, error) {
 	if i.records == nil {
 		return InviteResponse{}, store.ErrNotFound
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.storeOutcomes(ctx)
 	if outcome, ok := i.unstored[id]; ok {
 		return outcome, nil
 	}
@@ -133,7 +126,6 @@ func (i *githubInvites) get(ctx context.Context, id string) (InviteResponse, err
 func (i *githubInvites) add(ctx context.Context, invite InviteResponse) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.storeOutcomes(ctx)
 	records, err := i.records.ListAHPRecords(ctx, inviteRecordUserKey, inviteRecordKind)
 	if err != nil {
 		return err
@@ -147,7 +139,7 @@ func (i *githubInvites) add(ctx context.Context, invite InviteResponse) error {
 		switch {
 		case i.view(held).State == InvitePending:
 			pending++
-		case time.Since(held.ExpiresAt) > time.Hour:
+		case time.Since(held.ExpiresAt) > inviteRetention:
 			if err := i.records.DeleteAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, record.Key); err != nil {
 				return err
 			}
@@ -189,19 +181,38 @@ func (i *githubInvites) drop(ctx context.Context, id string) {
 
 func (i *githubInvites) finish(id, state, message, connection string) {
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	invite, ok := i.polling[id]
 	if !ok {
+		i.mu.Unlock()
 		return
 	}
 	delete(i.polling, id)
 	invite.State, invite.Message, invite.Connection = state, message, connection
 	invite.UserCode, invite.VerificationURI = "", ""
-	ctx, cancel := context.WithTimeout(context.Background(), inviteCompletionTimeout)
-	defer cancel()
-	if err := i.save(ctx, invite); err != nil {
-		log.Error(err, "could not record an invite's outcome; keeping it until the store takes it", "invite", id, "state", state)
-		i.unstored[id] = invite
+	i.unstored[id] = invite
+	i.mu.Unlock()
+	i.storeOutcome(invite)
+}
+
+func (i *githubInvites) storeOutcome(outcome InviteResponse) {
+	giveUp := outcome.ExpiresAt.Add(inviteRetention)
+	for delay := inviteOutcomeRetry; ; delay = min(2*delay, 30*inviteOutcomeRetry) {
+		ctx, cancel := context.WithTimeout(context.Background(), inviteCompletionTimeout)
+		err := i.save(ctx, outcome)
+		cancel()
+		if err == nil {
+			i.mu.Lock()
+			if i.unstored[outcome.ID] == outcome {
+				delete(i.unstored, outcome.ID)
+			}
+			i.mu.Unlock()
+			return
+		}
+		log.Error(err, "could not record an invite's outcome; serving it from memory and trying again", "invite", outcome.ID, "state", outcome.State)
+		if time.Now().Add(delay).After(giveUp) {
+			return
+		}
+		time.Sleep(delay)
 	}
 }
 
