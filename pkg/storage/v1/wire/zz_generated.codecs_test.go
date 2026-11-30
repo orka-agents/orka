@@ -11,6 +11,17 @@ import (
 
 var recordCodecs = []recordCodec{
 	{
+		name:    "AcquireChatTurnRequest",
+		goType:  reflect.TypeFor[storagev1.AcquireChatTurnRequest](),
+		newWire: func() proto.Message { return &storagepb.AcquireChatTurnRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireAcquireChatTurnRequest(value.(storagev1.AcquireChatTurnRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireAcquireChatTurnRequest(message.(*storagepb.AcquireChatTurnRequest), exact)
+		},
+	},
+	{
 		name:    "AdvanceControllerEpochRequest",
 		goType:  reflect.TypeFor[storagev1.AdvanceControllerEpochRequest](),
 		newWire: func() proto.Message { return &storagepb.AdvanceControllerEpochRequest{} },
@@ -81,6 +92,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireClaimOutboxProjectionsRequest(message.(*storagepb.ClaimOutboxProjectionsRequest), exact)
+		},
+	},
+	{
+		name:    "CommitSessionTurnRequest",
+		goType:  reflect.TypeFor[storagev1.CommitSessionTurnRequest](),
+		newWire: func() proto.Message { return &storagepb.CommitSessionTurnRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireCommitSessionTurnRequest(value.(storagev1.CommitSessionTurnRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCommitSessionTurnRequest(message.(*storagepb.CommitSessionTurnRequest), exact)
 		},
 	},
 	{
@@ -495,6 +517,77 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "SessionLineage",
+		goType:  reflect.TypeFor[storagev1.SessionLineage](),
+		newWire: func() proto.Message { return &storagepb.SessionLineage{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireSessionLineage(value.(storagev1.SessionLineage)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionLineage(message.(*storagepb.SessionLineage), exact)
+		},
+	},
+	{
+		name:    "SessionMessage",
+		goType:  reflect.TypeFor[storagev1.SessionMessage](),
+		newWire: func() proto.Message { return &storagepb.SessionMessage{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireSessionMessage(value.(storagev1.SessionMessage)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionMessage(message.(*storagepb.SessionMessage), exact)
+		},
+	},
+	{
+		name:    "SessionMetadata",
+		goType:  reflect.TypeFor[storagev1.SessionMetadata](),
+		newWire: func() proto.Message { return &storagepb.SessionMetadata{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionMetadata(value.(storagev1.SessionMetadata))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionMetadata(message.(*storagepb.SessionMetadata), exact)
+		},
+	},
+	{
+		name:    "SessionOwnerWrite",
+		goType:  reflect.TypeFor[storagev1.SessionOwnerWrite](),
+		newWire: func() proto.Message { return &storagepb.SessionOwnerWrite{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionOwnerWrite(value.(storagev1.SessionOwnerWrite))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionOwnerWrite(message.(*storagepb.SessionOwnerWrite), exact)
+		},
+	},
+	{
+		name:    "SessionPageCursor",
+		goType:  reflect.TypeFor[storagev1.SessionPageCursor](),
+		newWire: func() proto.Message { return &storagepb.SessionPageCursor{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionPageCursor(value.(storagev1.SessionPageCursor))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionPageCursor(message.(*storagepb.SessionPageCursor), exact)
+		},
+	},
+	{
+		name:    "SessionRecord",
+		goType:  reflect.TypeFor[storagev1.SessionRecord](),
+		newWire: func() proto.Message { return &storagepb.SessionRecord{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireSessionRecord(value.(storagev1.SessionRecord)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionRecord(message.(*storagepb.SessionRecord), exact)
+		},
+	},
+	{
+		name:    "SessionSoulState",
+		goType:  reflect.TypeFor[storagev1.SessionSoulState](),
+		newWire: func() proto.Message { return &storagepb.SessionSoulState{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionSoulState(value.(storagev1.SessionSoulState))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionSoulState(message.(*storagepb.SessionSoulState), exact)
+		},
+	},
+	{
 		name:    "SessionTurn",
 		goType:  reflect.TypeFor[storagev1.SessionTurn](),
 		newWire: func() proto.Message { return &storagepb.SessionTurn{} },
@@ -541,6 +634,39 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireTaskJobIdentity(message.(*storagepb.TaskJobIdentity), exact)
+		},
+	},
+	{
+		name:    "TranscriptSearchFilter",
+		goType:  reflect.TypeFor[storagev1.TranscriptSearchFilter](),
+		newWire: func() proto.Message { return &storagepb.TranscriptSearchFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireTranscriptSearchFilter(value.(storagev1.TranscriptSearchFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireTranscriptSearchFilter(message.(*storagepb.TranscriptSearchFilter), exact)
+		},
+	},
+	{
+		name:    "TranscriptSearchHistoryBound",
+		goType:  reflect.TypeFor[storagev1.TranscriptSearchHistoryBound](),
+		newWire: func() proto.Message { return &storagepb.TranscriptSearchHistoryBound{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireTranscriptSearchHistoryBound(value.(storagev1.TranscriptSearchHistoryBound))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireTranscriptSearchHistoryBound(message.(*storagepb.TranscriptSearchHistoryBound), exact)
+		},
+	},
+	{
+		name:    "TranscriptSearchResult",
+		goType:  reflect.TypeFor[storagev1.TranscriptSearchResult](),
+		newWire: func() proto.Message { return &storagepb.TranscriptSearchResult{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireTranscriptSearchResult(value.(storagev1.TranscriptSearchResult))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireTranscriptSearchResult(message.(*storagepb.TranscriptSearchResult), exact)
 		},
 	},
 	{
