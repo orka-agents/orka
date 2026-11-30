@@ -291,6 +291,10 @@ const (
 	MaxMessageContentBytes            = storagev1.MaxMessageContentBytes
 	MaxMessageBatchBytes              = storagev1.MaxMessageBatchBytes
 	MaxControlIdentifierBytes         = storagev1.MaxControlIdentifierBytes
+	MaxControlReasonBytes             = storagev1.MaxControlReasonBytes
+	MaxOutboxPayloadBytes             = storagev1.MaxOutboxPayloadBytes
+	MaxOutboxClaim                    = storagev1.MaxOutboxClaim
+	MaxOutboxClaimBytes               = storagev1.MaxOutboxClaimBytes
 )
 
 var (
@@ -417,6 +421,14 @@ func ValidateControlReason(field, value string) error {
 
 func ValidateControlPayload(field string, payload []byte) error {
 	return storagev1.ValidateControlPayload(field, payload)
+}
+
+func OutboxClaimLimit(limit int) (int, error) {
+	return storagev1.OutboxClaimLimit(limit)
+}
+
+func OutboxProjectionClaimBytes(projection OutboxProjection) int {
+	return storagev1.OutboxProjectionClaimBytes(projection)
 }
 
 func ValidateUsageObservation(observation UsageObservation) error {

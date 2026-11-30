@@ -424,7 +424,12 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"AdvanceControllerEpoch", "GetControllerEpochMirror", "BindDataset", "GetDatasetBinding", "DetachDatasetBinding",
 		"UpdateBindingKeyFingerprint", "CompleteDatasetBootstrap", "AdvanceWriteWatermark", "GetWriteWatermark",
 		"GetSessionTurnCleanupReceipt", "SyncControllerEpochMirror", "RevokeTaskJob", "CheckTaskJobAuthority",
-		"DeleteTaskJobRevocations"} {
+		"DeleteTaskJobRevocations", "GetSessionCleanupIntent", "ListSessionCleanupIntents", "ListSessionCleanupTurns",
+		"GetSessionCleanupCompletion", "HasSessionCleanupFenceForUID", "GetSessionCleanupIdentity",
+		"BindSessionCleanupIdentity", "HasSessionCleanupIntent", "PrepareSessionCleanup", "CompleteSessionCleanup",
+		"ResolveTaskDataFence", "RegisterTaskDataFence", "ReleaseTaskDataFence", "CheckTaskDataFence",
+		"CountUnsettledOutboxProjections", "EnqueueOutboxProjectionRecord", "GetOutboxProjection",
+		"ClaimOutboxProjectionRecords", "CompleteOutboxProjectionRecord"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -439,7 +444,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ArtifactKey", "ArtifactMetadata", "SaveArtifactRequest", "ExecutionEvent", "SessionExecutionEvent",
 		"ExecutionEventUsage", "UsageObservation", "ExecutionEventAppend", "ExecutionEventAppendResult", "OperationOutcome",
 		"ControllerEpoch", "ControllerEpochMirrorState", "DetachDatasetRequest", "UpdateBindingKeyRequest", "WriteWatermark",
-		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt"} {
+		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt", "SessionCleanupIntent", "SessionTurn",
+		"SessionCleanupCompletion", "CompleteSessionCleanupRequest", "OutboxProjection", "ClaimOutboxProjectionsRequest",
+		"CompleteOutboxProjectionRequest"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}

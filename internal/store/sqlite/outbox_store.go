@@ -87,12 +87,9 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 		return nil, store.ValidationErrorf("outbox lease duration must be greater than zero and no more than 24 hours")
 	}
 	request.Now = store.NormalizeControlTime(request.Now)
-	limit := request.Limit
-	if limit <= 0 {
-		limit = defaultOutboxClaimLimit
-	}
-	if limit > maxOutboxClaimLimit {
-		limit = maxOutboxClaimLimit
+	limit, err := store.OutboxClaimLimit(request.Limit)
+	if err != nil {
+		return nil, err
 	}
 	leaseExpiresAt := request.Now.Add(request.LeaseDuration)
 
@@ -133,11 +130,24 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 	}
 
 	claimed := make([]store.OutboxProjection, 0, len(ids))
+	claimBytes := 0
 	for _, id := range ids {
 		projection, err := getOutboxProjection(ctx, tx, id)
 		if err != nil {
 			return nil, err
 		}
+		leased := projection
+		leased.State = store.OutboxProjectionDelivering
+		leased.LeaseOwner = request.WorkerID
+		leased.ControllerEpochName = request.Fence.Name
+		recordBytes := store.OutboxProjectionClaimBytes(leased)
+		if len(claimed) > 0 && claimBytes+recordBytes > store.MaxOutboxClaimBytes {
+			break
+		}
+		if len(claimed) == 0 && recordBytes > store.MaxOutboxClaimBytes {
+			return nil, store.TooLargeError{What: "outbox projection " + id, Size: int64(recordBytes), Limit: store.MaxOutboxClaimBytes}
+		}
+		claimBytes += recordBytes
 		result, err := tx.ExecContext(ctx,
 			`UPDATE outbox_projections
 			 SET state = 'Delivering', attempts = attempts + 1, lease_owner = ?, lease_expires_at = ?,
@@ -326,6 +336,11 @@ func normalizeOutboxProjectionForCreate(projection store.OutboxProjection, fence
 	} {
 		if err := store.ValidateControlIdentifier(field, value); err != nil {
 			return store.OutboxProjection{}, store.ControllerEpochFence{}, err
+		}
+	}
+	if len(projection.Payload) > store.MaxOutboxPayloadBytes {
+		return store.OutboxProjection{}, store.ControllerEpochFence{}, store.TooLargeError{
+			What: "outbox payload", Size: int64(len(projection.Payload)), Limit: store.MaxOutboxPayloadBytes,
 		}
 	}
 	if err := store.ValidateControlPayload("outbox payload", projection.Payload); err != nil {
