@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -51,9 +52,12 @@ func newRepositoryMonitorEditPolicy(monitor *corev1alpha1.RepositoryMonitor, tar
 		}
 	}
 	for _, target := range repositoryMonitorEditTargets(targets) {
-		if repositoryMonitorPathEditable(monitor, target) {
-			policy.EditableFiles = append(policy.EditableFiles, target)
-		} else {
+		switch {
+		case repositoryMonitorPathEditable(monitor, target):
+			if len(policy.EditableFiles) < repositoryMonitorEditTargetLimit {
+				policy.EditableFiles = append(policy.EditableFiles, target)
+			}
+		case len(policy.ReadOnlyFiles) < repositoryMonitorEditTargetLimit:
 			policy.ReadOnlyFiles = append(policy.ReadOnlyFiles, target)
 		}
 	}
@@ -61,7 +65,7 @@ func newRepositoryMonitorEditPolicy(monitor *corev1alpha1.RepositoryMonitor, tar
 }
 
 func repositoryMonitorEditTargets(paths []string) []string {
-	out := make([]string, 0, min(len(paths), repositoryMonitorEditTargetLimit))
+	out := make([]string, 0, len(paths))
 	seen := map[string]struct{}{}
 	for _, raw := range paths {
 		target, ok := repositoryMonitorNormalizeEditTarget(raw)
@@ -73,9 +77,6 @@ func repositoryMonitorEditTargets(paths []string) []string {
 		}
 		seen[target] = struct{}{}
 		out = append(out, target)
-		if len(out) == repositoryMonitorEditTargetLimit {
-			break
-		}
 	}
 	return out
 }
@@ -144,7 +145,16 @@ func repositoryMonitorIssueNamedPaths(title, body string) []string {
 
 func repositoryMonitorDirectoryQualifiedFile(target string) bool {
 	slash := strings.LastIndex(target, "/")
-	if slash < 0 || !strings.Contains(target[slash+1:], ".") {
+	if slash < 0 {
+		return false
+	}
+	name := target[slash+1:]
+	dot := strings.LastIndex(name, ".")
+	if dot < 0 {
+		return false
+	}
+	extension := name[dot+1:]
+	if !strings.ContainsFunc(extension, unicode.IsLetter) || strings.IndexFunc(extension, unicode.IsUpper) == 0 {
 		return false
 	}
 	first, _, _ := strings.Cut(target, "/")

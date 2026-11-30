@@ -20,6 +20,12 @@ func TestRepositoryMonitorIssueNamedPaths(t *testing.T) {
 	if got := repositoryMonitorIssueNamedPaths("Upgrade Node.js", "Bump to 1.2.3 and update the docs"); len(got) != 0 {
 		t.Fatalf("named paths = %q, want none for prose", got)
 	}
+	if got := repositoryMonitorIssueNamedPaths("Retry HTTP/1.1 requests", "Mozilla/5.0 clients on node/22.1 time out; see `HTTP/2.0`."); len(got) != 0 {
+		t.Fatalf("named paths = %q, want none for protocol and version tokens", got)
+	}
+	if got := repositoryMonitorIssueNamedPaths("Reuse net/http.Client", "Call `encoding/json.Marshal` once and keep pkg/api/types.go in sync."); !slices.Equal(got, []string{"pkg/api/types.go"}) {
+		t.Fatalf("named paths = %q, want only the file, not package-qualified identifiers", got)
+	}
 	if got := repositoryMonitorIssueNamedPaths("Contributing guide and Security policy", "See the License, the Makefile and `LICENSE`."); !slices.Equal(got, []string{"LICENSE", "Makefile"}) {
 		t.Fatalf("named paths = %q, want only the distinctive and code-formatted names", got)
 	}
@@ -41,8 +47,14 @@ func TestRepositoryMonitorEditTargetsAreBoundedRelativePaths(t *testing.T) {
 	for i := range 30 {
 		many = append(many, "docs/page"+string(rune('a'+i%26))+string(rune('a'+i/26))+".md")
 	}
-	if got := repositoryMonitorEditTargets(many); len(got) != repositoryMonitorEditTargetLimit {
-		t.Fatalf("targets = %d, want the limit %d", len(got), repositoryMonitorEditTargetLimit)
+	if policy := newRepositoryMonitorEditPolicy(&corev1alpha1.RepositoryMonitor{}, many); len(policy.EditableFiles) != repositoryMonitorEditTargetLimit {
+		t.Fatalf("editable = %d, want the limit %d", len(policy.EditableFiles), repositoryMonitorEditTargetLimit)
+	}
+	restricted := &corev1alpha1.RepositoryMonitor{}
+	restricted.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md"}
+	policy := newRepositoryMonitorEditPolicy(restricted, append(slices.Clone(many), "README.md"))
+	if policy.noEditableTarget() || !slices.Equal(policy.EditableFiles, []string{"README.md"}) || len(policy.ReadOnlyFiles) != repositoryMonitorEditTargetLimit {
+		t.Fatalf("policy = %+v, want README.md editable after %d read-only files", policy, len(many))
 	}
 	for _, rejected := range []string{"", "/etc/passwd", "../x.go", "a/../b.go", "-rf", "a//b.go", "https://x/y.go", "123", "a b.go"} {
 		if target, ok := repositoryMonitorNormalizeEditTarget(rejected); ok {
