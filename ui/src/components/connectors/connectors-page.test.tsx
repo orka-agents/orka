@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@/test/test-utils'
+import { act, render, screen, waitFor, fireEvent } from '@/test/test-utils'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { useUIStore } from '@/stores/ui'
@@ -165,6 +165,26 @@ describe('ConnectorsPage', () => {
     expect(useUIStore.getState().namespace).toBe('orka-system')
     expect(screen.getByText(/Could not finish linking/)).toBeInTheDocument()
     expect(completions).toBe(1)
+  })
+
+  it('submits a live consent once when the user switches namespace while it completes', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    const pending: { release?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async () => {
+      completions += 1
+      await new Promise<void>((resolve) => { pending.release = resolve })
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    await waitFor(() => expect(pending.release).toBeDefined())
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    pending.release?.()
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(1)
+    expect(window.location.hash).toBe('')
   })
 
   it('withholds the CLI fallback when the callback names are not Kubernetes names', async () => {

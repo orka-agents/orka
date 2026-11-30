@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, Unplug } from 'lucide-react'
 import { toast } from 'sonner'
@@ -25,6 +25,7 @@ export function ConnectorsPage({ search, clearCallback }: ConnectorsPageProps) {
   const namespace = useUIStore((s) => s.namespace)
   const setNamespaceHeld = useUIStore((s) => s.setNamespaceHeld)
   const [callbackSpent, setCallbackSpent] = useState(false)
+  const completionAttemptedRef = useRef(false)
   const completing = !callbackSpent && search?.status === 'pending' && Boolean(search.connection)
   const spend = () => {
     setCallbackSpent(true)
@@ -35,10 +36,23 @@ export function ConnectorsPage({ search, clearCallback }: ConnectorsPageProps) {
     setNamespaceHeld(true)
     return () => setNamespaceHeld(false)
   }, [completing, setNamespaceHeld])
-  return <ConnectorsPageContent key={namespace} namespace={namespace} search={callbackSpent ? {} : (search ?? {})} clearCallback={spend} />
+  return (
+    <ConnectorsPageContent
+      key={namespace}
+      namespace={namespace}
+      search={callbackSpent ? {} : (search ?? {})}
+      clearCallback={spend}
+      completionAttemptedRef={completionAttemptedRef}
+    />
+  )
 }
 
-function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace: string; search: ConnectorCallbackSearch; clearCallback?: () => void }) {
+function ConnectorsPageContent({ namespace, search, clearCallback, completionAttemptedRef }: {
+  namespace: string
+  search: ConnectorCallbackSearch
+  clearCallback?: () => void
+  completionAttemptedRef: RefObject<boolean>
+}) {
   const queryClient = useQueryClient()
   const setNamespace = useUIStore((s) => s.setNamespace)
   const params = namespace ? { namespace } : undefined
@@ -80,7 +94,6 @@ function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace
   const callbackNamespace = isKubernetesNamespace(search.namespace) ? search.namespace : undefined
   const completionNamespace = callbackNamespace || namespace
   const completionParams = completionNamespace ? { namespace: completionNamespace } : undefined
-  const completionAttempted = useRef(false)
   const failedElsewhere = search.status === 'error' && callbackNamespace && callbackNamespace !== namespace ? callbackNamespace : undefined
   const [callbackNotice, setCallbackNotice] = useState<{ tone: 'error' | 'info'; text: string; retry?: boolean } | null>(() => {
     if (search.status === 'error') return { tone: 'error', text: callbackReasonMessage(search.reason) }
@@ -129,10 +142,10 @@ function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace
     if (completionToken && search.connection) complete.mutate({ name: search.connection, completion: completionToken })
   }
   useEffect(() => {
-    if (completionAttempted.current || !returning || !completionToken || !search.connection) return
-    completionAttempted.current = true
+    if (completionAttemptedRef.current || !returning || !completionToken || !search.connection) return
+    completionAttemptedRef.current = true
     complete.mutate({ name: search.connection, completion: completionToken })
-  }, [returning, completionToken, search.connection, complete])
+  }, [returning, completionToken, search.connection, complete, completionAttemptedRef])
 
   const openConsent = (result: ConnectionAuthorizeResponse & { authorizeURL: string }) => {
     const disclosed = providers.data?.items.find((p) => p.name === result.connection.provider)?.agentHost
