@@ -461,6 +461,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	if err := validateContainerPublicationWorkspace(task); err != nil {
 		return nil, err
 	}
+	if err := b.validateContainerWorkspaceCredentialSecrets(ctx, task, opts); err != nil {
+		return nil, err
+	}
 	secretUseGranted, err := b.containerTaskSecretUseGranted(ctx, task)
 	if err != nil {
 		return nil, err
@@ -2097,6 +2100,44 @@ func mainWorkspaceCredentialVolume(task *corev1alpha1.Task, workspace *corev1alp
 
 func taskNeedsWorkspace(task *corev1alpha1.Task) bool {
 	return task != nil && effectiveWorkspace(task) != nil
+}
+
+func (b *JobBuilder) validateContainerWorkspaceCredentialSecrets(ctx context.Context, task *corev1alpha1.Task, opts JobBuildOptions) error {
+	if task == nil || task.Spec.Type != corev1alpha1.TaskTypeContainer || task.Spec.Workspace == nil {
+		return nil
+	}
+	workspace := task.Spec.Workspace
+	references := []*corev1alpha1.WorkspaceCredentialReference{
+		workspace.ReadCredentialRef,
+		workspace.PublicationReadCredentialRef,
+		workspace.PublicationCredentialRef,
+		workspace.ForgeCredentialRef,
+		workspace.CommitSigningCredentialRef,
+	}
+	reader := b.connectorReader(opts)
+	for _, reference := range references {
+		if reference == nil || strings.TrimSpace(reference.Name) == "" {
+			continue
+		}
+		if reference.Type == corev1alpha1.WorkspaceCredentialGitHubApp {
+			return fmt.Errorf("container Tasks cannot use GitHubApp workspace credentials (%s)", corev1alpha1.GitHubAppSecretType)
+		}
+		if reader == nil {
+			return fmt.Errorf("container workspace credential validation reader is unavailable")
+		}
+		secret := &corev1.Secret{}
+		err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(reference.Name)}, secret)
+		if err != nil {
+			if client.IgnoreNotFound(err) == nil {
+				continue
+			}
+			return fmt.Errorf("validate container workspace credential Secret %q: %w", reference.Name, err)
+		}
+		if secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType) {
+			return fmt.Errorf("container Tasks cannot reference Secrets of type %q", corev1alpha1.GitHubAppSecretType)
+		}
+	}
+	return nil
 }
 
 func validateContainerPublicationWorkspace(task *corev1alpha1.Task) error {

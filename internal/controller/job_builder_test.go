@@ -1744,6 +1744,52 @@ func hasAgentEnvFromSecret(envFrom []corev1.EnvFromSource) bool {
 	return false
 }
 
+func TestJobBuilderRejectsGitHubAppSecretsForContainerWorkspaceCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(*corev1alpha1.WorkspaceConfig, *corev1alpha1.WorkspaceCredentialReference)
+	}{
+		{"source read", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.ReadCredentialRef = ref
+		}},
+		{"publication read", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.PublicationReadCredentialRef = ref
+		}},
+		{"publication write", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.PublicationCredentialRef = ref
+		}},
+		{"forge", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.ForgeCredentialRef = ref
+		}},
+		{"commit signing", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.CommitSigningCredentialRef = ref
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = corev1alpha1.AddToScheme(scheme)
+			_ = corev1.AddToScheme(scheme)
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "app-secret"},
+				Type:       corev1.SecretType(corev1alpha1.GitHubAppSecretType),
+			}
+			builder := NewJobBuilder(fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build())
+			workspace := &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo"}
+			tc.set(workspace, &corev1alpha1.WorkspaceCredentialReference{Name: secret.Name, Key: "privateKey"})
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "container-task", Namespace: defaultNS},
+				Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: testBusyboxImage, Workspace: workspace},
+			}
+
+			_, err := builder.Build(context.Background(), task, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), corev1alpha1.GitHubAppSecretType) {
+				t.Fatalf("Build() error = %v, want GitHub App Secret rejection", err)
+			}
+		})
+	}
+}
+
 func TestJobBuilder_Build_ContainerTask_GitSecretVolume_DirectMountOptIn(t *testing.T) {
 	t.Setenv(directGitCredentialsEnvVar, "true")
 

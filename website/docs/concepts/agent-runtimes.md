@@ -537,6 +537,11 @@ limited to that repository and the role's permission:
 | `publicationCredentialRef` | `publicationGitRepo`, else `gitRepo` | Contents write |
 | `forgeCredentialRef` | `gitRepo` and the publication repository | Pull requests write, Contents read |
 
+The broker-scoped `publicationCredentialRef` token cannot publish changes under
+`.github/workflows/`, even if the GitHub App has workflow permission. Configure
+a suitably authorized stored token for Tasks that must publish workflow-file
+changes.
+
 Give the App only those permissions, installed on the repositories Tasks may
 use. Use a separate App for publishing, not the App people sign in with:
 user tokens get the intersection of the App's and the person's permissions,
@@ -556,8 +561,10 @@ a Task can get tokens for every repository across every organization or account
 where the App is installed: each minted token is limited to the Task's
 repository and role, but permission to reference the Secret spans the App's
 entire installation footprint rather than a single organization. Container and
-`ai` Tasks can't use `type: GitHubApp`, and Secrets of type `orka.ai/github-app` are never released
-as raw tokens or SSH signing keys.
+`ai` Tasks can't use `type: GitHubApp`. Container Tasks also cannot reference a
+Secret of type `orka.ai/github-app` through any workspace credential role, even
+when the reference leaves `type` unset. Secrets of type `orka.ai/github-app` are
+never released as raw tokens or SSH signing keys.
 
 ## Pull request text
 
