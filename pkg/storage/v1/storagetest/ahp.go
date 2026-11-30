@@ -81,6 +81,29 @@ func runAHP(t *testing.T, newProvider StateFactory) {
 		require.NoError(t, err, "another user's tokens stay")
 	})
 
+	t.Run("a user holds at most the maximum active tokens", func(t *testing.T) {
+		p, ctx := newProvider(t), t.Context()
+		create := func(user, id string, created, expires time.Time) error {
+			return p.CreateAHPToken(ctx, storagev1.AHPToken{ID: id, TokenHash: id + "-hash", UserKey: user,
+				CreatedAt: created, ExpiresAt: expires})
+		}
+		for i := range storagev1.MaxAHPActiveTokensPerUser {
+			require.NoError(t, create("alice", fmt.Sprintf("active-%d", i), at, at.Add(time.Hour)))
+		}
+		require.ErrorIs(t, create("alice", "over", at, at.Add(time.Hour)), storagev1.ErrCapacity)
+		_, err := p.GetAHPTokenByHash(ctx, "over-hash")
+		require.ErrorIs(t, err, storagev1.ErrNotFound, "a refused token is not stored")
+		require.NoError(t, create("bob", "bob-1", at, at.Add(time.Hour)), "another user's tokens are their own")
+
+		require.NoError(t, p.RevokeAHPToken(ctx, "alice", "active-0", at))
+		require.NoError(t, create("alice", "after-revoke", at, at.Add(time.Hour)), "a revoked token makes room")
+		require.ErrorIs(t, create("alice", "over-again", at, at.Add(time.Hour)), storagev1.ErrCapacity)
+
+		later := at.Add(time.Hour)
+		require.NoError(t, create("alice", "after-expiry", later, later.Add(time.Hour)),
+			"tokens expired by the new token's creation time do not count")
+	})
+
 	t.Run("clients stay bound to their first user", func(t *testing.T) {
 		p, ctx := newProvider(t), t.Context()
 		_, err := p.GetAHPClient(ctx, "client-1")
