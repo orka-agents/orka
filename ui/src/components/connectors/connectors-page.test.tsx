@@ -5,6 +5,7 @@ import { server } from '@/test/mocks/server'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import * as connectors from '@/lib/connectors'
+import { useCallerNamespace } from '@/hooks/use-caller-namespace'
 import { ConnectorsPage } from './connectors-page'
 
 vi.mock('zustand/middleware', () => ({ persist: (fn: unknown) => fn }))
@@ -26,7 +27,7 @@ function useProviders(items: unknown[], connections: unknown[] = []) {
 
 describe('ConnectorsPage', () => {
   beforeEach(() => {
-    useUIStore.setState({ namespace: 'orka-system', sidebarCollapsed: false, theme: 'light' })
+    useUIStore.setState({ namespace: 'orka-system', sidebarCollapsed: false, theme: 'light', callerNamespace: null, namespacePicks: 0, namespaceHeld: false })
     useAuthStore.setState({ token: 'test-token' })
     window.history.replaceState(null, '', '/settings/connectors')
   })
@@ -115,6 +116,30 @@ describe('ConnectorsPage', () => {
     await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
     expect(screen.queryByText(/without a completion token/)).not.toBeInTheDocument()
     expect(completions).toHaveLength(1)
+  })
+
+  it("finishes a consent once when the caller's namespace arrives while it completes", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    server.use(http.get(`${API}/auth/whoami`, () => HttpResponse.json({ namespace: 'team-b' })))
+    const completions: unknown[] = []
+    const pending: { release?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async ({ request }) => {
+      completions.push(await request.json())
+      await new Promise<void>((resolve) => { pending.release = resolve })
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />
+    }
+    render(<SignedInConnectors />)
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+    pending.release?.()
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(useUIStore.getState().namespaceHeld).toBe(false)
+    expect(completions).toEqual([{ completion: 'one-time' }])
   })
 
   it('withholds the CLI fallback when the callback names are not Kubernetes names', async () => {

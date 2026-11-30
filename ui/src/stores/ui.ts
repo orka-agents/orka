@@ -14,10 +14,12 @@ interface UIState {
   recentNamespaces: string[]
   callerNamespace: string | null
   namespacePicks: number
+  namespaceHeld: boolean
   toggleSidebar: () => void
   setMobileSidebarOpen: (open: boolean) => void
   setTheme: (theme: ThemePreference) => void
   setNamespace: (namespace: string) => void
+  setNamespaceHeld: (held: boolean) => void
   adoptCallerNamespace: (namespace: string | undefined, options?: { keepNamespace?: boolean }) => void
 }
 
@@ -55,6 +57,7 @@ export const useUIStore = create<UIState>()(
       recentNamespaces: [],
       callerNamespace: null,
       namespacePicks: 0,
+      namespaceHeld: false,
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
       setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
       setTheme: (theme) => set({ theme }),
@@ -66,6 +69,7 @@ export const useUIStore = create<UIState>()(
           namespacePicks: get().namespacePicks + 1,
         })
       },
+      setNamespaceHeld: (namespaceHeld) => set({ namespaceHeld }),
       adoptCallerNamespace: (namespace, options) => {
         if (!isKubernetesNamespace(namespace)) {
           if (get().callerNamespace !== null) set({ callerNamespace: null })

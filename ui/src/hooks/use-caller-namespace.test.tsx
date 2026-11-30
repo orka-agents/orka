@@ -21,7 +21,7 @@ function whoami(namespace?: string) {
 
 beforeEach(() => {
   useAuthStore.setState({ token: 'oidc-token' })
-  useUIStore.setState({ namespace: 'orka-system', recentNamespaces: [], callerNamespace: null, namespacePicks: 0 })
+  useUIStore.setState({ namespace: 'orka-system', recentNamespaces: [], callerNamespace: null, namespacePicks: 0, namespaceHeld: false })
 })
 
 describe('useCallerNamespace', () => {
@@ -71,6 +71,14 @@ describe('useCallerNamespace', () => {
     await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-a'))
     expect(useUIStore.getState().namespace).toBe('team-b')
     expect(useUIStore.getState().recentNamespaces).toEqual(['team-b'])
+  })
+
+  it('records the caller without switching while the namespace is held', async () => {
+    whoami('team-a')
+    useUIStore.setState({ namespaceHeld: true })
+    renderHook(() => useCallerNamespace())
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-a'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
   })
 
   it('ignores an answer for a token that was replaced', async () => {

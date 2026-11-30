@@ -17,8 +17,8 @@ export function useCallerNamespace() {
     api.get<WhoAmI>('/auth/whoami')
       .then((identity) => {
         if (!current || useAuthStore.getState().token !== token) return
-        const { namespacePicks, adoptCallerNamespace } = useUIStore.getState()
-        adoptCallerNamespace(identity?.namespace, { keepNamespace: namespacePicks !== picksBeforeRequest })
+        const { namespacePicks, namespaceHeld, adoptCallerNamespace } = useUIStore.getState()
+        adoptCallerNamespace(identity?.namespace, { keepNamespace: namespaceHeld || namespacePicks !== picksBeforeRequest })
       })
       .catch(() => {})
     return () => {

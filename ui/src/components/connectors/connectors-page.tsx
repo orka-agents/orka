@@ -34,6 +34,7 @@ export function ConnectorsPage({ search, clearCallback }: ConnectorsPageProps) {
 function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace: string; search: ConnectorCallbackSearch; clearCallback?: () => void }) {
   const queryClient = useQueryClient()
   const setNamespace = useUIStore((s) => s.setNamespace)
+  const setNamespaceHeld = useUIStore((s) => s.setNamespaceHeld)
   const params = namespace ? { namespace } : undefined
   const providers = useQuery({
     queryKey: ['connectors', namespace],
@@ -83,6 +84,7 @@ function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace
   const complete = useMutation({
     mutationFn: ({ name, completion }: { name: string; completion: string }) =>
       api.post<Connection>(`/connections/${encodeURIComponent(name)}/complete`, { completion }, completionParams),
+    onSettled: () => setNamespaceHeld(false),
     onSuccess: (connection) => {
       clearConsentCallback()
       clearCallback?.()
@@ -119,13 +121,16 @@ function ConnectorsPageContent({ namespace, search, clearCallback }: { namespace
     },
   })
   const retryCompletion = () => {
-    if (completionToken && search.connection) complete.mutate({ name: search.connection, completion: completionToken })
+    if (!completionToken || !search.connection) return
+    setNamespaceHeld(true)
+    complete.mutate({ name: search.connection, completion: completionToken })
   }
   useEffect(() => {
     if (completionAttempted.current || !returning || !completionToken || !search.connection) return
     completionAttempted.current = true
+    setNamespaceHeld(true)
     complete.mutate({ name: search.connection, completion: completionToken })
-  }, [returning, completionToken, search.connection, complete])
+  }, [returning, completionToken, search.connection, complete, setNamespaceHeld])
 
   const openConsent = (result: ConnectionAuthorizeResponse & { authorizeURL: string }) => {
     const disclosed = providers.data?.items.find((p) => p.name === result.connection.provider)?.agentHost
