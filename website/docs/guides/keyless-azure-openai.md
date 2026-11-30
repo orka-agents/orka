@@ -210,7 +210,9 @@ proxy appends each runtime's request path, such as `/v1/responses`, to it, so a
 mode the proxy refuses to start with a base that ends in `/v1`.
 
 Federate the identity with the proxy's ServiceAccount
-(`system:serviceaccount:<namespace>:<release>-provider-auth-proxy`), give it a
+(`system:serviceaccount:<namespace>:<fullname>-provider-auth-proxy`, where
+`<fullname>` is `fullnameOverride` if set, else the release name if it
+contains `orka`, else `<release>-orka`), give it a
 data-plane role on the resource, and allow the proxy egress to the Entra
 authority and the upstream. If the identity issuer cannot issue a token, the
 proxy answers `503` and forwards nothing.
