@@ -61,7 +61,12 @@ clause that decided it, and the command, Task and GitHub mutation it names.
 
 func printMonitorAuditTable(w io.Writer, result any) error {
 	items := listItems(result)
+	next := sanitizeTerminalText(nestedString(asMap(result), "metadata", "continue"))
 	if len(items) == 0 {
+		if next != "" {
+			_, err := fmt.Fprintf(w, "No decisions in the events read so far. Read further: --continue %s\n", next)
+			return err
+		}
 		_, err := fmt.Fprintln(w, "No decisions found.")
 		return err
 	}
@@ -84,8 +89,8 @@ func printMonitorAuditTable(w io.Writer, result any) error {
 		}
 		fmt.Fprintln(tw, strings.Join(cells, "\t")) //nolint:errcheck
 	}
-	if next := nestedString(asMap(result), "metadata", "continue"); next != "" {
-		fmt.Fprintf(tw, "\nMore decisions: --continue %s\n", sanitizeTerminalText(next)) //nolint:errcheck
+	if next != "" {
+		fmt.Fprintf(tw, "\nMore decisions: --continue %s\n", next) //nolint:errcheck
 	}
 	return tw.Flush()
 }
