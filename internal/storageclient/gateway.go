@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/gateway/protocol"
-	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -18,7 +17,7 @@ const (
 )
 
 func sanitizeGatewayText(value string, limit int) string {
-	value = redact.SensitiveText(strings.TrimSpace(value))
+	value = redactText(strings.TrimSpace(value))
 	if limit > 0 && len(value) > limit {
 		value = value[:limit]
 		for len(value) > 0 && !utf8.ValidString(value) {
@@ -163,6 +162,11 @@ func (c *Client) ProjectGatewayTerminal(
 		projection.Message.Metadata); err != nil {
 		return nil, false, err
 	}
+	content := replaceNUL(projection.Message.Content)
+	if content != projection.Message.Content && callerOwnsEnvelope(ctx) {
+		return nil, false, unprotected(method, "the message's content")
+	}
+	projection.Message.Content = content
 	return c.StateProvider.ProjectGatewayTerminal(ctx, projection)
 }
 

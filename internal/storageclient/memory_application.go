@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -19,7 +18,7 @@ func (c *Client) ApplyMemoryProposal(ctx context.Context, apply store.MemoryProp
 	if namespace == "" || id == "" {
 		return nil, store.ValidationErrorf("namespace and id are required")
 	}
-	appliedBy := redact.SensitiveText(strings.TrimSpace(apply.AppliedBy))
+	appliedBy := redactText(strings.TrimSpace(apply.AppliedBy))
 	var lastErr error
 	for range maxMemoryProposalApplyAttempts {
 		target, err := c.ResolveMemoryProposalApplication(ctx, namespace, id)
@@ -70,7 +69,7 @@ func memoryFromProposal(proposal *store.MemoryProposal, now time.Time) *store.Me
 		TaskName:         proposal.TaskName,
 		Source:           store.MemorySourceProposal,
 		SourceProposalID: proposal.ID,
-		Content:          redact.SensitiveText(proposal.Content),
+		Content:          redactText(proposal.Content),
 		Tags:             tagsFromProposalDescription(proposal.Description),
 		CreatedAt:        now,
 		UpdatedAt:        now,

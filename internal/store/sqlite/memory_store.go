@@ -335,8 +335,8 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 	searchTerm := strings.TrimSpace(filter.Query)
 	searchTerms := transcriptSearchTerms(searchTerm)
 	for _, term := range searchTerms {
-		query.WriteString(` AND lower(message.content) LIKE ?`)
-		args = append(args, "%"+strings.ToLower(term)+"%")
+		query.WriteString(` AND lower(message.content) LIKE ? ESCAPE '\'`)
+		args = append(args, containsPattern(term))
 	}
 	if filter.SessionName != "" {
 		query.WriteString(` AND message.session_name = ?`)
@@ -490,8 +490,9 @@ func (s *Store) ListMemoryProposals(ctx context.Context, filter store.MemoryProp
 		args = append(args, filter.Status)
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		like := "%" + strings.ToLower(q) + "%"
-		query += ` AND (lower(title) LIKE ? OR lower(description) LIKE ? OR lower(content) LIKE ? OR lower(skill_name) LIKE ?)`
+		like := containsPattern(q)
+		query += ` AND (lower(title) LIKE ? ESCAPE '\' OR lower(description) LIKE ? ESCAPE '\'` +
+			` OR lower(content) LIKE ? ESCAPE '\' OR lower(skill_name) LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like, like)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
@@ -945,13 +946,14 @@ func appendMemoryFilters(query string, args *[]any, filter store.MemoryFilter) s
 		*args = append(*args, filter.Source)
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		like := "%" + strings.ToLower(q) + "%"
-		query += ` AND (lower(content) LIKE ? OR lower(tags_json) LIKE ?)`
+		like := containsPattern(q)
+		query += ` AND (lower(content) LIKE ? ESCAPE '\'` +
+			` OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE lower(json_each.value) LIKE ? ESCAPE '\'))`
 		*args = append(*args, like, like)
 	}
-	for _, tag := range compactStrings(filter.Tags) {
-		query += ` AND lower(tags_json) LIKE ?`
-		*args = append(*args, "%\""+strings.ToLower(tag)+"\"%")
+	for _, tag := range compactFoldedStrings(filter.Tags) {
+		query += ` AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE lower(json_each.value) = ?)`
+		*args = append(*args, foldASCII(tag))
 	}
 	ids := compactStrings(filter.IDs)
 	if len(ids) > 0 {
@@ -1065,7 +1067,7 @@ func normalizeTags(values []string) []string {
 	seen := make(map[string]struct{}, len(values))
 	out := make([]string, 0, len(values))
 	for _, value := range values {
-		value = strings.ToLower(strings.TrimSpace(value))
+		value = foldASCII(strings.TrimSpace(value))
 		if value == "" {
 			continue
 		}
@@ -1113,7 +1115,7 @@ func transcriptSearchTerms(query string) []string {
 		}
 	}
 	flush()
-	return compactStrings(terms)
+	return compactFoldedStrings(terms)
 }
 
 func compactStrings(values []string) []string {
@@ -1125,6 +1127,24 @@ func compactStrings(values []string) []string {
 			continue
 		}
 		key := strings.ToLower(value)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, value)
+	}
+	return out
+}
+
+func compactFoldedStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		key := foldASCII(value)
 		if _, ok := seen[key]; ok {
 			continue
 		}
@@ -1162,8 +1182,8 @@ func buildSnippet(content, term string, maxLen int) string {
 	}
 
 	idx := -1
-	lowerContent := strings.ToLower(content)
-	term = strings.ToLower(strings.TrimSpace(term))
+	lowerContent := foldASCII(content)
+	term = foldASCII(strings.TrimSpace(term))
 	if term != "" {
 		idx = strings.Index(lowerContent, term)
 		if idx < 0 {

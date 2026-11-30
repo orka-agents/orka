@@ -372,6 +372,13 @@ the observable parts.
   `MaxNativeSessionBundleBytes` (64 MiB) bundle, the agent runtime's
   ceiling, plus 2 MiB for the sealed record's other fields (about 87 MiB).
   Orka never seals a larger one.
+  Revision 19 adds the text rules: a string holding U+0000 is stored and
+  returned unchanged or refused with `ErrValidation`, and case-insensitive
+  matching folds ASCII letters only and treats a query as a literal
+  substring (see "U+0000" and "Text matching" under "Provider obligations").
+  It also makes a nil tool policy passed to
+  `FreezeGatewayEventTaskRuntimeAllowedTools` the same policy as an empty
+  one, which allows no tools.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -430,9 +437,30 @@ the observable parts.
   the event (see "Orka policy above the client").
 - **What the wire preserves.** Nil and empty slices and maps are equivalent,
   so a caller must not tell a nil result apart from an empty one. Strings are
-  valid UTF-8. Times are within 0001-01-01 and 9999-12-31 UTC; the zero
-  `time.Time` means "no time", and a `*time.Time` keeps nil apart from a
-  pointer to the zero time.
+  valid UTF-8 and contain no U+0000. Times are within 0001-01-01 and
+  9999-12-31 UTC; the zero `time.Time` means "no time", and a `*time.Time`
+  keeps nil apart from a pointer to the zero time.
+- **U+0000.** The wire client refuses a request whose string holds U+0000
+  with `ErrValidation` before sending it, and the server refuses one it
+  receives, so neither reaches a provider. A provider that cannot store
+  U+0000 returns `ErrValidation` and commits nothing; a provider that stores
+  it returns it unchanged and never truncates. A response carries what the
+  provider stored. The storage client replaces U+0000 with U+FFFD in the free
+  text it stores (see "Orka policy above the client"), for every provider, so
+  only an identifier can still hold it.
+- **Text matching.** Case-insensitive matching folds the ASCII letters A-Z to
+  a-z and nothing else: every other character, including a non-ASCII letter,
+  matches only itself. A query matches as a literal substring; `%` and `_`
+  have no special meaning. This holds for `SearchTranscript`, the `Query` and
+  `Tags` of `ListMemories`, the `Query` of `ListMemoryProposals` and the
+  `ReasonContains` filter of `ListDroppedFindings`. `ListMemories` matches
+  `Query` against the content and each tag, and each of `Tags` against an
+  equal tag. `SearchTranscript` splits its query into terms at whitespace
+  outside quotes; text between a pair of `'` or `"` quotes is one term, and
+  an unclosed quote runs to the end. Blank terms are dropped, terms equal
+  under the fold count once, and a message matches when its content holds
+  every term. SQLite folds memory tags the same way when it stores them; tags
+  stored by an earlier release keep the form they were stored in.
 - **Artifacts.** Requests carry an `ArtifactOwner` (namespace, Task name and
   Task UID) so the identity can grow with a Job and cleanup generation without
   another signature change. The Task UID is reserved: Orka passes it where it
@@ -1545,7 +1573,7 @@ the named step.
   write envelope.
 - **`state.v1` is a relational contract.** Several methods push joins and
   reports into the provider: `LoadUsage` (an as-of multi-CTE report),
-  `SearchTranscript` (case-insensitive substring search with history bounds),
+  `SearchTranscript` (ASCII-folded substring search with history bounds),
   `CountImplementationJobs` with excluded statuses, the gateway
   `MissingDelivery` and `SessionHeadOnly` filters, and `ReasonContains`.
   `state.v1` targets a transactional database with secondary indexes; a
@@ -1838,8 +1866,9 @@ artifact-fence cases run only in process.
   administrative call that may have been sent is `ErrOutcomeUnknown`. On any other connection, a
   write's transport failure is `ErrOutcomeUnknown`. Storage connections disable gRPC's configured retries;
   only its transparent retries of attempts the server never processed remain.
-  The client refuses invalid UTF-8, out-of-range times and requests over the
-  16 MiB message limit before sending anything. The server reports a
+  The client refuses invalid UTF-8, a string holding U+0000, out-of-range
+  times and requests over the 16 MiB message limit before sending anything,
+  and the server refuses a request holding U+0000 that it receives. The server reports a
   response over that limit as `PROVIDER_ERROR`, since gRPC would otherwise
   fail it with a status that reads as a transport failure. The message byte
   budgets and identifier bounds keep a contract-conforming provider's unary
@@ -1944,6 +1973,16 @@ persist:
   memory from the stored proposal in Orka and applies the redaction rule
   again, so a proposal stored under an older rule cannot become a memory
   unredacted; the provider receives the redacted memory.
+- **U+0000 in free text.** The client replaces U+0000 with U+FFFD in every
+  field above that it redacts or sanitizes, in the content and metadata
+  values of transcript messages (`AppendMessages`, `AppendMessagesWithLock`,
+  `CommitSessionTurn` and a gateway terminal message) and in the content of
+  an inter-agent message (`SendMessage`). A `file_read` of a binary file, for
+  example, can put U+0000 in a transcript; the turn then stores the same text
+  on every provider instead of failing over the wire. Gateway message text
+  already drops control characters. Identifiers and names are left as they
+  are: the wire refuses them with `ErrValidation`. JSON-valued fields need
+  nothing, because JSON escapes U+0000.
 
 Two tests in `internal/storageclient` send secrets through these paths over a
 recording SQLite provider and fail if the provider receives any of them:
