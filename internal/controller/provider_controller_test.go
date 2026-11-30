@@ -29,8 +29,6 @@ func newProviderScheme() *runtime.Scheme {
 	return s
 }
 
-// ---------- validateProvider ----------
-
 func TestValidateProvider(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -45,7 +43,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p1", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 				},
 			},
 			secrets: []*corev1.Secret{{
@@ -59,7 +57,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p2", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret", Key: "custom-key"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret", Key: "custom-key"},
 				},
 			},
 			secrets: []*corev1.Secret{{
@@ -73,7 +71,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p3", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "missing-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "missing-secret"},
 				},
 			},
 			wantErr:   true,
@@ -85,7 +83,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p4", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 				},
 			},
 			secrets: []*corev1.Secret{{
@@ -101,7 +99,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p5", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret", Key: "token"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret", Key: "token"},
 				},
 			},
 			secrets: []*corev1.Secret{{
@@ -117,7 +115,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p6", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeAzureOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 					BaseURL:   "https://my.azure.com",
 				},
 			},
@@ -134,7 +132,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p7", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeAzureOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 					Azure:     &corev1alpha1.AzureConfig{DeploymentName: "gpt4"},
 				},
 			},
@@ -151,7 +149,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p8", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeAzureOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 					BaseURL:   "https://my.azure.com",
 				},
 			},
@@ -168,7 +166,7 @@ func TestValidateProvider(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "p9", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeAzureOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "my-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "my-secret"},
 					BaseURL:   "https://my.azure.com",
 					Azure:     &corev1alpha1.AzureConfig{DeploymentName: "gpt4"},
 				},
@@ -204,8 +202,6 @@ func TestValidateProvider(t *testing.T) {
 	}
 }
 
-// ---------- Reconcile ----------
-
 func TestProviderReconcile(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -220,7 +216,7 @@ func TestProviderReconcile(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "prov-ok", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "sec-ok"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "sec-ok"},
 				},
 			},
 			secrets: []*corev1.Secret{{
@@ -236,7 +232,7 @@ func TestProviderReconcile(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "prov-miss", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "no-secret"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "no-secret"},
 				},
 			},
 			wantReady:  false,
@@ -264,7 +260,6 @@ func TestProviderReconcile(t *testing.T) {
 				t.Fatalf("Reconcile returned error: %v", err)
 			}
 
-			// Re-fetch provider
 			got := &corev1alpha1.Provider{}
 			if err := cl.Get(context.Background(), nn, got); err != nil {
 				t.Fatalf("failed to get provider: %v", err)
@@ -298,8 +293,6 @@ func TestProviderReconcile_NotFound(t *testing.T) {
 	}
 }
 
-// ---------- updateStatus ----------
-
 func TestProviderUpdateStatus(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -317,7 +310,7 @@ func TestProviderUpdateStatus(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "s-prov", Namespace: "default"},
 				Spec: corev1alpha1.ProviderSpec{
 					Type:      corev1alpha1.ProviderTypeOpenAI,
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "s"},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "s"},
 				},
 			}
 			cl := fake.NewClientBuilder().WithScheme(scheme).
@@ -357,8 +350,6 @@ func TestProviderUpdateStatus(t *testing.T) {
 	}
 }
 
-// ---------- SetupWithManager ----------
-
 func TestProviderSetupWithManager_NilManager(t *testing.T) {
 	r := &ProviderReconciler{}
 	err := r.SetupWithManager(nil)
@@ -366,8 +357,6 @@ func TestProviderSetupWithManager_NilManager(t *testing.T) {
 		t.Error("expected error when passing nil manager")
 	}
 }
-
-// ---------- helpers ----------
 
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsHelper(s, substr))
