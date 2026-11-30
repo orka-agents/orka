@@ -204,6 +204,7 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		OIDCEnabled:               config.OIDC.Enabled(),
 		OIDCIssuer:                config.OIDC.Issuer,
 		OIDCAudience:              config.OIDC.Audience,
+		OIDCScopes:                config.OIDC.Scopes,
 		AHP:                       config.AHP,
 		SubstrateMCPProxy:         config.SubstrateMCPProxy,
 		AgentIdentityAudit:        config.AgentIdentityAudit,
@@ -264,6 +265,13 @@ func requestBodyConfigWithNativeSessionLimit(header *fasthttp.RequestHeader, nat
 	}
 	if strings.HasPrefix(path, "/internal/v2/acp/") {
 		return fasthttp.RequestConfig{MaxRequestBodySize: 1 << 20, ReadTimeout: 30 * time.Second}
+	}
+	if isProviderRelayPath(path) {
+		return fasthttp.RequestConfig{
+			MaxRequestBodySize: providerRelayMaxRequestBytes,
+			ReadTimeout:        providerRelayReadTimeout,
+			WriteTimeout:       providerRelayTimeout,
+		}
 	}
 	var mcpURI fasthttp.URI
 	if mcpURI.Parse(header.Host(), header.RequestURI()) == nil && isMCPEndpointPath(string(mcpURI.PathOriginal())) {
@@ -344,10 +352,15 @@ func (s *Server) setupMiddleware() {
 	if s.config.MCP.Enabled {
 		allowHeaders = append(allowHeaders, mcpCORSHeaders...)
 	}
+	var exposeHeaders []string
+	if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
+		exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
+	}
 	s.app.Use(cors.New(cors.Config{
-		AllowOrigins: origins,
-		AllowMethods: []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders: allowHeaders,
+		AllowOrigins:  origins,
+		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+		AllowHeaders:  allowHeaders,
+		ExposeHeaders: exposeHeaders,
 	}))
 
 	s.app.Use(NewLoggingMiddleware())
@@ -388,6 +401,10 @@ func (s *Server) setupRoutes() {
 
 	s.app.Get(TaskWebhookJWKSPath, s.taskWebhookJWKS)
 
+	mcpMetadata, mcpChallenge, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC)
+	if mcpOAuth {
+		s.app.Get(mcpProtectedResourceMetadataPath, serveMCPProtectedResourceMetadata(mcpMetadata))
+	}
 	s.app.Post("/api/v1/gateways/:namespace/:name/events", s.handlers.HandleGatewayEvent)
 
 	s.app.Post("/webhooks/github", s.handlers.HandleGitHubWebhook)
@@ -604,7 +621,7 @@ func (s *Server) setupRoutes() {
 		app := s.app
 		s.mcpServer = newMCPServer(func(ctx *fasthttp.RequestCtx) { app.Server().Handler(ctx) }, s.config.MCP)
 		s.mcpServer.replayHeaders = mcpReplayHeaders(s.config.ContextTokens)
-		mcp := s.externalAPIGroup(mcpEndpointPath, externalAuth)
+		mcp := s.externalAPIGroup(mcpEndpointPath, withMCPBearerChallenge(externalAuth, mcpChallenge))
 		mcp.Post("", s.mcpServer.Handle)
 	}
 
@@ -626,6 +643,7 @@ func (s *Server) setupRoutes() {
 				GatewayService:           s.config.GatewayService,
 				TaskProvenanceProtected:  s.config.TaskProvenanceProtected,
 				ConnectorTools:           s.config.ConnectorTools,
+				ProviderIdentities:       s.config.Chat.ProviderIdentities,
 			},
 		)
 		internal := s.app.Group("/internal/v1")
@@ -635,6 +653,7 @@ func (s *Server) setupRoutes() {
 		internal.Use(NewAuthMiddleware(s.client))
 		internal.Post("/results/:namespace/:taskName", s.internalHandlers.SubmitResult)
 		internal.Post("/tasks/:namespace/:taskName/connector-tools/:tool", s.internalHandlers.ExecuteConnectorTool)
+		internal.All("/tasks/:namespace/:taskName/providers/:slot/*", s.internalHandlers.RelayProviderRequest)
 		internal.Post("/tasks/:namespace/:taskName/gateway-messages", s.internalHandlers.SubmitGatewayMessage)
 		internal.Post("/tasks/:namespace/:taskName/children/:child/requester-stamp", s.internalHandlers.SealChildRequesterStamp)
 		internal.Post("/tasks/:namespace/:taskName/children/:child/cancel", s.internalHandlers.CancelChildTask)
