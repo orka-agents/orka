@@ -154,7 +154,10 @@ func (p *brokerCredentialProvider) Read(ctx context.Context, request CredentialM
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, maxCredentialBrokerResponseBytes+1))
 	if readErr != nil || int64(len(data)) > maxCredentialBrokerResponseBytes || response.StatusCode != http.StatusOK {
 		retryable := response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests
-		return nil, "", apiError(ErrCredential, "credential_broker_rejected", "operation credential broker rejected the request", response.StatusCode, retryable, readErr)
+		return nil, "", apiErrorWithRetryAfter(
+			ErrCredential, "credential_broker_rejected", "operation credential broker rejected the request",
+			response.StatusCode, retryable, parseRetryAfter(response.Header, time.Now()), readErr,
+		)
 	}
 	var decoded CredentialMaterialResponse
 	if err := decodeStrict(data, &decoded); err != nil || decoded.Material == "" || decoded.ResourceVersion == "" {

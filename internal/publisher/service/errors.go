@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 var (
@@ -19,12 +22,13 @@ var (
 )
 
 type operationError struct {
-	kind      error
-	code      string
-	message   string
-	status    int
-	retryable bool
-	cause     error
+	kind       error
+	code       string
+	message    string
+	status     int
+	retryable  bool
+	retryAfter time.Duration
+	cause      error
 }
 
 func (e *operationError) Error() string {
@@ -35,6 +39,13 @@ func (e *operationError) Error() string {
 		return fmt.Sprintf("%s: %v", e.message, e.cause)
 	}
 	return e.message
+}
+
+func (e *operationError) RetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.retryAfter
 }
 
 func (e *operationError) Unwrap() error {
@@ -52,6 +63,34 @@ func (e *operationError) Unwrap() error {
 
 func apiError(kind error, code, message string, status int, retryable bool, cause error) error {
 	return &operationError{kind: kind, code: code, message: message, status: status, retryable: retryable, cause: cause}
+}
+
+func apiErrorWithRetryAfter(kind error, code, message string, status int, retryable bool, retryAfter time.Duration, cause error) error {
+	return &operationError{kind: kind, code: code, message: message, status: status, retryable: retryable, retryAfter: retryAfter, cause: cause}
+}
+
+func parseRetryAfter(header http.Header, now time.Time) time.Duration {
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	when, err := http.ParseTime(raw)
+	if err != nil || !when.After(now) {
+		return 0
+	}
+	return when.Sub(now)
+}
+
+func setRetryAfterHeader(writer http.ResponseWriter, err error) {
+	var retryError interface{ RetryAfter() time.Duration }
+	if !errors.As(err, &retryError) || retryError.RetryAfter() <= 0 {
+		return
+	}
+	seconds := max(int64((retryError.RetryAfter()+time.Second-1)/time.Second), int64(1))
+	writer.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
 }
 
 func invalidRequest(message string, cause error) error {

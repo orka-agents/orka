@@ -45,6 +45,30 @@ func TestBrokerCredentialProviderUsesExactOperationBinding(t *testing.T) {
 	}
 }
 
+func TestBrokerCredentialProviderPreservesRetryAfter(t *testing.T) {
+	bearer := strings.Repeat("b", 32)
+	request := CredentialMaterialRequest{
+		ParentOperation: OperationWorkspacePrepare,
+		Metadata:        OperationMetadata{Namespace: "default", TaskID: "task", OperationID: "workspace-prepare-prompt"},
+		Reference:       CredentialReference{Name: "git-token", Kind: CredentialHTTPExtraHeader},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Retry-After", "45")
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = writer.Write([]byte(`{"error":"github_app_rate_limited"}`))
+	}))
+	defer server.Close()
+	provider, err := newBrokerCredentialProvider(server.URL, server.Client(), []byte(bearer), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = provider.Read(context.Background(), request)
+	retryError, ok := err.(interface{ RetryAfter() time.Duration })
+	if !ok || retryError.RetryAfter() != 45*time.Second {
+		t.Fatalf("provider error = %v, retry-after = %v; want 45s", err, retryError)
+	}
+}
+
 func TestLoadConfigFromEnvUsesCredentialBrokerWithoutCredentialVolume(t *testing.T) {
 	clearPublisherEnvForTest(t)
 	controller := writePublisherSecretForTest(t, "controller", strings.Repeat("c", 32))

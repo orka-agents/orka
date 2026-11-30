@@ -294,7 +294,9 @@ func (s *Server) operationLock(operationID string) *sync.Mutex {
 }
 
 func (s *Server) writeAndJournalError(writer http.ResponseWriter, operation Operation, metadata OperationMetadata, requestDigest string, err error) {
-	status, response, terminal := errorResponse(classifyPublisherError(err), metadata, requestDigest)
+	classified := classifyPublisherError(err)
+	setRetryAfterHeader(writer, classified)
+	status, response, terminal := errorResponse(classified, metadata, requestDigest)
 	s.logOperationFailure(operation, metadata, status, response)
 	data, encodeErr := encodeJSON(response)
 	if encodeErr != nil {
@@ -308,7 +310,9 @@ func (s *Server) writeAndJournalError(writer http.ResponseWriter, operation Oper
 }
 
 func (s *Server) writeOperationError(writer http.ResponseWriter, operation Operation, metadata OperationMetadata, requestDigest string, err error) {
-	status, response, _ := errorResponse(classifyPublisherError(err), metadata, requestDigest)
+	classified := classifyPublisherError(err)
+	setRetryAfterHeader(writer, classified)
+	status, response, _ := errorResponse(classified, metadata, requestDigest)
 	s.logOperationFailure(operation, metadata, status, response)
 	s.writePublicJSON(writer, status, response)
 }
