@@ -982,7 +982,7 @@ func (h *Handlers) GetTaskResult(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "result not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get result: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get result: %v", err))
 	}
 	if c.Query(taskUIDQueryParam) != "" {
 		current, err := h.taskAccess().loadLive(c, namespace, id)
@@ -1020,7 +1020,7 @@ func (h *Handlers) GetTaskPlan(c fiber.Ctx) error {
 		if errors.Is(planErr, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "no plan found for this task")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get plan: %v", planErr))
+		return storageFailure(planErr, fmt.Sprintf("failed to get plan: %v", planErr))
 	}
 
 	return c.JSON(plan)
@@ -1083,7 +1083,7 @@ func (h *Handlers) ListSessions(c fiber.Ctx) error {
 	for len(items) < pageLimit {
 		sessions, more, err := h.sessionStore.ListSessionsPage(ctx, namespace, cursor, pageLimit, store.SessionTypeGateway)
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list sessions: %v", err))
+			return storageFailure(err, fmt.Sprintf("failed to list sessions: %v", err))
 		}
 		var ahpOwners map[string]*corev1alpha1.Task
 		if ahpPerson(ui) {
@@ -1152,7 +1152,7 @@ func (h *Handlers) GetSession(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "session not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session type: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get session type: %v", err))
 	}
 	if sessionType == store.SessionTypeGateway {
 		return fiber.NewError(fiber.StatusNotFound, "session not found")
@@ -1162,7 +1162,7 @@ func (h *Handlers) GetSession(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "session not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get session: %v", err))
 	}
 	if session.SessionType == store.SessionTypeGateway {
 		return fiber.NewError(fiber.StatusNotFound, "session not found")
@@ -1170,7 +1170,7 @@ func (h *Handlers) GetSession(c fiber.Ctx) error {
 
 	executionControl, err := h.getSessionExecutionControl(ctx, namespace, id)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session execution control: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get session execution control: %v", err))
 	}
 
 	var transcript string
@@ -1286,7 +1286,7 @@ func (h *Handlers) DeleteSession(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotReady) {
 			return fiber.NewError(fiber.StatusConflict, "session has active or unsettled work")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete session: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to delete session: %v", err))
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
@@ -2072,7 +2072,7 @@ func (h *Handlers) ListTaskArtifacts(c fiber.Ctx) error {
 
 	artifacts, err := h.artifactStore.ListArtifacts(ctx, store.ArtifactOwner{Namespace: namespace, TaskName: id, TaskUID: string(task.UID)})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list artifacts: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list artifacts: %v", err))
 	}
 
 	if artifacts == nil {
@@ -2104,7 +2104,7 @@ func (h *Handlers) DownloadTaskArtifact(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "artifact not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get artifact: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get artifact: %v", err))
 	}
 
 	safeFilename := strings.Map(func(r rune) rune {

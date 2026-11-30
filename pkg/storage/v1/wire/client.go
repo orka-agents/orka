@@ -127,8 +127,7 @@ func (c *Client) prepare(ctx context.Context, m *method, req proto.Message, conn
 		return nil, nil, fmt.Errorf("%w: %s was not sent: %w", storagev1.ErrUnavailable, m.name, err)
 	}
 	if m.since > c.serverRevision {
-		return nil, nil, fmt.Errorf("%w: storage server protocol revision %d does not serve %s",
-			storagev1.ErrIncompatible, c.serverRevision, m.name)
+		return nil, nil, UnservedFamilyError{Family: m.family, Method: m.name, ServerRevision: c.serverRevision}
 	}
 	if field, problem, forbidden := firstForbiddenString(req.ProtoReflect()); forbidden {
 		return nil, nil, storagev1.ValidationErrorf("%s request field %s %s", m.name, field, problem)

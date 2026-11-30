@@ -250,7 +250,7 @@ func gatewayTaskIdentity(ctx context.Context, events store.GatewayEventStore, ta
 					GatewayName: event.GatewayName, GatewayUID: event.GatewayUID,
 				}
 			} else if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrValidation) {
-				return gatewayruntime.TaskOwnerIdentity{}, gatewayOwned, fiber.NewError(fiber.StatusInternalServerError, "failed to verify gateway task ownership")
+				return gatewayruntime.TaskOwnerIdentity{}, gatewayOwned, storageFailure(err, "failed to verify gateway task ownership")
 			}
 		}
 		if durable == nil && eventID != "" {
@@ -261,7 +261,7 @@ func gatewayTaskIdentity(ctx context.Context, events store.GatewayEventStore, ta
 					GatewayName: event.GatewayName, GatewayUID: event.GatewayUID,
 				}
 			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return gatewayruntime.TaskOwnerIdentity{}, true, fiber.NewError(fiber.StatusInternalServerError, "failed to verify gateway task ownership")
+				return gatewayruntime.TaskOwnerIdentity{}, true, storageFailure(err, "failed to verify gateway task ownership")
 			}
 		}
 		if durable != nil {

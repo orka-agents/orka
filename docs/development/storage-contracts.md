@@ -2284,6 +2284,11 @@ adapters:
       bearerTokenSecretRef: {name: blobs-client, key: token}
 ```
 
+The example shows both authentication modes. Loading accepts contracts bound
+to different backends, but startup refuses them with `SplitBindingUnsupported`
+(see "Connecting to an adapter"), so a running installation binds both
+contracts to one backend.
+
 `clientAuth` sets exactly one mode:
 
 - **`serviceAccountToken`** is the recommended mode for an adapter in the
@@ -2333,12 +2338,84 @@ SQLite reads nothing, and a `serviceAccountToken` adapter reads only its CA
 Secret, if any. A bearer token must have at least 32 bytes of visible ASCII,
 and a CA bundle at least one PEM certificate.
 
-Until the adapter transport exists, the controller serves both contracts only
-from embedded SQLite. After the Secrets resolve, a contract bound to an
-adapter stops startup with `AdapterTransportUnavailable`; nothing falls back to
+After the Secrets resolve, `Config.Plan` picks the one backend that serves
+both contracts: embedded SQLite or one adapter. Contracts bound to different
+backends stop startup with `SplitBindingUnsupported`; nothing falls back to
 SQLite. Every failure carries a stable reason for later status reporting:
 `InvalidConfiguration`, `SecretNotFound`, `SecretKeyMissing`, `InvalidSecret`,
-`SecretUnavailable` or `AdapterTransportUnavailable`.
+`SecretUnavailable`, `SplitBindingUnsupported`, or one of the adapter reasons
+below.
+
+### Connecting to an adapter
+
+`internal/storageclient/remote` connects the controller to an adapter.
+`remote.Open` dials a control connection and a bulk connection with
+`wire.Dial`: TLS 1.3 with the resolved CA bundle (system roots without one) and
+the server name, `<service>.<namespace>.svc` for a `serviceRef` unless
+`tls.serverName` overrides it. Per-call credentials ask their token source for
+the token on every call and require transport security: `remote.StaticToken`
+holds a resolved `bearerTokenSecretRef`, and `remote.FileToken` reads a
+`serviceAccountToken`'s projected `tokenPath`, so the kubelet's rotation takes
+effect without a restart. A token that cannot be read fails the call before
+it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
+`serviceRef`: besides the configuration check, `remote.NewOptions` refuses a
+`url` for it and `Open` refuses any target other than
+`dns:///<service>.<namespace>.svc:<port>`. `Open`
+then calls `DescribeServer` and builds `wire.NewClient` bound to the described
+dataset, the server's protocol revision, the bulk connection and the
+provider's limits. The checks run in this order, each with a stable reason:
+
+| Reason | Condition | Retried |
+| --- | --- | --- |
+| `AdapterUnavailable` | No answer to `Describe` before `--storage-adapter-connect-timeout` (default two minutes) | With backoff until the timeout; each retry also resets gRPC's reconnect backoff |
+| `AdapterTLSFailed` | The handshake failed on certificate verification, a TLS alert or a non-TLS peer | No |
+| `AdapterAuthRefused` | `Describe` returned `ErrUnauthenticated` | No |
+| `AdapterIncompatible` | `Describe` returned `ErrIncompatible`; another `ContractVersion`; a `ContractRevision` below this client's; a protocol revision below `wire.ProtocolRevision` (below the revision of the required families on a partial wire); `DatasetIncompatible`; or no dataset ID | No |
+| `AdapterContractMissing` | `Describe.Contracts` lacks a contract part bound to the adapter | No |
+| `AdapterWireIncomplete` | `wire.UnservedFamilies` is not empty and the partial wire is off | No |
+
+The connection serves both contracts through one `wire.Provider`, which the
+storage client takes as `State`, `Artifacts` and `Embedded`, so the same-store
+check of `storageclient.New` holds. `Provider` embeds the `*wire.Client`, so
+every method with an RPC is the client's own method; wiregen writes
+`zz_generated.provider.go` with a stub for every contract method without one,
+returning `wire.UnservedFamilyError` (which matches `ErrIncompatible`, so callers
+treat it as permanent, never as a temporary `ErrUnavailable` they would requeue
+forever) and the tables behind `wire.UnservedFamilies(serverRevision)`. Wiring a
+family removes its stubs on the next generation. A client bound to an older
+server refuses a method newer than the server's revision with the same error.
+
+Startup on an adapter (`openControllerAdapterStore`) then:
+
+1. On a partial wire, refuses each enabled feature flag whose families are not
+   served (`--enable-ahp-api`, `--github-sign-in-enabled`,
+   `--connectors-enabled`, `--gateway-enabled`) with `AdapterWireIncomplete`.
+2. Loads the snapshot key. The managed Secret may mint one only when
+   `Describe` reports origin `new`, state `ready`, an incomplete bootstrap and
+   an empty dataset; any other dataset without a key fails closed.
+3. Activates the key. With `storageclient.Options.PartialWire`,
+   `ActivateSnapshotKey` skips and logs a sealed family the provider refuses
+   with `UnservedFamilyError`; Orka cannot have written to or read from it.
+   Without it nothing is skipped.
+4. Calls `CompleteDatasetBootstrap` over the wire when `Describe` reported the
+   bootstrap incomplete, retrying temporary failures and unknown outcomes
+   briefly, as repeating it is safe.
+5. Adds the connection as a runnable that does not need leader election. It
+   sets `orka_storage_adapter_up{contract,backend}` from a periodic health check
+   and closes both connections when the manager stops.
+
+Orka does not call `BindDataset` yet. A dataset's owning installation comes
+from `AdvanceControllerEpoch`, which records the installation on an unbound
+dataset and refuses any other installation with `ErrFenced`. The takeover's
+dataset identity, `DatasetChanged` hold and incarnation checks are unchanged.
+
+Fails closed: contracts on different backends, SQLite with an adapter, an
+incomplete wire without the flag, an enabled feature whose families are
+missing, a dataset that needs a key the Secret lacks, and every refusal in the
+table. In the API, `storageHTTPError` is the one mapping from storage errors:
+`ErrNotReady` and `ErrUnavailable` answer `503` with `Retry-After`,
+`ErrOutcomeUnknown` answers `409` without one, and `UnservedFamilyError` answers
+`501` naming the family.
 
 ### Envelopes in the storage client
 

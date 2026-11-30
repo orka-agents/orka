@@ -46,6 +46,7 @@ type method struct {
 	since    int
 	stream   streamShape
 	contract string
+	family   string
 }
 
 func (m *method) mayChange() bool {

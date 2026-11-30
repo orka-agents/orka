@@ -138,10 +138,10 @@ func TestStaticChartProjectsStorageServiceAccountTokens(t *testing.T) {
 	if got := cfg.Bindings[storagev1.StateContract].Source.Adapter.TLS; got == nil || got.CASecretRef == nil {
 		t.Fatalf("state adapter lost its TLS settings: %+v", got)
 	}
-	_, err = cfg.RequireEmbeddedSQLite()
+	_, err = cfg.Plan()
 	var configErr *storageconfig.Error
-	if !errors.As(err, &configErr) || configErr.Reason != storageconfig.ReasonAdapterTransportUnavailable {
-		t.Fatalf("RequireEmbeddedSQLite error = %v, want AdapterTransportUnavailable", err)
+	if !errors.As(err, &configErr) || configErr.Reason != storageconfig.ReasonSplitBindingUnsupported {
+		t.Fatalf("Plan error = %v, want SplitBindingUnsupported", err)
 	}
 }
 
