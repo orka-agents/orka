@@ -92,6 +92,12 @@ func runAHP(t *testing.T, newProvider StateFactory) {
 			require.NoError(t, create("alice", fmt.Sprintf("active-%d", i), at, at.Add(time.Hour)))
 		}
 		require.ErrorIs(t, create("alice", "over", at, at.Add(time.Hour)), storagev1.ErrCapacity)
+		require.ErrorIs(t, create("alice", "active-1", at, at.Add(time.Hour)), storagev1.ErrConflict,
+			"a taken id and hash at the limit is a conflict")
+		require.ErrorIs(t, p.CreateAHPToken(ctx, storagev1.AHPToken{ID: "fresh-id", TokenHash: "active-1-hash", UserKey: "alice",
+			CreatedAt: at, ExpiresAt: at.Add(time.Hour)}), storagev1.ErrConflict, "a taken hash at the limit is a conflict")
+		require.ErrorIs(t, p.CreateAHPToken(ctx, storagev1.AHPToken{ID: "active-1", TokenHash: "fresh-hash", UserKey: "alice",
+			CreatedAt: at, ExpiresAt: at.Add(time.Hour)}), storagev1.ErrConflict, "a taken id at the limit is a conflict")
 		_, err := p.GetAHPTokenByHash(ctx, "over-hash")
 		require.ErrorIs(t, err, storagev1.ErrNotFound, "a refused token is not stored")
 		require.NoError(t, create("bob", "bob-1", at, at.Add(time.Hour)), "another user's tokens are their own")
@@ -103,8 +109,6 @@ func runAHP(t *testing.T, newProvider StateFactory) {
 		later := at.Add(time.Hour)
 		require.NoError(t, create("alice", "after-expiry", later, later.Add(time.Hour)),
 			"tokens expired by the new token's creation time do not count")
-		require.ErrorIs(t, create("alice", "after-expiry", later, later.Add(time.Hour)), storagev1.ErrConflict,
-			"a taken id is a conflict even at the limit")
 	})
 
 	t.Run("concurrent creates never exceed the maximum active tokens", func(t *testing.T) {
