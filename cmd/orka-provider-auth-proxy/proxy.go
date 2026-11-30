@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -275,7 +277,20 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *providerAuthProxy) logUpstreamFailure(r *http.Request, failure string, cause any) {
-	p.failureLog.Printf("provider upstream %s: %s %q: %v", failure, r.Method, r.URL.Path, cause)
+	p.failureLog.Printf("provider upstream %s: %s %s: %v", failure, r.Method, loggableRequestPath(r.URL.Path), cause)
+}
+
+var knownProviderRequestPaths = map[string]bool{
+	"/chat/completions": true, "/models": true, "/responses": true, "/responses/compact": true,
+	"/v1/chat/completions": true, "/v1/messages": true, "/v1/messages/count_tokens": true, "/v1/models": true,
+	"/v1/responses": true, "/v1/responses/compact": true,
+}
+
+func loggableRequestPath(path string) string {
+	if knownProviderRequestPaths[path] {
+		return strconv.Quote(path)
+	}
+	return "(unlisted path)"
 }
 
 const withheldUpstreamErrorCause = "unrecognized error (details withheld)"
@@ -298,7 +313,7 @@ func upstreamErrorCause(err error) string {
 	case errors.As(err, &dnsErr):
 		return dnsErr.Error()
 	case errors.As(err, &certErr):
-		return certErr.Error()
+		return "TLS certificate verification failed: " + certificateFailureReason(certErr)
 	case errors.As(err, &recordErr):
 		return recordErr.Error()
 	case errors.As(err, &opErr):
@@ -309,6 +324,22 @@ func upstreamErrorCause(err error) string {
 		return "connection closed before a complete response"
 	default:
 		return withheldUpstreamErrorCause
+	}
+}
+
+func certificateFailureReason(err error) string {
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &unknownAuthority):
+		return "unknown authority"
+	case errors.As(err, &hostname):
+		return "certificate not valid for the upstream host"
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return "certificate expired or not yet valid"
+	default:
+		return "certificate rejected"
 	}
 }
 

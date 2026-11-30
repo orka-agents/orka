@@ -9,13 +9,21 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentials(t *testing.T) {
@@ -26,10 +34,24 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 	for name, tc := range map[string]struct {
 		upstream         http.HandlerFunc
 		rawResponse      string
+		tlsCertificate   string
+		path             string
 		maxResponseBytes int64
 		want             string
 	}{
 		"unreachable upstream": {want: `provider upstream request failed: POST "/v1/responses": dial tcp`},
+		"unlisted path carrying a credential": {
+			path: "/v1/responses/" + testSharedProviderToken,
+			want: `provider upstream request failed: POST (unlisted path): dial tcp`,
+		},
+		"untrusted certificate naming the query": {
+			tlsCertificate: "untrusted",
+			want:           `provider upstream request failed: POST "/v1/responses": TLS certificate verification failed: unknown authority`,
+		},
+		"trusted certificate for another host naming the query": {
+			tlsCertificate: "trusted",
+			want:           `provider upstream request failed: POST "/v1/responses": TLS certificate verification failed: certificate not valid for the upstream host`,
+		},
 		"redirect": {upstream: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "http://elsewhere.example/?"+querySecret)
 			w.WriteHeader(http.StatusTemporaryRedirect)
@@ -62,7 +84,10 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 	} {
 		t.Run(name, func(t *testing.T) {
 			upstreamURL := closedURL
+			var trusted *x509.CertPool
 			switch {
+			case tc.tlsCertificate != "":
+				upstreamURL, trusted = certificateNamingUpstream(t, querySecret+".example", tc.tlsCertificate == "untrusted")
 			case tc.rawResponse != "":
 				upstreamURL = rawResponseUpstream(t, tc.rawResponse)
 			case tc.upstream != nil:
@@ -74,12 +99,19 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.tlsCertificate == "trusted" {
+				proxy.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}
+			}
 			var logged bytes.Buffer
 			proxy.failureLog = log.New(&logged, "", 0)
 			server := httptest.NewServer(proxy)
 			t.Cleanup(server.Close)
 
-			request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/responses?api-version=1&sig="+querySecret, strings.NewReader(`{"model":"m"}`))
+			path := tc.path
+			if path == "" {
+				path = "/v1/responses"
+			}
+			request, err := http.NewRequest(http.MethodPost, server.URL+path+"?api-version=1&sig="+querySecret, strings.NewReader(`{"model":"m"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,4 +160,37 @@ func rawResponseUpstream(t *testing.T, response string) string {
 		}
 	}()
 	return "http://" + listener.Addr().String()
+}
+
+func certificateNamingUpstream(t *testing.T, dnsName string, coversLoopback bool) (string, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: dnsName}, DNSNames: []string{dnsName},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if coversLoopback {
+		template.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewUnstartedServer(http.NotFoundHandler())
+	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	upstream.StartTLS()
+	t.Cleanup(upstream.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(certificate)
+	return upstream.URL, pool
 }

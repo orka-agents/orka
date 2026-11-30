@@ -127,6 +127,7 @@ type providerProxySession struct {
 	basePath   string
 
 	mu                              sync.Mutex
+	upstreamDetailRedactor          *credentialRedactor
 	activePromptID                  string
 	leaseExpiresAt                  time.Time
 	leaseVersion                    uint64
@@ -710,7 +711,17 @@ func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) s
 	if s.proxy != nil {
 		values = append(values, string(s.proxy.upstreamToken))
 	}
-	return sanitizeProviderUpstreamDetail(newCredentialRedactor(values...).replace(printableProviderUpstreamText(detail)))
+	text := newCredentialRedactor(values...).replace(printableProviderUpstreamText(detail))
+	return sanitizeProviderUpstreamDetail(s.upstreamDetailRedactor.replace(text))
+}
+
+func (s *providerProxySession) redactUpstreamDetailWith(redactor *credentialRedactor) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upstreamDetailRedactor = redactor
 }
 
 func (s *providerProxySession) attachInferenceFailureDetail(promptID string, class providerRequestClass, seq uint64, detail string) {
@@ -870,6 +881,10 @@ func (c *prefixCapture) Write(p []byte) (int, error) {
 		c.buffer = append(c.buffer, p[:min(room, len(p))]...)
 	}
 	return len(p), nil
+}
+
+func (c *prefixCapture) holdsWholeBody() bool {
+	return len(c.buffer) < c.limit
 }
 
 func requestHasCredential(r *http.Request, expected []byte) bool {
@@ -1211,7 +1226,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	recordIncompleteStream := func() {
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream ended before a terminal success event")
 	}
-	if upstreamFailed {
+	if upstreamFailed && err == nil && capture.holdsWholeBody() {
 		session.attachInferenceFailureDetail(promptID, requestClass, seq, providerUpstreamErrorDetail(capture.buffer))
 	}
 	if err != nil {
