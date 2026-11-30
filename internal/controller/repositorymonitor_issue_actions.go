@@ -115,12 +115,7 @@ const (
 var errRepositoryMonitorRuntimeAuthBindingInvalid = errors.New("repository monitor runtime credential binding is invalid")
 
 func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
-	number := run.TargetNumber
-	snapshotDigest := command.IssueSnapshotDigest
-	if item != nil {
-		number = item.Number
-		snapshotDigest = item.SnapshotDigest
-	}
+	number := item.Number
 	if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorIssueKind, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
@@ -131,11 +126,8 @@ func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx conte
 	if err := r.cancelRepositoryMonitorImplementationJobs(ctx, monitor, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", snapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
-	}
-	if item == nil {
-		return nil
 	}
 	item.LastCommandID = command.ID
 	item.LastCommandIntent = command.Intent

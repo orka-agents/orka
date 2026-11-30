@@ -269,8 +269,9 @@ func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueCommandTargetBef
 	}
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprintf("%d", run.TargetNumber))
 	if errorsIsStoreNotFound(err) {
-		item = nil
-	} else if err != nil {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
 	return true, r.stopRepositoryMonitorIssueTarget(ctx, monitor, run, command, item)
