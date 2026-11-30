@@ -367,6 +367,11 @@ the observable parts.
   records, refuses a limit outside 0 to 500 with `ErrValidation` (zero
   selects 500), and stops before the record that would take the claim past
   `MaxOutboxClaimBytes` (12 MiB, see "P3. Outbox projection delivery").
+  Revision 18 requires accepting a sealed native session whose ciphertext
+  is up to `MaxSealedNativeSessionBytes`: the base64 form of a
+  `MaxNativeSessionBundleBytes` (64 MiB) bundle, the agent runtime's
+  ceiling, plus 2 MiB for the sealed record's other fields (about 87 MiB).
+  Orka never seals a larger one.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1728,11 +1733,15 @@ artifact-fence cases run only in process.
   an oversized blob before reading it. The server calls the provider once,
   after the client ends the stream and the reassembled blob matches its size
   and digest; a stream that ends early or fails its digest is refused as
-  `UNAVAILABLE`, one over the server's limit (64 MiB by default, and the
-  provider's `MaxArtifactBytes` for an artifact) as `TOO_LARGE`, and one that
+  `UNAVAILABLE`, one over the server's limit (64 MiB by default, the
+  provider's `MaxArtifactBytes` for an artifact, and
+  `MaxSealedNativeSessionBytes` for a sealed native session's ciphertext,
+  whatever the configured limit) as `TOO_LARGE`, and one that
   breaks the framing as `VALIDATION`, so a refused upload never reaches the
-  provider. The client refuses a blob over its own limit, or an artifact over
-  the provider's described limit, without sending it. A server refuses a blob
+  provider. The client refuses a blob over its own limit, an artifact over
+  the provider's described limit, or a sealed native session over
+  `MaxSealedNativeSessionBytes`, without sending it, and refuses a download
+  over the same limit before reading it. A server refuses a blob
   limit below `MaxResultBytes` with a state provider and below
   `MaxArtifactBytes` with an artifacts provider, the sizes the contract
   requires, and describes the smaller of its limit and each provider's. Given a second

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb"
 )
 
@@ -54,6 +55,15 @@ func findBlob(desc protoreflect.MessageDescriptor, prefix []protoreflect.FieldDe
 		}
 	}
 	return nil
+}
+
+var sealedNativeSession = (&storagepb.SealedNativeSession{}).ProtoReflect().Descriptor().FullName()
+
+func blobBound(path []protoreflect.FieldDescriptor, general int64) int64 {
+	if len(path) > 0 && path[len(path)-1].ContainingMessage().FullName() == sealedNativeSession {
+		return storagev1.MaxSealedNativeSessionBytes
+	}
+	return general
 }
 
 func isBlobField(field protoreflect.FieldDescriptor) bool {

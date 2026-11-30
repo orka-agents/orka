@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/tap"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type Authenticator interface {
@@ -717,7 +718,7 @@ func (s *Server) libraryDescribe(resp *storagepb.DescribeResponse, _ storagev1.P
 	resp.Server = serverInfoToWire(s.info)
 }
 
-func (s *Server) blobLimit(m *method) int64 {
+func (s *Server) blobLimit(m *method, path []protoreflect.FieldDescriptor) int64 {
 	if m.contract == storagev1.ArtifactsContract {
 		limit := s.artifactLimit.Load()
 		if limit <= 0 {
@@ -725,7 +726,7 @@ func (s *Server) blobLimit(m *method) int64 {
 		}
 		return min(limit, s.maxBlobBytes)
 	}
-	return s.maxBlobBytes
+	return blobBound(path, s.maxBlobBytes)
 }
 
 func (s *Server) receiveUpload(stream grpc.ServerStream, m *method, request proto.Message) error {
@@ -735,7 +736,7 @@ func (s *Server) receiveUpload(stream grpc.ServerStream, m *method, request prot
 	if err != nil {
 		return blobValidationStatus(err)
 	}
-	if limit := s.blobLimit(m); declared.size > limit {
+	if limit := s.blobLimit(m, blobPathOf(request.ProtoReflect().Descriptor())); declared.size > limit {
 		encoded, _ := contractStatus(storagev1.TooLargeError{What: m.name + " blob", Size: declared.size, Limit: limit})
 		return encoded
 	}
