@@ -114,6 +114,36 @@ const (
 
 var errRepositoryMonitorRuntimeAuthBindingInvalid = errors.New("repository monitor runtime credential binding is invalid")
 
+func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
+	number := run.TargetNumber
+	snapshotDigest := command.IssueSnapshotDigest
+	if item != nil {
+		number = item.Number
+		snapshotDigest = item.SnapshotDigest
+	}
+	if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorIssueKind, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
+		return err
+	}
+	stopActionID := store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentStop)
+	if _, err := r.Store.CancelWorkActions(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, number, repositoryMonitorIssueSkipStoppedByCommand, stopActionID); err != nil {
+		return err
+	}
+	if err := r.cancelRepositoryMonitorImplementationJobs(ctx, monitor, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
+		return err
+	}
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", snapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
+		return err
+	}
+	if item == nil {
+		return nil
+	}
+	item.LastCommandID = command.ID
+	item.LastCommandIntent = command.Intent
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	return r.Store.UpsertMonitorItem(ctx, item)
+}
+
 //nolint:gocyclo // Command state transitions are intentionally explicit and auditable.
 func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, item *store.MonitorItem, owner, repository string) (int, error) {
 	if run == nil || strings.TrimSpace(run.CommandEventID) == "" || item == nil || item.Kind != repositoryMonitorIssueKind {
@@ -153,22 +183,7 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 
 	switch command.Intent {
 	case repositoryMonitorCommandIntentStop:
-		if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorIssueKind, item.Number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
-			return 0, err
-		}
-		stopActionID := store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentStop)
-		if _, err := r.Store.CancelWorkActions(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, item.Number, repositoryMonitorIssueSkipStoppedByCommand, stopActionID); err != nil {
-			return 0, err
-		}
-		if err := r.cancelRepositoryMonitorImplementationJobs(ctx, monitor, item.Number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
-			return 0, err
-		}
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
-			return 0, err
-		}
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
-		return 0, r.Store.UpsertMonitorItem(ctx, item)
+		return 0, r.stopRepositoryMonitorIssueTarget(ctx, monitor, run, command, item)
 	case repositoryMonitorCommandIntentResume:
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResume, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseDiscovered, "", ""); err != nil {
 			return 0, err
