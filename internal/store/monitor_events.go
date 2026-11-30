@@ -12,27 +12,13 @@ import (
 	"strings"
 )
 
-// Decisions a repository monitor records on its audit events. An event that
-// records a decision carries it in its metadata under
-// RepositoryMonitorEventDecisionField, together with a reason code and, when a
-// RepositoryMonitor spec clause decided, the clause under
-// RepositoryMonitorEventPolicyField.
 const (
-	// RepositoryMonitorDecisionAccepted records work the monitor took on.
 	RepositoryMonitorDecisionAccepted = "accepted"
-	// RepositoryMonitorDecisionRefused records a request that an actor,
-	// scope or budget rule turned down.
-	RepositoryMonitorDecisionRefused = "refused"
-	// RepositoryMonitorDecisionHeld records an item the monitor waits on
-	// until its state changes.
-	RepositoryMonitorDecisionHeld = "held"
-	// RepositoryMonitorDecisionBlocked records work that configuration or a
-	// guard stops from running.
-	RepositoryMonitorDecisionBlocked = "blocked"
-	// RepositoryMonitorDecisionActed records a completed change on GitHub.
-	RepositoryMonitorDecisionActed = "acted"
-	// RepositoryMonitorDecisionFailed records work that did not complete.
-	RepositoryMonitorDecisionFailed = "failed"
+	RepositoryMonitorDecisionRefused  = "refused"
+	RepositoryMonitorDecisionHeld     = "held"
+	RepositoryMonitorDecisionBlocked  = "blocked"
+	RepositoryMonitorDecisionActed    = "acted"
+	RepositoryMonitorDecisionFailed   = "failed"
 
 	RepositoryMonitorEventDecisionField = "decision"
 	RepositoryMonitorEventReasonField   = "reason"
@@ -42,16 +28,12 @@ const (
 	repositoryMonitorEventTaskNameField  = "taskName"
 )
 
-// Event types for command intake decisions.
 const (
 	RepositoryMonitorEventCommandAccepted = "command_accepted"
 	RepositoryMonitorEventCommandRejected = "command_rejected"
 	RepositoryMonitorEventCommandBlocked  = "command_blocked"
 )
 
-// repositoryMonitorEventDecisions maps each event type that records a
-// decision to that decision. Event types not listed describe the monitor's
-// own lifecycle (runs, inventory bookkeeping, ingestion) and carry none.
 var repositoryMonitorEventDecisions = map[string]string{
 	RepositoryMonitorEventCommandAccepted: RepositoryMonitorDecisionAccepted,
 	"command_run_queued":                  RepositoryMonitorDecisionAccepted,
@@ -92,17 +74,11 @@ var repositoryMonitorEventDecisions = map[string]string{
 	"update_branch_failed":  RepositoryMonitorDecisionFailed,
 }
 
-// RepositoryMonitorEventDecision returns the decision an event type records,
-// or "" when the event type records none.
 func RepositoryMonitorEventDecision(eventType string) string {
 	return repositoryMonitorEventDecisions[strings.TrimSpace(eventType)]
 }
 
-// RepositoryMonitorEventInput describes one monitor audit event before it is
-// stamped with its decision and identity.
 type RepositoryMonitorEventInput struct {
-	// ID overrides the derived event ID. Writers that already key an event
-	// by another durable record set it so earlier events keep their identity.
 	ID               string
 	MonitorNamespace string
 	MonitorName      string
@@ -114,23 +90,9 @@ type RepositoryMonitorEventInput struct {
 	Actor            string
 	Summary          string
 	Metadata         map[string]any
-	// Policy names the RepositoryMonitor spec clause that decided, if any.
-	Policy string
+	Policy           string
 }
 
-// NewRepositoryMonitorEvent builds a monitor audit event. It records the
-// decision for the event type and the policy clause in the metadata, and
-// derives a deterministic ID unless input.ID is set.
-//
-// A held or refused decision is identified by its item, head, event type,
-// reason, policy and command, but not by its run: polling the same item
-// again records it once, and a new head, reason or policy records it anew.
-// An accepted event that names a Task is identified by its run and Task, so
-// creating the Task and adopting it after a restart record it once. Other
-// events are identified by their run, summary and metadata, so a
-// replay of the same step after a restart records it once while each new
-// step is kept. Writers of events that legitimately repeat within one run,
-// such as run_failed on each retry, put the attempt in the metadata.
 func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent, error) {
 	metadata := maps.Clone(input.Metadata)
 	if metadata == nil {
@@ -158,10 +120,9 @@ func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent
 				repositoryMonitorEventMetadataString(metadata, RepositoryMonitorEventReasonField),
 				policy,
 				repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventCommandIDField),
+				taskName,
 			}
 		case decision == RepositoryMonitorDecisionAccepted && taskName != "":
-			// Creating a Task and adopting it after a restart accept the same
-			// step, so the Task, not how it was obtained, identifies it.
 			occurrence = []string{input.RunID, taskName}
 		default:
 			occurrence = []string{input.RunID, input.Summary, string(metadataJSON)}
@@ -183,26 +144,19 @@ func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent
 	}, nil
 }
 
-// RepositoryMonitorEventID derives a monitor event ID from the parts that
-// identify one occurrence of an event.
 func RepositoryMonitorEventID(namespace, monitorName, itemKind string, itemNumber int64, itemSHA, eventType string, occurrence ...string) string {
 	hash := sha256.New()
 	parts := append([]string{namespace, monitorName, itemKind, strconv.FormatInt(itemNumber, 10), itemSHA, eventType}, occurrence...)
 	for _, part := range parts {
-		// The length prefix keeps adjacent parts unambiguous.
 		_, _ = fmt.Fprintf(hash, "%d:%s|", len(part), part)
 	}
 	return "mevt-" + hex.EncodeToString(hash.Sum(nil))[:32]
 }
 
-// RepositoryMonitorEventWriter stores monitor audit events.
 type RepositoryMonitorEventWriter interface {
 	CreateMonitorEvent(ctx context.Context, event *MonitorEvent) error
 }
 
-// RecordRepositoryMonitorEvent stores event once. An event whose ID is
-// already stored was recorded by an earlier attempt, so the conflict is not
-// an error.
 func RecordRepositoryMonitorEvent(ctx context.Context, writer RepositoryMonitorEventWriter, event *MonitorEvent) error {
 	if err := writer.CreateMonitorEvent(ctx, event); err != nil && !errors.Is(err, ErrConflict) {
 		return err

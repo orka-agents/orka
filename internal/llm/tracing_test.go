@@ -63,7 +63,6 @@ func TestTracingProviderComplete(t *testing.T) {
 	}
 }
 
-// errorProvider always returns an error from Complete.
 type errorProvider struct{ mockProvider }
 
 func (e *errorProvider) Complete(_ context.Context, _ *CompletionRequest) (*CompletionResponse, error) {
@@ -246,6 +245,7 @@ func TestTracingProviderCompleteEmitsGenAISpan(t *testing.T) {
 			StopReason:   "stop",
 			InputTokens:  11,
 			OutputTokens: 7,
+			ToolCalls:    []ToolCall{{ID: "call-1", Name: "search"}},
 		},
 	})
 	resp, err := tp.Complete(parentCtx, &CompletionRequest{
@@ -286,10 +286,14 @@ func TestTracingProviderCompleteEmitsGenAISpan(t *testing.T) {
 	assertStringAttr(t, attrs, genai.AttrOutputType, "json_object")
 	assertIntAttr(t, attrs, genai.AttrUsageInputTokens, 11)
 	assertIntAttr(t, attrs, genai.AttrUsageOutputTokens, 7)
+	assertIntAttr(t, attrs, tracing.AttrLLMToolCalls, 1)
 	assertStringAttr(t, attrs, genai.AttrResponseID, "resp-1")
 	assertStringAttr(t, attrs, genai.AttrResponseModel, "gpt-4o")
-	assertStringAttr(t, attrs, "llm.provider", genai.ProviderAzureOpenAI)
-	assertIntAttr(t, attrs, "llm.input_tokens", 11)
+	for _, key := range []string{"llm.provider", "llm.model", "llm.input_tokens", "llm.output_tokens", "llm.tool_calls"} {
+		if _, ok := attrs[key]; ok {
+			t.Fatalf("legacy attr %q was emitted", key)
+		}
+	}
 
 	rm := mh.Collect(t)
 	if got := histogramPointCount(rm, genai.MetricClientOperationDuration); got != 1 {
@@ -670,8 +674,6 @@ func TestTracingProviderStreamRecordsTokenUsage(t *testing.T) {
 	}
 }
 
-// Anthropic's input count leaves out its cache reads and writes; telemetry
-// reports the whole prompt and the cache breakdown beside it.
 func TestTracingProviderReportsCachedPromptTokens(t *testing.T) {
 	read, write := int64(100), int64(20)
 	for _, mode := range []string{"complete", "stream"} {
@@ -997,7 +999,7 @@ func TestTracingProviderStreamStopsOnContextCancelWithoutConsumer(t *testing.T) 
 		t.Fatalf("Stream() error = %v", err)
 	}
 	cancel()
-	_ = ch // intentionally do not read: cancellation must unblock the forwarding goroutine.
+	_ = ch
 	deadline := time.After(time.Second)
 	for {
 		if len(h.Recorder.Ended()) == 1 {
