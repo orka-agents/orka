@@ -143,6 +143,7 @@ func (i *githubInvites) add(ctx context.Context, invite InviteResponse) error {
 			if err := i.records.DeleteAHPRecord(ctx, inviteRecordUserKey, inviteRecordKind, record.Key); err != nil {
 				return err
 			}
+			delete(i.unstored, record.Key)
 		}
 	}
 	if pending >= maxPendingInvites {
@@ -200,7 +201,10 @@ func (i *githubInvites) storeOutcome(outcome InviteResponse) {
 		ctx, cancel := context.WithTimeout(context.Background(), inviteCompletionTimeout)
 		err := i.save(ctx, outcome)
 		cancel()
-		if err == nil {
+		if err == nil || time.Now().Add(delay).After(giveUp) {
+			if err != nil {
+				log.Error(err, "gave up recording an invite's outcome after its retention ended", "invite", outcome.ID, "state", outcome.State)
+			}
 			i.mu.Lock()
 			if i.unstored[outcome.ID] == outcome {
 				delete(i.unstored, outcome.ID)
@@ -209,9 +213,6 @@ func (i *githubInvites) storeOutcome(outcome InviteResponse) {
 			return
 		}
 		log.Error(err, "could not record an invite's outcome; serving it from memory and trying again", "invite", outcome.ID, "state", outcome.State)
-		if time.Now().Add(delay).After(giveUp) {
-			return
-		}
 		time.Sleep(delay)
 	}
 }

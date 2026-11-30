@@ -782,3 +782,33 @@ func TestAnInviteIsReadableWhileItsOutcomeIsBeingStored(t *testing.T) {
 	}
 	close(records.block)
 }
+
+func TestAnUnstoredInviteOutcomeIsDroppedWithItsRecord(t *testing.T) {
+	h, _ := newInviteHarness(t, map[string]any{"error": "access_denied"})
+	ctx := context.Background()
+	invites := newGitHubInvites(h.store)
+	old := InviteResponse{ID: "old", Login: "bob", State: InvitePending, ExpiresAt: time.Now().Add(-2 * time.Hour)}
+	if err := invites.save(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	invites.unstored[old.ID] = InviteResponse{ID: old.ID, Login: "bob", State: InviteAccepted, ExpiresAt: old.ExpiresAt}
+	if err := invites.add(ctx, InviteResponse{ID: "new", State: InvitePending, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invites.get(ctx, old.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("an invite past its retention = %v, want it gone from the store and from memory", err)
+	}
+}
+
+func TestAnInviteOutcomeIsDroppedFromMemoryOnceItsRetentionEnds(t *testing.T) {
+	h, _ := newInviteHarness(t, map[string]any{"error": "access_denied"})
+	records := &outcomeRefusingStore{AHPStore: h.store}
+	records.refuse.Store(true)
+	invites := newGitHubInvites(records)
+	outcome := InviteResponse{ID: "ended", Login: "bob", State: InviteAccepted, ExpiresAt: time.Now().Add(-inviteRetention)}
+	invites.unstored[outcome.ID] = outcome
+	invites.storeOutcome(outcome)
+	if _, kept := invites.unstored[outcome.ID]; kept {
+		t.Fatal("an outcome the store never took is kept in memory past its retention")
+	}
+}
