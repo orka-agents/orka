@@ -437,7 +437,10 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"GetSessionLineage", "CreateSessionTurnRecord", "GetSessionTurn", "ReadSessionTurnFinalizationBasis",
 		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection", "RegisterUsageWork", "RegisterUsageTask",
 		"RecordUsage", "LinkUsagePullRequest", "RecordUsagePullRequest", "LoadUsage", "ListUsagePullRequestLinks",
-		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations"} {
+		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations", "CreateSealedAgentExecutionSnapshot",
+		"GetSealedAgentExecutionSnapshot", "ListSealedAgentExecutionSnapshots", "DeleteAgentExecutionSnapshots",
+		"ListAgentExecutionSnapshotMetadataBefore", "CountAgentExecutionSnapshotReferences", "DeleteAgentExecutionSnapshot",
+		"GetSealedNativeSession", "SaveSealedNativeSession", "StageSealedNativeSessionImport", "ListSealedNativeSessions"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -459,7 +462,10 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"CreateSessionTurnRecordRequest", "SealedNativeSession", "SessionTurnFinalizationBasis",
 		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest",
 		"UsageWorkRequest", "UsageTask", "UsageRequester", "UsageGatewayOwner", "UsageTaskPhase", "UsagePRLink",
-		"UsagePullRequest", "UsageFilter", "UsageData"} {
+		"UsagePullRequest", "UsageFilter", "UsageData",
+		"AgentExecutionSnapshotKey", "SealedAgentExecutionSnapshot", "SealedAgentExecutionSnapshotPage",
+		"AgentExecutionSnapshotMetadata", "AgentExecutionSnapshotReferenceCounts", "SaveSealedNativeSessionRequest",
+		"NativeSessionImportReceipt", "StageSealedNativeSessionImportRequest", "SealedNativeSessionPage"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -692,5 +698,33 @@ func TestGenerationStreamsUsageLists(t *testing.T) {
 	}
 	if lists := listPaths(load.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(lists) != 5 {
 		t.Fatalf("LoadUsage streams %d lists; want the report's five", len(lists))
+	}
+}
+
+func TestGenerationStreamsSealedRecords(t *testing.T) {
+	m := realModel(t)
+	methods := map[string]*rpcMethod{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			methods[method.name] = method
+		}
+	}
+	for name, want := range map[string]streamShape{
+		"ListSealedNativeSessions": streamList, "ListSealedAgentExecutionSnapshots": streamList,
+		"ListAgentExecutionSnapshotMetadataBefore": streamList, "GetSealedNativeSession": streamDownload,
+		"GetSealedAgentExecutionSnapshot": streamDownload, "SaveSealedNativeSession": streamUpload,
+		"StageSealedNativeSessionImport": streamUpload, "CreateSealedAgentExecutionSnapshot": streamUpload,
+		"CountAgentExecutionSnapshotReferences": streamNone,
+	} {
+		if method := methods[name]; method == nil || method.stream != want {
+			t.Errorf("%s does not stream as %v", name, want)
+		}
+	}
+	for name, want := range map[string]bool{
+		"ListSealedNativeSessions": true, "ListSealedAgentExecutionSnapshots": true, "ListAgentExecutionSnapshotMetadataBefore": false,
+	} {
+		if method := methods[name]; method == nil || method.itemBlobs != want {
+			t.Errorf("%s's items carry blobs: want %v", name, want)
+		}
 	}
 }

@@ -1691,7 +1691,8 @@ controller epoch mirror, Task Job authority, Task data fences, the outbox,
 Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
 lineage and turn records), usage accounting (monitor work, Task rows, counter
 observations, pull request links and observations, the as-of report and
-retention) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
+retention), sealed execution snapshots with their retention view, sealed
+native session records and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
 so its state provider answers `Ownership` for both, as it answers `Describe`.
@@ -1752,9 +1753,10 @@ artifact-fence cases run only in process.
   digest covers them exactly as the caller wrote them; the client decodes a
   response's dynamic values as `encoding/json` does by default, as an
   in-process provider returns them.
-- **Blob framing.** Task results, prompt result receipts, artifacts and the
-  sealed native Session state of a turn's finalization basis and sealed
-  commit move on streaming RPCs. The request or response field marked with
+- **Blob framing.** Task results, prompt result receipts, artifacts, sealed
+  execution snapshots and sealed native session records, including the one a
+  turn's finalization basis and sealed commit carry, move on streaming RPCs.
+  The request or response field marked with
   the `blob` option, directly or in a message held through singular fields,
   crosses in messages of at most 1 MiB: the first message carries every
   other field and the first part of the blob, and each later message only the
@@ -1783,7 +1785,8 @@ artifact-fence cases run only in process.
   as it would in process.
 - **List streaming.** `ListArtifacts`, `ListExecutionEvents`, the Session
   cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough`,
-  `GetSession` and `ListTaskCounterObservations` return
+  `ListAgentExecutionSnapshotMetadataBefore`, `GetSession` and
+  `ListTaskCounterObservations` return
   lists the contract does not bound in length, and `LoadUsage` and
   `ListUsageTasksInSessions` lists bounded only by a caller's record limit
   (none for a zero `MaxRecords`) whose records, such as a usage Task's
@@ -1830,7 +1833,9 @@ artifact-fence cases run only in process.
   items carry blobs is a bulk call and travels on the client's bulk
   connection. The framing does not depend on the record type, so a stream of
   records that each carry an optional opaque payload, such as an export of a
-  dataset's records, crosses the same way.
+  dataset's records, crosses the same way. The sealed listings,
+  `ListSealedAgentExecutionSnapshots` and `ListSealedNativeSessions`, carry
+  their records' ciphertext this way.
 - **Unknown fields.** The server refuses a request with a field it does not
   know anywhere in its message tree, including any message of a stream
   (`UNSUPPORTED_FIELD`), so an older server
@@ -1838,8 +1843,9 @@ artifact-fence cases run only in process.
   since the result, receipt and artifact RPCs, 3 since the execution event
   RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
   since the Session cleanup, Task data fence and outbox RPCs, 7 since
-  the Session RPCs, 8 since the Session turn record RPCs and 9 since the
-  usage RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  the Session RPCs, 8 since the Session turn record RPCs, 9 since the
+  usage RPCs and 10 since the sealed execution snapshot and native session
+  RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it
