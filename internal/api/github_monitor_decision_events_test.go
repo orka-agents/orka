@@ -271,3 +271,24 @@ func TestRepositoryMonitorCommandDecisionKeepsOneReceiptPerCommand(t *testing.T)
 		t.Fatalf("receipts = %v, want one per command with the original policy", policies)
 	}
 }
+
+func TestRepositoryMonitorCommandDecisionRecordsReceiptForSettledCommand(t *testing.T) {
+	monitor := &corev1alpha1.RepositoryMonitor{
+		ObjectMeta: metav1.ObjectMeta{Name: "settled-monitor", Namespace: "demo"},
+		Spec:       corev1alpha1.RepositoryMonitorSpec{RepoURL: monitorTestRepoURL},
+	}
+	_, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, monitor)
+	for _, status := range []string{githubCommandStatusProcessed, githubCommandStatusCompleted} {
+		command := &store.CommandEvent{ID: "cmd-settled-" + status, MonitorNamespace: "demo", MonitorName: monitor.Name, Kind: "issue", Number: 6, Source: "github_label",
+			Author: "octocat", Intent: githubActionImplement, Status: status, IssueSnapshotDigest: "sha256:settled"}
+		for range 2 {
+			if err := handlers.recordRepositoryMonitorCommandDecision(t.Context(), monitor, command, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	events, _, err := handlers.repositoryMonitorStore.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: "demo", MonitorName: monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("command_accepted receipts = %d err=%v, want one per settled command on redelivery", len(events), err)
+	}
+}

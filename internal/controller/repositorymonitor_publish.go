@@ -568,6 +568,9 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewPublish(ctx c
 	}
 	metadata["publishID"] = record.ID
 	metadata["phase"] = record.Phase
+	if record.ReviewTaskName != "" {
+		metadata[eventTaskNameField] = record.ReviewTaskName
+	}
 	if record.SkipReason != "" {
 		metadata["skipReason"] = record.SkipReason
 		metadata[eventReasonField] = record.SkipReason

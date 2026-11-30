@@ -184,33 +184,56 @@ func (s *repositoryMonitorFailingWorkActionStore) CreateWorkAction(ctx context.C
 }
 
 func TestRepositoryMonitorBlockedImplementationEventPrecedesTerminalState(t *testing.T) {
-	ctx := context.Background()
-	monitorStore := &repositoryMonitorFailingWorkActionStore{RepositoryMonitorStore: setupControllerSQLiteStore(t), failures: 1}
-	monitor := repositoryMonitorReviewIngestTestMonitor("blocked-implementation-order")
-	monitor.Spec.Targets.Issues.Enabled = true
-	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
-	reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
-	command := &store.CommandEvent{ID: "cmd-blocked-order", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
-	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name       string
+		configure  func(*corev1alpha1.RepositoryMonitor)
+		wantReason string
+	}{
+		{name: "no implementer", configure: func(*corev1alpha1.RepositoryMonitor) {}, wantReason: repositoryMonitorMissingAgentReasonPrefix + repositoryMonitorIssueActionImplementation},
+		{
+			name:       "implementation disabled",
+			configure:  func(m *corev1alpha1.RepositoryMonitor) { m.Spec.IssueWorkflow.Implementation.Enabled = new(false) },
+			wantReason: repositoryMonitorIssuePhaseDisabledReason,
+		},
+		{
+			name:       "no planner",
+			configure:  func(m *corev1alpha1.RepositoryMonitor) { m.Spec.IssueWorkflow.Implementation.RequirePlan = new(true) },
+			wantReason: repositoryMonitorMissingAgentReasonPrefix + repositoryMonitorIssueActionPlan,
+		},
 	}
-	attempt := func(runID string) error {
-		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, SnapshotDigest: "sha256:blocked", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered}
-		run := &store.MonitorRun{ID: runID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 42, StartedAt: time.Now()}
-		_, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
-		return err
-	}
-	if err := attempt("run-first"); err == nil {
-		t.Fatal("processIssueCommandRun() succeeded with a failing work action store")
-	}
-	if blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked); len(blocked) != 1 {
-		t.Fatalf("issue_action_blocked events after a failed work action write = %#v, want the decision recorded first", blocked)
-	}
-	if err := attempt("run-retry"); err != nil {
-		t.Fatalf("retry processIssueCommandRun() error = %v", err)
-	}
-	if blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked); len(blocked) != 1 {
-		t.Fatalf("issue_action_blocked events after the retry = %#v, want one per command and reason", blocked)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			monitorStore := &repositoryMonitorFailingWorkActionStore{RepositoryMonitorStore: setupControllerSQLiteStore(t), failures: 1}
+			monitor := repositoryMonitorReviewIngestTestMonitor("blocked-implementation-order")
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+			tt.configure(monitor)
+			reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
+			command := &store.CommandEvent{ID: "cmd-blocked-order", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+			if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+				t.Fatal(err)
+			}
+			attempt := func(runID string) error {
+				item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, SnapshotDigest: "sha256:blocked", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered}
+				run := &store.MonitorRun{ID: runID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 42, StartedAt: time.Now()}
+				_, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
+				return err
+			}
+			if err := attempt("run-first"); err == nil {
+				t.Fatal("processIssueCommandRun() succeeded with a failing work action store")
+			}
+			blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked)
+			if len(blocked) != 1 || repositoryMonitorTestEventMetadata(t, blocked[0])[eventReasonField] != tt.wantReason {
+				t.Fatalf("issue_action_blocked events after a failed work action write = %#v, want one with reason %s recorded first", blocked, tt.wantReason)
+			}
+			if err := attempt("run-retry"); err != nil {
+				t.Fatalf("retry processIssueCommandRun() error = %v", err)
+			}
+			if blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked); len(blocked) != 1 {
+				t.Fatalf("issue_action_blocked events after the retry = %#v, want one per command and reason", blocked)
+			}
+		})
 	}
 }
 
