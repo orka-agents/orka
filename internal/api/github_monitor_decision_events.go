@@ -36,7 +36,7 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 	}
 	var eventType, reason, policy, outcome string
 	switch command.Status {
-	case githubCommandStatusAccepted:
+	case githubCommandStatusAccepted, githubCommandStatusProcessed, githubCommandStatusCompleted:
 		eventType, outcome = store.RepositoryMonitorEventCommandAccepted, "accepted"
 	case githubCommandStatusRejected:
 		eventType, outcome = store.RepositoryMonitorEventCommandRejected, "rejected"
