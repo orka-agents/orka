@@ -61,18 +61,18 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 		return false, err
 	}
 	if reason != "" {
-		return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
+		return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason, "")
 	}
 	id := "policy-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount))
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
 		if labelled {
-			permitted, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
+			permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
 			if err != nil {
 				return false, err
 			}
 			if !permitted {
-				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, repositoryMonitorRepairSkipLabelActorNotPermitted)
+				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, repositoryMonitorRepairSkipLabelActorNotPermitted, permission)
 			}
 		}
 		now := time.Now()
@@ -219,11 +219,11 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorExhaustivePass(ctx c
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason string) (bool, error) {
+func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason, permission string) (bool, error) {
 	item.RepairState = repositoryMonitorRepairPhaseFailed
 	item.SkipReason = reason
 	summary := fmt.Sprintf("Pull request #%d automatic repair refused: %s", pr.Number, reason)
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventRepairRefused, summary, map[string]any{eventReasonField: reason}); err != nil {
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventRepairRefused, summary, repositoryMonitorRepairRefusalMetadata(reason, permission, nil)); err != nil {
 		return false, err
 	}
 	if repositoryMonitorPullRequestReviewed(monitor.Spec, pr) {
