@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Link2, Unplug } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, isConflictError, isForbiddenError, isNotFoundError, isNotImplementedError, isUnauthorizedError } from '@/lib/api-client'
@@ -21,37 +21,103 @@ interface ConnectorsPageProps {
   clearCallback?: () => void
 }
 
+interface CallbackNotice {
+  tone: 'error' | 'info'
+  text: string
+  retry?: boolean
+}
+
 export function ConnectorsPage({ search, clearCallback }: ConnectorsPageProps) {
   const namespace = useUIStore((s) => s.namespace)
   const setNamespaceHeld = useUIStore((s) => s.setNamespaceHeld)
   const [callbackSpent, setCallbackSpent] = useState(false)
-  const completionAttemptedRef = useRef(false)
-  const completing = !callbackSpent && search?.status === 'pending' && Boolean(search.connection)
+  const liveSearch: ConnectorCallbackSearch = callbackSpent ? {} : (search ?? {})
+  const completing = liveSearch.status === 'pending' && Boolean(liveSearch.connection)
   const spend = () => {
     setCallbackSpent(true)
     clearCallback?.()
   }
+  const completion = useConsentCompletion(namespace, liveSearch, spend)
   useEffect(() => {
     if (!completing) return
     setNamespaceHeld(true)
     return () => setNamespaceHeld(false)
   }, [completing, setNamespaceHeld])
-  return (
-    <ConnectorsPageContent
-      key={namespace}
-      namespace={namespace}
-      search={callbackSpent ? {} : (search ?? {})}
-      clearCallback={spend}
-      completionAttemptedRef={completionAttemptedRef}
-    />
-  )
+  return <ConnectorsPageContent key={namespace} namespace={namespace} {...completion} />
 }
 
-function ConnectorsPageContent({ namespace, search, clearCallback, completionAttemptedRef }: {
+function useConsentCompletion(namespace: string, search: ConnectorCallbackSearch, spend: () => void) {
+  const queryClient = useQueryClient()
+  const setNamespace = useUIStore((s) => s.setNamespace)
+  const invalidate = (target: string) => queryClient.invalidateQueries({ queryKey: ['connections', target] })
+  const returning = search.status === 'pending' && Boolean(search.connection)
+  const [completionToken] = useState(() => (returning ? readCompletionToken() : null))
+  const callbackNamespace = isKubernetesNamespace(search.namespace) ? search.namespace : undefined
+  const completionNamespace = callbackNamespace || namespace
+  const completionParams = completionNamespace ? { namespace: completionNamespace } : undefined
+  const failedElsewhere = search.status === 'error' && callbackNamespace && callbackNamespace !== namespace ? callbackNamespace : undefined
+  const [notice, setNotice] = useState<CallbackNotice | null>(() => {
+    if (search.status === 'error') return { tone: 'error', text: callbackReasonMessage(search.reason) }
+    if (returning && !completionToken) return { tone: 'error', text: 'The consent came back without a completion token. Start the link again.' }
+    return null
+  })
+  const complete = useMutation({
+    mutationFn: ({ name, completion }: { name: string; completion: string }) =>
+      api.post<Connection>(`/connections/${encodeURIComponent(name)}/complete`, { completion }, completionParams),
+    onSuccess: (connection) => {
+      clearConsentCallback()
+      spend()
+      const linkedIn = connection.namespace || completionNamespace
+      if (linkedIn && linkedIn !== namespace) {
+        toast.success(`Linked ${connection.provider} (${connection.mode}) in ${linkedIn}`)
+        void invalidate(linkedIn)
+        setNamespace(linkedIn)
+        return
+      }
+      setNotice({ tone: 'info', text: `Linked ${connection.provider} (${connection.mode}).` })
+      applyConnectionTo(queryClient, namespace, connection)
+      void invalidate(namespace)
+    },
+    onError: (error: unknown) => {
+      if (isConflictError(error) && !isRetryableConflict(error)) {
+        clearConsentCallback()
+        spend()
+        setNotice({ tone: 'error', text: `This consent can no longer be finished (${errorText(error)}). Start the link again.` })
+        return
+      }
+      if (isForbiddenError(error) && scopeDenied(error)) {
+        setNotice({ tone: 'error', text: `Could not finish linking: ${errorText(error)}. This token lacks the scope your controller requires to manage linked accounts; finish with a token that carries it.`, retry: true })
+        return
+      }
+      const command = completionCommand(search.connection, completionNamespace)
+      const fallback = command ? `, or run: ${command}` : ''
+      const hint = isForbiddenError(error) || isUnauthorizedError(error)
+        ? ` Sign in as yourself and retry${fallback}.`
+        : isNotFoundError(error)
+          ? ` If you are signed in as someone else, sign in as the person who started this link and retry${fallback}.`
+          : ''
+      setNotice({ tone: 'error', text: `Could not finish linking: ${errorText(error)}.${hint}`, retry: true })
+    },
+  })
+  const connection = search.connection
+  const retry = notice?.retry && completionToken && connection
+    ? () => complete.mutate({ name: connection, completion: completionToken })
+    : undefined
+  const attemptedRef = useRef(false)
+  useEffect(() => {
+    if (attemptedRef.current || !returning || !completionToken || !search.connection) return
+    attemptedRef.current = true
+    complete.mutate({ name: search.connection, completion: completionToken })
+  }, [returning, completionToken, search.connection, complete])
+  return { notice, retry, retrying: complete.isPending, failedElsewhere }
+}
+
+function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsewhere }: {
   namespace: string
-  search: ConnectorCallbackSearch
-  clearCallback?: () => void
-  completionAttemptedRef: RefObject<boolean>
+  notice: CallbackNotice | null
+  retry?: () => void
+  retrying: boolean
+  failedElsewhere?: string
 }) {
   const queryClient = useQueryClient()
   const setNamespace = useUIStore((s) => s.setNamespace)
@@ -79,73 +145,8 @@ function ConnectorsPageContent({ namespace, search, clearCallback, completionAtt
     },
   })
   const invalidate = (target: string = namespace) => queryClient.invalidateQueries({ queryKey: ['connections', target] })
-  const applyConnection = (connection: Connection) => {
-    queryClient.setQueryData<{ items: Connection[] }>(['connections', namespace], (current) => {
-      if (!current) return current
-      const items = current.items.some((c) => c.name === connection.name)
-        ? current.items.map((c) => (c.name === connection.name ? connection : c))
-        : [...current.items, connection]
-      return { items }
-    })
-  }
+  const applyConnection = (connection: Connection) => applyConnectionTo(queryClient, namespace, connection)
 
-  const returning = search.status === 'pending' && Boolean(search.connection)
-  const [completionToken] = useState(() => (returning ? readCompletionToken() : null))
-  const callbackNamespace = isKubernetesNamespace(search.namespace) ? search.namespace : undefined
-  const completionNamespace = callbackNamespace || namespace
-  const completionParams = completionNamespace ? { namespace: completionNamespace } : undefined
-  const failedElsewhere = search.status === 'error' && callbackNamespace && callbackNamespace !== namespace ? callbackNamespace : undefined
-  const [callbackNotice, setCallbackNotice] = useState<{ tone: 'error' | 'info'; text: string; retry?: boolean } | null>(() => {
-    if (search.status === 'error') return { tone: 'error', text: callbackReasonMessage(search.reason) }
-    if (returning && !completionToken) return { tone: 'error', text: 'The consent came back without a completion token. Start the link again.' }
-    return null
-  })
-  const complete = useMutation({
-    mutationFn: ({ name, completion }: { name: string; completion: string }) =>
-      api.post<Connection>(`/connections/${encodeURIComponent(name)}/complete`, { completion }, completionParams),
-    onSuccess: (connection) => {
-      clearConsentCallback()
-      clearCallback?.()
-      const linkedIn = connection.namespace || completionNamespace
-      if (linkedIn && linkedIn !== namespace) {
-        toast.success(`Linked ${connection.provider} (${connection.mode}) in ${linkedIn}`)
-        void invalidate(linkedIn)
-        setNamespace(linkedIn)
-        return
-      }
-      setCallbackNotice({ tone: 'info', text: `Linked ${connection.provider} (${connection.mode}).` })
-      applyConnection(connection)
-      void invalidate()
-    },
-    onError: (error: unknown) => {
-      if (isConflictError(error) && !isRetryableConflict(error)) {
-        clearConsentCallback()
-        clearCallback?.()
-        setCallbackNotice({ tone: 'error', text: `This consent can no longer be finished (${errorText(error)}). Start the link again.` })
-        return
-      }
-      if (isForbiddenError(error) && scopeDenied(error)) {
-        setCallbackNotice({ tone: 'error', text: `Could not finish linking: ${errorText(error)}. This token lacks the scope your controller requires to manage linked accounts; finish with a token that carries it.`, retry: true })
-        return
-      }
-      const command = completionCommand(search.connection, completionNamespace)
-      const fallback = command ? `, or run: ${command}` : ''
-      const hint = isForbiddenError(error) || isUnauthorizedError(error)
-        ? ` Sign in as yourself and retry${fallback}.`
-        : isNotFoundError(error)
-          ? ` If you are signed in as someone else, sign in as the person who started this link and retry${fallback}.`
-          : ''
-      setCallbackNotice({ tone: 'error', text: `Could not finish linking: ${errorText(error)}.${hint}`, retry: true })
-    },
-  })
-  const retryCompletion = () => {
-    if (completionToken && search.connection) complete.mutate({ name: search.connection, completion: completionToken })
-  }
-  useEffect(() => {
-    if (completionAttemptedRef.current || !returning || !completionToken || !search.connection) return
-    completionAttemptedRef.current = true
-    complete.mutate({ name: search.connection, completion: completionToken })
-  }, [returning, completionToken, search.connection, complete, completionAttemptedRef])
 
   const openConsent = (result: ConnectionAuthorizeResponse & { authorizeURL: string }) => {
     const disclosed = providers.data?.items.find((p) => p.name === result.connection.provider)?.agentHost
@@ -219,12 +220,12 @@ function ConnectorsPageContent({ namespace, search, clearCallback, completionAtt
         title="Connectors"
         description="Link your own accounts so agents you start can act as you. Tokens stay in the controller; agents only ever see the results."
       />
-      {callbackNotice && (
-        <div role={callbackNotice.tone === 'error' ? 'alert' : 'status'}
-          className={callbackNotice.tone === 'error' ? 'flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm' : 'rounded-lg border bg-card p-3 text-sm'}>
-          <span>{callbackNotice.text}</span>
-          {callbackNotice.retry && completionToken && (
-            <Button size="sm" variant="outline" disabled={complete.isPending} onClick={retryCompletion}>Retry</Button>
+      {notice && (
+        <div role={notice.tone === 'error' ? 'alert' : 'status'}
+          className={notice.tone === 'error' ? 'flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm' : 'rounded-lg border bg-card p-3 text-sm'}>
+          <span>{notice.text}</span>
+          {retry && (
+            <Button size="sm" variant="outline" disabled={retrying} onClick={retry}>Retry</Button>
           )}
           {failedElsewhere && (
             <Button size="sm" variant="outline" onClick={() => setNamespace(failedElsewhere)}>Switch to {failedElsewhere}</Button>
@@ -381,6 +382,16 @@ function ConnectionBadge({ provider, connection, duplicate }: { provider: Connec
   if (connection.ready) return <Badge>{connection.mode === 'readWrite' ? 'Linked · read and write' : 'Linked · read only'}</Badge>
   if (connection.state === 'Ready') return <Badge variant="secondary">Reconnect needed</Badge>
   return <Badge variant="secondary">{connection.state || 'Pending'}</Badge>
+}
+
+function applyConnectionTo(queryClient: QueryClient, namespace: string, connection: Connection) {
+  queryClient.setQueryData<{ items: Connection[] }>(['connections', namespace], (current) => {
+    if (!current) return current
+    const items = current.items.some((c) => c.name === connection.name)
+      ? current.items.map((c) => (c.name === connection.name ? connection : c))
+      : [...current.items, connection]
+    return { items }
+  })
 }
 
 function isRetryableConflict(error: unknown): boolean {

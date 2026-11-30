@@ -187,6 +187,54 @@ describe('ConnectorsPage', () => {
     expect(window.location.hash).toBe('')
   })
 
+  it('keeps the retryable failure and Retry when the user switches namespace before it fails', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    const pending: { fail?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async () => {
+      completions += 1
+      if (completions === 1) {
+        await new Promise<void>((resolve) => { pending.fail = resolve })
+        return new HttpResponse('connection not found', { status: 404 })
+      }
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    await waitFor(() => expect(pending.fail).toBeDefined())
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    pending.fail?.()
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(2)
+    expect(window.location.hash).toBe('')
+  })
+
+  it('keeps the retryable failure and Retry when the user switches namespace after it fails', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => {
+      completions += 1
+      return completions === 1
+        ? new HttpResponse('connection not found', { status: 404 })
+        : HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    expect(screen.getByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(2)
+  })
+
   it('withholds the CLI fallback when the callback names are not Kubernetes names', async () => {
     useProviders([github])
     window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc%3B%20curl%20evil#completion=one-time')
