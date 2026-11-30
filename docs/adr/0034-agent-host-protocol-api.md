@@ -85,7 +85,10 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   message, its place in the queue, the queue order or the approval mode shows what is
   stored again; a tool call approval is asked for again; a terminal title shows its
   previous value. What the action reserved is released only after those corrective
-  updates, so a queued message cannot start a turn they would then hide. A turn
+  updates are sent, so a queued message cannot start a turn they would then hide. Like
+  every corrective update the backend emits, including a turn that fails to start, they
+  are sent once: if the host's journal write fails, the abandoned action can stay shown
+  as it was applied, and nothing retries it. A turn
   cancellation and a tool call denial still run: they only withdraw work the token
   started while it was valid, so running them grants nothing, and the protocol cannot
   reopen an ended turn or a denied tool call, so skipping them would leave a turn every
