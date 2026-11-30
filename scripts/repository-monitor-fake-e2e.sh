@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Runs the fake-GitHub RepositoryMonitor integration scenarios that prove the
-# durable label-command issue-to-PR loop and retained usage reports without
-# requiring live GitHub secrets.
-# Keep this script secret-free: all GitHub payloads and credentials are synthetic.
-
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -20,15 +15,19 @@ run_go_test ./internal/api 'Test(GitHubWebhook_OrkaIssueLabelCreatesDurableComma
 
 run_go_test ./internal/controller 'TestRepositoryMonitor(IssueImplementToPRFakeGitHubE2E|AutomaticallyRepairsFailedCI|CIEvidenceNormalizesFailingChecks|CIEvidenceEnforcesCheckAndSizeLimits|CIRepairPromptDegradesWhenGitHubFails|CIRepairEvidenceIsFrozenPerAttempt|CIRepairPromptNamesTheChecksThePullRequestBroke|EvidenceTextRedactsCredentials|ReadinessStatusLifecycle|CIExcludesOnlyPersistedOwnedStatusIDs|IssueStopPreventsLateImplementationMutation|RunFailureState|RequireGreenCIGatesReviewQueue)'
 
+run_go_test ./internal/controller 'TestRepositoryMonitor(RepairBudgetRefusalIsRecordedOncePerHead|UpdateBranchConsumesRepairBudget|RepairPolicyBlocksDisabledAndBudgets|UpdateBranchBudgetAndOutcome|AutomaticRepairFollowsRepairLabels|RepairAppliesImplementationPathLimits|RepairWithoutAllowedPathsStillDeniesControlPaths|IssuePatchValidationArtifacts|IssuePatchValidationAppliesAllowedPaths|FixCommandWithoutRepairerIsBlocked|IssueCommandWithoutAgentIsBlocked|AutomaticAgentRepairRequiresRepairer)$'
+
+run_go_test ./workers/acp/supervisor 'TestWorkspaceDelta(RepositoryControlAndContentPolicies|PathViolationReportsControlPathBeforeAllowlist|RepositoryControlPathAppliesWorkspaceRelativeRoot)$'
+
+run_go_test ./internal/controller 'TestRepositoryMonitor(ReadinessDraftHoldIsWrittenOncePerHead|RepairRestartReusesTaskAndPushRecord|UpdateBranchRetriesCleanSubmittingMutation|UpdateBranchReconcilesAmbiguousTransportErrorWithoutResubmitting|ReconcileRecoversStaleRunningRun|GitHubTimeoutFailsRunWithBoundedRetries|TransientCommandRunStopsAfterRetryBudget)$'
+
 run_go_test ./internal/store/sqlite 'TestMonitorWorkflowStoresActionsJobsAndMutations'
 
 run_go_test ./workers/ai '^TestUsageIssueToMergedPRWorkflowE2E$'
 
-# Decision events: each monitor decision is recorded once, with its reason and
-# the policy clause that decided it.
 run_go_test ./internal/store 'Test(RepositoryMonitorEventDecisionCoversDecisionTypesOnly|NewRepositoryMonitorEventStampsDecisionAndPolicy|NewRepositoryMonitorEventIDs|RecordRepositoryMonitorEventTreatsConflictAsRecorded)$'
 
-run_go_test ./internal/api 'Test(GitHubWebhook_LabelCommandIntakeRecordsOneDecisionEvent|GitHubWebhook_OutOfScopeLabelCommandRecordsRejectionWithoutCommand|RepositoryMonitorPermissionPolicyNamesTheDecidingClause)$'
+run_go_test ./internal/api 'Test(GitHubWebhook_LabelCommandIntakeRecordsOneDecisionEvent|GitHubWebhook_OutOfScopeLabelCommandRecordsRejectionWithoutCommand|RepositoryMonitorPermissionPolicyNamesTheDecidingClause|RepositoryMonitorCommandDecisionKeepsOneReceiptPerCommand)$'
 
 run_go_test ./internal/controller 'TestRepositoryMonitor(ItemSkippedIsRecordedOncePerHeadAndReason|BlockedImplementationRecordsDecisionEvent|FailedUpdateBranchRecordsDecisionEvent|UpdateBranchFailurePathsRecordOneEvent|RunAttemptsKeepTheirOwnEvents|EventPolicyNamesSpecClauses|RepairAppliesImplementationPathLimits)$'
 
