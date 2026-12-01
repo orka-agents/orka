@@ -32,3 +32,10 @@ func storageFailure(err error, message string) error {
 	}
 	return fiber.NewError(fiber.StatusInternalServerError, message)
 }
+
+func storageFailureAfterCommit(err error, message string) error {
+	if mapped := storageHTTPError(err); mapped != nil && mapped.Code != fiber.StatusServiceUnavailable {
+		return mapped
+	}
+	return fiber.NewError(fiber.StatusInternalServerError, message)
+}

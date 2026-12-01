@@ -38,6 +38,7 @@ type Config struct {
 	ProtocolRevision  int64
 	Unimplemented     []string
 	DeclareNoFamilies bool
+	TLSMaxVersion     uint16
 	Listener          net.Listener
 }
 
@@ -101,9 +102,11 @@ func Serve(t testing.TB, config Config) *Adapter {
 	if err != nil {
 		t.Fatalf("create storage server: %v", err)
 	}
-	options := append(storageServer.ServerOptions(),
-		grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{material.certificate}})),
-		grpc.WaitForHandlers(true))
+	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{material.certificate}}
+	if config.TLSMaxVersion != 0 {
+		serverTLS.MinVersion, serverTLS.MaxVersion = tls.VersionTLS12, config.TLSMaxVersion
+	}
+	options := append(storageServer.ServerOptions(), grpc.Creds(credentials.NewTLS(serverTLS)), grpc.WaitForHandlers(true))
 	if config.ProtocolRevision > 0 || config.DeclareNoFamilies {
 		options = append(options, grpc.ChainUnaryInterceptor(rewriteDescribe(config)))
 	}

@@ -3,6 +3,7 @@ package remote_test
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -148,6 +149,13 @@ func TestOpenFailureReasons(t *testing.T) {
 				options := partial(adapter.Options())
 				options.CABundle = remotetest.NewCABundle(t)
 				return options
+			}},
+		{name: "peer without TLS 1.3", reason: storageconfig.ReasonAdapterTLSFailed, mention: "protocol version",
+			options: func(t *testing.T) remote.Options {
+				store := remotetest.OpenSQLite(t)
+				return partial(remotetest.Serve(t, remotetest.Config{
+					State: store, Artifacts: store, TLSMaxVersion: tls.VersionTLS12,
+				}).Options())
 			}},
 		{name: "credentials refused", reason: storageconfig.ReasonAdapterAuthRefused,
 			options: func(t *testing.T) remote.Options {
