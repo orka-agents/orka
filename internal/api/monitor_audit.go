@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,14 @@ const (
 	repositoryMonitorAuditMaxPages = 20
 	repositoryMonitorAuditMaxLimit = 500
 )
+
+var repositoryMonitorAuditNow = time.Now
+
+type repositoryMonitorAuditPage struct {
+	Cursor string    `json:"c"`
+	Since  time.Time `json:"s,omitzero"`
+	Until  time.Time `json:"u"`
+}
 
 type RepositoryMonitorAuditRecord struct {
 	ID         string                              `json:"id"`
@@ -74,7 +83,7 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenRepositoryMonitor(c, "listRepositoryMonitorAudit", monitor); err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	now := repositoryMonitorAuditNow().UTC()
 	since, err := parseRepositoryMonitorAuditTime(c.Query("since"), now)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid since: "+err.Error())
@@ -95,9 +104,19 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
+	cursor := ""
+	if token := monitorListCursor(c); token != "" {
+		page, err := decodeRepositoryMonitorAuditPage(token)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid continue token")
+		}
+		cursor, since, until = page.Cursor, page.Since, page.Until
+	} else if until.IsZero() {
+		until = now
+	}
+
 	joiner := &repositoryMonitorAuditJoiner{store: h.repositoryMonitorStore, namespace: namespace, monitorName: monitor.Name}
 	records := make([]RepositoryMonitorAuditRecord, 0, limit)
-	cursor := monitorListCursor(c)
 	for range repositoryMonitorAuditMaxPages {
 		events, next, err := h.repositoryMonitorStore.ListMonitorEvents(c.Context(), store.MonitorEventFilter{
 			Namespace:   namespace,
@@ -124,7 +143,38 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 			break
 		}
 	}
-	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: cursor}})
+	next := ""
+	if cursor != "" {
+		token, err := encodeRepositoryMonitorAuditPage(repositoryMonitorAuditPage{Cursor: cursor, Since: since, Until: until})
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode continue token: %v", err))
+		}
+		next = token
+	}
+	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
+}
+
+func encodeRepositoryMonitorAuditPage(page repositoryMonitorAuditPage) (string, error) {
+	data, err := json.Marshal(page)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+func decodeRepositoryMonitorAuditPage(token string) (repositoryMonitorAuditPage, error) {
+	var page repositoryMonitorAuditPage
+	data, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return page, err
+	}
+	if err := json.Unmarshal(data, &page); err != nil {
+		return page, err
+	}
+	if page.Cursor == "" || page.Until.IsZero() || (!page.Since.IsZero() && !page.Since.Before(page.Until)) {
+		return page, errors.New("continue token has no cursor or window")
+	}
+	return page, nil
 }
 
 func parseRepositoryMonitorAuditTime(value string, now time.Time) (time.Time, error) {
