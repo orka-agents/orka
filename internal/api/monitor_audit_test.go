@@ -181,6 +181,9 @@ func TestRepositoryMonitorAuditRejectsInvalidQueries(t *testing.T) {
 		"&limit=501",
 		"&continue=20",
 		"&continue=bm90LWpzb24",
+		"&continue=eyJjIjoiMSJ9",
+		"&continue=eyJ1IjoiMjAyNi0wMS0wMVQwMDowMDowMFoifQ",
+		"&continue=eyJjIjoiMSIsInMiOiIyMDI2LTAxLTAyVDAwOjAwOjAwWiIsInUiOiIyMDI2LTAxLTAxVDAwOjAwOjAwWiJ9",
 	} {
 		t.Run(query, func(t *testing.T) {
 			getRepositoryMonitorAudit(t, app, query, http.StatusBadRequest)
