@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -52,15 +53,18 @@ type CallObserver interface {
 }
 
 type ServerConfig struct {
-	State         storagev1.StateProvider
-	Artifacts     storagev1.ArtifactProvider
-	Info          ServerInfo
-	Authenticator Authenticator
-	Logger        *slog.Logger
-	Limits        Limits
-	MaxBlobBytes  int64
-	Observer      CallObserver
+	State             storagev1.StateProvider
+	Artifacts         storagev1.ArtifactProvider
+	Info              ServerInfo
+	Authenticator     Authenticator
+	Logger            *slog.Logger
+	Limits            Limits
+	MaxBlobBytes      int64
+	Observer          CallObserver
+	DescriptionMaxAge time.Duration
 }
+
+const DefaultDescriptionMaxAge = 5 * time.Second
 
 type Server struct {
 	state         storagev1.StateProvider
@@ -73,8 +77,11 @@ type Server struct {
 	maxDuration   map[storagev1.CallClass]time.Duration
 	admission     map[storagev1.CallClass]chan struct{}
 	maxBlobBytes  int64
+	sameProvider  bool
+	maxAge        time.Duration
 
 	datasetID     atomic.Pointer[string]
+	describedAt   atomic.Pointer[time.Time]
 	artifactLimit atomic.Int64
 	describeSeq   atomic.Uint64
 	publishMu     sync.Mutex
@@ -109,10 +116,15 @@ func NewServer(config ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("storage server blob limit of %d bytes is below the artifacts contract's %d byte artifact limit",
 			maxBlob, storagev1.MaxArtifactBytes)
 	}
+	maxAge := config.DescriptionMaxAge
+	if maxAge == 0 {
+		maxAge = DefaultDescriptionMaxAge
+	}
 	s := &Server{
 		state: config.State, artifacts: config.Artifacts, info: info, authenticator: config.Authenticator,
 		logger: logger, observer: config.Observer, maxDuration: map[storagev1.CallClass]time.Duration{},
 		admission: map[storagev1.CallClass]chan struct{}{}, maxBlobBytes: maxBlob,
+		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: maxAge,
 	}
 	s.dataset = datasetProvider{server: s}
 	for class, limit := range config.Limits.MaxConcurrent {
@@ -162,8 +174,22 @@ func (s *Server) DatasetID() string {
 	return ""
 }
 
+func sameProvider(state storagev1.StateProvider, artifacts storagev1.ArtifactProvider) bool {
+	if state == nil || artifacts == nil {
+		return false
+	}
+	kind := reflect.TypeOf(state)
+	return kind.Kind() == reflect.Pointer && kind == reflect.TypeOf(artifacts) && any(state) == any(artifacts)
+}
+
+func (s *Server) descriptionFresh() bool {
+	at := s.describedAt.Load()
+	return s.maxAge > 0 && at != nil && time.Since(*at) < s.maxAge
+}
+
 func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	seq := s.describeSeq.Add(1)
+	started := time.Now()
 	var info storagev1.ProviderInfo
 	var err error
 	if s.state != nil {
@@ -172,20 +198,22 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 		info, err = s.artifacts.Describe(ctx)
 	}
 	if err != nil {
+		s.expire(seq)
 		return storagev1.ProviderInfo{}, err
 	}
 	if info.DatasetID == "" {
-		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID")
+		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID", started)
 		return storagev1.ProviderInfo{}, errors.New("the storage provider reports no dataset ID")
 	}
 	reported := info.Contracts
-	if s.state != nil && s.artifacts != nil {
+	if s.state != nil && s.artifacts != nil && !s.sameProvider {
 		artifacts, err := s.artifacts.Describe(ctx)
 		if err != nil {
+			s.expire(seq)
 			return storagev1.ProviderInfo{}, err
 		}
 		if artifacts.DatasetID != info.DatasetID {
-			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets")
+			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets", started)
 			return storagev1.ProviderInfo{}, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
 				info.DatasetID, artifacts.DatasetID)
 		}
@@ -209,11 +237,21 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	} else {
 		info.Limits.MaxArtifactBytes = min(max(info.Limits.MaxArtifactBytes, storagev1.MaxArtifactBytes), s.maxBlobBytes)
 	}
-	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "")
+	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started)
 	return info, nil
 }
 
-func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string) {
+func (s *Server) expire(seq uint64) {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	if seq < s.published {
+		return
+	}
+	s.published = seq
+	s.describedAt.Store(nil)
+}
+
+func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 	if seq < s.published {
@@ -221,6 +259,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	}
 	s.published = seq
 	if dataset == "" {
+		s.describedAt.Store(nil)
 		if previous := s.datasetID.Swap(nil); previous != nil {
 			s.logger.ErrorContext(ctx, "storage server no longer has a serving dataset", "previous", *previous, "reason", reason)
 		}
@@ -232,6 +271,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	if previous := s.datasetID.Swap(&dataset); previous != nil && *previous != dataset {
 		s.logger.WarnContext(ctx, "storage provider now serves another dataset", "previous", *previous, "dataset", dataset)
 	}
+	s.describedAt.Store(&started)
 }
 
 type datasetProvider struct {
@@ -500,6 +540,9 @@ func (s *Server) interceptStream(srv any, stream grpc.ServerStream, info *grpc.S
 }
 
 func (s *Server) headerError(ctx context.Context, m *method, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
 	correlation := newCorrelationID()
 	s.logger.ErrorContext(ctx, "storage response headers cannot be set", "method", m.name, "correlation", correlation,
 		"error", err)
@@ -713,6 +756,9 @@ func (s *Server) servingDataset(ctx context.Context, m *method, header metadata.
 		return known, nil
 	}
 	if known != "" && m.kind == storagev1.MethodWrite && (len(named) != 1 || named[0] == known) {
+		return known, nil
+	}
+	if known != "" && m.kind == storagev1.MethodRead && len(named) == 1 && named[0] == known && s.descriptionFresh() {
 		return known, nil
 	}
 	if omitted {
