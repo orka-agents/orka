@@ -2394,9 +2394,9 @@ names them; one stubbed method withholds its whole family, and a name that is
 not a contract method fails `NewServer`. A provider's list counts only for the
 methods the server sends it: state methods go to the state provider, artifact
 methods to the artifacts provider, dataset and ownership methods to the state
-provider when there is one, and health checks to both. `adapterkit.Serve` hands
-its providers to `NewServer`, so an adapter names the methods it stubs and
-never maintains a family list. A server built before the list declares
+provider when there is one, and `HealthCheck` and `Describe` to both.
+`adapterkit.Serve` hands its providers to `NewServer`, so an adapter names the
+methods it stubs and never maintains a family list. A server built before the list declares
 nothing, and the controller refuses it with `AdapterIncompatible`, since it
 cannot tell what such an adapter stubs. This breaks no released adapter: every released library
 serves a protocol revision the controller already refuses. Unserved families

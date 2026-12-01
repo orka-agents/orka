@@ -56,7 +56,7 @@ func TestServerDeclaresTheFamiliesItsProvidersImplement(t *testing.T) {
 
 func TestServerCountsEachProvidersStubsOnlyForTheMethodsItServes(t *testing.T) {
 	stubbedArtifacts := stubbingProvider{recordingProvider: newRecordingProvider(),
-		unimplemented: []string{"BindDataset", "SavePlan", "Describe"}}
+		unimplemented: []string{"BindDataset", "SavePlan"}}
 	require.Equal(t, wire.WiredFamilies(),
 		declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider(), Artifacts: stubbedArtifacts}),
 		"the state provider serves the state and dataset methods a separate artifacts provider stubs")
@@ -71,6 +71,11 @@ func TestServerCountsEachProvidersStubsOnlyForTheMethodsItServes(t *testing.T) {
 	require.Equal(t, without(wire.WiredFamilies(), "HealthChecker"),
 		declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider(), Artifacts: healthless}),
 		"a health check asks both providers")
+
+	undescribed := stubbingProvider{recordingProvider: newRecordingProvider(), unimplemented: []string{"Describe"}}
+	require.Equal(t, without(wire.WiredFamilies(), "ProviderDescriber"),
+		declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider(), Artifacts: undescribed}),
+		"Describe asks both providers")
 
 	ownerless := stubbingProvider{recordingProvider: newRecordingProvider(), unimplemented: []string{"BindDataset"}}
 	require.NotContains(t, declaredFamilies(t, wire.ServerConfig{Artifacts: ownerless}), "DatasetBindingStore",

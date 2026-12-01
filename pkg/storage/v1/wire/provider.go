@@ -65,7 +65,7 @@ func implementedFamilies(state storagev1.StateProvider, artifacts storagev1.Arti
 			stubbed = state == nil || stateStubs[m.name]
 		case m.contract == storagev1.ArtifactsContract:
 			stubbed = artifacts == nil || artifactStubs[m.name]
-		case m == &methodHealthCheck:
+		case m == &methodHealthCheck || m == &methodDescribe:
 			stubbed = stateStubs[m.name] || artifactStubs[m.name]
 		default:
 			stubbed = ownerStubs[m.name]
