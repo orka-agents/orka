@@ -1210,7 +1210,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	metrics.RecordRepositoryMonitorCommand(event.Intent, event.Status)
 	if event.Status != githubCommandStatusAccepted {
 		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event, ""); err != nil {
-			return storageFailure(err, fmt.Sprintf("failed to create monitor workflow action: %v", err))
+			return storageFailureAfterCommit(err, fmt.Sprintf("failed to create monitor workflow action: %v", err))
 		}
 		return c.Status(fiber.StatusCreated).JSON(event)
 	}

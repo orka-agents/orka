@@ -466,7 +466,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 			}
 			return nil, fiber.NewError(fiber.StatusConflict, "repository scan status changed during run admission")
 		}
-		return nil, storageFailure(err, fmt.Sprintf("failed to update repository scan status: %v", err))
+		return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to update repository scan status: %v", err))
 	}
 	return run, nil
 }
@@ -549,7 +549,7 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 	}
 	finding.ValidationStatus = "pending"
 	if err := h.securityStore.UpsertFinding(ctx, finding); err != nil {
-		return storageFailure(err, fmt.Sprintf("failed to update finding: %v", err))
+		return storageFailureAfterCommit(err, fmt.Sprintf("failed to update finding: %v", err))
 	}
 	return nil
 }
@@ -638,7 +638,7 @@ func (h *Handlers) createSecurityPatchTask(ctx context.Context, ui *UserInfo, sc
 		UpdatedAt:      time.Now(),
 	}
 	if err := h.securityStore.CreatePatchProposal(ctx, proposal); err != nil {
-		return nil, storageFailure(err, fmt.Sprintf("failed to create patch proposal: %v", err))
+		return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to create patch proposal: %v", err))
 	}
 	return proposal, nil
 }
@@ -1448,7 +1448,7 @@ func (h *Handlers) GenerateSecurityPatch(c fiber.Ctx) error {
 	finding.PatchProposalID = proposal.ID
 	finding.State = "patch_pending"
 	if err := h.securityStore.UpsertFinding(c.Context(), finding); err != nil {
-		return storageFailure(err, fmt.Sprintf("failed to update finding: %v", err))
+		return storageFailureAfterCommit(err, fmt.Sprintf("failed to update finding: %v", err))
 	}
 	return c.Status(fiber.StatusCreated).JSON(proposal)
 }

@@ -98,6 +98,37 @@ func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
 	}
 }
 
+func TestStorageFailureAfterCommitNeverAsksForARetry(t *testing.T) {
+	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
+	routes := map[string]struct {
+		err     error
+		status  int
+		message string
+	}{
+		"/unavailable": {fmt.Errorf("update finding: %w", store.ErrUnavailable), http.StatusInternalServerError, "failed to update finding"},
+		"/not-ready":   {fmt.Errorf("update finding: %w", store.ErrNotReady), http.StatusInternalServerError, "failed to update finding"},
+		"/outcome-unknown": {fmt.Errorf("update finding: %w", store.ErrOutcomeUnknown),
+			http.StatusConflict, "do not retry"},
+		"/unserved": {fmt.Errorf("update finding: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "UpsertFinding"}),
+			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/failure": {errors.New("boom"), http.StatusInternalServerError, "failed to update finding"},
+	}
+	for path, test := range routes {
+		app.Get(path, func(fiber.Ctx) error { return storageFailureAfterCommit(test.err, "failed to update finding") })
+	}
+	for path, test := range routes {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, test.status, response.StatusCode, path)
+		require.Contains(t, string(body), test.message, path)
+		require.NotContains(t, string(body), "retry the request", path)
+		require.Empty(t, response.Header.Get(fiber.HeaderRetryAfter), path)
+	}
+}
+
 type uncertainTaskDataAccessStore struct {
 	store.TaskDataAccessStore
 	calls int
