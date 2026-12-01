@@ -704,6 +704,7 @@ func (h *Handlers) ListTasks(c fiber.Ctx) error {
 			return nil, "", err
 		}
 		remainingItemCount = taskList.RemainingItemCount
+		h.prefetchGatewayTaskEvents(c, taskList.Items)
 		filtered := taskList.Items[:0]
 		for i := range taskList.Items {
 			task := &taskList.Items[i]

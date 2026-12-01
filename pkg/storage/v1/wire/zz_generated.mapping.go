@@ -2081,6 +2081,28 @@ func fromWireGatewayTaskCleanupReceiptFilter(in *storagepb.GatewayTaskCleanupRec
 	return out, err
 }
 
+func toWireGatewayTaskKey(in storagev1.GatewayTaskKey) (*storagepb.GatewayTaskKey, error) {
+	out := &storagepb.GatewayTaskKey{}
+	var err error
+	out.Namespace = in.Namespace
+	out.TaskName = in.TaskName
+	out.TaskUid = in.TaskUID
+	return out, err
+}
+
+func fromWireGatewayTaskKey(in *storagepb.GatewayTaskKey, exact bool) (storagev1.GatewayTaskKey, error) {
+	var out storagev1.GatewayTaskKey
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.TaskName = in.TaskName
+	out.TaskUID = in.TaskUid
+	return out, err
+}
+
 func toWireGatewayTerminalProjection(in storagev1.GatewayTerminalProjection) (*storagepb.GatewayTerminalProjection, error) {
 	out := &storagepb.GatewayTerminalProjection{}
 	var err error

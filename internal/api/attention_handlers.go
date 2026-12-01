@@ -443,6 +443,7 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 		if err := h.listPage(ctx, taskList, opts, "tasks"); err != nil {
 			return nil, err
 		}
+		h.prefetchGatewayTaskEvents(c, taskList.Items)
 		for i := range taskList.Items {
 			if scanned >= limits.TaskScan {
 				scan.markIncomplete(attentionIncompleteTaskScanLimit)

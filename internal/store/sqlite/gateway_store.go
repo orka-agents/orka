@@ -20,6 +20,7 @@ import (
 	executionevents "github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
@@ -474,6 +475,35 @@ func (s *Store) getGatewayEventForTaskUnfenced(ctx context.Context, namespace, t
 		return nil, store.ErrNotFound
 	}
 	return event, err
+}
+
+func (s *Store) ListGatewayEventsForTasks(ctx context.Context, keys []store.GatewayTaskKey) ([]store.GatewayEvent, error) {
+	if err := storagev1.ValidateGatewayTaskKeys(keys); err != nil {
+		return nil, err
+	}
+	events := []store.GatewayEvent{}
+	err := s.withTaskDataFence(ctx, func(ctx context.Context) error {
+		seen := make(map[store.GatewayTaskKey]bool, len(keys))
+		for _, key := range keys {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			event, err := s.getGatewayEventForTaskUnfenced(ctx, key.Namespace, key.TaskName, key.TaskUID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			events = append(events, *event)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
 }
 
 func (s *Store) HasGatewayTaskTombstone(ctx context.Context, namespace, taskName, taskUID string) (bool, error) {

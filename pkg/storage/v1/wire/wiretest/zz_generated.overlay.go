@@ -81,6 +81,7 @@ var overlayMethods = []string{
 	"HasGatewayTaskTombstone",
 	"ListGatewayDeliveries",
 	"ListGatewayEvents",
+	"ListGatewayEventsForTasks",
 	"ListGatewaySessionCleanupCandidates",
 	"ListGatewayTaskCleanupReceipts",
 	"MaintainGatewayRecords",
@@ -455,6 +456,10 @@ func (overlay stateOverlay) ListGatewayDeliveries(ctx context.Context, filter st
 
 func (overlay stateOverlay) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
 	return overlay.client.ListGatewayEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	return overlay.client.ListGatewayEventsForTasks(ctx, keys)
 }
 
 func (overlay stateOverlay) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {

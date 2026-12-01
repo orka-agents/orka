@@ -225,7 +225,7 @@ func (a taskAccess) verifyCurrentGatewayTaskIdentity(
 }
 
 func (a taskAccess) gatewayTaskIdentity(c fiber.Ctx, task *corev1alpha1.Task) (gatewayruntime.TaskOwnerIdentity, bool, error) {
-	return gatewayTaskIdentity(c.Context(), a.h.gatewayEventStore, task)
+	return gatewayTaskIdentity(c.Context(), a.h.gatewayEventsFor(c), task)
 }
 
 func gatewayTaskIdentity(ctx context.Context, events store.GatewayEventStore, task *corev1alpha1.Task) (gatewayruntime.TaskOwnerIdentity, bool, error) {
