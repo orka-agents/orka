@@ -136,6 +136,40 @@ func TestRepositoryMonitorAuditPagesAcrossLifecycleEvents(t *testing.T) {
 	require.Equal(t, []string{"mevt-rejected", "mevt-repaired", "mevt-accepted", "mevt-old-refusal"}, ids)
 }
 
+func TestRepositoryMonitorAuditPagesKeepTheirWindowAsTimeMoves(t *testing.T) {
+	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
+		repositoryMonitorAuditTestMonitor("audit-monitor"), repositoryMonitorAuditTestMonitor("other-monitor"))
+	start := time.Now().UTC().Truncate(time.Second)
+	seedRepositoryMonitorAudit(t, handlers, start)
+	clock := start
+	repositoryMonitorAuditNow = func() time.Time { return clock }
+	t.Cleanup(func() { repositoryMonitorAuditNow = time.Now })
+
+	first := getRepositoryMonitorAudit(t, app, "&since=49h&limit=1", http.StatusOK)
+	require.Equal(t, []string{"mevt-rejected"}, repositoryMonitorAuditIDs(first.Items))
+	require.NotEmpty(t, first.Metadata.Continue)
+
+	clock = start.Add(2 * time.Hour)
+	newer, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID: "mevt-newer", MonitorNamespace: "demo", MonitorName: "audit-monitor", ItemKind: "pull_request", ItemNumber: 7, ItemSHA: "head7",
+		EventType: "command_rejected", Actor: "controller", Summary: "mevt-newer", Metadata: map[string]any{"reason": "actor_permission_not_allowed"},
+	})
+	require.NoError(t, err)
+	newer.CreatedAt = start.Add(time.Hour)
+	require.NoError(t, handlers.repositoryMonitorStore.CreateMonitorEvent(t.Context(), newer))
+
+	ids := repositoryMonitorAuditIDs(first.Items)
+	cont := first.Metadata.Continue
+	for pages := 0; cont != ""; pages++ {
+		require.Less(t, pages, 10, "paging terminates")
+		page := getRepositoryMonitorAudit(t, app, "&since=49h&limit=1&continue="+cont, http.StatusOK)
+		ids = append(ids, repositoryMonitorAuditIDs(page.Items)...)
+		cont = page.Metadata.Continue
+	}
+	require.Equal(t, []string{"mevt-rejected", "mevt-repaired", "mevt-accepted", "mevt-old-refusal"}, ids,
+		"continued pages keep the first request's window: no repeat from a newer event, no loss at the moving start")
+}
+
 func TestRepositoryMonitorAuditRejectsInvalidQueries(t *testing.T) {
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, repositoryMonitorAuditTestMonitor("audit-monitor"))
 	for _, query := range []string{
@@ -145,6 +179,8 @@ func TestRepositoryMonitorAuditRejectsInvalidQueries(t *testing.T) {
 		"&decision=approved",
 		"&limit=0",
 		"&limit=501",
+		"&continue=20",
+		"&continue=bm90LWpzb24",
 	} {
 		t.Run(query, func(t *testing.T) {
 			getRepositoryMonitorAudit(t, app, query, http.StatusBadRequest)
