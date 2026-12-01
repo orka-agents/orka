@@ -64,8 +64,6 @@ type ServerConfig struct {
 	DescriptionMaxAge time.Duration
 }
 
-const DefaultDescriptionMaxAge = 5 * time.Second
-
 type Server struct {
 	state         storagev1.StateProvider
 	artifacts     storagev1.ArtifactProvider
@@ -116,15 +114,11 @@ func NewServer(config ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("storage server blob limit of %d bytes is below the artifacts contract's %d byte artifact limit",
 			maxBlob, storagev1.MaxArtifactBytes)
 	}
-	maxAge := config.DescriptionMaxAge
-	if maxAge == 0 {
-		maxAge = DefaultDescriptionMaxAge
-	}
 	s := &Server{
 		state: config.State, artifacts: config.Artifacts, info: info, authenticator: config.Authenticator,
 		logger: logger, observer: config.Observer, maxDuration: map[storagev1.CallClass]time.Duration{},
 		admission: map[storagev1.CallClass]chan struct{}{}, maxBlobBytes: maxBlob,
-		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: maxAge,
+		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: config.DescriptionMaxAge,
 	}
 	s.dataset = datasetProvider{server: s}
 	for class, limit := range config.Limits.MaxConcurrent {
