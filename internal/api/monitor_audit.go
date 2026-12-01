@@ -154,7 +154,7 @@ func repositoryMonitorAuditWindow(c fiber.Ctx, now time.Time) (string, time.Time
 	if !since.IsZero() && !until.IsZero() && !since.Before(until) {
 		return "", time.Time{}, time.Time{}, fiber.NewError(fiber.StatusBadRequest, "since must be before until")
 	}
-	if until.IsZero() {
+	if until.IsZero() || until.After(now) {
 		until = now
 	}
 	return "", since, until, nil
