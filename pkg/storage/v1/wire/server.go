@@ -764,7 +764,7 @@ func (s *Server) servingDataset(ctx context.Context, m *method, header metadata.
 		return known, nil
 	}
 	if m.kind == storagev1.MethodRead && len(named) == 1 && s.freshDescriptionOf(named[0]) {
-		return known, nil
+		return named[0], nil
 	}
 	if omitted {
 		return "", nil
