@@ -54,6 +54,29 @@ func TestServerDeclaresTheFamiliesItsProvidersImplement(t *testing.T) {
 	require.NotContains(t, declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider()}), "ArtifactStore")
 }
 
+func TestServerCountsEachProvidersStubsOnlyForTheMethodsItServes(t *testing.T) {
+	stubbedArtifacts := stubbingProvider{recordingProvider: newRecordingProvider(),
+		unimplemented: []string{"BindDataset", "SavePlan", "Describe"}}
+	require.Equal(t, wire.WiredFamilies(),
+		declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider(), Artifacts: stubbedArtifacts}),
+		"the state provider serves the state and dataset methods a separate artifacts provider stubs")
+
+	stubbedState := stubbingProvider{recordingProvider: newRecordingProvider(),
+		unimplemented: []string{"BindDataset", "SaveArtifact"}}
+	require.Equal(t, without(wire.WiredFamilies(), "DatasetBindingStore"),
+		declaredFamilies(t, wire.ServerConfig{State: stubbedState, Artifacts: newRecordingProvider()}),
+		"the state provider owns the dataset, and a separate artifacts provider serves artifacts")
+
+	healthless := stubbingProvider{recordingProvider: newRecordingProvider(), unimplemented: []string{"HealthCheck"}}
+	require.Equal(t, without(wire.WiredFamilies(), "HealthChecker"),
+		declaredFamilies(t, wire.ServerConfig{State: newRecordingProvider(), Artifacts: healthless}),
+		"a health check asks both providers")
+
+	ownerless := stubbingProvider{recordingProvider: newRecordingProvider(), unimplemented: []string{"BindDataset"}}
+	require.NotContains(t, declaredFamilies(t, wire.ServerConfig{Artifacts: ownerless}), "DatasetBindingStore",
+		"without a state provider the artifacts provider owns the dataset")
+}
+
 func TestServerRefusesAnUnknownUnimplementedMethod(t *testing.T) {
 	stubbed := stubbingProvider{recordingProvider: newRecordingProvider(), unimplemented: []string{"SaveEverything"}}
 	_, err := wire.NewServer(wire.ServerConfig{State: stubbed, Artifacts: stubbed.recordingProvider})
