@@ -11,21 +11,26 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-const golangciLintTestVersion = "v0.0.0-test"
+const (
+	golangciLintTestVersion = "v0.0.0-test"
+	golangciLintTestPackage = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + golangciLintTestVersion
+)
 
-func TestGolangciLintReinstallsBinaryNewerThanLocalBinForAnotherToolchain(t *testing.T) {
+type golangciLintMake struct {
+	root, fakeBin, realGo, installLog, localBin string
+}
+
+func newGolangciLintMake(t *testing.T, localBin string) *golangciLintMake {
+	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	modToolchain := goModToolchain(t, filepath.Join(root, "go.mod"))
-
 	realGo, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fakeBin := t.TempDir()
-	installLog := filepath.Join(t.TempDir(), "go-install.log")
 	fakeGo := "#!/bin/sh\n" +
 		"if [ \"$1\" = install ]; then\n" +
 		"  printf '%s %s\\n' \"$GOTOOLCHAIN\" \"$2\" >> \"$FAKE_GO_INSTALL_LOG\"\n" +
@@ -37,7 +42,68 @@ func TestGolangciLintReinstallsBinaryNewerThanLocalBinForAnotherToolchain(t *tes
 	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	return &golangciLintMake{
+		root: root, fakeBin: fakeBin, realGo: realGo,
+		installLog: filepath.Join(t.TempDir(), "go-install.log"), localBin: localBin,
+	}
+}
 
+func (m *golangciLintMake) run(t *testing.T, args ...string) {
+	t.Helper()
+	localBinOlderThanBinary := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(m.localBin, localBinOlderThanBinary, localBinOlderThanBinary); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "make", append([]string{
+		"--no-print-directory", "golangci-lint",
+		"LOCALBIN=" + m.localBin, "GOLANGCI_LINT_VERSION=" + golangciLintTestVersion,
+	}, args...)...)
+	cmd.Dir = m.root
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		switch key {
+		case "PATH", "GOLANGCI_LINT", "GOLANGCI_LINT_GOTOOLCHAIN", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL":
+			continue
+		}
+		cmd.Env = append(cmd.Env, item)
+	}
+	cmd.Env = append(cmd.Env,
+		"PATH="+m.fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FAKE_GO_REAL="+m.realGo, "FAKE_GO_INSTALL_LOG="+m.installLog,
+	)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make golangci-lint: %v\n%s", err, output)
+	}
+}
+
+func (m *golangciLintMake) assertInstalls(t *testing.T, installs ...string) {
+	t.Helper()
+	data, err := os.ReadFile(m.installLog)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(data)), strings.Join(installs, "\n"); got != want {
+		t.Fatalf("go install calls:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func assertGolangciLintLink(t *testing.T, localBin, toolchain string) {
+	t.Helper()
+	link := filepath.Join(localBin, "golangci-lint")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(link + "-" + golangciLintTestVersion + "-" + toolchain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != want {
+		t.Fatalf("golangci-lint links to %s, want %s", target, want)
+	}
+}
+
+func TestGolangciLintReinstallsBinaryNewerThanLocalBinForAnotherToolchain(t *testing.T) {
 	localBin, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -50,62 +116,65 @@ func TestGolangciLintReinstallsBinaryNewerThanLocalBinForAnotherToolchain(t *tes
 	if err := os.Symlink(stale, link); err != nil {
 		t.Fatal(err)
 	}
+	m := newGolangciLintMake(t, localBin)
+	modToolchain := goModToolchain(t, filepath.Join(m.root, "go.mod"))
+	modInstall, overrideInstall := modToolchain+"+auto "+golangciLintTestPackage, "go1.99.0+auto "+golangciLintTestPackage
 
-	runMake := func(t *testing.T, args ...string) {
-		t.Helper()
-		localBinOlderThanBinary := time.Now().Add(-time.Hour)
-		if err := os.Chtimes(localBin, localBinOlderThanBinary, localBinOlderThanBinary); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(t.Context(), "make", append([]string{
-			"--no-print-directory", "golangci-lint",
-			"LOCALBIN=" + localBin, "GOLANGCI_LINT_VERSION=" + golangciLintTestVersion,
-		}, args...)...)
-		cmd.Dir = root
-		for _, item := range os.Environ() {
-			key, _, _ := strings.Cut(item, "=")
-			switch key {
-			case "PATH", "GOLANGCI_LINT_GOTOOLCHAIN", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL":
-				continue
-			}
-			cmd.Env = append(cmd.Env, item)
-		}
-		cmd.Env = append(cmd.Env,
-			"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"FAKE_GO_REAL="+realGo, "FAKE_GO_INSTALL_LOG="+installLog,
-		)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("make golangci-lint: %v\n%s", err, output)
-		}
+	m.run(t)
+	assertGolangciLintLink(t, localBin, modToolchain)
+	m.assertInstalls(t, modInstall)
+
+	m.run(t)
+	assertGolangciLintLink(t, localBin, modToolchain)
+	m.assertInstalls(t, modInstall)
+
+	m.run(t, "GOLANGCI_LINT_GOTOOLCHAIN=go1.99.0")
+	assertGolangciLintLink(t, localBin, "go1.99.0")
+	m.assertInstalls(t, modInstall, overrideInstall)
+}
+
+func TestGolangciLintReusesBinaryInSymlinkedLocalBin(t *testing.T) {
+	localBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(t.TempDir(), localBin); err != nil {
+		t.Fatal(err)
 	}
-	assertInstalled := func(t *testing.T, toolchain string, installs []string) {
-		t.Helper()
-		target, err := os.Readlink(link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := link + "-" + golangciLintTestVersion + "-" + toolchain; target != want {
-			t.Fatalf("golangci-lint links to %s, want %s", target, want)
-		}
-		data, err := os.ReadFile(installLog)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := strings.TrimSpace(string(data)), strings.Join(installs, "\n"); got != want {
-			t.Fatalf("go install calls:\n%s\nwant:\n%s", got, want)
-		}
+	m := newGolangciLintMake(t, localBin)
+	install := "go1.99.0+auto " + golangciLintTestPackage
+
+	m.run(t, "GOLANGCI_LINT_GOTOOLCHAIN=go1.99.0")
+	assertGolangciLintLink(t, localBin, "go1.99.0")
+	m.assertInstalls(t, install)
+
+	m.run(t, "GOLANGCI_LINT_GOTOOLCHAIN=go1.99.0")
+	m.assertInstalls(t, install)
+}
+
+func TestGolangciLintUsesExplicitBinaryAsGiven(t *testing.T) {
+	systemBin := t.TempDir()
+	explicit := filepath.Join(systemBin, "golangci-lint")
+	content := []byte("#!/bin/sh\n")
+	if err := os.WriteFile(explicit, content, 0o555); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.Chmod(systemBin, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(systemBin, 0o755) })
+	explicitOlderThanLocalBin := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(explicit, explicitOlderThanLocalBin, explicitOlderThanLocalBin); err != nil {
+		t.Fatal(err)
+	}
+	m := newGolangciLintMake(t, t.TempDir())
 
-	pkg := "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + golangciLintTestVersion
-	modInstall, overrideInstall := modToolchain+"+auto "+pkg, "go1.99.0+auto "+pkg
-	runMake(t)
-	assertInstalled(t, modToolchain, []string{modInstall})
-
-	runMake(t)
-	assertInstalled(t, modToolchain, []string{modInstall})
-
-	runMake(t, "GOLANGCI_LINT_GOTOOLCHAIN=go1.99.0")
-	assertInstalled(t, "go1.99.0", []string{modInstall, overrideInstall})
+	m.run(t, "GOLANGCI_LINT="+explicit)
+	m.assertInstalls(t)
+	data, err := os.ReadFile(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(content) {
+		t.Fatalf("explicit golangci-lint was replaced: %q", data)
+	}
 }
 
 func goModToolchain(t *testing.T, path string) string {

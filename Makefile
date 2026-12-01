@@ -652,10 +652,13 @@ envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
 $(ENVTEST): $(LOCALBIN)
 	$(call go-install-tool,$(ENVTEST),sigs.k8s.io/controller-runtime/tools/setup-envtest,$(ENVTEST_VERSION))
 
-.PHONY: golangci-lint $(GOLANGCI_LINT)
+.PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
+ifeq ($(GOLANGCI_LINT),$(LOCALBIN)/golangci-lint)
+.PHONY: $(GOLANGCI_LINT)
 $(GOLANGCI_LINT): $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION),$(GOLANGCI_LINT_GOTOOLCHAIN))
+endif
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary
@@ -665,7 +668,7 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 #      package needs it); part of the installed file name, so changing it rebuilds the tool
 define go-install-tool
 @installed="$(1)-$(3)$(if $(4),-$(4))" ;\
-[ -f "$$installed" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$installed" ] || { \
+[ -f "$$installed" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$(realpath "$$installed")" ] || { \
 set -e; \
 package=$(2)@$(3) ;\
 echo "Downloading $${package}$(if $(4), with $(4))" ;\
