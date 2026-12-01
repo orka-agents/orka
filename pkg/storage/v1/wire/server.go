@@ -81,7 +81,7 @@ type Server struct {
 	maxAge        time.Duration
 
 	datasetID     atomic.Pointer[string]
-	describedAt   atomic.Pointer[time.Time]
+	described     atomic.Pointer[description]
 	artifactLimit atomic.Int64
 	describeSeq   atomic.Uint64
 	publishMu     sync.Mutex
@@ -182,9 +182,14 @@ func sameProvider(state storagev1.StateProvider, artifacts storagev1.ArtifactPro
 	return kind.Kind() == reflect.Pointer && kind == reflect.TypeOf(artifacts) && any(state) == any(artifacts)
 }
 
-func (s *Server) descriptionFresh() bool {
-	at := s.describedAt.Load()
-	return s.maxAge > 0 && at != nil && time.Since(*at) < s.maxAge
+type description struct {
+	dataset string
+	at      time.Time
+}
+
+func (s *Server) freshDescriptionOf(dataset string) bool {
+	described := s.described.Load()
+	return s.maxAge > 0 && described != nil && described.dataset == dataset && time.Since(described.at) < s.maxAge
 }
 
 func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
@@ -248,7 +253,7 @@ func (s *Server) expire(seq uint64) {
 		return
 	}
 	s.published = seq
-	s.describedAt.Store(nil)
+	s.described.Store(nil)
 }
 
 func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
@@ -258,8 +263,8 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 		return
 	}
 	s.published = seq
+	s.described.Store(nil)
 	if dataset == "" {
-		s.describedAt.Store(nil)
 		if previous := s.datasetID.Swap(nil); previous != nil {
 			s.logger.ErrorContext(ctx, "storage server no longer has a serving dataset", "previous", *previous, "reason", reason)
 		}
@@ -271,7 +276,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	if previous := s.datasetID.Swap(&dataset); previous != nil && *previous != dataset {
 		s.logger.WarnContext(ctx, "storage provider now serves another dataset", "previous", *previous, "dataset", dataset)
 	}
-	s.describedAt.Store(&started)
+	s.described.Store(&description{dataset: dataset, at: started})
 }
 
 type datasetProvider struct {
@@ -758,7 +763,7 @@ func (s *Server) servingDataset(ctx context.Context, m *method, header metadata.
 	if known != "" && m.kind == storagev1.MethodWrite && (len(named) != 1 || named[0] == known) {
 		return known, nil
 	}
-	if known != "" && m.kind == storagev1.MethodRead && len(named) == 1 && named[0] == known && s.descriptionFresh() {
+	if m.kind == storagev1.MethodRead && len(named) == 1 && s.freshDescriptionOf(named[0]) {
 		return known, nil
 	}
 	if omitted {
