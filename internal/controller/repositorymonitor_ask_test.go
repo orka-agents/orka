@@ -498,22 +498,63 @@ func TestRepositoryMonitorAskFinishesRunningAsksBehindAQueuedBacklog(t *testing.
 	}
 }
 
-func TestRepositoryMonitorAskStaysPendingWhileAcceptedAsksRemainBeyondThePage(t *testing.T) {
+func TestRepositoryMonitorAskSettlesAcceptedAsksBeyondOnePage(t *testing.T) {
 	env := newAskTestEnv(t)
 	env.github.prState = "closed"
 	for i := range repositoryMonitorAskListLimit + 1 {
 		env.addAsk(t, fmt.Sprintf("cmd-ask-closed-%d", i), repositoryMonitorPullRequestKind, 88, fmt.Sprintf("question %d", i))
 	}
-	if !env.reconcile(t) {
-		t.Fatal("accepted asks beyond the settled page must keep the monitor pending")
-	}
 	if env.reconcile(t) {
-		t.Fatal("no accepted asks remain, so the monitor must not stay pending")
+		t.Fatal("every accepted ask settles in one pass, so the monitor must not stay pending")
 	}
 	for i := range repositoryMonitorAskListLimit + 1 {
 		if action := env.action(t, fmt.Sprintf("cmd-ask-closed-%d", i)); action.Status != repositoryMonitorWorkActionStatusBlocked {
 			t.Fatalf("action %d = %#v, want blocked", i, action)
 		}
+	}
+}
+
+func TestRepositoryMonitorAskStartsTheOldestQueuedAsksFirst(t *testing.T) {
+	env := newAskTestEnv(t)
+	for i := range repositoryMonitorAskMaxActive + 1 {
+		env.addAsk(t, fmt.Sprintf("cmd-ask-order-%d", i), repositoryMonitorIssueKind, 77, fmt.Sprintf("question %d", i))
+		time.Sleep(2 * time.Millisecond)
+	}
+	env.reconcile(t)
+	for i := range repositoryMonitorAskMaxActive {
+		if action := env.action(t, fmt.Sprintf("cmd-ask-order-%d", i)); action.Status != repositoryMonitorWorkActionStatusRunning {
+			t.Fatalf("older ask %d = %#v, want running", i, action)
+		}
+	}
+	if action := env.action(t, fmt.Sprintf("cmd-ask-order-%d", repositoryMonitorAskMaxActive)); action.Status != repositoryMonitorWorkActionStatusQueued {
+		t.Fatalf("newest ask = %#v, want still queued", action)
+	}
+}
+
+func TestRepositoryMonitorAskAdoptsUnrecordedTasksBehindNewerAsks(t *testing.T) {
+	env := newAskTestEnv(t)
+	failing := &askFailingRunningStore{RepositoryMonitorStore: env.store, fail: true}
+	env.reconciler.Store = failing
+	for i := range repositoryMonitorAskMaxActive {
+		env.addAsk(t, fmt.Sprintf("cmd-ask-stranded-%d", i), repositoryMonitorIssueKind, 77, fmt.Sprintf("old question %d", i))
+	}
+	env.reconcile(t)
+	if got := len(env.tasks(t)); got != repositoryMonitorAskMaxActive {
+		t.Fatalf("tasks = %d, want %d unrecorded Tasks", got, repositoryMonitorAskMaxActive)
+	}
+	time.Sleep(2 * time.Millisecond)
+	for i := range repositoryMonitorAskListLimit {
+		env.addAsk(t, fmt.Sprintf("cmd-ask-newer-%d", i), repositoryMonitorIssueKind, 77, fmt.Sprintf("new question %d", i))
+	}
+	failing.fail = false
+	env.reconcile(t)
+	for i := range repositoryMonitorAskMaxActive {
+		if action := env.action(t, fmt.Sprintf("cmd-ask-stranded-%d", i)); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName == "" {
+			t.Fatalf("stranded ask %d = %#v, want adopted although newer asks fill the first page", i, action)
+		}
+	}
+	if got := len(env.tasks(t)); got != repositoryMonitorAskMaxActive {
+		t.Fatalf("tasks = %d, want no new Tasks while the adopted ones hold the slots", got)
 	}
 }
 

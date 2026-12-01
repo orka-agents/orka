@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,12 +65,35 @@ type errRepositoryMonitorAskTarget struct{ reason string }
 
 func (e *errRepositoryMonitorAskTarget) Error() string { return e.reason }
 
+func (r *RepositoryMonitorReconciler) listAcceptedRepositoryMonitorAsksOldestFirst(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) ([]store.CommandEvent, error) {
+	var commands []store.CommandEvent
+	cursor := ""
+	for {
+		page, next, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Intent: repositoryMonitorCommandIntentAsk, Status: repositoryMonitorCommandAccepted, Limit: repositoryMonitorAskListLimit, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		commands = append(commands, page...)
+		if strings.TrimSpace(next) == "" || len(page) == 0 {
+			break
+		}
+		cursor = next
+	}
+	slices.SortStableFunc(commands, func(a, b store.CommandEvent) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return commands, nil
+}
+
 //nolint:gocyclo // Each ask state transition is explicit so the reply stays at most once.
 func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository string) (bool, error) {
 	if r.Store == nil || monitor == nil {
 		return false, nil
 	}
-	commands, nextCursor, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Intent: repositoryMonitorCommandIntentAsk, Status: repositoryMonitorCommandAccepted, Limit: repositoryMonitorAskListLimit})
+	commands, err := r.listAcceptedRepositoryMonitorAsksOldestFirst(ctx, monitor)
 	if err != nil {
 		return false, err
 	}
@@ -83,7 +107,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 		return false, err
 	}
 	active := len(running) + unrecorded
-	pending := strings.TrimSpace(nextCursor) != ""
+	pending := false
 	handled := map[string]struct{}{}
 	for i := range running {
 		action := &running[i]
