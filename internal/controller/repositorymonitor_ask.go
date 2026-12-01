@@ -393,6 +393,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 		switch {
 		case !strings.EqualFold(strings.TrimSpace(pr.State), repositoryMonitorItemStateOpen):
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request is not open"}
+		case repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) != "":
+			return nil, &errRepositoryMonitorAskTarget{reason: "pull request has a pause or protected label"}
 		case !repositoryMonitorPullRequestsEnabled(monitor.Spec):
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request monitoring is disabled"}
 		case pr.BaseBranch != effectiveRepositoryMonitorBranch(monitor):
@@ -421,6 +423,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 			return nil, &errRepositoryMonitorAskTarget{reason: "issue is a pull request"}
 		case !strings.EqualFold(strings.TrimSpace(issue.State), repositoryMonitorItemStateOpen):
 			return nil, &errRepositoryMonitorAskTarget{reason: "issue is not open"}
+		case repositoryMonitorBlockedLabel(monitor.Spec, issue.Labels) != "":
+			return nil, &errRepositoryMonitorAskTarget{reason: "issue has a pause or protected label"}
 		case !monitor.Spec.Targets.Issues.Enabled:
 			return nil, &errRepositoryMonitorAskTarget{reason: "issue monitoring is disabled"}
 		case repositoryMonitorMatchingLabel(monitor.Spec.Targets.Issues.ExcludeLabels, issue.Labels) != "":

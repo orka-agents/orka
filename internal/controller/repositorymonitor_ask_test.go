@@ -42,15 +42,15 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		labelsJSON, _ := json.Marshal(func() []map[string]string {
+			out := []map[string]string{}
+			for _, label := range g.issueLabels {
+				out = append(out, map[string]string{"name": label})
+			}
+			return out
+		}())
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/issues/77"):
-			labelsJSON, _ := json.Marshal(func() []map[string]string {
-				out := []map[string]string{}
-				for _, label := range g.issueLabels {
-					out = append(out, map[string]string{"name": label})
-				}
-				return out
-			}())
 			_, _ = fmt.Fprintf(w, `{"number":77,"title":"Parser drops fields","body":"The parser drops the last field.","state":"open","html_url":"https://github.com/orka-agents/orka/issues/77","labels":%s}`, labelsJSON)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/pulls/88"):
 			base, state := g.prBase, g.prState
@@ -60,7 +60,7 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 			if state == "" {
 				state = "open"
 			}
-			_, _ = fmt.Fprintf(w, `{"number":88,"title":"Fix the parser","body":"Keeps the last field when the line ends early.","changed_files":1,"state":%q,"draft":%t,"labels":[],"base":{"ref":%q,"sha":"base-sha","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"fix","sha":"head-sha","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}}}`, state, g.prDraft, base)
+			_, _ = fmt.Fprintf(w, `{"number":88,"title":"Fix the parser","body":"Keeps the last field when the line ends early.","changed_files":1,"state":%q,"draft":%t,"labels":%s,"base":{"ref":%q,"sha":"base-sha","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"fix","sha":"head-sha","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}}}`, state, g.prDraft, labelsJSON, base)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/compare/base-sha...head-sha":
 			_, _ = w.Write([]byte(`{"files":[{"filename":"internal/parser/fields.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-return fields[:n-1]\n+return fields[:n]"}]}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
@@ -451,6 +451,33 @@ func TestRepositoryMonitorAskIssueOutsideLabelScopeIsBlocked(t *testing.T) {
 				t.Fatal("an issue outside the monitor's labels must not get an ask Task")
 			}
 			if action := env.action(t, "cmd-ask-scope"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+				t.Fatalf("action = %#v, want blocked", action)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorAskTargetWithAPauseOrProtectedLabelIsBlocked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind   string
+		number int64
+		label  string
+	}{
+		"paused issue":           {repositoryMonitorIssueKind, 77, "orka:pause"},
+		"protected issue":        {repositoryMonitorIssueKind, 77, "do-not-automate"},
+		"paused pull request":    {repositoryMonitorPullRequestKind, 88, "orka:pause"},
+		"protected pull request": {repositoryMonitorPullRequestKind, 88, "do-not-automate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			env.monitor.Spec.Policy.ProtectedLabels = []string{"do-not-automate"}
+			env.github.issueLabels = []string{tc.label}
+			env.addAsk(t, "cmd-ask-guarded", tc.kind, tc.number, "summarize")
+			env.reconcile(t)
+			if len(env.tasks(t)) != 0 {
+				t.Fatal("a target with a pause or protected label must not get an ask Task")
+			}
+			if action := env.action(t, "cmd-ask-guarded"); action.Status != repositoryMonitorWorkActionStatusBlocked {
 				t.Fatalf("action = %#v, want blocked", action)
 			}
 		})
