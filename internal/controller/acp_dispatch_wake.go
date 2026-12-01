@@ -20,16 +20,8 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-// acpDispatchWakeMinInterval bounds how often wakeups can start a dispatch
-// scan. Each scan lists every Task and reads durable state, so a burst of
-// events coalesces into at most one extra scan per interval; the periodic
-// ticker is unchanged.
 const acpDispatchWakeMinInterval = 200 * time.Millisecond
 
-// Wake asks the dispatcher to scan before its next tick. It never blocks, and
-// wakeups that arrive while one is pending coalesce. A wakeup only moves a
-// scan earlier: reservation still re-reads the Task, the epoch fence, and the
-// RuntimePool admission state.
 func (d *ACPDispatcher) Wake() {
 	d.wokenAt.CompareAndSwap(0, time.Now().UnixNano())
 	select {
@@ -43,37 +35,48 @@ func (d *ACPDispatcher) wakeChannel() chan struct{} {
 	return d.wake
 }
 
-// waitForNextDispatchScan blocks until the ticker fires, or a wakeup arrives
-// and at least acpDispatchWakeMinInterval has passed since lastScan. It
-// reports false when ctx ends.
-func waitForNextDispatchScan(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}, lastScan time.Time) bool {
+func (d *ACPDispatcher) wakeForAdmission() {
+	d.admissionWake.Store(true)
+	d.Wake()
+}
+
+func (d *ACPDispatcher) takeAdmissionWake() bool {
+	return d.admissionWake.Swap(false)
+}
+
+func waitForNextDispatchScan(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}, lastScan time.Time, immediate func() bool) bool {
+	admission := func() bool { return immediate != nil && immediate() }
 	select {
 	case <-ctx.Done():
 		return false
 	case <-tick:
+		admission()
 		return true
 	case <-wake:
 	}
-	remaining := acpDispatchWakeMinInterval - time.Since(lastScan)
-	if remaining <= 0 {
-		return true
-	}
-	timer := time.NewTimer(remaining)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-tick:
-		return true
-	case <-timer.C:
-		return true
+	for {
+		admitted := admission()
+		if admitted || acpDispatchWakeMinInterval-time.Since(lastScan) <= 0 {
+			return true
+		}
+		timer := time.NewTimer(acpDispatchWakeMinInterval - time.Since(lastScan))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-tick:
+			timer.Stop()
+			admission()
+			return true
+		case <-timer.C:
+			admission()
+			return true
+		case <-wake:
+			timer.Stop()
+		}
 	}
 }
 
-// registerDispatchWakeHandlers wakes the dispatcher when a Task becomes
-// queued for dispatch and when a RuntimePool starts serving or accepting, or
-// frees capacity. Without informers, or if registration fails, the dispatcher keeps
-// its periodic scan only. The returned function removes the handlers.
 func (d *ACPDispatcher) registerDispatchWakeHandlers(ctx context.Context) func() {
 	if d.Informers == nil {
 		return func() {}
@@ -106,7 +109,10 @@ func (d *ACPDispatcher) registerDispatchWakeHandlers(ctx context.Context) func()
 		UpdateFunc: func(oldObject, newObject any) {
 			oldPool, _ := oldObject.(*corev1alpha1.RuntimePool)
 			newPool, _ := newObject.(*corev1alpha1.RuntimePool)
-			if acpRuntimePoolOpenedForDispatch(oldPool, newPool) {
+			switch {
+			case acpRuntimePoolAdmissionOpened(oldPool, newPool):
+				d.wakeForAdmission()
+			case acpRuntimePoolOpenedForDispatch(oldPool, newPool):
 				d.Wake()
 			}
 		},
@@ -118,8 +124,6 @@ func (d *ACPDispatcher) registerDispatchWakeHandlers(ctx context.Context) func()
 	}
 }
 
-// acpTaskEnteredDispatchQueue reports a Task update that the next dispatch
-// scan can act on: it newly reached Queued, or was rebound to another target.
 func acpTaskEnteredDispatchQueue(oldTask, newTask *corev1alpha1.Task) bool {
 	if newTask == nil || newTask.Status.Execution == nil ||
 		newTask.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued {
@@ -133,24 +137,15 @@ func acpTaskEnteredDispatchQueue(oldTask, newTask *corev1alpha1.Task) bool {
 		previous.RuntimePoolUID != current.RuntimePoolUID || previous.AgentRuntimeUID != current.AgentRuntimeUID
 }
 
-// acpRuntimePoolOpenedForDispatch reports a RuntimePool update after which a
-// waiting Task may now be reservable, mirroring runtimePoolReservationAdmission:
-// prompt slots need a Serving pool with an active instance, and only a new
-// resident session also needs Accepting. It wakes when the pool starts
-// serving, starts accepting sessions, changes its active instance, or frees
-// prompt or session capacity while serving.
 func acpRuntimePoolOpenedForDispatch(oldPool, newPool *corev1alpha1.RuntimePool) bool {
 	if !runtimePoolServingForDispatch(newPool) {
 		return false
 	}
-	if !runtimePoolServingForDispatch(oldPool) {
+	if acpRuntimePoolAdmissionOpened(oldPool, newPool) {
 		return true
 	}
 	if newPool.Status.AdmissionState == corev1alpha1.RuntimePoolAdmissionAccepting &&
 		oldPool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting {
-		return true
-	}
-	if !reflect.DeepEqual(activeInstanceIdentity(oldPool.Status.ActiveInstance), activeInstanceIdentity(newPool.Status.ActiveInstance)) {
 		return true
 	}
 	previous, current := oldPool.Status.Capacity, newPool.Status.Capacity
@@ -159,6 +154,21 @@ func acpRuntimePoolOpenedForDispatch(oldPool, newPool *corev1alpha1.RuntimePool)
 		current.ResidentSessions < previous.ResidentSessions ||
 		current.ReservedSessions < previous.ReservedSessions ||
 		len(current.Reservations) < len(previous.Reservations)
+}
+
+func acpRuntimePoolAdmissionOpened(oldPool, newPool *corev1alpha1.RuntimePool) bool {
+	if !runtimePoolServingForDispatch(newPool) {
+		return false
+	}
+	if !runtimePoolServingForDispatch(oldPool) {
+		return true
+	}
+	if newPool.Status.AdmissionState == corev1alpha1.RuntimePoolAdmissionAccepting &&
+		oldPool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting &&
+		(oldPool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed || !runtimePoolAtCapacity(oldPool.Status.Capacity)) {
+		return true
+	}
+	return !reflect.DeepEqual(activeInstanceIdentity(oldPool.Status.ActiveInstance), activeInstanceIdentity(newPool.Status.ActiveInstance))
 }
 
 func runtimePoolServingForDispatch(pool *corev1alpha1.RuntimePool) bool {

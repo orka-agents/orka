@@ -49,9 +49,7 @@ type externalRuntimeInstanceEvidence struct {
 	NativeProcess bool                               `json:"nativeProcess,omitempty"`
 	RuntimeUID    types.UID                          `json:"runtimeUID,omitempty"`
 	Endpoint      string                             `json:"endpoint,omitempty"`
-	// RouterTarget binds a routed native process. Its Endpoint is then Core's
-	// configured Substrate router, never a provider-chosen authority.
-	RouterTarget string `json:"routerTarget,omitempty"`
+	RouterTarget  string                             `json:"routerTarget,omitempty"`
 }
 
 func runtimePoolHasExternalWorkspace(pool *corev1alpha1.RuntimePool) bool {
@@ -76,9 +74,6 @@ func (r *RuntimePoolReconciler) externalPoolWorkspace(ctx context.Context, pool 
 	return w, nil
 }
 
-// Core consumes provider evidence and writes intent. It never writes the
-// provider's state, attachment acknowledgement, native objects or journal.
-//
 //nolint:gocyclo // Keep admission, immutable sequence transitions and bootstrap fences explicit.
 func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx context.Context, pool *corev1alpha1.RuntimePool) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(pool, runtimePoolFinalizer) {
@@ -94,21 +89,15 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "external workspace binding is unavailable")
 	}
 	ctx = withExternalRuntimeTimingWorkspace(ctx, w)
-	// An eviction or upgrade drain of a detached warm runtime ends its
-	// window now (ADR 0055), so retention suspends it inside the drain's
-	// deadline; the runtime keeps serving no one in the meantime.
 	if ended, err := endACPWorkspaceWarmWindowForDrain(ctx, r.Client, pool, w, r.now()); err != nil || ended {
 		return ctrl.Result{RequeueAfter: time.Second}, err
 	}
 	deleting := !pool.DeletionTimestamp.IsZero() || !w.DeletionTimestamp.IsZero() || w.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredDeleted
-	// A provider-reported Failed instance is terminal: retire it, never replace
-	// it. So is one the provider stopped because its Suspend authorization
-	// expired first: like an instance the worker killed, it kept no data, and
-	// a data-only class admits a successor only with verified retained data.
-	stopping := deleting || pool.Spec.DesiredReplicas == 0 || w.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredReady ||
+	pendingResume := acpWorkspaceSpeculativeResumePending(w, r.now())
+	stopping := deleting || pool.Spec.DesiredReplicas == 0 ||
+		(w.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredReady && !pendingResume) ||
 		pool.Annotations["orka.ai/external-runtime-retirement-requested"] == "true" || w.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed ||
 		externalProviderSuspendDeadlineExceeded(w)
-	// Timing only: remember when this process first saw the sequence retire.
 	if w.Spec.Workload != nil {
 		r.externalTimings.observeRetirement(pool.UID, w.Spec.Workload.Sequence, stopping, r.now())
 	} else {
@@ -125,7 +114,8 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleStarting, "waiting for the authoritative controller epoch")
 		}
 	}
-	if !workspaceCurrentlyAdmittedByCore(w) {
+	attachmentOnlyLag := externalAttachmentOnlyLag(pool, w)
+	if !workspaceCurrentlyAdmittedByCore(w) && !attachmentOnlyLag {
 		return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleStarting, "waiting for current workspace admission")
 	}
 	provider := &workspacev1alpha1.ExecutionWorkspaceProvider{}
@@ -188,6 +178,10 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		return ctrl.Result{}, err
 	}
 	if w.Spec.Workload == nil || (w.Status.Allocation != nil && w.Status.Allocation.State == workspacev1alpha1.AllocationStopped) {
+		if externalPublishedSuccessorAwaitsProvider(w) {
+			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting,
+				"public workload request published; waiting for provider materialization")
+		}
 		if w.Spec.Workload != nil {
 			a := w.Status.Allocation
 			if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil || a.Key != w.Spec.Workload.Key || a.Sequence != w.Spec.Workload.Sequence || a.Identity.RequestRevision != w.Spec.Workload.Revision || !a.Identity.Valid() || a.Startup != nil || w.Status.ObservedGeneration != w.Generation {
@@ -199,8 +193,6 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			r.noteExternalRuntimeStopProven(pool, w)
 		}
 		if externalEvictionSettlementPending(pool, w) {
-			// An eviction whose outcome was never recorded settles against
-			// this stopped allocation before any cold boot replaces it.
 			return r.externalPoolStopped(ctx, pool, w)
 		}
 		if w.Spec.Workload != nil {
@@ -212,7 +204,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 				return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, corev1alpha1.RuntimePoolLifecycleStarting, "rotating private credentials before cold boot")
 			}
 		}
-		return r.publishExternalWorkspaceWorkload(ctx, pool, cfg, w, auth, providerSecret)
+		return r.publishExternalWorkspaceWorkload(ctx, pool, cfg, w, auth, providerSecret, pendingResume)
 	}
 	if err := workspaceprovider.ValidateWorkspaceWorkload(w); err != nil {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "persisted workload failed its immutable binding")
@@ -227,7 +219,17 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	if slices.Contains(request.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) && !externalNativeRuntimeHasOpaqueIdentity(request) {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "native workload requires retirement before opaque runtime identity admission")
 	}
-	if err := workspacev1alpha1.ValidateStartup(*request, allocationOrEmpty(w)); err != nil || w.Status.ObservedGeneration != w.Generation {
+	if err := workspacev1alpha1.ValidateStartup(*request, allocationOrEmpty(w)); err != nil ||
+		w.Status.ObservedGeneration != w.Generation || !workspaceCurrentlyAdmittedByCore(w) {
+		if err == nil && attachmentOnlyLag {
+			if _, attestErr := r.attestExternalWorkspaceStartup(ctx, request, w.Status.Allocation.Startup); attestErr != nil {
+				if eviction := (*externalWorkerEvictionError)(nil); errors.As(attestErr, &eviction) {
+					return r.beginExternalRuntimeEviction(ctx, pool, w, externalEvictionSourceWorker, eviction.signaledAt, eviction.deadline)
+				}
+				return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "external workload failed independent materialization verification")
+			}
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting, "waiting for current exact-instance startup evidence")
 	}
 	acpRuntimeAdmission.startupObserved(pool, request.Sequence)
@@ -239,9 +241,6 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "external workload failed independent materialization verification")
 	}
 	if externalStartupRouterTarget(w.Status.Allocation.Startup) != "" {
-		// A routed process has no worker Pod ingress to grant: Core reaches it
-		// only through the configured router, and its own egress leaves through
-		// the backend gateway under the admitted allowlist.
 		if _, err := r.SubstrateRouter.pinnedEndpoint(w.Status.Allocation.Startup.Endpoint); err != nil {
 			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "routed startup is not reachable through the configured Substrate router")
 		}
@@ -250,11 +249,15 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			return ctrl.Result{}, err
 		}
 	}
-	if err := r.bindExternalRuntimeInstanceEvidence(ctx, pool, w); err != nil {
+	evidenceErr, bootstrapErr := r.bindExternalRuntimeInstanceAdmission(ctx, pool, w, auth, pod.UID)
+	if evidenceErr != nil {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "startup conflicts with the independently observed instance fence")
 	}
-	if err := r.bindWorkspaceRuntimePoolBootstrapInstance(ctx, pool, auth, pod.UID); err != nil {
+	if bootstrapErr != nil {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime instance conflicts with the private credential binding")
+	}
+	if err := r.recordExternalRuntimeServed(ctx, pool, w, pod); err != nil {
+		return ctrl.Result{}, err
 	}
 	nonce := string(auth.Data[runtimePoolBootstrapNonceKey])
 	if w.Status.Allocation.Startup.Process != nil {
@@ -270,7 +273,9 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	result, err := r.reconcileRuntimePoolServingWithPostProbeFence(ctx, pool, cfg, []corev1.Pod{*pod}, []corev1.Pod{*pod}, auth, status,
 		func(ctx context.Context, _ *corev1alpha1.RuntimePoolActiveInstanceStatus) (ctrl.Result, bool, error) {
 			current, err := r.externalPoolWorkspace(ctx, pool)
-			if err != nil || current.Spec.Workload == nil || current.Spec.Workload.Revision != request.Revision || !reflect.DeepEqual(current.Status.Allocation, w.Status.Allocation) || current.Status.ObservedGeneration != current.Generation || !workspaceCurrentlyAdmittedByCore(current) {
+			lagging := err == nil && (current.Status.ObservedGeneration != current.Generation || !workspaceCurrentlyAdmittedByCore(current)) &&
+				!externalAttachmentOnlyLag(pool, current)
+			if err != nil || current.Spec.Workload == nil || current.Spec.Workload.Revision != request.Revision || !reflect.DeepEqual(current.Status.Allocation, w.Status.Allocation) || lagging {
 				result, err := r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, "provider evidence changed during authenticated runtime verification")
 				return result, true, err
 			}
@@ -281,9 +286,22 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			return ctrl.Result{}, false, nil
 		})
 	if err == nil {
+		refreshed := &corev1alpha1.RuntimePool{}
+		if getErr := uncachedReader(r.APIReader, r.Client).Get(ctx, client.ObjectKeyFromObject(pool), refreshed); getErr == nil {
+			if recErr := r.recordExternalRuntimeServed(ctx, refreshed, w, pod); recErr != nil {
+				return ctrl.Result{}, recErr
+			}
+		}
 		acpRuntimeAdmission.served(ctx, uncachedReader(r.APIReader, r.Client), pool, request.Sequence)
 	}
 	return result, err
+}
+
+func externalPublishedSuccessorAwaitsProvider(w *workspacev1alpha1.ExecutionWorkspace) bool {
+	request, a := w.Spec.Workload, w.Status.Allocation
+	return request != nil && a != nil && a.State == workspacev1alpha1.AllocationStopped &&
+		a.Key == request.Key && a.Sequence+1 == request.Sequence && a.Identity.Valid() &&
+		request.PreviousInstance != nil && *request.PreviousInstance == a.Identity
 }
 
 func allocationOrEmpty(w *workspacev1alpha1.ExecutionWorkspace) workspacev1alpha1.AllocationObservation {
@@ -293,13 +311,8 @@ func allocationOrEmpty(w *workspacev1alpha1.ExecutionWorkspace) workspacev1alpha
 	return *w.Status.Allocation
 }
 
-// externalProviderOperationFailedReason marks a workspace Provisioned condition
-// whose message carries the provider's last operation error.
 const externalProviderOperationFailedReason = "ProviderOperationFailed"
 
-// externalPoolWorkspaceProgress adds the provider's current operation error to
-// startup and degraded progress. The workspace shares the pool's namespace and
-// already carries that message; Task status never receives provider text.
 func (r *RuntimePoolReconciler) externalPoolWorkspaceProgress(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, lifecycle corev1alpha1.RuntimePoolLifecycle, message string) (ctrl.Result, error) {
 	if report := externalProviderOperationReport(w); report != "" {
 		message += "; provider reports: " + report
@@ -307,9 +320,6 @@ func (r *RuntimePoolReconciler) externalPoolWorkspaceProgress(ctx context.Contex
 	return r.externalPoolRequestProgress(ctx, pool, w.Spec.Workload, lifecycle, message)
 }
 
-// externalPoolRequestProgress is externalPoolProgress for a reconcile that
-// read the workspace's published request: it also re-derives TelemetryReady
-// from that request.
 func (r *RuntimePoolReconciler) externalPoolRequestProgress(ctx context.Context, pool *corev1alpha1.RuntimePool, request *workspacev1alpha1.WorkloadRequest, lifecycle corev1alpha1.RuntimePoolLifecycle, message string) (ctrl.Result, error) {
 	status := r.externalPoolProgressStatus(pool, lifecycle, message)
 	r.deriveExternalRuntimeTelemetryReady(pool, &status, request)
@@ -337,7 +347,8 @@ func (r *RuntimePoolReconciler) externalPoolProgressStatus(pool *corev1alpha1.Ru
 	return status
 }
 
-func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, w *workspacev1alpha1.ExecutionWorkspace, auth, provider *corev1.Secret) (ctrl.Result, error) {
+//nolint:gocyclo // Rendering, network admission, and the one-write publication stay auditable together.
+func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, w *workspacev1alpha1.ExecutionWorkspace, auth, provider *corev1.Secret, resume bool) (ctrl.Result, error) {
 	registration := &workspacev1alpha1.ExecutionWorkspaceProvider{}
 	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Name: w.Spec.ProviderBinding.Name}, registration); err != nil {
 		return ctrl.Result{}, err
@@ -363,10 +374,6 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 	}
 	template := r.runtimePoolPodTemplate(pool, cfg, cfg.labels, auth.Name, provider.Name)
 	if nativeProcess {
-		// A native Actor inherits its infrastructure template's sizing, which
-		// the operator matches to the WorkerPool; the native template below
-		// also drops Pod scratch volumes. Pod-backed requests keep the
-		// resource and scratch size quotas of an in-cluster pool.
 		template.Spec.Containers[0].Resources = corev1.ResourceRequirements{}
 	}
 	template.Spec.Containers[0].Command = []string{"/usr/local/bin/orka-acp-runtime"}
@@ -384,8 +391,6 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 	template = runtimePoolWorkspaceBootstrapTemplate(template, string(auth.Data[runtimePoolBootstrapNonceKey]), publicKey)
 	telemetryFits, telemetryMessage := true, ""
 	if nativeProcess {
-		// Fit telemetry last, to the room every other native setting leaves:
-		// the provider refuses an environment past the backend limit.
 		template.Spec.Containers[0].Env, telemetryFits, telemetryMessage = fitNativeRuntimeTelemetry(
 			template.Spec.Containers[0].Env, r.EnableTelemetry, os.Getenv)
 	}
@@ -398,9 +403,6 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 		Runtime: &workspacev1alpha1.RuntimeWorkload{BootstrapPort: bootstrapPort, PoolBinding: workspacev1alpha1.ImmutableObjectBinding{Name: pool.Name, UID: pool.UID, Generation: pool.Generation, ProfileHash: pool.Spec.Runtime.Profile.Digest}, ClassBinding: w.Spec.ClassBinding, Protocol: harnessv2.ProtocolVersion, ContainerName: container.Name, Template: template},
 	}
 	if egressAllowlist {
-		// A gateway-enforced backend has no Pod network to describe: its
-		// runtime reaches only the allowlisted host names, and Core's routed
-		// supervisor calls enter through the backend router.
 		egress, injected, err := r.externalRuntimeEgressWithProviderToken(cfg, registration, provider,
 			telemetryCollectorEndpoints(request.Runtime.Template.Spec.Containers[0].Env))
 		if err != nil {
@@ -412,21 +414,14 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 		}
 	} else {
 		if nativeProcess && externalProviderSupportsEgressCredentialInjection(registration) {
-			// Credential injection is a gateway feature; without the egress
-			// allowlist there is no gateway policy to inject from, and the
-			// token would reach the sandbox through the bootstrap instead.
 			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded,
 				"the workspace provider advertises "+string(workspacev1alpha1.WorkspaceFeatureEgressCredentialInjection)+
 					" without "+string(workspacev1alpha1.WorkspaceFeatureEgressAllowlist)+"; refusing to deliver the provider token into the sandbox")
 		}
 		network := &networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}}, PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}}
 		if nativeProcess {
-			// Native infrastructure/router ingress is operator-managed. Freeze only
-			// runtime egress here; Pod ingress rules do not describe that topology.
 			network.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 		}
-		// Only Core's generated permissions are admission intent. Public labels
-		// on observed policies cannot authorize additional connectivity.
 		policies := r.runtimePoolNetworkPolicies(cfg)
 		slices.SortFunc(policies, func(a, b networkingv1.NetworkPolicy) int { return strings.Compare(a.Name, b.Name) })
 		for _, p := range policies {
@@ -458,8 +453,16 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 	if err := workspaceprovider.ValidateWorkloadTransition(w.Spec.Workload, request, w.Status.Allocation, slices.Contains(w.Spec.Lifecycle.AllowedOnDetach, workspacev1alpha1.WorkspaceOnDetachSuspend)); err != nil {
 		return ctrl.Result{}, err
 	}
+	now := r.now()
+	if resume && !acpWorkspaceSpeculativeResumePending(w, now) {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	attachment, err := installableACPWorkspaceAttachmentIntent(ctx, uncachedReader(r.APIReader, r.Client), w, resume, now)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	before := w.DeepCopy()
-	w.Spec.Workload, w.Spec.Retirement = &request, nil
+	applyExternalWorkspacePublication(w, &request, resume, attachment)
 	setExternalRuntimeMilestone(w, externalWorkloadPublishedAnnotation, request.Sequence, r.now())
 	if err := r.Patch(ctx, w, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return ctrl.Result{}, err
@@ -470,16 +473,21 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 		log.FromContext(ctx).Info("Reduced supervisor telemetry to fit the native environment limit",
 			"runtimePool", pool.Name, "detail", telemetryMessage)
 	}
-	// This write may lose the status optimistic lock. Every later reconcile of
-	// the published request re-derives the same condition from the request.
 	r.setExternalRuntimeTelemetryReady(pool, &status, telemetryFits, telemetryMessage)
 	return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
 }
 
-// setExternalRuntimeTelemetryReady records whether a request's supervisor
-// telemetry projection carries every configured signal. A request without
-// supervisor telemetry has no condition: one from an earlier request would
-// describe a runtime that no longer exists.
+func applyExternalWorkspacePublication(w *workspacev1alpha1.ExecutionWorkspace, request *workspacev1alpha1.WorkloadRequest, resume bool, attachment *workspacev1alpha1.ExecutionWorkspaceAttachment) {
+	w.Spec.Workload, w.Spec.Retirement = request, nil
+	if resume {
+		w.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredReady
+	}
+	if attachment != nil {
+		w.Spec.Attachment, w.Spec.AttachmentEpoch = attachment, attachment.Epoch
+		delete(w.Annotations, acpWorkspaceAttachmentIntentAnnotation)
+	}
+}
+
 func (r *RuntimePoolReconciler) setExternalRuntimeTelemetryReady(pool *corev1alpha1.RuntimePool, status *corev1alpha1.RuntimePoolStatus, fits bool, message string) {
 	switch {
 	case message == "":
@@ -493,18 +501,6 @@ func (r *RuntimePoolReconciler) setExternalRuntimeTelemetryReady(pool *corev1alp
 	}
 }
 
-// deriveExternalRuntimeTelemetryReady re-derives TelemetryReady from the
-// telemetry projection frozen in the published request, so the condition does
-// not depend on the publishing reconcile's status write landing. Only a native
-// request is fitted to the backend environment limit; a Pod-backed request, or
-// none, carries no condition. Fitting is deterministic, so re-fitting the
-// frozen environment reproduces the publish-time verdict. The verdict is
-// against the signals the controller configures now: when a changed
-// configuration still yields the frozen projection, the runtime exports
-// exactly what that configuration asks for, and a signal turned off is not
-// reported as dropped. A request the current configuration would project
-// differently was published under another configuration, so its recorded
-// condition is kept.
 func (r *RuntimePoolReconciler) deriveExternalRuntimeTelemetryReady(pool *corev1alpha1.RuntimePool, status *corev1alpha1.RuntimePoolStatus, request *workspacev1alpha1.WorkloadRequest) {
 	if request == nil || (request.Runtime != nil && !slices.Contains(request.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess)) {
 		r.setExternalRuntimeTelemetryReady(pool, status, true, "")
@@ -526,8 +522,6 @@ func (r *RuntimePoolReconciler) deriveExternalRuntimeTelemetryReady(pool *corev1
 	}
 }
 
-// runtimeTelemetryEnv returns an environment's supervisor telemetry entries,
-// in order.
 func runtimeTelemetryEnv(env []corev1.EnvVar) []corev1.EnvVar {
 	var telemetry []corev1.EnvVar
 	for _, variable := range env {
@@ -545,8 +539,6 @@ func externalWorkspaceRuntimeRequiredFeatures(pool *corev1alpha1.RuntimePool, w 
 			return nil, fmt.Errorf("published workload cannot establish frozen materialization intent")
 		}
 		if len(required) == 0 {
-			// Older pools did not freeze this field. Their admitted predecessor
-			// proves the materialization kind across restarts and cold resume.
 			required = slices.Clone(w.Spec.Workload.Runtime.RequiredFeatures)
 		} else if slices.Contains(required, workspacev1alpha1.WorkspaceFeatureNativeProcess) != slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
 			return nil, fmt.Errorf("pool requirements conflict with the published materialization kind")
@@ -570,8 +562,6 @@ func externalWorkspaceRuntimeRequiredFeatures(pool *corev1alpha1.RuntimePool, w 
 	return required, nil
 }
 
-// externalNativeRuntimeUID is an opaque Core fence for one immutable workload
-// sequence. Provider identifiers remain in the separate allocation evidence.
 func externalNativeRuntimeUID(request *workspacev1alpha1.WorkloadRequest) types.UID {
 	if request == nil || request.Runtime == nil || request.Runtime.PoolBinding.UID == "" || request.Key.WorkspaceUID == "" || request.Sequence < 1 {
 		return ""
@@ -605,8 +595,6 @@ func externalNativeRuntimeIdentity(request *workspacev1alpha1.WorkloadRequest, l
 	if identity.ValueFrom == nil && identity.Value == string(opaque) {
 		return opaque, true, nil
 	}
-	// Pre-fix requests are immutable. Their admitted downward identity remains
-	// usable for exact retirement, while startup and Task dispatch deny it.
 	if identity.Value == "" && identity.ValueFrom != nil && identity.ValueFrom.FieldRef != nil && legacyInstanceID != "" {
 		field := identity.ValueFrom.FieldRef
 		if (field.APIVersion == "" || field.APIVersion == "v1") && field.FieldPath == "metadata.uid" && reflect.DeepEqual(identity.ValueFrom, &corev1.EnvVarSource{FieldRef: field}) {
@@ -626,10 +614,6 @@ func (r *RuntimePoolReconciler) attestExternalWorkspaceStartup(ctx context.Conte
 	return r.attestExternalWorkspaceStartupFor(ctx, request, evidence, false)
 }
 
-// attestExternalRetiringWorkspaceStartup also accepts the exact native worker
-// while it terminates. Only paths that never admit new work may use it: drain,
-// settlement of already-accepted prompts, and exact retirement. The worker's
-// identity, process and endpoint fences are otherwise unchanged.
 func (r *RuntimePoolReconciler) attestExternalRetiringWorkspaceStartup(ctx context.Context, request *workspacev1alpha1.WorkloadRequest, evidence *workspacev1alpha1.StartupEvidence) (*corev1.Pod, error) {
 	return r.attestExternalWorkspaceStartupFor(ctx, request, evidence, true)
 }
@@ -646,10 +630,6 @@ func (r *RuntimePoolReconciler) attestExternalWorkspaceStartupFor(ctx context.Co
 	reader := uncachedReader(r.APIReader, r.Client)
 	if evidence.Process != nil {
 		process := evidence.Process
-		// A routed process is reachable only through the backend router and is
-		// confined only by the gateway allowlist; a direct process keeps the
-		// NetworkPolicy shape (validated with its frozen ingress targets).
-		// Neither may be mistaken for the other.
 		if (process.RouterTarget != "") != (request.Runtime.Egress != nil) {
 			return nil, fmt.Errorf("native startup routing does not match the admitted runtime network shape")
 		}
@@ -702,8 +682,6 @@ func (r *RuntimePoolReconciler) attestExternalWorkspaceStartupFor(ctx context.Co
 	}
 	claimName := ""
 	for _, volume := range evidence.PersistentVolumes {
-		// A Pod resolves claimName in its own namespace, regardless of the
-		// namespace supplied by provider evidence for a same-name claim.
 		if volume.Claim.Namespace != pod.Namespace {
 			return nil, fmt.Errorf("durable storage claim is outside the observed runtime Pod namespace")
 		}
@@ -744,8 +722,6 @@ func (r *RuntimePoolReconciler) attestExternalWorkspaceStartupFor(ctx context.Co
 	return pod, nil
 }
 
-// Kubernetes combines permissions from every matching policy. Provider
-// bookkeeping labels must not select rules outside the admitted network.
 func (r *RuntimePoolReconciler) verifyExternalRuntimeNetworkPolicies(ctx context.Context, runtime *workspacev1alpha1.RuntimeWorkload, pod *corev1.Pod) error {
 	if runtime.NetworkPolicy == nil {
 		return fmt.Errorf("runtime has no admitted network policy")
@@ -782,8 +758,6 @@ func (r *RuntimePoolReconciler) verifyExternalRuntimeNetworkPolicies(ctx context
 	return nil
 }
 
-// Native ingress binds an exact infrastructure worker before any credential
-// delivery. Its endpoint namespaces come from immutable Core network intent.
 func (r *RuntimePoolReconciler) ensureExternalProcessIngress(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, w *workspacev1alpha1.ExecutionWorkspace) error {
 	process := w.Status.Allocation.Startup.Process
 	worker, err := r.externalUniqueIngressWorker(ctx, process, w.Status.Allocation.Identity)
@@ -810,16 +784,9 @@ func (r *RuntimePoolReconciler) ensureExternalProcessIngress(ctx context.Context
 			return fmt.Errorf("waiting for exact predecessor ingress policies to disappear")
 		}
 	}
-	// Save the independent worker/instance fence before policy creation. A
-	// lost Create response can then be recovered or safely retired even if
-	// the provider later clears startup evidence.
 	if err := r.bindExternalRuntimeInstanceEvidence(ctx, pool, w); err != nil {
 		return err
 	}
-	// Only the provider proxy ships ingress isolation, so only it needs a
-	// grant (targets[0]). A controller grant would itself isolate the
-	// controller and lock out its other clients; operators who isolate the
-	// controller admit native workers themselves.
 	if err := r.ensureExternalIngressPolicy(ctx, pool, cfg, targets[0], worker); err != nil {
 		return err
 	}
@@ -827,16 +794,7 @@ func (r *RuntimePoolReconciler) ensureExternalProcessIngress(ctx context.Context
 	return err
 }
 
-// externalRuntimeEgressWithProviderToken compiles the native egress allowlist
-// and selects how the runtime receives the provider-proxy bearer. A provider
-// whose gateway enforces credential injection gets the token injected from
-// Core's private provider Secret, so it never enters the sandbox. Otherwise
-// admission fails closed unless the operator explicitly allowed delivering
-// the token into the sandbox through the sealed bootstrap.
 func (r *RuntimePoolReconciler) externalRuntimeEgressWithProviderToken(cfg runtimePoolConfig, registration *workspacev1alpha1.ExecutionWorkspaceProvider, provider *corev1.Secret, collectors []string) (*workspacev1alpha1.RuntimeEgressPolicy, bool, error) {
-	// An origin that cannot be admitted at all is a configuration error, not
-	// a reason to consider delivering the token into the sandbox: report it
-	// on its own.
 	if _, err := r.externalRuntimeEgressForCollectors(cfg, nil, collectors); err != nil {
 		return nil, false, err
 	}
@@ -858,9 +816,6 @@ func (r *RuntimePoolReconciler) externalRuntimeEgressWithProviderToken(cfg runti
 	return egress, false, err
 }
 
-// externalNativeCredentialBootstrap builds the sealed bootstrap payload for
-// the admitted request. When the request injects the provider-proxy token at
-// the egress gateway, the runtime receives only the public placeholder.
 func externalNativeCredentialBootstrap(request *workspacev1alpha1.WorkloadRequest, auth, provider *corev1.Secret) (harnessv2.CredentialBootstrapRequest, error) {
 	injection, err := externalRuntimeProviderTokenInjection(request)
 	if err != nil {
@@ -921,6 +876,19 @@ func (r *RuntimePoolReconciler) seedExternalNativeCredentials(ctx context.Contex
 
 //nolint:gocyclo // Retirement authority follows independent identity, drain, termination and disposition gates.
 func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, deleting bool) (ctrl.Result, error) {
+	if !deleting && w.Spec.Retirement == nil && pool.Spec.DesiredReplicas == 0 &&
+		pool.Annotations["orka.ai/external-runtime-retirement-requested"] != booleanTrueValue &&
+		w.Status.State != workspacev1alpha1.ExecutionWorkspaceStateFailed &&
+		!externalProviderSuspendDeadlineExceeded(w) &&
+		w.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredReady &&
+		w.Spec.Attachment != nil {
+		before := pool.DeepCopy()
+		pool.Spec.DesiredReplicas = 1
+		if err := r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
 	if pool.Status.AdmissionState == corev1alpha1.RuntimePoolAdmissionAccepting {
 		return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDraining, "closing admission before exact-instance retirement")
 	}
@@ -956,7 +924,11 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 			return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleStopping, "waiting for independent observation of the retired Pod's absence")
 		}
 		r.noteExternalRuntimeStopProven(pool, w)
-		return r.externalPoolStopped(ctx, pool, w)
+		result, err := r.externalPoolStopped(ctx, pool, w)
+		if err == nil && pool.Status.Lifecycle == corev1alpha1.RuntimePoolLifecycleStopped {
+			r.rotateWorkspaceRuntimePoolAuthAfterProvenStop(ctx, pool)
+		}
+		return result, err
 	}
 	tainted, err := acpWorkspaceOperatorTainted(ctx, uncachedReader(r.APIReader, r.Client), w)
 	if err != nil {
@@ -965,16 +937,9 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 	action := externalRetirementAction(w, deleting, tainted)
 	if w.Spec.Retirement == nil {
 		if action == workspacev1alpha1.WorkloadRetirementSuspend && r.externalEvictionDeadlineExceeded(pool, w) {
-			// The worker kills the instance when its eviction window ends. A
-			// suspension issued at or after that point could not prove that it
-			// captured settled work, so it is never authorized: the instance is
-			// left to fail through the provider, its last checkpoint stays
-			// retained, and accepted prompts are never replayed.
 			return r.externalEvictionProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, corev1alpha1.RuntimePoolReasonEvictionDeadlineExceeded,
 				"runtime worker eviction window ended before the runtime drained; suspension is not authorized and uncertain work is never replayed")
 		}
-		// Queued demand needs the replacement boot, not the retiring instance.
-		// Terminal deletion and scale-down still wait for queued Tasks to settle.
 		replacing := !deleting && pool.Spec.DesiredReplicas > 0 &&
 			w.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredReady &&
 			pool.Annotations["orka.ai/external-runtime-retirement-requested"] == booleanTrueValue
@@ -988,10 +953,6 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 				return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDraining, "independent runtime termination observation is unavailable")
 			}
 			if !terminated && externalNativeInstanceFailed(pool, w) {
-				// A lost native process cannot answer an authenticated drain.
-				// Its Task already settled without replay, and the provider can
-				// stop that exact Actor on its own, so its terminal Failed report
-				// may authorize the Stop below. Credentials stay until it confirms.
 				terminated = true
 			}
 			if !terminated {
@@ -1041,19 +1002,12 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 		}
 	}
 	if w.Spec.Retirement != nil && w.Spec.Retirement.Action == workspacev1alpha1.WorkloadRetirementSuspend && action == workspacev1alpha1.WorkloadRetirementSuspend {
-		// Termination can begin after Suspend was authorized and before the
-		// provider started it. Keep collecting the exact worker's signal while
-		// the instance still serves startup evidence, so the authorization
-		// below gains, or moves earlier to, the eviction deadline. Admission
-		// lets a written Suspend only narrow; the drain is never repeated.
 		if err := r.observeExternalRetiringWorkerEviction(ctx, pool, w, nil, action); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 	retirement := &workspacev1alpha1.WorkloadRetirement{Sequence: w.Spec.Workload.Sequence, Identity: a.Identity, Action: action, NotAfter: externalSuspendNotAfter(pool, w, action)}
 	if action == workspacev1alpha1.WorkloadRetirementSuspend && w.Spec.Retirement == nil && r.externalEvictionDeadlineExceeded(pool, w) {
-		// Recheck immediately before authorizing: the drain probe above can
-		// outlast a short eviction window.
 		return r.externalEvictionProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDegraded, corev1alpha1.RuntimePoolReasonEvictionDeadlineExceeded,
 			"runtime worker eviction window ended before the runtime drained; suspension is not authorized and uncertain work is never replayed")
 	}
@@ -1076,13 +1030,40 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 	return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleStopping, "waiting for identity-bound provider termination and disposition")
 }
 
-// externalPoolStopped records a stopped instance. An eviction outcome is
-// persisted before the retirement and eviction markers that hold the pool in
-// retirement are removed: once the status write is confirmed, the outcome is
-// acknowledged in the instance's eviction record, and the markers are cleared
-// only by a later reconcile that observes that acknowledgement, so a status
-// conflict or a controller restart retries the recording instead of letting
-// the allocation cold-boot.
+func (r *RuntimePoolReconciler) rotateWorkspaceRuntimePoolAuthAfterProvenStop(ctx context.Context, pool *corev1alpha1.RuntimePool) {
+	if r.CleanupOnly || r.WorkspaceCleanupOnly {
+		return
+	}
+	if r.Epochs != nil {
+		if current, ready := r.Epochs.Current(); !ready || current.Epoch <= 0 {
+			return
+		}
+	}
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		return
+	}
+	for range 3 {
+		if binding, bindingErr := runtimePoolBootstrapInstanceBindingFromAnnotation(pool); bindingErr != nil || binding == nil {
+			return
+		}
+		auth, _, ensureErr := r.ensureRuntimePoolSecrets(ctx, pool, cfg)
+		if ensureErr != nil {
+			err = ensureErr
+			break
+		}
+		rotating, rotateErr := r.rotateConsumedWorkspaceRuntimePoolAuthSecret(ctx, pool, cfg, auth)
+		if rotateErr != nil || !rotating {
+			err = rotateErr
+			break
+		}
+	}
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("Left private credential rotation to the next cold boot",
+			"runtimePool", pool.Name, "error", err.Error())
+	}
+}
+
 func (r *RuntimePoolReconciler) externalPoolStopped(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) (ctrl.Result, error) {
 	if pool.Annotations[externalRuntimeRetirementRequestedAnnotation] != "" || pool.Annotations[externalRuntimeEvictionAnnotation] != "" {
 		if externalEvictionSettlementPending(pool, w) {
@@ -1129,9 +1110,6 @@ func (r *RuntimePoolReconciler) finalizeExternalWorkspacePool(ctx context.Contex
 	if remaining {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
-	// Runtime credentials are core-owned and are deleted only after provider
-	// termination is proved. Attachment credentials are revoked by workspace
-	// finalization, independently of the provider's disposition.
 	if pool.DeletionTimestamp.IsZero() {
 		return r.externalPoolStopped(ctx, pool, nil)
 	}
@@ -1140,8 +1118,6 @@ func (r *RuntimePoolReconciler) finalizeExternalWorkspacePool(ctx context.Contex
 	if err := r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	// A deleted pool never records Stopped: its released finalizer is the
-	// persisted proof that the runtime stopped.
 	if before.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleStopped {
 		r.observeExternalRuntimeStop(ctx, pool)
 	}
@@ -1150,8 +1126,6 @@ func (r *RuntimePoolReconciler) finalizeExternalWorkspacePool(ctx context.Contex
 }
 
 func (r *RuntimePoolReconciler) deleteExternalRuntimePoolCoreResources(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig) (bool, error) {
-	// Core observes termination; it never deletes provider compute to make a
-	// provider's deletion assertion become true.
 	w, err := r.externalPoolWorkspace(ctx, pool)
 	if err != nil {
 		return false, err
@@ -1193,11 +1167,6 @@ func (r *RuntimePoolReconciler) externalObservedInstanceTerminated(ctx context.C
 			return false, workspaceprovider.ErrStaleIdentity
 		}
 		if binding.NativeProcess || binding.Sequence != w.Status.Allocation.Sequence {
-			// The worker is infrastructure, not the native process. For an
-			// unbootstrapped replacement the saved evidence is its terminated
-			// predecessor. Neither may be mistaken for the current runtime Pod.
-			// Only the exact core-authorized current termination claim can
-			// release credentials in these cases.
 			a, retirement := w.Status.Allocation, w.Spec.Retirement
 			if retirement == nil || retirement.Sequence != a.Sequence || retirement.Identity != a.Identity ||
 				w.Status.ObservedGeneration != w.Generation || a.Startup != nil ||
@@ -1214,9 +1183,6 @@ func (r *RuntimePoolReconciler) externalObservedInstanceTerminated(ctx context.C
 	return r.externalPodUIDAbsent(ctx, namespace, uid)
 }
 
-// A replacement may be cancelled before startup attestation. Its predecessor's
-// binding remains until credential delivery; it is not a conflicting current
-// binding when the immutable request names that exact retired predecessor.
 func (r *RuntimePoolReconciler) externalRetirementEvidenceCompatible(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) (bool, error) {
 	binding, err := externalRuntimeEvidence(pool)
 	if err != nil {
@@ -1237,8 +1203,6 @@ func (r *RuntimePoolReconciler) externalRetirementEvidenceCompatible(ctx context
 		return false, nil
 	}
 	if binding.NativeProcess {
-		// Core published this predecessor reference only after observing its
-		// authorized termination. A worker may survive that process lifetime.
 		return true, nil
 	}
 	return r.externalPodUIDAbsent(ctx, binding.Pod.Namespace, binding.Pod.UID)
@@ -1273,20 +1237,27 @@ func externalRuntimeEvidence(pool *corev1alpha1.RuntimePool) (*externalRuntimeIn
 		return nil, workspaceprovider.ErrStaleIdentity
 	}
 	if binding.NativeProcess && binding.RuntimeUID == "" {
-		// Old evidence can retain its exact already-admitted fence for cleanup.
 		binding.RuntimeUID = types.UID(binding.Identity.InstanceID)
 	}
 	return &binding, nil
 }
 
 func (r *RuntimePoolReconciler) bindExternalRuntimeInstanceEvidence(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) error {
+	evidence, err := desiredExternalRuntimeInstanceEvidence(pool, w)
+	if err != nil || evidence == "" {
+		return err
+	}
+	return r.patchExternalRuntimeAdmissionBindings(ctx, pool, evidence, "")
+}
+
+func desiredExternalRuntimeInstanceEvidence(pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) (string, error) {
 	a := w.Status.Allocation
 	binding := externalRuntimeInstanceEvidence{WorkspaceUID: w.UID, Sequence: a.Sequence, Identity: a.Identity, Endpoint: a.Startup.Endpoint}
 	if a.Startup.Process != nil {
 		var err error
 		binding.RuntimeUID, _, err = externalNativeRuntimeIdentity(w.Spec.Workload, a.Identity.InstanceID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		binding.Pod = a.Startup.Process.Worker
 		binding.NativeProcess = true
@@ -1296,32 +1267,67 @@ func (r *RuntimePoolReconciler) bindExternalRuntimeInstanceEvidence(ctx context.
 	}
 	previous, err := externalRuntimeEvidence(pool)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if previous != nil {
 		if *previous == binding {
-			return nil
+			return "", nil
 		}
 		if previous.WorkspaceUID != w.UID || previous.Sequence+1 != binding.Sequence || w.Spec.Workload.PreviousInstance == nil || *w.Spec.Workload.PreviousInstance != previous.Identity {
-			return workspaceprovider.ErrStaleIdentity
+			return "", workspaceprovider.ErrStaleIdentity
 		}
 	}
 	encoded, err := json.Marshal(binding)
 	if err != nil {
-		return err
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+func (r *RuntimePoolReconciler) bindExternalRuntimeInstanceAdmission(
+	ctx context.Context,
+	pool *corev1alpha1.RuntimePool,
+	w *workspacev1alpha1.ExecutionWorkspace,
+	authSecret *corev1.Secret,
+	workloadUID types.UID,
+) (evidenceErr, bootstrapErr error) {
+	evidence, err := desiredExternalRuntimeInstanceEvidence(pool, w)
+	if err != nil {
+		return err, nil
+	}
+	bootstrap, bootstrapErr := desiredRuntimePoolBootstrapInstanceBinding(pool, authSecret, workloadUID)
+	if bootstrapErr != nil {
+		bootstrap = ""
+	}
+	if err := r.patchExternalRuntimeAdmissionBindings(ctx, pool, evidence, bootstrap); err != nil {
+		return err, nil
+	}
+	return nil, bootstrapErr
+}
+
+func (r *RuntimePoolReconciler) patchExternalRuntimeAdmissionBindings(ctx context.Context, pool *corev1alpha1.RuntimePool, evidence, bootstrap string) error {
+	if evidence == "" && bootstrap == "" {
+		return nil
 	}
 	before := pool.DeepCopy()
 	if pool.Annotations == nil {
 		pool.Annotations = map[string]string{}
 	}
-	pool.Annotations[externalRuntimeEvidenceAnnotation] = string(encoded)
+	if evidence != "" {
+		pool.Annotations[externalRuntimeEvidenceAnnotation] = evidence
+	}
+	if bootstrap != "" {
+		pool.Annotations[runtimePoolBootstrapInstanceBindingAnnotation] = bootstrap
+	}
+	if evidence == "" {
+		if err := r.Patch(ctx, pool, client.MergeFrom(before)); err != nil {
+			return fmt.Errorf("record RuntimePool annotation: %w", err)
+		}
+		return nil
+	}
 	return r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
-// externalProviderServesBinding reports whether a provider may still act for
-// the workspace's frozen binding. Like Task dispatch, an Active provider must
-// still be the frozen generation; Draining keeps serving the workspace it
-// already bound.
 func externalProviderServesBinding(provider *workspacev1alpha1.ExecutionWorkspaceProvider, w *workspacev1alpha1.ExecutionWorkspace) bool {
 	bound := w.Spec.ProviderBinding.Generation
 	generationMatches := provider.Generation == bound ||
@@ -1343,14 +1349,10 @@ func externalProviderUsable(provider *workspacev1alpha1.ExecutionWorkspaceProvid
 	return slices.Contains(provider.Status.SupportedContracts, workspacev1alpha1.LifecycleContractV1) && slices.Contains(provider.Status.SupportedFeatures, workspacev1alpha1.WorkspaceFeatureACPRuntime)
 }
 
-// runtimePoolWorkspaceStartupPod returns only the exact materialization whose
-// identity and complete endpoint Core observed before releasing credentials.
 func runtimePoolWorkspaceStartupPod(ctx context.Context, reader client.Reader, pool *corev1alpha1.RuntimePool) (*corev1.Pod, error) {
 	return runtimePoolWorkspaceBoundStartupPod(ctx, reader, pool, true)
 }
 
-// Cleanup retains an already-bound legacy native fence without admitting it
-// to a new Task or replacing its immutable workload identity.
 func runtimePoolWorkspaceCleanupPod(ctx context.Context, reader client.Reader, pool *corev1alpha1.RuntimePool) (*corev1.Pod, error) {
 	return runtimePoolWorkspaceBoundStartupPod(ctx, reader, pool, false)
 }
@@ -1391,8 +1393,6 @@ func runtimePoolWorkspaceBoundStartupPod(ctx context.Context, reader client.Read
 	if pinned == nil || *pinned != evidence.Pod || native != evidence.NativeProcess {
 		return nil, workspaceprovider.ErrStaleIdentity
 	}
-	// Cleanup never admits work; it must keep reaching a runtime whose worker
-	// is terminating so already-accepted prompts can settle before suspension.
 	attest := r.attestExternalWorkspaceStartup
 	if !requireOpaqueIdentity {
 		attest = r.attestExternalRetiringWorkspaceStartup
@@ -1432,8 +1432,6 @@ func runtimePoolWorkspaceCleanupEndpoint(ctx context.Context, reader client.Read
 	return endpoint, nil
 }
 
-// externalNativeInstanceFailed reports a provider's terminal Failed claim for
-// the exact native instance Core bound and admitted, with startup withdrawn.
 func externalNativeInstanceFailed(pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) bool {
 	evidence, err := externalRuntimeEvidence(pool)
 	a := w.Status.Allocation
@@ -1443,10 +1441,6 @@ func externalNativeInstanceFailed(pool *corev1alpha1.RuntimePool, w *workspacev1
 		w.Spec.Workload != nil && a.Sequence == w.Spec.Workload.Sequence && a.Key == w.Spec.Workload.Key
 }
 
-// Loss of an independently observed runtime Pod makes authenticated drain
-// impossible. Its exact UID's absence can release retirement intent only after
-// controller work is quiescent. Infrastructure worker Pods cannot establish
-// this exception for a native process; see externalNativeInstanceFailed.
 func (r *RuntimePoolReconciler) externalActivePodTerminationProven(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) (bool, error) {
 	evidence, err := externalRuntimeEvidence(pool)
 	if err != nil {
@@ -1461,9 +1455,6 @@ func (r *RuntimePoolReconciler) externalActivePodTerminationProven(ctx context.C
 	return r.externalPodUIDAbsent(ctx, evidence.Pod.Namespace, evidence.Pod.UID)
 }
 
-// A provider may reject a public request before allocating any instance. Its
-// terminal no-compute proof releases only core-owned resources, and only if
-// core has never attested an instance or begun credential delivery.
 func externalNeverBootstrappedDeletionProven(pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace) bool {
 	if pool.Status.ActiveInstance != nil || !runtimePoolControllerWorkIsQuiescent(pool.Status.Capacity) ||
 		pool.Annotations[externalRuntimeEvidenceAnnotation] != "" || pool.Annotations[runtimePoolBootstrapInstanceBindingAnnotation] != "" ||
