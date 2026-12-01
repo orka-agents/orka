@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
@@ -30,7 +31,7 @@ func TestAdmittedCallsAnswerForTheDatasetTheyWereCheckedAgainst(t *testing.T) {
 	_, release, served, err := server.admit(ctx, &methodDeleteArtifacts)
 	require.NoError(t, err)
 	defer release()
-	server.publish(ctx, server.describeSeq.Add(1), "", 0, "the providers disagree")
+	server.publish(ctx, server.describeSeq.Add(1), "", 0, "the providers disagree", time.Now())
 	require.Empty(t, server.DatasetID())
 	require.Equal(t, []string{"dataset-a"}, server.responseHeader(served).Get(HeaderDataset))
 	require.Empty(t, server.responseHeader("").Get(HeaderDataset), "a refused call names the live dataset")

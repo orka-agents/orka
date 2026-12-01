@@ -463,9 +463,9 @@ func TestServerChecksTheRequestDataset(t *testing.T) {
 	require.Empty(t, provider.callsTo("SavePlan"))
 }
 
-func TestServerRechecksTheDatasetBeforeEachRead(t *testing.T) {
+func TestServerWithoutADescriptionAgeRechecksTheDatasetBeforeEachRead(t *testing.T) {
 	provider := newRecordingProvider()
-	conn := wiretest.Dial(t, wire.ServerConfig{State: provider})
+	conn := wiretest.Dial(t, wire.ServerConfig{State: provider, DescriptionMaxAge: -1})
 	client := wire.NewClient(conn, wire.ClientConfig{Dataset: testDataset})
 	_, err := client.GetPlan(t.Context(), "n", "t")
 	require.NoError(t, err)

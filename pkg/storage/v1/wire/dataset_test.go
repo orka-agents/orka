@@ -82,7 +82,7 @@ func TestServerFollowsTheProvidersDataset(t *testing.T) {
 
 	require.NoError(t, client.SavePlan(t.Context(), "n", "t", &storagev1.PlanState{}))
 	require.Equal(t, testDataset, server.DatasetID())
-	require.Len(t, provider.callsTo("Describe"), 2, "the server described the state and artifacts providers")
+	require.Len(t, provider.callsTo("Describe"), 1, "the server described the provider serving both contracts once")
 
 	moved := describeDefault()
 	moved.DatasetID = "replacement-dataset"
@@ -213,7 +213,7 @@ func TestServerRefusesReadsWhoseDescriptionWasSuperseded(t *testing.T) {
 	state := newRecordingProvider()
 	artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
 		gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
-	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts, DescriptionMaxAge: -1})
 	require.NoError(t, err)
 	client := wire.NewClient(serveInsecure(t, server), boundConfig)
 	require.NoError(t, server.Refresh(t.Context()))
