@@ -181,6 +181,26 @@ func TestRepositoryMonitorAuditPagesKeepTheirWindowAsTimeMoves(t *testing.T) {
 	}
 	require.Equal(t, []string{"mevt-rejected", "mevt-repaired", "mevt-accepted"}, ids,
 		"a continued page uses the saved window even when the query's relative since has passed its absolute until")
+
+	clock = start.Add(2 * time.Hour)
+	future := "&since=72h&until=" + start.Add(26*time.Hour).Format(time.RFC3339) + "&limit=1"
+	page = getRepositoryMonitorAudit(t, app, future, http.StatusOK)
+	ids = repositoryMonitorAuditIDs(page.Items)
+	clock = start.Add(4 * time.Hour)
+	newest, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID: "mevt-newest", MonitorNamespace: "demo", MonitorName: "audit-monitor", ItemKind: "pull_request", ItemNumber: 7, ItemSHA: "head7",
+		EventType: "command_rejected", Actor: "controller", Summary: "mevt-newest", Metadata: map[string]any{"reason": "actor_permission_not_allowed"},
+	})
+	require.NoError(t, err)
+	newest.CreatedAt = start.Add(3 * time.Hour)
+	require.NoError(t, handlers.repositoryMonitorStore.CreateMonitorEvent(t.Context(), newest))
+	for pages := 0; page.Metadata.Continue != ""; pages++ {
+		require.Less(t, pages, 10, "paging terminates")
+		page = getRepositoryMonitorAudit(t, app, future+"&continue="+page.Metadata.Continue, http.StatusOK)
+		ids = append(ids, repositoryMonitorAuditIDs(page.Items)...)
+	}
+	require.Equal(t, []string{"mevt-newer", "mevt-rejected", "mevt-repaired", "mevt-accepted", "mevt-old-refusal"}, ids,
+		"an until after the first request is pinned to that request's time, so later events don't shift the pages")
 }
 
 func TestRepositoryMonitorAuditRejectsInvalidQueries(t *testing.T) {
