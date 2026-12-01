@@ -1732,7 +1732,9 @@ artifact-fence cases run only in process.
   the dataset it named, so the age is off unless an adapter sets it. A
   server whose two contract parts share one provider describes it once. From
   the first description after a provider's dataset changed, the server
-  refuses calls for the dataset it served before. A read the provider is
+  refuses calls for the dataset it served before. A read is refused
+  (`UNAVAILABLE`) when a description that started after its own failed or
+  found no single dataset, even if a later one recovered. A read the provider is
   running when the dataset switches can still carry records from the new
   dataset under the dataset the check named. Closing that window is open in
   the provider contract, either by a provider serving one dataset for its
