@@ -555,6 +555,9 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		}
 		return false, err
 	}
+	if !metav1.IsControlledBy(&task, monitor) || task.Annotations[repositoryMonitorAnnotationAskCommandID] != command.ID {
+		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, "ask Task does not belong to this ask")
+	}
 	if !task.Status.Phase.IsTerminal() {
 		return false, nil
 	}
@@ -580,6 +583,16 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, "an earlier reply attempt did not finish; it is not retried")
 	}
 	if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	readToken, err := r.repositoryMonitorGitHubToken(ctx, monitor)
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.repositoryMonitorAskTarget(ctx, monitor, command, owner, repository, readToken); err != nil {
+		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
+			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
+		}
 		return false, err
 	}
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)

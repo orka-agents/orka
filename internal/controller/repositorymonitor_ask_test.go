@@ -486,6 +486,75 @@ func TestRepositoryMonitorReadinessIgnoresRunningAsks(t *testing.T) {
 	}
 }
 
+func startAskAndFinishTask(t *testing.T, env *askTestEnv, id string, change func(*corev1alpha1.Task)) {
+	t.Helper()
+	env.addAsk(t, id, repositoryMonitorIssueKind, 77, "summarize")
+	env.reconcile(t)
+	tasks := env.tasks(t)
+	if len(tasks) != 1 {
+		t.Fatalf("tasks = %d, want one ask Task", len(tasks))
+	}
+	if change != nil {
+		task := tasks[0].DeepCopy()
+		change(task)
+		if err := env.reconciler.Update(context.Background(), task); err != nil {
+			t.Fatalf("update task: %v", err)
+		}
+	}
+	result, _ := json.Marshal(map[string]string{"answer": "an answer"})
+	env.finishTask(t, tasks[0].Name, corev1alpha1.TaskPhaseSucceeded, string(result))
+}
+
+func TestRepositoryMonitorAskPostsOnlyItsOwnTasksAnswer(t *testing.T) {
+	for name, change := range map[string]func(*corev1alpha1.Task){
+		"other ask's annotation": func(task *corev1alpha1.Task) {
+			task.Annotations[repositoryMonitorAnnotationAskCommandID] = "cmd-other"
+		},
+		"not owned by the monitor": func(task *corev1alpha1.Task) { task.OwnerReferences = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			startAskAndFinishTask(t, env, "cmd-ask-owned", change)
+			env.reconcile(t)
+			if replies := env.github.replyBodies(); len(replies) != 0 {
+				t.Fatalf("replies = %#v, want none for a Task that is not this ask's", replies)
+			}
+			if action := env.action(t, "cmd-ask-owned"); action.Status != repositoryMonitorWorkActionStatusFailed {
+				t.Fatalf("action = %#v, want failed", action)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorAskRechecksTheTargetBeforeReplying(t *testing.T) {
+	for name, apply := range map[string]func(*testing.T, *askTestEnv){
+		"stopped": func(t *testing.T, env *askTestEnv) {
+			if err := env.store.UpsertMonitorItem(context.Background(), &store.MonitorItem{
+				MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Kind: repositoryMonitorIssueKind,
+				ItemKey: "77", Number: 77, State: repositoryMonitorItemStateOpen, SkipReason: repositoryMonitorIssueSkipStoppedByCommand,
+			}); err != nil {
+				t.Fatalf("UpsertMonitorItem() error = %v", err)
+			}
+		},
+		"paused":    func(_ *testing.T, env *askTestEnv) { env.github.issueLabels = []string{"orka:pause"} },
+		"protected": func(_ *testing.T, env *askTestEnv) { env.github.issueLabels = []string{"do-not-automate"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			env.monitor.Spec.Policy.ProtectedLabels = []string{"do-not-automate"}
+			startAskAndFinishTask(t, env, "cmd-ask-recheck", nil)
+			apply(t, env)
+			env.reconcile(t)
+			if replies := env.github.replyBodies(); len(replies) != 0 {
+				t.Fatalf("replies = %#v, want none once the target is %s", replies, name)
+			}
+			if action := env.action(t, "cmd-ask-recheck"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+				t.Fatalf("action = %#v, want blocked", action)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorAskOnAStoppedTargetIsBlocked(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind   string
