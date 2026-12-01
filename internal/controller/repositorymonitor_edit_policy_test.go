@@ -31,7 +31,7 @@ func TestRepositoryMonitorIssueNamedPaths(t *testing.T) {
 	}
 	code := "Use `http.Client` and `ctx.Err()` in `reconcile.go`, see `orka-agents/orka` and `v1.2.3`, then update `docs/guides/` and `internal/controller`. " +
 		"Bump gopkg.in/yaml.v3 and `github.com/a/b.go`; Node.js/Deno and v1.2/v1.3 are prose, `.github/ISSUE_TEMPLATE/bug.yml` is a file."
-	if got := repositoryMonitorIssueNamedPaths("Retry on timeout", code); !slices.Equal(got, []string{"docs/guides", ".github/ISSUE_TEMPLATE/bug.yml"}) {
+	if got := repositoryMonitorIssueNamedPaths("Retry on timeout", code); !slices.Equal(got, []string{"docs/guides/", ".github/ISSUE_TEMPLATE/bug.yml"}) {
 		t.Fatalf("named paths = %q, want only the explicit directory and the hidden-directory file", got)
 	}
 	monitor := &corev1alpha1.RepositoryMonitor{}
@@ -96,6 +96,42 @@ func TestRepositoryMonitorEditPolicySplitsEditableAndReadOnlyTargets(t *testing.
 	unrestricted := newRepositoryMonitorEditPolicy(&corev1alpha1.RepositoryMonitor{}, []string{"website/docs/contributing.md", ".github/workflows/ci.yml"})
 	if unrestricted.noEditableTarget() || !slices.Equal(unrestricted.ReadOnlyFiles, []string{".github/workflows/ci.yml"}) {
 		t.Fatalf("unrestricted policy = %+v, want only the control path read-only", unrestricted)
+	}
+}
+
+func TestRepositoryMonitorEditPolicyDirectoryTargets(t *testing.T) {
+	monitor := &corev1alpha1.RepositoryMonitor{}
+	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"docs/*.md", "internal/**", "config/**", "CHANGELOG.md"}
+	item := &store.MonitorItem{Title: "Refresh the docs", Body: "Everything under `docs/` is stale."}
+	if policy := repositoryMonitorIssueImplementationEditPolicy(monitor, item, nil); policy.noEditableTarget() || !slices.Equal(policy.EditableFiles, []string{"docs/"}) {
+		t.Fatalf("policy = %+v, want docs/ editable because docs/*.md reaches into it", policy)
+	}
+	tests := map[string]bool{
+		"docs/":             true,
+		"docs/guides/":      false,
+		"internal/":         true,
+		"internal/api/v1/":  true,
+		"config/rbac/":      false,
+		"config/samples/":   true,
+		"website/":          false,
+		"CHANGELOG.md/":     false,
+		"internal/api/x.go": true,
+	}
+	for target, want := range tests {
+		if got := repositoryMonitorPathEditable(monitor, target); got != want {
+			t.Errorf("editable(%q) = %v, want %v", target, got, want)
+		}
+	}
+	if got := repositoryMonitorEditTargets([]string{"./docs/", "docs", "docs/"}); !slices.Equal(got, []string{"docs/", "docs"}) {
+		t.Fatalf("targets = %q, want the directory marker kept apart from the file", got)
+	}
+	readOnly := newRepositoryMonitorEditPolicy(monitor, []string{"docs/guides/", "config/rbac/"})
+	if !readOnly.noEditableTarget() || !slices.Equal(readOnly.ReadOnlyFiles, []string{"docs/guides/", "config/rbac/"}) {
+		t.Fatalf("policy = %+v, want directories no allowed path reaches refused", readOnly)
+	}
+	if unrestricted := newRepositoryMonitorEditPolicy(&corev1alpha1.RepositoryMonitor{}, []string{"website/", ".github/workflows/"}); !slices.Equal(unrestricted.EditableFiles, []string{"website/"}) ||
+		!slices.Equal(unrestricted.ReadOnlyFiles, []string{".github/workflows/"}) {
+		t.Fatalf("unrestricted policy = %+v, want only the control directory read-only", unrestricted)
 	}
 }
 

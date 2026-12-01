@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,11 +37,43 @@ func (p repositoryMonitorEditPolicy) noEditableTarget() bool {
 	return p.restricted() && !p.unlocatedTargets && len(p.EditableFiles) == 0 && len(p.ReadOnlyFiles) > 0
 }
 
-func repositoryMonitorPathEditable(monitor *corev1alpha1.RepositoryMonitor, path string) bool {
-	if harnessv2.WorkspaceDeltaRepositoryControlPath(path) {
+func repositoryMonitorPathEditable(monitor *corev1alpha1.RepositoryMonitor, target string) bool {
+	if harnessv2.WorkspaceDeltaRepositoryControlPath(target) {
 		return false
 	}
-	return repositoryMonitorImplementationPathAllowed(monitor, path)
+	if directory, ok := strings.CutSuffix(target, "/"); ok {
+		return repositoryMonitorDirectoryMayHoldEditableFiles(monitor, directory)
+	}
+	return repositoryMonitorImplementationPathAllowed(monitor, target)
+}
+
+func repositoryMonitorDirectoryMayHoldEditableFiles(monitor *corev1alpha1.RepositoryMonitor, directory string) bool {
+	if monitor == nil || len(monitor.Spec.IssueWorkflow.Implementation.AllowedPaths) == 0 {
+		return true
+	}
+	directorySegments := strings.Split(directory, "/")
+	for _, pattern := range monitor.Spec.IssueWorkflow.Implementation.AllowedPaths {
+		pattern = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(pattern), "./"), "/")
+		if pattern != "" && repositoryMonitorPatternReachesBelow(strings.Split(pattern, "/"), directorySegments) {
+			return true
+		}
+	}
+	return false
+}
+
+func repositoryMonitorPatternReachesBelow(patternSegments, directorySegments []string) bool {
+	for i, segment := range directorySegments {
+		if i >= len(patternSegments) {
+			return false
+		}
+		if patternSegments[i] == "**" {
+			return true
+		}
+		if matched, err := path.Match(patternSegments[i], segment); err != nil || !matched {
+			return false
+		}
+	}
+	return len(patternSegments) > len(directorySegments)
 }
 
 func newRepositoryMonitorEditPolicy(monitor *corev1alpha1.RepositoryMonitor, targets []string) repositoryMonitorEditPolicy {
@@ -72,6 +105,9 @@ func repositoryMonitorEditTargets(paths []string) []string {
 		target, ok := repositoryMonitorNormalizeEditTarget(raw)
 		if !ok {
 			continue
+		}
+		if strings.HasSuffix(strings.TrimSpace(raw), "/") {
+			target += "/"
 		}
 		if _, dup := seen[target]; dup {
 			continue
@@ -126,7 +162,10 @@ func repositoryMonitorIssueNamedPaths(title, body string) []string {
 			continue
 		}
 		explicitDirectory := strings.HasSuffix(raw, "/") && !strings.Contains(raw, "://")
-		if repositoryMonitorDirectoryQualifiedFile(target) || explicitDirectory || repositoryMonitorRootFileName(target, false) {
+		switch {
+		case explicitDirectory:
+			candidates = append(candidates, target+"/")
+		case repositoryMonitorDirectoryQualifiedFile(target) || repositoryMonitorRootFileName(target, false):
 			candidates = append(candidates, target)
 		}
 	}
@@ -222,12 +261,39 @@ const (
 	repositoryMonitorPlanEditPolicyInstruction = " Keep allowedFiles inside the input's editPolicy: when editPolicy.allowedPaths is set, list only files that match it, and never list repository-control paths (.github/workflows/, config/rbac/, or chart files about secrets). Mention other relevant files in steps as read-only context."
 )
 
-func repositoryMonitorIssueImplementationEditPolicy(monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, priorActions []store.ActionRecord) repositoryMonitorEditPolicy {
+func repositoryMonitorIssueImplementationEditPolicy(monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, planned []store.ActionRecord) repositoryMonitorEditPolicy {
 	var targets []string
 	if item != nil {
 		targets = repositoryMonitorIssueNamedPaths(item.Title, item.Body)
 	}
-	return newRepositoryMonitorEditPolicy(monitor, append(targets, repositoryMonitorIssuePlannedPaths(priorActions)...))
+	return newRepositoryMonitorEditPolicy(monitor, append(targets, repositoryMonitorIssuePlannedPaths(planned)...))
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueEditPolicyRecords(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) ([]store.ActionRecord, error) {
+	var records []store.ActionRecord
+	plan, err := r.latestCurrentIssuePlan(ctx, monitor, item)
+	if err != nil {
+		return nil, err
+	}
+	if plan != nil {
+		records = append(records, *plan)
+	}
+	filter := store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, ActionKind: repositoryMonitorIssueActionResearch, Limit: 25}
+	for {
+		research, next, err := r.Store.ListActionRecords(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		for _, record := range research {
+			if record.SnapshotDigest == item.SnapshotDigest {
+				return append(records, record), nil
+			}
+		}
+		if next == "" {
+			return records, nil
+		}
+		filter.Cursor = next
+	}
 }
 
 func repositoryMonitorRepairEditTargets(findings []repositoryMonitorReviewFinding, threads []repositoryMonitorExternalReviewThread, ciInput *repositoryMonitorRepairCIInput) []string {

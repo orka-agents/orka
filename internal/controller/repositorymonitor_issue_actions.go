@@ -337,11 +337,11 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	} else if reason != "" {
 		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, reason)
 	}
-	priorActions, _, err := r.Store.ListActionRecords(ctx, store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, Limit: 10})
+	planned, err := r.repositoryMonitorIssueEditPolicyRecords(ctx, monitor, item)
 	if err != nil {
 		return 0, err
 	}
-	if policy := repositoryMonitorIssueImplementationEditPolicy(monitor, item, priorActions); policy.noEditableTarget() {
+	if policy := repositoryMonitorIssueImplementationEditPolicy(monitor, item, planned); policy.noEditableTarget() {
 		return 0, r.refuseRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, policy)
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer)
@@ -419,6 +419,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 	if err != nil {
 		return "", false, err
 	}
+	var planned []store.ActionRecord
+	if actionKind == repositoryMonitorIssueActionImplementation {
+		if planned, err = r.repositoryMonitorIssueEditPolicyRecords(ctx, monitor, item); err != nil {
+			return "", false, err
+		}
+	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := int32(750)
 	agentRef := *agent
@@ -495,7 +501,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		Spec: corev1alpha1.TaskSpec{
 			Type:         corev1alpha1.TaskTypeAgent,
 			AgentRef:     &agentRef,
-			Prompt:       buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions),
+			Prompt:       buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, planned),
 			Timeout:      &timeout,
 			Priority:     &priority,
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: allowedTools},
@@ -615,7 +621,7 @@ func repositoryMonitorIssueImplementationBranch(monitor *corev1alpha1.Repository
 	return fmt.Sprintf("%s-%d-%s", strings.TrimRight(prefix, "-"), item.Number, repositoryMonitorShortHash(command.ID))
 }
 
-func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord) string {
+func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions, planned []store.ActionRecord) string {
 	payload := map[string]any{
 		schemaVersionField:                  "orka.issueAction.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
@@ -634,7 +640,7 @@ func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMon
 	case repositoryMonitorIssueActionPlan:
 		payload[repositoryMonitorEditPolicyField] = newRepositoryMonitorEditPolicy(monitor, nil)
 	case repositoryMonitorIssueActionImplementation:
-		payload[repositoryMonitorEditPolicyField] = repositoryMonitorIssueImplementationEditPolicy(monitor, item, priorActions)
+		payload[repositoryMonitorEditPolicyField] = repositoryMonitorIssueImplementationEditPolicy(monitor, item, planned)
 	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
 	instruction := ""

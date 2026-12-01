@@ -58,7 +58,7 @@ func TestRepositoryMonitorIssueActionPromptsCarryEditPolicy(t *testing.T) {
 	item := &store.MonitorItem{Number: 7, Title: "Clarify the install section", Body: "The install steps in README.md are stale.", SnapshotDigest: "sha256:edit"}
 	plan := store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"allowedFiles":[".github/ISSUE_TEMPLATE/bug_report.yml","website/docs/contributing.md"]}`}
 
-	planPrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, nil)
+	planPrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, nil, nil)
 	if !strings.Contains(planPrompt, repositoryMonitorPlanEditPolicyInstruction) {
 		t.Fatal("plan prompt lacks the edit policy instruction")
 	}
@@ -67,7 +67,7 @@ func TestRepositoryMonitorIssueActionPromptsCarryEditPolicy(t *testing.T) {
 		t.Fatalf("plan edit policy = %+v, want the allowed paths only", planPolicy)
 	}
 
-	implementPrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, []store.ActionRecord{plan})
+	implementPrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, nil, []store.ActionRecord{plan})
 	if !strings.Contains(implementPrompt, repositoryMonitorEditPolicyInstruction) {
 		t.Fatal("implement prompt lacks the edit policy instruction")
 	}
@@ -77,7 +77,7 @@ func TestRepositoryMonitorIssueActionPromptsCarryEditPolicy(t *testing.T) {
 		t.Fatalf("implement edit policy = %+v, want README.md editable and the plan's files read-only", implementPolicy)
 	}
 
-	triagePrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionTriage, repositoryMonitorIssuePhaseTriageQueued, nil)
+	triagePrompt := buildRepositoryMonitorIssueActionPrompt(monitor, "orka-agents", "orka", item, repositoryMonitorIssueActionTriage, repositoryMonitorIssuePhaseTriageQueued, nil, nil)
 	if _, ok := repositoryMonitorIssuePromptInput(t, triagePrompt)[repositoryMonitorEditPolicyField]; ok {
 		t.Fatal("a read-only triage prompt carries an edit policy")
 	}
@@ -126,7 +126,7 @@ func TestRepositoryMonitorImplementationRefusesWhenNothingNamedIsEditable(t *tes
 		t.Fatal(err)
 	}
 	if err := monitorStore.CreateActionRecord(ctx, &store.ActionRecord{ID: "plan-42", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42,
-		ActionKind: repositoryMonitorIssueActionPlan, Verdict: "ready", PayloadJSON: `{"allowedFiles":[".github/ISSUE_TEMPLATE/bug_report.yml"]}`, CreatedAt: time.Now()}); err != nil {
+		SnapshotDigest: item.SnapshotDigest, ActionKind: repositoryMonitorIssueActionPlan, Verdict: "ready", PayloadJSON: `{"allowedFiles":[".github/ISSUE_TEMPLATE/bug_report.yml"]}`, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	command := &store.CommandEvent{ID: "cmd-no-editable-target", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
