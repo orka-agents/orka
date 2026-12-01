@@ -209,13 +209,24 @@ proxy appends each runtime's request path, such as `/v1/responses`, to it, so a
 `/openai/v1` base would send requests to `/openai/v1/v1/responses`. In Entra
 mode the proxy refuses to start with a base that ends in `/v1`.
 
-Federate the identity with the proxy's ServiceAccount
-(`system:serviceaccount:<namespace>:<fullname>-provider-auth-proxy`, where
-`<fullname>` is `fullnameOverride` if set, else the release name if it
-contains `orka`, else `<release>-orka`), give it a
-data-plane role on the resource, and allow the proxy egress to the Entra
-authority and the upstream. If the identity issuer cannot issue a token, the
-proxy answers `503` and forwards nothing.
+Federate the identity with the proxy's ServiceAccount, give it a data-plane
+role on the resource, and allow the proxy egress to the Entra authority and
+the upstream. If the identity issuer cannot issue a token, the proxy answers
+`503` and forwards nothing. Once the release is installed with these values,
+read the subject from the proxy Deployment:
+
+```bash
+PROXY_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \
+  -l app.kubernetes.io/component=provider-auth-proxy -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}')
+
+az identity federated-credential create -g "$RG" --identity-name orka-models \
+  --name orka-provider-auth-proxy --issuer "$ISSUER" --subject "$PROXY_SA" \
+  --audiences api://AzureADTokenExchange
+```
+
+The chart names that ServiceAccount after its fullname cut to 43 characters,
+plus `-provider-auth-proxy`, and `fullnameOverride` or `nameOverride` change
+the fullname, so read the name instead of deriving it.
 
 The model each runtime sends reaches the upstream unchanged, so Agents can use
 different deployments behind the same origin. Agent Tasks never name a
