@@ -153,6 +153,9 @@ func certificateFailure(err error) bool {
 	if _, ok := errors.AsType[tls.AlertError](err); ok {
 		return true
 	}
+	if refusal, ok := errors.AsType[*net.OpError](err); ok && refusal.Op == "remote error" {
+		return true
+	}
 	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
 		return true
 	}
