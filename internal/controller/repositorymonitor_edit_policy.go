@@ -122,6 +122,7 @@ var (
 	repositoryMonitorEditTargetPattern   = regexp.MustCompile(`^[A-Za-z0-9._+@-]+(/[A-Za-z0-9._+@-]+)*$`)
 	repositoryMonitorEditTargetLocSuffix = regexp.MustCompile(`(:\d+(-\d+)?(:\d+)?|#L\d+(-L?\d+)?)$`)
 	repositoryMonitorInlineCodePattern   = regexp.MustCompile("`([^`\n]{1,256})`")
+	repositoryMonitorMarkdownLinkPattern = regexp.MustCompile(`\[([^\]\n]{1,256})\]\(([^)\s]{0,1000})(?:\s+"[^"\n]*")?\)`)
 )
 
 func repositoryMonitorNormalizeEditTarget(raw string) (string, bool) {
@@ -154,6 +155,7 @@ func repositoryMonitorIssueNamedPaths(title, body string) []string {
 	if len(text) > repositoryMonitorEditTargetScanLimit {
 		text = text[:repositoryMonitorEditTargetScanLimit]
 	}
+	text = repositoryMonitorMarkdownLinkPattern.ReplaceAllString(text, " $1 $2 ")
 	var candidates []string
 	for _, match := range repositoryMonitorInlineCodePattern.FindAllStringSubmatch(text, -1) {
 		raw := strings.TrimSpace(match[1])

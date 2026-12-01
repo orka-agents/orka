@@ -34,6 +34,16 @@ func TestRepositoryMonitorIssueNamedPaths(t *testing.T) {
 	if got := repositoryMonitorIssueNamedPaths("Retry on timeout", code); !slices.Equal(got, []string{"docs/guides/", ".github/ISSUE_TEMPLATE/bug.yml"}) {
 		t.Fatalf("named paths = %q, want only the explicit directory and the hidden-directory file", got)
 	}
+	linked := "Update [README.md](https://github.com/example/project/blob/main/README.md) using website/docs/contributing.md as context, " +
+		"see [the guide](docs/guide.md \"Guide\") and [`config/`](https://example.com/config/)."
+	if got := repositoryMonitorIssueNamedPaths("Docs refresh", linked); !slices.Equal(got, []string{"config/", "README.md", "website/docs/contributing.md", "docs/guide.md"}) {
+		t.Fatalf("named paths = %q, want link labels and relative destinations without URL destinations", got)
+	}
+	readme := &corev1alpha1.RepositoryMonitor{}
+	readme.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md"}
+	if policy := repositoryMonitorIssueImplementationEditPolicy(readme, &store.MonitorItem{Title: "Docs refresh", Body: linked}, nil); policy.noEditableTarget() || !slices.Equal(policy.EditableFiles, []string{"README.md"}) {
+		t.Fatalf("policy = %+v, want the linked README.md editable", policy)
+	}
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"internal/**"}
 	item := &store.MonitorItem{Title: "Retry on timeout", Body: "Use `http.Client` and `ctx.Err()` in `reconcile.go`."}
