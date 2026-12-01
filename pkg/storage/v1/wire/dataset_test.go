@@ -213,7 +213,7 @@ func TestServerRefusesReadsWhoseDescriptionWasSuperseded(t *testing.T) {
 	state := newRecordingProvider()
 	artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
 		gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
-	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts, DescriptionMaxAge: -1})
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
 	require.NoError(t, err)
 	client := wire.NewClient(serveInsecure(t, server), boundConfig)
 	require.NoError(t, server.Refresh(t.Context()))
