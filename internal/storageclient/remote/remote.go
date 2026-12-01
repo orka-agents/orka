@@ -30,18 +30,28 @@ const (
 	healthTimeout          = 5 * time.Second
 )
 
-var requiredFamilies = []string{
-	familyName[storagev1.HealthChecker](),
-	familyName[storagev1.ProviderDescriber](),
-	familyName[storagev1.ControllerEpochAdvancer](),
-	familyName[storagev1.WriteWatermarkStore](),
-	familyName[storagev1.OperationReceiptStore](),
-	familyName[storagev1.DatasetBindingStore](),
+var optionalFamilies = []string{
+	familyName[storagev1.GatewayDeliveryStore](),
+	familyName[storagev1.GatewayTaskCleanupReceiptStore](),
+	familyName[storagev1.GatewayTaskCleanupReceiptMaintenanceStore](),
+	familyName[storagev1.GatewaySessionCleanupCandidateStore](),
 }
 
 func familyName[F any]() string { return reflect.TypeFor[F]().Name() }
 
 func FamilyName[F any]() string { return familyName[F]() }
+
+func RequiredFamilies() []string {
+	return slices.DeleteFunc(wire.WiredFamilies(), func(family string) bool {
+		return slices.Contains(optionalFamilies, family)
+	})
+}
+
+func OptionalFamilies() []string { return slices.Clone(optionalFamilies) }
+
+func requiredAmong(families []string) []string {
+	return slices.DeleteFunc(RequiredFamilies(), func(family string) bool { return !slices.Contains(families, family) })
+}
 
 type Options struct {
 	Backend          string
@@ -211,7 +221,8 @@ func Open(ctx context.Context, options Options) (*Connection, error) {
 	}
 	connection.info, connection.server, connection.unserved = info, server, unserved
 	connection.provider = wire.NewProvider(wire.NewClient(conn, wire.ClientConfig{
-		Dataset: info.DatasetID, ServerRevision: int(server.ProtocolRevision), Bulk: bulk, Limits: info.Limits,
+		Dataset: info.DatasetID, ServerRevision: int(server.ProtocolRevision), Families: server.Families,
+		Bulk: bulk, Limits: info.Limits,
 	}))
 	connection.report(true)
 	success = true
@@ -284,12 +295,15 @@ func check(info storagev1.ProviderInfo, server wire.ServerInfo, options Options)
 	}
 	revision := int(min(server.ProtocolRevision, int64(wire.ProtocolRevision)))
 	unserved := wire.UnservedFamilies(revision)
-	for _, family := range requiredFamilies {
-		if slices.Contains(unserved, family) {
-			return nil, configError(storageconfig.ReasonAdapterIncompatible, backend,
-				fmt.Errorf("the adapter serves protocol revision %d, which does not serve the %s family every controller needs",
-					server.ProtocolRevision, family))
-		}
+	if missing := requiredAmong(unserved); len(missing) > 0 {
+		return nil, configError(storageconfig.ReasonAdapterIncompatible, backend,
+			fmt.Errorf("the adapter serves protocol revision %d, which does not serve the families every controller needs: %s",
+				server.ProtocolRevision, strings.Join(missing, ", ")))
+	}
+	if len(server.Families) == 0 {
+		return nil, configError(storageconfig.ReasonAdapterIncompatible, backend,
+			errors.New("the adapter declares no contract families, so its storage library predates this controller; "+
+				"rebuild it with the current library"))
 	}
 	for _, contract := range options.Contracts {
 		if !slices.Contains(info.Contracts, contract) {
@@ -299,9 +313,19 @@ func check(info storagev1.ProviderInfo, server wire.ServerInfo, options Options)
 			}
 		}
 	}
+	undeclared := slices.DeleteFunc(wire.WiredFamilies(), func(family string) bool {
+		return slices.Contains(server.Families, family)
+	})
+	if missing := requiredAmong(undeclared); len(missing) > 0 {
+		return nil, configError(storageconfig.ReasonAdapterWireIncomplete, backend,
+			fmt.Errorf("the adapter does not implement the families every controller needs: %s", strings.Join(missing, ", ")))
+	}
+	unserved = append(unserved, undeclared...)
+	slices.Sort(unserved)
+	unserved = slices.Compact(unserved)
 	if len(unserved) > 0 && !options.AllowPartialWire {
 		return nil, configError(storageconfig.ReasonAdapterWireIncomplete, backend,
-			fmt.Errorf("the storage wire does not carry the contract families %s; "+
+			fmt.Errorf("the adapter does not serve the contract families %s; "+
 				"set --storage-allow-partial-wire to run without them (experimental)", strings.Join(unserved, ", ")))
 	}
 	return unserved, nil

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,21 @@ func TestOpenFailureReasons(t *testing.T) {
 			options: atRevision(wire.ProtocolRevision-1, false)},
 		{name: "protocol revision below what a partial wire requires", reason: storageconfig.ReasonAdapterIncompatible,
 			mention: "ControllerEpochAdvancer", options: atRevision(3, true)},
+		{name: "older protocol revision without a family every controller needs", reason: storageconfig.ReasonAdapterIncompatible,
+			mention: "GatewayEventStore", options: atRevision(wire.ProtocolRevision-1, true)},
+		{name: "no declared families", reason: storageconfig.ReasonAdapterIncompatible, mention: "declares no contract families",
+			options: func(t *testing.T) remote.Options {
+				store := remotetest.OpenSQLite(t)
+				return partial(remotetest.Serve(t, remotetest.Config{State: store, Artifacts: store, DeclareNoFamilies: true}).Options())
+			}},
+		{name: "stubbed family every controller needs", reason: storageconfig.ReasonAdapterWireIncomplete,
+			mention: "does not implement the families every controller needs: OutboxPersistenceStore",
+			options: func(t *testing.T) remote.Options {
+				store := remotetest.OpenSQLite(t)
+				return partial(remotetest.Serve(t, remotetest.Config{
+					State: store, Artifacts: store, Unimplemented: []string{"EnqueueOutboxProjectionRecord"},
+				}).Options())
+			}},
 		{name: "contract part not served", reason: storageconfig.ReasonAdapterContractMissing, mention: storagev1.StateContract,
 			options: describedAs(func(info *storagev1.ProviderInfo) { info.Contracts = []string{storagev1.ArtifactsContract} })},
 	} {
@@ -181,20 +197,42 @@ func TestOpenFailureReasons(t *testing.T) {
 	}
 }
 
-func TestOpenAcceptsAnOlderProtocolOnAPartialWire(t *testing.T) {
+func TestOpenAcceptsAStubbedOptionalFamilyOnlyOnAPartialWire(t *testing.T) {
 	store := remotetest.OpenSQLite(t)
-	const older = int64(7)
-	adapter := remotetest.Serve(t, remotetest.Config{State: store, Artifacts: store, ProtocolRevision: older})
+	adapter := remotetest.Serve(t, remotetest.Config{
+		State: store, Artifacts: store, Unimplemented: []string{"GetGatewayDelivery"},
+	})
+	_, err := remote.Open(t.Context(), adapter.Options())
+	_ = requireReason(t, err, storageconfig.ReasonAdapterWireIncomplete)
+	require.ErrorContains(t, err, "GatewayDeliveryStore")
+
 	connection := open(t, partial(adapter.Options()))
 	unserved := connection.UnservedFamilies()
-	require.Equal(t, wire.UnservedFamilies(int(older)), unserved)
-	require.Greater(t, len(unserved), len(wire.UnservedFamilies(0)), "some family is newer than the older revision")
-	require.False(t, connection.Serves("SessionTurnRecordStore"))
+	require.Contains(t, unserved, "GatewayDeliveryStore")
+	require.Subset(t, unserved, wire.UnservedFamilies(0))
+	require.Len(t, unserved, len(wire.UnservedFamilies(0))+1)
+	require.False(t, connection.Serves("GatewayDeliveryStore"))
+	require.True(t, connection.Serves("GatewayEventStore"))
 
-	_, err := connection.Provider().GetSessionTurn(t.Context(), "turn-1")
+	_, err = connection.Provider().GetGatewayDelivery(t.Context(), "tenant-a", "delivery-1")
+	require.ErrorIs(t, err, storagev1.ErrIncompatible)
 	refusal, ok := errors.AsType[wire.UnservedFamilyError](err)
 	require.True(t, ok, "error %v", err)
-	require.Equal(t, wire.UnservedFamilyError{Family: "SessionTurnRecordStore", Method: "GetSessionTurn", ServerRevision: int(older)}, refusal)
+	require.Equal(t, wire.UnservedFamilyError{Family: "GatewayDeliveryStore", Method: "GetGatewayDelivery", Undeclared: true}, refusal)
+}
+
+func TestRequiredFamiliesCoverEveryWiredFamilyButTheOptionalOnes(t *testing.T) {
+	required, optional := remote.RequiredFamilies(), remote.OptionalFamilies()
+	for _, family := range wire.WiredFamilies() {
+		require.NotEqual(t, slices.Contains(required, family), slices.Contains(optional, family), family)
+	}
+	for _, family := range []string{
+		"OutboxPersistenceStore", "GatewayEventStore", "SessionTurnRecordStore", "TaskDataFenceStore",
+		"RepositoryMonitorStore", "ArtifactStore", "DatasetBindingStore",
+	} {
+		require.Contains(t, required, family)
+	}
+	require.Subset(t, wire.WiredFamilies(), optional)
 }
 
 func TestOpenGivesUpOnAnUnreachableAdapter(t *testing.T) {

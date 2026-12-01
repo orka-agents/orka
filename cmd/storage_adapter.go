@@ -37,7 +37,6 @@ func partialWireFeatures(ahpAPI, githubSignIn, connectors, gateway bool) []stora
 			remote.FamilyName[storagev1.SealedConnectorConsentStore](),
 		}},
 		{flag: "--gateway-enabled", enabled: gateway, families: []string{
-			remote.FamilyName[storagev1.GatewayEventStore](),
 			remote.FamilyName[storagev1.GatewayDeliveryStore](),
 			remote.FamilyName[storagev1.GatewayTaskCleanupReceiptStore](),
 			remote.FamilyName[storagev1.GatewayTaskCleanupReceiptMaintenanceStore](),
@@ -67,8 +66,8 @@ func requireFeatureFamilies(serves func(family string) bool, backend string, fea
 	}
 	return &storageconfig.Error{
 		Reason: storageconfig.ReasonAdapterWireIncomplete, Backend: backend,
-		Err: fmt.Errorf("the storage wire does not carry the families enabled features need (%s); "+
-			"disable those features or use an adapter whose wire carries them", strings.Join(refused, "; ")),
+		Err: fmt.Errorf("the adapter does not serve the families enabled features need (%s); "+
+			"disable those features or use an adapter that serves them", strings.Join(refused, "; ")),
 	}
 }
 
