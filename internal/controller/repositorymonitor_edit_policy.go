@@ -349,8 +349,6 @@ func repositoryMonitorNoEditableTargetSummary(subject string, policy repositoryM
 }
 
 func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, policy repositoryMonitorEditPolicy) error {
-	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-	item.SkipReason = repositoryMonitorNoEditableTargetReason
 	metadata := map[string]any{
 		repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation,
 		eventReasonField:                    repositoryMonitorNoEditableTargetReason,
@@ -374,10 +372,12 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorIssueImplementation
 		ActionKind:     repositoryMonitorIssueActionImplementation,
 		Summary:        repositoryMonitorNoEditableTargetSummary("Implementation", policy),
 	}
-	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); err != nil {
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorNoEditableTargetReason); err != nil {
 		return err
 	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = repositoryMonitorNoEditableTargetReason
+	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); err != nil {
 		return err
 	}
 	return r.Store.UpsertMonitorItem(ctx, item)

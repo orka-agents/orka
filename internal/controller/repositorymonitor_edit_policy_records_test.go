@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,5 +126,123 @@ func TestRepositoryMonitorImplementationEditPolicyUsesCurrentSnapshotRecords(t *
 				t.Fatalf("prompt edit policy = %+v, want editable %q and read-only %q", policy, tt.wantEditable, tt.wantReadOnly)
 			}
 		})
+	}
+}
+
+type repositoryMonitorFailingImplementActionStore struct {
+	store.RepositoryMonitorStore
+	failures int
+}
+
+func (s *repositoryMonitorFailingImplementActionStore) failImplement(action *store.WorkAction) error {
+	if s.failures > 0 && action.DesiredAction == store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionImplementation) {
+		s.failures--
+		return errors.New("work action store unavailable")
+	}
+	return nil
+}
+
+func (s *repositoryMonitorFailingImplementActionStore) CreateWorkAction(ctx context.Context, action *store.WorkAction) error {
+	if err := s.failImplement(action); err != nil {
+		return err
+	}
+	return s.RepositoryMonitorStore.CreateWorkAction(ctx, action)
+}
+
+func (s *repositoryMonitorFailingImplementActionStore) UpdateWorkAction(ctx context.Context, action *store.WorkAction) error {
+	if err := s.failImplement(action); err != nil {
+		return err
+	}
+	return s.RepositoryMonitorStore.UpdateWorkAction(ctx, action)
+}
+
+func TestRepositoryMonitorPlanIngestionRetriesAFailedImplementationRefusal(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := &repositoryMonitorFailingImplementActionStore{RepositoryMonitorStore: setupControllerSQLiteStore(t)}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/42/comments":
+			posts++
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/4242":
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":4242,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4242"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	monitor, secret := repositoryMonitorInventoryTestObjects("plan-refusal-retry")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md"}
+	configureRepositoryMonitorTestWriteCredentials(monitor)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
+		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, State: "open",
+		Title: "Contributing guide is out of date", Body: "Update `website/docs/contributing.md` to match the new process.", SnapshotDigest: "sha256:plan-refusal",
+		WorkflowPhase: repositoryMonitorIssuePhasePlanQueued, LastActionKind: repositoryMonitorIssueActionPlan, LastActionTaskName: "plan-task-42"}
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := &store.CommandEvent{ID: "cmd-plan-refusal-retry", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconciler.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, command, repositoryMonitorIssueKind, 42, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusRunning, repositoryMonitorIssuePhasePlanQueued, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	plan := &store.ActionRecord{ID: "plan-42", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, SnapshotDigest: item.SnapshotDigest,
+		ActionKind: repositoryMonitorIssueActionPlan, Verdict: "ready", CommandEventID: command.ID, TaskName: "plan-task-42", PayloadJSON: `{"allowedFiles":[".github/ISSUE_TEMPLATE/bug_report.yml"]}`, CreatedAt: time.Now()}
+	if err := monitorStore.CreateActionRecord(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	apply := func() error {
+		current, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "42")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = reconciler.applyIssueActionRecord(ctx, monitor, current, plan, nil)
+		return err
+	}
+
+	monitorStore.failures = 1
+	if err := apply(); err == nil {
+		t.Fatal("applyIssueActionRecord() succeeded with a failing implement work action write")
+	}
+	if err := apply(); err != nil {
+		t.Fatalf("retry applyIssueActionRecord() error = %v", err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionImplementation)))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != repositoryMonitorNoEditableTargetReason {
+		t.Fatalf("implement work action = %#v err=%v, want blocked with %s after the retry", action, err, repositoryMonitorNoEditableTargetReason)
+	}
+	stored, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "42")
+	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || stored.SkipReason != repositoryMonitorNoEditableTargetReason {
+		t.Fatalf("stored item = %#v err=%v, want blocked with %s", stored, err, repositoryMonitorNoEditableTargetReason)
+	}
+	if refused := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorIssueActionRefused); len(refused) != 1 {
+		t.Fatalf("issue_action_refused events = %#v, want one across the retry", refused)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 1 {
+		t.Fatalf("status comment posts = %d, want one across the retry", posts)
 	}
 }
