@@ -45,28 +45,51 @@ type PartialProvider interface {
 }
 
 func implementedFamilies(state storagev1.StateProvider, artifacts storagev1.ArtifactProvider) ([]string, error) {
-	unimplemented := map[string]bool{}
-	for _, provider := range []any{state, artifacts} {
-		partial, ok := provider.(PartialProvider)
-		if !ok {
-			continue
-		}
-		for _, name := range partial.UnimplementedMethods() {
-			if _, known := storagev1.LookupMethod(name); !known {
-				return nil, fmt.Errorf("storage provider reports %q as unimplemented, which is not a contract method", name)
-			}
-			unimplemented[name] = true
-		}
+	stateStubs, err := stubbedMethods(state)
+	if err != nil {
+		return nil, err
+	}
+	artifactStubs, err := stubbedMethods(artifacts)
+	if err != nil {
+		return nil, err
+	}
+	ownerStubs := artifactStubs
+	if state != nil {
+		ownerStubs = stateStubs
 	}
 	missing := map[string]bool{}
 	for _, m := range methodsByFullName {
-		withoutProvider := (m.contract == storagev1.StateContract && state == nil) ||
-			(m.contract == storagev1.ArtifactsContract && artifacts == nil)
-		if withoutProvider || unimplemented[m.name] {
+		var stubbed bool
+		switch {
+		case m.contract == storagev1.StateContract:
+			stubbed = state == nil || stateStubs[m.name]
+		case m.contract == storagev1.ArtifactsContract:
+			stubbed = artifacts == nil || artifactStubs[m.name]
+		case m == &methodHealthCheck:
+			stubbed = stateStubs[m.name] || artifactStubs[m.name]
+		default:
+			stubbed = ownerStubs[m.name]
+		}
+		if stubbed {
 			missing[m.family] = true
 		}
 	}
 	return slices.DeleteFunc(WiredFamilies(), func(family string) bool { return missing[family] }), nil
+}
+
+func stubbedMethods(provider any) (map[string]bool, error) {
+	stubs := map[string]bool{}
+	partial, ok := provider.(PartialProvider)
+	if !ok {
+		return stubs, nil
+	}
+	for _, name := range partial.UnimplementedMethods() {
+		if _, known := storagev1.LookupMethod(name); !known {
+			return nil, fmt.Errorf("storage provider reports %q as unimplemented, which is not a contract method", name)
+		}
+		stubs[name] = true
+	}
+	return stubs, nil
 }
 
 type UnservedFamilyError struct {
