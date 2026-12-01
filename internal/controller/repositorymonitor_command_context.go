@@ -53,9 +53,6 @@ func SanitizeRepositoryMonitorCommandContext(raw string) RepositoryMonitorComman
 	return RepositoryMonitorCommandContext{Text: text, Truncated: truncated, Digest: repositoryMonitorCommandContextDigest(text)}
 }
 
-// sanitizeRepositoryMonitorUntrustedText removes hidden HTML comments, images,
-// links and URLs, strips control and format runes, redacts credentials, and
-// bounds the result to maxLines lines and maxBytes bytes.
 func sanitizeRepositoryMonitorUntrustedText(raw string, maxLines, maxBytes int) (string, bool) {
 	truncated := false
 	if len(raw) > repositoryMonitorCommandContextRawBytes {

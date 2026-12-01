@@ -738,7 +738,6 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	}
 	snapshot := command.IssueSnapshotDigest
 	if command.Intent == commandIntentAsk {
-		// Asks with different text are different work; identical ones coalesce.
 		digest, _ := extra[controller.RepositoryMonitorCommandContextDigestMetadataKey].(string)
 		snapshot += "|ask:" + digest
 	}

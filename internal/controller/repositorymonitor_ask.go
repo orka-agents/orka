@@ -27,18 +27,11 @@ import (
 const (
 	repositoryMonitorCommandIntentAsk = "ask"
 
-	// repositoryMonitorAskMaxActive bounds concurrently running ask Tasks per monitor.
-	repositoryMonitorAskMaxActive = 2
-	// repositoryMonitorAskListLimit bounds the accepted asks one reconcile handles.
-	repositoryMonitorAskListLimit = 50
-	// repositoryMonitorAskAnswerMaxBytes bounds the posted answer.
-	repositoryMonitorAskAnswerMaxBytes = 8 * 1024
-	// repositoryMonitorAskAnswerMaxLines bounds the posted answer.
-	repositoryMonitorAskAnswerMaxLines = 200
-	// repositoryMonitorAskTargetBodyRunes bounds the issue body in the ask prompt.
-	repositoryMonitorAskTargetBodyRunes = 16 * 1024
-	// repositoryMonitorAskReviewContextMaxBytes bounds the pull request change
-	// set embedded in the ask prompt.
+	repositoryMonitorAskMaxActive             = 2
+	repositoryMonitorAskListLimit             = 50
+	repositoryMonitorAskAnswerMaxBytes        = 8 * 1024
+	repositoryMonitorAskAnswerMaxLines        = 200
+	repositoryMonitorAskTargetBodyRunes       = 16 * 1024
 	repositoryMonitorAskReviewContextMaxBytes = 256 << 10
 	repositoryMonitorAskTaskTimeout           = 15 * time.Minute
 	repositoryMonitorAskTaskPriority          = int32(700)
@@ -53,34 +46,24 @@ const (
 	repositoryMonitorAskBaseBranchField     = "baseBranch"
 )
 
-// repositoryMonitorAskTarget is the issue or pull request an ask is about,
-// read from GitHub when its Task is created.
 type repositoryMonitorAskTarget struct {
-	Kind       string
-	Number     int64
-	Title      string
-	Body       string
-	HTMLURL    string
-	BaseBranch string
-	BaseSHA    string
-	HeadSHA    string
-	GitRepo    string
-	pr         *repositoryMonitorPullRequest
-	// reviewContext is the pull request's SHA-bound change set, read by the
-	// controller; it is nil for an issue.
+	Kind          string
+	Number        int64
+	Title         string
+	Body          string
+	HTMLURL       string
+	BaseBranch    string
+	BaseSHA       string
+	HeadSHA       string
+	GitRepo       string
+	pr            *repositoryMonitorPullRequest
 	reviewContext *repositoryMonitorReviewContext
 }
 
-// errRepositoryMonitorAskTarget marks a target an ask can never run against.
 type errRepositoryMonitorAskTarget struct{ reason string }
 
 func (e *errRepositoryMonitorAskTarget) Error() string { return e.reason }
 
-// reconcileRepositoryMonitorAskCommands advances accepted ask commands: it
-// starts a read-only Task for each queued ask, up to
-// repositoryMonitorAskMaxActive at a time, and posts the answer of each
-// finished Task as one reply comment. It reports whether asks remain pending.
-//
 //nolint:gocyclo // Each ask state transition is explicit so the reply stays at most once.
 func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository string) (bool, error) {
 	if r.Store == nil || monitor == nil {
@@ -95,18 +78,12 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 	if err != nil {
 		return false, err
 	}
-	// A Task created before its action was marked running (a failed status
-	// write or a restart) is live but unrecorded; it still holds a slot.
 	unrecorded, err := r.countUnrecordedRepositoryMonitorAskTasks(ctx, monitor, running)
 	if err != nil {
 		return false, err
 	}
 	active := len(running) + unrecorded
-	// Accepted asks beyond this page are handled by a later pass, so they keep
-	// the monitor requeuing even when every ask on this page settles now.
 	pending := strings.TrimSpace(nextCursor) != ""
-	// Finish running asks first, wherever their commands fall in the page,
-	// so a backlog of queued asks can never starve the ones holding slots.
 	handled := map[string]struct{}{}
 	for i := range running {
 		action := &running[i]
@@ -152,8 +129,6 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 				pending = true
 				continue
 			}
-			// A Task an earlier pass created for this ask already holds a
-			// counted slot, so adopting it needs no free capacity.
 			adopted, err := r.adoptRepositoryMonitorAskTask(ctx, monitor, command, action, owner, repository)
 			var targetErr *errRepositoryMonitorAskTarget
 			switch {
@@ -183,8 +158,6 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 			case err != nil:
 				logger.Error(err, "failed to start repository monitor ask", commandEventIDField, command.ID)
 				pending = true
-				// The Task may exist even though the ask is not recorded as
-				// running, so it keeps its slot for the rest of this pass.
 				active++
 			case started:
 				active++
@@ -209,8 +182,6 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 	return pending, nil
 }
 
-// finishRepositoryMonitorAskCommand settles the ask's work action, when one is
-// given, and marks its command processed so it is never picked up again.
 func (r *RepositoryMonitorReconciler) finishRepositoryMonitorAskCommand(ctx context.Context, command *store.CommandEvent, action *store.WorkAction, status, reason string) error {
 	now := time.Now()
 	if action != nil && status != "" {
@@ -243,9 +214,6 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	if agent == nil || strings.TrimSpace(agent.Name) == "" {
 		return false, &errRepositoryMonitorAskTarget{reason: "spec.agents.researcher is not configured"}
 	}
-	// The researcher must pass the same read-only checks as the issue
-	// workflow's research phase, even when that phase or issue monitoring is
-	// disabled and the monitor-level validation skips it.
 	reason, message, err := r.validateRepositoryMonitorIssueReadOnlyAgent(ctx, monitor, "researcher", agent)
 	if err != nil {
 		return false, err
@@ -266,8 +234,6 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 		return false, err
 	}
 	if target.pr != nil {
-		// A drifted head fails here and is retried against the new head on a
-		// later pass; GitHub read failures leave the context marked unavailable.
 		reviewContext, err := r.buildRepositoryMonitorReviewContext(ctx, owner, repository, token, *target.pr)
 		if err != nil {
 			return false, err
@@ -285,7 +251,6 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	}
 	if err := r.Create(ctx, task); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			// Created since the recovery check above; the next pass adopts it.
 			return false, fmt.Errorf("ask Task %s/%s appeared while starting the ask", task.Namespace, task.Name)
 		}
 		return false, err
@@ -293,9 +258,6 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	return true, r.markRepositoryMonitorAskRunning(ctx, command, action, task, usageWorkID)
 }
 
-// markRepositoryMonitorAskRunning links the ask to its Task. The target SHA
-// comes from the Task's frozen workspace, so a recovered Task is recorded with
-// the commit it actually reads.
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorAskRunning(ctx context.Context, command *store.CommandEvent, action *store.WorkAction, task *corev1alpha1.Task, usageWorkID string) error {
 	if err := r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentAsk, repositoryMonitorAskUsagePRNumber(command)); err != nil {
 		return err
@@ -317,8 +279,6 @@ func repositoryMonitorAskUsagePRNumber(command *store.CommandEvent) int64 {
 	return 0
 }
 
-// adoptRepositoryMonitorAskTask records a queued ask as running on the Task an
-// earlier pass created for it, if there is one.
 func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorAskTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository string) (bool, error) {
 	existing, err := r.recoverRepositoryMonitorAskTask(ctx, monitor, command, owner, repository)
 	if err != nil || existing == nil {
@@ -334,13 +294,6 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorAskTask(ctx context.
 	return true, nil
 }
 
-// recoverRepositoryMonitorAskTask returns the ask's Task when one already
-// exists, which happens when an earlier pass created it but did not record the
-// ask as running. The Task is adopted from its own frozen input, not rebuilt
-// from live GitHub data or the current configuration, once it is shown to be
-// owned by this monitor and to keep the ask's read-only contract. An owned
-// Task that breaks the contract is deleted and the ask retried after it is
-// gone; a Task this monitor does not own blocks the ask.
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string) (*corev1alpha1.Task, error) {
 	var existing corev1alpha1.Task
 	name := repositoryMonitorAskTaskName(monitor, command)
@@ -364,10 +317,6 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx contex
 	return nil, fmt.Errorf("ask Task %s/%s does not keep the ask's read-only contract; retrying after it is deleted", existing.Namespace, existing.Name)
 }
 
-// repositoryMonitorAskTaskKeepsContract reports whether task is this ask's
-// read-only Task. Only the frozen target input (prompt, agent, and the
-// workspace repository, commit, branch, and read credential) may differ from
-// a freshly built ask Task.
 func repositoryMonitorAskTaskKeepsContract(monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string, task *corev1alpha1.Task) bool {
 	if task.Spec.AgentRef == nil || strings.TrimSpace(task.Spec.AgentRef.Name) == "" || task.Spec.Workspace == nil {
 		return false
@@ -385,8 +334,6 @@ func repositoryMonitorAskTaskKeepsContract(monitor *corev1alpha1.RepositoryMonit
 	return validateRepositoryMonitorRecoveredIssueActionTask(monitor, expected, actual) == nil
 }
 
-// countUnrecordedRepositoryMonitorAskTasks counts this monitor's unfinished
-// ask Tasks that no running ask action links to.
 func (r *RepositoryMonitorReconciler) countUnrecordedRepositoryMonitorAskTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, running []store.WorkAction) (int, error) {
 	var tasks corev1alpha1.TaskList
 	if err := r.List(ctx, &tasks, client.InNamespace(monitor.Namespace), client.MatchingLabels{
@@ -412,8 +359,6 @@ func (r *RepositoryMonitorReconciler) countUnrecordedRepositoryMonitorAskTasks(c
 	return count, nil
 }
 
-// repositoryMonitorAskTarget reads the ask's issue or pull request and checks
-// that it is still open and in the monitor's scope.
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) (*repositoryMonitorAskTarget, error) {
 	switch command.Kind {
 	case repositoryMonitorPullRequestKind:
@@ -470,8 +415,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 	}
 }
 
-// repositoryMonitorAskFetchError makes a missing target permanent and leaves
-// other GitHub failures to be retried.
 func repositoryMonitorAskFetchError(err error) error {
 	var apiErr *repositoryMonitorGitHubAPIError
 	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusGone) {
@@ -569,9 +512,6 @@ func buildRepositoryMonitorAskPrompt(monitor *corev1alpha1.RepositoryMonitor, ow
 	return fmt.Sprintf("%s\n\n%s\n\nInput:\n%s%s\n\nReturn exactly one JSON object matching this schema example:\n%s\n", repositoryMonitorAskInstruction, repositoryMonitorAskGuidance, string(payloadJSON), changeSet, repositoryMonitorAskSchema)
 }
 
-// completeRepositoryMonitorAsk posts the answer of a finished ask Task. The
-// reply is attempted at most once: a mutation record left from an earlier
-// attempt settles the ask without posting again.
 func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository string) (bool, error) {
 	var task corev1alpha1.Task
 	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: action.TaskName}, &task); err != nil {
@@ -643,8 +583,6 @@ func repositoryMonitorAskReplyMutationID(command *store.CommandEvent) string {
 	return "ghmut-" + repositoryMonitorShortHash(command.ID+"|ask_reply")
 }
 
-// repositoryMonitorAskAnswer extracts and sanitizes the answer from an ask
-// Task result.
 func repositoryMonitorAskAnswer(raw string) (string, bool) {
 	object := repositoryMonitorFirstJSONObject(raw)
 	if object == "" {
@@ -659,11 +597,6 @@ func repositoryMonitorAskAnswer(raw string) (string, bool) {
 	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
 }
 
-// renderRepositoryMonitorAskReply renders the reply comment. The answer is
-// placed in a fenced code block longer than any backtick run it contains, so
-// no Markdown in it renders: no mention notifies anyone, no reference links
-// another issue, and no link, image, or HTML is shown. The first line is
-// controller text, so the reply can never itself parse as a command.
 func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, answer string, truncated bool) string {
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
@@ -679,8 +612,6 @@ func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, reposit
 	return b.String()
 }
 
-// repositoryMonitorAskCommentURL keeps the command comment's link only when it
-// is a comment URL in the monitored repository.
 func repositoryMonitorAskCommentURL(raw, owner, repository string) string {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Scheme != urlSchemeHTTPS || !strings.EqualFold(parsed.Host, "github.com") || parsed.RawQuery != "" || parsed.User != nil {

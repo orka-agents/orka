@@ -526,8 +526,6 @@ func TestRepositoryMonitorAskRejectsResearcherThatIsNotReadOnly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newAskTestEnv(t)
-			// With issue monitoring off, monitor-level validation never
-			// checks the researcher.
 			env.monitor.Spec.Targets.Issues.Enabled = false
 			agent := repositoryMonitorControllerTestAgent("ask-researcher", corev1alpha1.AgentRuntimeClaude, "")
 			configure(agent)
@@ -547,7 +545,6 @@ func TestRepositoryMonitorAskRejectsResearcherThatIsNotReadOnly(t *testing.T) {
 	}
 }
 
-// askFailingRunningStore fails every write that would record an ask as running.
 type askFailingRunningStore struct {
 	store.RepositoryMonitorStore
 	fail bool
@@ -606,8 +603,6 @@ func TestRepositoryMonitorAskRecoversItsTaskFromFrozenInput(t *testing.T) {
 	if err := env.reconciler.Create(context.Background(), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	// The pull request has since moved to head-sha and the researcher changed;
-	// the existing Task is adopted with the commit it actually reads.
 	env.reconcile(t)
 	if tasks := env.tasks(t); len(tasks) != 1 {
 		t.Fatalf("tasks = %d, want the existing Task only", len(tasks))
