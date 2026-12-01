@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -451,6 +452,35 @@ func TestRepositoryMonitorAskIssueOutsideLabelScopeIsBlocked(t *testing.T) {
 				t.Fatal("an issue outside the monitor's labels must not get an ask Task")
 			}
 			if action := env.action(t, "cmd-ask-scope"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+				t.Fatalf("action = %#v, want blocked", action)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorAskOnAStoppedTargetIsBlocked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind   string
+		number int64
+	}{
+		"issue":        {repositoryMonitorIssueKind, 77},
+		"pull request": {repositoryMonitorPullRequestKind, 88},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			if err := env.store.UpsertMonitorItem(context.Background(), &store.MonitorItem{
+				MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Kind: tc.kind,
+				ItemKey: strconv.FormatInt(tc.number, 10), Number: tc.number, State: repositoryMonitorItemStateOpen,
+				SkipReason: repositoryMonitorIssueSkipStoppedByCommand,
+			}); err != nil {
+				t.Fatalf("UpsertMonitorItem() error = %v", err)
+			}
+			env.addAsk(t, "cmd-ask-stopped", tc.kind, tc.number, "summarize")
+			env.reconcile(t)
+			if len(env.tasks(t)) != 0 {
+				t.Fatal("a stopped target must not get an ask Task")
+			}
+			if action := env.action(t, "cmd-ask-stopped"); action.Status != repositoryMonitorWorkActionStatusBlocked {
 				t.Fatalf("action = %#v, want blocked", action)
 			}
 		})

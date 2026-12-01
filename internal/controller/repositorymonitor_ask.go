@@ -384,6 +384,13 @@ func (r *RepositoryMonitorReconciler) countUnrecordedRepositoryMonitorAskTasks(c
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) (*repositoryMonitorAskTarget, error) {
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, command.Kind, strconv.FormatInt(command.Number, 10))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil && item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return nil, &errRepositoryMonitorAskTarget{reason: "target was stopped by a command"}
+	}
 	switch command.Kind {
 	case repositoryMonitorPullRequestKind:
 		pr, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, command.Number)
