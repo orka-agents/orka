@@ -2591,7 +2591,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		item.StatusCommentID = mutation.ExternalID
 		item.StatusCommentURL = mutation.GitHubURL
-		return r.Store.UpsertMonitorItem(ctx, item)
+		return r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -2622,7 +2622,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 		if method == http.MethodPatch && resp.StatusCode == http.StatusNotFound {
 			item.StatusCommentID = ""
 			item.StatusCommentURL = ""
-			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+			if err := r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item); err != nil {
 				return err
 			}
 			return r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record)
@@ -2649,10 +2649,20 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
 		return err
 	}
-	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+	return r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item)
+}
+
+func (r *RepositoryMonitorReconciler) saveRepositoryMonitorIssueStatusCommentReceipt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) error {
+	stored, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, strconv.FormatInt(item.Number, 10))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	stored.StatusCommentID = item.StatusCommentID
+	stored.StatusCommentURL = item.StatusCommentURL
+	return r.Store.UpsertMonitorItem(ctx, stored)
 }
 
 func renderRepositoryMonitorIssueStatusComment(item *store.MonitorItem, record *store.ActionRecord) string {

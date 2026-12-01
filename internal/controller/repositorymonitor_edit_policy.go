@@ -374,14 +374,16 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorIssueImplementation
 		ActionKind:     repositoryMonitorIssueActionImplementation,
 		Summary:        repositoryMonitorNoEditableTargetSummary("Implementation", policy),
 	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorNoEditableTargetReason); err != nil {
+	blocked := *item
+	blocked.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	blocked.SkipReason = repositoryMonitorNoEditableTargetReason
+	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, &blocked, record); err != nil {
 		return err
 	}
-	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-	item.SkipReason = repositoryMonitorNoEditableTargetReason
-	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); err != nil {
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, blocked.WorkflowPhase, "", blocked.SkipReason); err != nil {
 		return err
 	}
+	*item = blocked
 	return r.Store.UpsertMonitorItem(ctx, item)
 }
 

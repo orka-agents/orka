@@ -246,3 +246,151 @@ func TestRepositoryMonitorPlanIngestionRetriesAFailedImplementationRefusal(t *te
 		t.Fatalf("status comment posts = %d, want one across the retry", posts)
 	}
 }
+
+func TestRepositoryMonitorIssueStatusCommentSavesOnlyItsReceipt(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var id string
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/42/comments":
+			id = "4242"
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/43/comments":
+			id = "4343"
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":` + id + `,"html_url":"https://github.com/orka-agents/orka/issues/1#issuecomment-` + id + `"}`))
+	}))
+	t.Cleanup(server.Close)
+	monitor := repositoryMonitorReviewIngestTestMonitor("status-comment-receipt")
+	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestForgeCredential}
+	forgeSecret := repositoryMonitorControllerTestSecret(repositoryMonitorTestForgeCredential, map[string][]byte{repositoryMonitorTokenKey: []byte("forge-token")})
+	reconciler := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build(), Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+	record := func(id string) *store.ActionRecord {
+		return &store.ActionRecord{ID: id, ActionKind: repositoryMonitorIssueActionImplementation, Summary: "Implementation was not started."}
+	}
+
+	saved := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, State: "open",
+		WorkflowPhase: repositoryMonitorIssuePhasePlanned, LastActionID: "plan-1"}
+	if err := monitorStore.UpsertMonitorItem(ctx, saved); err != nil {
+		t.Fatal(err)
+	}
+	rendered := *saved
+	rendered.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	rendered.LastActionID = "plan-2"
+	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, &rendered, record("receipt-saved")); err != nil || rendered.StatusCommentID != "4242" {
+		t.Fatalf("upsert status comment err=%v id=%q, want the posted comment", err, rendered.StatusCommentID)
+	}
+	got, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "42")
+	if err != nil || got.WorkflowPhase != repositoryMonitorIssuePhasePlanned || got.LastActionID != "plan-1" || got.StatusCommentID != "4242" {
+		t.Fatalf("stored item = %#v err=%v, want only the comment receipt saved", got, err)
+	}
+
+	unsaved := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "43", Number: 43, State: "open", WorkflowPhase: repositoryMonitorIssuePhaseBlocked}
+	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, unsaved, record("receipt-unsaved")); err != nil || unsaved.StatusCommentID != "4343" {
+		t.Fatalf("upsert status comment for an unsaved item err=%v id=%q, want the receipt kept on the item", err, unsaved.StatusCommentID)
+	}
+	if _, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "43"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unsaved item lookup err = %v, want it left for the caller to save", err)
+	}
+}
+
+func TestRepositoryMonitorImplementationRefusalRetriesAFailedStatusComment(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	requests, posts := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodPost || r.URL.Path != "/repos/orka-agents/orka/issues/42/comments" {
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		requests++
+		if requests == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"message":"unavailable"}`))
+			return
+		}
+		posts++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":4242,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4242"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	monitor := repositoryMonitorReviewIngestTestMonitor("refusal-comment-retry")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+	monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = []string{"README.md"}
+	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestForgeCredential}
+	forgeSecret := repositoryMonitorControllerTestSecret(repositoryMonitorTestForgeCredential, map[string][]byte{repositoryMonitorTokenKey: []byte("forge-token")})
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, State: "open",
+		Title: "Contributing guide is out of date", Body: "Update `website/docs/contributing.md` to match the new process.", SnapshotDigest: "sha256:comment-retry", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered}
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := &store.CommandEvent{ID: "cmd-refusal-comment-retry", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 42, Source: "label", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatal(err)
+	}
+	loadItem := func() *store.MonitorItem {
+		current, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "42")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return current
+	}
+	attempt := func(runID string) error {
+		run := &store.MonitorRun{ID: runID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 42, StartedAt: time.Now()}
+		_, err := reconciler.processIssueCommandRun(ctx, monitor, run, loadItem(), "orka-agents", "orka")
+		return err
+	}
+
+	if err := attempt("run-first"); err == nil {
+		t.Fatal("processIssueCommandRun() succeeded with a failing status comment request")
+	}
+	if terminal, err := reconciler.repositoryMonitorCommandWorkActionTerminal(ctx, monitor, *command); err != nil || terminal {
+		t.Fatalf("command terminal = %v err=%v after a failed status comment, want the command left to retry", terminal, err)
+	}
+	if stored := loadItem(); stored.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
+		t.Fatalf("stored item = %#v, want it unblocked until the refusal completes", stored)
+	}
+	if err := attempt("run-retry"); err != nil {
+		t.Fatalf("retry processIssueCommandRun() error = %v", err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionImplementation)))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != repositoryMonitorNoEditableTargetReason {
+		t.Fatalf("implement work action = %#v err=%v, want blocked with %s after the retry", action, err, repositoryMonitorNoEditableTargetReason)
+	}
+	if stored := loadItem(); stored.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || stored.SkipReason != repositoryMonitorNoEditableTargetReason || stored.StatusCommentID != "4242" {
+		t.Fatalf("stored item = %#v, want blocked with %s and the status comment", stored, repositoryMonitorNoEditableTargetReason)
+	}
+	if refused := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorIssueActionRefused); len(refused) != 1 {
+		t.Fatalf("issue_action_refused events = %#v, want one across the retry", refused)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 1 {
+		t.Fatalf("status comment posts = %d (requests %d), want one after the failed request", posts, requests)
+	}
+}
