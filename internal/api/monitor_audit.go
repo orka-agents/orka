@@ -83,17 +83,9 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenRepositoryMonitor(c, "listRepositoryMonitorAudit", monitor); err != nil {
 		return err
 	}
-	now := repositoryMonitorAuditNow().UTC()
-	since, err := parseRepositoryMonitorAuditTime(c.Query("since"), now)
+	cursor, since, until, err := repositoryMonitorAuditWindow(c, repositoryMonitorAuditNow().UTC())
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid since: "+err.Error())
-	}
-	until, err := parseRepositoryMonitorAuditTime(c.Query("until"), now)
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid until: "+err.Error())
-	}
-	if !since.IsZero() && !until.IsZero() && !since.Before(until) {
-		return fiber.NewError(fiber.StatusBadRequest, "since must be before until")
+		return err
 	}
 	limit, err := strconv.Atoi(c.Query("limit", "50"))
 	if err != nil || limit < 1 || limit > repositoryMonitorAuditMaxLimit {
@@ -102,17 +94,6 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 	decisions, err := parseRepositoryMonitorAuditDecisions(c.Query("decision"))
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
-	}
-
-	cursor := ""
-	if token := monitorListCursor(c); token != "" {
-		page, err := decodeRepositoryMonitorAuditPage(token)
-		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid continue token")
-		}
-		cursor, since, until = page.Cursor, page.Since, page.Until
-	} else if until.IsZero() {
-		until = now
 	}
 
 	joiner := &repositoryMonitorAuditJoiner{store: h.repositoryMonitorStore, namespace: namespace, monitorName: monitor.Name}
@@ -152,6 +133,31 @@ func (h *Handlers) ListRepositoryMonitorAudit(c fiber.Ctx) error {
 		next = token
 	}
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
+}
+
+func repositoryMonitorAuditWindow(c fiber.Ctx, now time.Time) (string, time.Time, time.Time, error) {
+	if token := monitorListCursor(c); token != "" {
+		page, err := decodeRepositoryMonitorAuditPage(token)
+		if err != nil {
+			return "", time.Time{}, time.Time{}, fiber.NewError(fiber.StatusBadRequest, "invalid continue token")
+		}
+		return page.Cursor, page.Since, page.Until, nil
+	}
+	since, err := parseRepositoryMonitorAuditTime(c.Query("since"), now)
+	if err != nil {
+		return "", time.Time{}, time.Time{}, fiber.NewError(fiber.StatusBadRequest, "invalid since: "+err.Error())
+	}
+	until, err := parseRepositoryMonitorAuditTime(c.Query("until"), now)
+	if err != nil {
+		return "", time.Time{}, time.Time{}, fiber.NewError(fiber.StatusBadRequest, "invalid until: "+err.Error())
+	}
+	if !since.IsZero() && !until.IsZero() && !since.Before(until) {
+		return "", time.Time{}, time.Time{}, fiber.NewError(fiber.StatusBadRequest, "since must be before until")
+	}
+	if until.IsZero() {
+		until = now
+	}
+	return "", since, until, nil
 }
 
 func encodeRepositoryMonitorAuditPage(page repositoryMonitorAuditPage) (string, error) {
