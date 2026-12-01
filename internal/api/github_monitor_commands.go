@@ -114,9 +114,6 @@ func repositoryMonitorAcceptsLabelCommand(monitor *corev1alpha1.RepositoryMonito
 	return repositoryMonitorAcceptsCommandTarget(monitor, repo, target, intent)
 }
 
-// repositoryMonitorAcceptsCommandTarget reports whether a command for intent
-// on target is within the monitor's repository and target scope, whatever
-// source it came from.
 func repositoryMonitorAcceptsCommandTarget(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, target githubLabelTarget, intent string) bool {
 	if monitor == nil || repositoryMonitorWebhookSuspended(monitor) {
 		return false
@@ -141,7 +138,6 @@ func repositoryMonitorAcceptsCommandTarget(monitor *corev1alpha1.RepositoryMonit
 		if target.Draft && !monitor.Spec.Targets.PullRequests.IncludeDrafts {
 			return false
 		}
-		// Reject before the label is consumed; the controller re-checks.
 		if include := monitor.Spec.Targets.PullRequests.IncludeLabels; len(include) > 0 &&
 			repositoryMonitorWebhookMatchingLabel(slices.Concat(include, monitor.Spec.Repair.IncludeLabels, monitor.Spec.Repair.CIOnlyLabels), target.Labels) == "" {
 			return false
@@ -191,7 +187,6 @@ func repositoryMonitorCommandIntentForLabel(monitor *corev1alpha1.RepositoryMoni
 	return "", false
 }
 
-// repositoryMonitorCommandIntake describes one command from any intake source.
 type repositoryMonitorCommandIntake struct {
 	Source            string
 	Label             string
@@ -201,12 +196,8 @@ type repositoryMonitorCommandIntake struct {
 	Author            string
 	AuthorAssociation string
 	DedupeKey         string
-	// PermissionAllowed decides whether the author's live permission may issue the command.
 	PermissionAllowed func(permission string) bool
-	// Metadata is frozen into the command's work action when it is first
-	// created. A command with metadata is stored as recording, not accepted,
-	// until that work action exists; see finishRepositoryMonitorCommandRecording.
-	Metadata map[string]any
+	Metadata          map[string]any
 }
 
 func (h *Handlers) recordRepositoryMonitorCommandEvent(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, payload githubLabelWebhookPayload, target githubLabelTarget, intent, delivery string) (*store.CommandEvent, bool, error) {
@@ -559,9 +550,6 @@ func repositoryMonitorPermissionAllowedForIntent(monitor *corev1alpha1.Repositor
 	if !repositoryMonitorReadOnlyCommandIntent(intent) {
 		return repositoryMonitorPermissionAllowed(monitor, permission)
 	}
-	// AllowedRepositoryPermissions is intentionally a write-command allowlist
-	// (the CRD only permits write, maintain, and admin). Read-only commands use
-	// the lower triage-or-better threshold instead of that write-only policy.
 	permission = strings.ToLower(strings.TrimSpace(permission))
 	return repositoryMonitorPermissionInList(permission, []string{githubPermissionTriage, githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin})
 }
@@ -653,9 +641,6 @@ func githubIssueSnapshotDigest(monitor *corev1alpha1.RepositoryMonitor, target g
 		labels = append(labels, trimmed)
 	}
 	slicesSortStringsFold(labels)
-	// Hash exactly the issue content supplied to agent workflows. GitHub's
-	// updated_at also changes when one-shot command labels are consumed/re-added,
-	// so including it would defeat active-action coalescing for identical input.
 	payload := struct {
 		Number int      `json:"number"`
 		Title  string   `json:"title"`
@@ -681,10 +666,6 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context,
 	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, runID, nil)
 }
 
-// upsertRepositoryMonitorCommandWorkActionWithMetadata records the command's
-// work action. extra is written only when the action is first created, so a
-// redelivered or duplicate command can never replace it.
-//
 //nolint:gocyclo // Durable command/action coalescing keeps each terminal and race outcome explicit.
 func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, runID string, extra map[string]any) error {
 	if monitor == nil || command == nil || h.repositoryMonitorStore == nil {
@@ -729,10 +710,6 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 			command.Error = "workflow action was cancelled"
 			return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
 		}
-		// UpdateWorkAction replaces the whole row, so write only for a status
-		// change intake owns: a write for a run link alone could restore a
-		// copy the controller has advanced since it was read. The controller
-		// links the run itself when it records the action's state.
 		changed := false
 		if runID != "" && existing.RunID == "" {
 			existing.RunID = runID
@@ -860,9 +837,6 @@ func (h *Handlers) markRepositoryMonitorCommandWorkActionRetryPending(ctx contex
 	if desiredAction == "" {
 		return nil
 	}
-	// The store checks the status and writes in one step: a finished action is
-	// final, and reopening it, even one the controller completes concurrently,
-	// would run its work again.
 	_, err := h.repositoryMonitorStore.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
 		Namespace: monitor.Namespace, ID: store.RepositoryMonitorWorkActionID(command.ID, desiredAction), RunID: runID,
 		BlockedReason: store.RepositoryMonitorWorkActionBlockedReasonRunSignalFailed, Error: cause.Error(),

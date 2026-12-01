@@ -41,8 +41,6 @@ func (c *providerReadTrackingClient) Get(ctx context.Context, key client.ObjectK
 	return c.Client.Get(ctx, key, obj, opts...)
 }
 
-// helpers
-
 func newScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(s)
@@ -56,7 +54,7 @@ func makeProvider(name, ns string, ptype corev1alpha1.ProviderType, secretName, 
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         ptype,
 			DefaultModel: defaultModel,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: secretName},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: secretName},
 		},
 	}
 }
@@ -77,8 +75,6 @@ func makeAgent(name string, providerRef *corev1alpha1.ProviderReference, model *
 		},
 	}
 }
-
-// Tests
 
 const (
 	testRuntimeAgentModel = "gpt-5.6-sol"
@@ -121,7 +117,7 @@ func TestProviderResolver_ResolveAPIKey(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "p2", Namespace: "default"},
 			Spec: corev1alpha1.ProviderSpec{
 				Type:      corev1alpha1.ProviderTypeOpenAI,
-				SecretRef: corev1alpha1.ProviderSecretRef{Name: "custom-secret", Key: "token"},
+				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "custom-secret", Key: "token"},
 			},
 		}
 		secret := makeSecret("custom-secret", "default", "token", "sk-custom")
@@ -154,8 +150,6 @@ func TestProviderResolver_ResolveAPIKey(t *testing.T) {
 }
 
 func TestProviderResolverMasksMissingAndDisallowedExplicitNames(t *testing.T) {
-	// A denied reference gets the same error whether or not the Provider
-	// exists, and no credential is read either way.
 	denied := errors.New("provider reference denied")
 	provider := makeProvider("hidden", "default", corev1alpha1.ProviderTypeOpenAI, "hidden-secret", "gpt-4o")
 	secret := makeSecret("hidden-secret", "default", "api-key", "test-key")
@@ -186,10 +180,6 @@ func TestProviderResolverMasksMissingAndDisallowedExplicitNames(t *testing.T) {
 }
 
 func TestProviderResolverAuthorizesReferenceWithProviderType(t *testing.T) {
-	// A grant by provider type ("openai") must admit a Provider named
-	// differently ("prod") once its type is known, exactly as the Providers
-	// list does; a Provider of another type and a missing name are both
-	// denied with the same error.
 	denied := errors.New("provider reference denied")
 	byType := func(info ProviderResolutionInfo) error {
 		if info.Type == string(corev1alpha1.ProviderTypeOpenAI) {
@@ -249,7 +239,6 @@ func TestProviderResolver_Resolve(t *testing.T) {
 		openaiProviderName = "openai"
 	)
 
-	// Shared objects
 	openaiProvider := makeProvider(openaiProviderName, ns, corev1alpha1.ProviderTypeOpenAI, "openai-secret", "gpt-4")
 	openaiSecret := makeSecret("openai-secret", ns, "api-key", "sk-openai")
 	anthropicProvider := makeProvider("anthropic", ns, corev1alpha1.ProviderTypeAnthropic, "anthropic-secret", "claude-sonnet-4-20250514")
@@ -264,7 +253,7 @@ func TestProviderResolver_Resolve(t *testing.T) {
 		opts      ResolveOpts
 		wantModel string
 		wantErr   string
-		wantPType string // provider Name()
+		wantPType string
 	}{
 		{
 			name:    "explicit provider name",
@@ -480,7 +469,7 @@ func TestProviderResolver_Resolve(t *testing.T) {
 		},
 		{
 			name:    "secret not found during resolve",
-			objects: []runtime.Object{openaiProvider}, // no secret
+			objects: []runtime.Object{openaiProvider},
 			config:  DefaultChatConfig(),
 			opts: ResolveOpts{
 				ProviderName: openaiProviderName,
@@ -496,7 +485,7 @@ func TestProviderResolver_Resolve(t *testing.T) {
 					Spec: corev1alpha1.ProviderSpec{
 						Type:      corev1alpha1.ProviderTypeAzureOpenAI,
 						BaseURL:   "https://my.openai.azure.com",
-						SecretRef: corev1alpha1.ProviderSecretRef{Name: "azure-secret"},
+						SecretRef: &corev1alpha1.ProviderSecretRef{Name: "azure-secret"},
 						Azure: &corev1alpha1.AzureConfig{
 							DeploymentName: "gpt4-deploy",
 							APIVersion:     "2024-02-15-preview",
@@ -513,7 +502,7 @@ func TestProviderResolver_Resolve(t *testing.T) {
 				Namespace:    ns,
 			},
 			wantModel: "gpt-4",
-			wantPType: openaiProviderName, // azure-openai uses the openai provider internally
+			wantPType: openaiProviderName,
 		},
 		{
 			name: "require model with empty model from provider CRD",
@@ -557,7 +546,6 @@ func TestProviderResolver_Resolve(t *testing.T) {
 			objects: []runtime.Object{defaultProvider, defaultSecret},
 			config: func() ChatConfig {
 				c := DefaultChatConfig()
-				// config.Provider points to nonexistent, should fall to "default"
 				c.Provider = "nonexistent-config-prov"
 				return c
 			}(),
@@ -628,8 +616,6 @@ func TestProviderResolver_Resolve(t *testing.T) {
 	}
 }
 
-// readyProvider returns a copy of the Provider with status.ready set, as the
-// controller reports for a usable Provider.
 func readyProvider(provider *corev1alpha1.Provider) *corev1alpha1.Provider {
 	ready := provider.DeepCopy()
 	ready.Status.Ready = true
@@ -714,4 +700,64 @@ func TestRequestRequiresExplicitProviderHonorsAuthorizationMode(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+type fakeProviderIdentityTokens struct {
+	identity, baseURL string
+	err               error
+}
+
+func (f *fakeProviderIdentityTokens) Token(_ context.Context, identity, baseURL string) (string, error) {
+	f.identity, f.baseURL = identity, baseURL
+	return "entra-token", f.err
+}
+
+func keylessProvider() *corev1alpha1.Provider {
+	return &corev1alpha1.Provider{
+		ObjectMeta: metav1.ObjectMeta{Name: "azure", Namespace: "default"},
+		Spec: corev1alpha1.ProviderSpec{
+			Type:    corev1alpha1.ProviderTypeAzureOpenAI,
+			BaseURL: "https://example.openai.azure.com",
+			Auth:    &corev1alpha1.ProviderAuth{Entra: &corev1alpha1.ProviderEntraAuth{Identity: "models"}},
+			Azure:   &corev1alpha1.AzureConfig{DeploymentName: "gpt-example", APIVersion: "2024-10-21"},
+		},
+	}
+}
+
+func TestProviderResolverKeylessProviderUsesTheIdentityAndNoSecret(t *testing.T) {
+	tracked := &providerReadTrackingClient{Client: fake.NewClientBuilder().WithScheme(newScheme()).Build()}
+	tokens := &fakeProviderIdentityTokens{}
+	config := DefaultChatConfig()
+	config.ProviderIdentities = tokens
+	resolver := NewProviderResolver(tracked, config)
+
+	providerConfig, err := resolver.ProviderConfig(context.Background(), keylessProvider())
+	require.NoError(t, err)
+	assert.Empty(t, providerConfig.APIKey)
+	require.NotNil(t, providerConfig.BearerToken)
+	assert.Equal(t, "gpt-example", providerConfig.AzureDeploymentName)
+	token, err := providerConfig.BearerToken(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "entra-token", token)
+	assert.Equal(t, "models", tokens.identity)
+	assert.Equal(t, "https://example.openai.azure.com", tokens.baseURL)
+	assert.Zero(t, tracked.secretReads, "a keyless Provider must not read a Secret")
+
+	tokens.err = errors.New("issuer down")
+	provider, _, err := resolver.buildProvider(keylessProvider(), providerConfig, "gpt-example")
+	require.NoError(t, err)
+	assert.NotNil(t, provider)
+}
+
+func TestProviderResolverKeylessProviderFailsWithoutIdentities(t *testing.T) {
+	resolver := NewProviderResolver(fake.NewClientBuilder().WithScheme(newScheme()).Build(), DefaultChatConfig())
+	_, err := resolver.ProviderConfig(context.Background(), keylessProvider())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no Provider identities are configured")
+
+	withoutSecret := keylessProvider()
+	withoutSecret.Spec.Auth = nil
+	_, err = resolver.ResolveAPIKey(context.Background(), withoutSecret)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no secretRef")
 }

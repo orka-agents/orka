@@ -26,10 +26,9 @@ const (
 	githubWebhookUserTypeBot           = "Bot"
 	githubCommentCommandMaxCommandWord = 32
 	commandIntentAsk                   = "ask"
+	githubInstallationTokenPrefix      = "ghs_"
 )
 
-// repositoryMonitorCommentIntents lists the intents a comment command may
-// start, in the order the default command words are offered.
 var repositoryMonitorCommentIntents = []string{
 	commandIntentAsk,
 	githubActionTriage,
@@ -58,7 +57,6 @@ type githubWebhookComment struct {
 	PerformedViaGitHubApp json.RawMessage   `json:"performed_via_github_app,omitempty"`
 }
 
-// repositoryMonitorCommentCommand is a parsed command comment.
 type repositoryMonitorCommentCommand struct {
 	Word    string
 	Context string
@@ -160,8 +158,6 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	}
 	result.CommandIDs = append(result.CommandIDs, command.ID)
 	if command.Status == githubCommandStatusRecording {
-		// Wake the controller first: if intake stops before the command is
-		// accepted, the controller still sees the recording and recovers it.
 		if err := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID}); err != nil {
 			return result, err
 		}
@@ -173,8 +169,6 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 		return result, h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command, "")
 	}
 	if intent == commandIntentAsk {
-		// An ask runs in the controller's ask lane, not as a monitor run. Its
-		// work action, with the frozen question, exists before it is accepted.
 		if err := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID}); err != nil {
 			return result, err
 		}
@@ -196,21 +190,13 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	return result, nil
 }
 
-// finishRepositoryMonitorCommandRecording creates the work action that
-// freezes a recording command's context, then accepts the command. The
-// controller only acts on accepted commands, so it can never start one before
-// its context exists. A redelivery of a command left recording by an
-// interrupted intake finishes it the same way.
 func (h *Handlers) finishRepositoryMonitorCommandRecording(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, metadata map[string]any) error {
 	command.Status = githubCommandStatusAccepted
-	// Link the deterministic run now, so queueing the run later changes nothing
-	// and never writes back a copy of the action the controller has advanced.
 	if err := h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, repositoryMonitorCommandRunID(command), metadata); err != nil {
 		command.Status = githubCommandStatusRecording
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor command context: %v", err))
 	}
 	if command.Status != githubCommandStatusAccepted {
-		// The work action coalesced the command and already settled it.
 		return nil
 	}
 	if err := h.repositoryMonitorStore.UpdateCommandEvent(ctx, command); err != nil {
@@ -221,10 +207,6 @@ func (h *Handlers) finishRepositoryMonitorCommandRecording(ctx context.Context, 
 	return nil
 }
 
-// parseRepositoryMonitorCommentCommand parses "<prefix> <command>" on the
-// comment's first line. Everything after the command word, including the
-// following lines, is returned as context. Leading blank lines are not
-// skipped: the command must be the first line of the comment.
 func parseRepositoryMonitorCommentCommand(body, prefix string) (repositoryMonitorCommentCommand, bool) {
 	prefix = strings.TrimSpace(prefix)
 	if prefix == "" || strings.ContainsFunc(prefix, isASCIISpace) {
@@ -262,8 +244,6 @@ func isASCIISpace(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\r' || r == '\n' || r == '\v' || r == '\f'
 }
 
-// repositoryMonitorCommentIntent maps a command word to its configured intent.
-// Without configured commands, each supported intent is its own word.
 func repositoryMonitorCommentIntent(monitor *corev1alpha1.RepositoryMonitor, word string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if monitor == nil || word == "" {
@@ -287,8 +267,6 @@ func repositoryMonitorCommentIntent(monitor *corev1alpha1.RepositoryMonitor, wor
 	return "", false
 }
 
-// repositoryMonitorCommentIntentSupported reports whether a comment may start
-// intent. ask needs the researcher agent that answers it.
 func repositoryMonitorCommentIntentSupported(monitor *corev1alpha1.RepositoryMonitor, intent string) bool {
 	if !slices.Contains(repositoryMonitorCommentIntents, intent) {
 		return false
@@ -300,10 +278,6 @@ func repositoryMonitorCommentIntentSupported(monitor *corev1alpha1.RepositoryMon
 	return true
 }
 
-// repositoryMonitorAcceptsCommentTarget applies the issue command scope to
-// issue intents. An ask may also target an open pull request when the monitor
-// watches pull requests; the controller checks its base branch and labels
-// once it reads the pull request.
 func repositoryMonitorAcceptsCommentTarget(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, target githubLabelTarget, intent string) bool {
 	if intent != commandIntentAsk || !target.IsPR {
 		return repositoryMonitorAcceptsCommandTarget(monitor, repo, target, intent)
@@ -317,9 +291,6 @@ func repositoryMonitorAcceptsCommentTarget(monitor *corev1alpha1.RepositoryMonit
 	return repositoryMonitorPullRequestsEnabled(monitor.Spec)
 }
 
-// repositoryMonitorCommentPermissionAllowed applies the comment minimum, which
-// defaults to maintain, to every comment command, and then the policy's
-// allowed repository permissions.
 func repositoryMonitorCommentPermissionAllowed(monitor *corev1alpha1.RepositoryMonitor, permission string) bool {
 	if monitor == nil {
 		return false
@@ -345,8 +316,6 @@ func repositoryMonitorWebhookRepositoryMatches(monitor *corev1alpha1.RepositoryM
 	return err == nil && strings.EqualFold(strings.TrimSpace(repo.FullName), owner+"/"+repository)
 }
 
-// githubCommentFromBot reports whether a bot or GitHub App wrote the comment
-// or sent the event.
 func githubCommentFromBot(payload githubIssueCommentWebhookPayload) bool {
 	for _, user := range []githubWebhookUser{payload.Comment.User, payload.Sender} {
 		if strings.EqualFold(strings.TrimSpace(user.Type), githubWebhookUserTypeBot) || strings.HasSuffix(strings.ToLower(strings.TrimSpace(user.Login)), "[bot]") {
@@ -357,10 +326,6 @@ func githubCommentFromBot(payload githubIssueCommentWebhookPayload) bool {
 	return app != "" && app != "null"
 }
 
-// repositoryMonitorCommentFromMonitorIdentity reports whether login is the
-// account behind the monitor's forge credential. GitHub App installation
-// tokens cannot read /user; their comments are already ignored as bot
-// comments, so an authorization refusal there means "not this login".
 func (h *Handlers) repositoryMonitorCommentFromMonitorIdentity(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, login string) (bool, error) {
 	login = strings.TrimSpace(login)
 	if login == "" {
@@ -369,6 +334,9 @@ func (h *Handlers) repositoryMonitorCommentFromMonitorIdentity(ctx context.Conte
 	token, err := h.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
 		return false, err
+	}
+	if strings.HasPrefix(token, githubInstallationTokenPrefix) {
+		return false, nil
 	}
 	baseURL := strings.TrimRight(osGetenv(githubAPIBaseURLEnv), "/")
 	if baseURL == "" {
@@ -390,9 +358,6 @@ func (h *Handlers) repositoryMonitorCommentFromMonitorIdentity(ctx context.Conte
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return false, err
-	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-		return false, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return false, fmt.Errorf("GitHub identity lookup returned %d", resp.StatusCode)

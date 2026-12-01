@@ -30,6 +30,7 @@ const (
 type commentTestGitHub struct {
 	permission       string
 	selfLogin        string
+	identityStatus   int
 	permissionCalls  atomic.Int32
 	identityCalls    atomic.Int32
 	unexpectedCalled atomic.Int32
@@ -41,6 +42,10 @@ func (g *commentTestGitHub) serve(t *testing.T) *httptest.Server {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/user":
 			g.identityCalls.Add(1)
+			if g.identityStatus != 0 {
+				http.Error(w, "identity lookup refused", g.identityStatus)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"login":%q}`, g.selfLogin)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permission"):
@@ -362,6 +367,45 @@ func TestGitHubCommentCommand_MonitorOwnIdentityIsIgnored(t *testing.T) {
 	}
 }
 
+func TestGitHubCommentCommand_FailedIdentityLookupRefusesTheCommand(t *testing.T) {
+	for _, identityStatus := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError} {
+		t.Run(http.StatusText(identityStatus), func(t *testing.T) {
+			env := newCommentTestEnv(t, nil)
+			env.github.selfLogin = commentTestAuthor
+			env.github.identityStatus = identityStatus
+			status, response := env.deliver(t, "delivery-identity-refused", commentTestPayload{body: "/orka implement"})
+			if status != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d response = %#v, want the command refused while the identity is unknown", status, response)
+			}
+			if len(env.commands(t)) != 0 || env.github.permissionCalls.Load() != 0 {
+				t.Fatal("a comment whose author could be the monitor itself must record nothing")
+			}
+		})
+	}
+}
+
+func TestGitHubCommentCommand_InstallationTokenSkipsTheIdentityLookup(t *testing.T) {
+	env := newCommentTestEnv(t, nil)
+	env.github.identityStatus = http.StatusForbidden
+	secret := githubWebhookGitSecret()
+	if err := env.client.Get(t.Context(), crclient.ObjectKeyFromObject(secret), secret); err != nil {
+		t.Fatalf("get forge secret: %v", err)
+	}
+	secret.Data["token"] = []byte(githubInstallationTokenPrefix + "fixture")
+	if err := env.client.Update(t.Context(), secret); err != nil {
+		t.Fatalf("update forge secret: %v", err)
+	}
+	if status, response := env.deliver(t, "delivery-installation-token", commentTestPayload{body: "/orka plan"}); status != http.StatusCreated {
+		t.Fatalf("status = %d response = %#v, want an installation-token monitor to accept a maintainer command", status, response)
+	}
+	if env.github.identityCalls.Load() != 0 {
+		t.Fatal("an installation token must not call the authenticated-user endpoint")
+	}
+	if commands := env.commands(t); len(commands) != 1 || commands[0].Status != githubCommandStatusAccepted {
+		t.Fatalf("commands = %#v, want one accepted command", commands)
+	}
+}
+
 func TestGitHubCommentCommand_EditedAndDeletedCommentsAreIgnored(t *testing.T) {
 	for _, action := range []string{"edited", "deleted"} {
 		t.Run(action, func(t *testing.T) {
@@ -527,8 +571,6 @@ func TestGitHubCommentCommand_UnsignedPayloadIsRejected(t *testing.T) {
 	}
 }
 
-// contextBeforeAcceptStore checks that no comment command is ever stored as
-// accepted before its work action holds the frozen context.
 type contextBeforeAcceptStore struct {
 	store.RepositoryMonitorStore
 	t        *testing.T
@@ -679,8 +721,6 @@ func TestGitHubCommentCommand_AsksCoalesceOnlyWhenIdentical(t *testing.T) {
 	}
 }
 
-// advanceAfterReadStore lets the controller start a work action right after
-// intake reads it, the interleaving an interrupted redelivery can hit.
 type advanceAfterReadStore struct {
 	store.RepositoryMonitorStore
 	actionID string
@@ -721,8 +761,6 @@ func TestGitHubCommentCommand_RedeliveryDoesNotRewindAnAdvancedWorkAction(t *tes
 	if err := env.store.CreateCommandEvent(t.Context(), command); err != nil {
 		t.Fatalf("CreateCommandEvent() error = %v", err)
 	}
-	// The interrupted intake stored the action and its context, then stopped
-	// before accepting the command.
 	actionID := store.RepositoryMonitorWorkActionID(command.ID, commandIntentPlan)
 	if err := env.store.CreateWorkAction(t.Context(), &store.WorkAction{
 		ID: actionID, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, CommandEventID: command.ID,
@@ -754,8 +792,6 @@ func TestGitHubCommentCommand_RunLinkDoesNotRewindAnAdvancedWorkAction(t *testin
 		return advancing
 	})
 	dedupe := repositoryMonitorCommentCommandDedupeKey(env.monitor, githubWebhookRepository{FullName: "sozercan/vekil"}, "810")
-	// Intake creates the action, then reads it again to link its run. The
-	// controller starts the action right after that read.
 	advancing.actionID = store.RepositoryMonitorWorkActionID(repositoryMonitorCommandID(dedupe), commandIntentPlan)
 	env.deliver(t, "delivery-run-link", commentTestPayload{commentID: 810, body: "/orka plan keep the API stable"})
 	if !advancing.advanced {
