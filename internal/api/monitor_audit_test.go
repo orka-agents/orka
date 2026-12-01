@@ -168,6 +168,19 @@ func TestRepositoryMonitorAuditPagesKeepTheirWindowAsTimeMoves(t *testing.T) {
 	}
 	require.Equal(t, []string{"mevt-rejected", "mevt-repaired", "mevt-accepted", "mevt-old-refusal"}, ids,
 		"continued pages keep the first request's window: no repeat from a newer event, no loss at the moving start")
+
+	clock = start
+	mixed := "&since=3h&until=" + start.Add(-5*time.Minute).Format(time.RFC3339) + "&limit=1"
+	page := getRepositoryMonitorAudit(t, app, mixed, http.StatusOK)
+	ids = repositoryMonitorAuditIDs(page.Items)
+	clock = start.Add(3 * time.Hour)
+	for pages := 0; page.Metadata.Continue != ""; pages++ {
+		require.Less(t, pages, 10, "paging terminates")
+		page = getRepositoryMonitorAudit(t, app, mixed+"&continue="+page.Metadata.Continue, http.StatusOK)
+		ids = append(ids, repositoryMonitorAuditIDs(page.Items)...)
+	}
+	require.Equal(t, []string{"mevt-rejected", "mevt-repaired", "mevt-accepted"}, ids,
+		"a continued page uses the saved window even when the query's relative since has passed its absolute until")
 }
 
 func TestRepositoryMonitorAuditRejectsInvalidQueries(t *testing.T) {
