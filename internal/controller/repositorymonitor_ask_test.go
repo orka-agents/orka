@@ -458,6 +458,34 @@ func TestRepositoryMonitorAskIssueOutsideLabelScopeIsBlocked(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorReadinessIgnoresRunningAsks(t *testing.T) {
+	const waiting = "Waiting for current-head workflow actions to finish."
+	env := newAskTestEnv(t)
+	ctx := context.Background()
+	pr := repositoryMonitorPullRequest{Number: 88, HeadSHA: "head-sha", BaseBranch: "main", State: repositoryMonitorItemStateOpen}
+	item := repositoryMonitorItemFromPullRequest(env.monitor, pr, nil)
+	env.addAsk(t, "cmd-ask-ready", repositoryMonitorPullRequestKind, 88, "summarize")
+	ask := env.action(t, "cmd-ask-ready")
+	ask.Status = repositoryMonitorWorkActionStatusRunning
+	ask.TargetSHA = "head-sha"
+	if err := env.store.UpdateWorkAction(ctx, ask); err != nil {
+		t.Fatalf("UpdateWorkAction() error = %v", err)
+	}
+	if _, description, err := env.reconciler.repositoryMonitorReadyOutcome(ctx, env.monitor, pr, item); err != nil || description == waiting {
+		t.Fatalf("readiness = %q err = %v, want a running ask not to hold the pull request pending", description, err)
+	}
+	if err := env.store.CreateWorkAction(ctx, &store.WorkAction{
+		ID: "wa-repair-ready", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, TargetKind: repositoryMonitorPullRequestKind,
+		TargetNumber: 88, TargetSHA: "head-sha", Intent: "repair", DesiredAction: "repair", DedupeKey: "wa-repair-ready",
+		Status: repositoryMonitorWorkActionStatusRunning, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("CreateWorkAction() error = %v", err)
+	}
+	if _, description, err := env.reconciler.repositoryMonitorReadyOutcome(ctx, env.monitor, pr, item); err != nil || description != waiting {
+		t.Fatalf("readiness = %q err = %v, want other running work to keep the pull request pending", description, err)
+	}
+}
+
 func TestRepositoryMonitorAskOnAStoppedTargetIsBlocked(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind   string
