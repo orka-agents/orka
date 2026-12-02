@@ -823,6 +823,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		}
 		run.Phase = repositoryMonitorRunPhaseFailed
 		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
+		log.FromContext(ctx).WithName("repositorymonitor").Error(processErr, "repository monitor run failed", "monitor", monitor.Name, "run", run.ID, "state", failureState)
 		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
 			return nil, 0, err
 		}
@@ -1133,7 +1134,7 @@ func repositoryMonitorItemVerdictBlocked(verdict string) bool {
 }
 
 func errorsIsStoreNotFound(err error) bool {
-	return err == store.ErrNotFound
+	return errors.Is(err, store.ErrNotFound)
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutate func(*corev1alpha1.RepositoryMonitor)) error {

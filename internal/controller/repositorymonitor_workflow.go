@@ -211,7 +211,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !errors.Is(err, store.ErrConflict) {
 		return err
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
