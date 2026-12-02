@@ -345,6 +345,10 @@ func (d *ACPDispatcher) settleTerminalTaskMissingRecord(
 	if err := d.settleTaskStorageRecordHold(ctx, task, observed, hold); err != nil {
 		return err
 	}
+	cleanupComplete, err := d.cleanupRecoveredTaskScopedRuntimeSession(ctx, task)
+	if err != nil || !cleanupComplete {
+		return err
+	}
 	return d.patchRecoveredTerminalEpoch(ctx, task, observed.fence.Epoch)
 }
 

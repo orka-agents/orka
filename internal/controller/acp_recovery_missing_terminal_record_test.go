@@ -146,6 +146,38 @@ func TestACPDispatcherRecoveryAdoptsAcknowledgedTerminalTaskWithMissingRecord(t 
 	}
 }
 
+func TestACPDispatcherRecoveryCleansRuntimeSessionBeforeAdoptingTaskWithMissingAttempt(t *testing.T) {
+	fixture := newTerminalTaskRecoveryFixture(t)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+	task.Status.Execution.RuntimePoolName = "absent-pool"
+	task.Status.Execution.RuntimeInstanceID = acpRecoveryRuntimeInstanceID
+	task.Status.Execution.RuntimeSessionUID = acpRecoveryRuntimeSessionUID
+	task.Status.Execution.RuntimeSessionGeneration = 1
+	task.Status.Execution.RuntimeSessionCleanupDigest = ""
+	if err := fixture.kubeClient.Status().Update(fixture.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	missing := withMissingPromptAttempt(fixture)
+
+	_ = fixture.dispatcher.recoverStaleAttempts(fixture.ctx)
+	acknowledgeTerminalRecoveryHold(t, fixture)
+	if err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx); err != nil {
+		t.Fatalf("recoverStaleAttempts() after acknowledgement error = %v", err)
+	}
+
+	task = getTerminalRecoveryTask(t, fixture)
+	if task.Status.Execution.ControllerEpoch != fixture.fence.Epoch {
+		t.Fatalf("Task epoch = %d, want the acknowledged Task adopted under %d", task.Status.Execution.ControllerEpoch, fixture.fence.Epoch)
+	}
+	if !taskScopedRuntimeSessionCleanupComplete(task) {
+		t.Fatalf("adopted Task has no RuntimeSession cleanup receipt (%q); no later scan would clean it up", task.Status.Execution.RuntimeSessionCleanupDigest)
+	}
+	if missing.calls.Load() == 0 {
+		t.Fatal("recovery never read the missing PromptAttempt")
+	}
+}
+
 func TestACPDispatcherRecoveryResumesAcknowledgedTerminalTaskWhenRecordReturns(t *testing.T) {
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
