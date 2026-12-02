@@ -31,7 +31,7 @@ func waitControllerWriteFencesOpen() {
 	GinkgoHelper()
 	deadline := time.Now().Add(controllerWriteFenceTimeout)
 	for {
-		err := controllerWriteFencesOpenNow()
+		_, err := liveControllerEpoch()
 		if err == nil {
 			return
 		}
@@ -44,31 +44,31 @@ func waitControllerWriteFencesOpen() {
 	}
 }
 
-func controllerWriteFencesOpenNow() error {
+func liveControllerEpoch() (corev1alpha1.ControllerEpoch, error) {
 	output, err := utils.Run(exec.Command("kubectl", "get", "pods", "-l", "control-plane=controller-manager",
 		"-n", namespace, "-o", "json"))
 	if err != nil {
-		return fmt.Errorf("list controller pods: %w", err)
+		return corev1alpha1.ControllerEpoch{}, fmt.Errorf("list controller pods: %w", err)
 	}
 	var pods corev1.PodList
 	if err := json.Unmarshal([]byte(output), &pods); err != nil {
-		return fmt.Errorf("decode controller pods: %w", err)
+		return corev1alpha1.ControllerEpoch{}, fmt.Errorf("decode controller pods: %w", err)
 	}
 	output, err = utils.Run(exec.Command("kubectl", "get", "controllerepoch", "-n", namespace, "-o", "json"))
 	if err != nil {
-		return fmt.Errorf("list controller epochs: %w", err)
+		return corev1alpha1.ControllerEpoch{}, fmt.Errorf("list controller epochs: %w", err)
 	}
 	var epochs corev1alpha1.ControllerEpochList
 	if err := json.Unmarshal([]byte(output), &epochs); err != nil {
-		return fmt.Errorf("decode controller epochs: %w", err)
+		return corev1alpha1.ControllerEpoch{}, fmt.Errorf("decode controller epochs: %w", err)
 	}
 	index := slices.IndexFunc(epochs.Items, func(epoch corev1alpha1.ControllerEpoch) bool {
 		return epoch.Spec.Name == storagev1.DefaultControllerEpochName
 	})
 	if index < 0 {
-		return fmt.Errorf("no ControllerEpoch named %q", storagev1.DefaultControllerEpochName)
+		return corev1alpha1.ControllerEpoch{}, fmt.Errorf("no ControllerEpoch named %q", storagev1.DefaultControllerEpochName)
 	}
-	return controllerWriteFencesOpen(epochs.Items[index], pods.Items)
+	return epochs.Items[index], controllerWriteFencesOpen(epochs.Items[index], pods.Items)
 }
 
 func controllerWriteFencesOpen(epoch corev1alpha1.ControllerEpoch, pods []corev1.Pod) error {
