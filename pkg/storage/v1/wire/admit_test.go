@@ -58,3 +58,27 @@ func TestAReadAdmittedOnAFreshDescriptionAnswersForThatDescriptionsDataset(t *te
 	require.Equal(t, "dataset-b", served)
 	require.NoError(t, server.checkDataset(t.Context(), &methodListArtifacts, header, served, nil))
 }
+
+func TestAFailureThatFinishesAfterANewerSuccessStillRefusesOlderReads(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		fail func(ctx context.Context, server *Server, seq uint64)
+	}{
+		{name: "a describe that fails", fail: func(_ context.Context, server *Server, seq uint64) { server.expire(seq) }},
+		{name: "providers that disagree", fail: func(ctx context.Context, server *Server, seq uint64) {
+			server.publish(ctx, seq, "", 0, "the providers disagree", time.Now())
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-a"}, DescriptionMaxAge: time.Hour})
+			require.NoError(t, err)
+			server.publish(t.Context(), 3, "dataset-a", 0, "", time.Now())
+			tt.fail(t.Context(), server, 2)
+
+			require.True(t, server.failedSince(1), "a read whose description started before the failed one is refused")
+			require.False(t, server.failedSince(3), "a read whose description started after it is admitted")
+			require.Equal(t, "dataset-a", server.DatasetID(), "the newer successful description stands")
+			require.True(t, server.freshDescriptionOf("dataset-a"))
+		})
+	}
+}
