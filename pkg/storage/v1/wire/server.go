@@ -249,11 +249,11 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 func (s *Server) expire(seq uint64) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
+	s.failed = max(s.failed, seq)
 	if seq < s.published {
 		return
 	}
 	s.published = seq
-	s.failed = seq
 	s.described.Store(nil)
 }
 
@@ -266,13 +266,15 @@ func (s *Server) failedSince(seq uint64) bool {
 func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
+	if dataset == "" {
+		s.failed = max(s.failed, seq)
+	}
 	if seq < s.published {
 		return
 	}
 	s.published = seq
 	s.described.Store(nil)
 	if dataset == "" {
-		s.failed = seq
 		if previous := s.datasetID.Swap(nil); previous != nil {
 			s.logger.ErrorContext(ctx, "storage server no longer has a serving dataset", "previous", *previous, "reason", reason)
 		}
