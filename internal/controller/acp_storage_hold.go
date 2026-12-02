@@ -285,7 +285,7 @@ func terminalTaskMissingResultHold(task *corev1alpha1.Task) taskStorageRecordHol
 	return taskStorageRecordHold{
 		reason: corev1alpha1.StorageRecoveryMissingRecordReason, record: taskResultRecord,
 		key: task.Namespace + "/" + task.Name, taskUID: string(task.UID), terminalTask: true,
-		afterLoss: "settles the Task's terminal status again from its PromptAttempt without the result",
+		afterLoss: "reports the result unavailable and adopts the Task under the current controller epoch without changing its terminal status",
 	}
 }
 
@@ -324,7 +324,13 @@ func (d *ACPDispatcher) settleTerminalTaskMissingResult(
 		return false, err
 	}
 	if !missing {
-		return false, d.clearTerminalTaskRecordHold(ctx, task, hold, taskStorageRecordObservation{fence: fence, attempt: *attempt})
+		if err := d.clearTerminalTaskRecordHold(ctx, task, hold, taskStorageRecordObservation{fence: fence, attempt: *attempt}); err != nil {
+			return false, err
+		}
+		if task.Status.ResultRef == nil || task.Status.ResultRef.Available {
+			return false, nil
+		}
+		return false, d.restoreTaskResultReference(ctx, task, fence)
 	}
 	observed := taskStorageRecordObservation{fence: fence, attempt: *attempt, recordMissing: recordMissing}
 	if err := d.settleTaskStorageRecordHold(ctx, task, observed, hold); err != nil {

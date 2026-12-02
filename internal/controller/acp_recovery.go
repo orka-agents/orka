@@ -2766,6 +2766,39 @@ func (d *ACPDispatcher) withdrawTaskResultReference(
 	})
 }
 
+func (d *ACPDispatcher) restoreTaskResultReference(
+	ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence,
+) error {
+	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return d.withTaskStorageRecordAuthority(ctx, fence, func(ctx context.Context) error {
+			latest := &corev1alpha1.Task{}
+			if err := d.Client.Get(ctx, key, latest); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if latest.UID != task.UID || latest.Status.ResultRef == nil || latest.Status.ResultRef.Available {
+				return nil
+			}
+			if latest.Status.Execution != nil && latest.Status.Execution.ControllerEpoch > fence.Epoch {
+				return store.ConflictErrorf("Task %s/%s was recovered under controller epoch %d after epoch %d found its result restored",
+					latest.Namespace, latest.Name, latest.Status.Execution.ControllerEpoch, fence.Epoch)
+			}
+			if _, err := d.ResultStore.GetResult(ctx, latest.Namespace, latest.Name); errors.Is(err, store.ErrNotFound) {
+				return store.ConflictErrorf("result for Task %s/%s disappeared before its reference was restored", latest.Namespace, latest.Name)
+			} else if err != nil {
+				return err
+			}
+			base := latest.DeepCopy()
+			latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+			if err := d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+				return err
+			}
+			task.Status = latest.Status
+			return nil
+		})
+	})
+}
+
 func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence) error {
 	if _, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name); err != nil {
 		return err
