@@ -1,0 +1,553 @@
+package controller
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const (
+	repositoryMonitorSkipReasonRequesterNotAuthorized = "review_requester_not_authorized"
+	repositoryMonitorSkipReasonRequestersUnavailable  = "review_requesters_unavailable"
+	repositoryMonitorEventReviewRequestAccepted       = "review_request_accepted"
+
+	repositoryMonitorReviewRequestersConditionType = "ReviewRequestersReady"
+	repositoryMonitorRequestersReasonReady         = "RequestersReadable"
+	repositoryMonitorRequestersReasonPermission    = "GitHubPermissionMissing"
+	repositoryMonitorRequestersReasonCodeOwners    = "CodeOwnersUnavailable"
+	repositoryMonitorRequestersReasonTeam          = "TeamNotVisible"
+	repositoryMonitorRequestersReasonEvents        = "EventHistoryIncomplete"
+
+	repositoryMonitorCodeOwnersRepository = "Repository"
+)
+
+var repositoryMonitorCodeOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
+
+type repositoryMonitorRequestersError struct {
+	reason  string
+	message string
+}
+
+func (e *repositoryMonitorRequestersError) Error() string {
+	return e.reason + ": " + e.message
+}
+
+type repositoryMonitorLabelRequest struct {
+	label string
+	actor string
+	at    time.Time
+}
+
+type repositoryMonitorCodeOwners struct {
+	users map[string]struct{}
+	teams []repositoryMonitorTeamRef
+}
+
+type repositoryMonitorTeamRef struct {
+	org  string
+	slug string
+}
+
+func (t repositoryMonitorTeamRef) key() string {
+	return strings.ToLower(t.org + "/" + t.slug)
+}
+
+type repositoryMonitorRequestersCacheKey struct{}
+
+type repositoryMonitorRequestersCache struct {
+	mu         sync.Mutex
+	codeOwners map[string]*repositoryMonitorCodeOwners
+	teams      map[string]error
+	members    map[string]bool
+	problem    *repositoryMonitorRequestersError
+	evaluated  bool
+}
+
+func withRepositoryMonitorRequestersCache(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(repositoryMonitorRequestersCacheKey{}).(*repositoryMonitorRequestersCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, repositoryMonitorRequestersCacheKey{}, &repositoryMonitorRequestersCache{
+		codeOwners: map[string]*repositoryMonitorCodeOwners{},
+		teams:      map[string]error{},
+		members:    map[string]bool{},
+	})
+}
+
+func repositoryMonitorRequestersCacheFrom(ctx context.Context) *repositoryMonitorRequestersCache {
+	if cache, ok := ctx.Value(repositoryMonitorRequestersCacheKey{}).(*repositoryMonitorRequestersCache); ok {
+		return cache
+	}
+	return &repositoryMonitorRequestersCache{codeOwners: map[string]*repositoryMonitorCodeOwners{}, teams: map[string]error{}, members: map[string]bool{}}
+}
+
+func (c *repositoryMonitorRequestersCache) record(problem *repositoryMonitorRequestersError) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.evaluated = true
+	if problem != nil && c.problem == nil {
+		c.problem = problem
+	}
+}
+
+func repositoryMonitorReviewRequestersConfigured(spec corev1alpha1.RepositoryMonitorSpec) bool {
+	return spec.Review.Requesters != nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubBaseURL() string {
+	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
+	if baseURL == "" {
+		return repositoryMonitorDefaultGitHubAPIBaseURL
+	}
+	return baseURL
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorStandingLabelRequests(ctx context.Context, baseURL, token, owner, repo string, number int64, present map[string]struct{}) (map[string]repositoryMonitorLabelRequest, bool, error) {
+	requests := map[string]repositoryMonitorLabelRequest{}
+	for page := 1; page <= repositoryMonitorIssueEventPageLimit; page++ {
+		endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/events?per_page=%d&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repo), number, repositoryMonitorGitHubPerPage, page)
+		var events []struct {
+			Event string `json:"event"`
+			Actor struct {
+				Login string `json:"login"`
+			} `json:"actor"`
+			Label struct {
+				Name string `json:"name"`
+			} `json:"label"`
+			CreatedAt time.Time `json:"created_at"`
+		}
+		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &events); err != nil {
+			return nil, false, err
+		}
+		for _, event := range events {
+			name := strings.ToLower(strings.TrimSpace(event.Label.Name))
+			if _, ok := present[name]; !ok {
+				continue
+			}
+			switch event.Event {
+			case "labeled":
+				requests[name] = repositoryMonitorLabelRequest{label: name, actor: strings.TrimSpace(event.Actor.Login), at: event.CreatedAt}
+			case "unlabeled":
+				delete(requests, name)
+			}
+		}
+		if len(events) < repositoryMonitorGitHubPerPage {
+			return requests, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+func repositoryMonitorPresentLabels(prLabels, configured []string) map[string]struct{} {
+	present := map[string]struct{}{}
+	for _, label := range prLabels {
+		if repositoryMonitorMatchingLabel(configured, []string{label}) != "" {
+			present[strings.ToLower(strings.TrimSpace(label))] = struct{}{}
+		}
+	}
+	return present
+}
+
+type repositoryMonitorReviewRequestDecision struct {
+	gated       bool
+	admitted    bool
+	requestedBy repositoryMonitorLabelRequest
+	problem     *repositoryMonitorRequestersError
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest) (repositoryMonitorReviewRequestDecision, error) {
+	if !repositoryMonitorReviewRequestersConfigured(monitor.Spec) || len(monitor.Spec.Targets.PullRequests.IncludeLabels) == 0 {
+		return repositoryMonitorReviewRequestDecision{}, nil
+	}
+	present := repositoryMonitorPresentLabels(pr.Labels, slices.Concat(monitor.Spec.Targets.PullRequests.IncludeLabels, monitor.Spec.Repair.IncludeLabels))
+	if len(present) == 0 {
+		return repositoryMonitorReviewRequestDecision{}, nil
+	}
+	decision := repositoryMonitorReviewRequestDecision{gated: true}
+	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
+	if err != nil {
+		return decision, err
+	}
+	baseURL := r.repositoryMonitorGitHubBaseURL()
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	requests, complete, err := r.repositoryMonitorStandingLabelRequests(ctx, baseURL, token, owner, repo, pr.Number, present)
+	if err != nil {
+		if problem := repositoryMonitorRequestersProblem(err, "read the pull request's label events"); problem != nil {
+			decision.problem = problem
+			cache.record(problem)
+			return decision, nil
+		}
+		return decision, err
+	}
+	if !complete {
+		decision.problem = &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonEvents, message: fmt.Sprintf("pull request #%d has more label events than Orka reads", pr.Number)}
+		cache.record(decision.problem)
+		return decision, nil
+	}
+	var firstProblem *repositoryMonitorRequestersError
+	for _, label := range slices.Sorted(maps.Keys(requests)) {
+		request := requests[label]
+		admitted, problem, err := r.repositoryMonitorRequesterAdmitted(ctx, monitor, baseURL, token, owner, repo, pr.BaseBranch, request.actor)
+		if err != nil {
+			return decision, err
+		}
+		if problem != nil && firstProblem == nil {
+			firstProblem = problem
+		}
+		if admitted && (!decision.admitted || request.at.After(decision.requestedBy.at)) {
+			decision.admitted = true
+			decision.requestedBy = request
+		}
+	}
+	cache.record(firstProblem)
+	if !decision.admitted {
+		decision.problem = firstProblem
+	}
+	return decision, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, baseURL, token, owner, repo, baseRef, login string) (bool, *repositoryMonitorRequestersError, error) {
+	requesters := monitor.Spec.Review.Requesters
+	login = strings.TrimSpace(login)
+	if requesters == nil || login == "" {
+		return false, nil, nil
+	}
+	var firstProblem *repositoryMonitorRequestersError
+	note := func(problem *repositoryMonitorRequestersError) {
+		if firstProblem == nil {
+			firstProblem = problem
+		}
+	}
+	teams := make([]repositoryMonitorTeamRef, 0, len(requesters.Teams))
+	for _, team := range requesters.Teams {
+		org, slug, ok := strings.Cut(strings.TrimSpace(team), "/")
+		if ok && org != "" && slug != "" {
+			teams = append(teams, repositoryMonitorTeamRef{org: org, slug: slug})
+		}
+	}
+	if strings.TrimSpace(requesters.CodeOwners) == repositoryMonitorCodeOwnersRepository {
+		owners, problem, err := r.repositoryMonitorCodeOwnersForBase(ctx, baseURL, token, owner, repo, baseRef)
+		if err != nil {
+			return false, nil, err
+		}
+		if problem != nil {
+			note(problem)
+		} else {
+			if _, ok := owners.users[strings.ToLower(login)]; ok {
+				return true, nil, nil
+			}
+			for _, team := range owners.teams {
+				if strings.EqualFold(team.org, owner) {
+					teams = append(teams, team)
+				}
+			}
+		}
+	}
+	seen := map[string]struct{}{}
+	for _, team := range teams {
+		if _, ok := seen[team.key()]; ok {
+			continue
+		}
+		seen[team.key()] = struct{}{}
+		member, problem, err := r.repositoryMonitorActiveTeamMember(ctx, baseURL, token, team, login)
+		if err != nil {
+			return false, nil, err
+		}
+		if problem != nil {
+			note(problem)
+			continue
+		}
+		if member {
+			return true, firstProblem, nil
+		}
+	}
+	return false, firstProblem, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx context.Context, baseURL, token, owner, repo, baseRef string) (*repositoryMonitorCodeOwners, *repositoryMonitorRequestersError, error) {
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	key := strings.ToLower(owner + "/" + repo + "@" + baseRef)
+	cache.mu.Lock()
+	cached, ok := cache.codeOwners[key]
+	cache.mu.Unlock()
+	if ok {
+		if cached == nil {
+			return nil, &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonCodeOwners, message: fmt.Sprintf("no readable CODEOWNERS file on base branch %q", baseRef)}, nil
+		}
+		return cached, nil, nil
+	}
+	for _, path := range repositoryMonitorCodeOwnersPaths {
+		endpoint := fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s", baseURL, url.PathEscape(owner), url.PathEscape(repo), path, url.QueryEscape(baseRef))
+		var file struct {
+			Type     string `json:"type"`
+			Encoding string `json:"encoding"`
+			Content  string `json:"content"`
+		}
+		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &file); err != nil {
+			var apiErr *repositoryMonitorGitHubAPIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				continue
+			}
+			if problem := repositoryMonitorRequestersProblem(err, "read CODEOWNERS"); problem != nil {
+				return nil, problem, nil
+			}
+			return nil, nil, err
+		}
+		if file.Type != "file" || file.Encoding != "base64" {
+			break
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+		if err != nil {
+			break
+		}
+		owners := parseRepositoryMonitorCodeOwners(string(data))
+		cache.mu.Lock()
+		cache.codeOwners[key] = owners
+		cache.mu.Unlock()
+		return owners, nil, nil
+	}
+	cache.mu.Lock()
+	cache.codeOwners[key] = nil
+	cache.mu.Unlock()
+	return nil, &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonCodeOwners, message: fmt.Sprintf("no readable CODEOWNERS file on base branch %q", baseRef)}, nil
+}
+
+func parseRepositoryMonitorCodeOwners(content string) *repositoryMonitorCodeOwners {
+	owners := &repositoryMonitorCodeOwners{users: map[string]struct{}{}}
+	teamSeen := map[string]struct{}{}
+	for line := range strings.SplitSeq(content, "\n") {
+		if hash := strings.Index(line, "#"); hash >= 0 {
+			line = line[:hash]
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		for _, field := range fields[1:] {
+			name, ok := strings.CutPrefix(field, "@")
+			if !ok || name == "" {
+				continue
+			}
+			if org, slug, isTeam := strings.Cut(name, "/"); isTeam {
+				if org == "" || slug == "" || strings.Contains(slug, "/") {
+					continue
+				}
+				team := repositoryMonitorTeamRef{org: org, slug: slug}
+				if _, dup := teamSeen[team.key()]; !dup {
+					teamSeen[team.key()] = struct{}{}
+					owners.teams = append(owners.teams, team)
+				}
+				continue
+			}
+			owners.users[strings.ToLower(name)] = struct{}{}
+		}
+	}
+	return owners
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorActiveTeamMember(ctx context.Context, baseURL, token string, team repositoryMonitorTeamRef, login string) (bool, *repositoryMonitorRequestersError, error) {
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	teamKey := team.key()
+	cache.mu.Lock()
+	visibility, checked := cache.teams[teamKey]
+	cache.mu.Unlock()
+	if !checked {
+		var found struct {
+			Slug string `json:"slug"`
+		}
+		endpoint := fmt.Sprintf("%s/orgs/%s/teams/%s", baseURL, url.PathEscape(team.org), url.PathEscape(team.slug))
+		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &found); err != nil {
+			var apiErr *repositoryMonitorGitHubAPIError
+			switch {
+			case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound:
+				visibility = &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonTeam, message: fmt.Sprintf("team %s/%s is not visible to the monitor credential", team.org, team.slug)}
+			default:
+				problem := repositoryMonitorRequestersProblem(err, fmt.Sprintf("read team %s/%s", team.org, team.slug))
+				if problem == nil {
+					return false, nil, err
+				}
+				visibility = problem
+			}
+		}
+		cache.mu.Lock()
+		cache.teams[teamKey] = visibility
+		cache.mu.Unlock()
+	}
+	if visibility != nil {
+		if problem, ok := errors.AsType[*repositoryMonitorRequestersError](visibility); ok {
+			return false, problem, nil
+		}
+		return false, nil, visibility
+	}
+	memberKey := teamKey + "|" + strings.ToLower(login)
+	cache.mu.Lock()
+	member, known := cache.members[memberKey]
+	cache.mu.Unlock()
+	if known {
+		return member, nil, nil
+	}
+	var membership struct {
+		State string `json:"state"`
+	}
+	endpoint := fmt.Sprintf("%s/orgs/%s/teams/%s/memberships/%s", baseURL, url.PathEscape(team.org), url.PathEscape(team.slug), url.PathEscape(login))
+	if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &membership); err != nil {
+		var apiErr *repositoryMonitorGitHubAPIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+			if problem := repositoryMonitorRequestersProblem(err, fmt.Sprintf("read membership of team %s/%s", team.org, team.slug)); problem != nil {
+				return false, problem, nil
+			}
+			return false, nil, err
+		}
+	} else {
+		member = strings.EqualFold(strings.TrimSpace(membership.State), "active")
+	}
+	cache.mu.Lock()
+	cache.members[memberKey] = member
+	cache.mu.Unlock()
+	return member, nil, nil
+}
+
+func repositoryMonitorRequestersProblem(err error, operation string) *repositoryMonitorRequestersError {
+	var apiErr *repositoryMonitorGitHubAPIError
+	if !errors.As(err, &apiErr) {
+		return nil
+	}
+	if apiErr.StatusCode == http.StatusForbidden && !strings.Contains(strings.ToLower(apiErr.Body), "rate limit") {
+		return &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonPermission, message: fmt.Sprintf("GitHub refused to %s: HTTP 403", operation)}
+	}
+	return nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+	if !decision.gated || !decision.admitted || decision.requestedBy.at.IsZero() || r.Store == nil {
+		return false, nil
+	}
+	consumed, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), Limit: 1})
+	if err != nil {
+		return false, err
+	}
+	if len(consumed) > 0 {
+		return false, nil
+	}
+	lastStart, err := r.repositoryMonitorLastReviewStart(ctx, monitor, pr.Number, existing)
+	if err != nil {
+		return false, err
+	}
+	return !lastStart.IsZero() && decision.requestedBy.at.After(lastStart), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, error) {
+	var latest time.Time
+	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 1})
+	if err != nil {
+		return latest, err
+	}
+	if len(records) > 0 {
+		latest = records[0].CreatedAt
+	}
+	if existing != nil && strings.TrimSpace(existing.LastReviewID) != "" {
+		var task corev1alpha1.Task
+		if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task); err == nil {
+			if created := task.CreationTimestamp.Time; created.After(latest) {
+				latest = created
+			}
+		} else if !apierrors.IsNotFound(err) {
+			return latest, err
+		}
+	}
+	return latest, nil
+}
+
+func repositoryMonitorReviewRequestEventID(monitor *corev1alpha1.RepositoryMonitor, number int64, request repositoryMonitorLabelRequest) string {
+	return "mevt-review-request-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%s|%s|%s", monitor.UID, number, request.label, strings.ToLower(request.actor), request.at.UTC().Format(time.RFC3339Nano)))
+}
+
+func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
+	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+		ID:               repositoryMonitorReviewRequestEventID(monitor, pr.Number, request),
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		RunID:            runID,
+		ItemKind:         repositoryMonitorPullRequestKind,
+		ItemNumber:       pr.Number,
+		ItemSHA:          pr.HeadSHA,
+		EventType:        repositoryMonitorEventReviewRequestAccepted,
+		Actor:            request.actor,
+		Summary:          fmt.Sprintf("Pull request #%d review requested again by %s applying %q", pr.Number, request.actor, request.label),
+		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q}`, request.label, request.at.UTC().Format(time.RFC3339)),
+	})
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) error {
+	reason := repositoryMonitorSkipReasonRequesterNotAuthorized
+	summary := fmt.Sprintf("Pull request #%d skipped: %s", pr.Number, reason)
+	metadata := map[string]any{eventReasonField: reason, objectLabelsField: pr.Labels}
+	if decision.problem != nil {
+		reason = repositoryMonitorSkipReasonRequestersUnavailable
+		summary = fmt.Sprintf("Pull request #%d skipped: %s (%s)", pr.Number, reason, decision.problem.Error())
+		metadata[eventReasonField] = reason
+		metadata["requestersReason"] = decision.problem.reason
+	}
+	transition := existing == nil || existing.SkipReason != reason || existing.HeadSHA != pr.HeadSHA
+	item.LastVerdict = repositoryMonitorVerdictSkipped
+	item.SkipReason = reason
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		return err
+	}
+	if !transition {
+		return nil
+	}
+	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "item_skipped", summary, metadata)
+}
+
+func (r *RepositoryMonitorReconciler) updateRepositoryMonitorRequestersCondition(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) error {
+	if !repositoryMonitorReviewRequestersConfigured(monitor.Spec) {
+		if meta.FindStatusCondition(monitor.Status.Conditions, repositoryMonitorReviewRequestersConditionType) == nil {
+			return nil
+		}
+		return r.updateStatusWithRetry(ctx, monitor, func(m *corev1alpha1.RepositoryMonitor) {
+			meta.RemoveStatusCondition(&m.Status.Conditions, repositoryMonitorReviewRequestersConditionType)
+		})
+	}
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	cache.mu.Lock()
+	evaluated, problem := cache.evaluated, cache.problem
+	cache.mu.Unlock()
+	if !evaluated {
+		return nil
+	}
+	condition := metav1.Condition{
+		Type:               repositoryMonitorReviewRequestersConditionType,
+		Status:             metav1.ConditionTrue,
+		Reason:             repositoryMonitorRequestersReasonReady,
+		Message:            "Review requesters were checked against GitHub",
+		ObservedGeneration: monitor.Generation,
+	}
+	if problem != nil {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = problem.reason
+		condition.Message = problem.message
+	}
+	return r.updateStatusWithRetry(ctx, monitor, func(m *corev1alpha1.RepositoryMonitor) {
+		meta.SetStatusCondition(&m.Status.Conditions, condition)
+	})
+}
