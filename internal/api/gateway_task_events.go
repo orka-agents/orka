@@ -31,7 +31,7 @@ func gatewayTaskOwnersFrom(c fiber.Ctx) gatewayTaskOwners {
 	return owners
 }
 
-func (h *Handlers) prefetchGatewayTaskEvents(c fiber.Ctx, tasks []corev1alpha1.Task) {
+func (h *Handlers) prefetchGatewayTaskEvents(c fiber.Ctx, tasks []*corev1alpha1.Task) {
 	if h.gatewayEventStore == nil {
 		return
 	}
@@ -41,8 +41,8 @@ func (h *Handlers) prefetchGatewayTaskEvents(c fiber.Ctx, tasks []corev1alpha1.T
 	}
 	requested := map[store.GatewayTaskKey]bool{}
 	var keys []store.GatewayTaskKey
-	for i := range tasks {
-		key, ok := gatewayTaskKeyOf(&tasks[i])
+	for _, task := range tasks {
+		key, ok := gatewayTaskKeyOf(task)
 		if _, known := owners[key]; !ok || known || requested[key] {
 			continue
 		}

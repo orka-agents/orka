@@ -27,6 +27,7 @@ type memoryGatewayEvents struct {
 	singleErr error
 	single    atomic.Int32
 	batches   atomic.Int32
+	keys      atomic.Int32
 }
 
 func (s *memoryGatewayEvents) GetGatewayEventForTask(
@@ -51,6 +52,7 @@ func (s *memoryGatewayEvents) ListGatewayEventsForTasks(
 	_ context.Context, keys []store.GatewayTaskKey,
 ) ([]store.GatewayEvent, error) {
 	s.batches.Add(1)
+	s.keys.Add(int32(len(keys)))
 	if s.batchErr != nil {
 		return nil, s.batchErr
 	}
@@ -82,6 +84,11 @@ func durablyOwnedGatewayEvents() *memoryGatewayEvents {
 
 func listTaskNamesWithoutGatewayScope(t *testing.T, events *memoryGatewayEvents) (int, []string) {
 	t.Helper()
+	return listTaskNamesAs(t, events, contextScopedTestUser(ContextTokenScopeTaskList))
+}
+
+func listTaskNamesAs(t *testing.T, events *memoryGatewayEvents, user *UserInfo) (int, []string) {
+	t.Helper()
 	objects := append(gatewayTaskIdentityObjects("gateway-uid"), []runtime.Object{
 		gatewayBatchTask("ordinary-a"), gatewayBatchTask("ordinary-b"), gatewayBatchTask("durable-gateway-task"),
 	}...)
@@ -91,7 +98,7 @@ func listTaskNamesWithoutGatewayScope(t *testing.T, events *memoryGatewayEvents)
 	require.NoError(t, err)
 	handlers.contextTokenAuthorization = cfg
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals(UserInfoContextKey, contextScopedTestUser(ContextTokenScopeTaskList))
+		c.Locals(UserInfoContextKey, user)
 		return c.Next()
 	})
 	app.Get("/tasks", handlers.ListTasks)
@@ -122,6 +129,17 @@ func TestListTasksReadsGatewayOwnershipInOneBatch(t *testing.T) {
 	require.Zero(t, events.single.Load(), "no Task is looked up on its own")
 }
 
+func TestListTasksReadsGatewayOwnershipOnlyForTasksTheTokenAdmits(t *testing.T) {
+	events := durablyOwnedGatewayEvents()
+	user := contextScopedTestUser(ContextTokenScopeTaskList)
+	user.ContextToken.TransactionContext = map[string]any{"taskType": string(corev1alpha1.TaskTypeAgent)}
+	status, names := listTaskNamesAs(t, events, user)
+	require.Equal(t, http.StatusOK, status)
+	require.Empty(t, names)
+	require.Zero(t, events.keys.Load(), "no ownership is read for a Task the token refuses")
+	require.Zero(t, events.single.Load())
+}
+
 func TestListTasksFallsBackToSingleLookupsWhenTheBatchFails(t *testing.T) {
 	events := durablyOwnedGatewayEvents()
 	events.batchErr = errors.New("the adapter does not answer")
@@ -144,4 +162,15 @@ func TestAttentionReadsGatewayOwnershipInOneBatch(t *testing.T) {
 	f.list("/api/v1/attention?namespace=default")
 	require.EqualValues(t, 1, events.batches.Load())
 	require.Zero(t, events.single.Load())
+}
+
+func TestAttentionReadsGatewayOwnershipOnlyWithinItsScanBudget(t *testing.T) {
+	f := newAttentionFixture(t, []client.Object{
+		attentionWaitingTask("first"), attentionWaitingTask("second"), attentionWaitingTask("third"),
+	})
+	events := &memoryGatewayEvents{}
+	f.h.gatewayEventStore = events
+	f.h.attentionBounds.TaskScan = 1
+	f.list("/api/v1/attention?namespace=default")
+	require.EqualValues(t, 1, events.keys.Load(), "only the Task the scan reaches has its ownership read")
 }
