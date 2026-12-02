@@ -89,12 +89,12 @@ ask for another review.
 - A refusal does not overwrite the verdict of a head that was already reviewed.
   The verdict stays as it was, so readiness and automerge are unchanged, and
   only the skip reason records the refusal. If a queued re-review of that head
-  lost its Task, the refusal restores the head's recorded verdict and drops the
-  dead Task reference.
+  lost its Task, the refusal restores the head's newest review record, both its
+  verdict and its ID, so readiness and automerge validation can still use it.
 - The gate is evaluated only when it decides something: before automatic repair
   when a review label puts the pull request in full repair scope, and before
-  review selection. API commands are handled first, so a GitHub fault in the
-  requester lookups cannot fail an API command run.
+  review selection. In a run for an API command, a failed lookup before repair
+  skips automatic repair instead of failing the run, so the command still runs.
 - Re-label: an admitted `labeled` event is a fresh request when it is newer than
   the start of the PR's last review and has not been consumed. The start is the
   creation time of the last review Task. The newest review record's time is used

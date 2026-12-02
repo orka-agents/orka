@@ -601,17 +601,14 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 	case existing == nil || existing.LastReviewedHeadSHA != pr.HeadSHA:
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 	case existing.LastVerdict == repositoryMonitorRunPhaseQueued:
-		verdict, err := r.repositoryMonitorExistingReviewVerdict(ctx, monitor, existing, pr.HeadSHA)
+		records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Limit: 1})
 		if err != nil {
 			return err
 		}
-		item.LastVerdict = verdict
-		if verdict == repositoryMonitorRunPhaseQueued {
-			item.LastVerdict = repositoryMonitorVerdictSkipped
+		item.LastVerdict, item.LastReviewID = repositoryMonitorVerdictSkipped, ""
+		if len(records) > 0 && strings.TrimSpace(records[0].Verdict) != "" {
+			item.LastVerdict, item.LastReviewID = records[0].Verdict, records[0].ID
 		}
-	}
-	if existing != nil && existing.LastVerdict == repositoryMonitorRunPhaseQueued {
-		item.LastReviewID = ""
 	}
 	item.SkipReason = reason
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {

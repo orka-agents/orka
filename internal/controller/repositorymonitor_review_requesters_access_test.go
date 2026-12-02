@@ -59,21 +59,37 @@ func TestRepositoryMonitorReviewRequestersRefusalAfterADeadReReviewRestoresTheVe
 	h := newRepositoryMonitorRequestersHarness(t, "dead-rereview", github, nil)
 	if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
 		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
-		Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: time.Now().Add(-2 * time.Hour),
+		Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun, CreatedAt: time.Now().Add(-2 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "deleted-rereview", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewedHeadSHA: "head7"})
 	h.run(repositoryMonitorRequestersPollRun("poll"))
 	item := h.item()
-	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewID != "" || item.SkipReason != repositoryMonitorSkipReasonRequesterNotAuthorized {
-		t.Fatalf("item = %+v, want the reviewed verdict restored, the dead task cleared and the refusal recorded", item)
+	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewID != "review-7" || item.SkipReason != repositoryMonitorSkipReasonRequesterNotAuthorized {
+		t.Fatalf("item = %+v, want the reviewed verdict and its record restored and the refusal recorded", item)
+	}
+	if !repositoryMonitorValidationAllowsAutomergeForTest(t, h.reconciler, h.ctx, h.monitor, item) {
+		t.Fatal("automerge validation rejected the restored review record")
 	}
 }
 
 func TestRepositoryMonitorReviewRequestersAPICommandsDoNotWaitOnTheGate(t *testing.T) {
+	for _, repair := range []bool{false, true} {
+		t.Run(map[bool]string{false: "review only", true: "with automatic repair"}[repair], func(t *testing.T) {
+			testRepositoryMonitorReviewRequestersAPICommand(t, repair)
+		})
+	}
+}
+
+func testRepositoryMonitorReviewRequestersAPICommand(t *testing.T, repair bool) {
 	github := (&repositoryMonitorRequestersGitHub{contentsCode: http.StatusBadGateway}).labeled("maintainer", time.Now().Add(-time.Hour))
-	h := newRepositoryMonitorRequestersHarness(t, "api-command", github, nil)
+	h := newRepositoryMonitorRequestersHarness(t, "api-command", github, func(m *corev1alpha1.RepositoryMonitor) {
+		if repair {
+			m.Spec.Repair.Enabled = true
+			m.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+		}
+	})
 	pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:review"}}
 	if _, err := h.reconciler.repositoryMonitorReviewRequestDecision(withRepositoryMonitorRequestersCache(h.ctx), h.monitor, "orka-agents", "orka", pr); err == nil {
 		t.Fatal("decision error = nil, want the injected GitHub failure")

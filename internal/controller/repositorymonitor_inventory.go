@@ -195,15 +195,17 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			continue
 		}
 		var requestDecision repositoryMonitorReviewRequestDecision
-		requestDecided := false
+		requestDecided, skipRepair := false, false
 		fullRepair, _, _ := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr)
 		if selected < maxPerRun && monitor.Spec.Repair.Enabled && fullRepair {
-			if requestDecision, err = r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repository, pr); err != nil {
+			requestDecision, err = r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repository, pr)
+			if err != nil && strings.TrimSpace(run.CommandEventID) == "" {
 				return selected, createdTasks, skipped, err
 			}
-			requestDecided = true
+			requestDecided = err == nil
+			skipRepair = err != nil
 		}
-		if selected < maxPerRun && (!requestDecided || requestDecision.admitted || !requestDecision.gated) {
+		if selected < maxPerRun && !skipRepair && (!requestDecided || requestDecision.admitted || !requestDecision.gated) {
 			repairWasQueued := item.RepairState == repositoryMonitorRepairPhaseQueued
 			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, owner, repository, pr, item); err != nil {
 				return selected, createdTasks, skipped, err
