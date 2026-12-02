@@ -17,10 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// Recover in one startup after process death leaves a durable mutation interlock.
-// The failed release preserves the production TTL without sleeping in real time
-// or contacting a cluster. Startup must not steal or renew the abandoned lock.
-//
 //nolint:gocyclo // Keep crash, lease-expiry, and fencing assertions in one ordered scenario.
 func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -99,7 +95,6 @@ func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
 			t.Fatalf("waiting startup changed the authoritative epoch: %v", err)
 		}
 
-		// The next capped retry must recover without restarting the manager.
 		time.Sleep(time.Second + time.Nanosecond)
 		synctest.Wait()
 		acquired, ready := manager.Current()
@@ -134,7 +129,6 @@ func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
 			t.Fatal("recovered epoch allowed a predecessor mutation")
 		}
 
-		// The acquisition deadline must not limit the acquired manager's lifetime.
 		time.Sleep(3 * time.Minute)
 		synctest.Wait()
 		select {
@@ -250,6 +244,58 @@ func (s *crashRecoveryEpochStore) CompareAndSwapControllerEpoch(ctx context.Cont
 	s.changes = append(s.changes, change)
 	s.attemptedAt = append(s.attemptedAt, time.Now())
 	return s.ControllerEpochStore.CompareAndSwapControllerEpoch(ctx, change)
+}
+
+func (s *crashRecoveryEpochStore) records() (store.StorageRecordStore, error) {
+	records, ok := s.ControllerEpochStore.(store.StorageRecordStore)
+	if !ok {
+		return nil, errors.New("wrapped controller epoch store keeps no storage record")
+	}
+	return records, nil
+}
+
+func (s *crashRecoveryEpochStore) GetStorageRecord(ctx context.Context, name string) (store.StorageRecord, error) {
+	records, err := s.records()
+	if err != nil {
+		return store.StorageRecord{}, err
+	}
+	return records.GetStorageRecord(ctx, name)
+}
+
+func (s *crashRecoveryEpochStore) RecordStorageAcknowledgement(ctx context.Context, fence store.ControllerEpochFence, ack store.StorageAcknowledgement) error {
+	records, err := s.records()
+	if err != nil {
+		return err
+	}
+	return records.RecordStorageAcknowledgement(ctx, fence, ack)
+}
+
+func (s *crashRecoveryEpochStore) RecordStorageWatermark(
+	ctx context.Context, fence store.ControllerEpochFence, datasetID string, watermark int64, at time.Time,
+) error {
+	records, err := s.records()
+	if err != nil {
+		return err
+	}
+	return records.RecordStorageWatermark(ctx, fence, datasetID, watermark, at)
+}
+
+func (s *crashRecoveryEpochStore) HoldStorage(ctx context.Context, fence store.ControllerEpochFence, hold store.StorageRecoveryHold) (store.StorageRecoveryHold, error) {
+	records, err := s.records()
+	if err != nil {
+		return store.StorageRecoveryHold{}, err
+	}
+	return records.HoldStorage(ctx, fence, hold)
+}
+
+func (s *crashRecoveryEpochStore) ReleaseStorageHold(
+	ctx context.Context, fence store.ControllerEpochFence, id string, acks []store.StorageAcknowledgement,
+) error {
+	records, err := s.records()
+	if err != nil {
+		return err
+	}
+	return records.ReleaseStorageHold(ctx, fence, id, acks)
 }
 
 func (s *crashRecoveryEpochStore) ControllerEpochInstallationID(ctx context.Context, name string) (string, error) {

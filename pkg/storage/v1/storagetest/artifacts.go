@@ -193,9 +193,6 @@ func runArtifacts(t *testing.T, newProvider ArtifactFactory) {
 	})
 }
 
-// requireValidProviderInfo checks the contract fields of a provider
-// description of a ready dataset, and that the dataset identity and the
-// incarnation are stable across calls.
 func requireValidProviderInfo(t *testing.T, provider storagev1.ProviderDescriber, contract string) storagev1.ProviderInfo {
 	t.Helper()
 	info, err := provider.Describe(t.Context())
@@ -214,6 +211,15 @@ func requireValidProviderInfo(t *testing.T, provider storagev1.ProviderDescriber
 	require.Equal(t, time.UTC, info.ObservedAt.Location(), "the provider clock is reported in UTC")
 	if info.Usage != nil {
 		require.GreaterOrEqual(t, info.Usage.DatasetBytes, int64(0))
+	}
+	require.Equal(t, info.DatasetOrigin == storagev1.DatasetOriginMigrated, info.Source != nil,
+		"a dataset names its source exactly when it was imported")
+	if info.Source != nil {
+		require.NoError(t, info.Source.Validate())
+	}
+	for _, marker := range info.MigratedTo {
+		require.Contains(t, info.Contracts, marker.Contract, "a migration marker names a served contract part")
+		require.NotEmpty(t, marker.TargetDatasetID)
 	}
 	again, err := provider.Describe(t.Context())
 	require.NoError(t, err)

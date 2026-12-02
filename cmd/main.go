@@ -33,8 +33,6 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 
-	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
-	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -62,24 +60,30 @@ import (
 
 	gatewayv1alpha1 "github.com/orka-agents/orka/api/gateway/v1alpha1"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/acp"
 	orkaadmission "github.com/orka-agents/orka/internal/admission"
 	"github.com/orka-agents/orka/internal/agenthost"
 	"github.com/orka-agents/orka/internal/agentidentity"
+	"github.com/orka-agents/orka/internal/ahphost"
 	"github.com/orka-agents/orka/internal/api"
 	"github.com/orka-agents/orka/internal/artifactcap"
 	"github.com/orka-agents/orka/internal/connectors"
 	"github.com/orka-agents/orka/internal/connectors/credential"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/controller"
+	"github.com/orka-agents/orka/internal/entraclient"
 	"github.com/orka-agents/orka/internal/envutil"
 	"github.com/orka-agents/orka/internal/executionmode"
 	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
+	"github.com/orka-agents/orka/internal/githubauth"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/liveevents"
 	_ "github.com/orka-agents/orka/internal/llm/anthropic"
 	_ "github.com/orka-agents/orka/internal/llm/openai"
 	_ "github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	"github.com/orka-agents/orka/internal/provideridentity"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/storageconfig"
 	"github.com/orka-agents/orka/internal/store"
@@ -104,8 +108,6 @@ const (
 	serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 	serviceAccountTokenFile     = "/var/run/secrets/kubernetes.io/serviceaccount/token" // #nosec G101 -- a path, not a credential.
 	controllerLeaderElectionID  = "03b49a10.orka.ai"
-	// storageConfigResolveTimeout bounds the startup Secret reads for storage
-	// adapters.
 	storageConfigResolveTimeout = 30 * time.Second
 )
 
@@ -140,11 +142,6 @@ func splitCommaList(raw string) []string {
 	return out
 }
 
-// validateAgentIdentityProvenance refuses an identity issuer without Task
-// provenance admission. Identity binding judges a Task by who created it: the
-// RepositoryScan or RepositoryMonitor owner and markers it carries. Without
-// the webhook any Task editor could remove them and let an unchecked
-// automation Task bind as a root Task.
 func validateAgentIdentityProvenance(config agentidentity.Config, provenanceProtected bool) error {
 	if config.Entra != nil && !provenanceProtected {
 		return fmt.Errorf("an Agent identity issuer requires Task provenance admission (--task-provenance-admission-enabled or --task-provenance-admission-external) to protect how Tasks record who created them")
@@ -157,21 +154,11 @@ func validateWorkspaceProviderSecurityConfig(apiEnabled, classUseAdmissionEnable
 		return fmt.Errorf("workspace provider API requires workspace class use admission")
 	}
 	if apiEnabled && !provenanceProtected {
-		// Settlement authorizes controller-privileged revocation and deletion
-		// through the reserved acp.workspace.orka.ai/ Task metadata; without
-		// the provenance webhook those keys are forgeable by any direct
-		// Kubernetes Task writer, so class-backed workspaces must never be
-		// served without it.
 		return fmt.Errorf("workspace provider API requires Task provenance admission (--task-provenance-admission-enabled or --task-provenance-admission-external) to protect the reserved workspace settlement metadata")
 	}
 	return nil
 }
 
-// validateOperatorAccessSecurityConfig fails operator workspace access closed
-// without Task provenance admission. The durable operator taint and the
-// workspace link it is read through are reserved acp.workspace.orka.ai/ Task
-// metadata; without the webhook any direct Task writer could strip them and
-// release a tainted workspace for publication or continuation.
 func validateOperatorAccessSecurityConfig(enabled, provenanceProtected bool) error {
 	if enabled && !provenanceProtected {
 		return fmt.Errorf("--operator-workspace-access-enabled requires Task provenance admission (--task-provenance-admission-enabled or --task-provenance-admission-external) to protect the operator taint")
@@ -241,7 +228,6 @@ func validateDisabledSubstrateRecoveryConfig(
 		return fmt.Errorf("kubernetes reader is required to discover existing substrate resources")
 	}
 
-	// Only registered cleanup controllers can service these obligations.
 	recoveryState, routerRequired, err := controller.FindSubstrateMCPRecoveryState(ctx, reader, watchNamespace)
 	if err != nil {
 		return err
@@ -252,8 +238,6 @@ func validateDisabledSubstrateRecoveryConfig(
 	if configErr != nil {
 		return fmt.Errorf("parse substrate recovery configuration for existing %s: %w", recoveryState, configErr)
 	}
-	// SubstrateActorPool finalization uses only the control API; MCP Tool
-	// finalization also builds the router client.
 	validate := cfg.ValidateControl
 	if routerRequired {
 		validate = cfg.ValidateMCPTools
@@ -264,10 +248,6 @@ func validateDisabledSubstrateRecoveryConfig(
 	return nil
 }
 
-// validateSubstrateStartupConfig rejects removed Substrate v0.1.0 settings
-// unconditionally, then validates MCP Tool admission when it is enabled.
-// Disabled-admission recovery is validated separately once existing cleanup
-// obligations can be discovered.
 func validateSubstrateStartupConfig(mcpToolsEnabled bool, cfg controller.SubstrateConfig, configErr error) error {
 	if errors.Is(configErr, controller.ErrRemovedSubstrateSetting) {
 		return configErr
@@ -296,8 +276,11 @@ func main() {
 	var workspaceClassUseAdmissionEnabled bool
 	var agentUseAuthorizationEnabled bool
 	var providerUseAuthorizationEnabled bool
+	var containerTaskSecretUseEnabled bool
+	var containerTaskSecretUsePolicyName string
 	var agentIdentityEntraTenantID, agentIdentityEntraBlueprintClientID string
 	var agentIdentityEntraAuthority, agentIdentityTokenFile string
+	var providerIdentitiesValue, providerIdentityTokenFile string
 	var agentIdentityMaxDelegationAge time.Duration
 	var taskProvenanceAdmissionTrustedUsers string
 	var taskProvenanceAdmissionTrustedServiceAccounts string
@@ -329,9 +312,16 @@ func main() {
 	var chatMaxPrematureEndRetries int
 	var gatewayEnabled bool
 	var connectorsEnabled bool
+	var githubSignInEnabled, githubSignInCreateHosts bool
+	var githubSignInProvider, githubSignInAllowedOrgs, githubSignInAllowedTeams string
+	var ahpAPIEnabled bool
+	var ahpTokenMaxTTL time.Duration
+	var ahpBackendConfig api.AHPBackendConfig
+	var ahpWorkspaceConnectorProvider string
 	var dashboardEnabled bool
 	var mcpServerEnabled bool
 	var mcpMaxConcurrent int
+	var mcpResourceURL string
 	var connectorCallbackBaseURL string
 	var connectorsAllowPrivateEndpointsAck string
 	var gatewayPendingPerSession int
@@ -353,6 +343,8 @@ func main() {
 	var agentExecutionSnapshotSecret, agentExecutionSnapshotSecretKey string
 	var taskWebhookSigningSecret string
 	var taskWebhookDeliveryWorkers int
+	var taskMaxConcurrentReconciles int
+	var runtimePoolMaxConcurrentReconciles int
 	var taskWebhookSigningNamespace string
 	var agentExecutionSnapshotRetention time.Duration
 	var agentExecutionSnapshotRetentionInterval time.Duration
@@ -363,12 +355,14 @@ func main() {
 	var claimNamespaceModeEnabled bool
 	var executionModeControllerUsernames string
 	var acpIdlePoolTTL time.Duration
+	var acpPermissionTimeout time.Duration
 	var acpCodexRuntimeImage string
 	var acpClaudeRuntimeImage string
 	var acpCopilotRuntimeImage string
 	var acpOpencodeRuntimeImage string
 	var acpRuntimeNamespace string
 	var acpWorkspaceAllowProviderTokenInSandbox bool
+	var acpWorkspaceDefaultSuspendAfterDetach time.Duration
 	var acpProviderProxyNamespace string
 	var acpProviderProxyBaseURL string
 	var acpRuntimePoolMaxRunningPrompts, acpRuntimePoolMaxResidentSessions, acpDispatchMaxConcurrentTasks int
@@ -388,6 +382,7 @@ func main() {
 	var oidcJWKSURL string
 	var oidcAllowedSubjects string
 	var oidcNamespace string
+	var oidcScopes string
 	var contextTokenProfile string
 	var contextTokenIssuer string
 	var contextTokenAudience string
@@ -523,6 +518,14 @@ func main() {
 	flag.StringVar(&agentIdentityTokenFile, "agent-identity-token-file",
 		envStringDefault("ORKA_AGENT_IDENTITY_TOKEN_FILE", agentidentity.DefaultTokenFile),
 		"Projected ServiceAccount token, audienced to api://AzureADTokenExchange, that the controller presents as the blueprint's federated credential.")
+	flag.StringVar(&providerIdentitiesValue, "provider-identities",
+		os.Getenv("ORKA_PROVIDER_IDENTITIES"),
+		"JSON list of Entra workload identities that keyless Providers name in spec.auth.entra.identity: "+
+			`{"tokenAudience":"api://AzureADTokenExchange","identities":[{"name":"models","tenantID":"...","clientID":"...",`+
+			`"cloud":"AzurePublic","scope":"https://ai.azure.com/.default","allowedEndpoints":["https://<resource>.openai.azure.com"]}]}.`)
+	flag.StringVar(&providerIdentityTokenFile, "provider-identity-token-file",
+		envStringDefault("ORKA_PROVIDER_IDENTITY_TOKEN_FILE", provideridentity.DefaultTokenFile),
+		"Projected ServiceAccount token, audienced to the Provider identities' tokenAudience, that the controller presents as their federated credential.")
 	flag.DurationVar(&agentIdentityMaxDelegationAge, "agent-identity-max-delegation-age",
 		envDurationDefault("ORKA_AGENT_IDENTITY_MAX_DELEGATION_AGE", outboundaccess.DefaultMaxDelegationAgeCap),
 		"Longest maxDelegationAge any Delegated agentIdentity policy may use.")
@@ -532,6 +535,12 @@ func main() {
 	flag.BoolVar(&providerUseAuthorizationEnabled, "provider-use-authorization-enabled",
 		envBool("ORKA_PROVIDER_USE_AUTHORIZATION_ENABLED"),
 		"Require the `use` verb on a Provider before API callers create a Task or create or edit an Agent naming it, or send a chat request through it. Pair with the provider-use ValidatingAdmissionPolicy for direct Kubernetes writes.")
+	flag.BoolVar(&containerTaskSecretUseEnabled, "container-task-secret-use-authorization-enabled",
+		envBool("ORKA_CONTAINER_TASK_SECRET_USE_AUTHORIZATION_ENABLED"),
+		"Deliver the Secrets a container Task names only when the identity that wrote it holds the `use` verb on each Secret. Requires the container-task-secret-use ValidatingAdmissionPolicy; cannot be combined with ORKA_AGENT_DIRECT_SECRET_MOUNTS.")
+	flag.StringVar(&containerTaskSecretUsePolicyName, "container-task-secret-use-policy-name",
+		envutil.String("ORKA_CONTAINER_TASK_SECRET_USE_POLICY_NAME", controller.DefaultContainerTaskSecretUsePolicyName),
+		"Name of the container Task Secret use ValidatingAdmissionPolicy and its binding, which the controller confirms before it delivers a Secret.")
 	flag.StringVar(&aiWorkerImage, "ai-worker-image",
 		controller.DefaultAIWorkerImage, "Container image for AI worker.")
 	flag.StringVar(&generalWorkerImage, "general-worker-image",
@@ -570,12 +579,45 @@ func main() {
 	flag.BoolVar(&gatewayEnabled, "gateway-enabled", true, "Enable generic gateway reconciliation and ingress.")
 	flag.BoolVar(&connectorsEnabled, "connectors-enabled", envBool("ORKA_CONNECTORS_ENABLED"),
 		"Enable per-user connector reconciliation (ConnectorProvider and Connection).")
+	flag.BoolVar(&githubSignInEnabled, "github-sign-in-enabled", false,
+		"Sign people in with GitHub (orka login) and issue Orka sessions. Needs --connectors-enabled and an allow-list.")
+	flag.StringVar(&githubSignInProvider, "github-sign-in-provider", "github",
+		"ConnectorProvider in the watch namespace whose GitHub App signs people in; a sign-in links the person through it.")
+	flag.StringVar(&githubSignInAllowedOrgs, "github-sign-in-allowed-orgs", "",
+		"Comma-separated GitHub orgs whose active members may sign in.")
+	flag.StringVar(&githubSignInAllowedTeams, "github-sign-in-allowed-teams", "",
+		"Comma-separated org/team slugs whose active members may sign in.")
+	flag.BoolVar(&githubSignInCreateHosts, "github-sign-in-create-hosts", true,
+		"Give each person who signs in with GitHub an agent host; false records every sign-in as declining one.")
+	flag.BoolVar(&ahpAPIEnabled, "enable-ahp-api", envBool("ORKA_ENABLE_AHP_API"),
+		"Serve the Agent Host Protocol at /ahp and the AHP connection token routes, offering Orka's built-in runtimes as AHP agents. "+
+			"Requires Task provenance admission (--task-provenance-admission-enabled or --task-provenance-admission-external).")
+	flag.DurationVar(&ahpTokenMaxTTL, "ahp-token-max-ttl", ahphost.DefaultMaxTokenTTL,
+		"Longest lifetime an AHP connection token may be minted with.")
+	flag.StringVar(&ahpBackendConfig.GitCredentialSecret, "ahp-git-credential-secret", os.Getenv("ORKA_AHP_GIT_CREDENTIAL_SECRET"),
+		"Secret in each AHP user's namespace whose token key clones and publishes their github.com repositories; it is never sent to another host. Without it, AHP sessions clone public repositories read-only.")
+	flag.StringVar(&ahpBackendConfig.WorkspaceClass, "ahp-workspace-class", os.Getenv("ORKA_AHP_WORKSPACE_CLASS"),
+		"ExecutionWorkspaceClass for session-scoped AHP workspaces, so a session's files stay warm between turns. Empty publishes each write turn and starts the next from it.")
+	flag.DurationVar(&ahpBackendConfig.TurnTimeout, "ahp-turn-timeout", 2*time.Hour,
+		"Timeout of each AHP turn's Task.")
+	flag.StringVar(&ahpBackendConfig.WorkspaceNamespace, "ahp-workspace-namespace",
+		envutil.String("ORKA_AHP_WORKSPACE_NAMESPACE", "orka-ahp-workspaces"),
+		"Namespace for AHP users' workspace Pods: git checkouts of their projects and sessions, and their terminals.")
+	flag.StringVar(&ahpBackendConfig.WorkspaceImage, "ahp-workspace-image", os.Getenv("ORKA_AHP_WORKSPACE_IMAGE"),
+		"Digest-pinned image with sh, git and the common tools Orka's scripts run there (cat, dirname, find, grep, head, ls, mkdir, mktemp, mv, readlink, rm, sed, sleep, stat) for AHP workspaces. Empty disables workspaces and terminals.")
+	flag.DurationVar(&ahpBackendConfig.WorkspaceIdleTimeout, "ahp-workspace-idle-timeout", 4*time.Hour,
+		"Remove an AHP workspace this long after its last use when no shell or turn runs and nothing in it is unpushed. Zero keeps workspaces until their user's last session and shell end.")
+	flag.StringVar(&ahpWorkspaceConnectorProvider, "ahp-workspace-connector-provider", os.Getenv("ORKA_AHP_WORKSPACE_CONNECTOR_PROVIDER"),
+		"ConnectorProvider, in each user's namespace, whose github.com links give that user's AHP workspace read access to their private repositories. Requires --connectors-enabled. Empty keeps workspaces to public repositories.")
 	flag.BoolVar(&dashboardEnabled, "dashboard-enabled", envBool("ORKA_DASHBOARD_ENABLED"),
 		"Serve the embedded web dashboard on the API port. The API, the CLI, and connector consent work without it.")
 	flag.BoolVar(&mcpServerEnabled, "mcp-server-enabled", envBool("ORKA_MCP_SERVER_ENABLED"),
 		"Serve the control-plane MCP endpoint at /mcp on the API port. Every tool runs with the caller's own REST API permissions.")
 	flag.IntVar(&mcpMaxConcurrent, "mcp-max-concurrent", api.DefaultMCPMaxConcurrent,
 		"Max concurrent MCP requests per API replica; waiting tools use a separate pool of half as many wait slots.")
+	flag.StringVar(&mcpResourceURL, "mcp-resource-url", os.Getenv("ORKA_MCP_RESOURCE_URL"),
+		"External URL of the MCP endpoint, such as https://orka.example.com/mcp. With --mcp-server-enabled and OIDC, "+
+			"serves OAuth protected-resource metadata naming --oidc-issuer, so MCP clients can sign in there. Requires https, or http only for localhost.")
 	flag.StringVar(&connectorsAllowPrivateEndpointsAck, "connectors-allow-private-endpoints", os.Getenv("ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS"),
 		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and tool endpoints, "+
 			"and let linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
@@ -626,6 +668,15 @@ func main() {
 	flag.IntVar(&taskWebhookDeliveryWorkers, "task-webhook-delivery-workers", controller.DefaultTaskWebhookDeliveryWorkers,
 		fmt.Sprintf("Task webhook attempts the controller sends at once (1-%d). Delivery runs outside Task reconciliation, "+
 			"so slow receivers only delay other webhook notices once this many attempts are in flight.", controller.MaxTaskWebhookDeliveryWorkers))
+	flag.IntVar(&runtimePoolMaxConcurrentReconciles, "runtime-pool-max-concurrent-reconciles",
+		controller.DefaultRuntimePoolMaxConcurrentReconciles,
+		fmt.Sprintf("Different RuntimePools the RuntimePool controller reconciles at once (1-%d); a pool is never "+
+			"reconciled concurrently with itself, so concurrent cold starts publish their workloads without "+
+			"queueing behind each other.", controller.MaxRuntimePoolMaxConcurrentReconciles))
+	flag.IntVar(&taskMaxConcurrentReconciles, "task-max-concurrent-reconciles", controller.DefaultTaskMaxConcurrentReconciles,
+		fmt.Sprintf("Different Tasks the Task controller reconciles at once (1-%d); a Task is never reconciled "+
+			"concurrently with itself, and --max-tasks-per-namespace and coordination maxConcurrentChildren "+
+			"grant slots through a resourceVersion-checked ledger, so they stay exact.", controller.MaxTaskMaxConcurrentReconciles))
 	flag.StringVar(&taskWebhookSigningNamespace, "task-webhook-signing-namespace", defaultTaskWebhookSigningNamespace,
 		"Namespace holding --task-webhook-signing-secret. It must hold nothing else: Task and Agent secretRefs and "+
 			"worker roles reach Secrets in the watch namespace, so it must differ from --watch-namespace, the "+
@@ -641,9 +692,12 @@ func main() {
 	flag.BoolVar(&enforceNamespaceIsolation, "enforce-namespace-isolation", false,
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
-		"Maximum active tasks per namespace (0 = unlimited).")
+		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
 	flag.DurationVar(&acpIdlePoolTTL, "acp-idle-pool-ttl", envDurationDefault("ORKA_ACP_IDLE_POOL_TTL", controller.DefaultACPIdlePoolTTL),
 		"Scale an idle ACP RuntimePool to zero after this duration.")
+	flag.DurationVar(&acpPermissionTimeout, "acp-permission-timeout", envDurationDefault("ORKA_ACP_PERMISSION_TIMEOUT", 0),
+		"How long an ACP runtime waits for the answer to a permission request, between 1m and 1h. "+
+			"Tasks whose requester decides permission requests get at most this long to answer. Zero keeps the 5m default.")
 	flag.StringVar(&acpCodexRuntimeImage, "acp-codex-runtime-image", os.Getenv("ORKA_ACP_CODEX_RUNTIME_IMAGE"),
 		"Codex ACP runtime image with a tag or SHA256 digest. Tags resolve to digests at startup.")
 	flag.StringVar(&acpClaudeRuntimeImage, "acp-claude-runtime-image", os.Getenv("ORKA_ACP_CLAUDE_RUNTIME_IMAGE"),
@@ -689,6 +743,12 @@ func main() {
 		"Allow built-in Agents to declare runtime.skills (Agent Skills read from digest-pinned images). Off by default; requires --acp-toolboxes-enabled, whose registry allowlist, pull secrets, node selector, and mount method skills reuse.")
 	flag.BoolVar(&acpWorkspaceDispatchEnabled, "acp-workspace-dispatch-enabled", acpWorkspaceDispatchEnabled,
 		"Admit registered external workspace provider ACP RuntimeSession dispatch; when false, Task.spec.execution.workspace agent Tasks fail closed.")
+	flag.DurationVar(&acpWorkspaceDefaultSuspendAfterDetach, "acp-workspace-default-suspend-after-detach",
+		controller.DefaultACPWorkspaceSuspendAfterDetach,
+		"Warm-detach window frozen into each new session-reused Substrate workspace whose profile sets no "+
+			"spec.retention.suspendAfterDetach (ADR 0057). Existing workspaces keep what they froze. 0 disables only the controller default; "+
+			"the ExecutionWorkspaceClass annotation "+controller.ACPWorkspaceClassDefaultSuspendAfterDetachAnnotation+
+			" still sets a per-class window, and \"disabled\" opts a class out.")
 	flag.BoolVar(&acpWorkspaceAllowProviderTokenInSandbox, "acp-workspace-allow-provider-token-in-sandbox", strings.EqualFold(os.Getenv("ORKA_ACP_WORKSPACE_ALLOW_PROVIDER_TOKEN_IN_SANDBOX"), "true"),
 		"Deliver the provider-proxy token into gateway-enforced native workspace runtimes when their provider cannot inject it at the egress gateway; when false, such workspaces fail admission.")
 	flag.BoolVar(&substrateMCPToolsEnabled, "substrate-mcp-tools-enabled", substrateMCPToolsEnabled,
@@ -744,6 +804,9 @@ func main() {
 		"Comma-separated OIDC subject allowlist patterns. Required when OIDC is enabled; supports shell-style wildcards.")
 	flag.StringVar(&oidcNamespace, "oidc-namespace", os.Getenv("ORKA_OIDC_NAMESPACE"),
 		"Namespace assigned to authorized OIDC callers for namespace isolation. Defaults to default.")
+	flag.StringVar(&oidcScopes, "oidc-scopes", os.Getenv("ORKA_OIDC_SCOPES"),
+		"Space- or comma-separated OAuth scopes clients request when they sign in with OIDC, advertised to the CLI and to MCP clients. "+
+			"Empty lets the CLI choose and has MCP clients request openid profile email offline_access.")
 	flag.StringVar(&contextTokenProfile, "context-token-profile", os.Getenv("ORKA_CONTEXT_TOKEN_PROFILE"),
 		"Context-token profile for external API requests (supported: transaction-token).")
 	flag.StringVar(&contextTokenIssuer, "context-token-issuer", os.Getenv("ORKA_CONTEXT_TOKEN_ISSUER"),
@@ -902,9 +965,14 @@ func main() {
 		envutil.String("ORKA_AGENT_HOST_CONTROLLER_POD_LABELS", "orka.ai/network-role=controller"),
 		"Comma-separated key=value labels of the controller Pods that may read agent-host status.")
 	flag.Parse()
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	nativeSessionMaxBytes, nativeSessionMaxBytesErr = effectiveNativeSessionMaxBytes(flag.CommandLine, nativeSessionMaxBytes, nativeSessionMaxBytesErr)
 	if nativeSessionMaxBytesErr != nil {
 		setupLog.Error(nativeSessionMaxBytesErr, "invalid native session size configuration")
+		os.Exit(1)
+	}
+	if err := controller.ValidateACPWorkspaceDefaultSuspendAfterDetach(acpWorkspaceDefaultSuspendAfterDetach); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid --acp-workspace-default-suspend-after-detach: %v\n", err)
 		os.Exit(1)
 	}
 	taskProvenanceProtected := taskProvenanceAdmissionEnabled || taskProvenanceAdmissionExternal
@@ -925,12 +993,30 @@ func main() {
 		setupLog.Error(err, "invalid agent identity configuration")
 		os.Exit(1)
 	}
-	// No OutboundAccessPolicy may mint tokens for the controller's own
-	// ServiceAccount, which the agent identity blueprint trusts.
 	controllerServiceAccount, controllerServiceAccountErr := currentServiceAccount()
 	if controllerServiceAccountErr != nil && agentIdentityConfig.Entra != nil {
 		setupLog.Error(controllerServiceAccountErr, "agent identities require the controller to know its own ServiceAccount")
 		os.Exit(1)
+	}
+	providerIdentityConfig, err := provideridentity.Parse(providerIdentitiesValue)
+	if err != nil {
+		setupLog.Error(err, "invalid Provider identity configuration")
+		os.Exit(1)
+	}
+	if controllerServiceAccountErr != nil && len(providerIdentityConfig.Identities) > 0 {
+		setupLog.Error(controllerServiceAccountErr, "Provider identities require the controller to know its own ServiceAccount")
+		os.Exit(1)
+	}
+	providerIdentitySource, err := provideridentity.NewSource(providerIdentityConfig, entraclient.FileCredential(providerIdentityTokenFile))
+	if err != nil {
+		setupLog.Error(err, "invalid Provider identity configuration")
+		os.Exit(1)
+	}
+	var providerIdentityVerifier controller.ProviderIdentityVerifier
+	var providerIdentityTokens api.ProviderIdentityTokenSource
+	if providerIdentitySource != nil {
+		providerIdentityVerifier = providerIdentitySource
+		providerIdentityTokens = providerIdentitySource
 	}
 	var agentIdentitySource *agentidentity.Source
 	if agentIdentityConfig.Entra != nil {
@@ -976,13 +1062,22 @@ func main() {
 	}
 	if err := validateTaskWebhookSigningNamespace(taskWebhookSigningSecret, taskWebhookSigningNamespace,
 		watchNamespace, currentPodNamespace(), acpRuntimeNamespace, agentHostNamespace); err != nil {
-		// The logger is not set up yet, so setupLog would drop this.
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	if taskWebhookDeliveryWorkers < 1 || taskWebhookDeliveryWorkers > controller.MaxTaskWebhookDeliveryWorkers {
 		fmt.Fprintf(os.Stderr, "invalid --task-webhook-delivery-workers %d: must be between 1 and %d\n",
 			taskWebhookDeliveryWorkers, controller.MaxTaskWebhookDeliveryWorkers)
+		os.Exit(1)
+	}
+	if runtimePoolMaxConcurrentReconciles < 1 || runtimePoolMaxConcurrentReconciles > controller.MaxRuntimePoolMaxConcurrentReconciles {
+		fmt.Fprintf(os.Stderr, "invalid --runtime-pool-max-concurrent-reconciles %d: must be between 1 and %d\n",
+			runtimePoolMaxConcurrentReconciles, controller.MaxRuntimePoolMaxConcurrentReconciles)
+		os.Exit(1)
+	}
+	if taskMaxConcurrentReconciles < 1 || taskMaxConcurrentReconciles > controller.MaxTaskMaxConcurrentReconciles {
+		fmt.Fprintf(os.Stderr, "invalid --task-max-concurrent-reconciles %d: must be between 1 and %d\n",
+			taskMaxConcurrentReconciles, controller.MaxTaskMaxConcurrentReconciles)
 		os.Exit(1)
 	}
 
@@ -1023,8 +1118,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Empty worker ServiceAccount flags retain the package defaults for callers that
-	// explicitly clear a flag, matching the zero-value fallback in the controller.
 	if aiWorkerServiceAccountName == "" {
 		aiWorkerServiceAccountName = controller.AIWorkerServiceAccount
 	}
@@ -1034,26 +1127,18 @@ func main() {
 	if containerWorkerServiceAccountName == "" {
 		containerWorkerServiceAccountName = controller.ContainerWorkerServiceAccount
 	}
-	// Preserve explicit admission overrides, but keep its empty default aligned
-	// with the configured trusted worker ServiceAccounts. Container workers remain
-	// excluded, matching the existing admission default.
 	if len(workerenv.SplitCSV(taskProvenanceAdmissionTrustedServiceAccounts)) == 0 {
 		taskProvenanceAdmissionTrustedServiceAccounts = strings.Join([]string{
 			aiWorkerServiceAccountName,
 			vendorWorkerServiceAccountName,
 		}, ",")
 	}
-	// The API applies admission's worker rules to every worker ServiceAccount,
-	// however the provenance trust list is overridden.
 	api.SetWorkerServiceAccountNames(orkaadmission.WorkerServiceAccountNames(
 		workerenv.SplitCSV(taskProvenanceAdmissionTrustedServiceAccounts),
 		[]string{aiWorkerServiceAccountName, vendorWorkerServiceAccountName}))
 
 	agentIdentityAuditLog := agentIdentityAuditLogger(opts)
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	setupLog.Info("configured isolated controller mode", "mode", mode, "namespace", watchNamespace)
-	// Read the storage configuration before anything opens storage. It reads
-	// only local flags and the configuration file.
 	storageConfig, err := storageFlags.Load()
 	if err != nil {
 		setupLog.Error(err, "invalid storage configuration")
@@ -1071,9 +1156,6 @@ func main() {
 		setupLog.Error(err, "invalid substrate configuration")
 		os.Exit(1)
 	}
-	// The manager is the only Orka identity on the Substrate router's SPIFFE
-	// allowlist. Substrate MCP Tool calls from workers reach Actors through the
-	// authenticated orka-api proxy, and the ACP broker calls in-process.
 	var substrateMCPRouter *worker.SubstrateMCPRouter
 	if substrateMCPToolsEnabled {
 		routerHTTP, err := workspace.NewSubstrateRouterHTTPClient(substrateConfig.WorkspaceClientConfig())
@@ -1159,12 +1241,9 @@ func main() {
 	outboundAccessTrust := outboundaccess.TrustConfig{
 		Gateways:       trustedGateways,
 		TokenEndpoints: trustedTokenEndpoints,
-		// Never let an OutboundAccessPolicy hand the AI worker a token for the
-		// controller or a worker, labeled or not.
 		PlatformServiceAccounts: outboundaccess.PlatformServiceAccountSet(
 			splitCommaList(executionModeControllerUsernames), watchNamespace,
 			aiWorkerServiceAccountName, vendorWorkerServiceAccountName, containerWorkerServiceAccountName),
-		TokenRequester: watchNamespace + "/" + aiWorkerServiceAccountName,
 	}
 	if err := validateStaticTrustedServiceReferences(watchNamespace, outboundAccessTrust); err != nil {
 		setupLog.Error(err, "invalid static-controller outbound trust configuration")
@@ -1188,7 +1267,6 @@ func main() {
 		workspaceClassUseAdmissionEnabled,
 	)
 
-	// Initialize OpenTelemetry tracing (noop when disabled)
 	tracingShutdown, err := tracing.Init("orka-controller", enableTracing)
 	if err != nil {
 		setupLog.Error(err, "failed to initialize tracing")
@@ -1202,12 +1280,6 @@ func main() {
 		}
 	}()
 
-	// if the enable-http2 flag is false (the default), http/2 should be disabled
-	// due to its vulnerabilities. More specifically, disabling http/2 will
-	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
-	// Rapid Reset CVEs. For more information see:
-	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
-	// - https://github.com/advisories/GHSA-4374-p667-p6c8
 	disableHTTP2 := func(c *tls.Config) {
 		setupLog.Info("disabling http/2")
 		c.NextProtos = []string{"http/1.1"}
@@ -1217,13 +1289,11 @@ func main() {
 		tlsOpts = append(tlsOpts, disableHTTP2)
 	}
 
-	// Initial webhook TLS options
 	webhookTLSOpts := slices.Clone(tlsOpts)
 	certificateSyncer := &webhookCertSyncer{options: webhookCertRotation}
 	if webhookCertRotation.enabled() {
 		webhookTLSOpts = append(webhookTLSOpts, func(c *tls.Config) {
 			c.GetCertificate = certificateSyncer.GetCertificate
-			// Resumed TLS sessions bypass GetCertificate's current trust check.
 			c.SessionTicketsDisabled = true
 		})
 	}
@@ -1242,7 +1312,6 @@ func main() {
 
 	webhookServer := webhook.NewServer(webhookServerOptions)
 
-	// Metrics endpoint is enabled in 'config/default/kustomization.yaml'. The Metrics options configure the server.
 	metricsServerOptions := metricsserver.Options{
 		BindAddress:   metricsAddr,
 		SecureServing: secureMetrics,
@@ -1287,8 +1356,6 @@ func main() {
 		LeaderElectionReleaseOnCancel: true,
 	}
 
-	// Tenant resources remain namespace-scoped. Harness v2 also watches its
-	// runtime children and the controller's durable checkpoint records.
 	runtimeCacheNamespace := acpRuntimeNamespace
 	controllerCacheNamespace := currentPodNamespace()
 
@@ -1301,8 +1368,6 @@ func main() {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
 
-	// Manager construction makes the first API server request: the cache
-	// resolves each per-object setting through discovery.
 	startupRetries := newStartupRetry(setupLog, time.Now())
 	mgr, err := retryStartupStep(processCtx, startupRetries, "Kubernetes API server", isTransientConnectError,
 		func() (ctrl.Manager, error) {
@@ -1312,11 +1377,7 @@ func main() {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
 	}
-	// Reads the API server version, so it runs once the API server is reachable.
 	acpToolboxPolicy = checkACPToolboxImageVolumeSupport(restConfig, acpToolboxPolicy)
-	// Record whether Agent use is enforced before anything serves requests,
-	// so work created while it was off can never bind an Agent identity. A
-	// new period starts only once this controller leads.
 	leaderLease, err := agentUseLeaderLease(enableLeaderElection, watchNamespace)
 	if err != nil {
 		setupLog.Error(err, "unable to identify the leader election Lease")
@@ -1352,7 +1413,6 @@ func main() {
 		setupLog.Error(err, "controller-mode namespace claim failed", "namespace", watchNamespace, "mode", mode)
 		os.Exit(1)
 	}
-	// Actor-pool cleanup remains registered even when ACP execution is disabled.
 	if !substrateMCPToolsEnabled {
 		checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := validateDisabledSubstrateRecoveryConfig(
@@ -1383,12 +1443,6 @@ func main() {
 		}
 	}
 
-	// Handlers are registered on the local server object first, so the mux is
-	// complete before the server is ever added to the manager and started.
-	// Only mgr.GetWebhookServer() adds the runnable, and the server needs its
-	// certificate files when it starts. With controller-managed rotation those
-	// files appear only after the manager is running, so the whole sequence
-	// waits for the rotator; otherwise it happens now, before mgr.Start.
 	registerAdmissionWebhooks := func() {
 		registered := false
 		if workspaceClassUseAdmissionEnabled {
@@ -1399,8 +1453,6 @@ func main() {
 				controller.WorkspaceClassAuthorizer{Client: mgr.GetClient()},
 			)
 			setupLog.Info("registered Task and Tool workspace class use admission")
-			// Installs that serve admission from the controller also check
-			// AgentHost selections here; others use orka-admission.
 			if agentHostsEnabled {
 				orkaadmission.RegisterAgentHostWebhook(
 					webhookServer,
@@ -1443,8 +1495,6 @@ func main() {
 			setupLog.Info("registered immutable namespace mode and execution-authority admission")
 		}
 		if registered {
-			// Adds the fully populated server as a manager runnable; when the
-			// manager is already running it starts immediately.
 			mgr.GetWebhookServer()
 		}
 	}
@@ -1457,7 +1507,7 @@ func main() {
 		registerAdmissionWebhooks()
 	}
 
-	// The clientset is reused for pod log and broker operations.
+	agentIdentityAuditBuffer := outboundaccess.NewAgentIdentityAuditBuffer(0)
 	outboundAccessResolver := &outboundaccess.KubernetesResolver{
 		Reader:                 mgr.GetAPIReader(),
 		ReservedServiceAccount: controllerServiceAccount,
@@ -1465,6 +1515,7 @@ func main() {
 		Trust:                  outboundAccessTrust,
 		Exchanger:              tokenexchange.NewClient(tokenexchange.ClientOptions{}),
 		AuditLog:               agentIdentityAuditLog,
+		AuditSink:              agentIdentityAuditBuffer,
 	}
 	if agentIdentitySource != nil {
 		outboundAccessResolver.AgentIdentities = agentIdentitySource
@@ -1498,15 +1549,10 @@ func main() {
 		os.Exit(1)
 	}
 	if connectorsEnabled {
-		// list_connections describes linked accounts, which do not
-		// exist without connectors; it is not registered otherwise.
 		if err := tools.RegisterBrokeredConnectionTools(acpMCPRegistry); err != nil {
 			setupLog.Error(err, "unable to register ACP MCP broker connection tools")
 			os.Exit(1)
 		}
-		// GitHub built-ins reach ACP runtimes only through the
-		// requester's linked account; without connectors there is no
-		// such account and the tools are not offered at all.
 		if err := tools.RegisterBrokeredGitHubTools(acpMCPRegistry, mgr.GetClient()); err != nil {
 			setupLog.Error(err, "unable to register ACP MCP broker GitHub tools")
 			os.Exit(1)
@@ -1527,9 +1573,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Resolve the Secrets that storage adapters reference with the direct
-	// reader, before any application storage opens and without waiting for
-	// the manager cache. A configuration bound only to SQLite reads nothing.
 	storageLog := setupLog.WithValues("source", storageConfig.Source, "digest", storageConfig.Digest,
 		"state", storageConfig.Bindings[storagev1.StateContract].Backend,
 		"artifacts", storageConfig.Bindings[storagev1.ArtifactsContract].Backend)
@@ -1540,8 +1583,6 @@ func main() {
 		storageLog.Error(err, "unable to resolve the storage configuration")
 		os.Exit(1)
 	}
-	// Only embedded SQLite can serve a contract until the storage adapter
-	// transport exists; an adapter binding is refused, never replaced.
 	storePath, err := storageConfig.RequireEmbeddedSQLite()
 	if err != nil {
 		storageLog.Error(err, "unsupported storage configuration")
@@ -1549,18 +1590,18 @@ func main() {
 	}
 	storageLog.Info("storage configuration loaded")
 
-	// Acquire SQLite exclusivity and validate durable dataset history before
-	// deciding whether an absent snapshot key may be created. Application
-	// consumers reach storage only through the storage client, which holds
-	// the snapshot key; the SQLite store is its in-process provider and a
-	// manager runnable.
+	sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
+	if err != nil {
+		setupLog.Error(err, "invalid --store-sqlite-synchronous")
+		os.Exit(1)
+	}
 	sqliteStore, appStorage, snapshotKey, err := openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
 		if agentExecutionSnapshotSecretOpts.enabled() {
 			return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
 				currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
 		}
 		return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
-	})
+	}, sqlite.WithSynchronous(sqliteSynchronous))
 	if err != nil {
 		setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
 		os.Exit(1)
@@ -1569,8 +1610,6 @@ func main() {
 		setupLog.Error(err, "unable to configure native session store limit")
 		os.Exit(1)
 	}
-	// Identity-use records pseudonymize the requester with this key, also for
-	// calls refused while no issuer is configured.
 	auditKey, keyErr := hkdf.Key(sha256.New, snapshotKey, nil, agentIdentityAuditKeyInfo, 32)
 	if keyErr != nil {
 		setupLog.Error(keyErr, "unable to derive the agent identity audit pseudonym key")
@@ -1600,9 +1639,6 @@ func main() {
 	}
 	agentExecutionSnapshotStore := appStorage
 	connectorConfig := api.ConnectorConfig{Enabled: connectorsEnabled}
-	// The OAuth client exists whether or not new consent is enabled: the
-	// Connection finalizer must still be able to revoke committed tokens for
-	// accounts linked before an operator disabled connectors.
 	connectorsAllowPrivateEndpoints, permitErr := connectorPrivateEndpointsPermitted(connectorsAllowPrivateEndpointsAck, connectorCallbackBaseURL)
 	if permitErr != nil {
 		setupLog.Error(permitErr, "refusing the private-endpoint allowance")
@@ -1615,10 +1651,6 @@ func main() {
 	}
 	connectorOAuthClient := connectors.NewOAuthClient(connectors.OAuthClientOptions{AllowPrivateEndpoints: connectorsAllowPrivateEndpoints})
 	if connectorsEnabled {
-		// Connector use trusts spec.requestedBy only when the controller-only
-		// provenance annotation proves the API server stamped it. Without
-		// provenance admission any Task writer could forge both, so the
-		// feature fails closed at startup.
 		if !taskProvenanceProtected {
 			setupLog.Error(errors.New("--connectors-enabled requires --task-provenance-admission-enabled or --task-provenance-admission-external"),
 				"connectors fail closed without Task provenance admission")
@@ -1634,8 +1666,6 @@ func main() {
 			setupLog.Error(keyErr, "unable to derive the requester stamp key; connectors fail closed")
 			os.Exit(1)
 		}
-		// The API seals the stamp onto Tasks it creates; the controller
-		// verifies it before freezing anyone's Connection.
 		api.SetRequesterStampKey(stampKey)
 		controller.SetRequesterStampKey(stampKey)
 		connectorConfig = api.ConnectorConfig{
@@ -1651,28 +1681,58 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// chatLinkedAccounts lets chat and the compatibility proxies run the
-	// GitHub built-ins as the signed-in person; nil until connectors exist.
+	if strings.TrimSpace(ahpWorkspaceConnectorProvider) != "" && !connectorsEnabled {
+		setupLog.Error(nil, "--ahp-workspace-connector-provider requires --connectors-enabled")
+		os.Exit(1)
+	}
 	var chatLinkedAccounts api.LinkedAccountsFactory
-	// hostCredentials feeds agent hosts from Connections; it shares the tool
-	// path's source, so the two never refresh the same grant twice.
 	var hostCredentials controller.AgentHostCredentials
 	if connectorsEnabled {
-		// Connection-mode outbound access resolves a person's credential only
-		// here, in the controller. Worker Pods keep a nil source and fail closed.
-		connectionCredentials := &credential.Source{
+		connectionSource := &credential.Source{
 			Client:      mgr.GetClient(),
 			APIReader:   mgr.GetAPIReader(),
 			Credentials: appStorage,
 			OAuth:       connectorOAuthClient,
 		}
-		outboundAccessResolver.Connections = connectionCredentials
-		hostCredentials = connectionCredentials
+		outboundAccessResolver.Connections = connectionSource
+		hostCredentials = connectionSource
+		if provider := strings.TrimSpace(ahpWorkspaceConnectorProvider); provider != "" {
+			ahpBackendConfig.RepositoryCredential = func(ctx context.Context, namespace, issuer, subject string) (string, error) {
+				linked, err := connectionSource.ResolveGitHubPersonCredential(ctx, namespace, provider, issuer, subject, api.AHPWorkspaceTokenHorizon)
+				return linked.AccessToken, err
+			}
+		}
 		chatLinkedAccounts = func(namespace string, requester *corev1alpha1.RequestedBy) tools.LinkedAccountCredentials {
-			// Fresh point reads from the API server; namespace-wide scans
-			// (providers, the authoritative Connection listing) from the cache.
 			return controller.LiveLinkedAccountsWithCache(mgr.GetAPIReader(), mgr.GetClient(), tools.DefaultRegistry, outboundAccessResolver.Connections, namespace, requester)
 		}
+	}
+	var githubSignIn api.GitHubSignInConfig
+	if githubSignInEnabled {
+		allowed, err := githubauth.ParseAllowed(githubSignInAllowedOrgs, githubSignInAllowedTeams)
+		switch {
+		case err != nil:
+			setupLog.Error(err, "invalid GitHub sign-in allow-list")
+			os.Exit(1)
+		case allowed.Empty():
+			setupLog.Error(errors.New("no org or team is allowed"), "GitHub sign-in needs --github-sign-in-allowed-orgs or --github-sign-in-allowed-teams")
+			os.Exit(1)
+		case !connectorsEnabled || hostCredentials == nil:
+			setupLog.Error(errors.New("connectors are disabled"), "GitHub sign-in needs --connectors-enabled: each sign-in links the person's account")
+			os.Exit(1)
+		case strings.TrimSpace(githubSignInProvider) == "":
+			setupLog.Error(errors.New("no provider"), "GitHub sign-in needs --github-sign-in-provider")
+			os.Exit(1)
+		case githubSignInCreateHosts && !agentHostsEnabled:
+			setupLog.Error(errors.New("agent hosts are disabled"),
+				"GitHub sign-in creates agent hosts only with --enable-agent-hosts; pass --github-sign-in-create-hosts=false to sign in without them")
+			os.Exit(1)
+		}
+		githubSignIn = api.GitHubSignInConfig{
+			Enabled: true, Provider: strings.TrimSpace(githubSignInProvider), Allowed: allowed,
+			CreateHosts: githubSignInCreateHosts, Sessions: appStorage, Credentials: hostCredentials,
+		}
+		setupLog.Info("GitHub sign-in enabled", "provider", githubSignIn.Provider,
+			"allowedOrgs", len(allowed.Orgs), "allowedTeams", len(allowed.Teams))
 	}
 	setupLog.Info("agent execution binding stage enabled: executable agent Tasks freeze an immutable encrypted snapshot and write-once binding before dispatch")
 	snapshotRetentionManager := &controller.AgentExecutionSnapshotRetentionManager{
@@ -1692,17 +1752,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Create the durable control store, epoch manager, and Session cleanup recovery.
 	acpAdmissionGate := controller.NewACPAdmissionGate()
 	sessionManager := controller.NewSessionManager(appStorage)
 	acpPromptLeases := &controller.ACPMCPPromptLeaseRegistry{}
+	liveEvents := liveevents.NewBroker(0)
 
-	// Agent Substrate v1 native workspaces are reached only through atenet-router
-	// with the controller's allowlisted pod certificate. Build it from the
-	// configured identity alone, not the admission flags: after new dispatch is
-	// disabled, existing routed runtimes still need authenticated recovery,
-	// drain and cleanup. Without that identity the router stays unset and routed
-	// pools fail closed as Degraded; Pod-backed providers are unaffected.
 	var runtimePoolSubstrateRouter *controller.RuntimePoolSubstrateRouter
 	if strings.TrimSpace(substrateConfig.APICertFile) != "" {
 		routerHTTP, err := workspace.NewSubstrateRouterHTTPClient(substrateConfig.WorkspaceClientConfig())
@@ -1713,7 +1767,6 @@ func main() {
 		runtimePoolSubstrateRouter = &controller.RuntimePoolSubstrateRouter{URL: substrateConfig.RouterURL, HTTPClient: routerHTTP}
 	}
 
-	// Session deletion retains authenticated cleanup while new admission is closed.
 	sessionCleanupDispatcher := &controller.ACPDispatcher{
 		Identity: agentIdentityConfig,
 		Client:   mgr.GetClient(), APIReader: mgr.GetAPIReader(), ResultStore: appStorage,
@@ -1733,9 +1786,6 @@ func main() {
 		os.Exit(1)
 	}
 	controllerEpochManager := controller.NewControllerEpochManager(kubeControlStore, controllerHolderID)
-	// The epoch manager advances each storage dataset to the acquired epoch
-	// and opens its write fence; every storage client write waits for the
-	// fence of the dataset it targets.
 	for contract, dataset := range appStorage.Datasets() {
 		controllerEpochManager.WithStorage(contract, dataset)
 	}
@@ -1785,16 +1835,11 @@ func main() {
 		setupLog.Error(err, "unable to configure Workspace/Publisher client")
 		os.Exit(1)
 	}
-	// Tag resolution needs cluster DNS, which comes up with the node like the
-	// API server and the Publisher, so it runs after both are reachable.
 	images, err := resolveACPRuntimeImagesOrDisable(processCtx, controller.ACPRuntimeImages{
 		Codex: acpCodexRuntimeImage, Claude: acpClaudeRuntimeImage, Copilot: acpCopilotRuntimeImage,
 		Opencode: acpOpencodeRuntimeImage,
 	}, nil)
 	if err != nil {
-		// Not fatal: AI and container Tasks do not need these images.
-		// Agent Tasks fail closed until the controller restarts with
-		// registry access or digest-pinned runtime images.
 		setupLog.Error(err, "unable to resolve ACP runtime images; coding-agent runtimes are unavailable "+
 			"for this controller process. Allow HTTPS access to the registry, pin the runtime images to "+
 			"digests, or set them to empty strings to run without coding agents")
@@ -1805,7 +1850,12 @@ func main() {
 	acpOpencodeRuntimeImage = images.Opencode
 
 	sessionManager.SetGatewayEventStore(appStorage)
-	maxTasksPerNamespaceValue := int32(maxTasksPerNamespace) //nolint:gosec // flag default is non-negative
+	if maxTasksPerNamespace < 0 || maxTasksPerNamespace > controller.MaxTaskAdmissionSlots {
+		setupLog.Error(nil, fmt.Sprintf("invalid --max-tasks-per-namespace: must be between 0 (unlimited) and %d", controller.MaxTaskAdmissionSlots),
+			"maxTasksPerNamespace", maxTasksPerNamespace)
+		os.Exit(1)
+	}
+	maxTasksPerNamespaceValue := int32(maxTasksPerNamespace) //nolint:gosec // validated to 0..MaxTaskAdmissionSlots
 	gatewayConfig := gatewayruntime.Config{
 		Enabled: gatewayEnabled, Namespace: watchNamespace, PendingPerSession: gatewayPendingPerSession,
 		MaxTasksPerNamespace:         maxTasksPerNamespaceValue,
@@ -1857,6 +1907,29 @@ func main() {
 	jobBuilder.InitImage = sessionLoaderImage
 	jobBuilder.AIWorkerServiceAccountName = aiWorkerServiceAccountName
 	jobBuilder.ContainerWorkerServiceAccountName = containerWorkerServiceAccountName
+	if containerTaskSecretUseEnabled {
+		if jobBuilder.DirectSecretMountsEnabled() {
+			setupLog.Error(errors.New("--container-task-secret-use-authorization-enabled cannot be combined with ORKA_AGENT_DIRECT_SECRET_MOUNTS"),
+				"invalid container Task Secret configuration")
+			os.Exit(1)
+		}
+		if controllerServiceAccountErr != nil {
+			setupLog.Error(controllerServiceAccountErr,
+				"container Task Secret use authorization requires the controller to know its own ServiceAccount")
+			os.Exit(1)
+		}
+		controllerNamespace := controllerServiceAccount.Namespace
+		if controllerNamespace == "" {
+			controllerNamespace = currentPodNamespace()
+		}
+		jobBuilder.ContainerTaskSecretUse = controller.ContainerTaskSecretUsePolicy{
+			Enabled:                  true,
+			PolicyName:               containerTaskSecretUsePolicyName,
+			Reader:                   mgr.GetAPIReader(),
+			ControllerNamespace:      controllerNamespace,
+			ControllerServiceAccount: controllerServiceAccount.Name,
+		}
+	}
 	if contextTokenTTSConfig.Enabled() {
 		jobBuilder.ContextTokenTTSEndpoint = contextTokenTTSConfig.Endpoint
 		jobBuilder.ContextTokenTTSAudience = contextTokenTTSConfig.Audience
@@ -1889,7 +1962,6 @@ func main() {
 	)
 	jobBuilder.OutboundAccessTrustedGatewayServices = outboundAccessTrustedGatewayServices
 	jobBuilder.OutboundAccessTrustedTokenEndpointServices = outboundAccessTrustedTokenEndpointServices
-	// Auto-discover controller URL from in-cluster service if not explicitly set
 	if jobBuilder.ControllerURL == "" {
 		ns := os.Getenv(workerenv.PodNamespace)
 		if ns == "" {
@@ -1905,12 +1977,13 @@ func main() {
 
 	var runtimeAvailability api.ACPRuntimeAvailability
 	runtimePoolReconciler := &controller.RuntimePoolReconciler{
-		SubstrateRouter:      runtimePoolSubstrateRouter,
-		Client:               mgr.GetClient(),
-		APIReader:            mgr.GetAPIReader(),
-		Scheme:               mgr.GetScheme(),
-		RuntimeNamespace:     acpRuntimeNamespace,
-		WorkspaceCleanupOnly: !workspaceProviderAPIEnabled,
+		MaxConcurrentReconciles: runtimePoolMaxConcurrentReconciles,
+		SubstrateRouter:         runtimePoolSubstrateRouter,
+		Client:                  mgr.GetClient(),
+		APIReader:               mgr.GetAPIReader(),
+		Scheme:                  mgr.GetScheme(),
+		RuntimeNamespace:        acpRuntimeNamespace,
+		WorkspaceCleanupOnly:    !workspaceProviderAPIEnabled,
 	}
 	providerProxyLabels, err := parseExactLabels(acpProviderProxyPodLabels)
 	if err != nil {
@@ -1922,6 +1995,13 @@ func main() {
 	runtimePoolReconciler.ControllerAPIPort = int32(apiPort)
 	runtimePoolReconciler.WorkspaceArtifactMaxBytes = publisherWorkspaceArtifactMaxBytes
 	runtimePoolReconciler.NativeSessionMaxBytes = nativeSessionMaxBytes
+	if acpPermissionTimeout != 0 {
+		if err := acp.ValidatePermissionTimeout(acpPermissionTimeout); err != nil {
+			setupLog.Error(err, "invalid --acp-permission-timeout")
+			os.Exit(1)
+		}
+		runtimePoolReconciler.PermissionTimeout = acpPermissionTimeout
+	}
 	runtimePoolReconciler.AllowProviderTokenInSandbox = acpWorkspaceAllowProviderTokenInSandbox
 	runtimePoolReconciler.ProviderProxy = controller.RuntimePoolProviderProxyConfig{
 		BaseURL:         acpProviderProxyBaseURL,
@@ -1937,10 +2017,6 @@ func main() {
 	runtimePoolReconciler.E2EPromptWriteAmbiguityMarker = acpE2EPromptWriteAmbiguityMarker
 	runtimePoolReconciler.ToolboxPolicy = acpToolboxPolicy
 
-	// Keep the provider connection and trust configuration available after
-	// admission is disabled so existing Substrate-backed pools can still
-	// destroy actors and release their finalizers.
-
 	runtimePoolReconciler.AllowedImages = controller.ACPRuntimeImages{
 		Codex: acpCodexRuntimeImage, Claude: acpClaudeRuntimeImage, Copilot: acpCopilotRuntimeImage,
 		Opencode: acpOpencodeRuntimeImage,
@@ -1953,7 +2029,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Setup Task controller with helper components.
 	if acpRuntimePoolMaxResidentSessions < 1 || acpRuntimePoolMaxResidentSessions > 1000 ||
 		acpRuntimePoolMaxRunningPrompts < 1 || acpRuntimePoolMaxRunningPrompts > acpRuntimePoolMaxResidentSessions {
 		setupLog.Error(nil, "invalid RuntimePool capacity: prompts must be between 1 and resident sessions, which must be between 1 and 1000",
@@ -1979,6 +2054,7 @@ func main() {
 		SessionManager:               sessionManager,
 		WebhookNotifier:              webhookNotifier,
 		WebhookDeliveryWorkers:       taskWebhookDeliveryWorkers,
+		MaxConcurrentReconciles:      taskMaxConcurrentReconciles,
 		KubeClient:                   kubeClient,
 		ResultStore:                  appStorage,
 		PlanStore:                    appStorage,
@@ -2012,6 +2088,8 @@ func main() {
 		WorkspaceSettlementProtected: taskProvenanceProtected,
 		ACPWorkspaceDispatchEnabled:  acpWorkspaceDispatchEnabled,
 
+		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
+
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
 		ContainerWorkerServiceAccountName: containerWorkerServiceAccountName,
@@ -2030,7 +2108,6 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "Task")
 		os.Exit(1)
 	}
-	// Parked turns resume through continuation Tasks on the same Session.
 	if err := (&controller.TaskWaitReconciler{
 		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), ExecutionEvents: appStorage,
 		TaskProvenanceProtected: taskProvenanceProtected,
@@ -2039,7 +2116,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Session settlement commits terminal Task status through the Kubernetes outbox.
 	agentOutboxProjector := &controller.ACPOutboxProjector{
 		Client: mgr.GetClient(), Store: kubeControlStore, Epochs: controllerEpochManager, WorkerID: controllerHolderID + "-outbox",
 	}
@@ -2051,9 +2127,9 @@ func main() {
 		Identity:        agentIdentityConfig,
 		SubstrateRouter: runtimePoolSubstrateRouter,
 		Client:          mgr.GetClient(), APIReader: mgr.GetAPIReader(), Store: kubeControlStore, ResultStore: appStorage,
-		EventStore: appStorage, PlanStore: appStorage,
-		Snapshots: agentExecutionSnapshotStore,
-		Epochs:    controllerEpochManager, Sessions: acpSessionContinuity,
+		Informers:  mgr.GetCache(),
+		EventStore: appStorage, Snapshots: agentExecutionSnapshotStore,
+		Epochs: controllerEpochManager, Sessions: acpSessionContinuity,
 		Publisher: publisherClient, ArtifactCapabilitySecret: artifactCapabilitySecret,
 		ArtifactReservations: artifactRetentionWiring.collector,
 		AdmissionGate:        acpAdmissionGate,
@@ -2061,14 +2137,11 @@ func main() {
 		MaxConcurrent:        acpDispatchMaxConcurrentTasks,
 		MCPRegistry:          acpMCPRegistry,
 		PromptLeases:         acpPromptLeases,
+		LiveEvents:           liveEvents,
 		ACPRuntimeImages: controller.ACPRuntimeImages{
 			Codex: acpCodexRuntimeImage, Claude: acpClaudeRuntimeImage, Copilot: acpCopilotRuntimeImage,
 			Opencode: acpOpencodeRuntimeImage,
 		},
-		// Keep routing available after new Substrate admission is disabled:
-		// existing Tasks and RuntimeSessions still need authenticated recovery,
-		// cancellation, finalization, drain, and cleanup against their actors.
-
 	}
 	if err := mgr.Add(acpDispatcher); err != nil {
 		setupLog.Error(err, "unable to add ACP dispatcher")
@@ -2107,17 +2180,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// The provider reconciler runs whether or not new consent is enabled: it
-	// owns the finalizer that holds a provider while Connections reference
-	// it, and that finalizer must be released by a running controller even
-	// after an operator disables connectors.
 	{
 		if err := (&controller.ConnectorProviderReconciler{
 			Client:    mgr.GetClient(),
 			APIReader: mgr.GetAPIReader(),
 			Scheme:    mgr.GetScheme(),
-			// Looked up at reconcile time, not snapshotted here: tools such as
-			// the proxy PR tools are registered later in startup.
 			KnownBuiltinTool: func(name string) bool {
 				return slices.Contains(tools.KnownBuiltInToolNames(), name)
 			},
@@ -2126,11 +2193,6 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// The Connection reconciler runs even when connectors are disabled: it
-	// owns the custody finalizer, so Connections created earlier must still
-	// finalize (custody deleted, tokens revoked where the OAuth client is
-	// available) instead of wedging in Terminating. New consent stays
-	// closed because the API routes are gated.
 	connectionReconciler := &controller.ConnectionReconciler{
 		Client:      mgr.GetClient(),
 		APIReader:   mgr.GetAPIReader(),
@@ -2150,12 +2212,9 @@ func main() {
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
 
-		EnforceNamespaceIsolation:   enforceNamespaceIsolation,
-		WorkspaceProviderAPIEnabled: workspaceProviderAPIEnabled,
-		OutboundAccessTrust:         outboundAccessTrust,
-		// The fixture allowance reaches Tool reconciliation too, or the
-		// fixture's Tools would sit at Available=False while the same
-		// endpoints are accepted on the provider and at execution.
+		EnforceNamespaceIsolation:      enforceNamespaceIsolation,
+		WorkspaceProviderAPIEnabled:    workspaceProviderAPIEnabled,
+		OutboundAccessTrust:            outboundAccessTrust,
 		AllowPrivateConnectorEndpoints: connectorsAllowPrivateEndpoints,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Tool")
@@ -2184,13 +2243,6 @@ func main() {
 			setupLog.Info("workspace CRDs are not installed; skipping cleanup-only workspace controllers")
 		}
 		if workspaceAPIsInstalled && !taskProvenanceProtected {
-			// Class-backed settlement performs controller-privileged deletion
-			// from the reserved Task metadata; without the provenance webhook
-			// those keys are forgeable. Cleanup-only installations (the stock
-			// installer with CRDs bundled) keep starting, but the Task
-			// reconciler disables the privileged settlement actions below and
-			// existing workspaces are cleaned through explicit workspace
-			// deletion instead.
 			setupLog.Info("Task provenance admission is disabled; class-backed Task settlement runs non-destructively and workspaces require explicit deletion")
 		}
 	}
@@ -2274,11 +2326,11 @@ func main() {
 			IdleStatus:      agenthost.HTTPStatusReader{},
 			HostCredentials: hostCredentials,
 			GitHubAccounts:  agenthost.GitHubAccounts{},
+			Membership:      agentHostMembership(githubSignIn),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "AgentHost")
 			os.Exit(1)
 		}
-		// With connectors, linking the agent-host provider gives a person a host.
 		if hostCredentials != nil {
 			if err := (&controller.AgentHostProvisioner{
 				Client:          mgr.GetClient(),
@@ -2344,8 +2396,9 @@ func main() {
 	}
 
 	if err := (&controller.ProviderReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:     mgr.GetClient(),
+		Scheme:     mgr.GetScheme(),
+		Identities: providerIdentityVerifier,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Provider")
 		os.Exit(1)
@@ -2367,15 +2420,16 @@ func main() {
 		ArtifactStore:                 appStorage,
 		ResultStore:                   appStorage,
 		ACPDispatchMaxConcurrentTasks: acpDispatchMaxConcurrentTasks,
-		// Governed publications are recorded by the ACP dispatcher in the
-		// durable control store; verifying patch proposals must read the same
-		// store, not the SQLite payload store.
-		PublicationStore: kubeControlStore,
+		PublicationStore:              kubeControlStore,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryScan")
 		os.Exit(1)
 	}
 
+	var branchRebaser controller.RepositoryMonitorBranchRebaser
+	if publisherClient != nil {
+		branchRebaser = publisherClient
+	}
 	if err := (&controller.RepositoryMonitorReconciler{
 		Client:                    mgr.GetClient(),
 		Scheme:                    mgr.GetScheme(),
@@ -2385,6 +2439,7 @@ func main() {
 		DurableControlStore:       kubeControlStore,
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
+		BranchRebaser:             branchRebaser,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)
@@ -2405,21 +2460,64 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// Register coordination tools the Anthropic/OpenAI proxy advertises but that
-	// RegisterChatToolsDefault does not provide. Without these the proxy lists the
-	// tool in coordinatorProxyTools but ToLLMTools silently drops it, leaving the
-	// coordinator to call a tool name that comes back as "not available in this
-	// request" and aborting the chat-to-PR workflow after all the real work is done.
 	tools.RegisterProxyPRTools(mgr.GetClient())
 
-	// Start REST API server
 	var publisherControllerEpochs api.ControllerEpochFenceSource
-	// Consequential connector calls are recorded in the same durable ledger
-	// as ACP effects; a nil pointer must not become a non-nil interface.
 	var connectorToolEffects store.ExternalEffectStore
 	if kubeControlStore != nil {
 		publisherControllerEpochs = api.NewControllerEpochStoreFenceSource(kubeControlStore)
 		connectorToolEffects = kubeControlStore
+	}
+	parsedOIDCScopes, err := api.ParseOIDCScopes(oidcScopes)
+	if err != nil {
+		setupLog.Error(err, "invalid --oidc-scopes")
+		os.Exit(1)
+	}
+	oidcConfig := api.OIDCConfig{
+		Issuer:          oidcIssuer,
+		Audience:        oidcAudience,
+		JWKSURL:         oidcJWKSURL,
+		AllowedSubjects: splitCommaList(oidcAllowedSubjects),
+		Namespace:       oidcNamespace,
+		Scopes:          parsedOIDCScopes,
+	}
+	canonicalMCPResourceURL, err := api.ParseMCPResourceURL(mcpResourceURL)
+	if err != nil {
+		setupLog.Error(err, "invalid --mcp-resource-url")
+		os.Exit(1)
+	}
+	mcpConfig := api.MCPServerConfig{Enabled: mcpServerEnabled, MaxConcurrent: mcpMaxConcurrent, ResourceURL: canonicalMCPResourceURL}
+	if err := mcpConfig.ValidateOAuth(oidcConfig); err != nil {
+		setupLog.Error(err, "invalid MCP configuration")
+		os.Exit(1)
+	}
+	var ahpHost *ahphost.Host
+	if ahpAPIEnabled {
+		if err := validateAHPSignIn(oidcConfig); err != nil {
+			setupLog.Error(err, "invalid AHP configuration")
+			os.Exit(1)
+		}
+		if err := validateAHPProvenance(taskProvenanceProtected); err != nil {
+			setupLog.Error(err, "invalid AHP configuration")
+			os.Exit(1)
+		}
+		if err := validateAHPWorkspaceClass(ahpBackendConfig.WorkspaceClass, workspaceProviderAPIEnabled, acpWorkspaceDispatchEnabled); err != nil {
+			setupLog.Error(err, "invalid AHP configuration")
+			os.Exit(1)
+		}
+		if err := validateAHPWorkspace(ahpBackendConfig, watchNamespace, controlNamespace, acpRuntimeNamespace); err != nil {
+			setupLog.Error(err, "invalid AHP workspace configuration")
+			os.Exit(1)
+		}
+		ahpHost, err = newAHPHost(appStorage, ahpTokenMaxTTL, api.AHPTokenOwnerCheck(oidcConfig))
+		if err != nil {
+			setupLog.Error(err, "unable to set up the AHP host")
+			os.Exit(1)
+		}
+		if err := mgr.Add(ahpHost); err != nil {
+			setupLog.Error(err, "unable to add the AHP host")
+			os.Exit(1)
+		}
 	}
 	apiServer := api.NewServer(mgr.GetClient(), sessionManager, api.ServerConfig{
 		SubstrateMCPProxy:         api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
@@ -2428,13 +2526,7 @@ func main() {
 		WatchNamespace:            watchNamespace,
 		ExecutionMode:             mode,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
-		OIDC: api.OIDCConfig{
-			Issuer:          oidcIssuer,
-			Audience:        oidcAudience,
-			JWKSURL:         oidcJWKSURL,
-			AllowedSubjects: splitCommaList(oidcAllowedSubjects),
-			Namespace:       oidcNamespace,
-		},
+		OIDC:                      oidcConfig,
 		ContextTokens:             contextTokenConfig,
 		ContextTokenAuthorization: contextTokenAuthzConfig,
 		ResultStore:               appStorage,
@@ -2451,6 +2543,7 @@ func main() {
 		SecurityStore:             appStorage,
 		RepositoryMonitorStore:    appStorage,
 		ExecutionEventStore:       appStorage,
+		LiveEvents:                liveEvents,
 		GatewayEventStore:         appStorage,
 		GatewayDeliveryStore:      appStorage,
 		GatewayService:            gatewayService,
@@ -2461,6 +2554,10 @@ func main() {
 		TaskProvenanceProtected:   taskProvenanceProtected,
 		E2EPromptFaultEnabled:     strings.TrimSpace(acpE2EPromptWriteAmbiguityMarker) != "",
 		Connectors:                connectorConfig,
+		GitHubSignIn:              githubSignIn,
+		AHP:                       ahpHost,
+		AHPBackend:                ahpBackendFor(ahpHost, ahpBackendConfig),
+		RESTConfig:                mgr.GetConfig(),
 		ConnectorTools: api.ConnectorToolExecutionConfig{
 			Enabled:                          connectorsEnabled,
 			OutboundAccess:                   outboundAccessResolver,
@@ -2475,8 +2572,9 @@ func main() {
 		AgentUseAuthorization:    agentUseAuthorizationEnabled,
 		ProviderUseAuthorization: providerUseAuthorizationEnabled,
 		OperatorAccess:           api.OperatorAccessConfig{Enabled: operatorWorkspaceAccessEnabled},
-		MCP:                      api.MCPServerConfig{Enabled: mcpServerEnabled, MaxConcurrent: mcpMaxConcurrent},
+		MCP:                      mcpConfig,
 		TaskWebhookKeys:          taskWebhookKeys,
+		AgentIdentityAudit:       agentIdentityAuditBuffer,
 		Chat: api.ChatConfig{
 			LinkedAccounts:         chatLinkedAccounts,
 			ConnectorsEnabled:      connectorsEnabled,
@@ -2491,6 +2589,7 @@ func main() {
 			MaxSessionSize:         chatMaxSessionSize,
 			MaxPrematureEndRetries: chatMaxPrematureEndRetries,
 			RuntimeAvailability:    runtimeAvailability,
+			ProviderIdentities:     providerIdentityTokens,
 		},
 	})
 	mcpBroker, err := controller.NewProductionACPMCPBroker(controller.ACPMCPBrokerDependencies{
@@ -2518,15 +2617,12 @@ func main() {
 			}
 			var gatewayReplySender tools.GatewayReplySender
 			if request.Call.ToolName == "reply_in_conversation" {
-				// The broker has already checked this call against the frozen descriptor policy.
 				gatewayReplySender = api.NewBrokeredGatewayReplySender(mgr.GetAPIReader(), gatewayService,
 					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, dataGuard)
 			}
 			return &tools.ToolContext{
 				Client: mgr.GetClient(), PolicyReader: mgr.GetAPIReader(), KubeClient: kubeClient, Namespace: request.Namespace,
 				SessionID: string(request.Authorization.RuntimeSessionUID), TaskID: task.Name,
-				// Children the broker creates for this Task inherit its
-				// verified requester only through this seal.
 				SealTaskCreate: controller.ACPChildTaskSealer(mgr.GetAPIReader(), task.Namespace, task.Name, task.UID),
 				TaskUID:        task.UID, ParentTaskID: task.ParentTaskID, AgentName: task.AgentName, AgentUID: task.AgentUID,
 				OperationID: string(request.Metadata.OperationID), ExternalEffects: kubeControlStore,
@@ -2555,7 +2651,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Add API server as a runnable
 	if err := mgr.Add(apiServer); err != nil {
 		setupLog.Error(err, "unable to add API server")
 		os.Exit(1)
@@ -2625,8 +2720,6 @@ func secretOwnedByTask(secret *corev1.Secret, task *corev1alpha1.Task) bool {
 	return false
 }
 
-// A disabled Publisher must remain a nil interface so Task deletion skips its
-// cache cleanup and proceeds to the durable reclamation barriers.
 func workspacePublicationReclaimer(publisherClient *publisherservice.Client) controller.ACPPublicationReclaimer {
 	if publisherClient == nil {
 		return nil
@@ -2670,7 +2763,6 @@ func workspacePublisherClientFromEnv(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	// The Publisher can restart with the node and be unreachable for a while.
 	capabilities, err := retryStartupStep(ctx, retry, "Workspace/Publisher", isTransientPublisherError,
 		func() (publisherservice.CapabilitiesResponse, error) {
 			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -2690,8 +2782,6 @@ func workspacePublisherClientFromEnv(
 	return client, artifactSecret, maxArtifactBytes, nil
 }
 
-// envDurationDefault degrades to fallback on a malformed or non-positive
-// value; controller tuning knobs never block startup.
 func envDurationDefault(name string, fallback time.Duration) time.Duration {
 	value, err := envutil.Duration(name, fallback)
 	if err != nil || value <= 0 {
@@ -2700,8 +2790,6 @@ func envDurationDefault(name string, fallback time.Duration) time.Duration {
 	return value
 }
 
-// resolveACPToolboxPolicy builds the controller-wide toolbox policy from flags.
-// It needs no API server, so invalid flags fail before startup waits for one.
 func resolveACPToolboxPolicy(
 	enabled bool,
 	allowedRegistries, imagePullSecrets, nodeSelector, mountMethod string,
@@ -2729,20 +2817,12 @@ func resolveACPToolboxPolicy(
 	return policy, nil
 }
 
-// checkACPToolboxImageVolumeSupport applies to the imageVolume mount method:
-// it reads the API server version through discovery (readable by every
-// authenticated client) and, below 1.36, marks toolbox mounting unavailable
-// instead of silently falling back to copying.
 func checkACPToolboxImageVolumeSupport(
 	restConfig *rest.Config, policy controller.ACPToolboxPolicy,
 ) controller.ACPToolboxPolicy {
 	if !policy.Enabled || policy.MountMethod != controller.ACPToolboxMountImageVolume {
 		return policy
 	}
-	// Only imageVolume toolboxes depend on this capability check, so a failed
-	// discovery read must not take the whole controller down: fail closed by
-	// marking toolbox mounting unavailable and keep every other workload
-	// running. Toolbox Agents then get the stable ToolboxUnavailable result.
 	unavailable := func(err error) controller.ACPToolboxPolicy {
 		policy.UnavailableReason = fmt.Sprintf(
 			"could not verify image-volume support from the API server version (%v); check the controller's API server connectivity and discovery access, then restart it, or use --acp-toolbox-mount-method=copy", err,
@@ -2784,8 +2864,6 @@ func parseExactLabels(raw string) (map[string]string, error) {
 		if !ok || key == "" || value == "" {
 			return nil, fmt.Errorf("label %q must be key=value", entry)
 		}
-		// Selectors built from these labels are refused by the API server
-		// when either part is malformed; refuse them at startup instead.
 		if problems := validation.IsQualifiedName(key); len(problems) > 0 {
 			return nil, fmt.Errorf("label key %q: %s", key, strings.Join(problems, "; "))
 		}
@@ -2803,12 +2881,8 @@ func parseExactLabels(raw string) (map[string]string, error) {
 	return result, nil
 }
 
-// agentHostImagePattern matches a digest-pinned image reference.
 var agentHostImagePattern = regexp.MustCompile(`^[^@\s]+@sha256:[a-f0-9]{64}$`)
 
-// validateAgentHostConfig rejects agent-host settings the controller cannot
-// serve. Agent-host Pods run user workloads under the restricted Pod Security
-// profile, so they never share the watch, ACP runtime or controller namespace.
 func validateAgentHostConfig(enabled bool, hostNamespace, agentImage string, reserved ...string) error {
 	if !enabled {
 		return nil
@@ -2833,12 +2907,6 @@ func validateAgentHostConfig(enabled bool, hostNamespace, agentImage string, res
 
 const defaultTaskWebhookSigningNamespace = "orka-task-webhook-signing"
 
-// validateTaskWebhookSigningNamespace keeps the webhook signing key out of
-// every namespace whose Secrets a Task can reach. A Task's or Agent's
-// secretRef mounts any Secret in the Task namespace, and worker roles are
-// bound there, so a key beside Tasks lets them forge notices. The reserved
-// namespaces are the watch namespace, the controller Pod namespace, and the
-// ACP runtime and agent-host namespaces, whose Pods run agent code.
 func validateTaskWebhookSigningNamespace(secretName, namespace string, reserved ...string) error {
 	secretName = strings.TrimSpace(secretName)
 	if secretName == "" {
@@ -2863,9 +2931,6 @@ func validateTaskWebhookSigningNamespace(secretName, namespace string, reserved 
 	return nil
 }
 
-// agentHostCacheOptions adds the agent-host namespace to the cache for the
-// objects the AgentHost controller keeps there, on top of whatever namespaces
-// each type already caches.
 func agentHostCacheOptions(options cache.Options, hostNamespace string) cache.Options {
 	hostNamespace = strings.TrimSpace(hostNamespace)
 	if hostNamespace == "" || len(options.DefaultNamespaces) == 0 {
@@ -2895,9 +2960,6 @@ func agentHostCacheOptions(options cache.Options, hostNamespace string) cache.Op
 	return options
 }
 
-// establishAgentUseEnforcementPeriod records this run's Agent use
-// enforcement with a direct client, since the manager's cache is not running
-// yet, and stores when the current enforcement period began.
 func establishAgentUseEnforcementPeriod(ctx context.Context, retry startupRetry, mgr ctrl.Manager, restConfig *rest.Config, namespace string, leader *agentidentity.LeaderLease, config *agentidentity.Config) error {
 	directClient, err := crclient.New(restConfig, crclient.Options{Scheme: scheme})
 	if err != nil {
@@ -2906,9 +2968,6 @@ func establishAgentUseEnforcementPeriod(ctx context.Context, retry startupRetry,
 	period := &agentidentity.EnforcementPeriod{}
 	config.Enforcement = period
 	if !config.AgentUseAuthorization {
-		// This runs before the manager starts, so a connection error just
-		// after a node restart is retried within the shared startup budget.
-		// Deleting the marker is idempotent, so a repeated attempt is safe.
 		if _, err := retryStartupStep(ctx, retry, "Kubernetes API server", isTransientConnectError, func() (struct{}, error) {
 			attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
@@ -2917,8 +2976,6 @@ func establishAgentUseEnforcementPeriod(ctx context.Context, retry startupRetry,
 			return err
 		}
 		period.Start(time.Time{})
-		// An enforcing leader may have started a period since: end it again
-		// once this controller leads, or stop rather than serve beside it.
 		return mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 			var err error
 			for range 6 {
@@ -2934,10 +2991,6 @@ func establishAgentUseEnforcementPeriod(ctx context.Context, retry startupRetry,
 			return err
 		}))
 	}
-	// The period is decided each time this controller wins leadership, never
-	// from what it read before: the leader it replaces, or one that ran while
-	// this controller waited, may not have checked Agent use. Identity
-	// decisions wait until then.
 	return mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		for {
 			since, err := agentidentity.StartEnforcementPeriod(ctx, directClient, namespace, leader)
@@ -2956,9 +3009,6 @@ func establishAgentUseEnforcementPeriod(ctx context.Context, retry startupRetry,
 	}))
 }
 
-// agentUseLeaderLease names the leader election Lease this controller holds
-// once it leads, as controller-runtime names it, or nil with leader election
-// off.
 func agentUseLeaderLease(leaderElection bool, watchNamespace string) (*agentidentity.LeaderLease, error) {
 	if !leaderElection {
 		return nil, nil
@@ -3011,8 +3061,6 @@ func managerCacheOptions(watchNamespace, acpRuntimeNamespace, controllerNamespac
 	return options
 }
 
-// An explicit flag replaces the environment default, including a malformed one.
-// Only the resulting value determines the configured policy.
 func effectiveNativeSessionMaxBytes(flags *flag.FlagSet, value int, envErr error) (int, error) {
 	explicit := false
 	flags.Visit(func(f *flag.Flag) {
@@ -3112,8 +3160,6 @@ func currentPodNamespace() string {
 	return strings.TrimSpace(string(data))
 }
 
-// loadAgentExecutionSnapshotKey reads the AES-256 snapshot key from a file
-// holding either exactly 32 raw bytes or whitespace-padded base64 text.
 func loadAgentExecutionSnapshotKey(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- operator-supplied key path.
 	if err != nil {
@@ -3122,34 +3168,21 @@ func loadAgentExecutionSnapshotKey(path string) ([]byte, error) {
 	return decodeAgentExecutionSnapshotKey(raw)
 }
 
-// connectorStateKeyInfo is the HKDF label separating the connector state
-// signing key from every other use of the controller key.
 const connectorStateKeyInfo = "orka.connector.state.v1"
 
-// agentIdentityAuditLogger returns the sink for agent identity use records.
-// It writes where and how the diagnostic logger does, but no
-// --zap-log-level filters it and it is never sampled: an audit record must
-// not depend on how verbose the controller's diagnostics are.
 func agentIdentityAuditLogger(opts zap.Options) logr.Logger {
 	opts.Level = uberzap.LevelEnablerFunc(func(zapcore.Level) bool { return true })
 	return zap.New(zap.UseFlagOptions(&opts))
 }
 
-// agentIdentityAuditKeyInfo is the HKDF label for the key that pseudonymizes
-// requesters in agent identity use records.
 const agentIdentityAuditKeyInfo = "orka.agent-identity.audit-pseudonym.v1"
 
-// requesterStampKeyInfo is the HKDF label for the requester stamp key.
 const requesterStampKeyInfo = "orka.connector.requester-stamp.v1"
 
-// deriveRequesterStampKey derives the key that binds API-created Tasks to the
-// requester the API verified for them.
 func deriveRequesterStampKey(controllerKey []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, controllerKey, nil, requesterStampKeyInfo, connectors.MinRequesterStampKeyBytes)
 }
 
-// deriveConnectorStateKey derives the OAuth state signing key from the
-// controller key so connectors need no additional operator secret.
 func deriveConnectorStateKey(controllerKey []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, controllerKey, nil, connectorStateKeyInfo, connectors.MinStateKeyBytes)
 }
@@ -3168,8 +3201,6 @@ func validateAgentExecutionSnapshotOptions(
 	return nil
 }
 
-// currentServiceAccount returns the ServiceAccount this Pod runs as, from its
-// mounted API token.
 func currentServiceAccount() (outboundaccess.ReservedServiceAccount, error) {
 	token, err := os.ReadFile(serviceAccountTokenFile)
 	if err != nil {
@@ -3178,10 +3209,18 @@ func currentServiceAccount() (outboundaccess.ReservedServiceAccount, error) {
 	return outboundaccess.ServiceAccountFromToken(string(token))
 }
 
-// envStringDefault returns the trimmed environment value, or fallback when unset.
 func envStringDefault(name, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
 	return fallback
+}
+
+func agentHostMembership(signIn api.GitHubSignInConfig) controller.GitHubMembershipChecker {
+	if !signIn.Enabled {
+		return nil
+	}
+	return func(ctx context.Context, token, login string) error {
+		return signIn.GitHub.RequireMember(ctx, token, login, signIn.Allowed)
+	}
 }

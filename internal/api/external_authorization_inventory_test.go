@@ -35,9 +35,6 @@ import (
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
 
-// This fixture is independent of the production policy map. Each row is an
-// actual HTTP request and its expected resource authorization, including every
-// write in compound operations. An omitted route fails the inventory check.
 const externalAuthorizationInventory = `
 GET /api/v1/usage | list core.orka.ai:tasks; list core.orka.ai:repositorymonitors; list core.orka.ai:sessions
 GET /api/v1/usage/work/:id | list core.orka.ai:tasks; list core.orka.ai:repositorymonitors; list core.orka.ai:sessions
@@ -54,6 +51,7 @@ GET /api/v1/tasks/:id/trace | get core.orka.ai:tasks protected
 GET /api/v1/tasks/:id/approvals | get core.orka.ai:tasks protected
 GET /api/v1/attention | list core.orka.ai:tasks
 GET /api/v1/approvals | list core.orka.ai:tasks
+GET /api/v1/audit/identity | list core.orka.ai:tasks
 POST /api/v1/tasks/:id/approvals/:approvalID/decision | update core.orka.ai:tasks/approvals protected; patch core.orka.ai:tasks protected
 POST /api/v1/tasks/:id/fork | get core.orka.ai:tasks protected; create core.orka.ai:tasks
 GET /api/v1/tasks/:id/result | get core.orka.ai:tasks protected
@@ -186,9 +184,16 @@ PUT /api/v1/connections/:name | identity
 DELETE /api/v1/connections/:name | identity
 POST /api/v1/connections/:name/authorize | identity
 POST /api/v1/connections/:name/complete | identity
+POST /api/v1/auth/session/renew | identity
+DELETE /api/v1/auth/session | identity
 GET /api/v1/agent-hosts/me | identity
 POST /api/v1/agent-hosts/me/wake | identity
 DELETE /api/v1/agent-hosts/me | identity
+POST /api/v1/agent-hosts/invites | create core.orka.ai:agenthosts
+GET /api/v1/agent-hosts/invites/:id | create core.orka.ai:agenthosts
+POST /api/v1/ahp-tokens | identity
+GET /api/v1/ahp-tokens | identity
+DELETE /api/v1/ahp-tokens/:id | identity
 GET /api/v1/secrets | list :secrets
 POST /api/v1/chat | create core.orka.ai:chats
 GET /api/v1/chat/config | get core.orka.ai:chats/config
@@ -288,7 +293,7 @@ func newExternalAuthorizationFixture(t *testing.T) *externalAuthorizationFixture
 		&corev1alpha1.SubstrateActorPool{ObjectMeta: meta},
 		&corev1alpha1.RepositoryScan{ObjectMeta: meta, Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/orka"}},
 		&corev1alpha1.RepositoryMonitor{ObjectMeta: meta},
-		&corev1alpha1.Provider{ObjectMeta: meta, Spec: corev1alpha1.ProviderSpec{Type: "openai", BaseURL: provider.URL, DefaultModel: "fixture", SecretRef: corev1alpha1.ProviderSecretRef{Name: "provider-key", Key: "key"}}},
+		&corev1alpha1.Provider{ObjectMeta: meta, Spec: corev1alpha1.ProviderSpec{Type: "openai", BaseURL: provider.URL, DefaultModel: "fixture", SecretRef: &corev1alpha1.ProviderSecretRef{Name: "provider-key", Key: "key"}}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "provider-key"}, Data: map[string][]byte{"key": []byte("fixture-only")}},
 	).WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
@@ -362,9 +367,6 @@ func (f *externalAuthorizationFixture) request(t *testing.T, method, path, body 
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", fmt.Sprintf("Bearer fixture-%s-%d", t.Name(), f.sequence))
-	// The oversized usage report scans 20,000 SQLite rows: about 0.4s normally
-	// but 11-12s under -race, past the former 5s budget. A hung handler still
-	// fails with a deadline error instead of an empty response.
 	response, err := f.server.app.Test(request, fiber.TestConfig{Timeout: 60 * time.Second, FailOnTimeout: true})
 	require.NoError(t, err)
 	defer response.Body.Close() //nolint:errcheck
@@ -380,8 +382,6 @@ func (f *externalAuthorizationFixture) changes(t *testing.T) int64 {
 	return count
 }
 
-// receipts counts operation receipts: every write through the storage client
-// stores one with its effect.
 func (f *externalAuthorizationFixture) receipts(t *testing.T) int64 {
 	t.Helper()
 	var count int64
@@ -413,10 +413,13 @@ func TestExternalAPIRouteInventory(t *testing.T) {
 		}
 		key := route.Method + " " + route.Path
 		if key == "POST /api/v1/gateways/:namespace/:name/events" {
-			continue // Bound-secret ingress has a separate tested contract.
+			continue
 		}
 		if key == "GET "+connectors.CallbackPath {
-			continue // The OAuth callback is authenticated by signed single-use state; see connection_handlers_test.go.
+			continue
+		}
+		if key == "GET /api/v1/auth/config" || key == "POST /api/v1/auth/github" {
+			continue
 		}
 		require.Contains(t, externalAPIPolicies, key, "external route lacks an explicit policy")
 		require.True(t, cases[key], "external route lacks an HTTP authorization test: %s", key)

@@ -183,7 +183,6 @@ func TestContextTokenWorkspaceFailuresRejectRefOverridingBranchConstraint(t *tes
 	require.Len(t, failures, 1)
 	require.Contains(t, failures[0], "overrides the branch constrained by token context")
 
-	// A ref allowed by an explicit token ref constraint remains accepted.
 	token = &ContextToken{TransactionContext: map[string]any{"branch": "main", "ref": "abc123"}}
 	failures = contextTokenWorkspaceFailures(token, &corev1alpha1.WorkspaceConfig{
 		GitRepo: "https://github.com/example/repo", Branch: "main", Ref: "abc123",
@@ -365,7 +364,7 @@ func TestContextTokenTaskCreateAuthorizationDerivesOpenCodeProviderFromModelName
 		ObjectMeta: metav1.ObjectMeta{Name: "override-provider", Namespace: "team-a"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "override-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "override-secret"},
 			DefaultModel: "claude-sonnet-4",
 		},
 	}
@@ -419,7 +418,7 @@ func TestContextTokenAuthorizationFailsClosedWhenFallbackProviderReadFails(t *te
 		ObjectMeta: metav1.ObjectMeta{Name: "fallback-provider", Namespace: "team-a"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
 			DefaultModel: "fallback-model",
 		},
 	}
@@ -1836,6 +1835,44 @@ func TestContextTokenTaskToolCredentialFailuresUsesToolProvenance(t *testing.T) 
 	}
 }
 
+func TestContextTokenTaskCreateAcceptsBrokeredBuiltInsInBuiltInRuntimeAllowlist(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "claude", Namespace: "team-a"},
+		Spec:       corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	cfg := enforceContextTokenAuthorizationConfig()
+	token := &ContextToken{Scopes: []string{ContextTokenScopeTaskCreate}}
+	resolve := func(t *testing.T, name string) contextTokenTaskCreateAuthorizationContext {
+		t.Helper()
+		authzCtx, err := resolveContextTokenTaskCreateAuthorizationContext(context.Background(), k8sClient, CreateTaskRequest{
+			Type:         corev1alpha1.TaskTypeAgent,
+			AgentRef:     &corev1alpha1.AgentReference{Name: agent.Name},
+			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{name}},
+		}, "team-a")
+		require.NoError(t, err)
+		require.Contains(t, authzCtx.RuntimeAllowedTools, name)
+		return authzCtx
+	}
+	for _, name := range []string{"park_until", "delegate_task", "wait_for_tasks", "recall_memory", "remember", "web_fetch"} {
+		t.Run(name, func(t *testing.T) {
+			authzCtx := resolve(t, name)
+			failures, err := contextTokenTaskToolCredentialFailures(context.Background(), k8sClient, token, cfg, authzCtx)
+			require.NoError(t, err)
+			require.Empty(t, failures)
+
+			restricted := &ContextToken{Scopes: token.Scopes, TransactionContext: map[string]any{"allowedTools": []any{"Read"}}}
+			require.Contains(t, strings.Join(contextTokenTaskCreateFailures(restricted, cfg, authzCtx), "\n"),
+				fmt.Sprintf("tool %q is not allowed by token context", name))
+		})
+	}
+	failures, err := contextTokenTaskToolCredentialFailures(context.Background(), k8sClient, token, cfg, resolve(t, "read_incident"))
+	require.NoError(t, err)
+	require.Equal(t, []string{`Tool "read_incident" is unresolved`}, failures)
+}
+
 func TestContextTokenTaskToolCredentialFailuresAllowsLowercaseBrokeredBashWithSyntheticNativeBash(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -1964,8 +2001,6 @@ func TestContextTokenTaskToolFailuresAcceptsGenericDenyAll(t *testing.T) {
 	require.Empty(t, failures)
 }
 
-// A transaction token creates a memory consolidation run only with the
-// scopes its run's access needs.
 func TestContextTokenMemoryConsolidationFailures(t *testing.T) {
 	cfg, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	require.NoError(t, err)

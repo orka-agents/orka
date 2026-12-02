@@ -56,8 +56,6 @@ func TestAgentIdentityCallsWriteUseRecords(t *testing.T) {
 			}
 		}
 	}
-	// A non-default authority is part of the issuer instance; the record
-	// names it by digest, never as a URL.
 	sovereign := delegatedRequest(now.Add(-time.Minute))
 	instance := sovereign.AgentIdentity.Identity.Instance
 	sovereign.AgentIdentity.Identity.Instance = instance + "@https://proxy.example/Entra"
@@ -79,8 +77,34 @@ func TestAgentIdentityCallsWriteUseRecords(t *testing.T) {
 	}
 }
 
-// auditedResolver returns a Delegated-mode resolver whose identity use
-// records are captured in lines.
+func TestAgentIdentityAuditSinkRedactsIssuerError(t *testing.T) {
+	now := time.Now()
+	buf := NewAgentIdentityAuditBuffer(10)
+	var lines []string
+	resolver := auditedResolver(t, now, &fakeAgentIdentitySource{
+		err: errors.New("AADSTS50013: assertion user-assertion-secret rejected"),
+	}, &lines)
+	resolver.AuditSink = buf
+
+	_, err := resolver.Resolve(context.Background(), delegatedRequest(now.Add(-time.Minute)))
+	if err == nil {
+		t.Fatal("expected issuer refusal error")
+	}
+	records := buf.List(AgentIdentityAuditFilter{Namespace: "tenant"})
+	if len(records) != 1 {
+		t.Fatalf("records = %d, want 1", len(records))
+	}
+	rec := records[0]
+	if rec.Outcome != "refused" || rec.Reason != agentIdentityRefusalIssuer {
+		t.Fatalf("record = %+v, want refused/issuer", rec)
+	}
+	for _, secret := range []string{"user-assertion-secret", "AADSTS50013"} {
+		if strings.Contains(rec.Reason, secret) || strings.Contains(rec.Requester, secret) || strings.Contains(rec.Tool, secret) {
+			t.Fatalf("audit sink record leaked %q: %+v", secret, rec)
+		}
+	}
+}
+
 func auditedResolver(t *testing.T, now time.Time, source AgentIdentityTokenSource, lines *[]string) *KubernetesResolver {
 	t.Helper()
 	reader := ctrlfake.NewClientBuilder().WithScheme(resolverScheme(t)).
@@ -257,8 +281,6 @@ func TestRequesterPseudonymKeepsOpaqueClaimsExact(t *testing.T) {
 	}
 }
 
-// A resolver built like an AI worker's (no AuditLog, no identity source, no
-// process logger) still writes exactly one record for a refused call.
 func TestAgentIdentityRefusalWithoutAuditLogIsRecorded(t *testing.T) {
 	var output bytes.Buffer
 	previous := agentIdentityAuditOutput
@@ -282,10 +304,6 @@ func TestAgentIdentityRefusalWithoutAuditLogIsRecorded(t *testing.T) {
 	}
 }
 
-// TestAgentIdentityPolicyChangedWhileIssuingIsAPolicyRefusal covers an
-// outbound access policy deleted while the issuer answers: the refusal is
-// recorded as the policy's, not the Task's binding, and carries no
-// credential.
 func TestAgentIdentityPolicyChangedWhileIssuingIsAPolicyRefusal(t *testing.T) {
 	now := time.Now()
 	var lines []string

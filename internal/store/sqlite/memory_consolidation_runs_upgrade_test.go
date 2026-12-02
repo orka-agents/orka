@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,9 +11,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// runTableApplicationRows returns the application rows before, taken from a
-// store below schema version 7, as the version 7 step leaves them: with an
-// empty memory consolidation run table.
 func runTableApplicationRows(before map[string][]string) map[string][]string {
 	after := maps.Clone(before)
 	after["memory_consolidation_runs"] = nil
@@ -27,7 +25,6 @@ func schemaVersion6StoreDB(t *testing.T, origin string, complete bool, installat
 
 	schema, err := readSchema(db)
 	require.NoError(t, err)
-	// A literal digest, independent of schema174, as in historicalSchemaDB.
 	require.Equal(t, "44db6c191e5b2d8c2570a251762e50e89231b2e61ad7a5f40a42d6d5784ed75b", schemaFingerprint(schema))
 	version, err := readSchemaVersion(db)
 	require.NoError(t, err)
@@ -35,10 +32,6 @@ func schemaVersion6StoreDB(t *testing.T, origin string, complete bool, installat
 	return path, db
 }
 
-// A version 6 store upgrades in place to the memory consolidation run
-// layout: it keeps its identity row, binding, key bootstrap state,
-// controller epoch, operation receipts and every record, and gains an empty
-// run table. A second open is current and does not back up again.
 func TestSchemaVersion6StoreUpgradesInPlace(t *testing.T) {
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
@@ -52,13 +45,15 @@ func TestSchemaVersion6StoreUpgradesInPlace(t *testing.T) {
 			binding, err := readDatasetBinding(t.Context(), db)
 			require.NoError(t, err)
 			rows := runTableApplicationRows(applicationRows(t, db))
+			addAHPTables(t, rows)
+			addSignInTables(t, rows)
 			require.NoError(t, db.Close())
 
 			for attempt := range 2 {
 				s, err := OpenLockedStore(path)
 				require.NoError(t, err)
 				require.Equal(t, version1StoreState{
-					fingerprint:  schema174,
+					fingerprint:  schema177,
 					version:      SchemaVersion,
 					origin:       state.origin,
 					complete:     state.complete,
@@ -98,8 +93,6 @@ func TestSchemaVersion6StoreUpgradesInPlace(t *testing.T) {
 	}
 }
 
-// A failed memory consolidation run step leaves the version 6 store unchanged,
-// including its binding and records, and the next open upgrades it.
 func TestSchemaVersion6UpgradeFailureRollsBack(t *testing.T) {
 	path, db := schemaVersion6StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
@@ -111,9 +104,10 @@ func TestSchemaVersion6UpgradeFailureRollsBack(t *testing.T) {
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
 	steps := versionUpgrades()
-	require.Equal(t, 6, steps[len(steps)-1].from)
+	first := slices.IndexFunc(steps, func(step versionUpgrade) bool { return step.from == 6 })
+	require.GreaterOrEqual(t, first, 0)
 	steps[len(steps)-1].sql += `; SELECT no_such_function()`
-	require.ErrorContains(t, runVersionUpgrades(t.Context(), conn, 6, schema173, steps[len(steps)-1:]), "no_such_function",
+	require.ErrorContains(t, runVersionUpgrades(t.Context(), conn, 6, schema173, steps[first:]), "no_such_function",
 		"the failing step ran and rolled back, rather than the upgrade refusing the layout")
 	require.NoError(t, conn.Close())
 	after, err := readDataset(db)
@@ -132,17 +126,13 @@ func TestSchemaVersion6UpgradeFailureRollsBack(t *testing.T) {
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, s.close()) }()
-	require.Equal(t, schema174, readVersion1StoreState(t, s.db, path).fingerprint)
+	require.Equal(t, schema177, readVersion1StoreState(t, s.db, path).fingerprint)
 	binding, err := readDatasetBinding(t.Context(), s.db)
 	require.NoError(t, err)
 	require.Equal(t, beforeBinding, binding)
 	assertMigrationRecords(t, s.db, path)
 }
 
-// A fixture rebuilt from historical DDL plus every step through 172-to-173.sql
-// has the version 6 layout but no identity row. It takes the version 0 path
-// and is adopted, while every real version 6 store is refused there and takes
-// the version path, as for earlier versions.
 func TestSchemaVersion6StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173)

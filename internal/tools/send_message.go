@@ -24,28 +24,23 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// SendMessageTool implements inter-agent messaging
 type SendMessageTool struct{}
 
-// SendMessageArgs are the arguments for the send_message tool
 type SendMessageArgs struct {
 	ToTask  string `json:"to_task"`
 	Content string `json:"content"`
 }
 
-// NewSendMessageTool creates a new send message tool
 func NewSendMessageTool() *SendMessageTool {
 	return &SendMessageTool{}
 }
 
 const sendMessageToolName = "send_message"
 
-// Name returns the tool name
 func (t *SendMessageTool) Name() string {
 	return sendMessageToolName
 }
 
-// Description returns the tool description
 func (t *SendMessageTool) Description() string {
 	return "Send a message to a sibling task (another child of the same parent coordinator). " +
 		"Use this to share findings, coordinate work, challenge hypotheses, or avoid duplicated effort. " +
@@ -53,7 +48,6 @@ func (t *SendMessageTool) Description() string {
 		"the recipient will see them next time they call check_messages."
 }
 
-// Parameters returns the JSON Schema for the tool parameters
 func (t *SendMessageTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
@@ -64,14 +58,13 @@ func (t *SendMessageTool) Parameters() json.RawMessage {
 			},
 			"content": {
 				"type": "string",
-				"description": "Message content to send"
+				"description": "Message content to send, at most 1048576 bytes of UTF-8 (1 MiB)"
 			}
 		},
 		"required": ["to_task", "content"]
 	}`)
 }
 
-// Execute sends a message to a sibling task via the controller's internal API
 func (t *SendMessageTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var a SendMessageArgs
 	if err := json.Unmarshal(args, &a); err != nil {
@@ -81,6 +74,9 @@ func (t *SendMessageTool) Execute(ctx context.Context, args json.RawMessage) (st
 	targetTask := strings.TrimSpace(a.ToTask)
 	if targetTask == "" || a.Content == "" {
 		return "", fmt.Errorf("to_task and content are required")
+	}
+	if len(a.Content) > store.MaxMessageContentBytes {
+		return "", errMessageContentTooLarge(len(a.Content))
 	}
 
 	toolCtx := GetToolContext(ctx)
@@ -122,6 +118,10 @@ func (t *SendMessageTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return fmt.Sprintf("Message sent to %s", target), nil
 	}
 
+	return sendMessageViaController(ctx, targetTask, a.Content)
+}
+
+func sendMessageViaController(ctx context.Context, targetTask, content string) (string, error) {
 	taskName := os.Getenv(envOrkaTaskName)
 	namespace := os.Getenv(envOrkaTaskNamespace)
 	parentTask := os.Getenv(envOrkaParentTask)
@@ -135,7 +135,7 @@ func (t *SendMessageTool) Execute(ctx context.Context, args json.RawMessage) (st
 		"fromTask":   taskName,
 		"toTask":     targetTask,
 		"parentTask": parentTask,
-		"content":    a.Content,
+		"content":    content,
 	})
 
 	endpoint := fmt.Sprintf("%s/internal/v1/messages/%s", controllerURL, namespace)
@@ -165,6 +165,14 @@ func (t *SendMessageTool) Execute(ctx context.Context, args json.RawMessage) (st
 		return fmt.Sprintf("Message sent to %s", target), nil
 	}
 
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return "", fmt.Errorf("the controller rejected the message as too large (HTTP 413); send a shorter message")
+	}
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	return "", fmt.Errorf("failed to send message: HTTP %d: %s", resp.StatusCode, string(respBody))
+}
+
+func errMessageContentTooLarge(size int) error {
+	return fmt.Errorf("message content is %d bytes and exceeds the %d byte limit; send a shorter message",
+		size, store.MaxMessageContentBytes)
 }

@@ -100,16 +100,9 @@ const (
 type TaskExecutionReason string
 
 const (
-	// TaskExecutionReasonAtCapacity is a scheduling reason, not a terminal Task
-	// phase. It reports a generic runtime admission retry.
-	TaskExecutionReasonAtCapacity TaskExecutionReason = "AtCapacity"
-	// TaskExecutionReasonWaitingForCapacity reports admission blocked only by
-	// exhausted RuntimePool or provider capacity. It stays retryable and is
-	// bounded by the Task deadline; the WaitingForCapacity condition mirrors it.
+	TaskExecutionReasonAtCapacity         TaskExecutionReason = "AtCapacity"
 	TaskExecutionReasonWaitingForCapacity TaskExecutionReason = "WaitingForCapacity"
-	// TaskExecutionReasonRuntimeLost classifies accepted or running work lost with
-	// an unprovable terminal result; its outcome must be OutcomeUnknown.
-	TaskExecutionReasonRuntimeLost TaskExecutionReason = "RuntimeLost"
+	TaskExecutionReasonRuntimeLost        TaskExecutionReason = "RuntimeLost"
 )
 
 // TaskExecutionStatus is the structured execution lifecycle for the current
@@ -195,9 +188,9 @@ type TaskExecutionStatus struct {
 	// +optional
 	RuntimeSessionMCPDigest string `json:"runtimeSessionMCPDigest,omitempty"`
 
-	// RuntimeSessionWorkspaceDigest binds a reusable Session generation to the
-	// exact repository, source ref, verified baseline, intent, and relative root.
-	// It contains no credential material.
+	// RuntimeSessionWorkspaceDigest binds a reusable Session generation, or a
+	// task-scoped RuntimeSession, to the exact repository, source ref, verified
+	// baseline, intent, and relative root. It contains no credential material.
 	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
 	// +optional
 	RuntimeSessionWorkspaceDigest string `json:"runtimeSessionWorkspaceDigest,omitempty"`
@@ -248,6 +241,12 @@ type TaskExecutionStatus struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=253
 	ForgeCredentialResourceVersion string `json:"forgeCredentialResourceVersion,omitempty"`
+
+	// CommitSigningCredentialResourceVersion freezes the SSH commit signing
+	// Secret version used only during clean-room publication preparation.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	CommitSigningCredentialResourceVersion string `json:"commitSigningCredentialResourceVersion,omitempty"`
 
 	// Message contains bounded, sanitized execution context.
 	// +kubebuilder:validation:MaxLength=1024
@@ -304,12 +303,8 @@ const (
 type TaskDeliveryReason string
 
 const (
-	// TaskDeliveryReasonCancellationRequestedAfterPublish records that publication
-	// won the durable CAS and must continue reconciliation despite cancellation.
 	TaskDeliveryReasonCancellationRequestedAfterPublish TaskDeliveryReason = "CancellationRequestedAfterPublish"
-	// TaskDeliveryReasonOperatorTainted records that publication was refused
-	// because operator access (orka task exec or cp) tainted the workspace.
-	TaskDeliveryReasonOperatorTainted TaskDeliveryReason = "OperatorTainted"
+	TaskDeliveryReasonOperatorTainted                   TaskDeliveryReason = "OperatorTainted"
 )
 
 // TaskPullRequestReceipt is the bounded, non-secret receipt for an explicitly

@@ -14,22 +14,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// catalogInterfaces are the interfaces whose methods the catalog lists.
 var catalogInterfaces = map[string]reflect.Type{
 	"StateProvider":           reflect.TypeFor[storagev1.StateProvider](),
 	"ArtifactProvider":        reflect.TypeFor[storagev1.ArtifactProvider](),
 	"OperationReceiptStore":   reflect.TypeFor[storagev1.OperationReceiptStore](),
 	"ControllerEpochAdvancer": reflect.TypeFor[storagev1.ControllerEpochAdvancer](),
 	"DatasetBindingStore":     reflect.TypeFor[storagev1.DatasetBindingStore](),
+	"WriteWatermarkStore":     reflect.TypeFor[storagev1.WriteWatermarkStore](),
+	"DatasetExporter":         reflect.TypeFor[storagev1.DatasetExporter](),
+	"DatasetImporter":         reflect.TypeFor[storagev1.DatasetImporter](),
+	"MigrationMarkerStore":    reflect.TypeFor[storagev1.MigrationMarkerStore](),
 }
 
-// readPrefixes are the name prefixes of methods that change nothing.
-var readPrefixes = []string{"Get", "List", "Has", "Count", "Load", "Read", "Search", "Check", "Is", "Describe", "HealthCheck"}
+var readPrefixes = []string{"Get", "List", "Has", "Count", "Load", "Read", "Search", "Check", "Is", "Describe", "HealthCheck", "Export"}
 
-// writesNamedLikeReads are writes whose names start with a read prefix.
 var writesNamedLikeReads = []string{"IsLocked"}
 
-// readsNamedLikeWrites are reads whose names start with no read prefix.
 var readsNamedLikeWrites = []string{"PreviewScanTaskIngestion", "ResolveMemoryProposalApplication", "ResolveTaskDataFence"}
 
 func providerMethod(t *testing.T, name string) reflect.Type {
@@ -106,6 +106,14 @@ func TestMethodCatalogKinds(t *testing.T) {
 		"IsLocked":                    storagev1.MethodWrite,
 		"Describe":                    storagev1.MethodRead,
 		"SaveArtifact":                storagev1.MethodWrite,
+		"AdvanceWriteWatermark":       storagev1.MethodWrite,
+		"GetWriteWatermark":           storagev1.MethodRead,
+		"ExportRecords":               storagev1.MethodRead,
+		"GetImportProgress":           storagev1.MethodRead,
+		"BeginImport":                 storagev1.MethodAdmin,
+		"ImportRecords":               storagev1.MethodAdmin,
+		"CompleteImport":              storagev1.MethodAdmin,
+		"MarkDatasetMigrated":         storagev1.MethodAdmin,
 	} {
 		info, ok := storagev1.LookupMethod(name)
 		require.True(t, ok, name)
@@ -115,7 +123,6 @@ func TestMethodCatalogKinds(t *testing.T) {
 	require.False(t, ok)
 }
 
-// classified lists every method whose call class is not CallInteractive.
 var classified = map[string]storagev1.CallClass{
 	"AdvanceControllerEpoch":    storagev1.CallControl,
 	"Describe":                  storagev1.CallControl,
@@ -124,13 +131,25 @@ var classified = map[string]storagev1.CallClass{
 	"ResolveOperation":          storagev1.CallControl,
 	"SyncControllerEpochMirror": storagev1.CallControl,
 
-	// The dataset binding establishes and checks identity before a fence
-	// exists, so it never waits behind ordinary work.
 	"BindDataset":                 storagev1.CallControl,
 	"CompleteDatasetBootstrap":    storagev1.CallControl,
 	"DetachDatasetBinding":        storagev1.CallControl,
 	"GetDatasetBinding":           storagev1.CallControl,
 	"UpdateBindingKeyFingerprint": storagev1.CallControl,
+
+	"AdvanceWriteWatermark": storagev1.CallControl,
+	"GetWriteWatermark":     storagev1.CallControl,
+
+	"AbortImport":          storagev1.CallBackground,
+	"BeginImport":          storagev1.CallBackground,
+	"ClearMigrationMarker": storagev1.CallBackground,
+	"CompleteImport":       storagev1.CallBackground,
+	"ExportDigest":         storagev1.CallBackground,
+	"ExportFamilies":       storagev1.CallBackground,
+	"ExportRecords":        storagev1.CallBulk,
+	"GetImportProgress":    storagev1.CallBackground,
+	"ImportRecords":        storagev1.CallBackground,
+	"MarkDatasetMigrated":  storagev1.CallBackground,
 
 	"DeleteGatewayTaskCleanupReceipt":     storagev1.CallBackground,
 	"ListGatewaySessionCleanupCandidates": storagev1.CallBackground,
@@ -139,11 +158,8 @@ var classified = map[string]storagev1.CallClass{
 	"MaintainGatewayRecords":              storagev1.CallBackground,
 	"PruneOperationReceipts":              storagev1.CallBackground,
 	"PruneUsage":                          storagev1.CallBackground,
-	// A memory consolidation run lists the Sessions that changed in its window.
-	"ListMemoryConsolidationSessions": storagev1.CallBackground,
+	"ListMemoryConsolidationSessions":     storagev1.CallBackground,
 
-	// Snapshot retention scans references and deletes snapshots that no
-	// longer have any.
 	"CountAgentExecutionSnapshotReferences":    storagev1.CallBackground,
 	"DeleteAgentExecutionSnapshot":             storagev1.CallBackground,
 	"ListAgentExecutionSnapshotMetadataBefore": storagev1.CallBackground,
@@ -155,8 +171,6 @@ var classified = map[string]storagev1.CallClass{
 	"SavePromptResultReceipt": storagev1.CallBulk,
 	"SaveResult":              storagev1.CallBulk,
 
-	// Sealed snapshot bodies and native session records can each reach
-	// several megabytes.
 	"CommitSealedSessionTurnFinalization": storagev1.CallBulk,
 	"CreateSealedAgentExecutionSnapshot":  storagev1.CallBulk,
 	"GetSealedAgentExecutionSnapshot":     storagev1.CallBulk,
@@ -233,9 +247,6 @@ func TestMethodsReturnsACopy(t *testing.T) {
 	require.True(t, ok)
 }
 
-// TestWriteRequestsDigestEveryField fills every argument of every write with
-// non-zero values and checks that the request digest covers each top-level
-// field, including fields hidden from JSON.
 func TestWriteRequestsDigestEveryField(t *testing.T) {
 	contextType := reflect.TypeFor[context.Context]()
 	for name, info := range storagev1.Methods() {
@@ -280,8 +291,6 @@ func TestWriteRequestsDigestEveryField(t *testing.T) {
 	}
 }
 
-// filledValue returns a value of type typ with every field set to a non-zero
-// value.
 func filledValue(t *testing.T, typ reflect.Type, depth int) reflect.Value {
 	t.Helper()
 	require.Lessf(t, depth, 12, "%s nests too deeply to fill", typ)

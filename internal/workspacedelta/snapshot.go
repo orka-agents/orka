@@ -16,14 +16,10 @@ import (
 
 const snapshotVersion uint32 = 1
 
-// Capture validates and fingerprints a workspace tree without following
-// symlinks. The returned Snapshot is suitable as a trusted pre-prompt baseline.
 func Capture(root string, options Options) (*Snapshot, error) {
 	return CaptureContext(context.Background(), root, options)
 }
 
-// CaptureContext is Capture with cancellation propagated through workspace
-// traversal and regular-file hashing.
 func CaptureContext(ctx context.Context, root string, options Options) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -32,10 +28,10 @@ func CaptureContext(ctx context.Context, root string, options Options) (*Snapsho
 	if err != nil {
 		return nil, fmt.Errorf("workspace delta options: %w", err)
 	}
-	return capture(ctx, root, normalized, false)
+	return capture(ctx, root, normalized, false, nil)
 }
 
-func capture(ctx context.Context, root string, options normalizedOptions, retainContent bool) (*Snapshot, error) {
+func capture(ctx context.Context, root string, options normalizedOptions, retainContent bool, baseline *Snapshot) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -55,6 +51,7 @@ func capture(ctx context.Context, root string, options normalizedOptions, retain
 		optionsDigest: optionsDigest,
 	}
 	seenFiles := make(map[fileIdentity]string)
+	ignore := newIgnoreFilter(baseline)
 	var policy *contentPolicyPool
 	if options.contentFlagger != nil || options.contentFingerprinter != nil {
 		policy = newContentPolicyPool(ctx, options)
@@ -78,6 +75,9 @@ func capture(ctx context.Context, root string, options normalizedOptions, retain
 		if err != nil {
 			return err
 		}
+		if skip, walkResult := ignore.skipEntry(relative, protected, dirEntry); skip {
+			return walkResult
+		}
 		if snapshot.entryCount >= options.limits.MaxEntries {
 			return pathError("capture", relative, fmt.Errorf("%w: entry count exceeds %d", ErrLimitExceeded, options.limits.MaxEntries))
 		}
@@ -93,7 +93,8 @@ func capture(ctx context.Context, root string, options normalizedOptions, retain
 			current.mode = normalizedMode(EntryDirectory, mode)
 			current.sourceMode = uint32(mode.Perm())
 		case mode.IsRegular():
-			current, err = captureRegular(ctx, filePath, relative, info, protected, options, retainContent, snapshot.totalBytes, seenFiles, policy)
+			retain := retainForCapture(retainContent, baseline, relative, protected)
+			current, err = captureRegular(ctx, filePath, relative, info, protected, options, retain, snapshot.totalBytes, seenFiles, policy)
 			if err != nil {
 				return err
 			}
@@ -131,6 +132,7 @@ func capture(ctx context.Context, root string, options normalizedOptions, retain
 	if err := validateSymlinkGraph(ctx, snapshot.entries, options); err != nil {
 		return nil, err
 	}
+	snapshot.ignore = collectIgnoreRules(baseline, snapshot.entries, retainContent)
 	rootAfter, err := os.Lstat(absolute)
 	if err != nil || rootAfter.Mode()&os.ModeSymlink != 0 || !rootAfter.IsDir() || !os.SameFile(rootInfo, rootAfter) {
 		return nil, pathError("revalidate root", "", ErrInvalidRoot)
@@ -266,9 +268,6 @@ func captureRegular(
 	if retainContent {
 		result.content = append([]byte(nil), content.Bytes()...)
 	}
-	// The content policy verdict is evaluated behind the walk and applied to
-	// the entry once every file has been captured; the buffer is handed over
-	// and not touched again here.
 	if policy != nil {
 		if err := policy.submit(relative, content.Bytes(), policyWeight); err != nil {
 			return entry{}, pathError("content policy", relative, err)

@@ -92,8 +92,6 @@ func renderStorage(t *testing.T, values string) renderedStorage {
 	return rendered
 }
 
-// loadRenderedStorage feeds the rendered file and flags to the controller's
-// own loader, so the chart and the controller agree on the format.
 func loadRenderedStorage(t *testing.T, rendered renderedStorage) (*storageconfig.Config, error) {
 	t.Helper()
 	controller := rendered.controller(t)
@@ -138,7 +136,8 @@ func TestStaticChartDefaultStorageKeepsSQLiteFlags(t *testing.T) {
 			}
 			controller := rendered.controller(t)
 			if !slices.Contains(controller.Args, "--store-backend=sqlite") ||
-				!slices.Contains(controller.Args, "--store-path=/data/orka.db") {
+				!slices.Contains(controller.Args, "--store-path=/data/orka.db") ||
+				!slices.Contains(controller.Args, "--store-sqlite-synchronous=normal") {
 				t.Fatalf("controller args %v lack the default SQLite flags", controller.Args)
 			}
 			for _, arg := range controller.Args {
