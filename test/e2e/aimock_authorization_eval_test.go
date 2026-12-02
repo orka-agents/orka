@@ -747,6 +747,7 @@ func (a *aimockAuthorityEval) patchArgs(args []string) {
 		namespace,
 		"--timeout="+controllerRolloutTimeout(a.deployment).String()))
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	waitControllerWriteFencesOpen()
 }
 
 func (a *aimockAuthorityEval) connectAPI() {
