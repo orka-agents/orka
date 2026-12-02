@@ -38,7 +38,7 @@ func TestAdmittedCallsAnswerForTheDatasetTheyWereCheckedAgainst(t *testing.T) {
 }
 
 func TestAFreshDescriptionVouchesOnlyForItsOwnDataset(t *testing.T) {
-	server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-a"}})
+	server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-a"}, DescriptionMaxAge: time.Hour})
 	require.NoError(t, err)
 	server.datasetID.Store(new("dataset-a"))
 	server.described.Store(&description{dataset: "dataset-b", at: time.Now()})
@@ -47,7 +47,7 @@ func TestAFreshDescriptionVouchesOnlyForItsOwnDataset(t *testing.T) {
 }
 
 func TestAReadAdmittedOnAFreshDescriptionAnswersForThatDescriptionsDataset(t *testing.T) {
-	server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-c"}})
+	server, err := NewServer(ServerConfig{Artifacts: describeOnly{dataset: "dataset-c"}, DescriptionMaxAge: time.Hour})
 	require.NoError(t, err)
 	server.datasetID.Store(new("dataset-a"))
 	server.described.Store(&description{dataset: "dataset-b", at: time.Now()})

@@ -1732,19 +1732,24 @@ artifact-fence cases run only in process.
   when its provider's `Describe` fails, a call that names one (the
   `UNAVAILABLE`, `UNAUTHENTICATED` or `INCOMPATIBLE` that `Describe` may
   return, or `UNAVAILABLE` for any other error). The server describes the
-  provider again before every administrative call that names a dataset, and
-  before a read once its last description failed or is older than
-  `ServerConfig.DescriptionMaxAge` (five seconds by default; a negative age
-  describes before every read). `Refresh`, which `adapterkit` runs on its
-  readiness interval, and every `Describe` renew the description, and a
+  provider again before every administrative call that names a dataset and,
+  by default, before every read. An adapter whose dataset can't change while
+  it serves may set `ServerConfig.DescriptionMaxAge`
+  (`adapterkit.Config.DescriptionMaxAge`): a read then reuses the last
+  description while it names the same dataset, didn't fail and is younger
+  than that age. `Refresh`, which `adapterkit` runs on its readiness
+  interval, and every `Describe` renew it. Within that age, a read after the
+  provider's dataset switched can carry records from the new dataset under
+  the dataset it named, so the age is off unless an adapter sets it. A
   server whose two contract parts share one provider describes it once. From
   the first description after a provider's dataset changed, the server
-  refuses calls for the dataset it served before. Until then, a read within
-  the age of the earlier description, or one the provider is running when
-  the dataset switches, can carry records from the new dataset under the
-  dataset the check named. Closing that window is open in the provider
-  contract, either by a provider serving one dataset for its lifetime or by
-  each read checking the dataset it reads. A write is compared against
+  refuses calls for the dataset it served before. A read is refused
+  (`UNAVAILABLE`) when a description that started after its own failed or
+  found no single dataset, even if a later one recovered. A read the provider is
+  running when the dataset switches can still carry records from the new
+  dataset under the dataset the check named. Closing that window is open in
+  the provider contract, either by a provider serving one dataset for its
+  lifetime or by each read checking the dataset it reads. A write is compared against
   the dataset the provider last described, on the first call that names a
   dataset or on any later `Describe` or read, and is still checked by its
   envelope's dataset. A

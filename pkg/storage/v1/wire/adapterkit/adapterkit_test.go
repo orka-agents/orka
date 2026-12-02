@@ -46,6 +46,7 @@ type memoryArtifacts struct {
 	healthy       atomic.Bool
 	hold          func(ctx context.Context)
 	panicDescribe atomic.Bool
+	describes     atomic.Int32
 	panicHealth   atomic.Bool
 	panics        atomic.Int32
 	healthErr     atomic.Pointer[error]
@@ -78,6 +79,7 @@ func (p *memoryArtifacts) HealthCheck(context.Context) error {
 }
 
 func (p *memoryArtifacts) Describe(context.Context) (storagev1.ProviderInfo, error) {
+	p.describes.Add(1)
 	if p.panicDescribe.Load() {
 		p.panics.Add(1)
 		panic("describe bug")
@@ -392,6 +394,41 @@ func TestServeRoundTripsArtifacts(t *testing.T) {
 	require.NoError(t, client.DeleteArtifacts(ctx, owner))
 	_, _, err = client.GetArtifact(ctx, storagev1.ArtifactKey{Owner: owner, Filename: "report.txt"})
 	require.ErrorIs(t, err, storagev1.ErrNotFound)
+}
+
+func TestServeDescribesBeforeEveryReadUnlessGivenADescriptionAge(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		maxAge         time.Duration
+		describesReads bool
+	}{
+		{name: "default", describesReads: true},
+		{name: "description age", maxAge: time.Hour},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			provider := newMemoryArtifacts()
+			config := f.bearerConfig(provider)
+			config.ReadinessInterval = time.Hour
+			config.DescriptionMaxAge = tt.maxAge
+			running := start(t, f, config)
+			running.waitReady(t, true)
+			client := bind(t, running.dial(t, nil, newTokenSource("first-token")))
+			owner := storagev1.ArtifactOwner{Namespace: "tenant-a", TaskName: "task-1"}
+
+			before := provider.describes.Load()
+			for range 3 {
+				_, err := client.ListArtifacts(t.Context(), owner)
+				require.NoError(t, err)
+			}
+			described := provider.describes.Load() - before
+			if tt.describesReads {
+				require.GreaterOrEqual(t, described, int32(3), "every read describes the provider")
+			} else {
+				require.Zero(t, described, "reads reuse the description the adapter refreshes")
+			}
+		})
+	}
 }
 
 func TestServeRotatesBearerTokens(t *testing.T) {

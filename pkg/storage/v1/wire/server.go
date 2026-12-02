@@ -64,8 +64,6 @@ type ServerConfig struct {
 	DescriptionMaxAge time.Duration
 }
 
-const DefaultDescriptionMaxAge = 5 * time.Second
-
 type Server struct {
 	state         storagev1.StateProvider
 	artifacts     storagev1.ArtifactProvider
@@ -86,6 +84,7 @@ type Server struct {
 	describeSeq   atomic.Uint64
 	publishMu     sync.Mutex
 	published     uint64
+	failed        uint64
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
@@ -116,15 +115,11 @@ func NewServer(config ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("storage server blob limit of %d bytes is below the artifacts contract's %d byte artifact limit",
 			maxBlob, storagev1.MaxArtifactBytes)
 	}
-	maxAge := config.DescriptionMaxAge
-	if maxAge == 0 {
-		maxAge = DefaultDescriptionMaxAge
-	}
 	s := &Server{
 		state: config.State, artifacts: config.Artifacts, info: info, authenticator: config.Authenticator,
 		logger: logger, observer: config.Observer, maxDuration: map[storagev1.CallClass]time.Duration{},
 		admission: map[storagev1.CallClass]chan struct{}{}, maxBlobBytes: maxBlob,
-		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: maxAge,
+		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: config.DescriptionMaxAge,
 	}
 	s.dataset = datasetProvider{server: s}
 	for class, limit := range config.Limits.MaxConcurrent {
@@ -193,6 +188,11 @@ func (s *Server) freshDescriptionOf(dataset string) bool {
 }
 
 func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
+	info, _, err := s.describeNumbered(ctx)
+	return info, err
+}
+
+func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, uint64, error) {
 	seq := s.describeSeq.Add(1)
 	started := time.Now()
 	var info storagev1.ProviderInfo
@@ -204,22 +204,22 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	}
 	if err != nil {
 		s.expire(seq)
-		return storagev1.ProviderInfo{}, err
+		return storagev1.ProviderInfo{}, seq, err
 	}
 	if info.DatasetID == "" {
 		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID", started)
-		return storagev1.ProviderInfo{}, errors.New("the storage provider reports no dataset ID")
+		return storagev1.ProviderInfo{}, seq, errors.New("the storage provider reports no dataset ID")
 	}
 	reported := info.Contracts
 	if s.state != nil && s.artifacts != nil && !s.sameProvider {
 		artifacts, err := s.artifacts.Describe(ctx)
 		if err != nil {
 			s.expire(seq)
-			return storagev1.ProviderInfo{}, err
+			return storagev1.ProviderInfo{}, seq, err
 		}
 		if artifacts.DatasetID != info.DatasetID {
 			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets", started)
-			return storagev1.ProviderInfo{}, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
+			return storagev1.ProviderInfo{}, seq, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
 				info.DatasetID, artifacts.DatasetID)
 		}
 		info.Limits.MaxArtifactBytes = artifacts.Limits.MaxArtifactBytes
@@ -243,7 +243,7 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 		info.Limits.MaxArtifactBytes = min(max(info.Limits.MaxArtifactBytes, storagev1.MaxArtifactBytes), s.maxBlobBytes)
 	}
 	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started)
-	return info, nil
+	return info, seq, nil
 }
 
 func (s *Server) expire(seq uint64) {
@@ -253,7 +253,14 @@ func (s *Server) expire(seq uint64) {
 		return
 	}
 	s.published = seq
+	s.failed = seq
 	s.described.Store(nil)
+}
+
+func (s *Server) failedSince(seq uint64) bool {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	return s.failed > seq
 }
 
 func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
@@ -265,6 +272,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	s.published = seq
 	s.described.Store(nil)
 	if dataset == "" {
+		s.failed = seq
 		if previous := s.datasetID.Swap(nil); previous != nil {
 			s.logger.ErrorContext(ctx, "storage server no longer has a serving dataset", "previous", *previous, "reason", reason)
 		}
@@ -769,11 +777,11 @@ func (s *Server) servingDataset(ctx context.Context, m *method, header metadata.
 	if omitted {
 		return "", nil
 	}
-	info, err := s.describe(ctx)
+	info, seq, err := s.describeNumbered(ctx)
 	if err != nil {
 		return "", err
 	}
-	if current := s.DatasetID(); current != info.DatasetID {
+	if current := s.DatasetID(); current != info.DatasetID || s.failedSince(seq) {
 		return "", errors.New("a newer description of the storage providers superseded this one")
 	}
 	return info.DatasetID, nil
