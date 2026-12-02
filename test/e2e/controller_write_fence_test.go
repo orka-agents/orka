@@ -84,8 +84,12 @@ func controllerWriteFencesOpen(epoch corev1alpha1.ControllerEpoch, pods []corev1
 	}) {
 		return fmt.Errorf("epoch %d is held by %q, not by a running controller pod", status.Epoch, status.HolderID)
 	}
-	if len(status.StorageEpochs) == 0 {
-		return fmt.Errorf("epoch %d has no storage acknowledgements yet", status.Epoch)
+	for _, contract := range []string{storagev1.StateContract, storagev1.ArtifactsContract} {
+		if !slices.ContainsFunc(status.StorageEpochs, func(ack corev1alpha1.StorageEpochAcknowledgement) bool {
+			return ack.Contract == contract
+		}) {
+			return fmt.Errorf("epoch %d has no %s acknowledgement yet", status.Epoch, contract)
+		}
 	}
 	for _, ack := range status.StorageEpochs {
 		if ack.Epoch != status.Epoch {

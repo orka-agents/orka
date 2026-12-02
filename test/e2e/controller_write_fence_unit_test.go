@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 func TestControllerWriteFencesOpen(t *testing.T) {
@@ -26,7 +27,7 @@ func TestControllerWriteFencesOpen(t *testing.T) {
 		out := make([]corev1alpha1.StorageEpochAcknowledgement, 0, len(epochs))
 		for i, epoch := range epochs {
 			out = append(out, corev1alpha1.StorageEpochAcknowledgement{
-				Contract: []string{"artifacts", "state"}[i], DatasetID: "dataset", Epoch: epoch})
+				Contract: []string{storagev1.ArtifactsContract, storagev1.StateContract}[i], DatasetID: "dataset", Epoch: epoch})
 		}
 		return out
 	}
@@ -50,7 +51,16 @@ func TestControllerWriteFencesOpen(t *testing.T) {
 			pods: []corev1.Pod{running}, refuse: "acknowledges epoch 6"},
 		{name: "no storage acknowledgement yet",
 			status: corev1alpha1.ControllerEpochStatus{Epoch: 1, HolderID: "orka-controller-manager-new-inc"},
-			pods:   []corev1.Pod{running}, refuse: "no storage acknowledgements"},
+			pods:   []corev1.Pod{running}, refuse: "no state.v1 acknowledgement"},
+		{name: "only the artifacts dataset acknowledged a fresh installation",
+			status: corev1alpha1.ControllerEpochStatus{Epoch: 1, HolderID: "orka-controller-manager-new-inc",
+				StorageEpochs: acks(1)},
+			pods: []corev1.Pod{running}, refuse: "no state.v1 acknowledgement"},
+		{name: "only the state dataset acknowledged a fresh installation",
+			status: corev1alpha1.ControllerEpochStatus{Epoch: 1, HolderID: "orka-controller-manager-new-inc",
+				StorageEpochs: []corev1alpha1.StorageEpochAcknowledgement{
+					{Contract: storagev1.StateContract, DatasetID: "dataset", Epoch: 1}}},
+			pods: []corev1.Pod{running}, refuse: "no artifacts.v1 acknowledgement"},
 		{name: "storage held for recovery",
 			status: corev1alpha1.ControllerEpochStatus{Epoch: 7, HolderID: "orka-controller-manager-new-inc",
 				StorageEpochs:   acks(7, 7),
