@@ -47,11 +47,11 @@ ask for another review.
   root, then `docs/`. Owner teams in another organization are ignored, as are email
   owners. Only active team memberships count; pending ones do not. A backslash
   escape in a pattern stays part of the pattern, so an escaped space never turns
-  path text into an owner. A `#` always starts a comment, escaped or not, as GitHub
-  documents. A line GitHub would
-  treat as invalid is skipped whole, including a malformed owner token or a `!` or
-  `[` pattern, and a file the Contents API does not return inline (over 1 MB)
-  counts as missing. Logins may contain `_` for Enterprise Managed Users. Matching
+  path text into an owner. Every `#` starts a comment, escaped or not; GitHub
+  documents that escaping a leading `#` does not work, and treating every `#` the
+  same way is stricter. A line with a malformed owner token, or a `!` or `[`
+  pattern, is skipped whole. A file the Contents API does not return inline (over
+  1 MB) counts as missing. Logins may contain `_` for Enterprise Managed Users. Matching
   CODEOWNERS rules against changed paths is deliberately left out, and the enum
   leaves room for a `ChangedPaths` value later. A single catch-all rule, the common
   case, gives the same answer either way. Path matching would need the changed
