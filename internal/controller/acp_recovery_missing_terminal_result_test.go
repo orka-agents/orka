@@ -380,3 +380,113 @@ func TestACPDispatcherRecoveryLeavesSessionTaskWithMissingAttemptUnheld(t *testi
 		t.Fatalf("Session Task raised %#v; acknowledging it would adopt the Task without finalizing its Session turn", condition)
 	}
 }
+
+func TestACPDispatcherRecoveryHoldsTaskWhoseProjectionSurvivedItsResult(t *testing.T) {
+	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+	oldEpoch := task.Status.Execution.ControllerEpoch
+	if err := fixture.controlStore.SaveResult(fixture.ctx, task.Namespace, task.Name, []byte("terminal result")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	requireTerminalProjectionRecreated(t, fixture)
+	if err := fixture.controlStore.DeleteResult(fixture.ctx, task.Namespace, task.Name); err != nil {
+		t.Fatal(err)
+	}
+	task = getTerminalRecoveryTask(t, fixture)
+	base := task.DeepCopy()
+	task.Status.Execution.ControllerEpoch = oldEpoch
+	task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	if err := fixture.kubeClient.Status().Patch(fixture.ctx, task, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = fixture.dispatcher.recoverStaleAttempts(fixture.ctx)
+	task = getTerminalRecoveryTask(t, fixture)
+	requireTerminalRecoveryCondition(t, task, metav1.ConditionTrue, corev1alpha1.StorageRecoveryMissingRecordReason)
+	if task.Status.Execution.ControllerEpoch >= fixture.fence.Epoch {
+		t.Fatalf("Task epoch = %d, want it held below %d although its projection survived", task.Status.Execution.ControllerEpoch, fixture.fence.Epoch)
+	}
+
+	acknowledgeTerminalRecoveryHoldID(t, fixture, terminalTaskMissingResultHold(task).id())
+	if err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx); err != nil {
+		t.Fatalf("recoverStaleAttempts() after acknowledgement error = %v", err)
+	}
+	task = getTerminalRecoveryTask(t, fixture)
+	requireTerminalRecoveryCondition(t, task, metav1.ConditionFalse, corev1alpha1.StorageRecoveryAcknowledgedReason)
+	if task.Status.Execution.ControllerEpoch != fixture.fence.Epoch {
+		t.Fatalf("Task epoch = %d, want %d", task.Status.Execution.ControllerEpoch, fixture.fence.Epoch)
+	}
+	requireResultReferenceWithdrawn(t, fixture)
+	requireTerminalStatusUnchanged(t, task)
+}
+
+func TestWithdrawTaskResultReferenceIsFencedToTheRecoveryEpoch(t *testing.T) {
+	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+
+	staleFence := fixture.fence
+	staleFence.Epoch--
+	if err := fixture.dispatcher.withdrawTaskResultReference(fixture.ctx, task, staleFence); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("withdrawTaskResultReference() with a superseded fence error = %v, want conflict", err)
+	}
+
+	base := task.DeepCopy()
+	task.Status.Execution.ControllerEpoch = fixture.fence.Epoch + 1
+	if err := fixture.kubeClient.Status().Patch(fixture.ctx, task, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.dispatcher.withdrawTaskResultReference(fixture.ctx, task, fixture.fence); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("withdrawTaskResultReference() after a newer recovery error = %v, want conflict", err)
+	}
+	if ref := getTerminalRecoveryTask(t, fixture).Status.ResultRef; ref == nil || !ref.Available {
+		t.Fatalf("status.resultRef = %#v, want the reference left to the newer recovery", ref)
+	}
+}
+
+func TestWithdrawTaskResultReferenceKeepsAReappearedResult(t *testing.T) {
+	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+	if err := fixture.controlStore.SaveResult(fixture.ctx, task.Namespace, task.Name, []byte("restored result")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fixture.dispatcher.withdrawTaskResultReference(fixture.ctx, task, fixture.fence); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("withdrawTaskResultReference() with the result restored error = %v, want conflict", err)
+	}
+	if ref := getTerminalRecoveryTask(t, fixture).Status.ResultRef; ref == nil || !ref.Available {
+		t.Fatalf("status.resultRef = %#v, want the restored result kept visible", ref)
+	}
+}
+
+func TestACPDispatcherRecoveryRaisesNoHoldForCurrentEpochTask(t *testing.T) {
+	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+	base := task.DeepCopy()
+	task.Status.Execution.ControllerEpoch = fixture.fence.Epoch
+	if err := fixture.kubeClient.Status().Patch(fixture.ctx, task, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	task = getTerminalRecoveryTask(t, fixture)
+	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resultLost, err := fixture.dispatcher.settleTerminalTaskMissingResult(fixture.ctx, task, attempt, fixture.fence); err != nil || resultLost {
+		t.Fatalf("settleTerminalTaskMissingResult() = %t, %v; want a current-epoch Task left unheld because no scan would revisit it", resultLost, err)
+	}
+	withMissingPromptAttempt(fixture)
+	if err := fixture.dispatcher.recoverStaleTask(fixture.ctx, task, fixture.fence); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("recoverStaleTask() for a current-epoch Task error = %v, want not found", err)
+	}
+	if condition := apiMetaFindStorageRecoveryCondition(getTerminalRecoveryTask(t, fixture)); condition != nil {
+		t.Fatalf("current-epoch Task raised %#v", condition)
+	}
+}

@@ -307,7 +307,8 @@ func (d *ACPDispatcher) settleTerminalTaskMissingAttempt(
 func (d *ACPDispatcher) settleTerminalTaskMissingResult(
 	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
 ) (bool, error) {
-	if task.Spec.SessionRef != nil || !task.Status.Phase.IsTerminal() || !resultLossSettlesWithoutOtherRecords(attempt.DeliveryState) {
+	if task.Spec.SessionRef != nil || !task.Status.Phase.IsTerminal() || !taskBehindRecoveryEpoch(task, fence) ||
+		!resultLossSettlesWithoutOtherRecords(attempt.DeliveryState) {
 		return false, nil
 	}
 	hold := terminalTaskMissingResultHold(task)
@@ -384,4 +385,8 @@ func resultLossSettlesWithoutOtherRecords(state store.PromptDeliveryState) bool 
 	default:
 		return false
 	}
+}
+
+func taskBehindRecoveryEpoch(task *corev1alpha1.Task, fence store.ControllerEpochFence) bool {
+	return task.Status.Execution != nil && task.Status.Execution.ControllerEpoch < fence.Epoch
 }
