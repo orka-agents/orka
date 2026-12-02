@@ -687,17 +687,19 @@ spec:
                       the current head once more. Orka reads labellers from the GitHub issue
                       events API and checks them on every run, so a webhook sender is never
                       trusted. Lookups that fail or are refused admit nobody and are reported
-                      in the ReviewRequestersReady condition. Unset keeps label-only review
-                      selection.
+                      in the ReviewRequestersReady condition. It requires
+                      spec.targets.pullRequests.includeLabels, because without review labels
+                      every pull request is reviewed. Unset keeps label-only review selection.
                     properties:
                       codeOwners:
                         description: |-
                           CodeOwners admits code owners from the CODEOWNERS file on the pull
                           request's base branch (.github/CODEOWNERS, CODEOWNERS, then
                           docs/CODEOWNERS). Repository admits an account named as an owner on any
-                          rule, or an active member of a team named as an owner on any rule. Email
-                          owners are ignored. Reading the file requires Contents read permission,
-                          and team owners require organization Members read permission.
+                          rule, or an active member of a team named as an owner on any rule, when
+                          that account has write, maintain or admin permission on the repository.
+                          Email owners are ignored. Reading the file requires Contents read
+                          permission, and team owners require organization Members read permission.
                         enum:
                         - Repository
                         type: string
@@ -905,6 +907,13 @@ spec:
             required:
             - repoURL
             type: object
+            x-kubernetes-validations:
+            - message: spec.review.requesters needs spec.targets.pullRequests.includeLabels;
+                without review labels every pull request is reviewed and no request
+                can be gated
+              rule: '!has(self.review) || !has(self.review.requesters) || (has(self.targets)
+                && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels)
+                && size(self.targets.pullRequests.includeLabels) > 0)'
           status:
             description: RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
             properties:

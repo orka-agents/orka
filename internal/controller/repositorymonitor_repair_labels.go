@@ -235,6 +235,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPolicyRepairWithdrawnReas
 		if !permitted {
 			return repositoryMonitorRepairSkipLabelActorNotPermitted, nil
 		}
+	} else if full {
+		decision, err := r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repo, pr)
+		if err != nil {
+			return "", err
+		}
+		if decision.gated && !decision.admitted {
+			return repositoryMonitorRepairSkipLabelActorNotPermitted, nil
+		}
 	}
 	if command.Intent == repositoryMonitorCommandIntentFixCI {
 		failures, err := r.repositoryMonitorPullRequestCIFailures(ctx, monitor, pr)

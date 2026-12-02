@@ -32,6 +32,8 @@ const (
 	repositoryMonitorRequestersReasonCodeOwners    = "CodeOwnersUnavailable"
 	repositoryMonitorRequestersReasonTeam          = "TeamNotVisible"
 	repositoryMonitorRequestersReasonEvents        = "EventHistoryIncomplete"
+	repositoryMonitorRequestersReasonNoLabels      = "NoReviewLabels"
+	repositoryMonitorRequestersReasonNoneChecked   = "NoRequestsChecked"
 
 	repositoryMonitorCodeOwnersRepository = "Repository"
 )
@@ -74,6 +76,8 @@ type repositoryMonitorRequestersCache struct {
 	codeOwners map[string]*repositoryMonitorCodeOwners
 	teams      map[string]error
 	members    map[string]bool
+	roles      map[string]string
+	problems   map[string]*repositoryMonitorRequestersError
 	problem    *repositoryMonitorRequestersError
 	evaluated  bool
 }
@@ -86,14 +90,29 @@ func withRepositoryMonitorRequestersCache(ctx context.Context) context.Context {
 		codeOwners: map[string]*repositoryMonitorCodeOwners{},
 		teams:      map[string]error{},
 		members:    map[string]bool{},
+		roles:      map[string]string{},
+		problems:   map[string]*repositoryMonitorRequestersError{},
 	})
+}
+
+func (c *repositoryMonitorRequestersCache) refused(key string) *repositoryMonitorRequestersError {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.problems[key]
+}
+
+func (c *repositoryMonitorRequestersCache) refuse(key string, problem *repositoryMonitorRequestersError) *repositoryMonitorRequestersError {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.problems[key] = problem
+	return problem
 }
 
 func repositoryMonitorRequestersCacheFrom(ctx context.Context) *repositoryMonitorRequestersCache {
 	if cache, ok := ctx.Value(repositoryMonitorRequestersCacheKey{}).(*repositoryMonitorRequestersCache); ok {
 		return cache
 	}
-	return &repositoryMonitorRequestersCache{codeOwners: map[string]*repositoryMonitorCodeOwners{}, teams: map[string]error{}, members: map[string]bool{}}
+	return &repositoryMonitorRequestersCache{codeOwners: map[string]*repositoryMonitorCodeOwners{}, teams: map[string]error{}, members: map[string]bool{}, roles: map[string]string{}, problems: map[string]*repositoryMonitorRequestersError{}}
 }
 
 func (c *repositoryMonitorRequestersCache) record(problem *repositoryMonitorRequestersError) {
@@ -240,24 +259,77 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 			teams = append(teams, repositoryMonitorTeamRef{org: org, slug: slug})
 		}
 	}
-	if strings.TrimSpace(requesters.CodeOwners) == repositoryMonitorCodeOwnersRepository {
-		owners, problem, err := r.repositoryMonitorCodeOwnersForBase(ctx, baseURL, token, owner, repo, baseRef)
+	member, problem, err := r.repositoryMonitorMemberOfAnyTeam(ctx, baseURL, token, teams, login)
+	if err != nil {
+		return false, nil, err
+	}
+	if problem != nil {
+		note(problem)
+	}
+	if member {
+		return true, firstProblem, nil
+	}
+	if strings.TrimSpace(requesters.CodeOwners) != repositoryMonitorCodeOwnersRepository {
+		return false, firstProblem, nil
+	}
+	owners, problem, err := r.repositoryMonitorCodeOwnersForBase(ctx, baseURL, token, owner, repo, baseRef)
+	if err != nil {
+		return false, nil, err
+	}
+	if problem != nil {
+		note(problem)
+		return false, firstProblem, nil
+	}
+	_, codeOwner := owners.users[strings.ToLower(login)]
+	if !codeOwner {
+		ownerTeams := make([]repositoryMonitorTeamRef, 0, len(owners.teams))
+		for _, team := range owners.teams {
+			if strings.EqualFold(team.org, owner) {
+				ownerTeams = append(ownerTeams, team)
+			}
+		}
+		codeOwner, problem, err = r.repositoryMonitorMemberOfAnyTeam(ctx, baseURL, token, ownerTeams, login)
 		if err != nil {
 			return false, nil, err
 		}
 		if problem != nil {
 			note(problem)
-		} else {
-			if _, ok := owners.users[strings.ToLower(login)]; ok {
-				return true, nil, nil
-			}
-			for _, team := range owners.teams {
-				if strings.EqualFold(team.org, owner) {
-					teams = append(teams, team)
-				}
-			}
 		}
 	}
+	if !codeOwner {
+		return false, firstProblem, nil
+	}
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	roleKey := strings.ToLower(owner + "/" + repo + "|" + login)
+	if problem := cache.refused("role|" + roleKey); problem != nil {
+		note(problem)
+		return false, firstProblem, nil
+	}
+	cache.mu.Lock()
+	permission, known := cache.roles[roleKey]
+	cache.mu.Unlock()
+	if !known {
+		permission, err = r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, login)
+		if err != nil {
+			if problem := repositoryMonitorRequestersProblem(err, "read the requester's repository permission"); problem != nil {
+				note(cache.refuse("role|"+roleKey, problem))
+				return false, firstProblem, nil
+			}
+			return false, nil, err
+		}
+		cache.mu.Lock()
+		cache.roles[roleKey] = permission
+		cache.mu.Unlock()
+	}
+	switch permission {
+	case githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin:
+		return true, firstProblem, nil
+	}
+	return false, firstProblem, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorMemberOfAnyTeam(ctx context.Context, baseURL, token string, teams []repositoryMonitorTeamRef, login string) (bool, *repositoryMonitorRequestersError, error) {
+	var firstProblem *repositoryMonitorRequestersError
 	seen := map[string]struct{}{}
 	for _, team := range teams {
 		if _, ok := seen[team.key()]; ok {
@@ -269,7 +341,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 			return false, nil, err
 		}
 		if problem != nil {
-			note(problem)
+			if firstProblem == nil {
+				firstProblem = problem
+			}
 			continue
 		}
 		if member {
@@ -282,6 +356,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx context.Context, baseURL, token, owner, repo, baseRef string) (*repositoryMonitorCodeOwners, *repositoryMonitorRequestersError, error) {
 	cache := repositoryMonitorRequestersCacheFrom(ctx)
 	key := strings.ToLower(owner + "/" + repo + "@" + baseRef)
+	if problem := cache.refused("codeowners|" + key); problem != nil {
+		return nil, problem, nil
+	}
 	cache.mu.Lock()
 	cached, ok := cache.codeOwners[key]
 	cache.mu.Unlock()
@@ -304,7 +381,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx con
 				continue
 			}
 			if problem := repositoryMonitorRequestersProblem(err, "read CODEOWNERS"); problem != nil {
-				return nil, problem, nil
+				return nil, cache.refuse("codeowners|"+key, problem), nil
 			}
 			return nil, nil, err
 		}
@@ -395,6 +472,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorActiveTeamMember(ctx cont
 		return false, nil, visibility
 	}
 	memberKey := teamKey + "|" + strings.ToLower(login)
+	if problem := cache.refused("member|" + memberKey); problem != nil {
+		return false, problem, nil
+	}
 	cache.mu.Lock()
 	member, known := cache.members[memberKey]
 	cache.mu.Unlock()
@@ -409,7 +489,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorActiveTeamMember(ctx cont
 		var apiErr *repositoryMonitorGitHubAPIError
 		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
 			if problem := repositoryMonitorRequestersProblem(err, fmt.Sprintf("read membership of team %s/%s", team.org, team.slug)); problem != nil {
-				return false, problem, nil
+				return false, cache.refuse("member|"+memberKey, problem), nil
 			}
 			return false, nil, err
 		}
@@ -427,7 +507,7 @@ func repositoryMonitorRequestersProblem(err error, operation string) *repository
 	if !errors.As(err, &apiErr) {
 		return nil
 	}
-	if apiErr.StatusCode == http.StatusForbidden && !strings.Contains(strings.ToLower(apiErr.Body), "rate limit") {
+	if apiErr.StatusCode == http.StatusForbidden && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body) {
 		return &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonPermission, message: fmt.Sprintf("GitHub refused to %s: HTTP 403", operation)}
 	}
 	return nil
@@ -452,25 +532,34 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx co
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, error) {
-	var latest time.Time
+	var taskNames []string
+	if existing != nil {
+		taskNames = append(taskNames, existing.LastReviewID)
+	}
 	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 1})
 	if err != nil {
-		return latest, err
+		return time.Time{}, err
 	}
 	if len(records) > 0 {
-		latest = records[0].CreatedAt
+		taskNames = append(taskNames, records[0].TaskName)
 	}
-	if existing != nil && strings.TrimSpace(existing.LastReviewID) != "" {
+	for _, name := range taskNames {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
 		var task corev1alpha1.Task
-		if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task); err == nil {
-			if created := task.CreationTimestamp.Time; created.After(latest) {
-				latest = created
-			}
-		} else if !apierrors.IsNotFound(err) {
-			return latest, err
+		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
+		if err == nil && !task.CreationTimestamp.IsZero() {
+			return task.CreationTimestamp.Time, nil
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
+			return time.Time{}, err
 		}
 	}
-	return latest, nil
+	if len(records) > 0 {
+		return records[0].CreatedAt, nil
+	}
+	return time.Time{}, nil
 }
 
 func repositoryMonitorReviewRequestEventID(monitor *corev1alpha1.RepositoryMonitor, number int64, request repositoryMonitorLabelRequest) string {
@@ -488,7 +577,7 @@ func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx 
 		ItemSHA:          pr.HeadSHA,
 		EventType:        repositoryMonitorEventReviewRequestAccepted,
 		Actor:            request.actor,
-		Summary:          fmt.Sprintf("Pull request #%d review requested again by %s applying %q", pr.Number, request.actor, request.label),
+		Summary:          fmt.Sprintf("Pull request #%d review requested by %s applying %q", pr.Number, request.actor, request.label),
 		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q}`, request.label, request.at.UTC().Format(time.RFC3339)),
 	})
 	if errors.Is(err, store.ErrConflict) {
@@ -508,7 +597,22 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 		metadata["requestersReason"] = decision.problem.reason
 	}
 	transition := existing == nil || existing.SkipReason != reason || existing.HeadSHA != pr.HeadSHA
-	item.LastVerdict = repositoryMonitorVerdictSkipped
+	switch {
+	case existing == nil || existing.LastReviewedHeadSHA != pr.HeadSHA:
+		item.LastVerdict = repositoryMonitorVerdictSkipped
+	case existing.LastVerdict == repositoryMonitorRunPhaseQueued:
+		verdict, err := r.repositoryMonitorExistingReviewVerdict(ctx, monitor, existing, pr.HeadSHA)
+		if err != nil {
+			return err
+		}
+		item.LastVerdict = verdict
+		if verdict == repositoryMonitorRunPhaseQueued {
+			item.LastVerdict = repositoryMonitorVerdictSkipped
+		}
+	}
+	if existing != nil && existing.LastVerdict == repositoryMonitorRunPhaseQueued {
+		item.LastReviewID = ""
+	}
 	item.SkipReason = reason
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
@@ -519,7 +623,7 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "item_skipped", summary, metadata)
 }
 
-func (r *RepositoryMonitorReconciler) updateRepositoryMonitorRequestersCondition(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) error {
+func (r *RepositoryMonitorReconciler) updateRepositoryMonitorRequestersCondition(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) error {
 	if !repositoryMonitorReviewRequestersConfigured(monitor.Spec) {
 		if meta.FindStatusCondition(monitor.Status.Conditions, repositoryMonitorReviewRequestersConditionType) == nil {
 			return nil
@@ -532,9 +636,6 @@ func (r *RepositoryMonitorReconciler) updateRepositoryMonitorRequestersCondition
 	cache.mu.Lock()
 	evaluated, problem := cache.evaluated, cache.problem
 	cache.mu.Unlock()
-	if !evaluated {
-		return nil
-	}
 	condition := metav1.Condition{
 		Type:               repositoryMonitorReviewRequestersConditionType,
 		Status:             metav1.ConditionTrue,
@@ -542,10 +643,21 @@ func (r *RepositoryMonitorReconciler) updateRepositoryMonitorRequestersCondition
 		Message:            "Review requesters were checked against GitHub",
 		ObservedGeneration: monitor.Generation,
 	}
-	if problem != nil {
+	switch {
+	case len(monitor.Spec.Targets.PullRequests.IncludeLabels) == 0:
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = repositoryMonitorRequestersReasonNoLabels
+		condition.Message = "spec.targets.pullRequests.includeLabels is empty, so every pull request is reviewed and spec.review.requesters gates only repair labels"
+	case problem != nil:
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = problem.reason
 		condition.Message = problem.message
+	case !repositoryMonitorRunCoversFullInventory(run):
+		return nil
+	case !evaluated:
+		condition.Status = metav1.ConditionUnknown
+		condition.Reason = repositoryMonitorRequestersReasonNoneChecked
+		condition.Message = "No labelled pull request needed a requester check"
 	}
 	return r.updateStatusWithRetry(ctx, monitor, func(m *corev1alpha1.RepositoryMonitor) {
 		meta.SetStatusCondition(&m.Status.Conditions, condition)

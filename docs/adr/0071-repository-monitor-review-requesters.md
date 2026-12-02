@@ -38,7 +38,11 @@ ask for another review.
   runs share this path, and the webhook sender is never consulted. If several
   review labels are present, one admitted labeller is enough.
 - `Repository` CODEOWNERS scope admits an account named on any rule line, or an
-  active member of a team named on any rule line. The file is read from the pull
+  active member of a team named on any rule line, provided the account has write,
+  maintain or admin permission on the repository. GitHub ignores code owners
+  without write access, and a CODEOWNERS entry can outlive the access it was
+  written for. Teams named in `teams` are admitted as configured, with no
+  repository-role check. The file is read from the pull
   request's base branch, never the head, in GitHub's search order: `.github/`, the
   root, then `docs/`. Owner teams in another organization are ignored, as are email
   owners. Only active team memberships count; pending ones do not. Matching
@@ -57,16 +61,51 @@ ask for another review.
   Rate limits and server errors fail the run so it is retried. An account that is
   not admitted gives `review_requester_not_authorized`. Each skip emits one
   `item_skipped` event when the item enters that state, not one per run.
+- The team lookup and the membership lookup need the same organization Members
+  permission. A credential that can read the team can therefore read its
+  memberships, and a 404 from the membership endpoint means "not a member".
+- A problem in any run sets the condition to False. Only a run over the full
+  inventory sets it to True, or to Unknown (`NoRequestsChecked`) when no labelled
+  pull request needed a check. This stops a targeted run from overwriting a
+  problem found elsewhere, and lets a fixed credential clear the condition.
+  `requesters` is rejected at admission unless
+  `targets.pullRequests.includeLabels` is set. Without review labels every pull
+  request is reviewed, so the field would gate nothing while claiming to. Repair
+  labels alone do not satisfy the rule, because they do not narrow review
+  selection. A later `review` comment command may relax the rule. The controller
+  still reports `NoReviewLabels` as defence in depth, in case an object reaches it
+  without the rule.
+- A review already queued when its label changes hands runs to completion while
+  its Task is pending, running or awaiting ingestion. It was admitted when it was
+  queued. The item is still refreshed, and later heads follow the new labeller. If
+  that Task is gone or failed, the pull request is refused like any other.
 - Repair labels that cause reviews (`repair.includeLabels`) must pass both the
   existing permission check and the requester gate. `repair.ciOnlyLabels` do not
-  review, so only the permission check applies to them.
+  review, so only the permission check applies to them. When automatic repair
+  covers a pull request only because of its review label, the requester gate
+  runs before any repair is considered, and again before a queued repair runs. A
+  refused labeller therefore cannot start repairs either. Repair limited to CI by
+  a `repair.ciOnlyLabels` label is unaffected by a refused review label.
+- A refusal does not overwrite the verdict of a head that was already reviewed.
+  The verdict stays as it was, so readiness and automerge are unchanged, and
+  only the skip reason records the refusal. If a queued re-review of that head
+  lost its Task, the refusal restores the head's recorded verdict and drops the
+  dead Task reference.
+- The gate is evaluated only when it decides something: before automatic repair
+  when a review label puts the pull request in full repair scope, and before
+  review selection. API commands are handled first, so a GitHub fault in the
+  requester lookups cannot fail an API command run.
 - Re-label: an admitted `labeled` event is a fresh request when it is newer than
-  the PR's last review start and has not been consumed. "Last review start" is the
-  later of the newest review record and the last review Task's creation. A fresh
-  request reviews the current head once, even if that head is already reviewed or
-  `trigger: open` would skip it. Selecting the head records a
-  `review_request_accepted` monitor event whose deterministic ID marks the request
-  consumed. Labels that predate the last review do not trigger anything, so
+  the start of the PR's last review and has not been consumed. The start is the
+  creation time of the last review Task. The newest review record's time is used
+  only when that Task no longer exists, because a record is written when the
+  review finishes. A fresh request reviews the current head once, even if that
+  head is already reviewed or `trigger: open` would skip it. Every gated review
+  Orka starts records a `review_request_accepted` monitor event, written after the
+  item records the review. The event's ID is derived from the admitted label event,
+  so that label is consumed, the first label included. A cluster clock running
+  behind GitHub therefore cannot make the label that caused a review look like a
+  new request. Labels that predate the last review do not trigger anything, so
   enabling the field does not re-review existing pull requests.
 - Publication is unchanged. A re-review of an unchanged head follows
   `review.publish.sameHeadPolicy`, so under `skip` it is recorded but not
@@ -87,8 +126,12 @@ ask for another review.
 - Credentials need organization Members read permission for team checks and
   Contents read permission for CODEOWNERS. A missing permission blocks gated reviews
   and is reported; it is never ignored.
-- Each labelled pull request costs an issue events read per run, plus cached team
-  and CODEOWNERS reads, while the field is set.
+- While the field is set, each labelled pull request costs an issue events read
+  of up to ten pages per run. A pull request that is also a full-repair candidate
+  reads the events and the labeller's permission once more, in the existing repair
+  label check. Team, membership, CODEOWNERS and code-owner permission reads are
+  cached for the run. A rate limit fails the run, which is then retried, so a
+  large labelled backlog spends its rate budget before it skips anything.
 - The gate covers who can start a review, not how many reviews a pull request
   gets. With `trigger: push`, an author can still push many heads after one
   admitted label; `review.maxRounds` bounds that.

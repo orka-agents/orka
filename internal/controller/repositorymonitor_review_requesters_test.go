@@ -32,15 +32,25 @@ type repositoryMonitorRequestersGitHub struct {
 	fullHistory   bool
 	codeOwners    map[string]string
 	contentsDeny  bool
+	rateLimitBody string
 	teams         map[string]map[string]string
 	hiddenTeams   map[string]bool
 	contentsRefs  []string
 	gateRequests  int
 	collaborators map[string]string
+	prBody        string
+	contentsCode  int
+	contentsBody  map[string]map[string]any
+	checks        map[string]string
+	roleReads     int
 }
 
 func (g *repositoryMonitorRequestersGitHub) labeled(actor string, at time.Time) *repositoryMonitorRequestersGitHub {
-	g.events = append(g.events, map[string]any{"event": "labeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": "orka:review"}, "created_at": at.UTC().Format(time.RFC3339)})
+	return g.labeledWith(actor, "orka:review", at)
+}
+
+func (g *repositoryMonitorRequestersGitHub) labeledWith(actor, label string, at time.Time) *repositoryMonitorRequestersGitHub {
+	g.events = append(g.events, map[string]any{"event": "labeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": label}, "created_at": at.UTC().Format(time.RFC3339)})
 	return g
 }
 
@@ -55,6 +65,17 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 	w.Header().Set("Content-Type", "application/json")
 	path := req.URL.Path
 	switch {
+	case g.checks != nil && strings.HasSuffix(path, "/check-runs"):
+		sha := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/orka-agents/orka/commits/"), "/check-runs")
+		runs := []map[string]any{}
+		if conclusion, ok := g.checks[sha]; ok && (req.URL.Query().Get("page") == "" || req.URL.Query().Get("page") == "1") {
+			runs = append(runs, map[string]any{"id": 1, "name": "tests", "status": "completed", "conclusion": conclusion})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+		return true
+	case g.checks != nil && strings.HasSuffix(path, "/status"):
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "statuses": []any{}})
+		return true
 	case path == "/repos/orka-agents/orka/issues/7/events":
 		g.gateRequests++
 		if g.fullHistory {
@@ -74,12 +95,26 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 	case strings.HasPrefix(path, "/repos/orka-agents/orka/contents/"):
 		g.gateRequests++
 		g.contentsRefs = append(g.contentsRefs, req.URL.Query().Get("ref"))
+		if g.rateLimitBody != "" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(g.rateLimitBody))
+			return true
+		}
 		if g.contentsDeny {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
 			return true
 		}
+		if g.contentsCode != 0 {
+			w.WriteHeader(g.contentsCode)
+			_, _ = w.Write([]byte(`{"message":"server error"}`))
+			return true
+		}
 		file := strings.TrimPrefix(path, "/repos/orka-agents/orka/contents/")
+		if raw, ok := g.contentsBody[req.URL.Query().Get("ref")+":"+file]; ok {
+			_ = json.NewEncoder(w).Encode(raw)
+			return true
+		}
 		content, ok := g.codeOwners[req.URL.Query().Get("ref")+":"+file]
 		if !ok {
 			http.NotFound(w, req)
@@ -112,6 +147,7 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "role": "member"})
 		return true
 	case strings.HasPrefix(path, "/repos/orka-agents/orka/collaborators/"):
+		g.roleReads++
 		login := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/orka-agents/orka/collaborators/"), "/permission")
 		role, ok := g.collaborators[login]
 		if !ok {
@@ -144,6 +180,9 @@ func newRepositoryMonitorRequestersHarness(t *testing.T, name string, github *re
 		t.Fatal(err)
 	}
 	monitor, secret := repositoryMonitorInventoryTestObjects(name)
+	if github.collaborators == nil {
+		github.collaborators = map[string]string{"maintainer": "write", "teammate": "maintain", "invitee": "write", "outsider": "write", "reviewer": "read", "triager": "triage"}
+	}
 	monitor.Spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
 	monitor.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{CodeOwners: repositoryMonitorCodeOwnersRepository}
 	if mutate != nil {
@@ -152,7 +191,11 @@ func newRepositoryMonitorRequestersHarness(t *testing.T, name string, github *re
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
 		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, repositoryMonitorRequestersTestPR)
+	body := repositoryMonitorRequestersTestPR
+	if github.prBody != "" {
+		body = github.prBody
+	}
+	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
 	t.Cleanup(server.Close)
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -340,7 +383,12 @@ func TestRepositoryMonitorReviewRequestersGateLabelledReviews(t *testing.T) {
 				if got := h.item().SkipReason; got != tt.wantSkip {
 					t.Fatalf("skip reason = %q, want %q", got, tt.wantSkip)
 				}
-				if condition := h.condition(); condition == nil || condition.Reason != tt.wantReason {
+				condition := h.condition()
+				if path.name == "webhook" && tt.wantReason == repositoryMonitorRequestersReasonReady {
+					if condition != nil {
+						t.Fatalf("%s condition = %+v, want a targeted run without problems to leave it unset", repositoryMonitorReviewRequestersConditionType, condition)
+					}
+				} else if condition == nil || condition.Reason != tt.wantReason {
 					t.Fatalf("%s condition = %+v, want reason %s", repositoryMonitorReviewRequestersConditionType, condition, tt.wantReason)
 				}
 				for _, ref := range tt.github.contentsRefs {

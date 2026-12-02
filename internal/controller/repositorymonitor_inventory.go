@@ -89,7 +89,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventoryRun(ctx context
 	if err != nil {
 		return selected, created, skipped, err
 	}
-	return selected, created, skipped, r.updateRepositoryMonitorRequestersCondition(ctx, monitor)
+	return selected, created, skipped, r.updateRepositoryMonitorRequestersCondition(ctx, monitor, run)
 }
 
 //nolint:gocyclo // Pull request inventory combines selection, CI gating, and audit decisions.
@@ -194,7 +194,16 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			continue
 		}
-		if selected < maxPerRun {
+		var requestDecision repositoryMonitorReviewRequestDecision
+		requestDecided := false
+		fullRepair, _, _ := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr)
+		if selected < maxPerRun && monitor.Spec.Repair.Enabled && fullRepair {
+			if requestDecision, err = r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repository, pr); err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			requestDecided = true
+		}
+		if selected < maxPerRun && (!requestDecided || requestDecision.admitted || !requestDecision.gated) {
 			repairWasQueued := item.RepairState == repositoryMonitorRepairPhaseQueued
 			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, owner, repository, pr, item); err != nil {
 				return selected, createdTasks, skipped, err
@@ -214,14 +223,24 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			createdTasks += created
 			continue
 		}
-		requestDecision, err := r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repository, pr)
-		if err != nil {
-			return selected, createdTasks, skipped, err
+		if !requestDecided {
+			if requestDecision, err = r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repository, pr); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		if requestDecision.gated && !requestDecision.admitted {
 			skipped++
 			if repositoryMonitorPendingReviewCandidate(existing, pr) {
-				continue
+				taskState, err := r.repositoryMonitorReviewTaskState(ctx, monitor.Namespace, existing.LastReviewID)
+				if err != nil {
+					return selected, createdTasks, skipped, err
+				}
+				if taskState == repositoryMonitorReviewTaskStatePending || taskState == repositoryMonitorReviewTaskStateSucceeded {
+					if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+						return selected, createdTasks, skipped, err
+					}
+					continue
+				}
 			}
 			if err := r.refuseRepositoryMonitorReviewRequest(ctx, monitor, run, pr, existing, item, requestDecision); err != nil {
 				return selected, createdTasks, skipped, err
@@ -331,11 +350,6 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
-		if requestFresh {
-			if err := r.consumeRepositoryMonitorReviewRequest(ctx, monitor, run.ID, pr, requestDecision.requestedBy); err != nil {
-				return selected, createdTasks, skipped, err
-			}
-		}
 		if created {
 			createdTasks++
 		}
@@ -344,6 +358,11 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		item.SkipReason = ""
 		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		if requestDecision.gated && requestDecision.admitted {
+			if err := r.consumeRepositoryMonitorReviewRequest(ctx, monitor, run.ID, pr, requestDecision.requestedBy); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_task_created", fmt.Sprintf("Pull request #%d review task queued", pr.Number), map[string]any{
 			eventTaskNameField:       taskName,

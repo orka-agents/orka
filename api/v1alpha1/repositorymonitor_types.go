@@ -12,6 +12,7 @@ import (
 )
 
 // RepositoryMonitorSpec defines the desired state of RepositoryMonitor.
+// +kubebuilder:validation:XValidation:rule="!has(self.review) || !has(self.review.requesters) || (has(self.targets) && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels) && size(self.targets.pullRequests.includeLabels) > 0)",message="spec.review.requesters needs spec.targets.pullRequests.includeLabels; without review labels every pull request is reviewed and no request can be gated"
 type RepositoryMonitorSpec struct {
 	// Provider is the source control provider. GitHub is the only supported v1 provider.
 	// +kubebuilder:validation:Enum=github
@@ -434,8 +435,9 @@ type RepositoryMonitorReviewSpec struct {
 	// the current head once more. Orka reads labellers from the GitHub issue
 	// events API and checks them on every run, so a webhook sender is never
 	// trusted. Lookups that fail or are refused admit nobody and are reported
-	// in the ReviewRequestersReady condition. Unset keeps label-only review
-	// selection.
+	// in the ReviewRequestersReady condition. It requires
+	// spec.targets.pullRequests.includeLabels, because without review labels
+	// every pull request is reviewed. Unset keeps label-only review selection.
 	// +optional
 	Requesters *RepositoryMonitorReviewRequestersSpec `json:"requesters,omitempty"`
 
@@ -457,9 +459,10 @@ type RepositoryMonitorReviewRequestersSpec struct {
 	// CodeOwners admits code owners from the CODEOWNERS file on the pull
 	// request's base branch (.github/CODEOWNERS, CODEOWNERS, then
 	// docs/CODEOWNERS). Repository admits an account named as an owner on any
-	// rule, or an active member of a team named as an owner on any rule. Email
-	// owners are ignored. Reading the file requires Contents read permission,
-	// and team owners require organization Members read permission.
+	// rule, or an active member of a team named as an owner on any rule, when
+	// that account has write, maintain or admin permission on the repository.
+	// Email owners are ignored. Reading the file requires Contents read
+	// permission, and team owners require organization Members read permission.
 	// +kubebuilder:validation:Enum=Repository
 	// +optional
 	CodeOwners string `json:"codeOwners,omitempty"`
