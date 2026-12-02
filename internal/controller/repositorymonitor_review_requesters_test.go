@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -516,5 +518,47 @@ func TestParseRepositoryMonitorCodeOwners(t *testing.T) {
 	}
 	if len(owners.users) != 2 || len(owners.teams) != 1 || owners.teams[0].key() != "org/team-a" {
 		t.Fatalf("owners = %+v, want two users and team org/team-a", owners)
+	}
+}
+
+func TestParseRepositoryMonitorCodeOwnersSyntax(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		content   string
+		wantUsers []string
+		wantTeams []string
+	}{
+		{name: "full-line and inline comments", content: "# @alice\n  # @bob\n* @carol # @dave\n*#@erin @frank\n", wantUsers: []string{"carol"}},
+		{name: "an escaped space stays in the pattern", content: "/docs/\\ @alice @maintainer\n", wantUsers: []string{"maintainer"}},
+		{name: "an escaped hash still starts a comment", content: "/a\\#b @carol\n/x\\#\\ @alice @dave\n* @erin\n", wantUsers: []string{"erin"}},
+		{name: "tabs separate fields and indentation is ignored", content: "*\t@alice\n  /docs/ @bob\n", wantUsers: []string{"alice", "bob"}},
+		{name: "an escaped backslash ends with the pattern", content: "/x\\\\ @dave\n", wantUsers: []string{"dave"}},
+		{name: "a pattern without owners admits nobody", content: "/docs/\n*\n/a\\ @alice\n"},
+		{name: "email owners are not logins", content: "* alice@example.com @bob\n", wantUsers: []string{"bob"}},
+		{name: "another organization's team is kept for the org check", content: "* @other-org/maintainers\n", wantTeams: []string{"other-org/maintainers"}},
+		{name: "logins and team slugs are matched case-insensitively", content: "* @Alice @Org/Team-A @org/team-a\n", wantUsers: []string{"alice"}, wantTeams: []string{"org/team-a"}},
+		{name: "blank lines and CRLF line endings", content: "\r\n\n* @alice\r\n\r\n/docs/ @bob\r\n", wantUsers: []string{"alice", "bob"}},
+		{name: "a carriage return inside a line does not separate fields", content: "/x\r@mallory\n/y @carol\r\n", wantUsers: []string{"carol"}},
+		{name: "enterprise managed user logins", content: "* @Alice_Acme @bob\n", wantUsers: []string{"alice_acme", "bob"}},
+		{name: "underscores stay invalid in organization names", content: "* @my_org/team @bob\n* @carol\n", wantUsers: []string{"carol"}},
+		{name: "a malformed owner skips its whole line", content: "* @alice @bad!name\n* @carol carol\n* @org/ @dave\n* @a/b/c @erin\n* @frank\n", wantUsers: []string{"frank"}},
+		{name: "escapes in an owner make it malformed", content: "* @al\\ice @bob\n* @carol\n", wantUsers: []string{"carol"}},
+		{name: "a lone at sign is malformed", content: "* @ @alice\n", wantUsers: nil},
+		{name: "negated and bracketed patterns are invalid", content: "!/docs/ @alice\n/[ab]/ @bob\n* @carol\n", wantUsers: []string{"carol"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owners := parseRepositoryMonitorCodeOwners(tt.content)
+			gotUsers := slices.Sorted(maps.Keys(owners.users))
+			if (len(gotUsers) != 0 || len(tt.wantUsers) != 0) && !slices.Equal(gotUsers, tt.wantUsers) {
+				t.Fatalf("users = %v, want %v", gotUsers, tt.wantUsers)
+			}
+			var gotTeams []string
+			for _, team := range owners.teams {
+				gotTeams = append(gotTeams, team.key())
+			}
+			if !slices.Equal(gotTeams, tt.wantTeams) {
+				t.Fatalf("teams = %v, want %v", gotTeams, tt.wantTeams)
+			}
+		})
 	}
 }

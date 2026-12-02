@@ -172,6 +172,17 @@ func TestRepositoryMonitorReviewRequestersUnreadableCodeOwnersFailClosed(t *test
 			t.Fatalf("condition = %+v, want %s", condition, repositoryMonitorRequestersReasonCodeOwners)
 		}
 	})
+	t.Run("a file over GitHub's size limit", func(t *testing.T) {
+		oversized := "* @maintainer\n#" + strings.Repeat("x", repositoryMonitorCodeOwnersMaxBytes) + "\n"
+		github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(oversized)}).labeled("maintainer", labelledAt)
+		h := newRepositoryMonitorRequestersHarness(t, "oversized-codeowners", github, nil)
+		if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
+			t.Fatalf("review tasks = %d, want 0", created)
+		}
+		if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonCodeOwners {
+			t.Fatalf("condition = %+v, want %s", condition, repositoryMonitorRequestersReasonCodeOwners)
+		}
+	})
 	t.Run("a server error fails the run", func(t *testing.T) {
 		github := (&repositoryMonitorRequestersGitHub{contentsCode: http.StatusBadGateway}).labeled("maintainer", labelledAt)
 		h := newRepositoryMonitorRequestersHarness(t, "contents-5xx", github, nil)

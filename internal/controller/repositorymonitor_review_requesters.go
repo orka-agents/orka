@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,15 @@ const (
 )
 
 var repositoryMonitorCodeOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
+
+const repositoryMonitorCodeOwnersMaxBytes = 3 << 20
+
+var (
+	repositoryMonitorCodeOwnersLogin    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+	repositoryMonitorCodeOwnersOrg      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+	repositoryMonitorCodeOwnersTeamSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	repositoryMonitorCodeOwnersEmail    = regexp.MustCompile(`^[^@\s]+@[^@\s]+$`)
+)
 
 type repositoryMonitorRequestersError struct {
 	reason  string
@@ -389,7 +399,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx con
 			break
 		}
 		data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
-		if err != nil {
+		if err != nil || len(data) > repositoryMonitorCodeOwnersMaxBytes {
 			break
 		}
 		owners := parseRepositoryMonitorCodeOwners(string(data))
@@ -408,33 +418,78 @@ func parseRepositoryMonitorCodeOwners(content string) *repositoryMonitorCodeOwne
 	owners := &repositoryMonitorCodeOwners{users: map[string]struct{}{}}
 	teamSeen := map[string]struct{}{}
 	for line := range strings.SplitSeq(content, "\n") {
-		if hash := strings.Index(line, "#"); hash >= 0 {
-			line = line[:hash]
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		fields := repositoryMonitorCodeOwnersFields(strings.TrimSuffix(line, "\r"))
+		if len(fields) < 2 || strings.HasPrefix(fields[0], "!") || strings.Contains(fields[0], "[") {
 			continue
 		}
-		for _, field := range fields[1:] {
-			name, ok := strings.CutPrefix(field, "@")
-			if !ok || name == "" {
-				continue
+		users, teams, valid := repositoryMonitorCodeOwnersLineOwners(fields[1:])
+		if !valid {
+			continue
+		}
+		for _, user := range users {
+			owners.users[user] = struct{}{}
+		}
+		for _, team := range teams {
+			if _, dup := teamSeen[team.key()]; !dup {
+				teamSeen[team.key()] = struct{}{}
+				owners.teams = append(owners.teams, team)
 			}
-			if org, slug, isTeam := strings.Cut(name, "/"); isTeam {
-				if org == "" || slug == "" || strings.Contains(slug, "/") {
-					continue
-				}
-				team := repositoryMonitorTeamRef{org: org, slug: slug}
-				if _, dup := teamSeen[team.key()]; !dup {
-					teamSeen[team.key()] = struct{}{}
-					owners.teams = append(owners.teams, team)
-				}
-				continue
-			}
-			owners.users[strings.ToLower(name)] = struct{}{}
 		}
 	}
 	return owners
+}
+
+func repositoryMonitorCodeOwnersLineOwners(fields []string) ([]string, []repositoryMonitorTeamRef, bool) {
+	var users []string
+	var teams []repositoryMonitorTeamRef
+	for _, field := range fields {
+		name, handle := strings.CutPrefix(field, "@")
+		switch {
+		case !handle && repositoryMonitorCodeOwnersEmail.MatchString(field):
+		case !handle:
+			return nil, nil, false
+		case repositoryMonitorCodeOwnersLogin.MatchString(name):
+			users = append(users, strings.ToLower(name))
+		default:
+			org, slug, isTeam := strings.Cut(name, "/")
+			if !isTeam || !repositoryMonitorCodeOwnersOrg.MatchString(org) || !repositoryMonitorCodeOwnersTeamSlug.MatchString(slug) {
+				return nil, nil, false
+			}
+			teams = append(teams, repositoryMonitorTeamRef{org: org, slug: slug})
+		}
+	}
+	return users, teams, true
+}
+
+func repositoryMonitorCodeOwnersFields(line string) []string {
+	var fields []string
+	var field strings.Builder
+	escaped := false
+	flush := func() {
+		if field.Len() > 0 {
+			fields = append(fields, field.String())
+			field.Reset()
+		}
+	}
+	for _, char := range line {
+		switch {
+		case char == '#':
+			flush()
+			return fields
+		case escaped:
+			field.WriteRune(char)
+			escaped = false
+		case char == '\\':
+			field.WriteRune(char)
+			escaped = true
+		case char == ' ' || char == '\t':
+			flush()
+		default:
+			field.WriteRune(char)
+		}
+	}
+	flush()
+	return fields
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorActiveTeamMember(ctx context.Context, baseURL, token string, team repositoryMonitorTeamRef, login string) (bool, *repositoryMonitorRequestersError, error) {
