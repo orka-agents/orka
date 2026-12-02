@@ -54,6 +54,12 @@ func TestTaskProvenanceValidator_Create(t *testing.T) {
 			allowed: true,
 		},
 		{
+			name:    "untrusted create with the AHP turn mark allowed",
+			user:    untrustedUsername,
+			task:    withAHPTurn(newAdmissionTestTask()),
+			allowed: true,
+		},
+		{
 			name:     "untrusted create with requestedBy denied",
 			user:     untrustedUsername,
 			task:     withRequestedBy(newAdmissionTestTask()),
@@ -298,6 +304,34 @@ func TestTaskProvenanceValidator_Update(t *testing.T) {
 			allowed: true,
 		},
 		{
+			name:     "untrusted update removing the AHP turn mark denied",
+			user:     untrustedUsername,
+			oldTask:  withAHPTurn(oldTask.DeepCopy()),
+			newTask:  oldTask,
+			contains: labels.LabelAHPTurn,
+		},
+		{
+			name:     "trusted worker update removing the AHP turn mark denied",
+			user:     trustedWorkerUser,
+			oldTask:  withAHPTurn(oldTask.DeepCopy()),
+			newTask:  oldTask,
+			contains: labels.LabelAHPTurn,
+		},
+		{
+			name:     "untrusted update adding the AHP turn mark denied",
+			user:     untrustedUsername,
+			oldTask:  oldTask,
+			newTask:  withAHPTurn(oldTask.DeepCopy()),
+			contains: labels.LabelAHPTurn,
+		},
+		{
+			name:    "trusted controller can change the AHP turn mark",
+			user:    trustedControllerUser,
+			oldTask: withAHPTurn(oldTask.DeepCopy()),
+			newTask: oldTask,
+			allowed: true,
+		},
+		{
 			name:    "trusted controller can update provenance",
 			user:    trustedControllerUser,
 			oldTask: oldTask,
@@ -502,6 +536,14 @@ func withParentTaskNamespace(task *corev1alpha1.Task) *corev1alpha1.Task {
 	return task
 }
 
+func withAHPTurn(task *corev1alpha1.Task) *corev1alpha1.Task {
+	if task.Labels == nil {
+		task.Labels = map[string]string{}
+	}
+	task.Labels[labels.LabelAHPTurn] = labels.LabelAHPTurnValue
+	return task
+}
+
 func withCancelRequested(task *corev1alpha1.Task) *corev1alpha1.Task {
 	if task.Annotations == nil {
 		task.Annotations = map[string]string{}
@@ -522,12 +564,6 @@ func TestNewTaskProvenanceConfigDefaults(t *testing.T) {
 	require.ElementsMatch(t, []string{"orka-ai-worker", "orka-vendor-worker"}, cfg.TrustedServiceAccountNames)
 }
 
-// Deployment-supplied controller identities (the release-specific Helm
-// ServiceAccount passed through --execution-mode-controller-usernames) are
-// EXCLUSIVE: only the explicit list receives controller-only settlement
-// trust, and the namespace-derived ServiceAccount defaults apply solely when
-// no explicit identities were configured - appending them would silently
-// widen authorization to any same-named ServiceAccount in the namespace.
 func TestNewTaskProvenanceConfigUsesExplicitControllerUsernamesExclusively(t *testing.T) {
 	release := "system:serviceaccount:orka-system:my-release-orka"
 	exclusive := NewTaskProvenanceConfig(true, release, "", "", "orka-system")
@@ -550,8 +586,6 @@ func TestNewTaskProvenanceConfigUsesExplicitControllerUsernamesExclusively(t *te
 		"the deployment-supplied controller identity must be allowed to write workspace settlement metadata")
 }
 
-// Flag-listed trusted users keep only the provenance-field allowance: the
-// reserved workspace settlement metadata stays controller-only.
 func TestTaskProvenanceFlagTrustedUserCannotWriteWorkspaceMetadata(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -569,7 +603,6 @@ func TestTaskProvenanceFlagTrustedUserCannotWriteWorkspaceMetadata(t *testing.T)
 		t.Fatal("a flag-trusted provenance writer must not set workspace settlement metadata")
 	}
 
-	// The same principal keeps the provenance allowance.
 	provenance := newAdmissionTestTask()
 	provenance.Spec.RequestedBy = &corev1alpha1.RequestedBy{Subject: "someone"}
 	response = validator.Handle(context.Background(),

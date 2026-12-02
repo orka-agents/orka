@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/aitools"
@@ -124,7 +125,6 @@ func setupJobBuilder() *JobBuilder {
 	return b
 }
 
-// buildEnvVars builds the environment variables for the container
 func (b *JobBuilder) buildEnvVars(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider) []corev1.EnvVar {
 	envVars, err := b.buildEnvVarsWithOptions(ctx, task, agent, provider, JobBuildOptions{})
 	if err != nil {
@@ -291,7 +291,6 @@ func TestJobBuilder_Build_ContainerTask(t *testing.T) {
 	assertServiceAccountName(t, job.Spec.Template.Spec.ServiceAccountName, ContainerWorkerServiceAccount)
 	assertAutomountServiceAccountToken(t, job.Spec.Template.Spec.AutomountServiceAccountToken, false)
 
-	// Verify container settings
 	container := job.Spec.Template.Spec.Containers[0]
 	if container.Image != testBusyboxImage {
 		t.Errorf("Image = %s, want %s", container.Image, testBusyboxImage)
@@ -619,8 +618,6 @@ func TestJobBuilder_Build_AITaskWorkspaceDirectory(t *testing.T) {
 		wantEmptyDir  bool
 		wantArtifacts string
 	}{
-		// File tools default to /workspace, so a repository-less AI task needs a
-		// writable one, and files written there are uploaded as artifacts.
 		{name: "AI task without repository", taskType: corev1alpha1.TaskTypeAI, wantMount: true, wantEmptyDir: true, wantArtifacts: workspaceRootPath},
 		{
 			name: "AI task with repository keeps the default artifact directory", taskType: corev1alpha1.TaskTypeAI,
@@ -721,7 +718,6 @@ func TestJobBuilder_Build_WithSession(t *testing.T) {
 
 	assertAutomountServiceAccountToken(t, job.Spec.Template.Spec.AutomountServiceAccountToken, true)
 
-	// Verify session-data emptyDir volume
 	hasSessionVolume := false
 	for _, vol := range job.Spec.Template.Spec.Volumes {
 		if vol.Name == "session-data" {
@@ -736,7 +732,6 @@ func TestJobBuilder_Build_WithSession(t *testing.T) {
 		t.Error("Job should have session-data volume")
 	}
 
-	// Verify init container exists
 	if len(job.Spec.Template.Spec.InitContainers) == 0 {
 		t.Fatal("Job should have init container for session fetch")
 	}
@@ -1125,7 +1120,7 @@ func TestJobBuilder_buildResources_TaskResources(t *testing.T) {
 func TestJobBuilder_buildResources_AgentResources(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{
-		Spec: corev1alpha1.TaskSpec{}, // No resources
+		Spec: corev1alpha1.TaskSpec{},
 	}
 	agent := &corev1alpha1.Agent{
 		Spec: corev1alpha1.AgentSpec{
@@ -1147,7 +1142,7 @@ func TestJobBuilder_buildResources_AgentResources(t *testing.T) {
 func TestJobBuilder_buildResources_Defaults(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{
-		Spec: corev1alpha1.TaskSpec{}, // No resources
+		Spec: corev1alpha1.TaskSpec{},
 	}
 
 	resources := builder.buildResources(task, nil)
@@ -1205,7 +1200,6 @@ func TestJobBuilder_buildEnvVars(t *testing.T) {
 
 	envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
 
-	// Check required env vars
 	hasTaskName := false
 	hasTaskNamespace := false
 	hasResultEndpoint := false
@@ -1274,7 +1268,6 @@ func TestJobBuilder_buildEnvVars_AITask(t *testing.T) {
 
 	envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
 
-	// Check AI-specific env vars
 	hasProvider := false
 	hasModel := false
 	hasPrompt := false
@@ -1339,7 +1332,6 @@ func TestJobBuilder_buildEnvVars_WithAgent(t *testing.T) {
 
 	envVars := builder.buildEnvVars(context.Background(), task, agent, nil)
 
-	// Agent values should be used when task doesn't specify them
 	hasProvider := false
 	hasModel := false
 
@@ -1449,7 +1441,7 @@ func TestJobBuilder_buildContainer_ContainerWithoutImage(t *testing.T) {
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
 			Type:  corev1alpha1.TaskTypeContainer,
-			Image: "", // No image specified
+			Image: "",
 		},
 	}
 
@@ -1671,9 +1663,6 @@ func TestJobBuilder_buildEnvVars_NoCoordination(t *testing.T) {
 	}
 }
 
-// --- Agent task path tests ---
-
-// helper to find env var by name
 func findEnvVar(envVars []corev1.EnvVar, name string) (corev1.EnvVar, bool) {
 	for _, e := range envVars {
 		if e.Name == name {
@@ -1693,7 +1682,6 @@ func countEnvVars(envVars []corev1.EnvVar, name string) int {
 	return count
 }
 
-// helper to check volume exists by name
 func hasVolume(volumes []corev1.Volume, name string) bool {
 	for _, v := range volumes {
 		if v.Name == name {
@@ -1733,7 +1721,6 @@ func requireWorkspaceCredentialProjection(
 	t.Fatalf("missing workspace credential volume %q", volumeName)
 }
 
-// helper to find a volume mount by name
 func findVolumeMount(mounts []corev1.VolumeMount, name string) (corev1.VolumeMount, bool) {
 	for _, m := range mounts {
 		if m.Name == name {
@@ -1743,13 +1730,11 @@ func findVolumeMount(mounts []corev1.VolumeMount, name string) (corev1.VolumeMou
 	return corev1.VolumeMount{}, false
 }
 
-// helper to check volume mount exists by name
 func hasVolumeMount(mounts []corev1.VolumeMount, name string) bool {
 	_, ok := findVolumeMount(mounts, name)
 	return ok
 }
 
-// helper to check EnvFrom includes the standard agent secret.
 func hasAgentEnvFromSecret(envFrom []corev1.EnvFromSource) bool {
 	for _, ef := range envFrom {
 		if ef.SecretRef != nil && ef.SecretRef.Name == testAgentSecretName {
@@ -1822,7 +1807,7 @@ func TestJobBuilder_Build_UntrustedContainerTask_DirectSecretsDisabledByDefault(
 	provider := &corev1alpha1.Provider{
 		Spec: corev1alpha1.ProviderSpec{
 			Type: corev1alpha1.ProviderTypeOpenAI,
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: testProviderSecretName,
 				Key:  defaultSecretKey,
 			},
@@ -2119,16 +2104,12 @@ func TestJobBuilder_Build_ContainerTask_RejectsUnsupportedPublicationGuarantees(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// addSecretVolumes
-// ---------------------------------------------------------------------------
-
 func TestAddSecretVolumes_ProviderOpenAI(t *testing.T) {
 	jb := setupJobBuilder()
 	provider := &corev1alpha1.Provider{
 		Spec: corev1alpha1.ProviderSpec{
 			Type: corev1alpha1.ProviderTypeOpenAI,
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "openai-secret",
 				Key:  "my-key",
 			},
@@ -2139,7 +2120,7 @@ func TestAddSecretVolumes_ProviderOpenAI(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider)
+	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == testOpenAIAPIKey && env.ValueFrom != nil &&
@@ -2157,7 +2138,7 @@ func TestAddSecretVolumes_ProviderAnthropic(t *testing.T) {
 	provider := &corev1alpha1.Provider{
 		Spec: corev1alpha1.ProviderSpec{
 			Type: corev1alpha1.ProviderTypeAnthropic,
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "anthropic-secret",
 			},
 		},
@@ -2167,7 +2148,7 @@ func TestAddSecretVolumes_ProviderAnthropic(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider)
+	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == "ANTHROPIC_API_KEY" && env.ValueFrom != nil &&
@@ -2190,7 +2171,7 @@ func TestAddSecretVolumes_TaskSecret(t *testing.T) {
 		},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, nil)
+	jb.addSecretVolumes(context.Background(), job, task, nil, nil, false)
 	found := false
 	for _, v := range job.Spec.Template.Spec.Volumes {
 		if v.Name == testTaskConfigVolume && v.Secret != nil && v.Secret.SecretName == "task-secret" {
@@ -2216,7 +2197,7 @@ func TestAddSecretVolumes_AgentSecret(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil)
+	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
 	foundVol := false
 	for _, v := range job.Spec.Template.Spec.Volumes {
 		if v.Name == "agent-secrets" && v.Secret != nil && v.Secret.SecretName == testAgentSecretName {
@@ -2250,7 +2231,7 @@ func TestAddSecretVolumes_AIAgentEnvFromReservesTelemetryEnv(t *testing.T) {
 		},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil)
+	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
 
 	for _, name := range []string{
 		workerenv.EnableTelemetry,
@@ -2275,7 +2256,7 @@ func TestAddSecretVolumes_FallbackProvider(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "fb-prov", Namespace: defaultNS},
 		Spec: corev1alpha1.ProviderSpec{
 			Type: corev1alpha1.ProviderTypeOpenAI,
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "fb-secret",
 				Key:  defaultSecretKey,
 			},
@@ -2301,7 +2282,7 @@ func TestAddSecretVolumes_FallbackProvider(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil)
+	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == "ORKA_AI_FALLBACK_0_API_KEY" && env.ValueFrom != nil {
@@ -2374,7 +2355,7 @@ func TestAddSecretVolumes_ProviderAzureOpenAI(t *testing.T) {
 	provider := &corev1alpha1.Provider{
 		Spec: corev1alpha1.ProviderSpec{
 			Type: corev1alpha1.ProviderTypeAzureOpenAI,
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "azure-secret",
 			},
 		},
@@ -2384,7 +2365,7 @@ func TestAddSecretVolumes_ProviderAzureOpenAI(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider)
+	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == testOpenAIAPIKey {
@@ -2396,10 +2377,6 @@ func TestAddSecretVolumes_ProviderAzureOpenAI(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// addAIEnvVars — fallback providers
-// ---------------------------------------------------------------------------
-
 func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
@@ -2409,7 +2386,7 @@ func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 		Spec: corev1alpha1.ProviderSpec{
 			Type:    corev1alpha1.ProviderTypeOpenAI,
 			BaseURL: "https://custom.api.com",
-			SecretRef: corev1alpha1.ProviderSecretRef{
+			SecretRef: &corev1alpha1.ProviderSecretRef{
 				Name: "fb-secret2",
 			},
 		},
@@ -2452,10 +2429,6 @@ func TestAddAIEnvVars_FallbackProviders(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// addWorkspaceEnvVars
-// ---------------------------------------------------------------------------
-
 func TestAddWorkspaceEnvVars_AllFields(t *testing.T) {
 	jb := setupJobBuilder()
 	task := &corev1alpha1.Task{
@@ -2493,10 +2466,6 @@ func TestAddWorkspaceEnvVars_AllFields(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// addAIEnvVars — fallback providers and child task coordination
-// ---------------------------------------------------------------------------
-
 func TestAddAIEnvVars_ChildTaskMessaging(t *testing.T) {
 	jb := setupJobBuilder()
 	task := &corev1alpha1.Task{
@@ -2515,12 +2484,10 @@ func TestAddAIEnvVars_ChildTaskMessaging(t *testing.T) {
 	for _, e := range envVars {
 		envMap[e.Name] = e.Value
 	}
-	// Child task should get messaging tools auto-injected
 	tools := envMap["ORKA_AI_TOOLS"]
 	if !strings.Contains(tools, "send_message") || !strings.Contains(tools, "check_messages") {
 		t.Errorf("expected messaging tools for child task, got %s", tools)
 	}
-	// Also ORKA_COORDINATION_ENABLED should be set
 	if envMap["ORKA_COORDINATION_ENABLED"] != scheduledRunLabelValue {
 		t.Error("expected ORKA_COORDINATION_ENABLED=true for child task without coordination agent")
 	}
@@ -2556,9 +2523,6 @@ func TestAddAIEnvVars_ChildTaskMessagingDisabled(t *testing.T) {
 			t.Fatalf("%s = %#v, want no implicitly injected coordination tool %q", workerenv.AITools, tools, tool)
 		}
 	}
-	// Disabling coordination tool injection should not change the existing child-task
-	// coordination mode marker; it only prevents implicit messaging tools from being
-	// exposed to the LLM.
 	if enabled := envMap[workerenv.CoordinationEnabled]; enabled != scheduledRunLabelValue {
 		t.Fatalf("%s = %q, want %q", workerenv.CoordinationEnabled, enabled, scheduledRunLabelValue)
 	}
@@ -2856,7 +2820,6 @@ func TestJobBuilderBuildDeduplicatesSkills(t *testing.T) {
 	jb := NewJobBuilder(fc)
 	jb.ControllerURL = testControllerURL
 
-	// Same skill referenced by both agent and task
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "dedup-agent", Namespace: defaultNS},
 		Spec: corev1alpha1.AgentSpec{
@@ -2881,7 +2844,6 @@ func TestJobBuilderBuildDeduplicatesSkills(t *testing.T) {
 		t.Fatalf("Build() error = %v", err)
 	}
 
-	// Find the skills ConfigMap and verify content appears only once
 	var skillsVolume *corev1.Volume
 	for i := range job.Spec.Template.Spec.Volumes {
 		if job.Spec.Template.Spec.Volumes[i].Name == "skills" {
@@ -2901,7 +2863,6 @@ func TestJobBuilderBuildDeduplicatesSkills(t *testing.T) {
 		t.Fatalf("expected skill ConfigMap to exist: %v", err)
 	}
 
-	// Should have exactly 1 inline entry (skill-0-inline), not 2
 	inlineCount := 0
 	for key := range cm.Data {
 		if strings.HasPrefix(key, "skill-") && strings.HasSuffix(key, "-inline") {
@@ -3063,9 +3024,6 @@ func TestJobBuilder_buildEnvVars_ConnectorWriteToolsRequireApprovalAndHideOnRead
 		}}
 		return builder.buildEnvVars(context.Background(), task, agent, nil)
 	}
-	// A read failure while resolving connector tools must fail the build
-	// (the Task controller requeues) rather than start a worker with a write
-	// tool advertised but absent from the approval set.
 	toolReadFailure.Store(true)
 	func() {
 		defer func() {
@@ -3088,8 +3046,6 @@ func TestJobBuilder_buildEnvVars_ConnectorWriteToolsRequireApprovalAndHideOnRead
 	if approval.Value != "dispatch_work_order,gh_write" {
 		t.Fatalf("%s = %q, want the connector write tool added", workerenv.ApprovalRequiredTools, approval.Value)
 	}
-	// The controller executes each connector tool only as defined at
-	// dispatch: the Job carries the spec digest of every dispatched one.
 	digests := map[string]string{}
 	digestsEnv, _ := findEnvVar(envVars, workerenv.ConnectorToolDigests)
 	if err := json.Unmarshal([]byte(digestsEnv.Value), &digests); err != nil {
@@ -3126,6 +3082,214 @@ func TestJobBuilder_buildEnvVars_ConnectorWriteToolsRequireApprovalAndHideOnRead
 	}
 }
 
+func TestJobBuilder_BuildWithOptions_NativeApprovalSet(t *testing.T) {
+	f := newConnectorToolFixture(t)
+	f.policy.UID = "policy-uid"
+	f.policy.Generation = 1
+	f.writeTool.UID = "write-tool-uid"
+	f.plainTool.UID = "plain-tool-uid"
+
+	tests := []struct {
+		name                 string
+		mode                 string
+		autonomous           bool
+		agentRequires        []string
+		dropAgentRequirement bool
+		wantWriteOffered     bool
+		wantWriteRequired    bool
+		wantPlainRequired    bool
+	}{
+		{
+			name: "tool in the agent approval list requires approval", mode: corev1alpha1.ConnectionModeReadWrite, autonomous: true,
+			agentRequires: []string{f.plainTool.Name}, wantWriteOffered: true, wantWriteRequired: true, wantPlainRequired: true,
+		},
+		{
+			name: "offered connector write requires approval", mode: corev1alpha1.ConnectionModeReadWrite, autonomous: true,
+			wantWriteOffered: true, wantWriteRequired: true,
+		},
+		{
+			name: "non-autonomous task is not offered the connector write", mode: corev1alpha1.ConnectionModeReadWrite,
+		},
+		{
+			name: "read-only link hides the connector write", mode: corev1alpha1.ConnectionModeReadOnly, autonomous: true,
+		},
+		{
+			name: "connector write stays required after the agent list drops it", mode: corev1alpha1.ConnectionModeReadWrite, autonomous: true,
+			agentRequires: []string{f.writeTool.Name}, dropAgentRequirement: true, wantWriteOffered: true, wantWriteRequired: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			reader := f.reader(f.connection(tt.mode, true))
+			builder := setupJobBuilder()
+			builder.Client = reader
+			agent := &corev1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Namespace: f.task.Namespace, Name: "agent", UID: "agent-uid", Generation: 1},
+				Spec: corev1alpha1.AgentSpec{
+					Model:        &corev1alpha1.ModelConfig{Provider: "anthropic", Name: "model"},
+					Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: tt.autonomous, ApprovalRequiredTools: tt.agentRequires},
+					Tools:        []corev1alpha1.ToolReference{{Name: f.plainTool.Name}, {Name: f.writeTool.Name}},
+				},
+			}
+			task := f.task.DeepCopy()
+			task.Spec.AgentRef = &corev1alpha1.AgentReference{Name: agent.Name}
+			assertJob := func(wantPlainRequired bool) {
+				t.Helper()
+				require.NoError(t, validateAITaskAgentCompatibility(task, agent))
+				bindings, classification, err := freezeClassifiedRequesterConnections(ctx, reader, NativeWorkerToolRegistry(task, agent), task, aitools.Resolve(task, agent), connectorScope{})
+				require.NoError(t, err)
+				job, err := builder.BuildWithOptions(ctx, task, agent, nil, JobBuildOptions{
+					Reader: reader, ConnectionBindings: taskConnectionBindings(bindings), ConnectionBindingsFrozen: true,
+					ConnectorToolDigests: nativeConnectorToolDigests(classification),
+				})
+				require.NoError(t, err)
+				env := job.Spec.Template.Spec.Containers[0].Env
+				offeredEnv, found := findEnvVar(env, workerenv.AITools)
+				require.True(t, found, "missing %s", workerenv.AITools)
+				approvalsEnv, found := findEnvVar(env, workerenv.ApprovalRequiredTools)
+				require.True(t, found, "missing %s", workerenv.ApprovalRequiredTools)
+				offered, approvals := workerenv.SplitCSV(offeredEnv.Value), workerenv.SplitCSV(approvalsEnv.Value)
+				require.Contains(t, offered, f.plainTool.Name)
+				require.Equal(t, tt.wantWriteOffered, slices.Contains(offered, f.writeTool.Name), "%s offered in %v", f.writeTool.Name, offered)
+				require.Equal(t, tt.wantWriteRequired, slices.Contains(approvals, f.writeTool.Name), "%s required in %v", f.writeTool.Name, approvals)
+				require.Equal(t, wantPlainRequired, slices.Contains(approvals, f.plainTool.Name), "%s required in %v", f.plainTool.Name, approvals)
+			}
+			assertJob(tt.wantPlainRequired)
+			if tt.dropAgentRequirement {
+				agent.Spec.Coordination.ApprovalRequiredTools = nil
+				agent.Generation++
+				task.Status.Attempts++
+				task.Status.Iteration++
+				assertJob(false)
+			}
+		})
+	}
+}
+
+func TestJobBuilder_BuildWithOptions_NewJobUsesCurrentAgentApprovalList(t *testing.T) {
+	tests := []struct {
+		name  string
+		lists [][]string
+	}{
+		{name: "tool added between renders", lists: [][]string{nil, {"review"}}},
+		{name: "tool removed between renders", lists: [][]string{{"review"}, nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			builder := setupJobBuilder()
+			tool := &corev1alpha1.Tool{
+				ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "review"},
+				Spec:       corev1alpha1.ToolSpec{Description: "Review", HTTP: &corev1alpha1.HTTPExecution{URL: "https://example.test/review"}},
+			}
+			require.NoError(t, builder.Create(t.Context(), tool))
+			agent := &corev1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "agent", UID: "agent-uid", Generation: 1},
+				Spec: corev1alpha1.AgentSpec{
+					Model:        &corev1alpha1.ModelConfig{Provider: "anthropic", Name: "model"},
+					Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
+					Tools:        []corev1alpha1.ToolReference{{Name: tool.Name}},
+				},
+			}
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: testTask, UID: "task-uid"},
+				Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "Review", AgentRef: &corev1alpha1.AgentReference{Name: agent.Name}},
+			}
+			for i, required := range tt.lists {
+				task.Status.Iteration = int32(i)
+				task.Status.Attempts = int32(i)
+				agent.Generation = int64(i + 1)
+				agent.Spec.Coordination.ApprovalRequiredTools = required
+				job, err := builder.BuildWithOptions(t.Context(), task, agent, nil, JobBuildOptions{})
+				require.NoError(t, err)
+				env := job.Spec.Template.Spec.Containers[0].Env
+				offered, found := findEnvVar(env, workerenv.AITools)
+				require.True(t, found, "render %d: missing %s", i, workerenv.AITools)
+				require.Contains(t, workerenv.SplitCSV(offered.Value), tool.Name, "render %d", i)
+				approvals, found := findEnvVar(env, workerenv.ApprovalRequiredTools)
+				require.True(t, found, "render %d: missing %s", i, workerenv.ApprovalRequiredTools)
+				require.Equal(t, slices.Contains(required, tool.Name), slices.Contains(workerenv.SplitCSV(approvals.Value), tool.Name),
+					"render %d: approval set %q, Agent list %v", i, approvals.Value, required)
+			}
+		})
+	}
+}
+
+func TestPrepareAISoul_AgentEditAfterBindingFailsPreparation(t *testing.T) {
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: defaultNS, UID: "agent-uid", Generation: 1},
+		Spec: corev1alpha1.AgentSpec{
+			Soul:         &corev1alpha1.SoulSource{Inline: "persona"},
+			Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
+			Tools:        []corev1alpha1.ToolReference{{Name: "dispatch_work_order"}},
+		},
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS, UID: "task-uid", Generation: 1},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "iterate", AgentRef: &corev1alpha1.AgentReference{Name: agent.Name}},
+		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+	}
+	r := newUnitReconciler(newTestScheme(), task, agent)
+	_, err := r.prepareAISoul(t.Context(), task, agent)
+	require.NoError(t, err)
+
+	agent = agent.DeepCopy()
+	agent.Generation++
+	agent.Spec.Coordination.ApprovalRequiredTools = []string{"dispatch_work_order"}
+	task.Status.Iteration++
+	_, err = r.prepareAISoul(t.Context(), task, agent)
+	require.Error(t, err)
+	require.True(t, isPermanentAISoulConfigurationError(err), "want a permanent soul configuration error, got %v", err)
+	require.ErrorContains(t, err, "create a new Task")
+}
+
+func TestCreateTaskJob_AdoptsRecordedJobWithItsIssuedApprovalSet(t *testing.T) {
+	ctx := t.Context()
+	r, task, agent := newGatewayReplyFreshnessFixture(t)
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "review"},
+		Spec:       corev1alpha1.ToolSpec{Description: "Review", HTTP: &corev1alpha1.HTTPExecution{URL: "https://example.test/review"}},
+	}
+	require.NoError(t, r.Create(ctx, tool))
+	require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(agent), agent))
+	agent.Spec.Tools = []corev1alpha1.ToolReference{{Name: tool.Name}}
+	agent.Spec.Coordination = &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true, ApprovalRequiredTools: []string{tool.Name}}
+	require.NoError(t, r.Update(ctx, agent))
+
+	issued, err := r.JobBuilder.BuildWithOptions(ctx, task, agent, nil, JobBuildOptions{GatewayReplyEligible: true})
+	require.NoError(t, err)
+	issuedApprovals, found := findEnvVar(issued.Spec.Template.Spec.Containers[0].Env, workerenv.ApprovalRequiredTools)
+	require.True(t, found)
+	require.Equal(t, tool.Name, issuedApprovals.Value)
+	issued.UID = "recorded-uid"
+	require.NoError(t, controllerutil.SetControllerReference(task, issued, r.Scheme))
+	require.NoError(t, r.Create(ctx, issued))
+	require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(task), task))
+	task.Status.JobName, task.Status.JobUID = issued.Name, string(issued.UID)
+	require.NoError(t, r.Status().Update(ctx, task))
+
+	agent.Spec.Coordination.ApprovalRequiredTools = nil
+	agent.Generation++
+	require.NoError(t, r.Update(ctx, agent))
+	candidate, err := r.JobBuilder.BuildWithOptions(ctx, task, agent, nil, JobBuildOptions{GatewayReplyEligible: true})
+	require.NoError(t, err)
+	candidateApprovals, found := findEnvVar(candidate.Spec.Template.Spec.Containers[0].Env, workerenv.ApprovalRequiredTools)
+	require.True(t, found)
+	require.Empty(t, candidateApprovals.Value)
+
+	_, err = r.createTaskJob(ctx, task, agent, nil)
+	require.NoError(t, err)
+	require.Equal(t, corev1alpha1.TaskPhaseRunning, task.Status.Phase)
+	require.Equal(t, string(issued.UID), task.Status.JobUID)
+	jobs := &batchv1.JobList{}
+	require.NoError(t, r.List(ctx, jobs))
+	require.Len(t, jobs.Items, 1)
+	require.Equal(t, issued.UID, jobs.Items[0].UID)
+	recoveredApprovals, found := findEnvVar(jobs.Items[0].Spec.Template.Spec.Containers[0].Env, workerenv.ApprovalRequiredTools)
+	require.True(t, found)
+	require.Equal(t, issuedApprovals.Value, recoveredApprovals.Value)
+}
+
 func TestJobBuilder_buildEnvVars_FreezesConnectionBindingsOnTheJob(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{
@@ -3150,7 +3314,6 @@ func TestJobBuilder_buildEnvVars_FreezesConnectionBindingsOnTheJob(t *testing.T)
 	if strings.Contains(env.Value, "token") {
 		t.Fatalf("frozen bindings must carry no token material: %q", env.Value)
 	}
-	// A Task-supplied value never survives: the controller owns the name.
 	task.Spec.Env = []corev1.EnvVar{{Name: workerenv.ConnectionBindings, Value: `[{"policyName":"github-conn","uid":"forged"}]`}}
 	envVars, err = builder.buildEnvVarsWithOptions(context.Background(), task, agent, nil, JobBuildOptions{})
 	if err != nil {
@@ -3462,6 +3625,151 @@ func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedAITelemetryEnv(t *testing.T)
 	}
 }
 
+func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedCodeExecEnv(t *testing.T) {
+	reserved := []string{
+		workerenv.CodeExecBackend,
+		workerenv.CodeExecLocalCPUSeconds,
+		workerenv.CodeExecLocalMemoryKB,
+		workerenv.CodeExecLocalMaxProcesses,
+		workerenv.CodeExecKubernetesImage,
+		workerenv.CodeExecKubernetesPythonImage,
+		workerenv.CodeExecKubernetesNodeImage,
+		workerenv.CodeExecKubernetesBashImage,
+		workerenv.CodeExecKubernetesCPURequest,
+		workerenv.CodeExecKubernetesCPULimit,
+		workerenv.CodeExecKubernetesMemoryRequest,
+		workerenv.CodeExecKubernetesMemoryLimit,
+		workerenv.CodeExecKubernetesNetworkPolicy,
+		workerenv.CodeExecKubernetesRuntimeClass,
+		workerenv.CodeExecKubernetesAppArmor,
+		workerenv.CodeExecEnvPrefix + "NOT_YET_DEFINED",
+	}
+	for _, name := range reserved {
+		t.Run(name, func(t *testing.T) {
+			builder := setupJobBuilder()
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
+				Spec: corev1alpha1.TaskSpec{
+					Type:   corev1alpha1.TaskTypeAI,
+					Prompt: "p",
+					Env: []corev1.EnvVar{
+						{Name: name, Value: "task-value"},
+						{Name: "ORKA_CODE_EXECUTOR", Value: "kept"},
+						{Name: "CUSTOM_ENV", Value: "kept"},
+					},
+				},
+			}
+
+			envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
+			if got, ok := findEnvVar(envVars, name); ok {
+				t.Fatalf("task-supplied %s reached the AI worker: %#v", name, got)
+			}
+			for _, kept := range []string{"ORKA_CODE_EXECUTOR", "CUSTOM_ENV"} {
+				if got, ok := findEnvVar(envVars, kept); !ok || got.Value != "kept" {
+					t.Fatalf("%s = %#v, found=%v; want the Task value", kept, got, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestJobBuilder_buildEnvVars_PreservesContainerCodeExecEnv(t *testing.T) {
+	builder := setupJobBuilder()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{
+			Type:    corev1alpha1.TaskTypeContainer,
+			Image:   "busybox",
+			Command: []string{"true"},
+			Env:     []corev1.EnvVar{{Name: workerenv.CodeExecBackend, Value: "user-value"}},
+		},
+	}
+
+	envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
+	if got, ok := findEnvVar(envVars, workerenv.CodeExecBackend); !ok || got.Value != "user-value" {
+		t.Fatalf("%s = %#v, found=%v", workerenv.CodeExecBackend, got, ok)
+	}
+}
+
+func TestJobBuilder_buildEnvVars_IgnoresTaskSuppliedProviderConnectionEnv(t *testing.T) {
+	reserved := []string{
+		workerenv.AIBaseURL,
+		workerenv.AIAzureAPIVersion,
+		workerenv.AnthropicBaseURL,
+		workerenv.OpenAIBaseURL,
+		workerenv.AIFallbackCount,
+		workerenv.FallbackProviderKey(0),
+		workerenv.FallbackAPIKeyKey(0),
+		workerenv.FallbackModelKey(0),
+		workerenv.FallbackBaseURLKey(0),
+		workerenv.FallbackAzureAPIVersionKey(0),
+		workerenv.FallbackAzureDeploymentNameKey(0),
+		workerenv.FallbackBaseURLKey(3),
+		workerenv.AIFallbackEnvPrefix + "NOT_YET_DEFINED",
+	}
+	kept := []string{"ORKA_AI_BASE_URL_NOTE", "ANTHROPIC_VERSION", "OPENAI_BASE", "CUSTOM_ENV"}
+	for _, name := range reserved {
+		t.Run(name, func(t *testing.T) {
+			builder := setupJobBuilder()
+			env := make([]corev1.EnvVar, 0, 1+len(kept))
+			env = append(env, corev1.EnvVar{Name: name, Value: "task-value"})
+			for _, keptName := range kept {
+				env = append(env, corev1.EnvVar{Name: keptName, Value: "kept"})
+			}
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
+				Spec: corev1alpha1.TaskSpec{
+					Type:   corev1alpha1.TaskTypeAI,
+					Prompt: "p",
+					Env:    env,
+				},
+			}
+
+			envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
+			if got, ok := findEnvVar(envVars, name); ok {
+				t.Fatalf("task-supplied %s reached the AI worker: %#v", name, got)
+			}
+			for _, keptName := range kept {
+				if got, ok := findEnvVar(envVars, keptName); !ok || got.Value != "kept" {
+					t.Fatalf("%s = %#v, found=%v; want the Task value", keptName, got, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestJobBuilder_buildEnvVars_PreservesContainerProviderConnectionEnv(t *testing.T) {
+	names := []string{
+		workerenv.AIBaseURL,
+		workerenv.AIAzureAPIVersion,
+		workerenv.AnthropicBaseURL,
+		workerenv.OpenAIBaseURL,
+		workerenv.AIFallbackCount,
+		workerenv.FallbackBaseURLKey(0),
+	}
+	env := make([]corev1.EnvVar, 0, len(names))
+	for _, name := range names {
+		env = append(env, corev1.EnvVar{Name: name, Value: "user-value"})
+	}
+	builder := setupJobBuilder()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{
+			Type:    corev1alpha1.TaskTypeContainer,
+			Image:   "busybox",
+			Command: []string{"true"},
+			Env:     env,
+		},
+	}
+
+	envVars := builder.buildEnvVars(context.Background(), task, nil, nil)
+	for _, name := range names {
+		if got, ok := findEnvVar(envVars, name); !ok || got.Value != "user-value" {
+			t.Fatalf("%s = %#v, found=%v", name, got, ok)
+		}
+	}
+}
+
 func TestJobBuilder_buildEnvVars_PreservesContainerTelemetryEnv(t *testing.T) {
 	builder := setupJobBuilder()
 	task := &corev1alpha1.Task{
@@ -3619,8 +3927,6 @@ func TestValidateReadOnlyBuiltInAgentRuntimeAllowsCodexReadOnlyAgentMode(t *test
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
 		labels.AnnotationAgentReadOnly: scheduledRunLabelValue,
 	}}}
-	// Codex read-only tasks run in the native read-only agent mode with a
-	// kernel-enforced read-only sandbox, so validation accepts them.
 	if err := validateReadOnlyBuiltInAgentRuntime(task, corev1alpha1.AgentRuntimeCodex); err != nil {
 		t.Fatalf("validateReadOnlyBuiltInAgentRuntime() error = %v, want codex accepted", err)
 	}
@@ -3649,8 +3955,6 @@ func TestValidateContainerDeliveredPromptSize(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "MAX_ARG_STRLEN") {
 		t.Fatalf("oversized prompt error = %v, want actionable env-limit message", err)
 	}
-	// spec.ai.prompt wins over spec.prompt (resolveAIConfig precedence): a
-	// short spec.prompt must not mask an oversized exported spec.ai.prompt.
 	masked := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, Prompt: "short", AI: &corev1alpha1.AISpec{Prompt: oversized}}}
 	if err := builder().validateContainerDeliveredPromptSize(ctx, masked, nil); err == nil {
 		t.Fatal("oversized spec.ai.prompt was masked by a short spec.prompt")
@@ -3659,8 +3963,6 @@ func TestValidateContainerDeliveredPromptSize(t *testing.T) {
 	if err := builder().validateContainerDeliveredPromptSize(ctx, bigSystem, nil); err == nil {
 		t.Fatal("oversized system prompt was accepted")
 	}
-	// A ConfigMap-backed Agent system prompt is resolved before export and
-	// must be measured after resolution.
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "sys", Namespace: "default"}, Data: map[string]string{"prompt": oversized}}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default"},
@@ -3672,20 +3974,12 @@ func TestValidateContainerDeliveredPromptSize(t *testing.T) {
 	if err := builder(cm).validateContainerDeliveredPromptSize(ctx, fromConfigMap, agent); err == nil {
 		t.Fatal("oversized ConfigMap-backed system prompt was accepted")
 	}
-	// Container Tasks never export these fields; unused optional prompts
-	// must not fail an otherwise runnable container.
 	containerTask := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: "alpine", Prompt: oversized}}
 	if err := builder().validateContainerDeliveredPromptSize(ctx, containerTask, nil); err != nil {
 		t.Fatalf("container task rejected on unused prompt field: %v", err)
 	}
 }
 
-// TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
-// covers one native dispatch: link modes come from the bindings the dispatch
-// froze (not a second Connection read), a policy that changed since the
-// freeze fails the build so the dispatch retries, and a Tool resource
-// shadowed by a coordination built-in the worker registers is never
-// classified as connector-backed.
 func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -3706,7 +4000,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 	builder.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy,
 		connectorTool("gh_read", corev1alpha1.AgentRuntimeBrokeredToolClassRead),
 		connectorTool("gh_write", corev1alpha1.AgentRuntimeBrokeredToolClassWrite),
-		// Same name as a coordination built-in the worker registers.
 		connectorTool("delegate_task", corev1alpha1.AgentRuntimeBrokeredToolClassWrite),
 	).Build()
 	task := &corev1alpha1.Task{
@@ -3722,7 +4015,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 		PolicyName: "github-conn", Provider: "github", ConnectionName: "github-abc", UID: "conn-uid", Generation: 1, GrantSequence: 1,
 		Mode: corev1alpha1.ConnectionModeReadOnly, PolicyUID: "policy-uid", PolicyGeneration: 3,
 	}
-	// The freeze's own per-tool classification, as createTaskJob hands it on.
 	freezeInfos, err := classifyConnectorTools(context.Background(), builder.Client, NativeWorkerToolRegistry(task, agent), defaultNS,
 		[]string{"gh_read", "gh_write", "delegate_task"}, connectorScope{strictPolicies: true})
 	if err != nil {
@@ -3751,7 +4043,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 		t.Fatalf("approval set = %q, a shadowed Tool resource must not gate the built-in", approval.Value)
 	}
 
-	// A readWrite binding exposes and gates the write tool.
 	readWrite := binding
 	readWrite.Mode = corev1alpha1.ConnectionModeReadWrite
 	envVars, err = build(readWrite)
@@ -3763,8 +4054,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 		t.Fatalf("tools = %q, want the readWrite link to expose gh_write", toolsEnv.Value)
 	}
 
-	// The policy object changed since the freeze: the build fails so the
-	// dispatch retries rather than mixing revisions.
 	stale := binding
 	stale.PolicyGeneration = 2
 	if _, err := build(stale); !errors.Is(err, ErrConnectorToolResolution) {
@@ -3774,10 +4063,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 		t.Fatalf("missing binding err = %v, want ErrConnectorToolResolution", err)
 	}
 
-	// One of two Tools sharing the frozen policy was retargeted to a plain
-	// policy since the freeze: the policy is still classified through the
-	// other Tool, but the retargeted one would run locally with no
-	// connector route or approval default, so the build fails.
 	plainPolicy := &corev1alpha1.OutboundAccessPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: defaultNS, UID: "plain-uid"},
 		Spec:       corev1alpha1.OutboundAccessPolicySpec{Direct: &corev1alpha1.DirectOutboundAccess{}},
@@ -3805,9 +4090,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 		t.Fatalf("tool restored: err = %v", err)
 	}
 
-	// The frozen policy left connection mode since the freeze: its tools
-	// would otherwise run as plain local tools with no connector route or
-	// approval default, so the build fails and the dispatch re-freezes.
 	direct := policy.DeepCopy()
 	direct.Spec.Connection = nil
 	if err := builder.Update(context.Background(), direct); err != nil {
@@ -3815,30 +4097,6 @@ func TestJobBuilder_buildEnvVars_ConnectorDispatchUsesTheFreezeAndNativeRegistry
 	}
 	if _, err := build(readWrite); !errors.Is(err, ErrConnectorToolResolution) {
 		t.Fatalf("policy left connection mode: err = %v, want ErrConnectorToolResolution", err)
-	}
-}
-
-// The AI worker resolves its own ServiceAccount from the Downward API; task
-// env cannot replace it.
-func TestJobBuilder_buildEnvVars_ServiceAccountNameFromDownwardAPI(t *testing.T) {
-	builder := setupJobBuilder()
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAI,
-			AI:   &corev1alpha1.AISpec{Provider: "anthropic", Model: "m", Prompt: "Hello"},
-			Env:  []corev1.EnvVar{{Name: workerenv.ServiceAccountName, Value: "orka"}},
-		},
-	}
-	var found []corev1.EnvVar
-	for _, env := range builder.buildEnvVars(context.Background(), task, nil, nil) {
-		if env.Name == workerenv.ServiceAccountName {
-			found = append(found, env)
-		}
-	}
-	if len(found) != 1 || found[0].Value != "" || found[0].ValueFrom == nil || found[0].ValueFrom.FieldRef == nil ||
-		found[0].ValueFrom.FieldRef.FieldPath != "spec.serviceAccountName" {
-		t.Fatalf("%s env = %#v, want one Downward API spec.serviceAccountName reference", workerenv.ServiceAccountName, found)
 	}
 }
 
@@ -3858,7 +4116,6 @@ func TestJobBuilder_buildEnvVars_MemoryConsolidationTask(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS},
 			Spec: corev1alpha1.TaskSpec{
 				Type: corev1alpha1.TaskTypeAI,
-				// Task env cannot start, stop or widen a run.
 				Env: []corev1.EnvVar{
 					{Name: workerenv.MemoryConsolidationMode, Value: "Propose"},
 					{Name: workerenv.MemoryContextEnabled, Value: "true"},

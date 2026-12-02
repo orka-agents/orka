@@ -325,8 +325,6 @@ func TestHandlers_CreateTaskRejectsClasslessWorkspace(t *testing.T) {
 	require.Empty(t, tasks.Items)
 }
 
-// A consolidation run's grants are reviewed for the caller's canonical
-// identity, never for a display name an OIDC caller may choose.
 func TestAuthorizeTaskMemoryConsolidationReviewsTheCanonicalIdentity(t *testing.T) {
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "consolidate", Namespace: "default"},
 		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI,
@@ -348,7 +346,7 @@ func TestAuthorizeTaskMemoryConsolidationReviewsTheCanonicalIdentity(t *testing.
 	for _, authType := range []string{AuthTypeOIDC, AuthTypeContextToken} {
 		specs := review(&UserInfo{AuthType: authType, Username: "cluster-admin", Issuer: "https://issuer.example",
 			Subject: "subject-1", Groups: []string{"system:masters"}})
-		require.Len(t, specs, 3)
+		require.Len(t, specs, 4)
 		for _, spec := range specs {
 			require.Equal(t, "https://issuer.example#subject-1", spec.User, "%s: never the chosen display name", authType)
 			require.Equal(t, []string{"https://issuer.example#system:masters"}, spec.Groups, "%s: groups carry the issuer", authType)

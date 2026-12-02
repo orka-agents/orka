@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/usage"
@@ -126,8 +127,6 @@ func (s *Store) registerUsageTaskWrite(ctx context.Context, task store.UsageTask
 }
 
 func recordUsageTaskPhase(task *store.UsageTask) {
-	// Capture visibility while holding the same transaction lock as report
-	// reads. Kubernetes lifecycle timestamps may be rounded or arrive late.
 	recordedAt := time.Now().UTC()
 	at := task.PhaseObservedAt
 	if at.IsZero() {
@@ -139,15 +138,10 @@ func recordUsageTaskPhase(task *store.UsageTask) {
 	}) {
 		task.PhaseHistory = append(task.PhaseHistory, state)
 	}
-	// Monitor and Task-controller writes can arrive in either order. Retain
-	// distinct observations even for repeated phases, so a late observation
-	// between them cannot replace the newer state or corrupt an asOf report.
 	slices.SortStableFunc(task.PhaseHistory, func(a, b store.UsageTaskPhase) int {
 		if order := cmp.Compare(a.ObservedAt.Unix(), b.ObservedAt.Unix()); order != 0 {
 			return order
 		}
-		// Kubernetes timestamps have second precision. Within a second, use
-		// attempts and lifecycle order, with terminal states always last.
 		aOrder, bOrder := usageTaskPhaseOrder(a), usageTaskPhaseOrder(b)
 		if aOrder == usageTerminalPhaseOrder || bOrder == usageTerminalPhaseOrder {
 			if order := cmp.Compare(aOrder, bOrder); order != 0 {
@@ -171,7 +165,6 @@ func usageTaskPhaseOrder(state store.UsageTaskPhase) int {
 	switch state.Phase {
 	case "Pending":
 		if state.Attempt > 0 {
-			// Retrying Pending follows the attempt that just failed.
 			return 3
 		}
 		return 0
@@ -198,6 +191,10 @@ func mergeUsageTaskSnapshot(task *store.UsageTask, existing store.UsageTask) err
 	if existing.GatewayOwner != nil {
 		task.GatewayOwner = existing.GatewayOwner
 	}
+	if existing.Requester != nil {
+		task.Requester = existing.Requester
+	}
+	task.AHPTurn = task.AHPTurn || existing.AHPTurn
 	task.StartedAt = existing.StartedAt
 	if task.WorkID == "" {
 		task.WorkID = existing.WorkID
@@ -227,8 +224,6 @@ func (s *Store) RecordUsage(ctx context.Context, observation store.UsageObservat
 }
 
 func (s *Store) recordUsageWrite(ctx context.Context, observation store.UsageObservation) error {
-	// The Task lookup, the deduplicating insert and the replay comparison share
-	// one transaction, so retention cannot remove the observation between them.
 	return s.usageTransaction(ctx, func(ctx context.Context) error {
 		return recordUsage(ctx, s.taskDataExecutor(ctx), observation)
 	})
@@ -386,13 +381,10 @@ func (s *Store) LoadUsage(ctx context.Context, filter store.UsageFilter) (store.
 	return result, err
 }
 
-// ListTaskCounterObservations implements store.TaskUsageObservationReader.
 func (s *Store) ListTaskCounterObservations(ctx context.Context, namespace, taskUID string) ([]store.UsageObservation, error) {
 	return taskCounterObservations(ctx, s.taskDataExecutor(ctx), namespace, taskUID)
 }
 
-// taskCounterObservations reads, in one statement, every observation of the
-// counters a Task has observed, in accounting order.
 func taskCounterObservations(ctx context.Context, db taskDataExecutor, namespace, taskUID string) ([]store.UsageObservation, error) {
 	return readUsageRows[store.UsageObservation](ctx, db,
 		`SELECT data FROM usage_observations INDEXED BY idx_usage_observations_counter
@@ -403,10 +395,6 @@ func taskCounterObservations(ctx context.Context, db taskDataExecutor, namespace
 		namespace, namespace, taskUID)
 }
 
-// sqlControlAttemptTokens attributes one prompt attempt's usage for the
-// duplicate SQL control implementation, which finalizes turns without the
-// storage client. Totals beyond the exact reporting range stay out of the
-// Session counters rather than block finalization.
 func sqlControlAttemptTokens(ctx context.Context, db taskDataExecutor, namespace string, key store.SessionTurnKey) (int64, int64, error) {
 	observations, err := taskCounterObservations(ctx, db, namespace, key.TaskUID)
 	if err != nil {
@@ -450,6 +438,75 @@ func loadUsage(ctx context.Context, db taskDataExecutor, filter store.UsageFilte
 	return result, nil
 }
 
+var usageSpace = func() string {
+	var space strings.Builder
+	write := func(lo, hi, stride uint32) {
+		for r := lo; r <= hi; r += stride {
+			if unicode.IsSpace(rune(r)) {
+				space.WriteRune(rune(r))
+			}
+		}
+	}
+	write(0, unicode.MaxLatin1, 1)
+	for _, r := range unicode.White_Space.R16 {
+		write(uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
+	}
+	for _, r := range unicode.White_Space.R32 {
+		write(r.Lo, r.Hi, r.Stride)
+	}
+	return space.String()
+}()
+
+func (s *Store) ListUsageTasksInSessions(ctx context.Context, namespace, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]store.UsageTask, error) {
+	if len(sessions) == 0 {
+		return nil, nil
+	}
+	wanted := map[string]bool{}
+	for _, session := range sessions {
+		wanted[session] = true
+	}
+	names, err := json.Marshal(sessions)
+	if err != nil {
+		return nil, err
+	}
+	cutOff, startedByNano := !startedBy.IsZero(), int64(0)
+	if cutOff {
+		startedByNano = startedBy.UnixNano()
+	}
+	rows, err := s.taskDataExecutor(ctx).QueryContext(ctx,
+		`SELECT data FROM usage_tasks
+		 WHERE namespace = ? AND (NOT ? OR started_at <= ?)
+		   AND (? = '' OR COALESCE(json_extract(data, '$.namespaceUID'), '') = ?)
+		   AND TRIM(COALESCE(json_extract(data, '$.sessionName'), ''), ?) IN (SELECT value FROM json_each(?))`,
+		namespace, cutOff, startedByNano, namespaceUID, namespaceUID, usageSpace, string(names))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var tasks []store.UsageTask
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		var task store.UsageTask
+		if err := json.Unmarshal([]byte(data), &task); err != nil {
+			return nil, err
+		}
+		if !wanted[strings.TrimSpace(task.SessionName)] {
+			continue
+		}
+		if !startedBy.IsZero() && task.StartedAt.After(startedBy) {
+			continue
+		}
+		if len(tasks) == limit {
+			return nil, store.ErrUsageSelectionTooLarge
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
+}
+
 func readUsageJSON(ctx context.Context, db taskDataExecutor, target any, query string, args ...any) error {
 	var data string
 	if err := db.QueryRowContext(ctx, query, args...).Scan(&data); err != nil {
@@ -462,17 +519,12 @@ func readUsageJSON(ctx context.Context, db taskDataExecutor, target any, query s
 	return nil
 }
 
-// utcUsageTimes converts the times in a usage record to UTC. Usage records are
-// stored as JSON, which keeps the zone a time was written in, so they are
-// normalized before they are stored and again when they are read, which also
-// covers rows written before this rule.
 func utcUsageTimes(record any) {
 	switch r := record.(type) {
 	case *store.UsageWorkRequest:
 		r.StartedAt = r.StartedAt.UTC()
 	case *store.UsageTask:
 		r.StartedAt, r.PhaseObservedAt = r.StartedAt.UTC(), r.PhaseObservedAt.UTC()
-		// The history may share its backing array with the caller's record.
 		r.PhaseHistory = slices.Clone(r.PhaseHistory)
 		for i := range r.PhaseHistory {
 			r.PhaseHistory[i].ObservedAt = r.PhaseHistory[i].ObservedAt.UTC()
@@ -510,9 +562,6 @@ func readUsageRows[T any](ctx context.Context, db taskDataExecutor, query string
 	return result, rows.Err()
 }
 
-// PruneUsage expires whole, inactive work cohorts. It never trims the early
-// attempts from a retained request. Cumulative counter baselines remain until
-// the counter itself expires, so retention cannot turn an old total into new usage.
 func (s *Store) PruneUsage(ctx context.Context, before time.Time) error {
 	return writeOperationErr(ctx, s, "PruneUsage", func(ctx context.Context) error {
 		return s.pruneUsageWrite(ctx, before)
@@ -522,8 +571,6 @@ func (s *Store) PruneUsage(ctx context.Context, before time.Time) error {
 func (s *Store) pruneUsageWrite(ctx context.Context, before time.Time) error {
 	return s.usageTransaction(ctx, func(ctx context.Context) error {
 		db := s.taskDataExecutor(ctx)
-		// A work remains active while any Task is nonterminal, a linked PR is
-		// open, or a recent model observation belongs to it.
 		_, err := db.ExecContext(ctx, `DELETE FROM usage_work_requests AS w WHERE started_at < ?
 		 AND NOT EXISTS (SELECT 1 FROM usage_tasks t WHERE t.namespace = w.namespace
 		   AND COALESCE(json_extract(t.data, '$.namespaceUID'), '') = COALESCE(json_extract(w.data, '$.namespaceUID'), '') AND

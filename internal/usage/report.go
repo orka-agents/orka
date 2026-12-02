@@ -1,7 +1,7 @@
-// Package usage builds cohort reports from retained counts and verified links.
 package usage
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -144,14 +144,10 @@ func prKey(repository string, number int64) string {
 	return fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
 }
 
-// Build selects requests by start date. Model filtering selects whole requests
-// that used a model; it never removes their other models from the numerator.
 func Build(data store.UsageData, filter store.UsageFilter) (Report, error) {
 	return build(data, filter, true, "*")
 }
 
-// BuildPage computes totals across the entire selection, then pages compact
-// work rows. Only a requested other-usage category includes Task details.
 func BuildPage(data store.UsageData, filter store.UsageFilter, page Page, otherCategory string) (Report, error) {
 	report, err := build(data, filter, false, otherCategory)
 	if err != nil {
@@ -186,8 +182,6 @@ func build(data store.UsageData, filter store.UsageFilter, workDetails bool, oth
 			links[link.WorkID] = append(links[link.WorkID], link)
 		}
 	}
-	// PR-targeted review/repair belongs to the original request when a trusted
-	// publication links it. Multiple requests can share the same Task.
 	byWork, byPR := map[string][]string{}, map[string][]string{}
 	for key, task := range tasks {
 		if task.WorkID != "" {
@@ -322,15 +316,15 @@ func measuredTasks(data store.UsageData, asOf time.Time) map[string]Task {
 			}
 		}
 		task.PhaseHistory = nil
+		task.Requester, task.AHPTurn = nil, false
 		if !task.StartedAt.After(asOf) {
 			tasks[taskKey(task.Namespace, task.TaskUID)] = Task{UsageTask: task, Measurements: []Measurement{}}
 		}
 	}
 	observations := slices.Clone(data.Observations)
-	// The store supplies durable accounting order for equal timestamps. Keep
-	// it when combining namespaces; runtime sequences restart per prompt.
 	sort.SliceStable(observations, func(i, j int) bool { return observations[i].ObservedAt.Before(observations[j].ObservedAt) })
 	counters := map[string]*counter{}
+	shared := sharedCounters(data, tasks, asOf)
 	seen := map[string]bool{}
 	for _, observation := range observations {
 		id := taskKey(observation.Namespace, observation.ID)
@@ -344,16 +338,24 @@ func measuredTasks(data store.UsageData, asOf time.Time) map[string]Task {
 			current = &counter{byTask: map[measurementOwner]*Measurement{}}
 			counters[key] = current
 		}
-		uid := observation.TaskUID
-		if uid == "" {
-			uid = "call-" + observation.CounterID
-		}
+		uid := observationTaskUID(observation)
 		tk := taskKey(observation.Namespace, uid)
 		if _, exists := tasks[tk]; !exists {
 			tasks[tk] = Task{UsageTask: store.UsageTask{Namespace: observation.Namespace, TaskUID: uid, TaskName: observation.TaskName,
 				SessionName: observation.SessionName, StartedAt: observation.ObservedAt, Role: unassociatedRole, Phase: unknownTaskPhase}, Measurements: []Measurement{}}
 		}
-		if baselineKey := addSessionBaseline(current, observation, tasks); baselineKey != "" && data.HiddenTasks[tk] {
+		if shared[key] {
+			if !data.HiddenTasks[tk] {
+				observedBy(current, observation, tk)
+				current.gap = sharedCounterGap
+			}
+			continue
+		}
+		if baselineKey := addSessionBaseline(current, observation, tasks); baselineKey != "" &&
+			(data.HiddenTasks[tk] || data.HiddenSessionBaselines[taskKey(observation.Namespace, strings.TrimSpace(cmp.Or(observation.SessionName, tasks[tk].SessionName)))]) {
+			if data.HiddenTasks == nil {
+				data.HiddenTasks = map[string]bool{}
+			}
 			data.HiddenTasks[baselineKey] = true
 		}
 		applyObservation(current, observation, tk)
@@ -387,8 +389,47 @@ func measuredTasks(data store.UsageData, asOf time.Time) map[string]Task {
 	return tasks
 }
 
-// The first session total may predate this Task. Keep it visible as
-// unassociated usage and attribute only subsequent deltas to Tasks.
+func observationTaskUID(observation store.UsageObservation) string {
+	return cmp.Or(observation.TaskUID, "call-"+observation.CounterID)
+}
+
+func ObservationTaskKey(observation store.UsageObservation) string {
+	return taskKey(observation.Namespace, observationTaskUID(observation))
+}
+
+const sharedCounterGap = "Shared with a Task this report does not show; usage on it is not attributed to a Task"
+
+func sharedCounters(data store.UsageData, tasks map[string]Task, asOf time.Time) map[string]bool {
+	hiddenSessions := map[string]bool{}
+	rows := map[string]bool{}
+	for _, task := range data.Tasks {
+		rows[taskKey(task.Namespace, task.TaskUID)] = true
+		session := strings.TrimSpace(task.SessionName)
+		if session != "" && !task.StartedAt.After(asOf) && data.HiddenTasks[taskKey(task.Namespace, task.TaskUID)] {
+			hiddenSessions[taskKey(task.Namespace, session)] = true
+		}
+	}
+	shared := map[string]bool{}
+	for _, observation := range data.Observations {
+		if observation.ObservedAt.After(asOf) {
+			continue
+		}
+		key := taskKey(observation.Namespace, observation.Scope+"/"+observation.CounterID)
+		tk := ObservationTaskKey(observation)
+		if data.HiddenTasks[tk] {
+			if rows[tk] {
+				shared[key] = true
+			}
+		} else if observation.Scope == store.UsageScopeSession {
+			session := cmp.Or(observation.SessionName, tasks[tk].SessionName)
+			if hiddenSessions[taskKey(observation.Namespace, strings.TrimSpace(session))] {
+				shared[key] = true
+			}
+		}
+	}
+	return shared
+}
+
 func addSessionBaseline(current *counter, observation store.UsageObservation, tasks map[string]Task) string {
 	if observation.Scope != store.UsageScopeSession {
 		return ""
@@ -422,8 +463,6 @@ func addSessionBaseline(current *counter, observation store.UsageObservation, ta
 }
 
 func finishTaskMeasurements(task Task, key string) Task {
-	// ACP lifecycle events describe the prompt attempt. A session counter
-	// for the same prompt replaces its empty lifecycle measurement.
 	sessionAttempts := map[string]bool{}
 	for _, m := range task.Measurements {
 		if m.Scope == store.UsageScopeSession && m.AttemptID != "" {
@@ -459,7 +498,7 @@ func finishTaskMeasurements(task Task, key string) Task {
 	return task
 }
 
-func applyObservation(c *counter, observation store.UsageObservation, taskID string) {
+func observedBy(c *counter, observation store.UsageObservation, taskID string) *Measurement {
 	owner := measurementOwner{taskID: taskID, attemptID: observation.AttemptID}
 	m := c.byTask[owner]
 	if m == nil {
@@ -476,6 +515,11 @@ func applyObservation(c *counter, observation store.UsageObservation, taskID str
 	if m.Status != store.UsageStatusCompleted && m.Status != store.UsageStatusFailed && m.Status != store.UsageStatusCancelled {
 		m.Status = observation.Status
 	}
+	return m
+}
+
+func applyObservation(c *counter, observation store.UsageObservation, taskID string) {
+	m := observedBy(c, observation, taskID)
 	counts := [4]*int64{observation.InputTokens, observation.OutputTokens, observation.CachedInputTokens, observation.CacheWriteInputTokens}
 	targets := [4]**int64{&m.InputTokens, &m.OutputTokens, &m.CachedInputTokens, &m.CacheWriteInputTokens}
 	for i, count := range counts {
@@ -558,8 +602,6 @@ func totalMeasurements(measurements []Measurement) (Totals, error) {
 				}
 			}
 		}
-		// A known subtotal is not an available aggregate breakdown when another
-		// measurement omits that field. Keep the known counts for drill-down.
 		total.CachedUsageReported = total.CachedUsageReported && m.CachedInputTokens != nil
 		total.CacheWriteUsageReported = total.CacheWriteUsageReported && m.CacheWriteInputTokens != nil
 	}

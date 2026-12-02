@@ -11,34 +11,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Validate decides which submitted operations a run keeps. The model's output
-// is untrusted: every operation is checked against what the run read, and
-// one that fails is dropped with its reason while the others still count.
-//
-// An operation is kept only when:
-//   - its type is known and its targets fit it: none for add, two or more for
-//     merge, one for supersede, one or more for retire;
-//   - every target is a memory the run read, at the generation it read, and
-//     no earlier kept operation targets it; when current is set, it is also
-//     still an active memory at that generation, so an operation on a memory
-//     that changed since the run read it is dropped rather than proposed
-//     stale;
-//   - every source is a Session the run read, and a cited message is one of
-//     that Session's messages the run read; an add cites at least one.
-//     Repeated citations are dropped, and only the first
-//     MaxMemoryProposalSources are kept;
-//   - add, merge and supersede carry content of at most MaxContentChars;
-//   - the run keeps no more than maxOperations operations, and removes no
-//     more than a quarter of the memories it read, at least one. A merge of
-//     k memories removes k-1, a supersede none and a retire k: a merge keeps
-//     what it combines, so it costs only the duplicates it removes.
 func Validate(submission Submission, input Input, current map[string]uint64, maxOperations int) ([]Operation, []Rejection, []Conflict) {
 	generations := make(map[string]uint64, len(input.Memories))
 	for _, memory := range input.Memories {
@@ -57,6 +38,7 @@ func Validate(submission Submission, input Input, current map[string]uint64, max
 	removalBudget := RemovalBudget(len(input.Memories))
 	removed := 0
 	targeted := map[string]bool{}
+	open := newOpenProposals(input.Proposals, input.LaterProposals)
 
 	var kept []Operation
 	var rejected []Rejection
@@ -109,6 +91,15 @@ func Validate(submission Submission, input Input, current map[string]uint64, max
 			reject(index, op, "%s", reason)
 			continue
 		}
+		op.Covers = open.known(op.Covers)
+		if slices.ContainsFunc(op.Covers, func(id string) bool { return input.ClosedProposals[id] }) {
+			reject(index, op, "a proposal it covers was reviewed while the run ran")
+			continue
+		}
+		if reason := open.check(op); reason != "" {
+			reject(index, op, "%s", reason)
+			continue
+		}
 		if removed+removes(op) > removalBudget {
 			reject(index, op, "the run removes at most %d of the %d memories it read", removalBudget, len(input.Memories))
 			continue
@@ -131,13 +122,92 @@ func Validate(submission Submission, input Input, current map[string]uint64, max
 	return kept, rejected, validConflicts(submission.Conflicts, generations)
 }
 
-// RemovalBudget is how many of memories active memories a run may remove:
-// a quarter, and at least one.
+type openProposals struct {
+	ids      map[string]bool
+	targets  map[string][]string
+	contents map[string][]string
+	changes  map[string]bool
+}
+
+func newOpenProposals(read, later []InputProposal) openProposals {
+	open := openProposals{ids: map[string]bool{}, targets: map[string][]string{}, contents: map[string][]string{}, changes: map[string]bool{}}
+	for _, proposal := range read {
+		open.ids[proposal.ID] = true
+	}
+	for _, proposal := range append(append([]InputProposal(nil), read...), later...) {
+		for _, target := range proposal.Targets {
+			open.targets[target.MemoryID] = append(open.targets[target.MemoryID], proposal.ID)
+		}
+		if key := contentKey(proposal.Content); key != "" && proposal.Type != store.MemoryProposalTypeRetire {
+			open.contents[key] = append(open.contents[key], proposal.ID)
+		}
+		open.changes[changeKey(proposal.Type, proposal.Targets, proposal.Content)] = true
+	}
+	return open
+}
+
+func (o openProposals) known(covers []string) []string {
+	var kept []string
+	seen := map[string]bool{}
+	for _, id := range covers {
+		id = strings.TrimSpace(id)
+		if len([]rune(id)) > MaxCoveredIDChars ||
+			strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			continue
+		}
+		if o.ids[id] && !seen[id] && len(kept) < store.MaxMemoryProposalTargets {
+			seen[id] = true
+			kept = append(kept, id)
+		}
+	}
+	return kept
+}
+
+func (o openProposals) check(op Operation) string {
+	if o.changes[changeKey(proposalTypes[op.Type], op.Targets, op.Content)] {
+		return "an open proposal already proposes this change"
+	}
+	covered := make(map[string]bool, len(op.Covers))
+	for _, id := range op.Covers {
+		covered[id] = true
+	}
+	for _, target := range op.Targets {
+		for _, id := range o.targets[target.MemoryID] {
+			if !covered[id] {
+				return "a target memory already has an open proposal; cover it or leave the memory to that review"
+			}
+		}
+	}
+	if op.Type != OperationRetire {
+		for _, id := range o.contents[contentKey(op.Content)] {
+			if !covered[id] {
+				return "an open proposal already proposes this content"
+			}
+		}
+	}
+	return ""
+}
+
+func changeKey(proposalType string, targets []store.MemoryProposalTarget, content string) string {
+	if proposalType == store.MemoryProposalTypeRetire {
+		content = ""
+	}
+	keys := make([]string, 0, len(targets))
+	for _, target := range targets {
+		keys = append(keys, fmt.Sprintf("%s@%d", target.MemoryID, target.Generation))
+	}
+	slices.Sort(keys)
+	return proposalType + "|" + strings.Join(keys, ",") + "|" + contentKey(content)
+}
+
+func contentKey(content string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(content), " ")), ".")
+}
+
 func RemovalBudget(memories int) int {
 	return max(1, memories/4)
 }
 
-// removes is how many active memories an operation removes.
 func removes(op Operation) int {
 	switch op.Type {
 	case OperationMerge:
@@ -149,7 +219,6 @@ func removes(op Operation) int {
 	}
 }
 
-// targetRule returns the check of an operation type's target count.
 func targetRule(operationType string) (func(int) string, bool) {
 	switch operationType {
 	case OperationAdd:
@@ -209,9 +278,6 @@ func checkTargets(targets []store.MemoryProposalTarget, generations, current map
 	return ""
 }
 
-// distinctSources drops repeated citations and keeps the first
-// MaxMemoryProposalSources, so a model that cites one Session many times does
-// not lose an otherwise valid operation.
 func distinctSources(sources []store.MemoryProposalSource) []store.MemoryProposalSource {
 	var kept []store.MemoryProposalSource
 	seen := map[store.MemoryProposalSource]bool{}
@@ -286,7 +352,6 @@ func normalizeTags(tags []string) []string {
 	return out
 }
 
-// proposalTypes maps operations to the proposal types that apply them.
 var proposalTypes = map[string]string{
 	OperationAdd:       store.MemoryProposalTypeMemory,
 	OperationMerge:     store.MemoryProposalTypeMerge,
@@ -294,24 +359,20 @@ var proposalTypes = map[string]string{
 	OperationRetire:    store.MemoryProposalTypeRetire,
 }
 
-// ProposalID is the deterministic ID of a run's index-th proposal, so a
-// retried completion cannot create a second copy.
 func ProposalID(taskUID string, index int) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "memory-consolidation/%s/%d", taskUID, index))
 	return "mprop-" + hex.EncodeToString(sum[:16])
 }
 
-// Proposals returns one pending proposal for each kept operation, attributed
-// to the run's Task. A proposal's tags ride on a Tags: line in its
-// description, as every memory proposal's do.
 func Proposals(kept []Operation, namespace, taskName, taskUID, agentName string) []store.MemoryProposal {
 	proposals := make([]store.MemoryProposal, 0, len(kept))
 	for index, op := range kept {
-		// Applying a proposal takes its tags from the first "Tags:" line of
-		// its description. The validated tags come first, and a line in the
-		// model's reason that reads as a tag line is quoted, so only the
-		// validated tags are ever applied.
-		description := quoteTagLines(op.Reason)
+		description := op.Reason
+		if len(op.Covers) > 0 {
+			description = "The run judged these open proposals redundant with this one: " + strings.Join(op.Covers, ", ") +
+				". Check them; if they are, reject or archive them when you apply this one.\n\n" + description
+		}
+		description = strings.TrimSpace(quoteTagLines(description))
 		if len(op.Tags) > 0 {
 			tagLine := "Tags: " + strings.Join(op.Tags, ", ")
 			description = strings.TrimSpace(tagLine + "\n\n" + description)
@@ -326,8 +387,6 @@ func Proposals(kept []Operation, namespace, taskName, taskUID, agentName string)
 	return proposals
 }
 
-// NewReport returns the report of a run over input with the kept and
-// rejected operations. In Propose mode it names the proposals created.
 func NewReport(settings Settings, status string, input Input, kept []Operation, rejected []Rejection, conflicts []Conflict,
 	summary string, proposals []store.MemoryProposal) Report {
 	report := Report{
@@ -347,8 +406,6 @@ func NewReport(settings Settings, status string, input Input, kept []Operation, 
 	return report
 }
 
-// Redact applies Orka's sensitive-text redaction to every free-text field of
-// the report, which keeps model output and becomes the Task result.
 func (r *Report) Redact() {
 	for i := range r.Operations {
 		op := &r.Operations[i]
@@ -369,12 +426,6 @@ func (r *Report) Redact() {
 	r.Summary = redact.SensitiveText(r.Summary)
 }
 
-// Encode redacts the report and encodes it in at most limit bytes. Every
-// field is bounded, but text that is mostly multibyte or escaped can still
-// encode larger than a run's report may be. Encode then drops, in order, the
-// rejected operations, the conflicts, the summary, and the kept operations'
-// text, and marks the report Abridged: the kept operations' proposals keep
-// their full text, so the report loses nothing that a review needs.
 func (r *Report) Encode(limit int) ([]byte, error) {
 	r.Redact()
 	steps := []func(){
@@ -384,6 +435,11 @@ func (r *Report) Encode(limit int) ([]byte, error) {
 		func() {
 			for i := range r.Operations {
 				r.Operations[i].Title, r.Operations[i].Content, r.Operations[i].Reason, r.Operations[i].Tags = "", "", "", nil
+			}
+		},
+		func() {
+			for i := range r.Operations {
+				r.Operations[i].Covers = nil
 			}
 		},
 	}
@@ -405,20 +461,13 @@ func (r *Report) Encode(limit int) ([]byte, error) {
 	return encoded, nil
 }
 
-// Structure returns the report without any text a model wrote or a run
-// read: titles, content, reasons, tags, conflict notes and the summary. It
-// keeps each operation's type, targets and sources, each rejection's index,
-// known type and reason, which Orka writes and which name only memories the
-// run read, and the counts. A run's Task result is its structure, since
-// anyone who can read the Task can read the result; the full report needs
-// the permissions the run's inputs need.
 func (r Report) Structure() Report {
 	structure := r
 	structure.Summary = ""
 	structure.Structural = true
 	structure.Operations = make([]Operation, len(r.Operations))
 	for i, op := range r.Operations {
-		structure.Operations[i] = Operation{Type: op.Type, Targets: op.Targets, Sources: op.Sources}
+		structure.Operations[i] = Operation{Type: op.Type, Targets: op.Targets, Sources: op.Sources, Covers: op.Covers}
 	}
 	structure.Rejected = make([]Rejection, len(r.Rejected))
 	for i, rejection := range r.Rejected {
@@ -444,8 +493,6 @@ func (r Report) Structure() Report {
 	return structure
 }
 
-// quoteTagLines quotes every line of text that a proposal's apply would read
-// as its tag line, so model text never names a memory's tags.
 func quoteTagLines(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {

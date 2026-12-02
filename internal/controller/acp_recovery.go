@@ -13,6 +13,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
@@ -86,16 +87,10 @@ func acpTaskHasRestoredSourceIdentityBinding(task *corev1alpha1.Task) bool {
 	return binding != nil && binding.Task.UID != "" && binding.Task.UID != task.UID
 }
 
-// acpTaskRecoveryErrors identifies failures isolated to surviving Tasks. Store
-// initialization, epoch acquisition, and listing failures remain startup errors.
 type acpTaskRecoveryErrors struct{ error }
 
 func (e *acpTaskRecoveryErrors) Unwrap() error { return e.error }
 
-// recoverStaleAttempts classifies every old-epoch ACP attempt before the new
-// leader admits work. It resumes only states that provably crossed no prompt
-// request-write boundary and makes all potentially accepted prompts terminally
-// OutcomeUnknown without allocating a replacement attempt.
 func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	fence, err := d.Epochs.CurrentFence(ctx)
 	if err != nil {
@@ -123,9 +118,6 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	return nil
 }
 
-// scheduleStaleAttemptRecoveries retries the whole stale batch on one worker.
-// Its bounded runtime/network waits never occupy prompt admission slots, and
-// the existing active-Task map still excludes simultaneous recovery owners.
 func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, tasks []corev1alpha1.Task, fence store.ControllerEpochFence) {
 	stale := make([]*corev1alpha1.Task, 0)
 	for i := range tasks {
@@ -151,7 +143,7 @@ func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, task
 			err := d.recoverStaleCandidate(recoveryCtx, task, fence)
 			cancel()
 			d.unmarkActive(task.UID)
-			if err != nil && !errors.Is(err, context.Canceled) {
+			if _, held := errors.AsType[*taskStorageRecordHoldError](err); err != nil && !held && !errors.Is(err, context.Canceled) {
 				logf.FromContext(ctx).Error(err, "ACP Task remains blocked on epoch recovery", "namespace", task.Namespace, "task", task.Name)
 			}
 		}
@@ -194,11 +186,6 @@ func (d *ACPDispatcher) recoverStaleCandidate(ctx context.Context, candidate *co
 	return nil
 }
 
-// recoverRestoredTaskIncarnation settles a Task whose Kubernetes UID changed
-// during a clean-cluster restore. Kubernetes UIDs are incarnation fences, not
-// portable logical identifiers: all durable source records remain keyed by the
-// UID frozen in AgentExecutionBinding and are never rewritten or replayed under
-// the restored Task UID.
 func (d *ACPDispatcher) recoverRestoredTaskIncarnation(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -523,9 +510,6 @@ func (d *ACPDispatcher) settleRestoredTerminalDelivery(
 			case store.IsTerminalPromptDeliveryState(attempt.DeliveryState):
 				return attempt, nil
 			case attempt.DeliveryState == store.PromptDeliveryValidating:
-				// Publication creation precedes the Validating -> Preparing
-				// transition. A restored Validating attempt may therefore have no
-				// Publication, and can settle fail-closed without inventing one.
 			default:
 				return nil, err
 			}
@@ -643,7 +627,9 @@ func (d *ACPDispatcher) patchRestoredTaskTerminal(
 		latest.Status.Execution.LastTransitionTime = &now
 		latest.Status.Delivery = delivery.DeepCopy()
 		latest.Status.CompletionTime = &now
-		return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
+		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
+			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
+		})
 	})
 }
 
@@ -678,20 +664,27 @@ func (d *ACPDispatcher) readRecoverableTask(
 	return latest, true, nil
 }
 
-// deletingTaskRecoverable reports whether stale recovery may re-fence a
-// deleting Task. Deleting prompts are never replayed, and recovery must not
-// drop runtime cleanup authority the Task finalizer still waits on. Two cases
-// qualify:
-//   - The attempt and the Task's own execution status are still before prompt
-//     submission, and the attempt holds no RuntimeSession binding. Recovery
-//     only moves the Task to the current epoch, where admission settlement
-//     cancels the deleting Task before any runtime contact.
-//   - A standalone attempt already settled. Recovery may still need to finish
-//     its terminal projection, for example after publication failed.
 func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
-	if !taskDispatchableByACP(task) || task.Status.Execution == nil || task.Status.Execution.Attempt < 1 ||
-		acpTaskHasRestoredSourceIdentityBinding(task) || !taskScopedRuntimeSessionCleanupComplete(task) {
+	if !taskDispatchableByACP(task) || task.Status.Execution == nil || task.Status.Execution.Attempt < 1 {
 		return false, nil
+	}
+	if acpTaskHasRestoredSourceIdentityBinding(task) {
+		if meta.FindStatusCondition(task.Status.Conditions, corev1alpha1.ConditionStorageRecoveryRequired) == nil {
+			return false, nil
+		}
+		attemptID, err := promptAttemptIDFromTaskUID(task, task.Status.AgentExecutionBinding.Task.UID)
+		if err != nil {
+			return false, err
+		}
+		attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return attempt.ExecutionState == store.PromptExecutionSettling ||
+			store.IsTerminalPromptExecutionState(attempt.ExecutionState), nil
 	}
 	attemptID, err := promptAttemptIDFromTask(task)
 	if err != nil {
@@ -703,6 +696,13 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	}
 	if err != nil {
 		return false, err
+	}
+	if meta.FindStatusCondition(task.Status.Conditions, corev1alpha1.ConditionStorageRecoveryRequired) != nil &&
+		(attempt.ExecutionState == store.PromptExecutionSettling || store.IsTerminalPromptExecutionState(attempt.ExecutionState)) {
+		return true, nil
+	}
+	if !taskScopedRuntimeSessionCleanupComplete(task) {
+		return false, nil
 	}
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved,
@@ -717,9 +717,13 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
 }
 
-// acpTaskExecutionBeforeSubmission reports whether a Task's own execution
-// status is still before prompt submission. Re-fencing rewrites that state, so
-// a Task that already records a terminal or later state must keep it.
+func (d *ACPDispatcher) handOffSettledDeletingTask(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {
+	if task.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	return d.patchRecoveredTerminalEpoch(ctx, task, fence.Epoch)
+}
+
 func acpTaskExecutionBeforeSubmission(state corev1alpha1.TaskExecutionState) bool {
 	switch state {
 	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
@@ -748,9 +752,6 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	continuitySession := task.Spec.SessionRef != nil && sessionBound
-	// If the unknown-create marker could not be persisted, authenticated
-	// resident status still fences a native installation before stale-epoch
-	// pre-submission recovery can re-admit or rotate this exact Task.
 	if continuitySession && task.Status.Execution != nil && task.Status.Execution.RuntimeSessionRecreationPending &&
 		(attempt.ExecutionState == store.PromptExecutionSessionStarting || attempt.ExecutionState == store.PromptExecutionPlanned) {
 		control, err := d.Store.GetSessionControl(ctx, task.Namespace, task.Spec.SessionRef.Name)
@@ -779,6 +780,8 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 			if err := d.finalizeRecoveredTerminalSession(ctx, task, attempt, fence); err != nil {
 				return err
 			}
+		} else if err := d.recordRecoveredValidationOutcome(ctx, task, attempt); err != nil {
+			return err
 		}
 		cleanupComplete, cleanupErr := d.cleanupRecoveredTaskScopedRuntimeSession(ctx, task)
 		if cleanupErr != nil {
@@ -797,7 +800,7 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 	}
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved:
-		return d.patchRecoveredTaskReserved(ctx, task, fence.Epoch, attempt.ExecutionState == store.PromptExecutionQueued)
+		return d.patchRecoveredTaskReserved(ctx, task, attempt, fence.Epoch, attempt.ExecutionState == store.PromptExecutionQueued)
 	case store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 		digest, err := acpDomainDigest("pre-submission-recovery", map[string]any{
 			attemptIDField: attempt.ID, stateField: attempt.ExecutionState, versionField: attempt.Version, epochField: fence.Epoch,
@@ -811,7 +814,7 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		}); err != nil {
 			return err
 		}
-		return d.patchRecoveredTaskReserved(ctx, task, fence.Epoch, false)
+		return d.patchRecoveredTaskReserved(ctx, task, attempt, fence.Epoch, false)
 	case store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
 		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling:
 		if recovered, err := d.recoverJournaledPromptTerminal(ctx, task, attempt, fence); err != nil {
@@ -822,12 +825,12 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		const reason = "RuntimeLost"
 		message := "controller leadership changed after the prompt request-write boundary; outcome is unknown and was not replayed"
 		if requested := d.requestedCancellationMessage(ctx, task); requested != "" {
-			// A recorded cancel request does not prove the prompt stopped
-			// before leadership changed, so the outcome stays unknown; the
-			// request is carried in the message so it is not lost.
 			message = requested + "; " + message
 		}
 		recoveredAt := time.Now().UTC()
+		if err := d.settleRecoveredWorkspaceValidation(ctx, task, attempt.ID, fence); err != nil {
+			return err
+		}
 		if err := d.closeRecoveredPromptJournal(ctx, task, recoveredAt, message); err != nil {
 			return err
 		}
@@ -837,7 +840,10 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		if err := d.finalizeRecoveredSessionUnknown(ctx, task, fence, attempt.ID, reason); err != nil {
 			return err
 		}
-		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, reason, message)
+		if err := d.failTask(ctx, task, corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, reason, message); err != nil {
+			return err
+		}
+		return d.handOffSettledDeletingTask(ctx, task, fence)
 	case store.PromptExecutionSucceeded:
 		if err := d.recoverSucceededTaskProjection(ctx, task, attempt, fence); err != nil {
 			return err
@@ -856,10 +862,6 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 	}
 }
 
-// recoverArchivedTerminalSession recognizes completed Session deletion without
-// recreating its control, transcript, turn, or outbox rows. Only the Task's epoch
-// may advance after its immutable delivered projection and runtime retirement
-// proof both validate. Legacy deletions without that evidence remain blocked.
 func (d *ACPDispatcher) recoverArchivedTerminalSession(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -1023,14 +1025,24 @@ func (d *ACPDispatcher) reconcileRestoredJournaledPromptTerminal(
 	if err != nil {
 		return nil, err
 	}
+	journaled := evidence != nil
 	if evidence == nil {
-		evidence, err = d.recoverSettlingResultTerminal(ctx, task, attempt, identity)
+		evidence, err = d.recoverSettlingResultTerminal(ctx, task, attempt, identity, fence)
 		if err != nil || evidence == nil {
 			return attempt, err
 		}
 	}
 	switch evidence.TerminalEvent {
 	case harnessv2.EventCompleted:
+		if journaled {
+			receiptState, err := d.verifySettlingResultReceipt(ctx, task, attempt, fence)
+			if err != nil {
+				return nil, err
+			}
+			if receiptState == settlingReceiptLossAcknowledged {
+				return attempt, nil
+			}
+		}
 		if _, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return attempt, nil
@@ -1073,8 +1085,6 @@ func (d *ACPDispatcher) reconcileRestoredJournaledPromptTerminal(
 			return nil, err
 		}
 	default:
-		// Keep the same fixed status classification as the live path. Runtime
-		// diagnostics remain in their canonical journal event.
 		if err := d.transitionAttemptToFailed(
 			ctx, attempt.ID, fence, "recover-restored-journal-terminal-failed", acpPromptFailedReason, acpPromptFailedMessage,
 		); err != nil {
@@ -1111,20 +1121,33 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 	if err != nil {
 		return false, err
 	}
+	journaled := evidence != nil
 	if evidence == nil {
-		evidence, err = d.recoverSettlingResultTerminal(ctx, task, attempt, identity)
+		evidence, err = d.recoverSettlingResultTerminal(ctx, task, attempt, identity, fence)
 		if err != nil || evidence == nil {
 			return false, err
 		}
 	}
 	if evidence.TerminalEvent != harnessv2.EventCompleted {
+		if err := d.settleRecoveredWorkspaceValidation(ctx, task, attempt.ID, fence); err != nil {
+			return true, err
+		}
 		session, err := d.recoveredTaskSession(ctx, task, attempt)
 		if err != nil {
 			return true, err
 		}
-		return true, d.finishNonSuccessWithCancellationReason(
+		if err := d.finishNonSuccessWithCancellationReason(
 			ctx, task, attempt.ID, fence, session, harnessv2.Event{Type: evidence.TerminalEvent}, evidence.CancellationReason,
-		)
+		); err != nil {
+			return true, err
+		}
+		return true, d.handOffSettledDeletingTask(ctx, task, fence)
+	}
+	if journaled {
+		receiptState, err := d.verifySettlingResultReceipt(ctx, task, attempt, fence)
+		if err != nil || receiptState == settlingReceiptLossAcknowledged {
+			return false, err
+		}
 	}
 	if _, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -1175,56 +1198,178 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 	return true, d.patchRecoveredTerminalEpoch(ctx, task, fence.Epoch)
 }
 
+type settlingReceiptState int
+
+const (
+	settlingWithoutReceipt settlingReceiptState = iota
+	settlingReceiptVerified
+	settlingReceiptLossAcknowledged
+)
+
+func (d *ACPDispatcher) verifySettlingResultReceipt(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	fence store.ControllerEpochFence,
+) (settlingReceiptState, error) {
+	if attempt.ExecutionState != store.PromptExecutionSettling || attempt.Version < 2 {
+		return settlingWithoutReceipt, nil
+	}
+	receiptVersion := attempt.Version - 1
+	settledLast := attempt.LastOperationID == acpSettlingOperationID(receiptVersion)
+	validating := !settledLast && attempt.DeliveryState != store.PromptDeliveryNotRequested
+	if !settledLast && !validating {
+		return settlingWithoutReceipt, nil
+	}
+	receipts, ok := d.ResultStore.(store.PromptResultReceiptStore)
+	if !ok {
+		return settlingWithoutReceipt, fmt.Errorf("ACP settling recovery requires a result store with prompt result receipts")
+	}
+	observed := taskStorageRecordObservation{fence: fence, attempt: *attempt}
+	hold := taskStorageRecordHold{record: promptResultReceiptRecord, key: attempt.ID}
+	if settledLast {
+		hold.expected = attempt.LastOperationDigest
+	}
+	receipt, receiptErr := receipts.GetPromptResultReceipt(ctx, attempt.ID)
+	switch {
+	case receiptErr == nil:
+		if state, done, err := d.verifyPresentSettlingResultReceipt(ctx, task, attempt, receipt, receiptVersion, settledLast, validating, observed, hold); done || err != nil {
+			return state, err
+		}
+	case errors.Is(receiptErr, store.ErrNotFound):
+		if state, done, err := d.verifyMissingSettlingResultReceipt(ctx, task, attempt, receiptVersion, settledLast, observed, hold); done || err != nil {
+			return state, err
+		}
+	default:
+		return settlingWithoutReceipt, receiptErr
+	}
+	if err := d.clearTaskStorageRecordHold(ctx, task, observed); err != nil {
+		return settlingWithoutReceipt, err
+	}
+	return settlingReceiptVerified, nil
+}
+
+func (d *ACPDispatcher) verifyPresentSettlingResultReceipt(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	receipt *store.PromptResultReceipt,
+	receiptVersion int64,
+	settledLast bool,
+	validating bool,
+	observed taskStorageRecordObservation,
+	hold taskStorageRecordHold,
+) (settlingReceiptState, bool, error) {
+	version := receiptVersion
+	if validating {
+		parsed, parsedOK := acpSettlingOperationVersion(receipt.OperationID)
+		if !parsedOK || parsed >= attempt.Version {
+			hold.reason = corev1alpha1.StorageRecoveryConflictingRecordReason
+			state, err := d.settleSettlingReceiptHold(ctx, task, observed, hold)
+			return state, true, err
+		}
+		version = parsed
+	}
+	digest, err := acpSettlingTransitionDigest(attempt.ID, version, receipt.Data)
+	if err != nil {
+		return settlingWithoutReceipt, true, err
+	}
+	if receipt.Namespace != task.Namespace || receipt.TaskName != task.Name ||
+		receipt.OperationID != acpSettlingOperationID(version) || receipt.OperationDigest != digest ||
+		(settledLast && attempt.LastOperationDigest != digest) {
+		hold.reason = corev1alpha1.StorageRecoveryConflictingRecordReason
+		state, err := d.settleSettlingReceiptHold(ctx, task, observed, hold)
+		return state, true, err
+	}
+	if validating {
+		existing, getErr := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
+			return settlingWithoutReceipt, true, getErr
+		}
+		if getErr == nil {
+			if !bytes.Equal(existing, receipt.Data) {
+				hold.reason = corev1alpha1.StorageRecoveryConflictingRecordReason
+				state, err := d.settleSettlingReceiptHold(ctx, task, observed, hold)
+				return state, true, err
+			}
+			return settlingWithoutReceipt, false, nil
+		}
+	}
+	if err := d.persistTaskResult(ctx, task, receipt.Data); err != nil {
+		return settlingWithoutReceipt, true, err
+	}
+	return settlingWithoutReceipt, false, nil
+}
+
+func (d *ACPDispatcher) verifyMissingSettlingResultReceipt(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	receiptVersion int64,
+	settledLast bool,
+	observed taskStorageRecordObservation,
+	hold taskStorageRecordHold,
+) (settlingReceiptState, bool, error) {
+	matched := false
+	if settledLast {
+		result, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return settlingWithoutReceipt, true, err
+		}
+		if err == nil {
+			digest, digestErr := acpSettlingTransitionDigest(attempt.ID, receiptVersion, result)
+			if digestErr != nil {
+				return settlingWithoutReceipt, true, digestErr
+			}
+			matched = attempt.LastOperationDigest == digest
+		}
+	}
+	if !matched {
+		hold.reason = corev1alpha1.StorageRecoveryMissingRecordReason
+		state, err := d.settleSettlingReceiptHold(ctx, task, observed, hold)
+		return state, true, err
+	}
+	return settlingWithoutReceipt, false, nil
+}
+
+func acpSettlingOperationID(version int64) string {
+	return acpSettlingOperation + "-" + strconv.FormatInt(version, 10)
+}
+
+func acpSettlingOperationVersion(operationID string) (int64, bool) {
+	suffix, found := strings.CutPrefix(operationID, acpSettlingOperation+"-")
+	if !found {
+		return 0, false
+	}
+	version, err := strconv.ParseInt(suffix, 10, 64)
+	if err != nil || version < 1 {
+		return 0, false
+	}
+	return version, true
+}
+
+func (d *ACPDispatcher) settleSettlingReceiptHold(
+	ctx context.Context, task *corev1alpha1.Task, observed taskStorageRecordObservation, hold taskStorageRecordHold,
+) (settlingReceiptState, error) {
+	if err := d.settleTaskStorageRecordHold(ctx, task, observed, hold); err != nil {
+		return settlingWithoutReceipt, err
+	}
+	return settlingReceiptLossAcknowledged, nil
+}
+
 func (d *ACPDispatcher) recoverSettlingResultTerminal(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 	attempt *store.PromptAttempt,
 	identity v2eventjournal.MappedUpdateIdentity,
+	fence store.ControllerEpochFence,
 ) (*v2eventjournal.PromptTerminalEvidence, error) {
-	if attempt.ExecutionState != store.PromptExecutionSettling || attempt.Version < 2 {
+	receiptState, err := d.verifySettlingResultReceipt(ctx, task, attempt, fence)
+	if err != nil || receiptState != settlingReceiptVerified {
+		return nil, err
+	}
+	if attempt.LastOperationID != acpSettlingOperationID(attempt.Version-1) {
 		return nil, nil
-	}
-	receiptVersion := attempt.Version - 1
-	operationID := acpSettlingOperation + "-" + strconv.FormatInt(receiptVersion, 10)
-	var result []byte
-	receipts, ok := d.ResultStore.(store.PromptResultReceiptStore)
-	if !ok {
-		return nil, fmt.Errorf("ACP settling recovery requires a result store with prompt result receipts")
-	}
-	receipt, receiptErr := receipts.GetPromptResultReceipt(ctx, attempt.ID)
-	switch {
-	case receiptErr == nil:
-		digest, err := acpSettlingTransitionDigest(attempt.ID, receiptVersion, receipt.Data)
-		if err != nil {
-			return nil, err
-		}
-		if receipt.Namespace != task.Namespace || receipt.TaskName != task.Name ||
-			receipt.OperationID != operationID || receipt.OperationDigest != digest ||
-			attempt.LastOperationID != operationID || attempt.LastOperationDigest != digest {
-			return nil, nil
-		}
-		result = receipt.Data
-		if err := d.persistTaskResult(ctx, task, result); err != nil {
-			return nil, err
-		}
-	case errors.Is(receiptErr, store.ErrNotFound):
-		var err error
-		result, err = d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		digest, err := acpSettlingTransitionDigest(attempt.ID, receiptVersion, result)
-		if err != nil {
-			return nil, err
-		}
-		if attempt.LastOperationID != operationID || attempt.LastOperationDigest != digest {
-			return nil, nil
-		}
-	default:
-		return nil, receiptErr
 	}
 	if attempt.UpdatedAt.IsZero() {
 		return nil, fmt.Errorf("settling prompt attempt %s has no receipt timestamp", attempt.ID)
@@ -1282,9 +1427,6 @@ func taskScopedRuntimeSessionCleanupCompleteForUID(task *corev1alpha1.Task, task
 		task.Status.Execution.State != corev1alpha1.TaskExecutionStateOutcomeUnknown &&
 		(task.Spec.Workspace == nil || task.Spec.Workspace.Intent != corev1alpha1.WorkspaceIntentWrite) &&
 		task.Annotations[nativeCaptureIntentAnnotation] == "" && !task.Status.Execution.RuntimeSessionRecreationPending {
-		// A live read Session retains its conversation process between Tasks.
-		// Deleting Tasks must keep their frozen authority until Session cleanup
-		// has recorded an exact runtime cleanup receipt.
 		return true
 	}
 	return runtimeSessionCleanupCompleteForUID(task, taskUID)
@@ -1512,10 +1654,6 @@ func (d *ACPDispatcher) verifiedExternalRuntimeRecoveryTarget(
 	return body.ExternalRuntime, plan.Profile, mcpConfiguration, nil
 }
 
-// externalRuntimeRotatedEndpointCleanupClient reconstructs cleanup authority
-// from the immutable binding when the live AgentRuntime now points elsewhere.
-// The frozen endpoint must authenticate the exact resident runtime fence; the
-// live object remains authoritative only for the AgentRuntime UID.
 func (d *ACPDispatcher) externalRuntimeRotatedEndpointCleanupClient(
 	ctx context.Context,
 	current *corev1alpha1.AgentRuntime,
@@ -1756,8 +1894,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		return false, retirementErr
 	}
 	if retired {
-		// Session deletion persists the per-turn receipt under a separate
-		// authoritative mutation guard after this read-only retirement gate.
 		if !deleteAfterSettlement || sessionCleanup != nil {
 			return true, nil
 		}
@@ -1814,11 +1950,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			}
 			return true, nil
 		}
-		// Unknown terminal recovery on a native pool uses exact cleanup authority
-		// for every mutation (including deletion after validation), even before
-		// an epoch changes. Retained boots never get admission authority. That
-		// authority is native-only: a workspace pool keeps its current-epoch,
-		// backend-aware client and waits for a new epoch's owner otherwise.
 		retainedCleanup := pool.Spec.ExecutionWorkspace == nil && (sessionDeletion || abandonedValidationRecoveryTask(task))
 		if active.ControllerEpoch != currentFence.Epoch && !retainedCleanup {
 			return false, nil
@@ -1849,8 +1980,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 				return false, fmt.Errorf("%w: Session AgentRuntime cleanup identity changed", store.ErrConflict)
 			}
 			if !deleteAfterSettlement {
-				// Durable terminal settlement can proceed without contacting the
-				// replacement. Runtime retirement still requires its own proof.
 				return true, nil
 			}
 			return false, fmt.Errorf("%w: external AgentRuntime cleanup identity changed", store.ErrConflict)
@@ -1864,8 +1993,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		externalEndpointRotated = endpointRotated
 		observed := runtime.Status.ObservedCapabilities
 		if !endpointRotated && !agentRuntimeObservedStatusIdentityComplete(observed) {
-			// The same runtime may still own the session. Wait for a complete
-			// authenticated status identity before deciding it was replaced.
 			return false, nil
 		}
 		if !endpointRotated && (observed == nil ||
@@ -1874,9 +2001,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			if !deleteAfterSettlement {
 				return true, nil
 			}
-			// A different boot on the same AgentRuntime object cannot prove that
-			// the frozen boot deleted its RuntimeSession. Wait for exact cleanup
-			// proof instead of minting a generic receipt from identity drift.
 			return false, nil
 		}
 		currentFence, err := d.Epochs.CurrentFence(ctx)
@@ -1974,18 +2098,12 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	}
 	switch observed.State {
 	case harnessv2.RuntimeSessionStateValidating:
-		// Session deletion itself is deliberately delete-only. Normal Task
-		// recovery must first finish its abandoned local validation barrier.
-		// That recovery uses native-only retained cleanup authority, so other
-		// backends keep waiting as they did before it existed.
 		if sessionDeletion || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
 			return false, nil
 		}
 		if err := d.recoverAbandonedWorkspaceValidation(ctx, task, taskUID, target.pool); err != nil {
 			return false, err
 		}
-		// Re-observe the exact runtime after validation/finalization. Never
-		// treat a validation response as a runtime retirement receipt.
 		return false, nil
 	case harnessv2.RuntimeSessionStatePublicationPrepared:
 		if task.Spec.Workspace == nil || task.Spec.Workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
@@ -1994,9 +2112,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		deltaID := harnessv2.WorkspaceDeltaID("delta-" + execution.PromptID)
 		finalization, finalizationErr := d.runtimeSessionPublicationFinalization(ctx, publicationIDForTaskUID(task, taskUID), deltaID)
 		if errors.Is(finalizationErr, store.ErrNotFound) && abandonedValidationRecoveryTask(task) {
-			// A validation response can be lost after a delta was prepared.
-			// Resume the same canonical no-publication receipt, not a different
-			// abandonment identity derived from the Task's empty delivery.
 			finalization, finalizationErr = abandonedValidationFinalization(task, taskUID, deltaID)
 		} else if errors.Is(finalizationErr, store.ErrNotFound) && task.Status.Delivery != nil &&
 			task.Status.Delivery.Outcome != corev1alpha1.TaskDeliveryOutcomeNoChange {
@@ -2011,7 +2126,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			return false, fmt.Errorf("recover task-scoped RuntimeSession publication finalization: %w", err)
 		}
 	case harnessv2.RuntimeSessionStateFinalizing, harnessv2.RuntimeSessionStateIdle, harnessv2.RuntimeSessionStatePoisoned:
-		// Ready for exact deletion.
 	case harnessv2.RuntimeSessionStateDeleting:
 		return false, nil
 	default:
@@ -2043,8 +2157,6 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	reason := "terminal_recovery"
 	if sessionDeletion {
 		reason = "session_deleted"
-		// Status can outlive controller leadership. Pool clients do not have
-		// the external-runtime mutation hook, so recheck before exact deletion.
 		if _, err := d.externalRuntimeCleanupEpoch(ctx, sessionCleanup); err != nil {
 			return false, err
 		}
@@ -2179,7 +2291,7 @@ func (d *ACPDispatcher) validateExistingStandaloneTaskProjection(
 		return false, err
 	}
 	if task.Spec.SessionRef != nil && bound {
-		return false, nil
+		return d.validateExistingSessionTaskProjection(ctx, task, attempt)
 	}
 	projectionID := standaloneTaskTerminalProjectionID(task, int32(attempt.Key.Attempt))
 	projection, err := d.Store.GetOutboxProjection(ctx, projectionID)
@@ -2212,6 +2324,70 @@ func (d *ACPDispatcher) validateExistingStandaloneTaskProjection(
 	return true, nil
 }
 
+func (d *ACPDispatcher) validateExistingSessionTaskProjection(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+) (bool, error) {
+	if attempt.ExecutionState != store.PromptExecutionSucceeded {
+		return false, nil
+	}
+	key := store.SessionTurnKey{
+		SessionUID: attempt.SessionUID, LeaseGeneration: attempt.SessionLeaseGeneration,
+		TaskUID: attempt.Key.TaskUID, Attempt: attempt.Key.Attempt, PromptID: attempt.Key.PromptID,
+	}
+	turnID, err := key.CanonicalID()
+	if err != nil {
+		return false, nil
+	}
+	turn, err := d.Store.GetSessionTurn(ctx, turnID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if turn.State != store.SessionTurnFinalized || turn.ProjectionID == "" {
+		return false, nil
+	}
+	if turn.PromptAttemptID != attempt.ID {
+		return false, fmt.Errorf("%w: SessionTurn %q belongs to another PromptAttempt", store.ErrConflict, turn.ID)
+	}
+	projection, err := d.Store.GetOutboxProjection(ctx, turn.ProjectionID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if projection.AggregateKind != "SessionTurn" || projection.AggregateID != turn.ID ||
+		projection.ProjectionKind != taskTerminalProjectionKind || turn.ProjectionKind != projection.ProjectionKind ||
+		projection.PayloadDigest != turn.ProjectionDigest {
+		return false, fmt.Errorf("%w: Session terminal projection %q has mismatched identity", store.ErrConflict, turn.ProjectionID)
+	}
+	var payload taskTerminalProjection
+	if err := json.Unmarshal(projection.Payload, &payload); err != nil {
+		return false, fmt.Errorf("decode Session terminal projection %q: %w", turn.ProjectionID, err)
+	}
+	if payload.Namespace != task.Namespace || payload.Task != task.Name || payload.TaskUID != string(task.UID) || int64(payload.Attempt) != attempt.Key.Attempt {
+		return false, fmt.Errorf("%w: Session terminal projection %q payload identity does not match its Task", store.ErrConflict, turn.ProjectionID)
+	}
+	projectedDelivery := store.PromptDeliveryNotRequested
+	if payload.Delivery != nil {
+		projectedDelivery = store.PromptDeliveryState(payload.Delivery.State)
+	}
+	if string(payload.Execution.State) != string(attempt.ExecutionState) || projectedDelivery != attempt.DeliveryState {
+		return false, nil
+	}
+	latest := &corev1alpha1.Task{}
+	if err := d.Client.Get(ctx, clientObjectKey(task), latest); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return latest.UID == task.UID && latest.Status.Phase == payload.Phase &&
+		latest.Status.Execution != nil && latest.Status.Execution.State == payload.Execution.State &&
+		latest.Status.Delivery != nil && store.PromptDeliveryState(latest.Status.Delivery.State) == projectedDelivery, nil
+}
+
 func (d *ACPDispatcher) patchRecoveredTerminalEpoch(ctx context.Context, task *corev1alpha1.Task, epoch int64) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -2223,11 +2399,21 @@ func (d *ACPDispatcher) patchRecoveredTerminalEpoch(ctx context.Context, task *c
 			return nil
 		}
 		latest.Status.Execution.ControllerEpoch = epoch
-		return d.Client.Status().Update(ctx, latest)
+		released, err := d.releaseSettledTaskStorageHold(ctx, latest)
+		if err != nil {
+			return err
+		}
+		update := func(ctx context.Context) error {
+			return d.Client.Status().Update(ctx, latest)
+		}
+		if released {
+			return d.Epochs.AdmitWork(ctx, update)
+		}
+		return update(ctx)
 	})
 }
 
-func (d *ACPDispatcher) patchRecoveredTaskReserved(ctx context.Context, task *corev1alpha1.Task, epoch int64, keepQueued bool) error {
+func (d *ACPDispatcher) patchRecoveredTaskReserved(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, epoch int64, keepQueued bool) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &corev1alpha1.Task{}
@@ -2244,9 +2430,11 @@ func (d *ACPDispatcher) patchRecoveredTaskReserved(ctx context.Context, task *co
 			latest.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 		}
 		latest.Status.Execution.ControllerEpoch = epoch
-		latest.Status.Execution.RuntimeInstanceID = ""
-		latest.Status.Execution.RuntimeSessionUID = ""
-		latest.Status.Execution.RuntimeSessionGeneration = 0
+		if latest.Spec.SessionRef != nil || !taskScopedRuntimeSessionReleasedUnretired(latest, attempt) {
+			latest.Status.Execution.RuntimeInstanceID = ""
+			latest.Status.Execution.RuntimeSessionUID = ""
+			latest.Status.Execution.RuntimeSessionGeneration = 0
+		}
 		latest.Status.Execution.Reason = acpControllerRestartRecoveredReason
 		latest.Status.Execution.Message = acpControllerRestartRecoveredMessage
 		latest.Status.Execution.LastTransitionTime = nowMeta()
@@ -2346,11 +2534,6 @@ func (d *ACPDispatcher) recoveredTaskSession(ctx context.Context, task *corev1al
 	}, nil
 }
 
-// recoveredRuntimeSessionBinding rebuilds the RuntimeSession binding of a
-// recovered Task from its durable execution status so recovery-owned
-// settlement carries the same generation and digests the live path recorded.
-// A Task whose status never bound a RuntimeSession yields the identity-only
-// binding, which callers must not treat as a reusable live binding.
 func recoveredRuntimeSessionBinding(task *corev1alpha1.Task, sessionUID string) ACPRuntimeSessionBinding {
 	if binding, err := runtimeSessionBindingFromTaskStatus(task, sessionUID, "", "", ""); err == nil && binding != nil && binding.Generation > 0 {
 		return *binding
@@ -2450,6 +2633,69 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 	return finalizeErr
 }
 
+const (
+	acpRecoveredWorkspaceLostOperation = "controller-restart-workspace-lost"
+	acpRecoveredWorkspaceLostMessage   = "runtime workspace was lost before durable validation completed"
+	acpRecoveredWorkspaceLostReason    = corev1alpha1.TaskDeliveryReason("RuntimeWorkspaceLost")
+)
+
+func (d *ACPDispatcher) settleRecoveredWorkspaceValidation(
+	ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence,
+) error {
+	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		return err
+	}
+	switch attempt.DeliveryState {
+	case store.PromptDeliveryValidating:
+		if err := d.transitionDelivery(ctx, attemptID, fence, store.PromptDeliveryValidating, store.PromptDeliveryConflict,
+			acpRecoveredWorkspaceLostOperation, acpRecoveredWorkspaceLostMessage); err != nil {
+			return err
+		}
+	case store.PromptDeliveryConflict:
+	default:
+		return nil
+	}
+	if task.Status.Delivery != nil && task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateDeliveryConflict {
+		return nil
+	}
+	status := corev1alpha1.TaskDeliveryStatus{
+		State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+		Reason: acpRecoveredWorkspaceLostReason, Message: acpRecoveredWorkspaceLostMessage, LastTransitionTime: nowMeta(),
+	}
+	if err := d.patchDeliveryStatus(ctx, task, status); err != nil {
+		return err
+	}
+	recorded := taskDeliveryStatusForKubernetes(task, status)
+	task.Status.Delivery = &recorded
+	return nil
+}
+
+func (d *ACPDispatcher) recordRecoveredValidationOutcome(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt,
+) error {
+	if task.Status.Execution == nil || task.Status.Execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown ||
+		attempt.ExecutionState != store.PromptExecutionOutcomeUnknown || !abandonedValidationDelivery(attempt, task) {
+		return nil
+	}
+	exists, err := d.validateExistingStandaloneTaskProjection(ctx, task, attempt)
+	if err != nil || exists {
+		return err
+	}
+	if err := d.recoverMissingStandaloneTerminalProjection(ctx, task, attempt); err != nil {
+		return err
+	}
+	latest := &corev1alpha1.Task{}
+	if err := uncachedReader(d.APIReader, d.Client).Get(ctx, client.ObjectKeyFromObject(task), latest); err != nil {
+		return err
+	}
+	if latest.UID != task.UID {
+		return fmt.Errorf("%w: Task identity changed while recovery recorded its outcome", store.ErrConflict)
+	}
+	latest.DeepCopyInto(task)
+	return nil
+}
+
 func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence) error {
 	if _, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name); err != nil {
 		return err
@@ -2461,7 +2707,7 @@ func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task
 		switch attempt.DeliveryState {
 		case store.PromptDeliveryValidating:
 			if err := d.transitionDelivery(ctx, attempt.ID, fence, store.PromptDeliveryValidating, store.PromptDeliveryConflict,
-				"controller-restart-workspace-lost", "runtime workspace was lost before durable validation completed"); err != nil {
+				acpRecoveredWorkspaceLostOperation, acpRecoveredWorkspaceLostMessage); err != nil {
 				return err
 			}
 			updatedAttempt, err := d.Store.GetPromptAttempt(ctx, attempt.ID)
@@ -2474,7 +2720,7 @@ func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task
 			}
 			status := corev1alpha1.TaskDeliveryStatus{
 				State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-				Reason: "RuntimeWorkspaceLost", Message: "runtime workspace was lost before durable validation completed", LastTransitionTime: nowMeta(),
+				Reason: acpRecoveredWorkspaceLostReason, Message: acpRecoveredWorkspaceLostMessage, LastTransitionTime: nowMeta(),
 			}
 			return d.failTaskForDelivery(ctx, task, status, status.Message)
 		case store.PromptDeliveryPreparing, store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying:
@@ -2553,9 +2799,6 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 
 func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, epoch int64) error {
 	if attempt.ExecutionState == store.PromptExecutionSucceeded {
-		// The live settlement may have committed its projection before the
-		// terminal Task status reached this recovery pass. Preserve that record's
-		// message and delivery evidence instead of rebuilding a different payload.
 		if exists, err := d.validateExistingStandaloneTaskProjection(ctx, task, attempt); err != nil || exists {
 			return err
 		}
@@ -2568,14 +2811,8 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 			store.PromptDeliveryVerifiedExact, store.PromptDeliveryDeliveredSuperseded:
 			return d.completeSuccessWithDelivery(ctx, task, *status, "ACP task settled from the durable attempt record after the live settlement was interrupted")
 		case store.PromptDeliveryCancelledBeforePublish:
-			// Match the live settlement and restoredTaskPhase: a publication
-			// cancelled before push settles the Task as Cancelled, not Failed.
 			return d.cancelTaskAfterExecution(ctx, task, *status, "publication cancelled before push during recovery")
 		default:
-			// The authoritative attempt settles the Task; it may reach this
-			// path after a controller restart or when the live settlement
-			// was interrupted, so the message must not claim a restart and
-			// should carry the delivery failure the user needs to act on.
 			message := "ACP delivery failed"
 			if detail := strings.TrimSpace(status.Message); detail != "" {
 				message += ": " + detail

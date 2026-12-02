@@ -16,6 +16,7 @@ import (
 
 	"github.com/orka-agents/orka/internal/llm"
 	_ "github.com/orka-agents/orka/internal/llm/anthropic"
+	"github.com/orka-agents/orka/internal/llm/anthropic/anthropictest"
 	_ "github.com/orka-agents/orka/internal/llm/openai"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
@@ -212,7 +213,6 @@ func TestUsageOpenAIResponsesTerminalAccounting(t *testing.T) {
 						return
 					}
 					if !body.Stream {
-						// Discovery must succeed so the terminal event reaches the SDK stream.
 						w.Header().Set("Content-Type", "application/json")
 						_, _ = fmt.Fprint(w, `{"id":"probe","object":"response","status":"completed","model":"requested-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"probe"}]}]}`)
 						return
@@ -267,7 +267,6 @@ func TestUsageOpenAIResponsesTerminalAccounting(t *testing.T) {
 					require.Equal(t, "openai", terminal.Provider)
 					require.Equal(t, tt.completeness == "complete", terminal.UsageReported)
 				}
-				// One discovery call and one stream, including invalid accounting.
 				require.EqualValues(t, 2, requests.Load())
 				got := report()
 				require.Equal(t, 2, got.Summary.Calls)
@@ -326,8 +325,6 @@ func TestUsageOpenAIRejectsCacheBreakdownsExceedingInput(t *testing.T) {
 					}
 					response := map[string]any{"id": "response", "object": "response", "status": "completed", "model": "served-model",
 						"output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "ok"}}}}}
-					// The Responses stream first probes support with a unary call.
-					// Keep the probe unavailable so only the stream supplies bad counts.
 					if !streaming || body.Stream {
 						response["usage"] = map[string]any{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": map[string]any{"cached_tokens": 100}}
 					}
@@ -416,6 +413,30 @@ func TestUsageStreamFailureAndCancellationPreserveInput(t *testing.T) {
 				wantStatus = store.UsageStatusCancelled
 			}
 			require.Equal(t, wantStatus, got.Works[0].Tasks[0].Measurements[0].Status)
+		})
+	}
+}
+
+func TestUsageCompleteFailurePreservesInput(t *testing.T) {
+	for _, truncated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("truncated=%t", truncated), func(t *testing.T) {
+			ctx, report := usageFixture(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, "event: message_start\ndata: "+`{"type":"message_start","message":{"id":"message","type":"message","role":"assistant","model":"served-model","usage":{"input_tokens":100,"output_tokens":0,"cache_read_input_tokens":10}}}`+"\n\n")
+				if !truncated {
+					_, _ = fmt.Fprint(w, "event: error\ndata: "+`{"type":"error","error":{"type":"invalid_request_error","message":"fixture failure"}}`+"\n\n")
+				}
+			}))
+			t.Cleanup(server.Close)
+			provider, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL})
+			require.NoError(t, err)
+			_, err = provider.Complete(ctx, usageRequest())
+			require.Error(t, err)
+			got := report()
+			require.EqualValues(t, 110, got.Summary.TotalTokens)
+			require.Equal(t, "partial", got.Summary.Completeness)
+			require.Equal(t, store.UsageStatusFailed, got.Works[0].Tasks[0].Measurements[0].Status)
 		})
 	}
 }
@@ -546,8 +567,7 @@ func TestUsagePersistenceFailureDoesNotRepeatProviderCall(t *testing.T) {
 							_, _ = fmt.Fprint(w, "event: message_delta\ndata: "+`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`+"\n\n")
 							return
 						}
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = fmt.Fprint(w, `{"id":"message","type":"message","role":"assistant","model":"served-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":20}}`)
+						_ = anthropictest.WriteMessage(w, `{"id":"message","type":"message","role":"assistant","model":"served-model","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":20}}`)
 					}))
 					t.Cleanup(server.Close)
 					provider, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/primary/"})

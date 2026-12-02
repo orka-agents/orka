@@ -37,8 +37,6 @@ func newConsolidationFixture(t *testing.T, consolidation *corev1alpha1.MemoryCon
 	return newConsolidationFixtureWith(t, consolidation, nil)
 }
 
-// movedCursorStore refuses its first begins as if another run moved the
-// cursor while the run read its inputs.
 type movedCursorStore struct {
 	store.MemoryConsolidationStore
 	refusals int
@@ -56,8 +54,6 @@ func (s *movedCursorStore) BeginMemoryConsolidationRun(ctx context.Context, run 
 func newConsolidationFixtureWith(t *testing.T, consolidation *corev1alpha1.MemoryConsolidationSpec,
 	wrap func(store.MemoryConsolidationStore) store.MemoryConsolidationStore) consolidationFixture {
 	t.Helper()
-	// A run's window ends a commit grace before now; begin as if that long
-	// passed after the test wrote its Sessions.
 	previous := memoryConsolidationNow
 	memoryConsolidationNow = func() time.Time { return time.Now().Add(memoryconsolidation.WindowCommitGrace + 5*time.Second) }
 	t.Cleanup(func() { memoryConsolidationNow = previous })
@@ -230,7 +226,6 @@ func TestMemoryConsolidationValidatesAgainstWhatTheRunRead(t *testing.T) {
 	var begin memoryconsolidation.BeginResponse
 	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begin))
 
-	// While the model works, a cited Session moves on and a target is edited.
 	require.NoError(t, f.store.AppendMessages(t.Context(), "default", "session-0", []store.SessionMessage{
 		{ID: "session-0-later", Role: "user", Content: "A later turn"}}))
 	edited, err := f.store.GetMemory(t.Context(), "default", "mem-c")
@@ -276,8 +271,6 @@ func TestMemoryConsolidationRefusesARevokedWorker(t *testing.T) {
 	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begun))
 	require.NotNil(t, begun.Input)
 
-	// Kubernetes still shows the Job running; only the store knows it was
-	// revoked.
 	require.NoError(t, f.store.RevokeTaskJob(t.Context(), store.TaskJobIdentity{Namespace: "default", TaskUID: "task-uid", JobUID: "job-uid"}))
 	require.Equal(t, http.StatusForbidden, f.post(t, "begin", struct{}{}, nil), "a revoked worker reads no transcripts")
 	submission := memoryconsolidation.Submission{Operations: []memoryconsolidation.Operation{{Type: memoryconsolidation.OperationAdd,
@@ -374,4 +367,117 @@ func TestMemoryConsolidationReportsAWindowCutPastMaxLookback(t *testing.T) {
 	require.Equal(t, http.StatusOK, f.post(t, "complete", memoryconsolidation.Submission{Operations: []memoryconsolidation.Operation{}}, &report))
 	require.NotNil(t, report.WindowCutFrom, "and so does its report")
 	require.True(t, old.Equal(*report.WindowCutFrom))
+}
+
+func TestMemoryConsolidationDoesNotRepeatAnOpenProposal(t *testing.T) {
+	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose, MinNewSessions: new(int32(1))})
+	f.seedSessions(t, 1)
+	for _, id := range []string{"mem-a", "mem-b", "mem-c", "mem-d"} {
+		require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: id, Namespace: "default", Content: "Release with make test"}))
+	}
+	require.NoError(t, f.store.CreateMemoryProposal(t.Context(), &store.MemoryProposal{ID: "earlier-run", Namespace: "default",
+		Type: store.MemoryProposalTypeSupersede, Title: "Release with e2e", Content: "Release with make test and e2e.",
+		Targets: []store.MemoryProposalTarget{{MemoryID: "mem-a", Generation: 1}}}))
+	require.NoError(t, f.store.CreateMemoryProposal(t.Context(), &store.MemoryProposal{ID: "remembered", Namespace: "default",
+		Type: store.MemoryProposalTypeMemory, Title: "Tagging", Content: "Tag releases after make test."}))
+
+	var begin memoryconsolidation.BeginResponse
+	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begin))
+	require.NotNil(t, begin.Input)
+	read := map[string]bool{}
+	for _, proposal := range begin.Input.Proposals {
+		read[proposal.ID] = true
+	}
+	require.Equal(t, map[string]bool{"earlier-run": true, "remembered": true}, read)
+
+	source := []store.MemoryProposalSource{{SessionName: "session-0"}}
+	var report memoryconsolidation.Report
+	require.Equal(t, http.StatusOK, f.post(t, "complete", memoryconsolidation.Submission{Operations: []memoryconsolidation.Operation{
+		{Type: "supersede", Content: "Release with make test and the e2e suite.", Sources: source,
+			Targets: []store.MemoryProposalTarget{{MemoryID: "mem-a", Generation: 1}}},
+		{Type: "add", Content: "tag releases after make test", Sources: source},
+		{Type: "merge", Content: "Release with make test, then tag it.", Sources: source, Covers: []string{"remembered"},
+			Targets: []store.MemoryProposalTarget{{MemoryID: "mem-b", Generation: 1}, {MemoryID: "mem-c", Generation: 1}}},
+	}}, &report))
+	require.Len(t, report.Operations, 1)
+	require.Equal(t, []string{"remembered"}, report.Operations[0].Covers)
+	require.Len(t, report.Rejected, 2, "the earlier run's supersede and the remembered fact are not proposed again")
+	require.Len(t, report.ProposalIDs, 1)
+	proposal, err := f.store.GetMemoryProposal(t.Context(), "default", report.ProposalIDs[0])
+	require.NoError(t, err)
+	require.Contains(t, proposal.Description, "redundant with this one: remembered.")
+}
+
+func TestMemoryConsolidationReportsALaterProposalReloadThatReachedItsLimit(t *testing.T) {
+	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{MinNewSessions: new(int32(1))})
+	f.seedSessions(t, 1)
+	var begin memoryconsolidation.BeginResponse
+	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begin))
+	require.False(t, begin.Input.Truncated)
+	for i := range memoryconsolidation.MaxInputProposals {
+		require.NoError(t, f.store.CreateMemoryProposal(t.Context(), &store.MemoryProposal{ID: fmt.Sprintf("later-%d", i), Namespace: "default",
+			Type: store.MemoryProposalTypeMemory, Title: "Later", Content: fmt.Sprintf("fact %d", i)}))
+	}
+	var report memoryconsolidation.Report
+	require.Equal(t, http.StatusOK, f.post(t, "complete", memoryconsolidation.Submission{Operations: []memoryconsolidation.Operation{}}, &report))
+	require.True(t, report.InputTruncated, "the later proposals a full reload left out were not checked")
+}
+
+func TestMemoryConsolidationDoesNotCoverAProposalReviewedWhileItRan(t *testing.T) {
+	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose, MinNewSessions: new(int32(1))})
+	f.seedSessions(t, 1)
+	require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: "mem-go", Namespace: "default", Content: "Use Go 1.24."}))
+	require.NoError(t, f.store.CreateMemoryProposal(t.Context(), &store.MemoryProposal{ID: "remembered", Namespace: "default",
+		Type: store.MemoryProposalTypeMemory, Title: "Go", Content: "Use Go 1.26."}))
+	var begin memoryconsolidation.BeginResponse
+	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begin))
+	require.Len(t, begin.Input.Proposals, 1)
+	require.NoError(t, f.store.ArchiveMemoryProposal(t.Context(), "default", "remembered"))
+
+	var report memoryconsolidation.Report
+	require.Equal(t, http.StatusOK, f.post(t, "complete", memoryconsolidation.Submission{Operations: []memoryconsolidation.Operation{
+		{Type: "supersede", Content: "Use Go 1.26 for every build.", Covers: []string{"remembered"},
+			Targets: []store.MemoryProposalTarget{{MemoryID: "mem-go", Generation: 1}}},
+	}}, &report))
+	require.Empty(t, report.Operations)
+	require.Len(t, report.Rejected, 1)
+	require.Empty(t, report.ProposalIDs)
+}
+
+func TestMemoryConsolidationSubmissionCannotSetServerOwnedFields(t *testing.T) {
+	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
+	f.seedSessions(t, 5)
+	for _, id := range []string{"mem-a", "mem-b"} {
+		require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: id, Namespace: "default", Content: "Release with make test"}))
+	}
+	var begin memoryconsolidation.BeginResponse
+	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, &begin))
+
+	submission := map[string]any{"summary": "Two memories say the same thing.", "operations": []any{map[string]any{
+		"type": "merge", "title": "Release checklist", "content": "Run make test, then tag the release.", "reason": "Duplicates",
+		"targets": []any{map[string]any{"memoryId": "mem-a", "generation": 1}, map[string]any{"memoryId": "mem-b", "generation": 1}},
+		"sources": []any{map[string]any{"sessionName": "session-0", "messageId": "session-0-assistant"}},
+		"id":      "mprop-chosen", "namespace": "other", "taskName": "other-task", "agentName": "other-agent",
+		"status": "applied", "reviewer": "forged", "reviewNote": "forged", "reviewedAt": "2026-01-01T00:00:00Z",
+		"appliedMemoryId": "mem-a", "appliedBy": "forged", "appliedAt": "2026-01-01T00:00:00Z",
+		"source": store.MemorySourceProposal, "sourceProposalId": "mprop-chosen",
+	}}}
+	var report memoryconsolidation.Report
+	require.Equal(t, http.StatusOK, f.post(t, "complete", submission, &report))
+	require.Equal(t, []string{memoryconsolidation.ProposalID("task-uid", 0)}, report.ProposalIDs)
+
+	proposal, err := f.store.GetMemoryProposal(t.Context(), "default", report.ProposalIDs[0])
+	require.NoError(t, err)
+	require.Equal(t, "default", proposal.Namespace)
+	require.Equal(t, "task-a", proposal.TaskName)
+	require.Equal(t, "curator", proposal.AgentName)
+	require.Equal(t, store.MemoryProposalStatusPending, proposal.Status)
+	require.Empty(t, proposal.Reviewer)
+	require.Empty(t, proposal.ReviewNote)
+	require.Nil(t, proposal.ReviewedAt)
+	require.Empty(t, proposal.AppliedMemoryID)
+	require.Empty(t, proposal.AppliedBy)
+	require.Nil(t, proposal.AppliedAt)
+	_, err = f.store.GetMemoryProposal(t.Context(), "default", "mprop-chosen")
+	require.ErrorIs(t, err, store.ErrNotFound)
 }

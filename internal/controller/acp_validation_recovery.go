@@ -18,9 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// recoverAbandonedWorkspaceValidation always constructs the exact, epoch-guarded
-// cleanup transport, including when the runtime and owner epochs still match.
-// The ordinary admission client must never carry these recovery mutations.
 func (d *ACPDispatcher) recoverAbandonedWorkspaceValidation(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID, pool *corev1alpha1.RuntimePool) error {
 	if d.Epochs == nil {
 		return fmt.Errorf("%w: abandoned validation requires current cleanup ownership", store.ErrConflict)
@@ -36,12 +33,6 @@ func (d *ACPDispatcher) recoverAbandonedWorkspaceValidation(ctx context.Context,
 	return d.finishAbandonedWorkspaceValidation(ctx, task, taskUID, runtimeClient, runtimeFence)
 }
 
-// finishAbandonedWorkspaceValidation finishes the existing validation barrier
-// when a native prompt completed after its controller lost the result. It never
-// upgrades that Task's durable terminal outcome, fetches/clones a repository,
-// publishes a delta, or invents runtime retirement evidence. Destructive cleanup
-// still requires the normal exact-session DELETE and its authenticated receipt.
-//
 //nolint:gocyclo // Keep the terminal-authority checks and ordered non-publishing recovery steps in one auditable path.
 func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID,
@@ -70,8 +61,7 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 		attempt.BindingDigest != binding.BindingDigest || attempt.SnapshotDigest != binding.Snapshot.Digest ||
 		attempt.RuntimeInstanceID != execution.RuntimeInstanceID ||
 		corev1alpha1.TaskExecutionState(attempt.ExecutionState) != execution.State ||
-		attempt.DeliveryState != store.PromptDeliveryNotRequested || task.Status.Delivery == nil ||
-		task.Status.Delivery.State != corev1alpha1.TaskDeliveryStateNotRequested {
+		!abandonedValidationDelivery(attempt, task) {
 		return fmt.Errorf("%w: abandoned validation does not match the terminal Task attempt", store.ErrConflict)
 	}
 	if runtimeFence.RuntimeInstanceID != harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID) || runtimeFence.SupervisorBootID != harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID) ||
@@ -132,9 +122,6 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 		return fmt.Errorf("validate abandoned workspace: %w", err)
 	}
 	if delta.Delta.State == harnessv2.WorkspaceDeltaPrepared {
-		// Only local, unexported work is abandoned. A published/in-flight
-		// publication cannot reach this path: its durable delivery state is
-		// not NotRequested and its runtime is no longer Validating.
 		finalization, err := abandonedValidationFinalization(task, taskUID, delta.Delta.DeltaID)
 		if err != nil {
 			return err
@@ -149,9 +136,6 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	return requireAgentRuntimeRecoveryFence(ctx, d.Store, fence)
 }
 
-// recoveredValidationWorkspace reconstructs only a previously committed
-// workspace baseline. Its digest must equal the admitted runtime binding. A
-// deleted branch, changed Agent, or expired Git credential is not consulted.
 func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *corev1alpha1.Task, taskUID types.UID) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
 	fail := func(err error) (harnessv2.WorkspaceBaseline, harnessv2.WorkspaceSpec, error) {
 		return harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceSpec{}, err
@@ -214,7 +198,14 @@ func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *
 		return fail(err)
 	}
 	digest, err = acpRuntimeWorkspaceBindingDigest(sourceRef, workspace)
-	if err != nil || digest != task.Status.Execution.RuntimeSessionWorkspaceDigest {
+	if err != nil {
+		return fail(fmt.Errorf("%w: recovered baseline differs from the frozen runtime workspace", store.ErrConflict))
+	}
+	frozenDigest := task.Status.Execution.RuntimeSessionWorkspaceDigest
+	if frozenDigest == "" && body.SessionRef == nil {
+		return baseline, workspace, nil
+	}
+	if digest != frozenDigest {
 		return fail(fmt.Errorf("%w: recovered baseline differs from the frozen runtime workspace", store.ErrConflict))
 	}
 	return baseline, workspace, nil
@@ -245,10 +236,6 @@ func readCommittedWorkspacePreparation(ctx context.Context, effects store.Extern
 		return fmt.Errorf("%w: workspace preparation has trailing JSON", store.ErrConflict)
 	}
 	if effect.ResponseDigest != store.CanonicalBytesDigest(effect.Response) {
-		// The producer commits json.Marshal(WorkspacePrepareResponse), but
-		// Kubernetes stores this field as JSON and may reorder object keys.
-		// Reconstruct that exact, closed producer schema rather than dropping
-		// digest verification or accepting arbitrary semantic normalization.
 		original, err := json.Marshal(into)
 		if err != nil || effect.ResponseDigest != store.CanonicalBytesDigest(original) {
 			return fmt.Errorf("%w: workspace preparation evidence is missing or corrupt", store.ErrConflict)
@@ -265,5 +252,34 @@ func abandonedValidationFinalization(task *corev1alpha1.Task, taskUID types.UID,
 }
 
 func abandonedValidationRecoveryTask(task *corev1alpha1.Task) bool {
-	return task != nil && task.Status.Execution != nil && task.Status.Execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown && task.Status.Delivery != nil && task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested
+	return task != nil && task.Status.Execution != nil && task.Status.Execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown &&
+		abandonedValidationTaskDelivery(task)
+}
+
+func abandonedValidationTaskDelivery(task *corev1alpha1.Task) bool {
+	if task == nil || task.Status.Delivery == nil {
+		return false
+	}
+	return task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested ||
+		(task.Status.Execution != nil && task.Status.Execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown &&
+			recoveredValidationConflict(task.Status.Delivery))
+}
+
+func abandonedValidationDelivery(attempt *store.PromptAttempt, task *corev1alpha1.Task) bool {
+	if attempt == nil || task == nil || task.Status.Delivery == nil {
+		return false
+	}
+	switch attempt.DeliveryState {
+	case store.PromptDeliveryNotRequested:
+		return task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested
+	case store.PromptDeliveryConflict:
+		return attempt.ExecutionState == store.PromptExecutionOutcomeUnknown && recoveredValidationConflict(task.Status.Delivery)
+	default:
+		return false
+	}
+}
+
+func recoveredValidationConflict(delivery *corev1alpha1.TaskDeliveryStatus) bool {
+	return delivery != nil && delivery.State == corev1alpha1.TaskDeliveryStateDeliveryConflict &&
+		delivery.Outcome == corev1alpha1.TaskDeliveryOutcomeDeliveryConflict && delivery.Reason == acpRecoveredWorkspaceLostReason
 }

@@ -28,35 +28,28 @@ export function AgentCreateForm() {
   const [name, setName] = useState('')
   const [mode, setMode] = useState<'ai' | 'runtime'>('ai')
 
-  // Native AI agents reference a Provider resource in the Agent's namespace.
   const [provider, setProvider] = useState('')
   const [providerMissing, setProviderMissing] = useState(false)
   const [model, setModel] = useState('')
-  const [temperature, setTemperature] = useState('0.7')
+  const [temperature, setTemperature] = useState('')
   const [contextWindow, setContextWindow] = useState('')
   const [maxTokens, setMaxTokens] = useState('')
   const [secretRef, setSecretRef] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('')
   const [soul, setSoul] = useState('')
 
-  // ACP runtime mode selects either an Orka-managed profile or a registered v2 runtime.
   const [runtimeSource, setRuntimeSource] = useState<'built-in' | 'external'>('built-in')
   const [runtimeType, setRuntimeType] = useState<BuiltInAgentRuntimeType>('claude')
   const [runtimeRef, setRuntimeRef] = useState('')
 
   const selectedProvider = providers.find((p) => p.name === provider)
 
-  // Model, token, and runtime fields mean different things per mode (the
-  // native max-tokens field and OpenCode's output limit share state), so a
-  // mode switch starts the mode-specific fields over instead of carrying them.
-  // The role and soul apply to native AI and built-in runtimes alike, so they
-  // carry over.
   const handleModeChange = (value: string) => {
     setMode(value as 'ai' | 'runtime')
     setProvider('')
     setProviderMissing(false)
     setModel('')
-    setTemperature('0.7')
+    setTemperature('')
     setContextWindow('')
     setMaxTokens('')
     setRuntimeSource('built-in')
@@ -69,7 +62,6 @@ export function AgentCreateForm() {
 
     const trimmedModel = model.trim()
     if (mode === 'ai') {
-      // The pick must still be listed: a namespace switch leaves a stale name.
       if (!selectedProvider) {
         setProviderMissing(true)
         return
@@ -137,7 +129,6 @@ export function AgentCreateForm() {
 
     if (mode === 'ai') {
       spec.providerRef = { name: provider }
-      // An omitted model name inherits the Provider's defaultModel.
       const modelConfig = {
         ...(trimmedModel ? { name: trimmedModel } : {}),
         ...(temperature ? { temperature: Number(temperature) } : {}),
@@ -271,6 +262,7 @@ export function AgentCreateForm() {
                   <div className="space-y-2">
                     <label htmlFor="agent-temperature" className="text-sm font-medium">Temperature</label>
                     <Input id="agent-temperature" type="number" step="any" min="0" max="2" value={temperature} onChange={(e) => setTemperature(e.target.value)} />
+                    <p className="text-xs text-muted-foreground">Leave empty to use the model&apos;s default. Claude Opus 4.7 and later models don&apos;t accept a temperature, so Orka doesn&apos;t send one.</p>
                   </div>
                   <div className="space-y-2">
                     <label htmlFor="agent-max-tokens" className="text-sm font-medium">Max Tokens</label>

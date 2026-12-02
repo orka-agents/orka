@@ -414,9 +414,6 @@ func TestKubernetesResolverEnforcesGatewayTLSCredentialAuthority(t *testing.T) {
 	}
 }
 
-// The policy a caller checked against the dispatched configuration is the
-// only one resolution may inject under; any other object or generation is
-// refused rather than executed under a configuration never checked.
 func TestKubernetesResolverRefusesPolicyChangedAfterCheck(t *testing.T) {
 	scheme := resolverScheme(t)
 	policy := readyPolicy("direct", corev1alpha1.OutboundAccessPolicySpec{Direct: &corev1alpha1.DirectOutboundAccess{
@@ -455,15 +452,14 @@ func TestKubernetesResolverRefusesPolicyChangedAfterCheck(t *testing.T) {
 	}
 }
 
-// Tool execution revalidates references with the worker's own resolver: the
-// AI worker may exchange its own platform-marked ServiceAccount, but no other.
-func TestKubernetesResolverTokenRequesterMayUseOnlyItsOwnPlatformAccount(t *testing.T) {
+func TestKubernetesResolverRefusesPlatformAccountsBeforeTokenRequest(t *testing.T) {
 	for _, tc := range []struct {
 		account string
 		allowed bool
 	}{
-		{account: "orka-ai-worker", allowed: true},
+		{account: "orka-ai-worker", allowed: false},
 		{account: "orka-controller", allowed: false},
+		{account: "workload", allowed: true},
 	} {
 		t.Run(tc.account, func(t *testing.T) {
 			scheme := resolverScheme(t)
@@ -476,9 +472,13 @@ func TestKubernetesResolverTokenRequesterMayUseOnlyItsOwnPlatformAccount(t *test
 				},
 				ExpectedIssuedTokenType: tokenexchange.TokenTypeAccessToken,
 			}})
+			accountLabels := map[string]string{labels.LabelPlatformIdentity: labels.PlatformIdentityValue}
+			if tc.allowed {
+				accountLabels = nil
+			}
 			reader := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(policy,
 				&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: tc.account, Namespace: "tenant",
-					Labels: map[string]string{labels.LabelPlatformIdentity: labels.PlatformIdentityValue}}},
+					Labels: accountLabels}},
 			).Build()
 			tokenRequests := 0
 			clientset := k8sfake.NewSimpleClientset()
@@ -493,7 +493,7 @@ func TestKubernetesResolverTokenRequesterMayUseOnlyItsOwnPlatformAccount(t *test
 			exchanger := &captureExchanger{result: tokenexchange.Result{
 				AccessToken: "resource", IssuedTokenType: tokenexchange.TokenTypeAccessToken, TokenType: "Bearer"}}
 			resolver := &KubernetesResolver{Reader: reader, KubeClient: clientset, Exchanger: exchanger,
-				Trust: TrustConfig{TokenRequester: "tenant/orka-ai-worker"}}
+				Trust: TrustConfig{}}
 			_, err := resolver.Resolve(context.Background(), ResolveRequest{
 				Namespace: "tenant", PolicyName: "direct", TargetScheme: "https", CredentialScopeAllowed: true})
 			if tc.allowed && (err != nil || tokenRequests != 1) {

@@ -96,7 +96,7 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 	limit := int32(2)
 	monitor.Spec.Repair.MaxRepairsPerPR, monitor.Spec.Repair.MaxRepairsPerHead = &limit, &limit
 	r := &RepositoryMonitorReconciler{Store: db}
-	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka", MergeableState: "dirty"}
+	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka", MergeableState: "behind"}
 	for i, phase := range []string{repositoryMonitorRunPhaseFailed, repositoryMonitorRunPhaseSucceeded} {
 		if err := db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{ID: fmt.Sprint("update-", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Operation: repositoryMonitorUpdateBranchOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: "head", Status: phase, CreatedAt: time.Now().Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
@@ -106,8 +106,6 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 			t.Fatalf("update outcome=%s err=%v, want %s", state, err, phase)
 		}
 		if i == 0 {
-			// A terminal failed update must receive a new bounded command, not
-			// resurrect its terminal action as permanently queued.
 			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "head", RepairState: state}
 			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || !handled {
 				t.Fatalf("bounded retry handled=%v err=%v", handled, err)

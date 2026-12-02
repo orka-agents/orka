@@ -831,8 +831,6 @@ func TestToolReconcilerRejectsOutboundAccessPolicyOnSubstrateMCPTool(t *testing.
 			MCP:  &corev1alpha1.MCPToolServer{SubstrateActor: &corev1alpha1.SubstrateMCPActor{}},
 		},
 	}
-	// Substrate MCP actors are reached only through the Orka MCP proxy, so a
-	// caller-resolved outbound credential or gateway route can never apply.
 	for _, endpoint := range []string{"", "https://actor.example.test/mcp", "/api/v1/tools/mcp/mcp?namespace=tenant"} {
 		tool.Status.Endpoint = endpoint
 		if err := reconciler.validateToolHTTPAuth(context.Background(), tool); err == nil || !strings.Contains(err.Error(), "do not support outboundAccessPolicyRef") {
@@ -883,5 +881,49 @@ func TestOutboundAccessPolicyReconcilerReportsACappedDelegationAge(t *testing.T)
 				t.Fatalf("Accepted = %#v, want True with %q", accepted, tc.want)
 			}
 		})
+	}
+}
+
+func TestOutboundAccessPolicyReconcilerRevokesTokenRequestForAIWorkerServiceAccount(t *testing.T) {
+	scheme := outboundPolicyControllerTestScheme(t)
+	policy := controllerServiceAccountPolicy("worker-token", testAIWorkerServiceAccountName)
+	policy.Finalizers = []string{outboundTokenRequestRBACFinalizer}
+	worker := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: testAIWorkerServiceAccountName, Namespace: policy.Namespace}}
+	reconciler := &OutboundAccessPolicyReconciler{
+		Scheme:                     scheme,
+		AIWorkerServiceAccountName: testAIWorkerServiceAccountName,
+		Trust: outboundaccess.TrustConfig{PlatformServiceAccounts: outboundaccess.PlatformServiceAccountSet(
+			nil, policy.Namespace, testAIWorkerServiceAccountName)},
+	}
+	staleRole, staleBinding, err := reconciler.desiredOutboundTokenRequestGrant(policy, []string{testAIWorkerServiceAccountName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := ctrlfake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(policy, worker, staleRole, staleBinding).
+		WithStatusSubresource(&corev1alpha1.OutboundAccessPolicy{}).
+		Build()
+	reconciler.Client, reconciler.APIReader = client, client
+	request := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: policy.Namespace, Name: policy.Name}}
+	reconcileOutboundPolicy(t, reconciler, request, 3)
+
+	key := outboundTokenRequestTestKey(t, policy, reconciler.AIWorkerServiceAccountName)
+	if err := client.Get(context.Background(), key, &rbacv1.Role{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("get TokenRequest Role error = %v, want NotFound", err)
+	}
+	if err := client.Get(context.Background(), key, &rbacv1.RoleBinding{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("get TokenRequest RoleBinding error = %v, want NotFound", err)
+	}
+	updated := &corev1alpha1.OutboundAccessPolicy{}
+	if err := client.Get(context.Background(), request.NamespacedName, updated); err != nil {
+		t.Fatal(err)
+	}
+	resolved := meta.FindStatusCondition(updated.Status.Conditions, corev1alpha1.OutboundAccessPolicyConditionResolvedRefs)
+	if resolved == nil || resolved.Status != metav1.ConditionFalse || resolved.Reason != outboundaccess.ReasonReferenceDenied {
+		t.Fatalf("ResolvedRefs = %#v, want False/%s", resolved, outboundaccess.ReasonReferenceDenied)
+	}
+	if controllerutil.ContainsFinalizer(updated, outboundTokenRequestRBACFinalizer) {
+		t.Fatalf("policy finalizers = %#v, want the TokenRequest finalizer removed", updated.Finalizers)
 	}
 }

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# scripts/tests suites rely on 'set -e' stopping on failed (( )) arithmetic,
-# which macOS's stock bash 3.2 does not honor; failures would be silently
-# masked there. Require a modern bash (for example: brew install bash).
 if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
   echo "error: this test suite requires bash >= 4; found ${BASH_VERSION}" >&2
   exit 1
@@ -690,7 +687,7 @@ jq -e '
 
 grep -Fq 'ORKA_SECURITY_SCAN_DIAGNOSTICS_DIR: ${{ runner.temp }}/security-scan-e2e-diagnostics' "${security_workflow}"
 grep -Fq 'if: ${{ failure() }}' "${security_workflow}"
-grep -Fq 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a' "${security_workflow}"
+grep -Fq 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' "${security_workflow}"
 grep -Fq 'path: ${{ runner.temp }}/security-scan-e2e-diagnostics' "${security_workflow}"
 
 preflight_root="${test_root}/preflight-cleanup"

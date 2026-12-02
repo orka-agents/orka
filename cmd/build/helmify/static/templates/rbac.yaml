@@ -46,7 +46,7 @@ rules:
     verbs: ["list"]
   - apiGroups: ["core.orka.ai"]
     resources: ["memoryproposals"]
-    verbs: ["create"]
+    verbs: ["list", "create"]
   - apiGroups: ["core.orka.ai"]
     resources: ["tasks/status", "tools/status", "agents/status", "agentruntimes/status", "runtimepools/status", "promptattempts/status", "runtimesessioncontrols/status", "publications/status", "controllerepochs/status", "externaleffects/status", "providers/status", "skills/status", "repositorymonitors/status", "repositoryscans/status", "substrateactorpools/status", "outboundaccesspolicies/status", "connectorproviders/status", "connections/status", "agenthosts/status"]
     verbs: ["get", "update", "patch"]
@@ -349,6 +349,14 @@ rules:
     resources: ["validatingwebhookconfigurations"]
     resourceNames: [{{ include "orka.controllerWebhookName" . | quote }}]
     verbs: ["update", "patch"]
+  {{- end }}
+  {{- if dig "containerTaskSecretUse" "enabled" false .Values.controller }}
+  # The controller confirms the container Task Secret use policy is installed
+  # and bound before it delivers a Secret to a container Task.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: [{{ printf "%s-container-task-secret-use" (include "orka.fullname" .) | quote }}]
+    verbs: ["get"]
   {{- end }}
   # Startup preflight checks retained allocations even when dispatch is disabled.
   - apiGroups: ["core.orka.ai"]

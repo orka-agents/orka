@@ -17,7 +17,9 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/events"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/liveevents"
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -27,7 +29,6 @@ const (
 	defaultEventStreamHeartbeatEvery = 15 * time.Second
 )
 
-// ListTaskEvents handles GET /api/v1/tasks/{id}/events.
 func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 	started := time.Now()
 	success := false
@@ -71,8 +72,6 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 	return c.JSON(NewListExecutionEventsResponse(namespace, events.ExecutionEventStreamTypeTask, taskName, query.afterSeq, latestSeq, listed))
 }
 
-// StreamTaskEvents handles GET /api/v1/tasks/{id}/stream?after=N.
-//
 //nolint:gocyclo // Replay, reconnect, heartbeat, terminal, and post-terminal completion are one stream state machine.
 func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	taskName := c.Params("id")
@@ -80,9 +79,11 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := h.taskAccess().ensureReadable(c, "streamTaskEvents", namespace, taskName); err != nil {
+	task, err := h.taskAccess().loadReadable(c, "streamTaskEvents", namespace, taskName)
+	if err != nil {
 		return err
 	}
+	taskUID := string(task.UID)
 	if h.executionEventStore == nil {
 		return fiber.NewError(fiber.StatusNotImplemented, "execution event storage not enabled")
 	}
@@ -90,6 +91,12 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	query, err := parseExecutionEventListQuery(c)
 	if err != nil {
 		return err
+	}
+	live := false
+	if rawLive := strings.TrimSpace(c.Query("live", "")); rawLive != "" {
+		if live, err = strconv.ParseBool(rawLive); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "live must be a boolean")
+		}
 	}
 	pollInterval := h.eventStreamPollInterval
 	if pollInterval <= 0 {
@@ -100,10 +107,9 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 		heartbeatEvery = defaultEventStreamHeartbeatEvery
 	}
 	streamStore := h.executionEventStore
-	// SendStreamWriter outlives the Fiber handler, so clone strings derived
-	// from fiber.Ctx before Fiber can recycle request buffers.
 	namespace = strings.Clone(namespace)
 	taskName = strings.Clone(taskName)
+	liveEvents := h.liveEvents
 
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
@@ -111,13 +117,16 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	c.Set("X-Accel-Buffering", "no")
 
 	return c.SendStreamWriter(func(w *bufio.Writer) {
-		// Fiber recycles request contexts after the handler returns. Use a
-		// stream-owned context and rely on write/heartbeat failures to detect
-		// client disconnects.
 		ctx, cancelStream := context.WithCancel(context.Background())
 		defer cancelStream()
 		done := metrics.RecordExecutionEventStreamOpen("task", query.afterSeq > 0)
 		defer done()
+		var liveC <-chan liveevents.Event
+		if live && liveEvents != nil {
+			subscription := liveEvents.Subscribe(namespace, taskName)
+			defer subscription.Close()
+			liveC = subscription.C()
+		}
 		lastSeq := query.afterSeq
 		terminalScanSeq := query.afterSeq
 		var pendingTerminal *store.ExecutionEvent
@@ -230,6 +239,17 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 			select {
 			case <-ctx.Done():
 				return
+			case event, ok := <-liveC:
+				if ok && event.TaskUID != taskUID {
+					continue
+				}
+				if !writeLiveExecutionEventSSEFrame(w, event, ok) {
+					metrics.RecordExecutionEventStreamError("task", "write")
+					return
+				}
+				if !ok {
+					liveC = nil
+				}
 			case <-poll.C:
 				if !writeAvailable() {
 					return
@@ -248,7 +268,51 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 	})
 }
 
-// ListSessionEvents handles GET /api/v1/sessions/{id}/events.
+type LiveExecutionEventResponse struct {
+	TaskUID  string                `json:"taskUID,omitempty"`
+	Runtime  *harnessv2.Event      `json:"runtime,omitempty"`
+	Approval *LiveApprovalResponse `json:"approval,omitempty"`
+}
+
+type LiveApprovalResponse struct {
+	ID         string                       `json:"id"`
+	State      string                       `json:"state"`
+	ToolCallID string                       `json:"toolCallID,omitempty"`
+	ToolName   string                       `json:"toolName,omitempty"`
+	Title      string                       `json:"title,omitempty"`
+	Options    []harnessv2.PermissionOption `json:"options,omitempty"`
+	ExpiresAt  *time.Time                   `json:"expiresAt,omitempty"`
+	OptionID   string                       `json:"optionID,omitempty"`
+}
+
+func writeLiveExecutionEventSSEFrame(w *bufio.Writer, event liveevents.Event, open bool) bool {
+	if !open {
+		if _, err := fmt.Fprint(w, "event: live_lagged\ndata: {}\n\n"); err != nil {
+			return false
+		}
+		return w.Flush() == nil
+	}
+	response := LiveExecutionEventResponse{TaskUID: event.TaskUID, Runtime: event.Runtime}
+	if approval := event.Approval; approval != nil {
+		response.Approval = &LiveApprovalResponse{
+			ID: approval.ID, State: string(approval.State), ToolCallID: approval.ToolCallID, ToolName: approval.ToolName,
+			Title: approval.Title, Options: approval.Options, OptionID: approval.OptionID,
+		}
+		if !approval.ExpiresAt.IsZero() {
+			expires := approval.ExpiresAt
+			response.Approval.ExpiresAt = &expires
+		}
+	}
+	data, err := json.Marshal(response)
+	if err != nil {
+		return true
+	}
+	if _, err := fmt.Fprintf(w, "event: live\ndata: %s\n\n", data); err != nil {
+		return false
+	}
+	return w.Flush() == nil
+}
+
 func (h *Handlers) ListSessionEvents(c fiber.Ctx) error {
 	started := time.Now()
 	success := false
@@ -292,7 +356,6 @@ func (h *Handlers) ListSessionEvents(c fiber.Ctx) error {
 	return c.JSON(NewListSessionExecutionEventsResponse(namespace, sessionName, query.afterSeq, latestSeq, listed))
 }
 
-// StreamSessionEvents handles GET /api/v1/sessions/{id}/stream?after=N.
 func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 	sessionName := c.Params("id")
 	namespace, err := h.resolveNamespace(c, c.Query("namespace", ""))
@@ -325,8 +388,6 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 		heartbeatEvery = defaultEventStreamHeartbeatEvery
 	}
 	streamStore := h.executionEventStore
-	// SendStreamWriter outlives the Fiber handler, so clone strings derived
-	// from fiber.Ctx before Fiber can recycle request buffers.
 	namespace = strings.Clone(namespace)
 	sessionName = strings.Clone(sessionName)
 
@@ -336,9 +397,6 @@ func (h *Handlers) StreamSessionEvents(c fiber.Ctx) error {
 	c.Set("X-Accel-Buffering", "no")
 
 	return c.SendStreamWriter(func(w *bufio.Writer) {
-		// Fiber recycles request contexts after the handler returns. Use a
-		// stream-owned context and rely on write/heartbeat failures to detect
-		// client disconnects.
 		ctx, cancelStream := context.WithCancel(context.Background())
 		defer cancelStream()
 		done := metrics.RecordExecutionEventStreamOpen("session", query.afterSeq > 0)
@@ -489,12 +547,6 @@ func (h *Handlers) existingSessionNameForTask(ctx context.Context, namespace str
 	return executionEventSessionName(ctx, sessionStore, namespace, task)
 }
 
-// executionEventSessionName names the existing Session a Task's execution
-// events are attributed to, which is what a Session timeline lists. A
-// spec.sessionRef names it directly. A Task the chat API created has no
-// sessionRef and names its chat Session in the orka.ai/chat-session label,
-// which clients cannot set through the API; that label counts only when it
-// names a chat Session.
 func executionEventSessionName(ctx context.Context, sessionStore store.SessionStore, namespace string, task *corev1alpha1.Task) (string, error) {
 	sessionName := sessionNameForTask(task)
 	chatLabeled := false
@@ -506,7 +558,6 @@ func executionEventSessionName(ctx context.Context, sessionStore store.SessionSt
 		return "", nil
 	}
 	if sessionStore == nil {
-		// Without a store the label's Session type cannot be checked.
 		if chatLabeled {
 			return "", nil
 		}
@@ -553,8 +604,6 @@ func (h *Handlers) taskDeletedForEventStream(ctx context.Context, namespace, tas
 		}
 		return false, err
 	}
-	// A terminating-but-readable Task can still emit cancellation, failure, or
-	// cleanup events. Keep the stream open until the object is actually gone.
 	return false, nil
 }
 
