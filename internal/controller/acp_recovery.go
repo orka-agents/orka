@@ -747,8 +747,8 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
-	if errors.Is(err, store.ErrNotFound) && task.Status.Phase.IsTerminal() && task.DeletionTimestamp.IsZero() &&
-		task.Spec.SessionRef == nil && taskBehindRecoveryEpoch(task, fence) {
+	if errors.Is(err, store.ErrNotFound) && task.Status.Phase.IsTerminal() && taskExecutionStateTerminal(task.Status.Execution.State) &&
+		task.DeletionTimestamp.IsZero() && task.Spec.SessionRef == nil && taskBehindRecoveryEpoch(task, fence) {
 		return d.settleTerminalTaskMissingAttempt(ctx, task, attemptID, fence)
 	}
 	if err != nil {

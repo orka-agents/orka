@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +225,30 @@ func TestACPDispatcherRecoveryClearsHoldWhenFailedTaskRecordReturns(t *testing.T
 	requireTerminalRecoveryCondition(t, task, metav1.ConditionFalse, corev1alpha1.StorageRecoveryRecordFoundReason)
 	if task.Status.Phase != corev1alpha1.TaskPhaseFailed {
 		t.Fatalf("Task phase = %s, want Failed", task.Status.Phase)
+	}
+}
+
+func TestACPDispatcherRecoveryLeavesCancelledTaskWithQueuedExecutionUnheld(t *testing.T) {
+	fixture := newACPRecoveryFixture(t, store.PromptExecutionQueued)
+	defer fixture.close(t)
+	task := getTerminalRecoveryTask(t, fixture)
+	base := task.DeepCopy()
+	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	task.Status.Execution.State = corev1alpha1.TaskExecutionStateQueued
+	if err := fixture.kubeClient.Status().Patch(fixture.ctx, task, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	withMissingPromptAttempt(fixture)
+
+	if err := fixture.dispatcher.recoverStaleTask(fixture.ctx, getTerminalRecoveryTask(t, fixture), fixture.fence); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("recoverStaleTask() for a cancelled Task with a queued execution error = %v, want not found", err)
+	}
+	task = getTerminalRecoveryTask(t, fixture)
+	if condition := apiMetaFindStorageRecoveryCondition(task); condition != nil {
+		t.Fatalf("cancelled Task with a queued execution raised %#v; adopting it would hand pre-admission settlement a missing PromptAttempt", condition)
+	}
+	if task.Status.Execution.ControllerEpoch >= fixture.fence.Epoch {
+		t.Fatalf("Task epoch = %d, want it left below %d", task.Status.Execution.ControllerEpoch, fixture.fence.Epoch)
 	}
 }
 
