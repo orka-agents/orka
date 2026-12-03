@@ -1003,6 +1003,8 @@ func (b *ahpBackend) AuthorizeClientAction(ctx context.Context, principal ahphos
 			}
 		}
 		return nil
+	case *ahptypes.ChatConfigChangedAction:
+		return &ahphost.Rejection{Reason: "no setting on this host is per chat; change approvals on the session"}
 	case *ahptypes.SessionTitleChangedAction, *ahptypes.SessionActiveClientSetAction, *ahptypes.SessionActiveClientRemovedAction,
 		*ahptypes.SessionIsReadChangedAction, *ahptypes.SessionIsArchivedChangedAction,
 		*ahptypes.ChatDraftChangedAction, *ahptypes.ChatIsReadChangedAction, *ahptypes.ChatIsArchivedChangedAction:

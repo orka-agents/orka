@@ -64,6 +64,7 @@ Single test: `go test ./internal/api/ -run TestHandlerName -v`
 - `manifest_staging/deploy/orka.yaml`, `manifest_staging/charts/orka/**` — `make manifests`
 - `deploy/**`, `charts/orka/**` — `make promote-staging-manifest` (release-preparation only)
 - `**/zz_generated.*.go`, `**/envelope_gen.go`, `internal/storageclient/storagefault/wrappers_gen.go` — `make generate`
+- `internal/ahphost/versions_generated.go` — `make generate-ahp-versions` (clones the pinned upstream AHP tag; also run by `make verify-generated`)
 - `pkg/storage/v1/wire/storagepb/**` — `make generate` (from `pkg/storage/proto`)
 - `PROJECT` — kubebuilder CLI
 - `ui/src/routeTree.gen.ts` — TanStack Router (`cd ui && bunx vite build`; checked by UI Lint)

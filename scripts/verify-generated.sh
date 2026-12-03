@@ -15,6 +15,9 @@ regenerate_command() {
   *zz_generated.*.go | *envelope_gen.go | internal/storageclient/storagefault/wrappers_gen.go)
     echo "make generate"
     ;;
+  internal/ahphost/versions_generated.go)
+    echo "make generate-ahp-versions"
+    ;;
   config/crd/bases/* | config/rbac/role.yaml | config/webhook/manifests.yaml | manifest_staging/*)
     echo "make manifests"
     ;;
@@ -31,7 +34,7 @@ if [[ -n "$(changed_files)" ]]; then
   exit 2
 fi
 
-"${make_cmd}" generate manifests
+"${make_cmd}" generate manifests generate-ahp-versions
 
 stale=$(changed_files)
 if [[ -z "${stale}" ]]; then

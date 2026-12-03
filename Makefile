@@ -158,8 +158,12 @@ generate: controller-gen generate-storage ## Generate DeepCopy implementations, 
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
 	go generate ./internal/storageclient ./internal/storageclient/storagefault
 
+.PHONY: generate-ahp-versions
+generate-ahp-versions: ## Regenerate the AHP host's protocol version tables from the pinned module's upstream release tag. Needs network.
+	scripts/generate-ahp-versions.sh
+
 .PHONY: verify-generated
-verify-generated: ## Fail when `make generate manifests` changes any file. Needs a clean working tree.
+verify-generated: ## Fail when `make generate manifests generate-ahp-versions` changes any file. Needs a clean working tree.
 	MAKE="$(MAKE)" scripts/verify-generated.sh
 
 # The storage contract is a nested Go module (pkg/storage). The root module's

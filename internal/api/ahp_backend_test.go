@@ -168,6 +168,11 @@ func (e *ahpTestEnv) connect(subject string) *ahp.Client {
 
 func (e *ahpTestEnv) connectWith(subject, clientID string) *ahp.Client {
 	e.t.Helper()
+	return e.connectAt(subject, clientID, "0.9.0")
+}
+
+func (e *ahpTestEnv) connectAt(subject, clientID, version string) *ahp.Client {
+	e.t.Helper()
 	minted, err := e.tokens.Mint(context.Background(), ahphost.MintRequest{
 		Issuer: "https://issuer.example", Subject: subject, Username: subject, Namespace: ahpTestNamespace,
 	})
@@ -179,7 +184,7 @@ func (e *ahpTestEnv) connectWith(subject, clientID string) *ahp.Client {
 	c, err := ahp.Connect(ctx, transport, ahp.DefaultConfig())
 	require.NoError(e.t, err)
 	e.t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
-	_, err = c.Initialize(ctx, clientID, []string{"0.9.0"}, nil)
+	_, err = c.Initialize(ctx, clientID, []string{version}, nil)
 	require.NoError(e.t, err)
 	return c
 }
@@ -244,24 +249,8 @@ func ahpReadyInput(t *testing.T, raw json.RawMessage) string {
 
 func waitForActionType(t *testing.T, sub *ahp.Subscription, want string) json.RawMessage {
 	t.Helper()
-	timeout := time.After(10 * time.Second)
-	for {
-		select {
-		case event := <-sub.Events():
-			if action, ok := event.(ahp.SubscriptionEventAction); ok {
-				raw, _ := json.Marshal(action.Envelope.Action)
-				var head struct {
-					Type string `json:"type"`
-				}
-				_ = json.Unmarshal(raw, &head)
-				if head.Type == want {
-					return raw
-				}
-			}
-		case <-timeout:
-			t.Fatalf("no %s action arrived", want)
-		}
-	}
+	raw, _ := json.Marshal(waitForEnvelopeType(t, sub, want).Action)
+	return raw
 }
 
 func TestAHPBackendOffersBuiltInRuntimesAndProjects(t *testing.T) {
@@ -1219,6 +1208,61 @@ func TestAHPBackendSetsASessionsApproveAll(t *testing.T) {
 	bob := env.connect("bob")
 	require.Error(t, bob.Request(ctx, ahpExtensionSetSessionApproveAll, map[string]any{"channel": ahpTestSession, "enabled": true}, nil),
 		"another user's session is unknown")
+}
+
+func TestAHPBackendRejectsPerChatConfig(t *testing.T) {
+	env := newAHPTestEnv(t)
+	c := env.connectAt("alice", "client-alice", "1.1.0")
+	ctx := ahpCtx(t)
+	chat := env.setUpSession(c, "manual")
+	result, _, err := c.Subscribe(ctx, ahpTestSession)
+	require.NoError(t, err)
+	for key, property := range result.Snapshot.State.Session.Config.Schema.Properties {
+		require.Falsef(t, property.ChatMutable != nil && *property.ChatMutable, "%s is not per chat", key)
+	}
+	_, chatSub, err := c.Subscribe(ctx, chat)
+	require.NoError(t, err)
+
+	for _, replace := range []bool{false, true} {
+		_, err = c.Dispatch(ctx, chat, ahptypes.StateAction{Value: &ahptypes.ChatConfigChangedAction{
+			Type: ahptypes.ActionTypeChatConfigChanged, Replace: &replace,
+			Config: map[string]json.RawMessage{ahpConfigApprovalMode: json.RawMessage(`"allow-all"`)},
+		}})
+		require.NoError(t, err)
+		envelope := waitForEnvelopeType(t, chatSub, string(ahptypes.ActionTypeChatConfigChanged))
+		require.NotNil(t, envelope.RejectionReason, "chat/configChanged is refused")
+		require.Contains(t, *envelope.RejectionReason, "per chat")
+	}
+
+	alice := ahphost.UserKey("https://issuer.example", "alice")
+	var record ahpSession
+	require.NoError(t, env.backend.getRecord(ctx, alice, ahpRecordSession, ahpTestSession, &record))
+	require.Equal(t, ahpApprovalManual, record.ApprovalMode, "a chat cannot widen the session's approvals")
+	chatState, _, err := c.Subscribe(ctx, chat)
+	require.NoError(t, err)
+	require.Nil(t, chatState.Snapshot.State.Chat.Config, "the chat keeps no config of its own")
+}
+
+func waitForEnvelopeType(t *testing.T, sub *ahp.Subscription, want string) ahptypes.ActionEnvelope {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case event := <-sub.Events():
+			if action, ok := event.(ahp.SubscriptionEventAction); ok {
+				raw, _ := json.Marshal(action.Envelope.Action)
+				var head struct {
+					Type string `json:"type"`
+				}
+				_ = json.Unmarshal(raw, &head)
+				if head.Type == want {
+					return action.Envelope
+				}
+			}
+		case <-timeout:
+			t.Fatalf("no %s action arrived", want)
+		}
+	}
 }
 
 func TestAHPBackendReopensARefusedApproval(t *testing.T) {

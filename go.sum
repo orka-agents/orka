@@ -274,6 +274,8 @@ github.com/microcosm-cc/bluemonday v1.0.27 h1:MpEUotklkwCSLeH+Qdx1VJgNqLlpY2KXwX
 github.com/microcosm-cc/bluemonday v1.0.27/go.mod h1:jFi9vgW+H7c3V0lb6nR74Ib/DIB5OBs92Dimizgw2cA=
 github.com/microsoft/agent-host-protocol/clients/go v1.0.0 h1:89ySVOJe3thJd6SowV3qaPP3n5cJFGaJ9CTkbbAfDG0=
 github.com/microsoft/agent-host-protocol/clients/go v1.0.0/go.mod h1:5eYn2TLN5zKxj6zSyIpA1pHUKzQrX/rQB4M9vl0lSLE=
+github.com/microsoft/agent-host-protocol/clients/go v1.1.0 h1:t7RjrATv/GVBhRyXVdn/LHEOhnIjieP0nyb/54nwKIw=
+github.com/microsoft/agent-host-protocol/clients/go v1.1.0/go.mod h1:5eYn2TLN5zKxj6zSyIpA1pHUKzQrX/rQB4M9vl0lSLE=
 github.com/moby/spdystream v0.5.1 h1:9sNYeYZUcci9R6/w7KDaFWEWeV4LStVG78Mpyq/Zm/Y=
 github.com/moby/spdystream v0.5.1/go.mod h1:xBAYlnt/ay+11ShkdFKNAG7LsyK/tmNBVvVOwrfMgdI=
 github.com/modelcontextprotocol/go-sdk v1.3.1 h1:TfqtNKOIWN4Z1oqmPAiWDC2Jq7K9OdJaooe0teoXASI=

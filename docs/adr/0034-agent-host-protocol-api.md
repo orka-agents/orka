@@ -31,7 +31,9 @@ AHP-over-ACP hosts and the AHP issue tracker:
 - There is no server SDK. Microsoft's Go module
   (`github.com/microsoft/agent-host-protocol/clients/go`, MIT) provides wire types,
   pure reducers and a WebSocket transport. The per-action version table and the table of
-  client-dispatchable actions exist only in the TypeScript sources.
+  client-dispatchable actions exist only in the TypeScript sources, so Orka generates its
+  copy (`make generate-ahp-versions`, kept out of the offline `make generate`) from the release tag of the Go module it pins, and refuses a tag
+  whose Go types differ from that module.
 - The protocol has one `serverSeq` per host and no user concept. Hosts that keep that
   sequence in memory break reconnect after a restart; an empty replay to an unknown client
   left clients showing stale state. Anyone who learns a `clientId` can hijack its
@@ -96,9 +98,12 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   must `initialize` again. It never gets an empty replay.
 - Every client action is validated before it is applied; a rejected action is echoed back
   with `rejectionReason`.
-- Each connection negotiates its version independently (0.9.0 and 1.x), and the host never
-  sends an action newer than the negotiated version, in live delivery, replay or
-  snapshots.
+- The host speaks AHP 1.1.0. Each connection negotiates its version independently with the
+  Go module's caret rule (0.9.x and 1.x), capped at the module's protocol version so the host
+  never agrees to a newer minor it does not implement, and a client that offers only 1.0.0 or 0.9.0 is
+  still served, and the host never sends an action newer than the negotiated version, in
+  live delivery, replay or snapshots. A client action newer than the negotiated version is
+  rejected, and so is any action the host does not implement.
 - A dialect layer per connection translates client-specific URI shapes, `_meta` keys and
   session-config vocabulary. The Copilot desktop app comes first; it uses the
   `approvalMode` vocabulary (`manual`, `assisted`, `allow-all`) and project commands.
@@ -153,6 +158,12 @@ an AHP backend for agent hosts is a later decision.
   session is bound to that launch mode, so the first turn after the mode changes starts a
   new runtime session from the Session transcript instead of reusing one launched the
   other way.
+- Approvals stay per session. No session-config property is `chatMutable`, so
+  `chat/configChanged` is rejected. Mapping it onto the session's mode is not safe: a
+  chat's config values do not inherit from the session and fall back to the schema
+  default, so a 1.1.0 client would show a chat setting that disagrees with the mode Orka
+  enforces, while 1.0.0 clients and `extensions/setSessionApproveAll` keep changing the
+  session.
 - Cancellation answers pending permissions as cancelled, cancels the Task, and kills the
   agent process if the cancel does not settle in time, so late updates cannot reach the
   next turn.
@@ -162,7 +173,10 @@ an AHP backend for agent hosts is a later decision.
 
 ### Host reach
 
-The TCP channel is not advertised. Client-provided tools are never offered to agents.
+The TCP channel, windowed delivery (a `subscribe` that offers it gets an ordinary result)
+and per-chat agent providers (`multipleChatProviders`) are not advertised. `initialize`
+reports POSIX path style, since every host path is on Orka's Linux side. Client-provided
+tools are never offered to agents.
 `resourceRead` serves the contents a session's changeset lists and, on the root channel,
 files under `/workspace` in the user's own running workspace; `resourceList` lists its
 directories, and `createResourceWatch` polls it for changes for as long as the connection
