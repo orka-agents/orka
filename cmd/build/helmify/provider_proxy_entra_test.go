@@ -22,6 +22,27 @@ func TestStaticChartTellsTheControllerOnlyThatTheProviderProxyUsesEntra(t *testi
 	require.NotContains(t, rendered, "--acp-provider-proxy-entra-endpoint")
 }
 
+func TestStaticChartRendersEntraProxyWithExternalUpstreamAndExplicitEgress(t *testing.T) {
+	const upstream = "https://example.openai.azure.com/openai"
+	const rules = `[{"to":[{"ipBlock":{"cidr":"192.0.2.0/24"}},{"ipBlock":{"cidr":"198.51.100.0/24"}}],` +
+		`"ports":[{"protocol":"TCP","port":443}]}]`
+	const identities = `[{"name":"models","tenantID":"00000000-0000-4000-8000-000000000001",` +
+		`"clientID":"00000000-0000-4000-8000-000000000002","allowedEndpoints":["https://example.openai.azure.com"]}]`
+	rendered, err := helmTemplateStaticChartForRelease(t, "orka", "orka-system",
+		"--set-string", "providerProxy.upstreamBaseURL="+upstream,
+		"--set-json", "providerProxy.egress="+rules,
+		"--set-string", "providerProxy.entra.identity=models",
+		"--set-json", "providerProxy.entra.identities="+identities,
+		"--show-only", "templates/provider-proxy-deployment.yaml",
+		"--show-only", "templates/provider-proxy-networkpolicy.yaml")
+	require.NoError(t, err, "%s", rendered)
+	require.Contains(t, rendered, "--upstream-base-url="+upstream)
+	policy := requireRenderedDocument(t, rendered, "kind: NetworkPolicy\n")
+	require.Contains(t, policy, "cidr: 192.0.2.0/24")
+	require.Contains(t, policy, "cidr: 198.51.100.0/24")
+	require.Contains(t, policy, "port: 443")
+}
+
 func TestStaticChartProtectsTheProviderProxyServiceAccountInEntraMode(t *testing.T) {
 	const template = "templates/provider-proxy-serviceaccount-admission-policy.yaml"
 	rendered, err := helmTemplateStaticChartForRelease(t, "orka", "orka-system",

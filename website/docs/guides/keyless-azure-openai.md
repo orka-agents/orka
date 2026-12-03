@@ -195,6 +195,11 @@ providerProxy:
   enabled: true
   # The resource's /openai base. Runtimes add /v1/... to it.
   upstreamBaseURL: https://<resource>.openai.azure.com/openai
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.0/24}
+        - ipBlock: {cidr: 198.51.100.0/24}
+      ports: [{protocol: TCP, port: 443}]
   entra:
     identity: models
     identities:
@@ -209,11 +214,27 @@ proxy appends each runtime's request path, such as `/v1/responses`, to it, so a
 `/openai/v1` base would send requests to `/openai/v1/v1/responses`. In Entra
 mode the proxy refuses to start with a base that ends in `/v1`.
 
-Federate the identity with the proxy's ServiceAccount, give it a data-plane
-role on the resource, and allow the proxy egress to the Entra authority and
-the upstream. If the identity issuer cannot issue a token, the proxy answers
-`503` and forwards nothing. Once the release is installed with these values,
-read the subject from the proxy Deployment:
+Set `providerProxy.egress` explicitly for an external upstream. Replace the
+example CIDRs with the networks the proxy uses to reach the Entra authority
+(`login.microsoftonline.com` by default) and the Azure resource, respectively.
+Use the destinations appropriate for your cluster's egress setup. The chart
+adds DNS access separately.
+
+Before creating the federated credential, install the release in Entra mode
+and verify that the proxy's ValidatingAdmissionPolicyBinding is enforcing
+`Deny` in the release namespace. Check for existing Pods, workload templates
+(including scaled-to-zero workloads), and `kubernetes.io/service-account-token`
+Secrets that reference the proxy ServiceAccount. Only the proxy Deployment,
+its ReplicaSets, and their Pods should use the account. Delete unauthorized
+Pods and token Secrets and remove the reference from any other workload
+before proceeding. Admission only checks requests; it does not remove existing
+workloads or invalidate tokens already issued. If you cannot rule out prior
+use, use a fresh, protected account, for example by installing a separate
+release with a distinct proxy name.
+
+Give the identity a data-plane role on the resource, then federate it with the
+subject read from the proxy Deployment. If the identity issuer cannot issue
+a token, the proxy answers `503` and forwards nothing.
 
 ```bash
 PROXY_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \
@@ -239,15 +260,19 @@ calls. With the proxy in Entra mode, the chart passes
 `--acp-provider-proxy-entra-identity` to the controller, which then fails
 built-in `claude` agent Tasks with a message that names the Messages API
 instead of starting a runtime whose first model call would fail. That includes
-`claude` Tasks bound before Entra mode was turned on, which fail before they
-are queued.
+`claude` Tasks bound, queued, or reserved before Entra mode was turned on that
+have not yet been admitted to run.
 
 Because the proxy's ServiceAccount is federated with the identity, the chart
 also protects it with the admission policy that protects the controller's
-ServiceAccount. Only the proxy Deployment's Pods may run as it, and nothing
-else in the namespace may request a token for it, create a token Secret for
-it, or exec or attach into the proxy's Pods. The policy is a
-ValidatingAdmissionPolicy, so the cluster must support them.
+ServiceAccount. Admission permits only the proxy Deployment's Pods to run as
+it, permits only the kubelet to request tokens, and denies creation of token
+Secrets for it. In the release namespace it denies `pods/exec` and
+`pods/attach` by name alone: any Pod whose name starts with the proxy Deployment
+name plus `-` (truncated to 58 characters) is denied, even an unrelated Pod
+that uses another ServiceAccount. The cluster must support
+ValidatingAdmissionPolicy. Revoke the federated credential before disabling
+or removing this protection.
 
 ## Limits
 

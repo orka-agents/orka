@@ -657,14 +657,16 @@ providerProxy:
   # base, such as https://<resource>.openai.azure.com/openai: runtimes append
   # /v1/... to it, so the proxy refuses a base that ends in /v1. identities
   # uses the format of controller.providerIdentities. Federate the identity
-  # with the proxy's ServiceAccount, never an agent's, and allow egress to the
+  # with the proxy's ServiceAccount, never an agent's, and set egress for the
   # Entra authority as well as the upstream. Each runtime's model name reaches
   # the upstream unchanged, so Agents may use different deployments behind one
   # origin. That upstream serves the OpenAI APIs that Codex, Copilot and
   # OpenCode call but not Claude's Messages API, so the controller fails
-  # built-in claude agent Tasks while identity is set. The chart protects the
-  # proxy's ServiceAccount with the controller's admission policy, so no other
-  # workload in the namespace can run as it or obtain its tokens.
+  # built-in claude agent Tasks while identity is set. Before federating the
+  # proxy ServiceAccount, verify its admission binding enforces Deny and remove
+  # non-proxy workloads using it and any ServiceAccount token Secrets for it.
+  # Admission is not retroactive. Use a fresh, protected account if prior use
+  # cannot be ruled out. Revoke federation before removing the protection.
   entra:
     identity: ""
     tokenAudience: ""

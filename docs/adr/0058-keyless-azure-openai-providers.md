@@ -98,8 +98,16 @@ where an agent Task's model calls go and with which credential.
   `orka.serviceAccountProtectionPolicy`, the rules of
   `config/admission/controller_serviceaccount_protection.yaml`, for the proxy's
   ServiceAccount and Deployment as it does for the controller's: only that
-  Deployment's Pods may run as it, and no TokenRequest except the kubelet's, no
-  token Secret, and no exec or attach into its Pods are allowed.
+  Deployment's Pods may be created to run as it, only the kubelet may request
+  tokens, and token Secret creation is denied. Connect requests for exec or
+  attach do not carry the Pod, so the policy denies them in the release
+  namespace by name alone: the Deployment name plus `-` (truncated to 58
+  characters) also matches unrelated Pods with that prefix.
+  Before federating, verify the binding enforces `Deny` and remove any
+  non-proxy Pods, workload references, and token Secrets using that account.
+  Admission does not retroactively remove workloads or revoke tokens. Use a
+  fresh protected account if prior use cannot be ruled out, and revoke the
+  federation before disabling or removing protection.
 
 ## Consequences
 

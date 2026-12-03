@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 func TestProviderProxyInEntraModeRefusesOnlyBuiltInClaude(t *testing.T) {
@@ -85,7 +86,6 @@ func TestClaudeAgentTaskFailsWhileTheProviderProxyUsesEntra(t *testing.T) {
 }
 
 func TestProviderProxyInEntraModeRefusesOnlyBoundBuiltInClaude(t *testing.T) {
-	r := newUnitReconciler(newTestScheme())
 	for name, tc := range map[string]struct {
 		entraIdentity string
 		backend       corev1alpha1.AgentExecutionBackend
@@ -106,12 +106,11 @@ func TestProviderProxyInEntraModeRefusesOnlyBoundBuiltInClaude(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r.ACPProviderProxyEntraIdentity = tc.entraIdentity
 			binding := &corev1alpha1.AgentExecutionBinding{
 				Backend: tc.backend, RuntimeType: tc.runtime,
 				Agent: &corev1alpha1.AgentExecutionAgentRef{Name: "reviewer"},
 			}
-			err := r.checkBoundRuntimeServedByProviderProxy(binding)
+			err := checkBoundRuntimeServedByProviderProxy(tc.entraIdentity, binding)
 			if tc.refuse != (err != nil) {
 				t.Fatalf("check = %v, want refused=%v", err, tc.refuse)
 			}
@@ -119,6 +118,60 @@ func TestProviderProxyInEntraModeRefusesOnlyBoundBuiltInClaude(t *testing.T) {
 				t.Fatalf("check = %v, want the reason to name the bound Agent", err)
 			}
 		})
+	}
+}
+
+func TestACPDispatcherRefusesClaudeQueuedBeforeProxyEntraMode(t *testing.T) {
+	fixture := newACPQueuePlanningFailureFixtureForRuntime(t, corev1alpha1.AgentRuntimeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	queued, attempt := fixture.queueValidTask(t, ctx)
+	dispatcher := &ACPDispatcher{
+		Client: fixture.kubeClient, Store: fixture.controlStore, Epochs: fixture.epochs,
+		ACPProviderProxyEntraIdentity: "models",
+	}
+	if reserved, _, err := dispatcher.reserveTask(ctx, queued); err != nil || reserved != nil {
+		t.Fatalf("reserveTask() = %v, %v; want no runtime admission", reserved, err)
+	}
+	persisted, err := fixture.controlStore.GetPromptAttempt(ctx, attempt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.ExecutionState != store.PromptExecutionFailed || persisted.TerminalReason != string(acpInvalidRuntimeProfileReason) ||
+		!strings.Contains(persisted.OutcomeMarker, "Anthropic Messages API") {
+		t.Fatalf("PromptAttempt = %s/%s: %q; want InvalidRuntimeProfile", persisted.ExecutionState, persisted.TerminalReason, persisted.OutcomeMarker)
+	}
+	updated := &corev1alpha1.Task{}
+	if err := fixture.kubeClient.Get(ctx, client.ObjectKeyFromObject(queued), updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || updated.Status.Execution == nil ||
+		updated.Status.Execution.Reason != acpInvalidRuntimeProfileReason {
+		t.Fatalf("Task status = %#v, want Failed/InvalidRuntimeProfile", updated.Status)
+	}
+}
+
+func TestACPQueueRecoversDurableWorkspaceFailureBeforeRejectingClaude(t *testing.T) {
+	fixture := newACPQueuePlanningFailureFixtureForRuntime(t, corev1alpha1.AgentRuntimeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	queued, _ := fixture.queueValidTask(t, ctx)
+	const reason = corev1alpha1.TaskExecutionReason("InvalidWorkspace")
+	const message = "workspace planning failed before Entra mode was enabled"
+	if _, err := fixture.reconciler.settleACPPlanningFailureAttempt(ctx, queued, reason, message); err != nil {
+		t.Fatal(err)
+	}
+	fixture.reconciler.ACPProviderProxyEntraIdentity = "models"
+	if _, err := fixture.reconciler.queueACPRuntimeTask(ctx, queued, fixture.agent); err != nil {
+		t.Fatal(err)
+	}
+	updated := &corev1alpha1.Task{}
+	if err := fixture.kubeClient.Get(ctx, client.ObjectKeyFromObject(queued), updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || updated.Status.Execution == nil ||
+		updated.Status.Execution.Reason != reason || updated.Status.Message != message {
+		t.Fatalf("Task status = %#v, want the canonical InvalidWorkspace failure", updated.Status)
 	}
 }
 
