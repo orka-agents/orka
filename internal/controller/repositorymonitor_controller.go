@@ -62,6 +62,9 @@ const (
 	repositoryMonitorInterruptedRunError         = "[retry_scheduled] repository monitor run was interrupted before it recorded completion"
 	repositoryMonitorInterruptedRunRecordTimeout = 10 * time.Second
 
+	repositoryMonitorRunTimeoutField = "timeout"
+	repositoryMonitorRunErrorTimeout = "timeout"
+
 	repositoryMonitorReasonReviewerCredentialsInvalid = "ReviewerCredentialsInvalid"
 	repositoryMonitorReasonGitSecretInvalid           = "GitSecretInvalid"
 	repositoryMonitorReasonLegacyValidationCommands   = "LegacyValidationCommandsUnsupported"
@@ -887,8 +890,8 @@ func (r *RepositoryMonitorReconciler) failStaleRunningMonitorRun(ctx context.Con
 		return nil, 0, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, run.Error, map[string]any{
-		eventReasonField: "stale_running_run",
-		"timeout":        repositoryMonitorRunningRunTimeout.String(),
+		eventReasonField:                 "stale_running_run",
+		repositoryMonitorRunTimeoutField: repositoryMonitorRunningRunTimeout.String(),
 	}); err != nil {
 		run.Error = fmt.Sprintf("%s; additionally failed to record recovery event: %v", run.Error, err)
 	}
@@ -1007,7 +1010,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	if strings.Contains(lower, "llm_rate_limited") || strings.Contains(lower, "llm rate limited") {
 		return "llm_rate_limited"
 	}
-	for _, marker := range []string{"timeout", "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
+	for _, marker := range []string{repositoryMonitorRunErrorTimeout, "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
 		if strings.Contains(lower, marker) {
 			return repositoryMonitorRunRetryScheduled
 		}
@@ -1160,7 +1163,7 @@ func repositoryMonitorRunErrorCategory(err error) string {
 		return "deadline_exceeded"
 	}
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
-		return "timeout"
+		return repositoryMonitorRunErrorTimeout
 	}
 	return "other"
 }
