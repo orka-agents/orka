@@ -20,7 +20,7 @@ import (
 var (
 	wrongOrkaDomainPattern  = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)?orka\.(?:io|dev|sh|com|org|net|app|cloud)\b`)
 	labelPrefixOrkaPattern  = regexp.MustCompile(`"((?:[a-z0-9-]+\.)?orka\.[a-z]{2,})/`)
-	dockerfileLabelKeyToken = regexp.MustCompile(`(?:^|\s)((?:[a-z0-9-]+\.)?orka\.ai[./][a-z0-9._-]+)=`)
+	dockerfileLabelKeyToken = regexp.MustCompile(`(?:^|\s)["']?((?:[a-z0-9-]+\.)?orka\.ai[./][a-z0-9._-]+)["']?=`)
 	apiGroupMarkerPattern   = regexp.MustCompile(`^//\s*\+groupName=(\S+)$`)
 )
 
@@ -45,23 +45,22 @@ func TestOrkaDomainConventions(t *testing.T) {
 }
 
 func isDomainCheckPath(path string) bool {
-	if strings.HasPrefix(path, "api/") && strings.HasSuffix(path, ".go") {
-		return true
-	}
-	if strings.HasPrefix(path, "internal/labels/") && strings.HasSuffix(path, ".go") {
-		return true
+	if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+		for _, prefix := range []string{"api/", "internal/", "cmd/", "workers/"} {
+			if strings.HasPrefix(path, prefix) {
+				return true
+			}
+		}
 	}
 	base := filepath.Base(path)
-	if base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.") {
-		return true
-	}
-	return false
+	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
 }
 
 func checkFileDomainConventions(t *testing.T, path string, data []byte) {
 	t.Helper()
-	isDockerfile := filepath.Base(path) == "Dockerfile" || strings.HasPrefix(filepath.Base(path), "Dockerfile.")
-	isGroupVersion := strings.HasPrefix(path, "api/") && filepath.Base(path) == "groupversion_info.go"
+	base := filepath.Base(path)
+	isDockerfile := base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
+	isGroupVersion := strings.HasPrefix(path, "api/") && base == "groupversion_info.go"
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	lineNo := 0
@@ -70,34 +69,44 @@ func checkFileDomainConventions(t *testing.T, path string, data []byte) {
 		lineNo++
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-		for _, match := range wrongOrkaDomainPattern.FindAllString(line, -1) {
-			t.Errorf("%s:%d: uses %q; Orka Kubernetes API groups and label/annotation prefixes must use orka.ai (or *.orka.ai)", path, lineNo, match)
-		}
-		if strings.HasPrefix(path, "internal/labels/") {
-			for _, m := range labelPrefixOrkaPattern.FindAllStringSubmatch(line, -1) {
-				if m[1] != "orka.ai" && !strings.HasSuffix(m[1], ".orka.ai") {
-					t.Errorf("%s:%d: label/annotation prefix %q must use orka.ai (or *.orka.ai)", path, lineNo, m[1])
-				}
-			}
-		}
-		if isGroupVersion {
-			if m := apiGroupMarkerPattern.FindStringSubmatch(trimmed); m != nil {
-				group := m[1]
-				if group != "orka.ai" && !strings.HasSuffix(group, ".orka.ai") {
-					t.Errorf("%s:%d: +groupName=%s must use orka.ai or a *.orka.ai subdomain", path, lineNo, group)
-				}
-			}
-		}
 		if isDockerfile {
 			if strings.HasPrefix(strings.ToUpper(trimmed), "LABEL ") {
 				inLabel = true
 			}
 			if inLabel {
 				for _, m := range dockerfileLabelKeyToken.FindAllStringSubmatch(line, -1) {
-					t.Errorf("%s:%d: Dockerfile label key uses %q; Docker reverse-domain labels must use ai.orka.*", path, lineNo, m[1])
+					t.Errorf(
+						"%s:%d: Dockerfile label key uses %q; use ai.orka.* for Docker labels",
+						path, lineNo, m[1],
+					)
 				}
 				if !strings.HasSuffix(trimmed, `\`) {
 					inLabel = false
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(path, "api/") || strings.HasPrefix(path, "internal/labels/") {
+			for _, match := range wrongOrkaDomainPattern.FindAllString(line, -1) {
+				t.Errorf(
+					"%s:%d: uses %q; Orka API groups and labels must use orka.ai (or *.orka.ai)",
+					path, lineNo, match,
+				)
+			}
+		}
+		for _, m := range labelPrefixOrkaPattern.FindAllStringSubmatch(line, -1) {
+			if m[1] != "orka.ai" && !strings.HasSuffix(m[1], ".orka.ai") {
+				t.Errorf(
+					"%s:%d: label/annotation prefix %q must use orka.ai (or *.orka.ai)",
+					path, lineNo, m[1],
+				)
+			}
+		}
+		if isGroupVersion {
+			if m := apiGroupMarkerPattern.FindStringSubmatch(trimmed); m != nil {
+				group := m[1]
+				if group != "orka.ai" && !strings.HasSuffix(group, ".orka.ai") {
+					t.Errorf("%s:%d: +groupName=%s must use orka.ai or *.orka.ai", path, lineNo, group)
 				}
 			}
 		}
@@ -132,13 +141,23 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 			t.Errorf("unexpected rejection of %q", good)
 		}
 	}
-	if m := dockerfileLabelKeyToken.FindStringSubmatch(`LABEL orka.ai.provider="codex" org.opencontainers.image.source="https://github.com/orka-agents/orka"`); m == nil {
-		t.Errorf("expected dockerfileLabelKeyToken to reject orka.ai.provider even when a URL is on the same line")
+	for _, badLabel := range []string{
+		`LABEL orka.ai.provider="codex" org.opencontainers.image.source="https://github.com/orka-agents/orka"`,
+		`LABEL orka.ai.provider="https://example.com"`,
+		`LABEL "orka.ai.provider"="codex"`,
+		`LABEL 'orka.ai.provider'='codex'`,
+	} {
+		if m := dockerfileLabelKeyToken.FindStringSubmatch(badLabel); m == nil {
+			t.Errorf("expected dockerfileLabelKeyToken to reject %s", badLabel)
+		}
 	}
-	if m := dockerfileLabelKeyToken.FindStringSubmatch(`LABEL orka.ai.provider="https://example.com"`); m == nil {
-		t.Errorf("expected dockerfileLabelKeyToken to reject orka.ai.provider with URL value")
-	}
-	if m := dockerfileLabelKeyToken.FindStringSubmatch(`LABEL ai.orka.acp.provider="core.orka.ai/task"`); m != nil {
-		t.Errorf("did not expect dockerfileLabelKeyToken to reject ai.orka.acp.provider with orka.ai value, got %q", m[1])
+	for _, goodLabel := range []string{
+		`LABEL ai.orka.acp.provider="core.orka.ai/task"`,
+		`LABEL ai.orka.app.version="1"`,
+		`LABEL ai.orka.cloud.provider="azure"`,
+	} {
+		if m := dockerfileLabelKeyToken.FindStringSubmatch(goodLabel); m != nil {
+			t.Errorf("did not expect dockerfileLabelKeyToken to reject %s, got %q", goodLabel, m[1])
+		}
 	}
 }

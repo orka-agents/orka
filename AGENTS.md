@@ -20,4 +20,5 @@ Orka is a Kubernetes-native task execution platform.
 ## High-risk areas
 
 - Before editing execution workspace admission, RBAC, runtime auth, checkpoints, or cleanup, read `docs/adr/README.md`, ADRs 0024–0031, and 0049.
+- Transaction-token integration is fail-closed ([ADR 0011](docs/adr/0011-vendor-neutral-transaction-and-outbound-access.md)): never store raw TxTokens in Task specs/status/logs; use owner-referenced Secrets for child tokens and subset checks for child scopes.
 - When `$vekil-reverse-proxy-deploy` or `$agent-sandbox-deploy` falls back to GitHub Copilot device-code login, surface the URL and code to the user and wait — never complete login on their behalf.

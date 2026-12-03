@@ -18,15 +18,11 @@ func TestClaudeSkillsSymlinksValid(t *testing.T) {
 	agentsSkillsDir := filepath.Join(root, ".agents", "skills")
 	claudeSkillsDir := filepath.Join(root, ".claude", "skills")
 
+	canonicalSkills := map[string]bool{}
 	agentEntries, err := os.ReadDir(agentsSkillsDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return
-		}
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-
-	canonicalSkills := map[string]bool{}
 	for _, entry := range agentEntries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -63,7 +59,10 @@ func TestClaudeSkillsSymlinksValid(t *testing.T) {
 		}
 		skillFile := filepath.Join(resolved, "SKILL.md")
 		if _, err := os.Stat(skillFile); err != nil {
-			t.Errorf(".claude/skills/%s -> %s: target SKILL.md missing (%v); remove dangling symlink", name, target, err)
+			t.Errorf(
+				".claude/skills/%s -> %s: target SKILL.md missing (%v); remove dangling symlink",
+				name, target, err,
+			)
 			continue
 		}
 		seenMirrors[name] = true
