@@ -19,7 +19,7 @@ import (
 
 var (
 	wrongOrkaDomainPattern = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)?orka\.(?:io|dev|sh|com|org|net|app|cloud)\b`)
-	labelPrefixOrkaPattern = regexp.MustCompile(`"((?:[a-z0-9-]+\.)?orka\.[a-z]{2,})/`)
+	labelPrefixOrkaPattern = regexp.MustCompile("[\"`]((?:[a-z0-9-]+\\.)?orka\\.[a-z]{2,})/")
 	orkaDockerKeyPattern   = regexp.MustCompile(`(^|\.)orka(\.|$)`)
 	apiGroupMarkerPattern  = regexp.MustCompile(`^//\s*\+groupName=(\S+)$`)
 )
@@ -56,11 +56,19 @@ func isDomainCheckPath(path string) bool {
 	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
 }
 
-func extractDockerfileLabelKeys(line string) []string {
+func stripDockerLabelPrefix(line string) (string, bool) {
 	s := strings.TrimSpace(line)
-	if len(s) >= 6 && strings.EqualFold(s[:6], "LABEL ") {
-		s = strings.TrimSpace(s[6:])
+	if len(s) >= 8 && strings.EqualFold(s[:8], "ONBUILD ") {
+		s = strings.TrimSpace(s[8:])
 	}
+	if len(s) >= 6 && strings.EqualFold(s[:6], "LABEL ") {
+		return strings.TrimSpace(s[6:]), true
+	}
+	return s, false
+}
+
+func extractDockerfileLabelKeys(line string) []string {
+	s, _ := stripDockerLabelPrefix(line)
 	s = strings.TrimSuffix(s, `\`)
 	var keys []string
 	i := 0
@@ -132,7 +140,7 @@ func checkFileDomainConventions(t *testing.T, path string, data []byte) {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 		if isDockerfile {
-			if strings.HasPrefix(strings.ToUpper(trimmed), "LABEL ") {
+			if _, isLabel := stripDockerLabelPrefix(trimmed); isLabel {
 				inLabel = true
 			}
 			if inLabel {
@@ -191,8 +199,10 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 			t.Errorf("expected wrongOrkaDomainPattern to reject %q", bad)
 		}
 	}
-	if m := labelPrefixOrkaPattern.FindStringSubmatch(`"orka.xyz/task"`); m == nil || m[1] == "orka.ai" {
-		t.Errorf("expected labelPrefixOrkaPattern to reject non-orka.ai label prefix")
+	for _, badQuoted := range []string{`"orka.xyz/task"`, "`orka.xyz/task`"} {
+		if m := labelPrefixOrkaPattern.FindStringSubmatch(badQuoted); m == nil || m[1] == "orka.ai" {
+			t.Errorf("expected labelPrefixOrkaPattern to reject %s", badQuoted)
+		}
 	}
 	for _, good := range []string{
 		"core.orka.ai/task",
@@ -213,6 +223,7 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 		`LABEL orka.io.provider="codex"`,
 		`LABEL core.orka.dev.provider="codex"`,
 		`LABEL io.orka.provider="codex"`,
+		`ONBUILD LABEL orka.io.provider="codex"`,
 	} {
 		keys := extractDockerfileLabelKeys(badLabel)
 		rejected := false
