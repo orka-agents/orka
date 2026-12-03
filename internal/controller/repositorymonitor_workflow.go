@@ -211,11 +211,15 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !errors.Is(err, store.ErrConflict) {
+	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !repositoryMonitorDuplicateCreate(err) {
 		return err
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
 	return nil
+}
+
+func repositoryMonitorDuplicateCreate(err error) bool {
+	return errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrFenced) && !errors.Is(err, store.ErrPreconditionFailed)
 }
 
 func (r *RepositoryMonitorReconciler) updateRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.GitHubMutationRecord) error {

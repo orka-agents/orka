@@ -28,6 +28,8 @@ func TestRepositoryMonitorMutationDuplicateCreateUsesConflictContract(t *testing
 	}{
 		{name: "typed conflict without driver wording", err: fmt.Errorf("%w: mutation already exists", store.ErrConflict)},
 		{name: "driver constraint wording without conflict", err: errors.New("check constraint violated"), wantErr: true},
+		{name: "fenced write", err: store.FencedErrorf("controller epoch fence is stale"), wantErr: true},
+		{name: "precondition failure", err: store.PreconditionFailedErrorf("record version changed"), wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &RepositoryMonitorReconciler{Store: &mutationCreateErrorStore{RepositoryMonitorStore: db, err: tc.err}}
