@@ -227,6 +227,8 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 			existing.TargetKind != record.TargetKind || existing.TargetNumber != record.TargetNumber || existing.TargetSHA != record.TargetSHA {
 			return err
 		}
+		*record = *existing
+		return nil
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
 	return nil

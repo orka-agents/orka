@@ -639,10 +639,11 @@ func (r *RepositoryMonitorReconciler) postRepositoryMonitorExternalThreadReply(
 			}
 		case err != nil:
 			return err
-		case existing.Status == repositoryMonitorRunPhaseSucceeded:
-			return nil
 		default:
 			mutation = existing
+		}
+		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
+			return nil
 		}
 	}
 
@@ -699,10 +700,11 @@ func (r *RepositoryMonitorReconciler) resolveRepositoryMonitorExternalThreadOnce
 			}
 		case err != nil:
 			return err
-		case existing.Status == repositoryMonitorRunPhaseSucceeded:
-			return nil
 		default:
 			mutation = existing
+		}
+		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
+			return nil
 		}
 	}
 

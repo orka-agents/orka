@@ -4,18 +4,29 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/orka-agents/orka/internal/store"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 type mutationCreateErrorStore struct {
 	store.RepositoryMonitorStore
-	err error
+	err      error
+	existing *store.GitHubMutationRecord
 }
 
-func (s *mutationCreateErrorStore) CreateGitHubMutationRecord(context.Context, *store.GitHubMutationRecord) error {
+func (s *mutationCreateErrorStore) CreateGitHubMutationRecord(ctx context.Context, _ *store.GitHubMutationRecord) error {
+	if s.existing != nil {
+		if err := s.RepositoryMonitorStore.CreateGitHubMutationRecord(ctx, s.existing); err != nil {
+			return err
+		}
+	}
 	return s.err
 }
 
@@ -43,15 +54,63 @@ func TestRepositoryMonitorMutationDuplicateCreateUsesConflictContract(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			id := "ghmut-" + repositoryMonitorShortHash(tc.name)
 			if tc.existingOperation != "" {
-				if err := db.CreateGitHubMutationRecord(t.Context(), &store.GitHubMutationRecord{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Operation: tc.existingOperation}); err != nil {
+				if err := db.CreateGitHubMutationRecord(t.Context(), &store.GitHubMutationRecord{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Operation: tc.existingOperation, Status: repositoryMonitorRunPhaseSucceeded, ExternalID: "9001"}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			r := &RepositoryMonitorReconciler{Store: &mutationCreateErrorStore{RepositoryMonitorStore: db, err: tc.err}}
-			err := r.recordRepositoryMonitorGitHubMutation(t.Context(), monitor, &store.GitHubMutationRecord{ID: id, Operation: repositoryMonitorReadinessOperation})
+			mutation := &store.GitHubMutationRecord{ID: id, Operation: repositoryMonitorReadinessOperation, Status: repositoryMonitorAutomergeStateStarted}
+			err := r.recordRepositoryMonitorGitHubMutation(t.Context(), monitor, mutation)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("recordRepositoryMonitorGitHubMutation() error = %v, wantErr %v", err, tc.wantErr)
 			}
+			if tc.wantErr == nil && (mutation.Status != repositoryMonitorRunPhaseSucceeded || mutation.ExternalID != "9001") {
+				t.Fatalf("recovered mutation status = %q, external ID = %q; want succeeded, 9001", mutation.Status, mutation.ExternalID)
+			}
 		})
+	}
+}
+
+func TestRepositoryMonitorIssueStatusCommentRecoversSucceededMutationConflict(t *testing.T) {
+	ctx := t.Context()
+	monitor, forgeSecret := repositoryMonitorInventoryTestObjects("comment-conflict")
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	db := setupControllerSQLiteStore(t)
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
+	record := &store.ActionRecord{ID: "plan-44", CommandEventID: "cmd-plan", ActionKind: repositoryMonitorIssueActionPlan}
+	existing := &store.GitHubMutationRecord{
+		ID:               "ghmut-" + repositoryMonitorShortHash(record.ID+"|create_comment"),
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		CommandEventID:   record.CommandEventID,
+		Operation:        "create_comment",
+		TargetKind:       item.Kind,
+		TargetNumber:     item.Number,
+		Status:           repositoryMonitorRunPhaseSucceeded,
+		ExternalID:       "9001",
+		GitHubURL:        "https://github.com/orka-agents/orka/issues/44#issuecomment-9001",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		t.Errorf("unexpected duplicate GitHub request: %s %s", req.Method, req.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	reconciler := &RepositoryMonitorReconciler{
+		Client:           fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build(),
+		Store:            &mutationCreateErrorStore{RepositoryMonitorStore: db, err: store.ErrConflict, existing: existing},
+		GitHubAPIBaseURL: server.URL,
+	}
+	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); err != nil {
+		t.Fatalf("upsertRepositoryMonitorIssueStatusComment() error = %v", err)
+	}
+	current, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, item.Kind, item.ItemKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.StatusCommentID != existing.ExternalID || current.StatusCommentURL != existing.GitHubURL {
+		t.Fatalf("persisted status comment = (%q, %q), want (%q, %q)", current.StatusCommentID, current.StatusCommentURL, existing.ExternalID, existing.GitHubURL)
 	}
 }

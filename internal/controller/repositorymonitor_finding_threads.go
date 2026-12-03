@@ -166,7 +166,8 @@ func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx 
 		}
 	case err != nil:
 		return err
-	case mutation.Status == repositoryMonitorRunPhaseSucceeded:
+	}
+	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		return nil
 	}
 	markErr := func() error {
