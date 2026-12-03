@@ -204,8 +204,9 @@ func TestSharedDispatcherFindingsCiteOneDispatcherAndTwoSinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := decoded.Findings.Findings
-	if len(got) != 4 || got[2].Evidence[1].Role != "sink" || got[3].Evidence[1].StartLine != secondSinkLine {
-		t.Fatalf("review findings = %#v, want the fixture pair after the accepted and rejected findings", got)
+	if len(got) != 3 || got[0].Evidence[1].StartLine != firstSinkLine || got[1].Evidence[1].StartLine != secondSinkLine ||
+		got[2].Category != "fixture-invalid-evidence" {
+		t.Fatalf("review findings = %#v, want the fixture pair and the rejected finding within the slice limit", got)
 	}
 
 	if short := sharedDispatcherFindings("\n--- routes/index.js (owned) ---\n     1  x\n"); len(short) != 0 {
@@ -213,6 +214,9 @@ func TestSharedDispatcherFindingsCiteOneDispatcherAndTwoSinks(t *testing.T) {
 	}
 	if missing := sharedDispatcherFindings("\n--- server.js (owned) ---\n" + excerpt.String()); len(missing) != 0 {
 		t.Fatalf("findings = %#v, want none without the dispatcher file", missing)
+	}
+	if context := sharedDispatcherFindings("\n--- routes/index.js (context) ---\n" + excerpt.String()); len(context) != 0 {
+		t.Fatalf("findings = %#v, want none when the dispatcher file is only context", context)
 	}
 }
 

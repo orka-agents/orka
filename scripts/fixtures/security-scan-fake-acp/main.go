@@ -556,6 +556,24 @@ func populateFindings(envelope map[string]any, prompt string) error {
 		return nil
 	}
 
+	rejected := map[string]any{
+		"title":       "Rejected fixture evidence outside mapper context",
+		"category":    "fixture-invalid-evidence",
+		"severity":    "medium",
+		"confidence":  "medium",
+		"summary":     "This deterministic record intentionally cites a file outside the trusted mapper context.",
+		"remediation": "Reject findings whose evidence is outside the trusted context.",
+		"evidence": []any{map[string]any{
+			"path": "outside-mapper-context.txt", "startLine": 1, "endLine": 1,
+		}},
+	}
+	if pair := sharedDispatcherFindings(prompt); len(pair) > 0 {
+		scan["summary"] = "Deterministic fixture produced two findings behind a shared dispatcher " +
+			"and one rejected evidence diagnostic."
+		artifact["findings"] = []any{pair[0], pair[1], rejected}
+		return nil
+	}
+
 	scan["summary"] = "Deterministic fixture produced one bounded finding and one rejected evidence diagnostic."
 	artifact["findings"] = []any{
 		map[string]any{
@@ -573,20 +591,7 @@ func populateFindings(envelope map[string]any, prompt string) error {
 				"path": path, "startLine": line, "endLine": line,
 			}},
 		},
-		map[string]any{
-			"title":       "Rejected fixture evidence outside mapper context",
-			"category":    "fixture-invalid-evidence",
-			"severity":    "medium",
-			"confidence":  "medium",
-			"summary":     "This deterministic record intentionally cites a file outside the trusted mapper context.",
-			"remediation": "Reject findings whose evidence is outside the trusted context.",
-			"evidence": []any{map[string]any{
-				"path": "outside-mapper-context.txt", "startLine": 1, "endLine": 1,
-			}},
-		},
-	}
-	for _, finding := range sharedDispatcherFindings(prompt) {
-		artifact["findings"] = append(artifact["findings"].([]any), finding)
+		rejected,
 	}
 	return nil
 }
@@ -621,7 +626,7 @@ type fixtureEvidence struct {
 }
 
 func sharedDispatcherFindings(prompt string) []fixtureFinding {
-	lastLine, ok := lastIncludedLine(prompt, sharedDispatcherPath)
+	lastLine, ok := lastIncludedLine(prompt, sharedDispatcherPath, "owned")
 	if !ok || lastLine < secondSinkLine+sinkRangeLines {
 		return nil
 	}
@@ -649,12 +654,11 @@ func sharedDispatcherFindings(prompt string) []fixtureFinding {
 	}
 }
 
-func lastIncludedLine(prompt, path string) (int, bool) {
-	_, content, found := strings.Cut(prompt, "\n--- "+path+" (")
+func lastIncludedLine(prompt, path, role string) (int, bool) {
+	_, content, found := strings.Cut(prompt, "\n--- "+path+" ("+role+") ---\n")
 	if !found {
 		return 0, false
 	}
-	_, content, _ = strings.Cut(content, "\n")
 	last := 0
 	for line := range strings.SplitSeq(content, "\n") {
 		if strings.HasPrefix(line, "--- ") {
