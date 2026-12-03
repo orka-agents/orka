@@ -2936,10 +2936,7 @@ func findingIdentityMatchScore(left, right *store.Finding) int {
 	if left == nil || right == nil || !findingCategoryMatches(left.Category, right.Category) || strings.TrimSpace(left.FilePath) == "" || left.FilePath != right.FilePath {
 		return 0
 	}
-	if findingHasEnclosingPrimaryEvidence(left) || findingHasEnclosingPrimaryEvidence(right) {
-		return 0
-	}
-	if !findingPrimaryEvidenceLocationsAgree(left, right) || findingPrimaryEvidenceSymbolsConflict(left, right) || findingSinkEvidenceConflicts(left, right) {
+	if findingEvidenceRulesOutIdentity(left, right) {
 		return 0
 	}
 	best := 0
@@ -3015,6 +3012,13 @@ func findingPrimaryEvidenceLocationsAgree(left, right *store.Finding) bool {
 		}
 	}
 	return false
+}
+
+func findingEvidenceRulesOutIdentity(left, right *store.Finding) bool {
+	return findingHasEnclosingPrimaryEvidence(left) || findingHasEnclosingPrimaryEvidence(right) ||
+		!findingPrimaryEvidenceLocationsAgree(left, right) ||
+		findingPrimaryEvidenceSymbolsConflict(left, right) ||
+		findingSinkEvidenceConflicts(left, right)
 }
 
 func findingSinkEvidenceConflicts(left, right *store.Finding) bool {
