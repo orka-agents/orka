@@ -361,13 +361,17 @@ var knownContentEncodings = map[string]bool{
 
 func loggableContentEncodings(values []string) []string {
 	var names []string
+	seen := make(map[string]bool, len(knownContentEncodings)+1)
 	for _, value := range values {
 		for token := range strings.SplitSeq(value, ",") {
 			name := strings.ToLower(strings.TrimSpace(token))
 			if !knownContentEncodings[name] {
 				name = "unrecognized"
 			}
-			names = append(names, name)
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
 		}
 	}
 	return names

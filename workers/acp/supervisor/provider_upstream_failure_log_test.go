@@ -17,6 +17,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orka-agents/orka/internal/acp"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 )
 
 func TestSessionUpstreamDetailRedactsEverySessionSecretBeforeTruncation(t *testing.T) {
@@ -48,10 +51,14 @@ func TestUpstreamErrorBodyDetailIsKeptOnlyWhenTheCaptureHoldsTheWholeBody(t *tes
 	})
 	defer session.close()
 	credential := string(session.credential)
+	const rejection = `{"error":{"message":"model is not deployed"}}`
+	exactBody := rejection + strings.Repeat(" ", providerUpstreamDetailProbeBytes-len(rejection))
 	for _, tc := range []struct {
 		name, body, wantDetail string
 	}{
-		{name: "whole body", body: `{"error":{"message":"model is not deployed"}}`, wantDetail: "model is not deployed"},
+		{name: "whole body", body: rejection, wantDetail: "model is not deployed"},
+		{name: "exact capture limit", body: exactBody, wantDetail: "model is not deployed"},
+		{name: "one byte over the limit", body: exactBody + " "},
 		{name: "credential cut at the capture limit", body: strings.Repeat(" ", providerUpstreamDetailProbeBytes-6) + credential + " more"},
 	} {
 		seq := testAllocateInferenceSeq(session)
@@ -68,9 +75,8 @@ func TestUpstreamErrorBodyDetailIsKeptOnlyWhenTheCaptureHoldsTheWholeBody(t *tes
 	}
 }
 
-func TestUpstreamFailureLogNamesTheFinalRequestWithoutSessionCredentials(t *testing.T) {
-	const sessionCredential = "opaque-session-value-0123"
-	_, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+func TestUpstreamFailureLogNamesTheFinalRequestWithoutProviderText(t *testing.T) {
+	proxy, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
 		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
 	})
 	defer session.close()
@@ -78,30 +84,65 @@ func TestUpstreamFailureLogNamesTheFinalRequestWithoutSessionCredentials(t *test
 	if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	second := testAllocateInferenceSeq(session)
-	if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, first, http.StatusOK, "")
-	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, second, http.StatusBadGateway,
-		"provider stream reported a terminal error: rejected "+sessionCredential)
 
-	failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-	if !failed || failure.inferenceSeq != second || failure.status != http.StatusBadGateway {
-		t.Fatalf("unrecoveredUpstreamFailure = %+v/%v, want request %d failed with 502", failure, failed, second)
-	}
 	var buffer bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buffer, nil)).Error("settled", failure.logAttrs(testPromptOneID, newCredentialRedactor(sessionCredential))...)
-	var record map[string]any
-	if err := json.Unmarshal(buffer.Bytes(), &record); err != nil {
-		t.Fatal(err)
-	}
-	if record["promptID"] != testPromptOneID || record["inferenceSeq"] != float64(second) || record["upstreamStatus"] != float64(http.StatusBadGateway) {
-		t.Fatalf("log record = %v, want the prompt, request sequence and status", record)
-	}
-	detail, _ := record["upstreamDetail"].(string)
-	if !strings.HasPrefix(detail, "provider stream reported a terminal error: rejected") || strings.Contains(buffer.String(), sessionCredential) {
-		t.Fatalf("upstreamDetail = %q in %s, want the cause without the session credential", detail, buffer.String())
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buffer, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	prompt := &promptState{request: harnessv2.StartPromptRequest{Metadata: harnessv2.MutationMetadata{PromptID: testPromptOneID}}}
+	state := &sessionState{providerProxy: session}
+	const privateText = "private request prose"
+	const opaqueValue = "unlisted-opaque-value"
+	credential := string(session.credential)
+	for _, tc := range []struct {
+		name, body string
+		stream     bool
+		status     int
+	}{
+		{name: "HTTP rejection", status: http.StatusBadRequest, body: `{"error":"` + privateText + ` Bearer ` + opaqueValue + `"}`},
+		{name: "interrupted SSE terminal error", stream: true, status: http.StatusBadGateway,
+			body: `data: {"type":"response.failed","error":"` + privateText + ` ` + credential},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seq := testAllocateInferenceSeq(session)
+			if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			response := &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}
+			if tc.stream {
+				response.StatusCode = http.StatusOK
+				response.Header.Set("Content-Type", "text/event-stream")
+				writer := &prefixDisconnectedWriter{header: http.Header{}, limit: len(tc.body) - len(credential) + 6}
+				func() {
+					defer func() {
+						if recover() != http.ErrAbortHandler {
+							t.Fatal("expected relay to abort after downstream write failure")
+						}
+					}()
+					proxy.relayUpstreamResponse(t.Context(), writer, session, testPromptOneID, providerRequestInference, seq, response)
+				}()
+			} else {
+				proxy.relayUpstreamResponse(t.Context(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+			}
+			buffer.Reset()
+			result := providerUpstreamFailureResult(state, prompt, acp.PromptResult{Outcome: acp.PromptOutcomeCompleted})
+			if result.Outcome != acp.PromptOutcomeFailed || result.Err == nil || !strings.Contains(result.Err.Error(), privateText) {
+				t.Fatal("expected settlement to retain the failure detail for the caller")
+			}
+			var record map[string]any
+			if err := json.Unmarshal(buffer.Bytes(), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record["promptID"] != testPromptOneID || record["inferenceSeq"] != float64(seq) || record["upstreamStatus"] != float64(tc.status) ||
+				record["failureCategory"] != "provider_inference_failed" {
+				t.Fatal("expected settlement log to identify the failed inference request")
+			}
+			if _, hasDetail := record["upstreamDetail"]; hasDetail || strings.Contains(buffer.String(), privateText) ||
+				strings.Contains(buffer.String(), opaqueValue) || strings.Contains(buffer.String(), credential[:6]) {
+				t.Fatal("settlement log contained provider text")
+			}
+		})
 	}
 }
 

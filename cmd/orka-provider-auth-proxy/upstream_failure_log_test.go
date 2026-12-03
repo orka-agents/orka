@@ -9,6 +9,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,15 +23,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentials(t *testing.T) {
 	const querySecret = "query-secret-0123456789"
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL
-	closed.Close()
 	for name, tc := range map[string]struct {
 		upstream         http.HandlerFunc
 		rawResponse      string
@@ -88,7 +87,7 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			upstreamURL := closedURL
+			upstreamURL := "http://127.0.0.1:1"
 			var trusted *x509.CertPool
 			switch {
 			case tc.tlsCertificate != "":
@@ -104,8 +103,14 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 			if err != nil {
 				t.Fatal(err)
 			}
+			transport := proxy.client.Transport.(*http.Transport)
 			if tc.tlsCertificate == "trusted" {
-				proxy.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}
+				transport.TLSClientConfig = &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}
+			}
+			if tc.tlsCertificate == "" && tc.rawResponse == "" && tc.upstream == nil {
+				transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+				}
 			}
 			var logged bytes.Buffer
 			proxy.failureLog = log.New(&logged, "", 0)
@@ -141,6 +146,13 @@ func TestProviderAuthProxyLogsEachUpstreamFailureCauseWithoutTheQueryOrCredentia
 				}
 			}
 		})
+	}
+}
+
+func TestLoggableContentEncodingsDeduplicatesLabels(t *testing.T) {
+	values := []string{"GZIP," + strings.Repeat(",", 60<<10), "gzip, br, opaque, BR"}
+	if got := strings.Join(loggableContentEncodings(values), ","); got != "gzip,unrecognized,br" {
+		t.Fatal("expected each encoding label at most once")
 	}
 }
 

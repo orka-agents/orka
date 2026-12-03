@@ -2416,7 +2416,10 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 	}
 	slog.Error(
 		"ACP prompt settled as failed: the final provider inference request failed upstream",
-		failure.logAttrs(promptID, prompt.redactor)...,
+		"promptID", promptID,
+		"inferenceSeq", failure.inferenceSeq,
+		"upstreamStatus", failure.status,
+		"failureCategory", "provider_inference_failed",
 	)
 	result.Outcome = acp.PromptOutcomeFailed
 	result.StopReason = acp.StopReasonRefusal

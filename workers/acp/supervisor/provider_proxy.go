@@ -764,15 +764,6 @@ type providerUpstreamFailure struct {
 	detail       string
 }
 
-func (f providerUpstreamFailure) logAttrs(promptID string, redactor *credentialRedactor) []any {
-	return []any{
-		"promptID", promptID,
-		"inferenceSeq", f.inferenceSeq,
-		"upstreamStatus", f.status,
-		"upstreamDetail", redactor.replace(sanitizeProviderUpstreamDetail(f.detail)),
-	}
-}
-
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
 	failure, failed := s.unrecoveredUpstreamFailure(promptID)
 	return failed, failure.status, failure.detail
@@ -872,19 +863,20 @@ func (w *deliveredSSEWriter) Write(p []byte) (int, error) {
 }
 
 type prefixCapture struct {
-	limit  int
-	buffer []byte
+	limit     int
+	buffer    []byte
+	truncated bool
 }
 
 func (c *prefixCapture) Write(p []byte) (int, error) {
-	if room := c.limit - len(c.buffer); room > 0 {
-		c.buffer = append(c.buffer, p[:min(room, len(p))]...)
-	}
+	stored := min(c.limit-len(c.buffer), len(p))
+	c.buffer = append(c.buffer, p[:stored]...)
+	c.truncated = c.truncated || stored < len(p)
 	return len(p), nil
 }
 
 func (c *prefixCapture) holdsWholeBody() bool {
-	return len(c.buffer) < c.limit
+	return !c.truncated
 }
 
 func requestHasCredential(r *http.Request, expected []byte) bool {
@@ -1064,7 +1056,7 @@ func (s *providerProxySession) forwardProviderRequest(
 					timer := time.AfterFunc(time.Until(deadline), result.cancel)
 					defer timer.Stop()
 					result.Header.Del("Content-Length")
-					result.Body = codexRetryErrorBody{result.Body, result.ctx}
+					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, incomplete: result.incompleteSnapshot}
 					writer := http.NewResponseController(w)
 					writeBudget := max(0, time.Until(deadline)) + codexErrorWriteGrace
 					_ = writer.SetWriteDeadline(time.Now().Add(writeBudget))
@@ -1226,7 +1218,8 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	recordIncompleteStream := func() {
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream ended before a terminal success event")
 	}
-	if upstreamFailed && err == nil && capture.holdsWholeBody() {
+	retryBody, _ := response.Body.(*codexRetryErrorBody)
+	if upstreamFailed && err == nil && capture.holdsWholeBody() && (retryBody == nil || !retryBody.incomplete) {
 		session.attachInferenceFailureDetail(promptID, requestClass, seq, providerUpstreamErrorDetail(capture.buffer))
 	}
 	if err != nil {
