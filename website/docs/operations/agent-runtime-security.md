@@ -75,9 +75,12 @@ controller:
   dedicated nodes yourself; Orka sets no default taints, labels, or tolerations.
 - `runtimeClassName` names an existing RuntimeClass, such as one for VM
   isolation. Empty uses the cluster default.
-- The controller validates all three at startup and refuses to start on an
-  invalid value. A node selector key that also appears in
-  `controller.acpRuntime.toolboxes.nodeSelector` must have the same value.
+- At startup, the controller checks syntax and local constraints. A node
+  selector key that also appears in `controller.acpRuntime.toolboxes.nodeSelector`
+  must have the same value. The controller does not check that the RuntimeClass
+  exists or that the replacement Pods can be admitted and scheduled. Before
+  upgrading, verify that any configured RuntimeClass exists and is compatible
+  with the target node pool.
 - They are part of each pool's Pod template revision, so changing them replaces
   running pools through the normal authenticated drain.
 - Workspace-backed `acp-ws-*` pools are placed by their execution workspace

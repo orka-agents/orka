@@ -12,7 +12,7 @@ import (
 
 func TestResolveACPRuntimeScheduling(t *testing.T) {
 	scheduling, err := resolveACPRuntimeScheduling(
-		"orka.example.com/pool=agent-runtimes",
+		"orka.example.com/pool=agent-runtimes,node-role.kubernetes.io/worker=",
 		`[{"key":"orka.example.com/pool","operator":"Equal","value":"agent-runtimes","effect":"NoSchedule"}]`,
 		" kata ",
 		map[string]string{"orka.example.com/pool": "agent-runtimes", "kubernetes.io/arch": "amd64"},
@@ -20,7 +20,10 @@ func TestResolveACPRuntimeScheduling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(scheduling.NodeSelector, map[string]string{"orka.example.com/pool": "agent-runtimes"}) {
+	if !reflect.DeepEqual(scheduling.NodeSelector, map[string]string{
+		"orka.example.com/pool":          "agent-runtimes",
+		"node-role.kubernetes.io/worker": "",
+	}) {
 		t.Fatalf("node selector = %v", scheduling.NodeSelector)
 	}
 	wantTolerations := []corev1.Toleration{{
@@ -48,7 +51,9 @@ func TestResolveACPRuntimeScheduling(t *testing.T) {
 		want                                string
 	}{
 		"malformed selector": {selector: "pool", want: "--acp-runtime-node-selector"},
+		"empty selector key": {selector: "=agents", want: "--acp-runtime-node-selector"},
 		"os override":        {selector: "kubernetes.io/os=windows", want: "Linux-only"},
+		"empty os selector":  {selector: "kubernetes.io/os=", want: "Linux-only"},
 		"toolbox conflict": {
 			selector: "pool=agents", toolboxSelector: map[string]string{"pool": "tools"},
 			want: "conflicts with --acp-toolbox-node-selector",

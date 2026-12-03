@@ -2838,7 +2838,7 @@ func resolveACPRuntimeScheduling(
 ) (controller.RuntimePoolScheduling, error) {
 	var scheduling controller.RuntimePoolScheduling
 	if strings.TrimSpace(nodeSelector) != "" {
-		selector, err := parseExactLabels(nodeSelector)
+		selector, err := parseLabelPairs(nodeSelector, true)
 		if err != nil {
 			return controller.RuntimePoolScheduling{}, fmt.Errorf("--acp-runtime-node-selector: %w", err)
 		}
@@ -2898,6 +2898,10 @@ func checkACPToolboxImageVolumeSupport(
 }
 
 func parseExactLabels(raw string) (map[string]string, error) {
+	return parseLabelPairs(raw, false)
+}
+
+func parseLabelPairs(raw string, allowEmptyValues bool) (map[string]string, error) {
 	result := map[string]string{}
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -2906,7 +2910,7 @@ func parseExactLabels(raw string) (map[string]string, error) {
 		}
 		key, value, ok := strings.Cut(entry, "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if !ok || key == "" || value == "" {
+		if !ok || key == "" || (!allowEmptyValues && value == "") {
 			return nil, fmt.Errorf("label %q must be key=value", entry)
 		}
 		if problems := validation.IsQualifiedName(key); len(problems) > 0 {

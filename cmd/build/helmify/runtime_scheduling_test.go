@@ -20,15 +20,30 @@ func TestStaticChartRendersRuntimeSchedulingFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects an empty node selector value", func(t *testing.T) {
+	t.Run("renders an empty node selector value", func(t *testing.T) {
 		output, err := helmTemplateStaticChart(t,
-			"--set-string", "controller.acpRuntime.nodeSelector.pool=",
+			"--set-string", `controller.acpRuntime.nodeSelector.node-role\.kubernetes\.io/worker=`,
 			"--show-only", "templates/deployment.yaml",
 		)
-		if err == nil || !strings.Contains(output, `controller.acpRuntime.nodeSelector["pool"] must have a non-empty value`) {
-			t.Fatalf("helm render error = %v, want empty-value rejection:\n%s", err, output)
+		if err != nil || !strings.Contains(output, `"--acp-runtime-node-selector=node-role.kubernetes.io/worker="`) {
+			t.Fatalf("helm render error = %v, want empty value preserved:\n%s", err, output)
 		}
 	})
+
+	for _, test := range []struct{ name, selector, want string }{
+		{"comma in value", `pool=agent-runtimes\,zone=west`, "must be a valid Kubernetes label value string"},
+		{"comma in key", `pool\,zone=west`, "must use a valid Kubernetes label key"},
+	} {
+		t.Run("rejects "+test.name, func(t *testing.T) {
+			output, err := helmTemplateStaticChart(t,
+				"--set-string", "controller.acpRuntime.nodeSelector."+test.selector,
+				"--show-only", "templates/deployment.yaml",
+			)
+			if err == nil || !strings.Contains(output, test.want) {
+				t.Fatalf("helm render error = %v, want %q:\n%s", err, test.want, output)
+			}
+		})
+	}
 
 	t.Run("rejects a non-linux OS node selector", func(t *testing.T) {
 		output, err := helmTemplateStaticChart(t,
