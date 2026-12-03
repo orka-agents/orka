@@ -5530,6 +5530,20 @@ func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing
 	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_suffix", "doProxyGet")) >= 2 {
 		t.Fatal("findingIdentityMatchScore() matched a symbol that only shares a word suffix")
 	}
+	for _, symbol := range []string{"Service::proxyGet", "Service#proxyGet", "proxyGet()", " proxyGet "} {
+		if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_spelled", symbol)) < 2 {
+			t.Fatalf("findingIdentityMatchScore() rejected %q as a spelling of proxyGet", symbol)
+		}
+	}
+	for _, symbol := range []string{"proxyget", "ProxyGet", "proxy_get"} {
+		if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_other", symbol)) >= 2 {
+			t.Fatalf("findingIdentityMatchScore() matched %q, a different identifier, to proxyGet", symbol)
+		}
+	}
+	get := withSymbol("fnd_get", "get")
+	if findingIdentityMatchScore(get, withSymbol("fnd_proxy_underscore_get", "proxy_get")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() treated an underscore as a qualifier")
+	}
 	lineless := withSymbol("fnd_lineless_put", "proxyPut")
 	lineless.Evidence[1].StartLine, lineless.Evidence[1].EndLine = 0, 0
 	if findingIdentityMatchScore(proxyGet, lineless) >= 2 {

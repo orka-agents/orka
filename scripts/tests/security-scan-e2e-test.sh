@@ -229,7 +229,7 @@ jq -n \
 jq -n --arg context "${context_digest}" --arg scanID "${scan_id}" '{items: [{
   id: "slice_api", status: "reviewed", lastScanRunID: $scanID, reviewContextHash: $context
 }]}' >"${positive}-slices.json"
-jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: [{
+jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: ([{
   id: "fnd_fixture", repositoryScan: $scanName, scanRunID: $scanID, category: "authorization", severity: "high",
   evidence: [{path: "server.js", startLine: 17, endLine: 17}]
 }] + ([20, 40] | map({
@@ -239,7 +239,7 @@ jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: [{
     {path: "routes/index.js", startLine: 1, endLine: 3, role: "propagation"},
     {path: "routes/index.js", startLine: ., endLine: (. + 2), role: "sink"}
   ]
-}))}' >"${positive}-findings.json"
+})))}' >"${positive}-findings.json"
 jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: [{
   id: "drop_fixture", repositoryScan: $scanName, scanRunID: $scanID, taskName: "review-task", sliceID: "slice_api",
   layer: "validation", reason: "evidence path is outside the trusted review context"

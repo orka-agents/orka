@@ -42,8 +42,12 @@ different sinks.
   - Their symbols do not conflict.
 - Symbols are free text written by the reviewer and are not checked against the source
   (`controller.findingSinkSymbolsConflict`):
-  - A qualified name matches its unqualified form on a word boundary, so `Service.proxyGet`
-    matches `proxyGet`.
+  - Symbols compare as identifiers. Case and underscores count, so `proxyGet`, `ProxyGet`,
+    `proxyget`, and `proxy_get` are four different names. Surrounding spaces and a trailing `()`
+    are ignored.
+  - A qualified name matches its unqualified form, so `Service.proxyGet`, `Service::proxyGet`,
+    `Service#proxyGet`, and `svc->proxyGet` all match `proxyGet`. Only these qualifier separators
+    count; an underscore is not one, so `proxy_get` does not match `get`.
   - Different names conflict even when the lines overlap, so `proxyGet` and `proxyPut` are
     different sinks. A name that only shares a suffix, like `doProxyGet`, conflicts with
     `proxyGet`.

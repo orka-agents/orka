@@ -3047,11 +3047,18 @@ func findingSinksAgree(left, right store.FindingEvidenceRef) bool {
 }
 
 func findingSinkSymbolsConflict(left, right string) bool {
-	left, right = normalizeFindingIdentityText(left), normalizeFindingIdentityText(right)
+	left, right = findingSinkSymbolName(left), findingSinkSymbolName(right)
 	if left == "" || right == "" || left == right {
 		return false
 	}
-	return !strings.HasSuffix(" "+left, " "+right) && !strings.HasSuffix(" "+right, " "+left)
+	return !strings.HasSuffix(left, "."+right) && !strings.HasSuffix(right, "."+left)
+}
+
+var findingSinkSymbolQualifiers = strings.NewReplacer("::", ".", "->", ".", "#", ".")
+
+func findingSinkSymbolName(symbol string) string {
+	symbol = strings.TrimSuffix(strings.TrimSpace(symbol), "()")
+	return findingSinkSymbolQualifiers.Replace(symbol)
 }
 
 func findingRangeGap(left, right store.FindingEvidenceRef) int {
