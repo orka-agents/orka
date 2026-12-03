@@ -3027,6 +3027,10 @@ func findingSinkEvidenceConflicts(left, right *store.Finding) bool {
 			if leftSink.Path != rightSink.Path {
 				continue
 			}
+			leftSymbol, rightSymbol := normalizeFindingIdentityText(leftSink.Symbol), normalizeFindingIdentityText(rightSink.Symbol)
+			if leftSymbol != "" && rightSymbol != "" && leftSymbol != rightSymbol {
+				continue
+			}
 			if leftSink.StartLine <= 0 || rightSink.StartLine <= 0 || findingRangeGap(leftSink, rightSink) <= 5 {
 				return false
 			}

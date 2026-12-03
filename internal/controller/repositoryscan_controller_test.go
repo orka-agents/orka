@@ -5506,6 +5506,21 @@ func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing
 	if findingIdentityMatchScore(serviceProxy, withoutSink) < 2 {
 		t.Fatal("findingIdentityMatchScore() rejected a finding that names no sink")
 	}
+
+	withSymbol := func(id, symbol string) *storepkg.Finding {
+		finding := sharedDispatcherFinding(id, "backend/pkg/serviceproxy/service.go", 44, 49)
+		finding.Evidence[1].Symbol = symbol
+		return finding
+	}
+	proxyGet := withSymbol("fnd_proxy_get", "proxyGet")
+	nearbyOtherSink := withSymbol("fnd_proxy_put", "proxyPut")
+	nearbyOtherSink.Evidence[1].StartLine, nearbyOtherSink.Evidence[1].EndLine = 51, 53
+	if findingIdentityMatchScore(proxyGet, nearbyOtherSink) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched nearby sinks with different symbols")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_again", "proxyGet")) < 2 {
+		t.Fatal("findingIdentityMatchScore() rejected sinks with the same symbol")
+	}
 }
 
 func TestMergeExistingFindingKeepsDistinctSinksBehindSharedDispatcherSeparate(t *testing.T) {
