@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -157,6 +158,61 @@ Cite findings only from included file ranges below.
 	}
 	if got := envelope.Findings.Findings[1].Evidence[0].Path; got != "outside-mapper-context.txt" {
 		t.Fatalf("rejected evidence path = %q", got)
+	}
+}
+
+func TestSharedDispatcherFindingsCiteOneDispatcherAndTwoSinks(t *testing.T) {
+	var excerpt strings.Builder
+	for line := 1; line <= 60; line++ {
+		fmt.Fprintf(&excerpt, "%6d  line %d\n", line, line)
+	}
+	prompt := "\n--- routes/index.js (owned) ---\n" + excerpt.String() +
+		"\n--- views/index.ejs (context) ---\n     1  x\n"
+
+	pair := sharedDispatcherFindings(prompt)
+	if len(pair) != 2 {
+		t.Fatalf("findings = %#v, want two findings behind the shared dispatcher", pair)
+	}
+	sinks := map[int]bool{}
+	for _, finding := range pair {
+		dispatcher := finding.Evidence[0]
+		if finding.Category != sharedDispatcherCategory || dispatcher.StartLine != 1 || dispatcher.Role != "propagation" {
+			t.Fatalf("finding = %#v, want the shared category and dispatcher as primary evidence", finding)
+		}
+		sinks[finding.Evidence[1].StartLine] = finding.Evidence[1].Role == "sink"
+	}
+	if !sinks[firstSinkLine] || !sinks[secondSinkLine] {
+		t.Fatalf("sinks = %v, want %d and %d", sinks, firstSinkLine, secondSinkLine)
+	}
+
+	envelope := map[string]any{"findings": map[string]any{"scan": map[string]any{}}}
+	review := "Valid evidence paths for this review:\n- routes/index.js (owned)\n\n" +
+		"Cite findings only from included file ranges below.\n" + prompt
+	if err := populateFindings(envelope, review); err != nil {
+		t.Fatalf("populateFindings() error = %v", err)
+	}
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Findings struct {
+			Findings []fixtureFinding `json:"findings"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got := decoded.Findings.Findings
+	if len(got) != 4 || got[2].Evidence[1].Role != "sink" || got[3].Evidence[1].StartLine != secondSinkLine {
+		t.Fatalf("review findings = %#v, want the fixture pair after the accepted and rejected findings", got)
+	}
+
+	if short := sharedDispatcherFindings("\n--- routes/index.js (owned) ---\n     1  x\n"); len(short) != 0 {
+		t.Fatalf("findings = %#v, want none when the sinks are outside the included range", short)
+	}
+	if missing := sharedDispatcherFindings("\n--- server.js (owned) ---\n" + excerpt.String()); len(missing) != 0 {
+		t.Fatalf("findings = %#v, want none without the dispatcher file", missing)
 	}
 }
 
