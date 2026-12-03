@@ -2939,7 +2939,7 @@ func findingIdentityMatchScore(left, right *store.Finding) int {
 	if findingHasEnclosingPrimaryEvidence(left) || findingHasEnclosingPrimaryEvidence(right) {
 		return 0
 	}
-	if !findingPrimaryEvidenceLocationsAgree(left, right) || findingPrimaryEvidenceSymbolsConflict(left, right) {
+	if !findingPrimaryEvidenceLocationsAgree(left, right) || findingPrimaryEvidenceSymbolsConflict(left, right) || findingSinkEvidenceConflicts(left, right) {
 		return 0
 	}
 	best := 0
@@ -3015,6 +3015,29 @@ func findingPrimaryEvidenceLocationsAgree(left, right *store.Finding) bool {
 		}
 	}
 	return false
+}
+
+func findingSinkEvidenceConflicts(left, right *store.Finding) bool {
+	leftSinks, rightSinks := findingEvidenceWithRole(left, "sink"), findingEvidenceWithRole(right, "sink")
+	if len(leftSinks) == 0 || len(rightSinks) == 0 {
+		return false
+	}
+	for _, leftSink := range leftSinks {
+		for _, rightSink := range rightSinks {
+			if leftSink.Path != rightSink.Path {
+				continue
+			}
+			if leftSink.StartLine <= 0 || rightSink.StartLine <= 0 || findingRangeGap(leftSink, rightSink) <= 5 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func findingRangeGap(left, right store.FindingEvidenceRef) int {
+	leftEnd, rightEnd := max(left.StartLine, left.EndLine), max(right.StartLine, right.EndLine)
+	return max(0, max(left.StartLine, right.StartLine)-min(leftEnd, rightEnd))
 }
 
 func findingPrimaryEvidenceSymbolsConflict(left, right *store.Finding) bool {

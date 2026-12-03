@@ -5457,6 +5457,93 @@ func TestFindingIdentityMatchScoreRejectsSharedEnclosingRangeWithDistinctSinks(t
 	}
 }
 
+func sharedDispatcherFinding(id, sinkPath string, sinkStart, sinkEnd int) *storepkg.Finding {
+	return &storepkg.Finding{
+		ID:               id,
+		Namespace:        defaultNS,
+		RepositoryScan:   "headlamp",
+		Fingerprint:      id + "-fingerprint",
+		Title:            id + " title",
+		Category:         "Credential disclosure",
+		Summary:          id + " summary",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: "unvalidated",
+		State:            findingStateOpen,
+		FilePath:         "backend/cmd/clusterinventory_auth.go",
+		Line:             112,
+		Evidence: []storepkg.FindingEvidenceRef{
+			{Path: "backend/cmd/clusterinventory_auth.go", StartLine: 112, EndLine: 125, Role: "propagation"},
+			{Path: sinkPath, StartLine: sinkStart, EndLine: sinkEnd, Role: "sink"},
+		},
+	}
+}
+
+func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing.T) {
+	serviceProxy := sharedDispatcherFinding("fnd_service_proxy", "backend/pkg/serviceproxy/service.go", 44, 49)
+	tests := []struct {
+		name  string
+		other *storepkg.Finding
+		match bool
+	}{
+		{name: "distinct sinks", other: sharedDispatcherFinding("fnd_helm", "backend/pkg/helm/repository.go", 208, 222)},
+		{name: "same sink file at a distant line", other: sharedDispatcherFinding("fnd_far", "backend/pkg/serviceproxy/service.go", 140, 149)},
+		{name: "overlapping sink", other: sharedDispatcherFinding("fnd_same", "backend/pkg/serviceproxy/service.go", 46, 52), match: true},
+		{name: "nearby sink with a distant start", other: sharedDispatcherFinding("fnd_near", "backend/pkg/serviceproxy/service.go", 50, 55), match: true},
+		{name: "sink just past the window", other: sharedDispatcherFinding("fnd_past", "backend/pkg/serviceproxy/service.go", 55, 60)},
+		{name: "sink without a line", other: sharedDispatcherFinding("fnd_lineless", "backend/pkg/serviceproxy/service.go", 0, 0), match: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := findingIdentityMatchScore(serviceProxy, tt.other) >= 2; got != tt.match {
+				t.Fatalf("findingIdentityMatchScore() match = %v, want %v", got, tt.match)
+			}
+		})
+	}
+
+	withoutSink := sharedDispatcherFinding("fnd_unrolled", "backend/pkg/helm/repository.go", 208, 222)
+	withoutSink.Evidence[1].Role = "context"
+	if findingIdentityMatchScore(serviceProxy, withoutSink) < 2 {
+		t.Fatal("findingIdentityMatchScore() rejected a finding that names no sink")
+	}
+}
+
+func TestMergeExistingFindingKeepsDistinctSinksBehindSharedDispatcherSeparate(t *testing.T) {
+	ctx := context.Background()
+	securityStore := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
+	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "headlamp", Namespace: defaultNS}}
+
+	serviceProxy := sharedDispatcherFinding("fnd_service_proxy", "backend/pkg/serviceproxy/service.go", 44, 49)
+	serviceProxy.ScanRunID = "scan_current"
+	serviceProxy.ValidationStatus = findingValidationStatusValidated
+	serviceProxy.CreatedAt = mustParseTime(t, "2026-12-03T05:09:22Z")
+	if err := securityStore.UpsertFinding(ctx, serviceProxy); err != nil {
+		t.Fatalf("UpsertFinding(service proxy) error = %v", err)
+	}
+
+	helm := sharedDispatcherFinding("fnd_helm", "backend/pkg/helm/repository.go", 208, 222)
+	helm.ScanRunID = "scan_current"
+	if err := reconciler.mergeExistingFinding(ctx, scan, helm); err != nil {
+		t.Fatalf("mergeExistingFinding() error = %v", err)
+	}
+	if helm.ID != "fnd_helm" || helm.ValidationStatus != "unvalidated" {
+		t.Fatalf("incoming finding = %#v, want it kept separate and unvalidated", helm)
+	}
+	if err := securityStore.UpsertObservedFinding(ctx, helm); err != nil {
+		t.Fatalf("UpsertObservedFinding() error = %v", err)
+	}
+
+	listed, _, err := securityStore.ListFindings(ctx, storepkg.FindingFilter{Namespace: defaultNS, RepositoryScan: scan.Name, Limit: 10})
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("canonical findings = %#v, err %v, want two independent findings", listed, err)
+	}
+	stored, err := securityStore.GetFinding(ctx, defaultNS, serviceProxy.ID)
+	if err != nil || stored.Title != serviceProxy.Title || len(stored.Evidence) != len(serviceProxy.Evidence) {
+		t.Fatalf("service proxy finding = %#v, err %v, want it untouched", stored, err)
+	}
+}
+
 func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
 	failed := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusFailed, ValidationJSON: `{"status":"failed"}`}
 	skipped := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusSkipped, ValidationJSON: `{"status":"skipped"}`}
