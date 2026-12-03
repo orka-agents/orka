@@ -179,7 +179,7 @@ jq -n \
     lastProcessedCommit: $ref,
     lastObservedHeadSHA: $ref,
     threatModelVersion: 1,
-    findingCounts: {total: 1, high: 1},
+    findingCounts: {total: 3, high: 1, low: 2},
     conditions: [{type: "Ready", status: "True", reason: "ScanSucceeded"}]
   }
 }' >"${positive}-scan.json"
@@ -224,7 +224,7 @@ jq -n \
   --arg scanName "${scan_name}" '{items: [{
     id: $scanID, repositoryScan: $scanName, taskName: "threat-task", mode: "initial", phase: "succeeded",
     completedAt: "2026-08-09T00:00:00Z", policyDigest: $policy, idempotencyKey: $idempotency,
-    sliceCount: 1, reviewedSliceCount: 1, skippedSliceCount: 0, acceptedFindings: 1, droppedFindings: 1
+    sliceCount: 1, reviewedSliceCount: 1, skippedSliceCount: 0, acceptedFindings: 3, droppedFindings: 1
   }]}' >"${positive}-runs.json"
 jq -n --arg context "${context_digest}" --arg scanID "${scan_id}" '{items: [{
   id: "slice_api", status: "reviewed", lastScanRunID: $scanID, reviewContextHash: $context
@@ -232,7 +232,14 @@ jq -n --arg context "${context_digest}" --arg scanID "${scan_id}" '{items: [{
 jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: [{
   id: "fnd_fixture", repositoryScan: $scanName, scanRunID: $scanID, category: "authorization", severity: "high",
   evidence: [{path: "server.js", startLine: 17, endLine: 17}]
-}]}' >"${positive}-findings.json"
+}] + ([20, 40] | map({
+  id: "fnd_dispatcher_\(.)", repositoryScan: $scanName, scanRunID: $scanID, category: "credential disclosure",
+  severity: "low", filePath: "routes/index.js",
+  evidence: [
+    {path: "routes/index.js", startLine: 1, endLine: 3, role: "propagation"},
+    {path: "routes/index.js", startLine: ., endLine: (. + 2), role: "sink"}
+  ]
+}))}' >"${positive}-findings.json"
 jq -n --arg scanID "${scan_id}" --arg scanName "${scan_name}" '{items: [{
   id: "drop_fixture", repositoryScan: $scanName, scanRunID: $scanID, taskName: "review-task", sliceID: "slice_api",
   layer: "validation", reason: "evidence path is outside the trusted review context"
@@ -253,6 +260,22 @@ if (assert_positive_scan_snapshot "${positive}" >/dev/null 2>&1); then
   exit 1
 fi
 cp "${work_dir}/positive-tasks-original.json" "${positive}-tasks.json"
+
+for suffix in findings runs scan; do
+  cp "${positive}-${suffix}.json" "${work_dir}/positive-${suffix}-original.json"
+done
+jq '.items |= (map(select(.id != "fnd_dispatcher_40")) | map(
+  if .id == "fnd_dispatcher_20" then .evidence += [{path: "routes/index.js", startLine: 40, endLine: 42, role: "sink"}] else . end
+))' "${work_dir}/positive-findings-original.json" >"${positive}-findings.json"
+jq '.items[0].acceptedFindings = 2' "${work_dir}/positive-runs-original.json" >"${positive}-runs.json"
+jq '.status.findingCounts = {total: 2, high: 1, low: 1}' "${work_dir}/positive-scan-original.json" >"${positive}-scan.json"
+if (assert_positive_scan_snapshot "${positive}" >/dev/null 2>&1); then
+  echo "positive gate accepted findings with different sinks merged into one" >&2
+  exit 1
+fi
+for suffix in findings runs scan; do
+  cp "${work_dir}/positive-${suffix}-original.json" "${positive}-${suffix}.json"
+done
 
 bad_scan_id="scan_bad_fixture"
 expected_error="threat model terminal result is missing or invalid: security result scanId does not match task run"
