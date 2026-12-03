@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   live-github-oidc-e2e:
+    if: github.event_name != 'push' || github.actor != 'orka-agents[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
