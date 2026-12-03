@@ -3028,19 +3028,27 @@ func findingSinkEvidenceConflicts(left, right *store.Finding) bool {
 	}
 	for _, leftSink := range leftSinks {
 		for _, rightSink := range rightSinks {
-			if leftSink.Path != rightSink.Path {
-				continue
-			}
-			leftSymbol, rightSymbol := normalizeFindingIdentityText(leftSink.Symbol), normalizeFindingIdentityText(rightSink.Symbol)
-			if leftSymbol != "" && rightSymbol != "" && leftSymbol != rightSymbol {
-				continue
-			}
-			if leftSink.StartLine <= 0 || rightSink.StartLine <= 0 || findingRangeGap(leftSink, rightSink) <= 5 {
+			if findingSinksAgree(leftSink, rightSink) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func findingSinksAgree(left, right store.FindingEvidenceRef) bool {
+	if left.Path != right.Path {
+		return false
+	}
+	lined := left.StartLine > 0 && right.StartLine > 0
+	if lined && findingRangeGap(left, right) == 0 {
+		return true
+	}
+	leftSymbol, rightSymbol := normalizeFindingIdentityText(left.Symbol), normalizeFindingIdentityText(right.Symbol)
+	if leftSymbol != "" && rightSymbol != "" && leftSymbol != rightSymbol {
+		return false
+	}
+	return !lined || findingRangeGap(left, right) <= 5
 }
 
 func findingRangeGap(left, right store.FindingEvidenceRef) int {
