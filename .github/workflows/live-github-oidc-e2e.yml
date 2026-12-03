@@ -28,15 +28,14 @@ permissions:
   contents: read
   id-token: write
 
-concurrency:
-  group: live-github-oidc-e2e-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   live-github-oidc-e2e:
     if: github.event_name != 'push' || github.actor != 'orka-agents[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: live-github-oidc-e2e-${{ github.ref }}
+      cancel-in-progress: true
     env:
       KIND_CLUSTER: orka-live-github-oidc-e2e
       ORKA_GITHUB_OIDC_AUDIENCE: orka-live-github-oidc-e2e
