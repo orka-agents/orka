@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Repository security scanning | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/repository-security-scanning"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Repository security scanning | Orka"><meta data-rh="true" name="description" content="Scanning a repository for security findings and turning them into remediation pull requests."><meta data-rh="true" property="og:description" content="Scanning a repository for security findings and turning them into remediation pull requests."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/repository-security-scanning"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/repository-security-scanning" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/repository-security-scanning" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Repository security scanning","item":"https://orka-agents.github.io/orka/docs/repository-security-scanning"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.1a716f4f.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.6b39f33a.js" defer="defer"></script>
 <script src="/orka/assets/js/main.a1f0a5f5.js" defer="defer"></script>
 </head>
 <body>
@@ -111,6 +111,13 @@ per-component slicing.</li>
 cite an overlapping <code>root_control</code> location (or, when neither marks one, an overlapping <code>sink</code>), the
 repeat is stored as a duplicate of the first finding and does not count toward
 <code>maxFindingsPerRun</code>.</p>
+<p>Orka also merges a new finding into an existing one, from this run or an earlier one, when both
+have the same category and primary file and their evidence lines are close. The merged finding
+keeps its validation, triage decision, and patch. Two findings whose <code>sink</code> evidence points at
+different code are never merged this way, even when they cite the same shared code first, such
+as a request dispatcher or auth middleware. Sinks are the same code when they are in the same
+file, their lines overlap or are at most 5 lines apart, and their symbols do not name different
+functions. See <a href="https://github.com/orka-agents/orka/blob/main/docs/adr/0072-security-finding-sink-identity.md" target="_blank" rel="noopener noreferrer" class="">ADR 0072</a>.</p>
 <p>Review slices run as concurrent Tasks, up to the smaller of the controller&#x27;s ACP dispatch
 limit (<code>controller.acpRuntime.dispatch.maxConcurrentTasks</code>) and the RuntimePool&#x27;s
 <code>maxRunningPrompts</code>; both default to 4. A run keeps at most four review Tasks outstanding per
