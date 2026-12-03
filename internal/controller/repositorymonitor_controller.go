@@ -823,7 +823,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		}
 		run.Phase = repositoryMonitorRunPhaseFailed
 		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
-		log.FromContext(ctx).WithName("repositorymonitor").Error(processErr, "repository monitor run failed", "monitor", monitor.Name, "run", run.ID, "state", failureState)
+		logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, processErr)
 		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
 			return nil, 0, err
 		}
@@ -1135,6 +1135,14 @@ func repositoryMonitorItemVerdictBlocked(verdict string) bool {
 
 func errorsIsStoreNotFound(err error) bool {
 	return errors.Is(err, store.ErrNotFound)
+}
+
+func logRepositoryMonitorRunFailure(ctx context.Context, monitorName, runID, failureState string, processErr error) {
+	fields := []any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
+		fields = append(fields, "githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode)
+	}
+	log.FromContext(ctx).WithName("repositorymonitor").Error(nil, "repository monitor run failed", fields...)
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutate func(*corev1alpha1.RepositoryMonitor)) error {
