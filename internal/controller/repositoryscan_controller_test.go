@@ -5522,7 +5522,13 @@ func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing
 		t.Fatal("findingIdentityMatchScore() rejected sinks with the same symbol")
 	}
 	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_qualified", "Service.proxyGet")) < 2 {
-		t.Fatal("findingIdentityMatchScore() rejected overlapping sinks whose symbols are spelled differently")
+		t.Fatal("findingIdentityMatchScore() rejected sinks whose symbols differ only by qualification")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_put_overlapping", "proxyPut")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched overlapping sinks that name different functions")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_suffix", "doProxyGet")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched a symbol that only shares a word suffix")
 	}
 	lineless := withSymbol("fnd_lineless_put", "proxyPut")
 	lineless.Evidence[1].StartLine, lineless.Evidence[1].EndLine = 0, 0

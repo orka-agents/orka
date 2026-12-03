@@ -3040,15 +3040,18 @@ func findingSinksAgree(left, right store.FindingEvidenceRef) bool {
 	if left.Path != right.Path {
 		return false
 	}
-	lined := left.StartLine > 0 && right.StartLine > 0
-	if lined && findingRangeGap(left, right) == 0 {
-		return true
-	}
-	leftSymbol, rightSymbol := normalizeFindingIdentityText(left.Symbol), normalizeFindingIdentityText(right.Symbol)
-	if leftSymbol != "" && rightSymbol != "" && leftSymbol != rightSymbol {
+	if findingSinkSymbolsConflict(left.Symbol, right.Symbol) {
 		return false
 	}
-	return !lined || findingRangeGap(left, right) <= 5
+	return left.StartLine <= 0 || right.StartLine <= 0 || findingRangeGap(left, right) <= 5
+}
+
+func findingSinkSymbolsConflict(left, right string) bool {
+	left, right = normalizeFindingIdentityText(left), normalizeFindingIdentityText(right)
+	if left == "" || right == "" || left == right {
+		return false
+	}
+	return !strings.HasSuffix(" "+left, " "+right) && !strings.HasSuffix(" "+right, " "+left)
 }
 
 func findingRangeGap(left, right store.FindingEvidenceRef) int {
