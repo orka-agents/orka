@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -1141,8 +1142,27 @@ func logRepositoryMonitorRunFailure(ctx context.Context, monitorName, runID, fai
 	fields := []any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}
 	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
 		fields = append(fields, "githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode)
+	} else {
+		fields = append(fields, "errorCategory", repositoryMonitorRunErrorCategory(processErr))
 	}
 	log.FromContext(ctx).WithName("repositorymonitor").Error(nil, "repository monitor run failed", fields...)
+}
+
+func repositoryMonitorRunErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected_eof"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		return "timeout"
+	}
+	return "other"
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutate func(*corev1alpha1.RepositoryMonitor)) error {
