@@ -81,7 +81,7 @@ func stripDockerLabelPrefix(line string) (string, bool) {
 }
 
 func extractDockerfileLabelKeys(line string, escape byte) []string {
-	s, _ := stripDockerLabelPrefix(line)
+	s, isLabel := stripDockerLabelPrefix(line)
 	s = strings.TrimSuffix(s, string(escape))
 	var keys []string
 	i := 0
@@ -95,6 +95,9 @@ func extractDockerfileLabelKeys(line string, escape byte) []string {
 		key, next := readDockerToken(s, i, true, escape)
 		i = next
 		if i >= len(s) || s[i] != '=' {
+			if isLabel && len(keys) == 0 && key != "" {
+				return []string{key}
+			}
 			for i < len(s) && s[i] != ' ' && s[i] != '\t' {
 				i++
 			}
@@ -164,6 +167,9 @@ func checkDockerfileDomainConventions(t *testing.T, path string, data []byte) {
 			inLabel = true
 		}
 		if inLabel {
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
 			for _, key := range extractDockerfileLabelKeys(line, escape) {
 				if isInvalidOrkaDockerLabelKey(key) {
 					t.Errorf(
@@ -303,6 +309,7 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 		`LABEL orka.io.provider="codex"`,
 		`LABEL core.orka.dev.provider="codex"`,
 		`LABEL io.orka.provider="codex"`,
+		`LABEL orka.io.provider codex`,
 		`ONBUILD LABEL orka.io.provider="codex"`,
 	} {
 		keys := extractDockerfileLabelKeys(badLabel, '\\')
