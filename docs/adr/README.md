@@ -147,6 +147,7 @@ How monitors review and repair pull requests.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
+| [0075](0075-repository-monitor-history-identity.md) | A monitor's history belongs to its repository and branch, and is discarded only on request | Proposed |
 
 ### Repository security scans
 
