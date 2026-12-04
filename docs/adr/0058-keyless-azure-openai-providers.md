@@ -103,10 +103,10 @@ where an agent Task's model calls go and with which credential.
   attach do not carry the Pod, so the policy denies them in the release
   namespace by name alone: the Deployment name plus `-` (truncated to 58
   characters) also matches unrelated Pods with that prefix.
-  Before federating, verify the binding enforces `Deny` and remove any
-  non-proxy Pods, workload references, and token Secrets using that account.
-  Admission does not retroactively remove workloads or revoke tokens. Use a
-  fresh protected account if prior use cannot be ruled out, and revoke the
+  Follow the [proxy federation preflight](../../website/docs/guides/keyless-azure-openai.md#proxy-federation-preflight)
+  before federating. The admission binding is not enough: isolate the projected
+  token on every node that can host the proxy, and restrict writes to the proxy
+  Deployment to trusted operators and their release automation. Revoke the
   federation before disabling or removing protection.
 
 ## Consequences

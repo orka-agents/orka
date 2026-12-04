@@ -663,10 +663,10 @@ providerProxy:
   # origin. That upstream serves the OpenAI APIs that Codex, Copilot and
   # OpenCode call but not Claude's Messages API, so the controller fails
   # built-in claude agent Tasks while identity is set. Before federating the
-  # proxy ServiceAccount, verify its admission binding enforces Deny and remove
-  # non-proxy workloads using it and any ServiceAccount token Secrets for it.
-  # Admission is not retroactive. Use a fresh, protected account if prior use
-  # cannot be ruled out. Revoke federation before removing the protection.
+  # proxy ServiceAccount, follow the proxy federation preflight, including
+  # node-level isolation and trusted-only writes to the proxy Deployment:
+  # https://orka-agents.github.io/orka/docs/keyless-azure-openai#proxy-federation-preflight
+  # Revoke federation before removing the protection.
   entra:
     identity: ""
     tokenAudience: ""

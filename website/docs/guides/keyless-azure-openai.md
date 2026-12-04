@@ -220,17 +220,32 @@ example CIDRs with the networks the proxy uses to reach the Entra authority
 Use the destinations appropriate for your cluster's egress setup. The chart
 adds DNS access separately.
 
-Before creating the federated credential, install the release in Entra mode
-and verify that the proxy's ValidatingAdmissionPolicyBinding is enforcing
-`Deny` in the release namespace. Check for existing Pods, workload templates
-(including scaled-to-zero workloads), and `kubernetes.io/service-account-token`
-Secrets that reference the proxy ServiceAccount. Only the proxy Deployment,
-its ReplicaSets, and their Pods should use the account. Delete unauthorized
-Pods and token Secrets and remove the reference from any other workload
-before proceeding. Admission only checks requests; it does not remove existing
-workloads or invalidate tokens already issued. If you cannot rule out prior
-use, use a fresh, protected account, for example by installing a separate
-release with a distinct proxy name.
+### Proxy federation preflight
+
+Before creating the federated credential:
+
+1. Install the release in Entra mode and verify that the proxy's
+   ValidatingAdmissionPolicyBinding enforces `Deny` in the release namespace.
+2. Check for existing Pods, workload templates (including scaled-to-zero
+   workloads), and `kubernetes.io/service-account-token` Secrets that reference
+   the proxy ServiceAccount. Only the proxy Deployment, its ReplicaSets, and
+   their Pods should use the account. Delete unauthorized Pods and token
+   Secrets, and remove the reference from any other workload. Admission does
+   not remove existing workloads or invalidate tokens already issued. If you
+   cannot rule out prior use, use a fresh, protected account, for example by
+   installing a separate release with a distinct proxy name.
+3. On every node that can host the proxy, prevent privileged and `hostPath`
+   workloads from accessing its projected token, even if they use a different
+   ServiceAccount. Enforce at least the `baseline` Pod Security profile (or
+   equivalent admission controls) for workloads in every namespace that can
+   schedule Pods onto those nodes, and remove any existing noncompliant
+   workloads that can run there. Protecting only the controller's nodes or only
+   the release namespace is not sufficient if the proxy can share nodes with
+   other workloads outside that protection.
+4. Restrict write access to the named proxy Deployment to trusted operators
+   and their release automation. The admission policy trusts the Deployment by
+   name, so anyone who can change its Pod template can run code with access to
+   the projected token.
 
 Give the identity a data-plane role on the resource, then federate it with the
 subject read from the proxy Deployment. If the identity issuer cannot issue
