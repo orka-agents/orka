@@ -59,11 +59,7 @@ func isDomainCheckPath(path string) bool {
 		}
 	}
 	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
-		for _, prefix := range []string{"config/", "cmd/", "charts/", "deploy/", "manifest_staging/"} {
-			if strings.HasPrefix(path, prefix) {
-				return true
-			}
-		}
+		return !strings.Contains(path, "/testdata/")
 	}
 	base := filepath.Base(path)
 	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
