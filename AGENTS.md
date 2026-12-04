@@ -5,16 +5,17 @@ Orka is a Kubernetes-native task execution platform.
 ## Non-negotiables
 
 - Never commit, log, or print credentials, API keys, tokens, or secrets. Use Kubernetes Secrets or env vars.
-- Never push to `main`. Sign off commits with `git commit -s`.
-- Never edit generated files (`make verify-generated`); preserve kubebuilder scaffold markers (`go test -count=1 ./hack/repocheck`).
+- Never push to `main` or merge/enable auto-merge unless asked. Sign off commits with `git commit -s`.
+- Never edit generated files (`make verify-generated`); `deploy/**` and `charts/orka/**` are release snapshots, so edit `manifest_staging/`. Preserve kubebuilder scaffold markers (`go test -count=1 ./hack/repocheck`).
 - No code comments ([ADR 0062](docs/adr/0062-code-carries-no-comments.md)); enforced by `go test -count=1 ./hack/repocheck` and `cd ui && bun run lint`.
+- UI follows the tokens in `ui/src/index.css` and primitives in `ui/src/components/ui/`; don't introduce new colors, fonts, or visual styles.
 
 ## Verification
 
 - `make ensure-ui-embed` before raw `go build`/`go vet`/`go test` in a fresh checkout.
 - `make manifests generate` after `*_types.go` or marker edits; `make verify-generated` before pushing.
 - `make lint-fix && make test` after Go edits (`go test ./internal/tools -run TestToolEvalSchemaLimitsEnforced` after tool schema edits); `cd ui && bun run lint && bun run test` after UI edits.
-- `go test -count=1 ./hack/repocheck` enforces zero comments, no binaries, scaffold markers, `orka.ai`/`ai.orka.*` domains, and skill symlinks.
+- Use `orka.ai`/`ai.orka.*` domains; `go test -count=1 ./hack/repocheck` also enforces no binaries and skill symlinks.
 - Run `$autoreview` before landing non-trivial code changes and `$pr-closeout` after creating or updating an agent-authored PR unless the human opts out.
 
 ## High-risk areas
