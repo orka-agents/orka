@@ -489,8 +489,23 @@ func newTaskWaitCmd() *cobra.Command {
 			}
 
 			c := newClientFromCmd(cmd)
+			osc := newTerminalOSC(cmd.ErrOrStderr())
+			if !hasSensitiveResumeFlags(cmd) {
+				resumeArgv := []string{cliProgramName, cliTaskCommand, "wait", args[0]}
+				if timeout != "" {
+					resumeArgv = append(resumeArgv, "--timeout", timeout)
+				}
+				resumeArgv = appendSafeGlobalResumeFlags(cmd, resumeArgv)
+				osc.ReportResume(resumeArgv)
+				defer osc.ClearResume()
+			}
+			osc.ReportStatus(oscStatusReport{
+				State: oscStateWorking,
+				Title: args[0],
+				Msg:   "Waiting for task",
+			})
 			announced := false
-			return waitForTaskPhase(
+			err := waitForTaskPhase(
 				ctx,
 				args[0],
 				2*time.Second,
@@ -499,16 +514,40 @@ func newTaskWaitCmd() *cobra.Command {
 					if err != nil {
 						return "", err
 					}
+					phase := client.StringField(*detail, "status", "phase")
 					if waitingOn := taskWaitingOn(*detail); waitingOn == "" {
+						if announced {
+							osc.ReportStatus(oscStatusReport{
+								State: oscStateWorking,
+								Title: args[0],
+								Msg:   phase,
+							})
+						}
 						announced = false
 					} else if !announced {
 						announced = true
 						fmt.Fprintf(cmd.ErrOrStderr(), "Task %s is waiting on %s.\n", args[0], waitingOn) //nolint:errcheck
+						osc.ReportStatus(oscStatusReport{
+							State: oscStateBlocked,
+							Kind:  oscBlockedPermission,
+							Title: args[0],
+							Msg:   "Waiting on " + waitingOn,
+						})
 					}
-					return client.StringField(*detail, "status", "phase"), nil
+					return phase, nil
 				},
 				cmd.OutOrStdout(),
 			)
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: args[0]})
+				} else {
+					osc.ReportStatus(oscStatusReport{State: oscStateError, Title: args[0], Msg: err.Error()})
+				}
+				return err
+			}
+			osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: args[0], Msg: "Task succeeded"})
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&timeout, "timeout", "", "Maximum time to wait (e.g. 5m)")

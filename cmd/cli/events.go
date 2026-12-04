@@ -141,7 +141,17 @@ the list, and exits 0. It exits non-zero if the task finishes first
 }
 
 func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client, task, path, format string, wide bool, interval time.Duration) error {
+	osc := newTerminalOSC(cmd.ErrOrStderr())
+	if format != outputTable {
+		osc = &terminalOSC{}
+	}
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateWorking,
+		Title: task,
+		Msg:   "Waiting for approval request",
+	})
 	waiting := false
+	pendingSummary := ""
 	done, err := watchLoop(ctx, cmd.OutOrStdout(), interval, format, func(ctx context.Context) (watchFrame, error) {
 		result, err := c.DoJSON(ctx, http.MethodGet, path, nil, nil)
 		if err != nil {
@@ -164,6 +174,7 @@ func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client,
 			}
 			return watchFrame{}, nil
 		}
+		pendingSummary = firstPendingApprovalSummary(result)
 		var buf bytes.Buffer
 		if format != outputTable {
 			if err := printStructuredTo(&buf, format, result); err != nil {
@@ -175,12 +186,44 @@ func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client,
 		return watchFrame{Key: approvalStatusPending, Text: buf.String(), Done: true}, nil
 	})
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: task, Msg: err.Error()})
 		return err
 	}
 	if !done && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("timed out waiting for task %s to request approval", task)
+		err := fmt.Errorf("timed out waiting for task %s to request approval", task)
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: task, Msg: err.Error()})
+		return err
+	}
+	if done {
+		msg := pendingSummary
+		if msg == "" {
+			msg = "Approval request pending"
+		}
+		osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: task, Msg: msg})
+	} else {
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: task})
 	}
 	return nil
+}
+
+func firstPendingApprovalSummary(value any) string {
+	m, _ := value.(map[string]any)
+	for _, item := range anySliceToMaps(m["approvals"]) {
+		if strings.EqualFold(firstString(item, "status"), approvalStatusPending) {
+			tool := firstString(item, "toolName", "tool")
+			summary := firstString(item, "summary", "riskSummary")
+			if tool != "" && summary != "" {
+				return "Approval required: " + tool + " - " + summary
+			}
+			if tool != "" {
+				return "Approval required: " + tool
+			}
+			if summary != "" {
+				return "Approval required: " + summary
+			}
+		}
+	}
+	return ""
 }
 
 type taskApprovalState struct {
@@ -497,6 +540,28 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			c := newClientFromCmd(cmd)
+			osc := newTerminalOSC(cmd.ErrOrStderr())
+			canResume := !hasSensitiveResumeFlags(cmd)
+			reportFollowResume := func(seq int64) {
+				if !canResume {
+					return
+				}
+				subcmd := cliTaskCommand
+				if strings.HasSuffix(basePath, "/sessions") {
+					subcmd = "session"
+				}
+				argv := []string{cliProgramName, subcmd, "follow", args[0]}
+				if seq > 0 {
+					argv = append(argv, "--after", strconv.FormatInt(seq, 10))
+				}
+				for _, typ := range eventTypes {
+					if strings.TrimSpace(typ) != "" {
+						argv = append(argv, "--type", strings.TrimSpace(typ))
+					}
+				}
+				argv = appendSafeGlobalResumeFlags(cmd, argv)
+				osc.ReportResume(argv)
+			}
 			query := map[string]string{queryAfter: strconv.FormatInt(after, 10)}
 			path := basePath + "/" + url.PathEscape(args[0]) + "/stream"
 			body, err := c.Stream(ctx, appendRepeatedTypes(path, query, eventTypes), nil)
@@ -504,8 +569,17 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 				return err
 			}
 			defer body.Close() //nolint:errcheck
+			reportFollowResume(after)
+			defer osc.ClearResume()
+			osc.ReportStatus(oscStatusReport{
+				State: oscStateWorking,
+				Title: args[0],
+				Msg:   "Following events",
+			})
 			reader := client.NewSSEReader(body)
 			lastSeq := after
+			finalState := oscStateDone
+			finalMsg := "Stream complete"
 			for {
 				evt, ok := reader.Next()
 				if !ok {
@@ -518,15 +592,52 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 					}
 					if seq := int64Field(data, "seq"); seq > lastSeq {
 						lastSeq = seq
+						reportFollowResume(lastSeq)
 					}
+					evtType := anyString(data["type"])
+					summary := anyString(data["summary"])
 					_, _ = fmt.Fprintf(
 						cmd.OutOrStdout(),
 						"%d\t%s\t%s\t%s\n",
 						lastSeq,
-						anyString(data["type"]),
+						evtType,
 						anyString(data["severity"]),
-						anyString(data["summary"]),
+						summary,
 					)
+					switch evtType {
+					case events.ExecutionEventTypeApprovalRequested:
+						msg := summary
+						if msg == "" {
+							msg = "Approval requested"
+						}
+						osc.ReportStatus(oscStatusReport{
+							State: oscStateBlocked,
+							Kind:  oscBlockedPermission,
+							Title: args[0],
+							Msg:   msg,
+						})
+					case events.ExecutionEventTypeApprovalApproved,
+						events.ExecutionEventTypeApprovalDeclined,
+						events.ExecutionEventTypeApprovalExpired,
+						events.ExecutionEventTypeApprovalCancelled:
+						osc.ReportStatus(oscStatusReport{
+							State: oscStateWorking,
+							Title: args[0],
+							Msg:   summary,
+						})
+					case events.ExecutionEventTypeTaskSucceeded:
+						finalState = oscStateDone
+						if summary != "" {
+							finalMsg = summary
+						}
+					case events.ExecutionEventTypeTaskFailed, events.ExecutionEventTypeTaskCancelled:
+						finalState = oscStateError
+						if summary != "" {
+							finalMsg = summary
+						} else {
+							finalMsg = evtType
+						}
+					}
 				}
 				if evt.Event == "stream_complete" {
 					fmt.Fprintln(cmd.OutOrStdout(), "stream complete") //nolint:errcheck
@@ -534,10 +645,16 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 				}
 			}
 			if ctx.Err() != nil {
+				osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: args[0]})
 				fmt.Fprintf(cmd.ErrOrStderr(), "Resume with --after %d\n", lastSeq) //nolint:errcheck
 				return nil
 			}
-			return reader.Err()
+			if err := reader.Err(); err != nil {
+				osc.ReportStatus(oscStatusReport{State: oscStateError, Title: args[0], Msg: err.Error()})
+				return err
+			}
+			osc.ReportStatus(oscStatusReport{State: finalState, Title: args[0], Msg: finalMsg})
+			return nil
 		},
 	}
 	cmd.Flags().Int64Var(&after, "after", 0, "Resume after this sequence")
