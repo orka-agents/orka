@@ -147,6 +147,7 @@ How monitors review and repair pull requests.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
+| [0074](0074-repository-monitor-github-app-credentials.md) | Mint RepositoryMonitor GitHub tokens from a GitHub App, per operation | Proposed |
 
 ### Repository security scans
 
