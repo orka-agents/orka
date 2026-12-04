@@ -21,6 +21,9 @@ var (
 	wrongOrkaDomainPattern  = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)?orka\.(?:io|dev|sh|com|org|net|app|cloud)\b`)
 	labelPrefixOrkaPattern  = regexp.MustCompile("[\"`]((?:[a-z0-9-]+\\.)?orka\\.[a-z]{2,})/")
 	yamlOrkaKeyPattern      = regexp.MustCompile(`^\s*["']?((?:[a-z0-9-]+\.)?orka\.[a-z]{2,})/[a-z0-9._-]+["']?\s*:`)
+	yamlOrkaGroupValPattern = regexp.MustCompile(
+		`^\s*(?:apiVersion|group)\s*:\s*["']?((?:[a-z0-9-]+\.)?orka\.[a-z]{2,})(?:/|\s|$|["'])`,
+	)
 	orkaDockerKeyPattern    = regexp.MustCompile(`(^|\.)orka(\.|$)`)
 	apiGroupMarkerPattern   = regexp.MustCompile(`^//\s*\+groupName=(\S+)$`)
 	dockerEscapeDirectiveRe = regexp.MustCompile(`(?i)^#\s*escape\s*=\s*(\\|` + "`" + `)\s*$`)
@@ -199,6 +202,14 @@ func checkFileDomainConventions(t *testing.T, path string, data []byte) {
 					)
 				}
 			}
+			if m := yamlOrkaGroupValPattern.FindStringSubmatch(line); m != nil {
+				if m[1] != "orka.ai" && !strings.HasSuffix(m[1], ".orka.ai") {
+					t.Errorf(
+						"%s:%d: manifest API group %q must use orka.ai (or *.orka.ai)",
+						path, lineNo, m[1],
+					)
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(path, "api/") || strings.HasPrefix(path, "internal/labels/") {
@@ -249,6 +260,14 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 	}
 	if m := yamlOrkaKeyPattern.FindStringSubmatch(`    orka.io/platform-identity: "true"`); m == nil || m[1] != "orka.io" {
 		t.Errorf("expected yamlOrkaKeyPattern to match invalid manifest label prefix")
+	}
+	for _, badYAMLGroup := range []string{
+		`apiVersion: core.orka.io/v1alpha1`,
+		`  group: core.orka.dev`,
+	} {
+		if m := yamlOrkaGroupValPattern.FindStringSubmatch(badYAMLGroup); m == nil || m[1] == "orka.ai" {
+			t.Errorf("expected yamlOrkaGroupValPattern to match %s", badYAMLGroup)
+		}
 	}
 	for _, good := range []string{
 		"core.orka.ai/task",
