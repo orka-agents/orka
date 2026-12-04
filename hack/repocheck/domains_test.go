@@ -178,8 +178,8 @@ func parseDockerfileLogicalLines(data []byte) ([]dockerLogicalLine, byte, error)
 			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 				continue
 			}
-			if strings.HasSuffix(trimmed, string(escape)) {
-				current.WriteString(strings.TrimSuffix(trimmed, string(escape)))
+			if before, continued := strings.CutSuffix(trimmed, string(escape)); continued {
+				current.WriteString(before)
 				continue
 			}
 			current.WriteString(trimmed)
@@ -191,9 +191,9 @@ func parseDockerfileLogicalLines(data []byte) ([]dockerLogicalLine, byte, error)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if strings.HasSuffix(trimmed, string(escape)) {
+		if before, continued := strings.CutSuffix(trimmed, string(escape)); continued {
 			startLine = lineNo
-			current.WriteString(strings.TrimSuffix(trimmed, string(escape)))
+			current.WriteString(before)
 			continue
 		}
 		lines = append(lines, dockerLogicalLine{startLine: lineNo, text: trimmed})
@@ -338,6 +338,9 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 			t.Errorf("unexpected rejection of %q", good)
 		}
 	}
+}
+
+func TestDockerfileLabelConventionsMatcher(t *testing.T) {
 	for _, badLabel := range []string{
 		`LABEL orka.ai.provider="codex" org.opencontainers.image.source="https://github.com/orka-agents/orka"`,
 		`LABEL orka.ai.provider="https://example.com"`,
