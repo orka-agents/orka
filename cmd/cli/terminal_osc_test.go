@@ -364,6 +364,28 @@ func TestTaskFollowStreamCompleteFailureAndCleanEOF(t *testing.T) {
 	if strings.Contains(stderr.String(), "\x1b]7501;state=done:") {
 		t.Fatalf("clean EOF without stream_complete must not emit done, got %q", stderr.String())
 	}
+
+	sessionSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "event: execution_event\ndata: {\"seq\":1,\"type\":\"TaskSucceeded\",\"severity\":\"info\",\"summary\":\"Turn 1 done\"}\n\n")
+		_, _ = fmt.Fprint(w, "event: execution_event\ndata: {\"seq\":2,\"type\":\"TaskStarted\",\"severity\":\"info\",\"summary\":\"Turn 2 running\"}\n\n")
+	}))
+	defer sessionSrv.Close()
+
+	stderr.Reset()
+	root3 := newRootCmd()
+	root3.SetOut(io.Discard)
+	root3.SetErr(&stderr)
+	root3.SetArgs([]string{"session", "follow", "demo-session", "--server", sessionSrv.URL})
+	if err := root3.Execute(); err != nil {
+		t.Fatalf("session follow error = %v", err)
+	}
+	gotSession := stderr.String()
+	lastDone := strings.LastIndex(gotSession, "\x1b]7501;state=done:")
+	lastWorking := strings.LastIndex(gotSession, "\x1b]7501;state=working:")
+	if lastDone < 0 || lastWorking < lastDone {
+		t.Fatalf("expected session follow to end in working after Turn 2 started (not re-emitting stale Turn 1 done), got %q", gotSession)
+	}
 }
 
 func TestHasSensitiveResumeFlagsAndEnvContext(t *testing.T) {

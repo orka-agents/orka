@@ -112,17 +112,22 @@ local function task_agent(task)
 end
 
 local function pick_task(title, status_filter)
-  local args = { "task", "list", "--limit", "50" }
+  local args = { "task", "list", "--limit", "2000" }
   if status_filter and status_filter ~= "" then
     table.insert(args, "--status")
     table.insert(args, status_filter)
+  else
+    table.insert(args, "--since")
+    table.insert(args, "1970-01-01T00:00:00Z")
   end
   local decoded, err = run_orka_json(args)
   if err ~= nil then
     error("orka task list failed: " .. err, 0)
   end
+  local raw_items = extract_items(decoded)
   local items = {}
-  for _, t in ipairs(extract_items(decoded)) do
+  for i = #raw_items, 1, -1 do
+    local t = raw_items[i]
     local name = task_name(t)
     if name ~= "" then
       local agent = task_agent(t)
@@ -132,6 +137,9 @@ local function pick_task(title, status_filter)
         subtitle = agent ~= "" and ("agent: " .. agent) or nil,
         detail = task_phase(t),
       })
+      if #items >= 2000 then
+        break
+      end
     end
   end
   if #items == 0 then

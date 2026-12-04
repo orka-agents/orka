@@ -669,12 +669,14 @@ func handleFollowEventOSC(osc *terminalOSC, title, evtType, summary string, isSe
 		msg := firstNonEmpty(summary, "Task succeeded")
 		if isSessionFollow {
 			osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: title, Msg: msg})
+			return "", ""
 		}
 		return oscStateDone, msg
 	case events.ExecutionEventTypeTaskFailed, events.ExecutionEventTypeTaskCancelled:
 		msg := firstNonEmpty(summary, evtType)
 		if isSessionFollow {
 			osc.ReportStatus(oscStatusReport{State: oscStateError, Title: title, Msg: msg})
+			return "", ""
 		}
 		return oscStateError, msg
 	}
