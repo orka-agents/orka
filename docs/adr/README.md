@@ -147,6 +147,7 @@ How monitors review and repair pull requests.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
+| [0077](0077-repository-monitor-baseline-validation.md) | Run a monitor-owned baseline validation on every reviewed head | Proposed |
 
 ### Repository security scans
 
