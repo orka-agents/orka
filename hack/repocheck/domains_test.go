@@ -18,10 +18,12 @@ import (
 )
 
 var (
-	wrongOrkaDomainPattern = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)?orka\.(?:io|dev|sh|com|org|net|app|cloud)\b`)
-	labelPrefixOrkaPattern = regexp.MustCompile("[\"`]((?:[a-z0-9-]+\\.)?orka\\.[a-z]{2,})/")
-	orkaDockerKeyPattern   = regexp.MustCompile(`(^|\.)orka(\.|$)`)
-	apiGroupMarkerPattern  = regexp.MustCompile(`^//\s*\+groupName=(\S+)$`)
+	wrongOrkaDomainPattern  = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)?orka\.(?:io|dev|sh|com|org|net|app|cloud)\b`)
+	labelPrefixOrkaPattern  = regexp.MustCompile("[\"`]((?:[a-z0-9-]+\\.)?orka\\.[a-z]{2,})/")
+	yamlOrkaKeyPattern      = regexp.MustCompile(`^\s*["']?((?:[a-z0-9-]+\.)?orka\.[a-z]{2,})/[a-z0-9._-]+["']?\s*:`)
+	orkaDockerKeyPattern    = regexp.MustCompile(`(^|\.)orka(\.|$)`)
+	apiGroupMarkerPattern   = regexp.MustCompile(`^//\s*\+groupName=(\S+)$`)
+	dockerEscapeDirectiveRe = regexp.MustCompile(`(?i)^#\s*escape\s*=\s*(\\|` + "`" + `)\s*$`)
 )
 
 func TestOrkaDomainConventions(t *testing.T) {
@@ -52,6 +54,9 @@ func isDomainCheckPath(path string) bool {
 			}
 		}
 	}
+	if strings.HasPrefix(path, "config/") && (strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+		return true
+	}
 	base := filepath.Base(path)
 	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
 }
@@ -67,9 +72,9 @@ func stripDockerLabelPrefix(line string) (string, bool) {
 	return s, false
 }
 
-func extractDockerfileLabelKeys(line string) []string {
+func extractDockerfileLabelKeys(line string, escape byte) []string {
 	s, _ := stripDockerLabelPrefix(line)
-	s = strings.TrimSuffix(s, `\`)
+	s = strings.TrimSuffix(s, string(escape))
 	var keys []string
 	i := 0
 	for i < len(s) {
@@ -79,7 +84,7 @@ func extractDockerfileLabelKeys(line string) []string {
 		if i >= len(s) {
 			break
 		}
-		key, next := readDockerToken(s, i, true)
+		key, next := readDockerToken(s, i, true, escape)
 		i = next
 		if i >= len(s) || s[i] != '=' {
 			for i < len(s) && s[i] != ' ' && s[i] != '\t' {
@@ -89,19 +94,19 @@ func extractDockerfileLabelKeys(line string) []string {
 		}
 		keys = append(keys, key)
 		i++
-		_, i = readDockerToken(s, i, false)
+		_, i = readDockerToken(s, i, false, escape)
 	}
 	return keys
 }
 
-func readDockerToken(s string, start int, stopAtEq bool) (string, int) {
+func readDockerToken(s string, start int, stopAtEq bool, escape byte) (string, int) {
 	i := start
 	if i < len(s) && (s[i] == '"' || s[i] == '\'') {
 		quote := s[i]
 		i++
 		var b strings.Builder
 		for i < len(s) && s[i] != quote {
-			if s[i] == '\\' && i+1 < len(s) {
+			if s[i] == escape && i+1 < len(s) {
 				i++
 			}
 			b.WriteByte(s[i])
@@ -126,34 +131,72 @@ func isInvalidOrkaDockerLabelKey(key string) bool {
 	return orkaDockerKeyPattern.MatchString(lower)
 }
 
-func checkFileDomainConventions(t *testing.T, path string, data []byte) {
+func checkDockerfileDomainConventions(t *testing.T, path string, data []byte) {
 	t.Helper()
-	base := filepath.Base(path)
-	isDockerfile := base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.")
-	isGroupVersion := strings.HasPrefix(path, "api/") && base == "groupversion_info.go"
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	lineNo := 0
+	escape := byte('\\')
+	allowDirectives := true
 	inLabel := false
 	for scanner.Scan() {
 		lineNo++
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-		if isDockerfile {
-			if _, isLabel := stripDockerLabelPrefix(trimmed); isLabel {
-				inLabel = true
+		if allowDirectives {
+			if m := dockerEscapeDirectiveRe.FindStringSubmatch(trimmed); m != nil {
+				escape = m[1][0]
+				continue
 			}
-			if inLabel {
-				for _, key := range extractDockerfileLabelKeys(line) {
-					if isInvalidOrkaDockerLabelKey(key) {
-						t.Errorf(
-							"%s:%d: Dockerfile label key %q must use ai.orka.*",
-							path, lineNo, key,
-						)
-					}
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+				allowDirectives = false
+			}
+		}
+		if _, isLabel := stripDockerLabelPrefix(trimmed); isLabel {
+			inLabel = true
+		}
+		if inLabel {
+			for _, key := range extractDockerfileLabelKeys(line, escape) {
+				if isInvalidOrkaDockerLabelKey(key) {
+					t.Errorf(
+						"%s:%d: Dockerfile label key %q must use ai.orka.*",
+						path, lineNo, key,
+					)
 				}
-				if !strings.HasSuffix(trimmed, `\`) {
-					inLabel = false
+			}
+			if !strings.HasSuffix(trimmed, string(escape)) {
+				inLabel = false
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("%s: scan: %v", path, err)
+	}
+}
+
+func checkFileDomainConventions(t *testing.T, path string, data []byte) {
+	t.Helper()
+	base := filepath.Base(path)
+	if base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.") {
+		checkDockerfileDomainConventions(t, path, data)
+		return
+	}
+	isYAML := strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
+	isGroupVersion := strings.HasPrefix(path, "api/") && base == "groupversion_info.go"
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if isYAML {
+			if m := yamlOrkaKeyPattern.FindStringSubmatch(line); m != nil {
+				if m[1] != "orka.ai" && !strings.HasSuffix(m[1], ".orka.ai") {
+					t.Errorf(
+						"%s:%d: manifest label/annotation prefix %q must use orka.ai (or *.orka.ai)",
+						path, lineNo, m[1],
+					)
 				}
 			}
 			continue
@@ -204,6 +247,9 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 			t.Errorf("expected labelPrefixOrkaPattern to reject %s", badQuoted)
 		}
 	}
+	if m := yamlOrkaKeyPattern.FindStringSubmatch(`    orka.io/platform-identity: "true"`); m == nil || m[1] != "orka.io" {
+		t.Errorf("expected yamlOrkaKeyPattern to match invalid manifest label prefix")
+	}
 	for _, good := range []string{
 		"core.orka.ai/task",
 		"orka.ai/cleanup",
@@ -225,7 +271,7 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 		`LABEL io.orka.provider="codex"`,
 		`ONBUILD LABEL orka.io.provider="codex"`,
 	} {
-		keys := extractDockerfileLabelKeys(badLabel)
+		keys := extractDockerfileLabelKeys(badLabel, '\\')
 		rejected := false
 		for _, k := range keys {
 			if isInvalidOrkaDockerLabelKey(k) {
@@ -242,10 +288,17 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 		`LABEL ai.orka.cloud.provider="azure"`,
 		`LABEL org.opencontainers.image.description="example orka.ai.provider=codex inside value"`,
 	} {
-		for _, k := range extractDockerfileLabelKeys(goodLabel) {
+		for _, k := range extractDockerfileLabelKeys(goodLabel, '\\') {
 			if isInvalidOrkaDockerLabelKey(k) {
 				t.Errorf("did not expect Dockerfile label checker to reject key %q in %s", k, goodLabel)
 			}
 		}
+	}
+	backtickLine := "LABEL ai.orka.acp.provider=\"codex\" `"
+	if keys := extractDockerfileLabelKeys(backtickLine, '`'); len(keys) != 1 || keys[0] != "ai.orka.acp.provider" {
+		t.Errorf("unexpected keys with backtick escape: %v", keys)
+	}
+	if !dockerEscapeDirectiveRe.MatchString("# escape=`") {
+		t.Errorf("expected dockerEscapeDirectiveRe to match backtick escape directive")
 	}
 }
