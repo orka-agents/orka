@@ -128,10 +128,15 @@ func readDockerToken(s string, start int, stopAtEq bool, escape byte) (string, i
 		}
 		return b.String(), i
 	}
+	var b strings.Builder
 	for i < len(s) && s[i] != ' ' && s[i] != '\t' && (!stopAtEq || s[i] != '=') {
+		if s[i] == escape && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
 		i++
 	}
-	return s[start:i], i
+	return b.String(), i
 }
 
 func isInvalidOrkaDockerLabelKey(key string) bool {
@@ -142,14 +147,20 @@ func isInvalidOrkaDockerLabelKey(key string) bool {
 	return orkaDockerKeyPattern.MatchString(lower)
 }
 
-func checkDockerfileDomainConventions(t *testing.T, path string, data []byte) {
-	t.Helper()
+type dockerLogicalLine struct {
+	startLine int
+	text      string
+}
+
+func parseDockerfileLogicalLines(data []byte) ([]dockerLogicalLine, byte, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	lineNo := 0
 	escape := byte('\\')
 	allowDirectives := true
-	inLabel := false
+	var lines []dockerLogicalLine
+	var current strings.Builder
+	startLine := 0
+	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
 		line := scanner.Text()
@@ -163,28 +174,54 @@ func checkDockerfileDomainConventions(t *testing.T, path string, data []byte) {
 				allowDirectives = false
 			}
 		}
-		if _, isLabel := stripDockerLabelPrefix(trimmed); isLabel {
-			inLabel = true
-		}
-		if inLabel {
-			if strings.HasPrefix(trimmed, "#") {
+		if startLine > 0 {
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 				continue
 			}
-			for _, key := range extractDockerfileLabelKeys(line, escape) {
-				if isInvalidOrkaDockerLabelKey(key) {
-					t.Errorf(
-						"%s:%d: Dockerfile label key %q must use ai.orka.*",
-						path, lineNo, key,
-					)
-				}
+			if strings.HasSuffix(trimmed, string(escape)) {
+				current.WriteString(strings.TrimSuffix(trimmed, string(escape)))
+				continue
 			}
-			if !strings.HasSuffix(trimmed, string(escape)) {
-				inLabel = false
+			current.WriteString(trimmed)
+			lines = append(lines, dockerLogicalLine{startLine: startLine, text: current.String()})
+			current.Reset()
+			startLine = 0
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasSuffix(trimmed, string(escape)) {
+			startLine = lineNo
+			current.WriteString(strings.TrimSuffix(trimmed, string(escape)))
+			continue
+		}
+		lines = append(lines, dockerLogicalLine{startLine: lineNo, text: trimmed})
+	}
+	if startLine > 0 {
+		lines = append(lines, dockerLogicalLine{startLine: startLine, text: current.String()})
+	}
+	return lines, escape, scanner.Err()
+}
+
+func checkDockerfileDomainConventions(t *testing.T, path string, data []byte) {
+	t.Helper()
+	lines, escape, err := parseDockerfileLogicalLines(data)
+	if err != nil {
+		t.Fatalf("%s: scan: %v", path, err)
+	}
+	for _, instr := range lines {
+		if _, isLabel := stripDockerLabelPrefix(instr.text); !isLabel {
+			continue
+		}
+		for _, key := range extractDockerfileLabelKeys(instr.text, escape) {
+			if isInvalidOrkaDockerLabelKey(key) {
+				t.Errorf(
+					"%s:%d: Dockerfile label key %q must use ai.orka.*",
+					path, instr.startLine, key,
+				)
 			}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("%s: scan: %v", path, err)
 	}
 }
 
@@ -328,11 +365,32 @@ func TestOrkaDomainConventionsMatcher(t *testing.T) {
 		`LABEL ai.orka.app.version="1"`,
 		`LABEL ai.orka.cloud.provider="azure"`,
 		`LABEL org.opencontainers.image.description="example orka.ai.provider=codex inside value"`,
+		`LABEL description=hello\ orka.io.provider=foo`,
 	} {
 		for _, k := range extractDockerfileLabelKeys(goodLabel, '\\') {
 			if isInvalidOrkaDockerLabelKey(k) {
 				t.Errorf("did not expect Dockerfile label checker to reject key %q in %s", k, goodLabel)
 			}
+		}
+	}
+	for _, multilineBad := range []string{
+		"LABEL or\\\nka.io.provider=x\n",
+		"LABEL \\\norka.io.provider codex\n",
+		"LABEL ai.orka.provider=x \\\n\n  orka.io.provider=y\n",
+		"LABEL ai.orka.provider=x \\\n  # comment\n  orka.io.provider=y\n",
+	} {
+		lines, esc, err := parseDockerfileLogicalLines([]byte(multilineBad))
+		if err != nil || len(lines) != 1 {
+			t.Fatalf("parseDockerfileLogicalLines(%q) = %v, %v", multilineBad, lines, err)
+		}
+		rejected := false
+		for _, k := range extractDockerfileLabelKeys(lines[0].text, esc) {
+			if isInvalidOrkaDockerLabelKey(k) {
+				rejected = true
+			}
+		}
+		if !rejected {
+			t.Errorf("expected multiline Dockerfile label to be rejected: %q (joined=%q)", multilineBad, lines[0].text)
 		}
 	}
 	backtickLine := "LABEL ai.orka.acp.provider=\"codex\" `"
