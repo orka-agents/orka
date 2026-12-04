@@ -156,6 +156,15 @@ How security scans decide which findings report the same bug.
 | --- | --- | --- |
 | [0072](0072-security-finding-sink-identity.md) | Keep security findings with different sinks separate | Accepted |
 
+### Storage
+
+How a dataset outlives the cluster that wrote it: who owns it, and what survives a rebuild or
+a restore.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0076](0076-adopt-dataset-from-lost-installation.md) | Adopt a dataset from a lost installation | Proposed |
+
 ### Code comments
 
 Why the code carries no comments, and the decisions recovered from the comments it used to
