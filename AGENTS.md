@@ -6,7 +6,7 @@ Orka is a Kubernetes-native task execution platform.
 
 - Never commit, log, or print credentials, API keys, tokens, or secrets. Use Kubernetes Secrets or env vars.
 - Never push to `main` or merge/enable auto-merge unless asked. Sign off commits with `git commit -s`.
-- Never edit generated files (`make verify-generated`); `deploy/**` and `charts/orka/**` are release snapshots, so edit `manifest_staging/`. Preserve kubebuilder scaffold markers (`go test -count=1 ./hack/repocheck`).
+- Never edit generated files (`make verify-generated`); `deploy/**` and `charts/orka/**` are release snapshots and `manifest_staging/` is generated, so edit `config/` or `cmd/build/helmify/`. Preserve kubebuilder scaffold markers (`go test -count=1 ./hack/repocheck`).
 - No code comments ([ADR 0062](docs/adr/0062-code-carries-no-comments.md)); enforced by `go test -count=1 ./hack/repocheck` and `cd ui && bun run lint`.
 - UI follows the tokens in `ui/src/index.css` and primitives in `ui/src/components/ui/`; don't introduce new colors, fonts, or visual styles.
 
