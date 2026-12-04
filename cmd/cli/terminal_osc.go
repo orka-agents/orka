@@ -53,11 +53,12 @@ const (
 )
 
 var (
-	oscNowFunc    = time.Now
-	oscPIDFunc    = os.Getpid
-	oscGetwdFunc  = os.Getwd
-	oscGetenvFunc = os.Getenv
-	oscTTYCheck   = isTTYCheck
+	oscNowFunc        = time.Now
+	oscPIDFunc        = os.Getpid
+	oscGetwdFunc      = os.Getwd
+	oscExecutableFunc = os.Executable
+	oscGetenvFunc     = os.Getenv
+	oscTTYCheck       = isTTYCheck
 )
 
 type oscStatusReport struct {
@@ -388,6 +389,9 @@ func resumeProgramName() string {
 			}
 			if !strings.ContainsRune(prog, '/') && !strings.ContainsRune(prog, '\\') && validOSC7577Program(prog) {
 				return prog
+			}
+			if exe, err := oscExecutableFunc(); err == nil && filepath.IsAbs(exe) && validOSC7577Program(exe) {
+				return exe
 			}
 		}
 	}

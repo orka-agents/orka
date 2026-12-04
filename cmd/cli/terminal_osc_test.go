@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -407,5 +408,30 @@ func TestFirstPendingApprovalSummaryUsesTargetToolAndAction(t *testing.T) {
 	})
 	if got != "Approval required: github_push - Push branch to origin" {
 		t.Fatalf("summary = %q", got)
+	}
+}
+
+func TestResumeProgramNameResolvesRelativePath(t *testing.T) {
+	origArgs := os.Args
+	origExe := oscExecutableFunc
+	t.Cleanup(func() {
+		os.Args = origArgs
+		oscExecutableFunc = origExe
+	})
+
+	oscExecutableFunc = func() (string, error) { return "/workspace/bin/orka", nil }
+	os.Args = []string{"./orka"}
+	if got := resumeProgramName(); got != "/workspace/bin/orka" {
+		t.Fatalf("resumeProgramName() = %q, want /workspace/bin/orka", got)
+	}
+
+	os.Args = []string{"orka"}
+	if got := resumeProgramName(); got != "orka" {
+		t.Fatalf("resumeProgramName() = %q, want orka", got)
+	}
+
+	os.Args = []string{"/usr/local/bin/orka"}
+	if got := resumeProgramName(); got != "/usr/local/bin/orka" {
+		t.Fatalf("resumeProgramName() = %q, want /usr/local/bin/orka", got)
 	}
 }
