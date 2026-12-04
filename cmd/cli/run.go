@@ -127,10 +127,6 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
-func runOneShot(c *client.Client, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
-	return runOneShotWithOSC(c, nil, req, verbosity, stderrTTY, stdoutTTY)
-}
-
 func runOneShotWithOSC(c *client.Client, osc *terminalOSC, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -156,7 +152,7 @@ func runOneShotWithOSC(c *client.Client, osc *terminalOSC, req client.ChatReques
 }
 
 func buildRunResumeArgv(cmd *cobra.Command, session, agent, model, provider string, verbosity int) []string {
-	argv := []string{cliProgramName, "run", "--session", session}
+	argv := []string{resumeProgramName(), "run", "--session", session}
 	if agent != "" {
 		argv = append(argv, "--agent", agent)
 	}
@@ -172,7 +168,7 @@ func buildRunResumeArgv(cmd *cobra.Command, session, agent, model, provider stri
 	return appendSafeGlobalResumeFlags(cmd, argv)
 }
 
-func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error {
+func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error { //nolint:unparam
 	return runREPLWithOSC(nil, c, nil, session, agent, model, provider, verbosity, stderrTTY, stdoutTTY)
 }
 
@@ -262,7 +258,7 @@ func runREPLWithOSC(cmd *cobra.Command, c *client.Client, osc *terminalOSC, sess
 
 func streamChat(
 	ctx context.Context, c *client.Client, req client.ChatRequest,
-	verbosity int, stderrTTY, stdoutTTY bool,
+	verbosity int, stderrTTY, stdoutTTY bool, //nolint:unparam
 ) int {
 	return streamChatWithOSC(ctx, c, nil, req, verbosity, stderrTTY, stdoutTTY)
 }

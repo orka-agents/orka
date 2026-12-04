@@ -21,7 +21,7 @@ When `orka` writes to an interactive TTY (and `ORKA_NO_OSC` is unset), long-runn
 
 Because `done` and `error` records persist after a command exits, unfocused Rex tabs and the session picker keep an unread indicator until you return.
 
-To disable all `OSC 7501` and `OSC 7577` output, set `ORKA_NO_OSC=1`. Structured output modes (`-o json`, `-o yaml`) and piped streams never emit OSC sequences.
+To disable all `OSC 7501` and `OSC 7577` output, set `ORKA_NO_OSC=1`. TTY detection is checked per output writer (stderr for status/resume sequences), so piping stdout alone does not disable OSC output when stderr is still attached to a terminal; structured output modes (`-o json`, `-o yaml`) suppress OSC sequences.
 
 ## Program Resume Protocol (`OSC 7577`)
 

@@ -491,7 +491,7 @@ func newTaskWaitCmd() *cobra.Command {
 			c := newClientFromCmd(cmd)
 			osc := newTerminalOSC(cmd.ErrOrStderr())
 			if !hasSensitiveResumeFlags(cmd) {
-				resumeArgv := []string{cliProgramName, cliTaskCommand, "wait", args[0]}
+				resumeArgv := []string{resumeProgramName(), cliTaskCommand, "wait", args[0]}
 				if timeout != "" {
 					resumeArgv = append(resumeArgv, "--timeout", timeout)
 				}

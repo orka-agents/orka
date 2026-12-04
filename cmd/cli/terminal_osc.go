@@ -379,6 +379,21 @@ func formatOSC7577Clear(pid int, unixSec int64, token string) (string, bool) {
 	return fmt.Sprintf("\x1b]7577;%s:mac=%s\x1b\\", body, mac), true
 }
 
+func resumeProgramName() string {
+	if len(os.Args) > 0 {
+		prog := strings.TrimSpace(os.Args[0])
+		if prog != "" {
+			if filepath.IsAbs(prog) && validOSC7577Program(prog) {
+				return prog
+			}
+			if !strings.ContainsRune(prog, '/') && !strings.ContainsRune(prog, '\\') && validOSC7577Program(prog) {
+				return prog
+			}
+		}
+	}
+	return cliProgramName
+}
+
 func hasSensitiveResumeFlags(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
@@ -389,7 +404,7 @@ func hasSensitiveResumeFlags(cmd *cobra.Command) bool {
 		}
 	}
 	for _, name := range []string{flagTokenFile, flagTxnTokenFile} {
-		if v, _ := cmd.Flags().GetString(name); strings.TrimSpace(v) == "-" {
+		if v, _ := cmd.Flags().GetString(name); readsStdin(strings.TrimSpace(v)) {
 			return true
 		}
 	}
@@ -400,10 +415,31 @@ func appendSafeGlobalResumeFlags(cmd *cobra.Command, argv []string) []string {
 	if cmd == nil {
 		return argv
 	}
-	for _, flagName := range []string{"server", "namespace", "kubeconfig", flagTokenFile, flagTxnTokenFile} {
+	server := ""
+	if cmd.Flags().Changed("server") {
+		server, _ = cmd.Flags().GetString("server")
+	} else {
+		server = strings.TrimSpace(oscGetenvFunc(envServer))
+	}
+	if server != "" {
+		argv = append(argv, "--server", server)
+	}
+	ns := ""
+	if cmd.Flags().Changed("namespace") {
+		ns, _ = cmd.Flags().GetString("namespace")
+	} else {
+		ns = strings.TrimSpace(oscGetenvFunc(envNamespace))
+	}
+	if ns != "" {
+		argv = append(argv, "--namespace", ns)
+	}
+	for _, flagName := range []string{"kubeconfig", flagTokenFile, flagTxnTokenFile} {
 		if cmd.Flags().Changed(flagName) {
-			if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" && val != "-" {
-				argv = append(argv, "--"+flagName, val)
+			if val, err := cmd.Flags().GetString(flagName); err == nil {
+				val = strings.TrimSpace(val)
+				if val != "" && !readsStdin(val) {
+					argv = append(argv, "--"+flagName, val)
+				}
 			}
 		}
 	}

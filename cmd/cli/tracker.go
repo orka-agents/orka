@@ -121,7 +121,7 @@ func (t *tracker) stop() {
 				a.done = true
 				a.success = true
 				a.status = statusDone
-				t.reportAgentOSCLocked(a)
+				t.osc.ClearStatus(t.agentOSCIDLocked(a))
 			}
 		}
 		if t.isTTY && len(t.agents) > 0 {
@@ -410,6 +410,16 @@ func (t *tracker) completeAgentByName(data client.SSEEventData) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if toolResultFailed(data.Result) {
+		return
+	}
+	reported := taskPhasesFromResult(data.Result)
+	if len(reported) > 0 {
+		for _, r := range reported {
+			t.applyTaskPhaseLocked(r.task, r.phase)
+		}
+		return
+	}
 	var args map[string]any
 	if err := json.Unmarshal(data.Args, &args); err == nil {
 		taskName, _ := args["name"].(string)

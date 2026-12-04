@@ -153,54 +153,51 @@ function M.setup(opts)
   M.namespace = opts.namespace
 
   if opts.resume ~= false then
+    local common_flags = {
+      ["--namespace"] = { "keep", values = 1 },
+      ["--server"] = { "keep", values = 1 },
+      ["--kubeconfig"] = { "keep", values = 1 },
+      ["--token-file"] = { "keep", values = 1 },
+      ["--txn-token-file"] = { "keep", values = 1 },
+    }
+    local function merge_flags(extra)
+      local merged = {}
+      for k, v in pairs(common_flags) do
+        merged[k] = v
+      end
+      for k, v in pairs(extra or {}) do
+        merged[k] = v
+      end
+      return merged
+    end
     rex.set("resume.trust.orka_run", {
-      command = { M.bin, "run", "--session", rex.match.id },
-      flags = {
-        ["--agent"] = { keep = true, arg = rex.match.name },
-        ["--model"] = { keep = true, arg = rex.match.name },
-        ["--provider"] = { keep = true, arg = rex.match.name },
-        ["--namespace"] = { keep = true, arg = rex.match.name },
-        ["--server"] = { keep = true, arg = rex.match.any },
-        ["--kubeconfig"] = { keep = true, arg = rex.match.any },
-        ["--token-file"] = { keep = true, arg = rex.match.any },
-        ["--txn-token-file"] = { keep = true, arg = rex.match.any },
-        ["-v"] = { keep = true },
-      },
+      command = { M.bin, "run", "--session", rex.match.name },
+      flags = merge_flags({
+        ["--agent"] = { "keep", values = 1 },
+        ["--model"] = { "keep", values = 1 },
+        ["--provider"] = { "keep", values = 1 },
+        ["-v"] = "keep",
+      }),
     })
     rex.set("resume.trust.orka_task_follow", {
-      command = { M.bin, "task", "follow", rex.match.id },
-      flags = {
-        ["--after"] = { keep = true, arg = rex.match.id },
-        ["--type"] = { keep = true, arg = rex.match.name },
-        ["--namespace"] = { keep = true, arg = rex.match.name },
-        ["--server"] = { keep = true, arg = rex.match.any },
-        ["--kubeconfig"] = { keep = true, arg = rex.match.any },
-        ["--token-file"] = { keep = true, arg = rex.match.any },
-        ["--txn-token-file"] = { keep = true, arg = rex.match.any },
-      },
+      command = { M.bin, "task", "follow", rex.match.name },
+      flags = merge_flags({
+        ["--after"] = { "keep", values = 1 },
+        ["--type"] = { "keep", values = 1 },
+      }),
     })
     rex.set("resume.trust.orka_session_follow", {
-      command = { M.bin, "session", "follow", rex.match.id },
-      flags = {
-        ["--after"] = { keep = true, arg = rex.match.id },
-        ["--type"] = { keep = true, arg = rex.match.name },
-        ["--namespace"] = { keep = true, arg = rex.match.name },
-        ["--server"] = { keep = true, arg = rex.match.any },
-        ["--kubeconfig"] = { keep = true, arg = rex.match.any },
-        ["--token-file"] = { keep = true, arg = rex.match.any },
-        ["--txn-token-file"] = { keep = true, arg = rex.match.any },
-      },
+      command = { M.bin, "session", "follow", rex.match.name },
+      flags = merge_flags({
+        ["--after"] = { "keep", values = 1 },
+        ["--type"] = { "keep", values = 1 },
+      }),
     })
     rex.set("resume.trust.orka_task_wait", {
-      command = { M.bin, "task", "wait", rex.match.id },
-      flags = {
-        ["--timeout"] = { keep = true, arg = rex.match.id },
-        ["--namespace"] = { keep = true, arg = rex.match.name },
-        ["--server"] = { keep = true, arg = rex.match.any },
-        ["--kubeconfig"] = { keep = true, arg = rex.match.any },
-        ["--token-file"] = { keep = true, arg = rex.match.any },
-        ["--txn-token-file"] = { keep = true, arg = rex.match.any },
-      },
+      command = { M.bin, "task", "wait", rex.match.name },
+      flags = merge_flags({
+        ["--timeout"] = { "keep", values = 1 },
+      }),
     })
   end
 
@@ -251,7 +248,7 @@ function M.setup(opts)
       for _, a in ipairs(approvals) do
         if type(a.status) == "string" and string.lower(a.status) == "pending" then
           local id = a.id or ""
-          local tool = a.toolName or a.tool or "tool"
+          local tool = a.targetTool or a.action or a.toolName or a.tool or "tool"
           local summary = a.summary or a.riskSummary or ""
           table.insert(items, {
             id = id,
