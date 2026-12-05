@@ -56,6 +56,38 @@ var wireMethods = []string{
 	"GetSealedAgentExecutionSnapshot",
 	"ListAgentExecutionSnapshotMetadataBefore",
 	"ListSealedAgentExecutionSnapshots",
+	"AdmitGatewayEvent",
+	"ClaimNextGatewayDelivery",
+	"ClaimNextGatewayEvent",
+	"CreateGatewayDelivery",
+	"DeferGatewayEventProjection",
+	"DeleteGatewayTaskCleanupReceipt",
+	"EnqueueGatewayMessage",
+	"ExpireGatewayEvent",
+	"ExpireGatewayEventWithDelivery",
+	"FreezeGatewayEventTaskRuntimeAllowedTools",
+	"GetGatewayDelivery",
+	"GetGatewayEvent",
+	"GetGatewayEventDuplicate",
+	"GetGatewayEventForTask",
+	"GetGatewayMessageBudget",
+	"GetGatewayQueueStats",
+	"GetGatewayTaskCleanupReceipt",
+	"HasGatewayTaskTombstone",
+	"ListGatewayDeliveries",
+	"ListGatewayEvents",
+	"ListGatewaySessionCleanupCandidates",
+	"ListGatewayTaskCleanupReceipts",
+	"MaintainGatewayRecords",
+	"MarkExpiredGatewayEventDeadLettered",
+	"MarkGatewayDeliveryDelivered",
+	"MarkGatewayDeliveryTerminal",
+	"MarkGatewayEventTaskCreated",
+	"ProjectGatewayTerminal",
+	"RenewGatewayEventClaim",
+	"RetryGatewayDelivery",
+	"RetryGatewayEvent",
+	"ScheduleGatewayDeliveryRetry",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
@@ -175,6 +207,7 @@ var wireMethods = []string{
 // wireWriteBacks lists, for each method that writes back into a record
 // argument, the positions of those arguments after the context.
 var wireWriteBacks = map[string][]int{
+	"CreateGatewayDelivery":      {1},
 	"SendMessage":                {1},
 	"CreateActionRecord":         {1},
 	"CreateCommandEvent":         {1},
@@ -441,6 +474,176 @@ func (p *recordingProvider) ListAgentExecutionSnapshotMetadataBefore(ctx context
 func (p *recordingProvider) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
 	results, err := p.called(ctx, "ListSealedAgentExecutionSnapshots", cursor, limit)
 	return resultAs[*storagev1.SealedAgentExecutionSnapshotPage](results, 0), err
+}
+
+func (p *recordingProvider) AdmitGatewayEvent(ctx context.Context, admission storagev1.GatewayEventAdmission) (*storagev1.GatewayEvent, bool, error) {
+	results, err := p.called(ctx, "AdmitGatewayEvent", admission)
+	return resultAs[*storagev1.GatewayEvent](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ClaimNextGatewayDelivery(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "ClaimNextGatewayDelivery", namespace, owner, now, lease)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) ClaimNextGatewayEvent(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ClaimNextGatewayEvent", namespace, owner, now, lease)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) CreateGatewayDelivery(ctx context.Context, delivery *storagev1.GatewayDelivery) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "CreateGatewayDelivery", delivery)
+	writeBackInto(p.writtenFor("CreateGatewayDelivery"), 0, delivery)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) DeferGatewayEventProjection(ctx context.Context, namespace string, id string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "DeferGatewayEventProjection", namespace, id, nextAttemptAt)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	results, err := p.called(ctx, "DeleteGatewayTaskCleanupReceipt", namespace, taskName, taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) EnqueueGatewayMessage(ctx context.Context, request storagev1.GatewayMessageEnqueue) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "EnqueueGatewayMessage", request)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ExpireGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, now time.Time) error {
+	results, err := p.called(ctx, "ExpireGatewayEvent", namespace, id, owner, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ExpireGatewayEventWithDelivery(ctx context.Context, projection storagev1.GatewayExpiryProjection) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "ExpireGatewayEventWithDelivery", projection)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, namespace string, id string, owner string, allowedTools []string, now time.Time) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "FreezeGatewayEventTaskRuntimeAllowedTools", namespace, id, owner, allowedTools, now)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayDelivery(ctx context.Context, namespace string, id string) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "GetGatewayDelivery", namespace, id)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEvent(ctx context.Context, namespace string, id string) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEvent", namespace, id)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEventDuplicate(ctx context.Context, candidate *storagev1.GatewayEvent, now time.Time) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEventDuplicate", candidate, now)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayEventForTask(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "GetGatewayEventForTask", namespace, taskName, taskUID)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayMessageBudget(ctx context.Context, query storagev1.GatewayMessageBudgetQuery) (*storagev1.GatewayMessageBudget, error) {
+	results, err := p.called(ctx, "GetGatewayMessageBudget", query)
+	return resultAs[*storagev1.GatewayMessageBudget](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayQueueStats(ctx context.Context, namespace string) (storagev1.GatewayQueueStats, error) {
+	results, err := p.called(ctx, "GetGatewayQueueStats", namespace)
+	return resultAs[storagev1.GatewayQueueStats](results, 0), err
+}
+
+func (p *recordingProvider) GetGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayTaskCleanupReceipt, error) {
+	results, err := p.called(ctx, "GetGatewayTaskCleanupReceipt", namespace, taskName, taskUID)
+	return resultAs[*storagev1.GatewayTaskCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) HasGatewayTaskTombstone(ctx context.Context, namespace string, taskName string, taskUID string) (bool, error) {
+	results, err := p.called(ctx, "HasGatewayTaskTombstone", namespace, taskName, taskUID)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayDeliveries(ctx context.Context, filter storagev1.GatewayDeliveryFilter) ([]storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "ListGatewayDeliveries", filter)
+	return resultAs[[]storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ListGatewayEvents", filter)
+	return resultAs[[]storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
+	results, err := p.called(ctx, "ListGatewaySessionCleanupCandidates", filter)
+	return resultAs[storagev1.GatewaySessionCleanupPage](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayTaskCleanupReceipts(ctx context.Context, filter storagev1.GatewayTaskCleanupReceiptFilter) ([]storagev1.GatewayTaskCleanupReceipt, error) {
+	results, err := p.called(ctx, "ListGatewayTaskCleanupReceipts", filter)
+	return resultAs[[]storagev1.GatewayTaskCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) MaintainGatewayRecords(ctx context.Context, namespace string, now time.Time, terminalCutoff time.Time) (storagev1.GatewayMaintenanceResult, error) {
+	results, err := p.called(ctx, "MaintainGatewayRecords", namespace, now, terminalCutoff)
+	return resultAs[storagev1.GatewayMaintenanceResult](results, 0), err
+}
+
+func (p *recordingProvider) MarkExpiredGatewayEventDeadLettered(ctx context.Context, namespace string, id string, reason string, now time.Time) error {
+	results, err := p.called(ctx, "MarkExpiredGatewayEventDeadLettered", namespace, id, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayDeliveryDelivered(ctx context.Context, namespace string, id string, owner string, providerMessageID string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayDeliveryDelivered", namespace, id, owner, providerMessageID, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayDeliveryTerminal(ctx context.Context, namespace string, id string, owner string, state storagev1.GatewayDeliveryState, reason string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayDeliveryTerminal", namespace, id, owner, state, reason, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) MarkGatewayEventTaskCreated(ctx context.Context, namespace string, id string, taskName string, taskUID string, owner string, now time.Time) error {
+	results, err := p.called(ctx, "MarkGatewayEventTaskCreated", namespace, id, taskName, taskUID, owner, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ProjectGatewayTerminal(ctx context.Context, projection storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
+	results, err := p.called(ctx, "ProjectGatewayTerminal", projection)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) RenewGatewayEventClaim(ctx context.Context, namespace string, id string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "RenewGatewayEventClaim", namespace, id, owner, now, lease)
+	return resultAs[*storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) RetryGatewayDelivery(ctx context.Context, namespace string, id string, now time.Time, expiresAt time.Time) (*storagev1.GatewayDelivery, error) {
+	results, err := p.called(ctx, "RetryGatewayDelivery", namespace, id, now, expiresAt)
+	return resultAs[*storagev1.GatewayDelivery](results, 0), err
+}
+
+func (p *recordingProvider) RetryGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "RetryGatewayEvent", namespace, id, owner, reason, nextAttemptAt)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ScheduleGatewayDeliveryRetry(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	results, err := p.called(ctx, "ScheduleGatewayDeliveryRetry", namespace, id, owner, reason, nextAttemptAt)
+	_ = results
+	return err
 }
 
 func (p *recordingProvider) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
