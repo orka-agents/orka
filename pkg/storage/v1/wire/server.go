@@ -28,6 +28,11 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, fullMethod string, header metadata.MD) error
 }
 
+type TapAuthenticator interface {
+	Authenticator
+	AuthenticateWithoutWaiting(ctx context.Context, fullMethod string, header metadata.MD) (decided bool, err error)
+}
+
 type Limits struct {
 	MaxConcurrent map[storagev1.CallClass]int
 	MaxDuration   map[storagev1.CallClass]time.Duration
@@ -310,24 +315,60 @@ func (s *Server) tap(ctx context.Context, info *tap.Info) (context.Context, erro
 	if s.authenticator == nil {
 		return ctx, nil
 	}
+	if local, ok := s.authenticator.(TapAuthenticator); ok {
+		decided, err := local.AuthenticateWithoutWaiting(ctx, info.FullMethodName, info.Header)
+		if err != nil {
+			return ctx, s.refuseAuthentication(ctx, info.FullMethodName, err)
+		}
+		if !decided {
+			return context.WithValue(ctx, tapDeferred{}, s), nil
+		}
+		return context.WithValue(ctx, tapAuthenticated{}, s), nil
+	}
 	if err := s.authenticator.Authenticate(ctx, info.FullMethodName, info.Header); err != nil {
-		call := CallInfo{Method: unknownName, Code: codes.Unauthenticated, Reason: ReasonUnauthenticated}
-		if m := methodByFullName(info.FullMethodName); m != nil {
-			call.Method, call.Kind, call.Class = m.name, m.kind, m.class
-		}
-		s.logger.DebugContext(ctx, "storage authentication failed", "method", call.Method)
-		if s.observer != nil {
-			s.observer.ObserveCall(call)
-		}
-		return ctx, unauthenticatedStatus()
+		return ctx, s.refuseAuthentication(ctx, info.FullMethodName, err)
 	}
 	return context.WithValue(ctx, tapAuthenticated{}, s), nil
 }
 
-type tapAuthenticated struct{}
+func (s *Server) authenticateCall(ctx context.Context, fullMethod string) error {
+	if s.authenticator == nil || s.markedByTap(ctx, tapAuthenticated{}) {
+		return nil
+	}
+	if !s.markedByTap(ctx, tapDeferred{}) {
+		return unauthenticatedStatus()
+	}
+	header, _ := metadata.FromIncomingContext(ctx)
+	if err := s.authenticator.Authenticate(ctx, fullMethod, header); err != nil {
+		return s.refuseAuthentication(ctx, fullMethod, err)
+	}
+	return nil
+}
 
-func (s *Server) authenticatedByTap(ctx context.Context) bool {
-	marked, _ := ctx.Value(tapAuthenticated{}).(*Server)
+func (s *Server) refuseAuthentication(ctx context.Context, fullMethod string, err error) error {
+	call := CallInfo{Method: unknownName, Code: codes.Unauthenticated, Reason: ReasonUnauthenticated}
+	refusal := unauthenticatedStatus()
+	if errors.Is(err, storagev1.ErrUnavailable) {
+		call.Code, call.Reason = codes.Unavailable, ReasonUnavailable
+		refusal = errorStatus(codes.Unavailable, ReasonUnavailable, "storage authentication is unavailable", nil)
+	}
+	if m := methodByFullName(fullMethod); m != nil {
+		call.Method, call.Kind, call.Class = m.name, m.kind, m.class
+	}
+	s.logger.DebugContext(ctx, "storage authentication failed", "method", call.Method, "code", call.Code.String())
+	if s.observer != nil {
+		s.observer.ObserveCall(call)
+	}
+	return refusal
+}
+
+type (
+	tapAuthenticated struct{}
+	tapDeferred      struct{}
+)
+
+func (s *Server) markedByTap(ctx context.Context, mark any) bool {
+	marked, _ := ctx.Value(mark).(*Server)
 	return marked == s
 }
 
@@ -344,8 +385,8 @@ func (s *Server) intercept(ctx context.Context, req any, info *grpc.UnaryServerI
 	if m == nil {
 		return nil, unknownMethodStatus()
 	}
-	if s.authenticator != nil && !s.authenticatedByTap(ctx) {
-		return nil, unauthenticatedStatus()
+	if err := s.authenticateCall(ctx, info.FullMethod); err != nil {
+		return nil, err
 	}
 	started := time.Now()
 	defer func() {
@@ -414,8 +455,8 @@ func (s *Server) interceptStream(srv any, stream grpc.ServerStream, info *grpc.S
 		return unknownMethodStatus()
 	}
 	ctx := stream.Context()
-	if s.authenticator != nil && !s.authenticatedByTap(ctx) {
-		return unauthenticatedStatus()
+	if err := s.authenticateCall(ctx, info.FullMethod); err != nil {
+		return err
 	}
 	started := time.Now()
 	defer func() {
