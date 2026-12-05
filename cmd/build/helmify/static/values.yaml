@@ -819,7 +819,22 @@ storage:
     artifacts: sqlite    # artifacts.v1: artifact bytes and metadata
   # Storage adapters in the release namespace, keyed by name. Each adapter must
   # be bound above, sets exactly one of serviceRef or url (https:// only), and
-  # authenticates with a bearer token of at least 32 visible ASCII characters.
+  # sets exactly one clientAuth mode:
+  #
+  # - serviceAccountToken (recommended for serviceRef adapters, and only for
+  #   them): the controller presents a short-lived token for its own
+  #   ServiceAccount, which the adapter verifies with a TokenReview. No Secret
+  #   holds it. The chart projects the token into the controller Pod at
+  #   /var/run/secrets/orka.ai/storage/<name>/token, the kubelet replaces it
+  #   before it expires, and the storage configuration names the file.
+  #   audience defaults to orka.ai/storage/<name>; any other audience must be
+  #   one the adapter accepts and the Kubernetes API server does not, and no two
+  #   adapters may share one. expirationSeconds defaults to 3600 and must be
+  #   between 600 and 4294967296. Use serviceAccountToken: {} for the defaults.
+  # - bearerTokenSecretRef: a static token of at least 32 visible ASCII
+  #   characters, required for a url adapter outside the cluster. With
+  #   serviceRef it is deprecated in favour of serviceAccountToken.
+  #
   # Secret references name Secrets in the release namespace; the controller
   # reads them directly and never mounts them. For example:
   #
@@ -829,7 +844,11 @@ storage:
   #       serverName: orka-storage-postgres.orka-system.svc   # optional
   #       caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional; system roots otherwise
   #     clientAuth:
-  #       bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+  #       serviceAccountToken: {}   # optional: audience, expirationSeconds
+  #   blobs:
+  #     url: https://blobs.example.com:8443
+  #     clientAuth:
+  #       bearerTokenSecretRef: {name: blobs-client, key: token}
   adapters: {}
 
 # Client ServiceAccount for API access

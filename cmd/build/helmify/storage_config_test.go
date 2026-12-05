@@ -62,7 +62,11 @@ func renderStorage(t *testing.T, values string) renderedStorage {
 	if values != "" {
 		args = append(args, "--values", writeStorageValues(t, values))
 	}
-	output := requireHelmRender(t, args...)
+	return parseRenderedStorage(t, requireHelmRender(t, args...))
+}
+
+func parseRenderedStorage(t *testing.T, output string) renderedStorage {
+	t.Helper()
 	var rendered renderedStorage
 	for document := range strings.SplitSeq(output, "\n---\n") {
 		var meta struct {
