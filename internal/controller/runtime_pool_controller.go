@@ -338,6 +338,7 @@ type RuntimePoolReconciler struct {
 	WorkspaceCleanupOnly          bool
 	E2EPromptWriteAmbiguityMarker string
 	ToolboxPolicy                 ACPToolboxPolicy
+	Scheduling                    RuntimePoolScheduling
 	ClusterCapabilities           k8scaps.Capabilities
 
 	WorkspaceCredentialSeeder func(ctx context.Context, endpoint, nonce string, capabilitySecret []byte, request harnessv2.CredentialBootstrapRequest) (alreadyComplete bool, err error)
@@ -2478,6 +2479,9 @@ func (r *RuntimePoolReconciler) runtimePoolPodTemplate(
 	}
 	_ = applyRuntimePoolToolboxTemplate(&template, cfg.profile.Toolboxes, r.ToolboxPolicy)
 	_ = applyRuntimePoolSkillTemplate(&template, cfg.profile.Skills, cfg.maxResidentSessions, len(cfg.profile.Toolboxes) > 0, r.ToolboxPolicy)
+	if pool.Spec.ExecutionWorkspace == nil {
+		applyRuntimePoolScheduling(&template.Spec, r.Scheduling)
+	}
 	template.Annotations[runtimePoolTemplateRevisionAnnotation] = runtimePoolPodTemplateRevision(template)
 	return template
 }
