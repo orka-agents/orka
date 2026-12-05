@@ -2,9 +2,15 @@ package publisher
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// goBuilderImage checks the form of the Go builder: a digest-pinned bookworm
+// golang image. test/gopins checks that its version matches the other Go pins.
+var goBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
+	`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
 
 func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	t.Parallel()
@@ -13,9 +19,11 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	contents := string(data)
+	if !goBuilderImage.MatchString(contents) {
+		t.Errorf("Dockerfile has no digest-pinned golang:<version>-bookworm service-builder stage")
+	}
 	required := []string{
 		"docker.io/library/debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818",
-		"docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34",
 		"GIT_VERSION=2.55.0",
 		"FROM --platform=$TARGETPLATFORM docker.io/library/debian:bookworm-slim@sha256:" +
 			"7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS git-builder",
