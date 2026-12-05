@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -60,6 +61,9 @@ const (
 	repositoryMonitorStaleRunError               = "[retry_scheduled] repository monitor run did not complete within "
 	repositoryMonitorInterruptedRunError         = "[retry_scheduled] repository monitor run was interrupted before it recorded completion"
 	repositoryMonitorInterruptedRunRecordTimeout = 10 * time.Second
+
+	repositoryMonitorRunTimeoutField = "timeout"
+	repositoryMonitorRunErrorTimeout = "timeout"
 
 	repositoryMonitorReasonReviewerCredentialsInvalid = "ReviewerCredentialsInvalid"
 	repositoryMonitorReasonGitSecretInvalid           = "GitSecretInvalid"
@@ -823,6 +827,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		}
 		run.Phase = repositoryMonitorRunPhaseFailed
 		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
+		logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, processErr)
 		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
 			return nil, 0, err
 		}
@@ -885,8 +890,8 @@ func (r *RepositoryMonitorReconciler) failStaleRunningMonitorRun(ctx context.Con
 		return nil, 0, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, run.Error, map[string]any{
-		eventReasonField: "stale_running_run",
-		"timeout":        repositoryMonitorRunningRunTimeout.String(),
+		eventReasonField:                 "stale_running_run",
+		repositoryMonitorRunTimeoutField: repositoryMonitorRunningRunTimeout.String(),
 	}); err != nil {
 		run.Error = fmt.Sprintf("%s; additionally failed to record recovery event: %v", run.Error, err)
 	}
@@ -1005,7 +1010,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	if strings.Contains(lower, "llm_rate_limited") || strings.Contains(lower, "llm rate limited") {
 		return "llm_rate_limited"
 	}
-	for _, marker := range []string{"timeout", "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
+	for _, marker := range []string{repositoryMonitorRunErrorTimeout, "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
 		if strings.Contains(lower, marker) {
 			return repositoryMonitorRunRetryScheduled
 		}
@@ -1133,7 +1138,34 @@ func repositoryMonitorItemVerdictBlocked(verdict string) bool {
 }
 
 func errorsIsStoreNotFound(err error) bool {
-	return err == store.ErrNotFound
+	return errors.Is(err, store.ErrNotFound)
+}
+
+func logRepositoryMonitorRunFailure(ctx context.Context, monitorName, runID, failureState string, processErr error) {
+	fields := []any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
+		fields = append(fields, "githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode)
+	} else {
+		fields = append(fields, "errorCategory", repositoryMonitorRunErrorCategory(processErr))
+	}
+	log.FromContext(ctx).WithName("repositorymonitor").Error(nil, "repository monitor run failed", fields...)
+}
+
+func repositoryMonitorRunErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected_eof"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		return repositoryMonitorRunErrorTimeout
+	}
+	return "other"
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutate func(*corev1alpha1.RepositoryMonitor)) error {

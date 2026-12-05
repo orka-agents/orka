@@ -21,6 +21,7 @@ import (
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
@@ -211,11 +212,31 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
-		return err
+	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil {
+		if !repositoryMonitorDuplicateCreate(err) {
+			return err
+		}
+		existing, readErr := r.Store.GetGitHubMutationRecord(ctx, record.MonitorNamespace, record.ID)
+		if readErr != nil {
+			if errors.Is(readErr, store.ErrNotFound) {
+				return err
+			}
+			return errors.Join(err, readErr)
+		}
+		if existing == nil || existing.MonitorName != record.MonitorName || existing.Operation != record.Operation ||
+			existing.TargetKind != record.TargetKind || existing.TargetNumber != record.TargetNumber || existing.TargetSHA != record.TargetSHA {
+			return err
+		}
+		*record = *existing
+		return nil
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
 	return nil
+}
+
+func repositoryMonitorDuplicateCreate(err error) bool {
+	return errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrFenced) &&
+		!errors.Is(err, store.ErrPreconditionFailed) && !errors.Is(err, storagev1.ErrOperationAborted)
 }
 
 func (r *RepositoryMonitorReconciler) updateRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.GitHubMutationRecord) error {
