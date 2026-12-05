@@ -19,6 +19,44 @@ func (h *repositoryMonitorRequestersHarness) seedItem(item store.MonitorItem) {
 	}
 }
 
+func TestRepositoryMonitorReviewRequestersDistinguishSameSecondLabelEvents(t *testing.T) {
+	labelledAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", labelledAt)
+	h := newRepositoryMonitorRequestersHarness(t, "same-second", github, nil)
+	if created := h.run(repositoryMonitorRequestersPollRun("first")); created != 1 {
+		t.Fatalf("initial review tasks = %d, want 1", created)
+	}
+	item := h.item()
+	var task corev1alpha1.Task
+	if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: item.LastReviewID}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation]; got != "1" {
+		t.Fatalf("initial task label watermark = %q, want 1", got)
+	}
+	task.CreationTimestamp = metav1.NewTime(labelledAt)
+	if err := h.client.Update(h.ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: task.Name, LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7"})
+	if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
+		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 7, HeadSHA: "head7", TaskName: task.Name, Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: labelledAt.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	github.mu.Lock()
+	github.unlabeled("maintainer", labelledAt).labeled("maintainer", labelledAt)
+	github.mu.Unlock()
+	if created := h.run(repositoryMonitorRequestersPollRun("second")); created != 1 {
+		t.Fatalf("review tasks for a distinct same-second label event = %d, want 1", created)
+	}
+	events, _, err := h.store.ListMonitorEvents(h.ctx, store.MonitorEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 5})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("accepted review requests = %+v err=%v, want two distinct events", events, err)
+	}
+}
+
 func TestRepositoryMonitorReviewRequestersRelabelDuringAReviewCountsFromItsStart(t *testing.T) {
 	reviewStarted := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).

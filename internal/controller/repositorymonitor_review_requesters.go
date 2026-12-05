@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,9 @@ var repositoryMonitorCodeOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNER
 
 const repositoryMonitorCodeOwnersMaxBytes = 3 << 20
 
+const repositoryMonitorReviewLabelWatermarkAnnotation = "orka.ai/review-label-watermark"
+const repositoryMonitorReviewLabelRequestAnnotation = "orka.ai/review-label-request"
+
 var (
 	repositoryMonitorCodeOwnersLogin    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 	repositoryMonitorCodeOwnersOrg      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
@@ -60,6 +64,7 @@ func (e *repositoryMonitorRequestersError) Error() string {
 }
 
 type repositoryMonitorLabelRequest struct {
+	id    int64
 	label string
 	actor string
 	at    time.Time
@@ -151,6 +156,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingLabelRequests(ctx
 	for page := 1; page <= repositoryMonitorIssueEventPageLimit; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/events?per_page=%d&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repo), number, repositoryMonitorGitHubPerPage, page)
 		var events []struct {
+			ID    int64  `json:"id"`
 			Event string `json:"event"`
 			Actor struct {
 				Login string `json:"login"`
@@ -160,7 +166,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingLabelRequests(ctx
 			} `json:"label"`
 			CreatedAt time.Time `json:"created_at"`
 		}
-		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &events); err != nil {
+		header, err := r.fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx, endpoint, token, "application/vnd.github+json", &events)
+		if err != nil {
 			return nil, false, err
 		}
 		for _, event := range events {
@@ -170,12 +177,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingLabelRequests(ctx
 			}
 			switch event.Event {
 			case "labeled":
-				requests[name] = repositoryMonitorLabelRequest{label: name, actor: strings.TrimSpace(event.Actor.Login), at: event.CreatedAt}
+				requests[name] = repositoryMonitorLabelRequest{id: event.ID, label: name, actor: strings.TrimSpace(event.Actor.Login), at: event.CreatedAt}
 			case "unlabeled":
 				delete(requests, name)
 			}
 		}
-		if len(events) < repositoryMonitorGitHubPerPage {
+		if !slices.ContainsFunc(header.Values("Link"), func(link string) bool { return strings.Contains(link, `rel="next"`) }) {
 			return requests, true, nil
 		}
 	}
@@ -196,6 +203,7 @@ type repositoryMonitorReviewRequestDecision struct {
 	gated       bool
 	admitted    bool
 	requestedBy repositoryMonitorLabelRequest
+	watermark   int64
 	problem     *repositoryMonitorRequestersError
 }
 
@@ -203,7 +211,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 	if !repositoryMonitorReviewRequestersConfigured(monitor.Spec) || len(monitor.Spec.Targets.PullRequests.IncludeLabels) == 0 {
 		return repositoryMonitorReviewRequestDecision{}, nil
 	}
-	present := repositoryMonitorPresentLabels(pr.Labels, slices.Concat(monitor.Spec.Targets.PullRequests.IncludeLabels, monitor.Spec.Repair.IncludeLabels))
+	reviewLabels := repositoryMonitorPresentLabels(pr.Labels, monitor.Spec.Targets.PullRequests.IncludeLabels)
+	present := repositoryMonitorPresentLabels(pr.Labels, monitor.Spec.Repair.IncludeLabels)
+	maps.Copy(present, reviewLabels)
 	if len(present) == 0 {
 		return repositoryMonitorReviewRequestDecision{}, nil
 	}
@@ -231,6 +241,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 	var firstProblem *repositoryMonitorRequestersError
 	for _, label := range slices.Sorted(maps.Keys(requests)) {
 		request := requests[label]
+		decision.watermark = max(decision.watermark, request.id)
 		admitted, problem, err := r.repositoryMonitorRequesterAdmitted(ctx, monitor, baseURL, token, owner, repo, pr.BaseBranch, request.actor)
 		if err != nil {
 			return decision, err
@@ -238,7 +249,15 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 		if problem != nil && firstProblem == nil {
 			firstProblem = problem
 		}
-		if admitted && (!decision.admitted || request.at.After(decision.requestedBy.at)) {
+		if _, ordinary := reviewLabels[label]; admitted && !ordinary {
+			permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, request.actor)
+			if err != nil {
+				return decision, err
+			}
+			admitted = repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission)
+		}
+		if admitted && (!decision.admitted || request.at.After(decision.requestedBy.at) ||
+			(request.at.Equal(decision.requestedBy.at) && request.id > decision.requestedBy.id)) {
 			decision.admitted = true
 			decision.requestedBy = request
 		}
@@ -385,7 +404,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx con
 			Encoding string `json:"encoding"`
 			Content  string `json:"content"`
 		}
-		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &file); err != nil {
+		if _, err := r.fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx, endpoint, token, "application/vnd.github.object+json", &file); err != nil {
 			var apiErr *repositoryMonitorGitHubAPIError
 			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
 				continue
@@ -395,10 +414,28 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnersForBase(ctx con
 			}
 			return nil, nil, err
 		}
-		if file.Type != "file" || file.Encoding != "base64" {
+		if file.Type != "file" {
 			break
 		}
-		data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+		var data []byte
+		var err error
+		switch file.Encoding {
+		case "base64":
+			data, err = base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+		case "none", "":
+			data, _, err = r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, "application/vnd.github.raw+json", repositoryMonitorCodeOwnersMaxBytes+1)
+			if err != nil {
+				if problem := repositoryMonitorRequestersProblem(err, "read CODEOWNERS"); problem != nil {
+					return nil, cache.refuse("codeowners|"+key, problem), nil
+				}
+				var apiErr *repositoryMonitorGitHubAPIError
+				if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+					return nil, nil, err
+				}
+			}
+		default:
+			err = errors.New("unsupported CODEOWNERS encoding")
+		}
 		if err != nil || len(data) > repositoryMonitorCodeOwnersMaxBytes {
 			break
 		}
@@ -569,7 +606,7 @@ func repositoryMonitorRequestersProblem(err error, operation string) *repository
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, error) {
-	if !decision.gated || !decision.admitted || decision.requestedBy.at.IsZero() || r.Store == nil {
+	if !decision.gated || !decision.admitted || decision.requestedBy.id <= 0 || decision.requestedBy.at.IsZero() || r.Store == nil {
 		return false, nil
 	}
 	consumed, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), Limit: 1})
@@ -579,21 +616,28 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx co
 	if len(consumed) > 0 {
 		return false, nil
 	}
-	lastStart, err := r.repositoryMonitorLastReviewStart(ctx, monitor, pr.Number, existing)
+	lastStart, watermark, err := r.repositoryMonitorLastReviewStart(ctx, monitor, pr.Number, existing)
 	if err != nil {
 		return false, err
 	}
-	return !lastStart.IsZero() && decision.requestedBy.at.After(lastStart), nil
+	request := decision.requestedBy
+	if lastStart.IsZero() {
+		return false, nil
+	}
+	if watermark > 0 && request.at.Truncate(time.Second).Equal(lastStart.Truncate(time.Second)) {
+		return request.id > watermark, nil
+	}
+	return request.at.After(lastStart), nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, int64, error) {
 	var taskNames []string
 	if existing != nil {
 		taskNames = append(taskNames, existing.LastReviewID)
 	}
 	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 1})
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, 0, err
 	}
 	if len(records) > 0 {
 		taskNames = append(taskNames, records[0].TaskName)
@@ -605,20 +649,21 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 		var task corev1alpha1.Task
 		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
 		if err == nil && !task.CreationTimestamp.IsZero() {
-			return task.CreationTimestamp.Time, nil
+			watermark, _ := strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
+			return task.CreationTimestamp.Time, watermark, nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
-			return time.Time{}, err
+			return time.Time{}, 0, err
 		}
 	}
 	if len(records) > 0 {
-		return records[0].CreatedAt, nil
+		return records[0].CreatedAt, 0, nil
 	}
-	return time.Time{}, nil
+	return time.Time{}, 0, nil
 }
 
 func repositoryMonitorReviewRequestEventID(monitor *corev1alpha1.RepositoryMonitor, number int64, request repositoryMonitorLabelRequest) string {
-	return "mevt-review-request-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%s|%s|%s", monitor.UID, number, request.label, strings.ToLower(request.actor), request.at.UTC().Format(time.RFC3339Nano)))
+	return "mevt-review-request-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d", monitor.UID, number, request.id))
 }
 
 func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
@@ -633,7 +678,7 @@ func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx 
 		EventType:        repositoryMonitorEventReviewRequestAccepted,
 		Actor:            request.actor,
 		Summary:          fmt.Sprintf("Pull request #%d review requested by %s applying %q", pr.Number, request.actor, request.label),
-		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q}`, request.label, request.at.UTC().Format(time.RFC3339)),
+		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q,"githubEventID":%d}`, request.label, request.at.UTC().Format(time.RFC3339), request.id),
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return nil

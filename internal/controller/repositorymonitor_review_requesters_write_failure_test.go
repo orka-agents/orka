@@ -8,6 +8,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type repositoryMonitorQueuedUpsertFailingStore struct {
@@ -43,7 +44,18 @@ func TestRepositoryMonitorReviewRequestersKeepTheRequestWhenTheItemWriteFails(t 
 	if err != nil || len(events) != 0 {
 		t.Fatalf("accepted review requests = %+v err=%v, want none before the item records the review", events, err)
 	}
-	if created := h.run(repositoryMonitorRequestersPollRun("retry")); created != 1 {
-		t.Fatalf("review tasks on retry = %d, want 1: the request must survive the failed write", created)
+	if created := h.run(repositoryMonitorRequestersPollRun("retry")); created != 0 {
+		t.Fatalf("review tasks created on retry = %d, want the original Task recovered", created)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := h.client.List(h.ctx, &tasks, client.InNamespace(h.monitor.Namespace)); err != nil || len(tasks.Items) != 1 {
+		t.Fatalf("review tasks = %d err=%v, want exactly one Task", len(tasks.Items), err)
+	}
+	if item := h.item(); item.LastReviewID != tasks.Items[0].Name || item.LastVerdict != repositoryMonitorRunPhaseQueued {
+		t.Fatalf("item = %+v, want the original Task recorded as queued", item)
+	}
+	events, _, err = h.store.ListMonitorEvents(h.ctx, store.MonitorEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 5})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("accepted review requests = %+v err=%v, want one after recovery", events, err)
 	}
 }

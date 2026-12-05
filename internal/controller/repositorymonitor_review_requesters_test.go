@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +34,8 @@ type repositoryMonitorRequestersGitHub struct {
 	mu            sync.Mutex
 	events        []map[string]any
 	fullHistory   bool
+	exactHistory  bool
+	otherPRReads  int
 	codeOwners    map[string]string
 	contentsDeny  bool
 	rateLimitBody string
@@ -43,6 +47,7 @@ type repositoryMonitorRequestersGitHub struct {
 	prBody        string
 	contentsCode  int
 	contentsBody  map[string]map[string]any
+	rawContents   map[string]string
 	checks        map[string]string
 	roleReads     int
 }
@@ -52,12 +57,12 @@ func (g *repositoryMonitorRequestersGitHub) labeled(actor string, at time.Time) 
 }
 
 func (g *repositoryMonitorRequestersGitHub) labeledWith(actor, label string, at time.Time) *repositoryMonitorRequestersGitHub {
-	g.events = append(g.events, map[string]any{"event": "labeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": label}, "created_at": at.UTC().Format(time.RFC3339)})
+	g.events = append(g.events, map[string]any{"id": len(g.events) + 1, "event": "labeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": label}, "created_at": at.UTC().Format(time.RFC3339)})
 	return g
 }
 
 func (g *repositoryMonitorRequestersGitHub) unlabeled(actor string, at time.Time) *repositoryMonitorRequestersGitHub {
-	g.events = append(g.events, map[string]any{"event": "unlabeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": "orka:review"}, "created_at": at.UTC().Format(time.RFC3339)})
+	g.events = append(g.events, map[string]any{"id": len(g.events) + 1, "event": "unlabeled", "actor": map[string]any{"login": actor}, "label": map[string]any{"name": "orka:review"}, "created_at": at.UTC().Format(time.RFC3339)})
 	return g
 }
 
@@ -78,12 +83,23 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 	case g.checks != nil && strings.HasSuffix(path, "/status"):
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "statuses": []any{}})
 		return true
+	case path == "/repos/orka-agents/orka/issues/6/events":
+		g.otherPRReads++
+		w.WriteHeader(http.StatusBadGateway)
+		return true
 	case path == "/repos/orka-agents/orka/issues/7/events":
 		g.gateRequests++
 		if g.fullHistory {
 			page := make([]map[string]any, repositoryMonitorGitHubPerPage)
 			for i := range page {
 				page[i] = map[string]any{"event": "commented", "actor": map[string]any{"login": "someone"}}
+			}
+			pageNumber, _ := strconv.Atoi(req.URL.Query().Get("page"))
+			if pageNumber == 1 {
+				copy(page, g.events)
+			}
+			if !g.exactHistory || pageNumber < repositoryMonitorIssueEventPageLimit {
+				w.Header().Set("Link", fmt.Sprintf(`<%s?page=%d>; rel="next"`, path, pageNumber+1))
 			}
 			_ = json.NewEncoder(w).Encode(page)
 			return true
@@ -113,11 +129,20 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 			return true
 		}
 		file := strings.TrimPrefix(path, "/repos/orka-agents/orka/contents/")
-		if raw, ok := g.contentsBody[req.URL.Query().Get("ref")+":"+file]; ok {
+		key := req.URL.Query().Get("ref") + ":" + file
+		if req.Header.Get("Accept") == "application/vnd.github.raw+json" {
+			if content, ok := g.rawContents[key]; ok && req.Header.Get("Authorization") == repositoryMonitorTestBearerHeader() {
+				_, _ = w.Write([]byte(content))
+			} else {
+				http.NotFound(w, req)
+			}
+			return true
+		}
+		if raw, ok := g.contentsBody[key]; ok {
 			_ = json.NewEncoder(w).Encode(raw)
 			return true
 		}
-		content, ok := g.codeOwners[req.URL.Query().Get("ref")+":"+file]
+		content, ok := g.codeOwners[key]
 		if !ok {
 			http.NotFound(w, req)
 			return true
@@ -197,7 +222,7 @@ func newRepositoryMonitorRequestersHarness(t *testing.T, name string, github *re
 	if github.prBody != "" {
 		body = github.prBody
 	}
-	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
+	server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, body, repositoryMonitorTestBearerHeader())
 	t.Cleanup(server.Close)
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -206,6 +231,7 @@ func newRepositoryMonitorRequestersHarness(t *testing.T, name string, github *re
 		}
 		original.ServeHTTP(w, req)
 	})
+	server.Start()
 	monitorStore := setupControllerSQLiteStore(t)
 	return &repositoryMonitorRequestersHarness{
 		t: t, ctx: context.Background(), client: cl, store: monitorStore, monitor: monitor, github: github,
@@ -338,6 +364,25 @@ func TestRepositoryMonitorReviewRequestersGateLabelledReviews(t *testing.T) {
 			mutate: func(m *corev1alpha1.RepositoryMonitor) {
 				m.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{Teams: []string{"orka-agents/reviewers"}}
 			},
+			wantTasks:  1,
+			wantReason: repositoryMonitorRequestersReasonReady,
+		},
+		{
+			name: "a named team does not bypass repair label permissions",
+			github: (&repositoryMonitorRequestersGitHub{
+				prBody: strings.ReplaceAll(repositoryMonitorRequestersTestPR, "orka:review", "orka:fix"),
+				teams:  map[string]map[string]string{"orka-agents/reviewers": {"triager": "active"}},
+			}).labeledWith("triager", "orka:fix", labelledAt),
+			mutate: func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{Teams: []string{"orka-agents/reviewers"}}
+				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
+			},
+			wantSkip:   repositoryMonitorSkipReasonRequesterNotAuthorized,
+			wantReason: repositoryMonitorRequestersReasonReady,
+		},
+		{
+			name:       "a full tenth page without a continuation is complete",
+			github:     (&repositoryMonitorRequestersGitHub{fullHistory: true, exactHistory: true, codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", labelledAt),
 			wantTasks:  1,
 			wantReason: repositoryMonitorRequestersReasonReady,
 		},
@@ -489,7 +534,7 @@ func TestRepositoryMonitorReviewRequestersGateRepairLabels(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			github := &repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(tt.codeOwners), collaborators: map[string]string{"maintainer": "write"}}
-			github.events = append(github.events, map[string]any{"event": "labeled", "actor": map[string]any{"login": "maintainer"}, "label": map[string]any{"name": "orka:fix"}, "created_at": labelledAt.UTC().Format(time.RFC3339)})
+			github.labeledWith("maintainer", "orka:fix", labelledAt)
 			h := newRepositoryMonitorRequestersHarness(t, "repair-requesters", github, func(m *corev1alpha1.RepositoryMonitor) {
 				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
 			})

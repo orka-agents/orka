@@ -82,6 +82,35 @@ func TestRepositoryMonitorReviewRequestersAPICommandsDoNotWaitOnTheGate(t *testi
 	}
 }
 
+func TestRepositoryMonitorReviewRequestersSkipIneligiblePullRequestsBeforeLookup(t *testing.T) {
+	for _, reason := range []string{"draft", "blocked_label"} {
+		t.Run(reason, func(t *testing.T) {
+			eligible := strings.Trim(strings.TrimSpace(repositoryMonitorRequestersTestPR), "[]")
+			ineligible := strings.NewReplacer(`"number":7`, `"number":6`, `"head7"`, `"head6"`).Replace(eligible)
+			if reason == "draft" {
+				ineligible = strings.Replace(ineligible, `"draft":false`, `"draft":true`, 1)
+			} else {
+				ineligible = strings.Replace(ineligible, `{"name":"orka:review"}`, `{"name":"orka:review"},{"name":"hold"}`, 1)
+			}
+			github := (&repositoryMonitorRequestersGitHub{
+				prBody:     "[" + ineligible + "," + eligible + "]",
+				codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n"),
+			}).labeled("maintainer", time.Now().Add(-time.Hour))
+			h := newRepositoryMonitorRequestersHarness(t, "skip-ineligible", github, func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Repair.Enabled = true
+				m.Spec.Policy.ProtectedLabels = []string{"hold"}
+			})
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 || github.otherPRReads != 0 {
+				t.Fatalf("reviews = %d ineligible history reads = %d, want 1 review and no ineligible reads", created, github.otherPRReads)
+			}
+			item, err := h.store.GetMonitorItem(h.ctx, h.monitor.Namespace, h.monitor.Name, repositoryMonitorPullRequestKind, "6")
+			if err != nil || item.SkipReason != reason {
+				t.Fatalf("ineligible item = %+v err=%v, want skip reason %q", item, err, reason)
+			}
+		})
+	}
+}
+
 func testRepositoryMonitorReviewRequestersAPICommand(t *testing.T, repair bool) {
 	github := (&repositoryMonitorRequestersGitHub{contentsCode: http.StatusBadGateway}).labeled("maintainer", time.Now().Add(-time.Hour))
 	h := newRepositoryMonitorRequestersHarness(t, "api-command", github, func(m *corev1alpha1.RepositoryMonitor) {
@@ -94,6 +123,7 @@ func testRepositoryMonitorReviewRequestersAPICommand(t *testing.T, repair bool) 
 	if _, err := h.reconciler.repositoryMonitorReviewRequestDecision(withRepositoryMonitorRequestersCache(h.ctx), h.monitor, "orka-agents", "orka", pr); err == nil {
 		t.Fatal("decision error = nil, want the injected GitHub failure")
 	}
+	reads := github.gateRequests
 	command := &store.CommandEvent{
 		ID: "api-review", CommentID: "api-review", DedupeKey: "api-review", IdempotencyKey: "api-review",
 		MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Repo: "orka-agents/orka", Kind: repositoryMonitorPullRequestKind, Number: 7,
@@ -108,6 +138,9 @@ func testRepositoryMonitorReviewRequestersAPICommand(t *testing.T, repair bool) 
 	run.MonitorNamespace, run.MonitorName = h.monitor.Namespace, h.monitor.Name
 	if _, created, _, err := h.reconciler.processPullRequestInventoryRun(h.ctx, h.monitor, run, "orka-agents", "orka"); err != nil || created != 1 {
 		t.Fatalf("created = %d err = %v, want the API review command to run without the requester lookups", created, err)
+	}
+	if github.gateRequests != reads {
+		t.Fatalf("requester lookups during API command = %d, want 0", github.gateRequests-reads)
 	}
 }
 
@@ -162,8 +195,21 @@ func TestRepositoryMonitorReviewRequestersFollowGitHubCodeOwnersSearchOrder(t *t
 
 func TestRepositoryMonitorReviewRequestersUnreadableCodeOwnersFailClosed(t *testing.T) {
 	labelledAt := time.Now().Add(-time.Hour)
+	t.Run("a large file is read as raw content", func(t *testing.T) {
+		github := (&repositoryMonitorRequestersGitHub{
+			contentsBody: map[string]map[string]any{"main:.github/CODEOWNERS": {"type": "file", "encoding": "none"}},
+			rawContents:  map[string]string{"main:.github/CODEOWNERS": "* @maintainer\n#" + strings.Repeat("x", 1<<20)},
+		}).labeled("maintainer", labelledAt)
+		h := newRepositoryMonitorRequestersHarness(t, "raw-codeowners", github, nil)
+		if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+			t.Fatalf("review tasks = %d, want 1", created)
+		}
+	})
 	t.Run("a file GitHub does not return inline", func(t *testing.T) {
-		github := (&repositoryMonitorRequestersGitHub{contentsBody: map[string]map[string]any{"main:.github/CODEOWNERS": {"type": "file", "encoding": "none", "content": ""}}}).labeled("maintainer", labelledAt)
+		github := (&repositoryMonitorRequestersGitHub{
+			contentsBody: map[string]map[string]any{"main:.github/CODEOWNERS": {"type": "file", "encoding": "none", "content": ""}},
+			codeOwners:   repositoryMonitorRequestersOwners("* @maintainer\n"),
+		}).labeled("maintainer", labelledAt)
 		h := newRepositoryMonitorRequestersHarness(t, "large-codeowners", github, nil)
 		if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
 			t.Fatalf("review tasks = %d, want 0", created)
@@ -174,7 +220,10 @@ func TestRepositoryMonitorReviewRequestersUnreadableCodeOwnersFailClosed(t *test
 	})
 	t.Run("a file over GitHub's size limit", func(t *testing.T) {
 		oversized := "* @maintainer\n#" + strings.Repeat("x", repositoryMonitorCodeOwnersMaxBytes) + "\n"
-		github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(oversized)}).labeled("maintainer", labelledAt)
+		github := (&repositoryMonitorRequestersGitHub{
+			contentsBody: map[string]map[string]any{"main:CODEOWNERS": {"type": "file", "encoding": "none"}},
+			rawContents:  repositoryMonitorRequestersOwners(oversized),
+		}).labeled("maintainer", labelledAt)
 		h := newRepositoryMonitorRequestersHarness(t, "oversized-codeowners", github, nil)
 		if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
 			t.Fatalf("review tasks = %d, want 0", created)
@@ -231,8 +280,47 @@ func TestRepositoryMonitorReviewRequestersGateRepairsFromReviewLabels(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			if withdrawn := reason == repositoryMonitorRepairSkipLabelActorNotPermitted; withdrawn == tt.wantCommand {
-				t.Fatalf("queued repair recheck reason = %q, want withdrawn = %t", reason, !tt.wantCommand)
+			wantReason := repositoryMonitorRepairSkipLabelActorNotPermitted
+			if tt.wantCommand {
+				wantReason = ""
+			}
+			if reason != wantReason {
+				t.Fatalf("queued repair recheck reason = %q, want %q", reason, wantReason)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersFreshRequestPrecedesFullRepair(t *testing.T) {
+	for _, role := range []string{"maintain", "write"} {
+		t.Run(role, func(t *testing.T) {
+			reviewedAt := time.Now().Add(-time.Hour)
+			behind := strings.NewReplacer(`"mergeable_state":"clean"`, `"mergeable_state":"behind"`, `{"name":"orka:review"}`, `{"name":"orka:review"},{"name":"orka:fix"}`).Replace(repositoryMonitorRequestersTestPR)
+			github := (&repositoryMonitorRequestersGitHub{
+				prBody:        behind,
+				codeOwners:    repositoryMonitorRequestersOwners("* @maintainer\n"),
+				collaborators: map[string]string{"maintainer": role},
+			}).labeledWith("maintainer", "orka:fix", reviewedAt.Add(-time.Minute)).labeled("maintainer", reviewedAt.Add(time.Minute))
+			h := newRepositoryMonitorRequestersHarness(t, "review-before-repair", github, func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Repair.Enabled = true
+				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
+				m.Spec.Triggers.GitHub.Labels.RequireActorPermission = "maintain"
+			})
+			h.seedReviewedHead(reviewedAt)
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+				t.Fatalf("review tasks = %d, want 1 on the same poll", created)
+			}
+			commands, _, err := h.store.ListCommandEvents(h.ctx, store.CommandEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Limit: 10})
+			if err != nil || len(commands) != 0 {
+				t.Fatalf("repair commands = %+v err=%v, want none", commands, err)
+			}
+			wantRefusals := 0
+			if role == "write" {
+				wantRefusals = 1
+			}
+			refusals, _, err := h.store.ListMonitorEvents(h.ctx, store.MonitorEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, EventType: repositoryMonitorEventRepairRefused, Limit: 5})
+			if err != nil || len(refusals) != wantRefusals {
+				t.Fatalf("repair refusals = %+v err=%v, want %d", refusals, err, wantRefusals)
 			}
 		})
 	}

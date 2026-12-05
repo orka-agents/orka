@@ -216,12 +216,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx context.Context, endpoint, token string, out any) error {
+	_, err := r.fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx, endpoint, token, "application/vnd.github+json", out)
+	return err
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx context.Context, endpoint, token, accept string, out any) (http.Header, error) {
+	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit)
+	if err != nil {
+		return nil, err
+	}
+	return header, json.Unmarshal(data, out)
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx context.Context, endpoint, token, accept string, limit int64) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	req.Header.Set("Authorization", strings.Join([]string{bearerAuthScheme, token}, " "))
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	httpClient := r.HTTPClient
 	if httpClient == nil {
@@ -229,15 +242,15 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx c
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	data, err := io.ReadAll(io.LimitReader(resp.Body, repositoryMonitorGitHubResponseLimit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data)}
+		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data)}
 	}
-	return json.Unmarshal(data, out)
+	return data, resp.Header, nil
 }
