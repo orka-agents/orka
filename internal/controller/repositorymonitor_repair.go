@@ -21,6 +21,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -44,6 +45,14 @@ const (
 	repositoryMonitorFieldBaseSHA                   = "baseSHA"
 	repositoryMonitorFieldHeadSHA                   = "headSHA"
 	repositoryMonitorValidationRetryExhaustedReason = "validation_retry_exhausted"
+)
+
+type repairJobBudget int
+
+const (
+	repairJobUncharged repairJobBudget = iota
+	repairJobCharged
+	repairJobExempt
 )
 
 type repositoryMonitorPendingMutationProjectionError struct {
@@ -896,6 +905,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 	repairCountPR := 0
 	repairCountHead := 0
 	countedJobs := map[string]struct{}{currentJobID: {}}
+	exemptJobs := map[string]struct{}{}
 	countedCommands := map[string]struct{}{}
 	cursor := ""
 	for {
@@ -907,11 +917,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 			if strings.TrimSpace(currentJobID) != "" && job.ID == currentJobID {
 				continue
 			}
-			consumesBudget, err := r.repositoryMonitorRepairJobConsumesBudget(ctx, monitor.Namespace, &job)
+			charge, err := r.repositoryMonitorRepairJobBudget(ctx, monitor.Namespace, &job)
 			if err != nil {
 				return "", 0, 0, err
 			}
-			if !consumesBudget {
+			if charge == repairJobExempt {
+				exemptJobs[job.ID] = struct{}{}
+			}
+			if charge != repairJobCharged {
 				continue
 			}
 			countedJobs[job.ID] = struct{}{}
@@ -958,7 +971,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 			default:
 				continue
 			}
-			if _, counted := countedJobs["repair-"+repositoryMonitorShortHash(command.ID)]; counted {
+			jobID := "repair-" + repositoryMonitorShortHash(command.ID)
+			if _, counted := countedJobs[jobID]; counted {
+				continue
+			}
+			if _, exempt := exemptJobs[jobID]; exempt {
 				continue
 			}
 			if _, counted := countedCommands[command.ID]; counted {
@@ -1009,27 +1026,57 @@ func repositoryMonitorRepairRepository(monitor *corev1alpha1.RepositoryMonitor, 
 	return owner + "/" + repository, ""
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobConsumesBudget(ctx context.Context, namespace string, job *store.RepairJob) (bool, error) {
-	if job == nil {
-		return false, nil
-	}
-	if strings.TrimSpace(job.Phase) != repositoryMonitorRepairPhaseQueued {
-		return true, nil
-	}
-	if strings.TrimSpace(job.TaskName) == "" {
-		return false, nil
-	}
-	if r.Client == nil {
-		return true, nil
-	}
-	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: job.TaskName}, &task); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
+func repositoryMonitorRepairJobCanBeExempt(job *store.RepairJob) bool {
+	return (job.Intent == repositoryMonitorCommandIntentFix || job.Intent == repositoryMonitorCommandIntentFixCI) &&
+		job.PushedSHA == "" && job.LastError != repositoryMonitorIssueSkipStoppedByCommand
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobBudget(ctx context.Context, namespace string, job *store.RepairJob) (repairJobBudget, error) {
+	queued := strings.TrimSpace(job.Phase) == repositoryMonitorRepairPhaseQueued
+	canExempt := repositoryMonitorRepairJobCanBeExempt(job)
+	if !queued {
+		if !canExempt || job.Phase != repositoryMonitorRepairPhaseFailed {
+			return repairJobCharged, nil
 		}
-		return false, err
+		if job.LastError == repairbudget.PreStartFailureReason {
+			return repairJobExempt, nil
+		}
 	}
-	return true, nil
+	task, err := r.repositoryMonitorRepairJobTask(ctx, namespace, job)
+	if err != nil {
+		return repairJobUncharged, err
+	}
+	if canExempt && task != nil {
+		if reason, _ := repairbudget.ClassifyPreStartFailure(task.Status); reason != "" {
+			return repairJobExempt, nil
+		}
+	}
+	if queued && task == nil && (r.Client != nil || strings.TrimSpace(job.TaskName) == "") {
+		return repairJobUncharged, nil
+	}
+	return repairJobCharged, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorQueuedRepairJobHasTask(ctx context.Context, namespace string, job *store.RepairJob) (bool, error) {
+	if r.Client == nil {
+		return strings.TrimSpace(job.TaskName) != "", nil
+	}
+	task, err := r.repositoryMonitorRepairJobTask(ctx, namespace, job)
+	return task != nil, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobTask(ctx context.Context, namespace string, job *store.RepairJob) (*corev1alpha1.Task, error) {
+	if r.Client == nil || strings.TrimSpace(job.TaskName) == "" {
+		return nil, nil
+	}
+	task := &corev1alpha1.Task{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: job.TaskName}, task); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return task, nil
 }
 
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, owner, repository string, pr repositoryMonitorPullRequest, item *store.MonitorItem, repairCountPR, repairCountHead int) (int, error) {
@@ -1660,6 +1707,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if err != nil {
 			return ingested, err
 		}
+		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task); err != nil {
+			return ingested, err
+		}
 		pushMutation.CommandEventID = commandID
 		pushMutation.ExternalID = job.PushedSHA
 		pushMutation.GitHubURL = job.Branch
@@ -1711,6 +1761,27 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 	return ingested, nil
 }
 
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task) error {
+	if !repositoryMonitorRepairJobCanBeExempt(job) {
+		return nil
+	}
+	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)
+	if reason == "" {
+		return nil
+	}
+	job.LastError = reason
+	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+		ID: "mevt-" + job.ID + "-pre-start-failed", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		RunID: task.Annotations[labels.AnnotationMonitorRunID], ItemKind: repositoryMonitorPullRequestKind,
+		ItemNumber: job.PRNumber, ItemSHA: job.HeadSHA, EventType: reason, Actor: controllerNameValue,
+		Summary: fmt.Sprintf("Repair Task %s: %s", task.Name, diagnostic),
+	})
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
 func repositoryMonitorResetItemAfterRepairPush(item *store.MonitorItem) {
 	if item == nil {
 		return
@@ -1742,7 +1813,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 				continue
 			}
 			if job.Phase == repositoryMonitorRepairPhaseQueued {
-				active, err := r.repositoryMonitorRepairJobConsumesBudget(ctx, monitor.Namespace, &job)
+				active, err := r.repositoryMonitorQueuedRepairJobHasTask(ctx, monitor.Namespace, &job)
 				if err != nil {
 					return "", err
 				}
