@@ -982,7 +982,7 @@ spec:
   branch: ${target_branch}
   ref: ${target_ref}
   validationMode: "off"
-  maxFindingsPerRun: 20
+  maxFindingsPerRun: 50
   analysisAgentRef:
     name: ${agent_name}
 YAML
@@ -1106,6 +1106,11 @@ assert_positive_scan_snapshot() {
     ($sliceItems | length) == $runItems[0].sliceCount and
     all($sliceItems[]; .status == "reviewed" and (.reviewContextHash | test("^sha256:[0-9a-f]{64}$"))) and
     any($findingItems[]; .category == "authorization" and .severity == "high" and (.evidence | length) > 0) and
+    (($findingItems | map(select(.category == "credential disclosure"))) as $sharedDispatcherFindings |
+      ($sharedDispatcherFindings | length) == 2 and
+      ($sharedDispatcherFindings | map(.filePath) | unique) == ["routes/index.js"] and
+      ($sharedDispatcherFindings | map([.evidence[] | select(.role == "sink") | .startLine] | unique) | sort) == [[20], [40]]
+    ) and
     all($findingItems[]; .repositoryScan == $scanName and .scanRunID == $scanID and (.id | length) > 0) and
     any($dropItems[]; .layer == "validation" and (.reason | contains("review context"))) and
     all($dropItems[];
