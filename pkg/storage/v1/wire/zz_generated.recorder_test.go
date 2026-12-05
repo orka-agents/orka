@@ -5,6 +5,7 @@ package wire_test
 import (
 	"context"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"time"
 )
 
 // wireMethods lists every contract method with a wire RPC.
@@ -72,6 +73,31 @@ var wireMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"AcquireChatTurn",
+	"AcquireLock",
+	"AppendMessages",
+	"AppendMessagesWithLock",
+	"CommitSessionTurn",
+	"CreateSession",
+	"DeleteSession",
+	"EnsureSessionSoulWithLock",
+	"GetSession",
+	"GetSessionCreatedAt",
+	"GetSessionLineage",
+	"GetSessionType",
+	"IsLocked",
+	"ListSessions",
+	"ListSessionsPage",
+	"LoadTranscript",
+	"LoadTranscriptThrough",
+	"ProjectSessionLineage",
+	"ReadSessionSoul",
+	"ReleaseChatTurn",
+	"ReleaseLock",
+	"ReleaseLockWithTokenUsage",
+	"SearchTranscript",
+	"UpdateTokenCounts",
+	"UpdateTokenCountsWithLock",
 }
 
 // wireWriteBacks lists, for each method that writes back into a record
@@ -413,6 +439,143 @@ func (p *recordingProvider) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (p *recordingProvider) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	results, err := p.called(ctx, "SaveResult", namespace, taskName, data)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
+	results, err := p.called(ctx, "AcquireChatTurn", request)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) AcquireLock(ctx context.Context, namespace string, name string, taskName string, taskUID string, now time.Time) error {
+	results, err := p.called(ctx, "AcquireLock", namespace, name, taskName, taskUID, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
+	results, err := p.called(ctx, "AppendMessages", namespace, name, messages)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) AppendMessagesWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, messages []storagev1.SessionMessage) error {
+	results, err := p.called(ctx, "AppendMessagesWithLock", owner, messages)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
+	results, err := p.called(ctx, "CommitSessionTurn", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
+	results, err := p.called(ctx, "CreateSession", session)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
+	results, err := p.called(ctx, "DeleteSession", namespace, name, now)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) EnsureSessionSoulWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, digest string) error {
+	results, err := p.called(ctx, "EnsureSessionSoulWithLock", owner, digest)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
+	results, err := p.called(ctx, "GetSession", namespace, name)
+	return resultAs[*storagev1.SessionRecord](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCreatedAt(ctx context.Context, namespace string, name string) (time.Time, error) {
+	results, err := p.called(ctx, "GetSessionCreatedAt", namespace, name)
+	return resultAs[time.Time](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
+	results, err := p.called(ctx, "GetSessionLineage", namespace, sessionName)
+	return resultAs[*storagev1.SessionLineage](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
+	results, err := p.called(ctx, "GetSessionType", namespace, name)
+	return resultAs[string](results, 0), err
+}
+
+func (p *recordingProvider) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
+	results, err := p.called(ctx, "IsLocked", namespace, name, currentTask, currentTaskUID, now)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
+	results, err := p.called(ctx, "ListSessions", namespace)
+	return resultAs[[]storagev1.SessionMetadata](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionsPage(ctx context.Context, namespace string, after *storagev1.SessionPageCursor, limit int, excludeType string) ([]storagev1.SessionMetadata, bool, error) {
+	results, err := p.called(ctx, "ListSessionsPage", namespace, after, limit, excludeType)
+	return resultAs[[]storagev1.SessionMetadata](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) LoadTranscript(ctx context.Context, namespace string, name string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	results, err := p.called(ctx, "LoadTranscript", namespace, name, maxMessages)
+	return resultAs[[]storagev1.SessionMessage](results, 0), err
+}
+
+func (p *recordingProvider) LoadTranscriptThrough(ctx context.Context, namespace string, name string, throughMessageID string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	results, err := p.called(ctx, "LoadTranscriptThrough", namespace, name, throughMessageID, maxMessages)
+	return resultAs[[]storagev1.SessionMessage](results, 0), err
+}
+
+func (p *recordingProvider) ProjectSessionLineage(ctx context.Context, lineage storagev1.SessionLineage) (*storagev1.SessionLineage, error) {
+	results, err := p.called(ctx, "ProjectSessionLineage", lineage)
+	return resultAs[*storagev1.SessionLineage](results, 0), err
+}
+
+func (p *recordingProvider) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
+	results, err := p.called(ctx, "ReadSessionSoul", namespace, name, taskName, taskUID)
+	return resultAs[storagev1.SessionSoulState](results, 0), err
+}
+
+func (p *recordingProvider) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
+	results, err := p.called(ctx, "ReleaseChatTurn", namespace, name, turnID, deleteEmptyCreatedSession)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ReleaseLock(ctx context.Context, namespace string, name string, taskName string, taskUID string) error {
+	results, err := p.called(ctx, "ReleaseLock", namespace, name, taskName, taskUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ReleaseLockWithTokenUsage(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "ReleaseLockWithTokenUsage", owner, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
+	results, err := p.called(ctx, "SearchTranscript", filter)
+	return resultAs[[]storagev1.TranscriptSearchResult](results, 0), err
+}
+
+func (p *recordingProvider) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "UpdateTokenCounts", namespace, name, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	results, err := p.called(ctx, "UpdateTokenCountsWithLock", owner, inputTokens, outputTokens)
 	_ = results
 	return err
 }

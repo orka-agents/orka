@@ -429,7 +429,12 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"BindSessionCleanupIdentity", "HasSessionCleanupIntent", "PrepareSessionCleanup", "CompleteSessionCleanup",
 		"ResolveTaskDataFence", "RegisterTaskDataFence", "ReleaseTaskDataFence", "CheckTaskDataFence",
 		"CountUnsettledOutboxProjections", "EnqueueOutboxProjectionRecord", "GetOutboxProjection",
-		"ClaimOutboxProjectionRecords", "CompleteOutboxProjectionRecord"} {
+		"ClaimOutboxProjectionRecords", "CompleteOutboxProjectionRecord", "CreateSession", "GetSession", "ListSessions",
+		"ListSessionsPage", "DeleteSession", "AcquireLock", "ReleaseLock", "IsLocked", "AppendMessages", "LoadTranscript",
+		"LoadTranscriptThrough", "SearchTranscript", "UpdateTokenCounts", "GetSessionType", "GetSessionCreatedAt",
+		"AcquireChatTurn", "ReleaseChatTurn", "CommitSessionTurn", "AppendMessagesWithLock", "UpdateTokenCountsWithLock",
+		"ReleaseLockWithTokenUsage", "ReadSessionSoul", "EnsureSessionSoulWithLock", "ProjectSessionLineage",
+		"GetSessionLineage"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -446,7 +451,8 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ControllerEpoch", "ControllerEpochMirrorState", "DetachDatasetRequest", "UpdateBindingKeyRequest", "WriteWatermark",
 		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt", "SessionCleanupIntent", "SessionTurn",
 		"SessionCleanupCompletion", "CompleteSessionCleanupRequest", "OutboxProjection", "ClaimOutboxProjectionsRequest",
-		"CompleteOutboxProjectionRequest"} {
+		"CompleteOutboxProjectionRequest", "SessionRecord", "SessionMessage", "SessionMetadata", "SessionPageCursor",
+		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -542,4 +548,33 @@ func TestGenerationMapsAnInlineRecordToTheRequest(t *testing.T) {
 	contract := editedContract(t, "SaveArtifact(ctx context.Context, request SaveArtifactRequest) error",
 		"SaveArtifact(ctx context.Context, request SaveArtifactRequest, overwrite bool) error")
 	expectProblem(t, contract, wireFiles(), "parameter request of SaveArtifact has no field in SaveArtifactRequest")
+}
+
+func TestGenerationStreamsANestedList(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+		}
+	}
+	if shapes["GetSession"] != streamList || shapes["CreateSession"] != streamNone {
+		t.Fatalf("GetSession streams %v and CreateSession %v; want a list stream and a unary call",
+			shapes["GetSession"], shapes["CreateSession"])
+	}
+}
+
+func TestGenerationFailsOnARequestList(t *testing.T) {
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		for _, field := range message(t, protos, "sessions.proto", "AppendMessagesRequest").GetField() {
+			if field.GetName() == "messages" {
+				if field.Options == nil {
+					field.Options = &descriptorpb.FieldOptions{}
+				}
+				proto.SetExtension(field.Options, storagepb.E_List, true)
+			}
+		}
+	})
+	expectProblem(t, testContractDir, files,
+		"orka.storage.v1.Sessions.AppendMessages marks request field orka.storage.v1.AppendMessagesRequest.messages as a list")
 }
