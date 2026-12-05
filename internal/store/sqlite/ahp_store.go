@@ -97,13 +97,21 @@ func (s *Store) CreateAHPToken(ctx context.Context, token store.AHPToken) error 
 }
 
 func (s *Store) createAHPToken(ctx context.Context, token store.AHPToken) error {
-	_, err := s.taskDataExecutor(ctx).ExecContext(ctx, `INSERT INTO ahp_tokens
+	result, err := s.taskDataExecutor(ctx).ExecContext(ctx, `INSERT INTO ahp_tokens
 		(id, token_hash, user_key, issuer, subject, username, namespace, description, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE (SELECT COUNT(*) FROM ahp_tokens
+			WHERE user_key = ? AND revoked_at IS NULL AND expires_at > ?) < ?`,
 		token.ID, token.TokenHash, token.UserKey, token.Issuer, token.Subject, token.Username, token.Namespace,
-		token.Description, token.CreatedAt.UTC(), token.ExpiresAt.UTC())
+		token.Description, token.CreatedAt.UTC(), token.ExpiresAt.UTC(),
+		token.UserKey, token.CreatedAt.UTC(), storagev1.MaxAHPActiveTokensPerUser)
 	if err != nil {
 		return fmt.Errorf("create AHP token: %w", uniqueConflict(err))
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("create AHP token: %w", err)
+	} else if n == 0 {
+		return s.refusedAHPToken(ctx, token)
 	}
 	ended := `user_key = ? AND (revoked_at IS NOT NULL OR expires_at <= ?)`
 	if _, err := s.taskDataExecutor(ctx).ExecContext(ctx, `DELETE FROM ahp_tokens WHERE `+ended+` AND id NOT IN (
@@ -112,6 +120,19 @@ func (s *Store) createAHPToken(ctx context.Context, token store.AHPToken) error 
 		return fmt.Errorf("prune AHP tokens: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) refusedAHPToken(ctx context.Context, token store.AHPToken) error {
+	var taken bool
+	if err := s.taskDataExecutor(ctx).QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM ahp_tokens WHERE id = ? OR token_hash = ?)`, token.ID, token.TokenHash).Scan(&taken); err != nil {
+		return fmt.Errorf("create AHP token: %w", err)
+	}
+	if taken {
+		return fmt.Errorf("create AHP token: %w: the token id or hash is taken", store.ErrConflict)
+	}
+	return fmt.Errorf("create AHP token: %w: the user already holds %d active tokens",
+		store.ErrCapacity, storagev1.MaxAHPActiveTokensPerUser)
 }
 
 const ahpTokenColumns = `id, token_hash, user_key, issuer, subject, username, namespace, description,
