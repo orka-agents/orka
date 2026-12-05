@@ -66,6 +66,52 @@ var overlayMethods = []string{
 	"DeleteTaskMessages",
 	"ListUnreadMessages",
 	"SendMessage",
+	"CancelWorkActions",
+	"CountImplementationJobs",
+	"CreateActionRecord",
+	"CreateCommandEvent",
+	"CreateGitHubMutationRecord",
+	"CreateImplementationJob",
+	"CreateMonitorEvent",
+	"CreateMonitorRun",
+	"CreateRepairJob",
+	"CreateReviewPublishRecord",
+	"CreateReviewRecord",
+	"CreateWorkAction",
+	"DeleteRepositoryMonitor",
+	"GetActionRecord",
+	"GetCommandEvent",
+	"GetGitHubMutationRecord",
+	"GetImplementationJob",
+	"GetMonitorItem",
+	"GetMonitorRun",
+	"GetRepairJob",
+	"GetRepositoryMonitor",
+	"GetReviewPublishRecord",
+	"GetReviewRecord",
+	"GetWorkAction",
+	"ListActionRecords",
+	"ListCommandEvents",
+	"ListGitHubMutationRecords",
+	"ListImplementationJobs",
+	"ListMonitorEvents",
+	"ListMonitorItems",
+	"ListMonitorRuns",
+	"ListRepairJobs",
+	"ListReviewPublishRecords",
+	"ListReviewRecords",
+	"ListWorkActions",
+	"MarkWorkActionRetryPending",
+	"UpdateActionRecord",
+	"UpdateCommandEvent",
+	"UpdateGitHubMutationRecord",
+	"UpdateImplementationJob",
+	"UpdateMonitorRun",
+	"UpdateRepairJob",
+	"UpdateReviewPublishRecord",
+	"UpdateWorkAction",
+	"UpsertMonitorItem",
+	"UpsertRepositoryMonitor",
 	"AdvanceControllerEpoch",
 	"AdvanceWriteWatermark",
 	"BindDataset",
@@ -317,6 +363,190 @@ func (overlay stateOverlay) ListUnreadMessages(ctx context.Context, namespace st
 
 func (overlay stateOverlay) SendMessage(ctx context.Context, msg *storagev1.Message) error {
 	return overlay.client.SendMessage(ctx, msg)
+}
+
+func (overlay stateOverlay) CancelWorkActions(ctx context.Context, namespace string, monitorName string, targetKind string, targetNumber int64, reason string, exceptActionID string) (int, error) {
+	return overlay.client.CancelWorkActions(ctx, namespace, monitorName, targetKind, targetNumber, reason, exceptActionID)
+}
+
+func (overlay stateOverlay) CountImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) (int, error) {
+	return overlay.client.CountImplementationJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) CreateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	return overlay.client.CreateActionRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	return overlay.client.CreateCommandEvent(ctx, event)
+}
+
+func (overlay stateOverlay) CreateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	return overlay.client.CreateGitHubMutationRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	return overlay.client.CreateImplementationJob(ctx, job)
+}
+
+func (overlay stateOverlay) CreateMonitorEvent(ctx context.Context, event *storagev1.MonitorEvent) error {
+	return overlay.client.CreateMonitorEvent(ctx, event)
+}
+
+func (overlay stateOverlay) CreateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	return overlay.client.CreateMonitorRun(ctx, run)
+}
+
+func (overlay stateOverlay) CreateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	return overlay.client.CreateRepairJob(ctx, job)
+}
+
+func (overlay stateOverlay) CreateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	return overlay.client.CreateReviewPublishRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateReviewRecord(ctx context.Context, record *storagev1.ReviewRecord) error {
+	return overlay.client.CreateReviewRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	return overlay.client.CreateWorkAction(ctx, action)
+}
+
+func (overlay stateOverlay) DeleteRepositoryMonitor(ctx context.Context, namespace string, name string) error {
+	return overlay.client.DeleteRepositoryMonitor(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetActionRecord(ctx context.Context, namespace string, id string) (*storagev1.ActionRecord, error) {
+	return overlay.client.GetActionRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetCommandEvent(ctx context.Context, namespace string, id string) (*storagev1.CommandEvent, error) {
+	return overlay.client.GetCommandEvent(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGitHubMutationRecord(ctx context.Context, namespace string, id string) (*storagev1.GitHubMutationRecord, error) {
+	return overlay.client.GetGitHubMutationRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetImplementationJob(ctx context.Context, namespace string, id string) (*storagev1.ImplementationJob, error) {
+	return overlay.client.GetImplementationJob(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetMonitorItem(ctx context.Context, namespace string, monitorName string, kind string, itemKey string) (*storagev1.MonitorItem, error) {
+	return overlay.client.GetMonitorItem(ctx, namespace, monitorName, kind, itemKey)
+}
+
+func (overlay stateOverlay) GetMonitorRun(ctx context.Context, namespace string, id string) (*storagev1.MonitorRun, error) {
+	return overlay.client.GetMonitorRun(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetRepairJob(ctx context.Context, namespace string, id string) (*storagev1.RepairJob, error) {
+	return overlay.client.GetRepairJob(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetRepositoryMonitor(ctx context.Context, namespace string, name string) (*storagev1.RepositoryMonitorRecord, error) {
+	return overlay.client.GetRepositoryMonitor(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetReviewPublishRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewPublishRecord, error) {
+	return overlay.client.GetReviewPublishRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetReviewRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewRecord, error) {
+	return overlay.client.GetReviewRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetWorkAction(ctx context.Context, namespace string, id string) (*storagev1.WorkAction, error) {
+	return overlay.client.GetWorkAction(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) ListActionRecords(ctx context.Context, filter storagev1.ActionRecordFilter) ([]storagev1.ActionRecord, string, error) {
+	return overlay.client.ListActionRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListCommandEvents(ctx context.Context, filter storagev1.CommandEventFilter) ([]storagev1.CommandEvent, string, error) {
+	return overlay.client.ListCommandEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGitHubMutationRecords(ctx context.Context, filter storagev1.GitHubMutationRecordFilter) ([]storagev1.GitHubMutationRecord, string, error) {
+	return overlay.client.ListGitHubMutationRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) ([]storagev1.ImplementationJob, string, error) {
+	return overlay.client.ListImplementationJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorEvents(ctx context.Context, filter storagev1.MonitorEventFilter) ([]storagev1.MonitorEvent, string, error) {
+	return overlay.client.ListMonitorEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorItems(ctx context.Context, filter storagev1.MonitorItemFilter) ([]storagev1.MonitorItem, string, error) {
+	return overlay.client.ListMonitorItems(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorRuns(ctx context.Context, filter storagev1.MonitorRunFilter) ([]storagev1.MonitorRun, string, error) {
+	return overlay.client.ListMonitorRuns(ctx, filter)
+}
+
+func (overlay stateOverlay) ListRepairJobs(ctx context.Context, filter storagev1.RepairJobFilter) ([]storagev1.RepairJob, string, error) {
+	return overlay.client.ListRepairJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) ListReviewPublishRecords(ctx context.Context, filter storagev1.ReviewPublishRecordFilter) ([]storagev1.ReviewPublishRecord, string, error) {
+	return overlay.client.ListReviewPublishRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListReviewRecords(ctx context.Context, filter storagev1.ReviewRecordFilter) ([]storagev1.ReviewRecord, string, error) {
+	return overlay.client.ListReviewRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListWorkActions(ctx context.Context, filter storagev1.WorkActionFilter) ([]storagev1.WorkAction, string, error) {
+	return overlay.client.ListWorkActions(ctx, filter)
+}
+
+func (overlay stateOverlay) MarkWorkActionRetryPending(ctx context.Context, request storagev1.MarkWorkActionRetryPendingRequest) (bool, error) {
+	return overlay.client.MarkWorkActionRetryPending(ctx, request)
+}
+
+func (overlay stateOverlay) UpdateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	return overlay.client.UpdateActionRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	return overlay.client.UpdateCommandEvent(ctx, event)
+}
+
+func (overlay stateOverlay) UpdateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	return overlay.client.UpdateGitHubMutationRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	return overlay.client.UpdateImplementationJob(ctx, job)
+}
+
+func (overlay stateOverlay) UpdateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	return overlay.client.UpdateMonitorRun(ctx, run)
+}
+
+func (overlay stateOverlay) UpdateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	return overlay.client.UpdateRepairJob(ctx, job)
+}
+
+func (overlay stateOverlay) UpdateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	return overlay.client.UpdateReviewPublishRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	return overlay.client.UpdateWorkAction(ctx, action)
+}
+
+func (overlay stateOverlay) UpsertMonitorItem(ctx context.Context, item *storagev1.MonitorItem) error {
+	return overlay.client.UpsertMonitorItem(ctx, item)
+}
+
+func (overlay stateOverlay) UpsertRepositoryMonitor(ctx context.Context, monitor *storagev1.RepositoryMonitorRecord) error {
+	return overlay.client.UpsertRepositoryMonitor(ctx, monitor)
 }
 
 func (overlay stateOverlay) AdvanceControllerEpoch(ctx context.Context, request storagev1.AdvanceControllerEpochRequest) (storagev1.ControllerEpochMirrorState, error) {
