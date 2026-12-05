@@ -32,17 +32,25 @@ updates:
     schedule:
       interval: "weekly"
 
+  # A golang image bump fails test/gopins, so it cannot auto-merge, until these pins are bumped by hand:
+  # go.mod and pkg/storage/go.mod toolchain, workflow go-version, .devcontainer/devcontainer.json,
+  # scripts/security-scan-e2e.sh heredoc, website/docs/development/development.md and workers/acp/images/README.md.
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/cmd/*"
+      - "/examples/*"
+      - "/hack/demos/images/*"
+      - "/scripts/fixtures/*"
+      - "/test/e2e/fixtures/toolboxes/*"
+      - "/test/fixtures/*"
+      - "/workers/*"
+      - "/workers/acp/images/*"
     schedule:
       interval: "weekly"
-
-  - package-ecosystem: "docker"
-    directory: "/workers/ai"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "docker"
-    directory: "/workers/general"
-    schedule:
-      interval: "weekly"
+    groups:
+      golang-images:
+        group-by: dependency-name
+        patterns:
+          - "golang"
+          - "library/golang"
