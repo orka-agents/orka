@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,6 +43,36 @@ func TestBrokerCredentialProviderUsesExactOperationBinding(t *testing.T) {
 	}
 	if string(material) != "Authorization: Bearer canary" || resourceVersion != "123" {
 		t.Fatalf("material/resourceVersion = %q %q", material, resourceVersion)
+	}
+}
+
+func TestBrokerCredentialProviderPreservesRetryAfter(t *testing.T) {
+	bearer := strings.Repeat("b", 32)
+	request := CredentialMaterialRequest{
+		ParentOperation: OperationWorkspacePrepare,
+		Metadata:        OperationMetadata{Namespace: "default", TaskID: "task", OperationID: "workspace-prepare-prompt"},
+		Reference:       CredentialReference{Name: "git-token", Kind: CredentialHTTPExtraHeader},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Retry-After", "45")
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = writer.Write([]byte(`{"error":"github_app_rate_limited"}`))
+	}))
+	defer server.Close()
+	provider, err := newBrokerCredentialProvider(server.URL, server.Client(), []byte(bearer), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = provider.Read(context.Background(), request)
+	retryError, ok := err.(interface{ RetryAfter() time.Duration })
+	if !ok || retryError.RetryAfter() != 45*time.Second {
+		t.Fatalf("provider error = %v, retry-after = %v; want 45s", err, retryError)
+	}
+}
+
+func TestParseRetryAfterSaturatesOverflowingSeconds(t *testing.T) {
+	if got := parseRetryAfter(http.Header{"Retry-After": []string{"9223372036854775807"}}, time.Unix(0, 0)); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("parsed Retry-After = %s, want saturated duration %s", got, time.Duration(math.MaxInt64))
 	}
 }
 

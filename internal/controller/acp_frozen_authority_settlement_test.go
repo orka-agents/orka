@@ -2,7 +2,11 @@ package controller
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +34,7 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 		mutate       func(*corev1.Secret)
 		deleteSecret bool
 		added        bool
+		githubApp    bool
 	}{
 		{
 			name: "rotated",
@@ -61,6 +66,13 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 			name: "invalid key",
 			mutate: func(secret *corev1.Secret) {
 				secret.Data[defaultACPWorkspaceCredentialKey] = []byte("invalid\x00secret-value")
+			},
+		},
+		{
+			name:      "malformed GitHub App key",
+			githubApp: true,
+			mutate: func(secret *corev1.Secret) {
+				secret.Data["privateKey"] = []byte("not-a-pem")
 			},
 		},
 	} {
@@ -115,6 +127,17 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 				},
 				Data: map[string][]byte{defaultACPWorkspaceCredentialKey: []byte(originalSecretValue)},
 			}
+			if test.githubApp {
+				key, err := rsa.GenerateKey(rand.Reader, 2048)
+				if err != nil {
+					t.Fatal(err)
+				}
+				secret.Type = corev1.SecretType(corev1alpha1.GitHubAppSecretType)
+				secret.Data = map[string][]byte{
+					corev1alpha1.GitHubAppIDSecretKey: []byte("123456"),
+					"privateKey":                      pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}),
+				}
+			}
 			if err := kubeClient.Create(ctx, secret); err != nil {
 				t.Fatal(err)
 			}
@@ -142,11 +165,14 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 				}
 			}
 			task := runtimePoolReservationTestTask("credential-blocked", "credential-blocked-uid", "pool-uid")
+			credentialReference := &corev1alpha1.WorkspaceCredentialReference{Name: "workspace-credential"}
+			if test.githubApp {
+				credentialReference.Type = corev1alpha1.WorkspaceCredentialGitHubApp
+				credentialReference.Key = "privateKey"
+			}
 			task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{
-				GitRepo: "https://github.com/orka-agents/orka.git",
-				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{
-					Name: "workspace-credential",
-				},
+				GitRepo:           "https://github.com/orka-agents/orka.git",
+				ReadCredentialRef: credentialReference,
 			}
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "credential-blocked-session", Create: true, Append: true}
 			task.Status.Execution.ControllerEpoch = fence.Epoch
@@ -197,9 +223,13 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 			}
 			bindings := []store.PromptCredentialBinding(nil)
 			if !test.added {
+				secretKey := defaultACPWorkspaceCredentialKey
+				if test.githubApp {
+					secretKey = "privateKey"
+				}
 				bindings = []store.PromptCredentialBinding{{
 					Role: store.PromptCredentialSourceRead, Namespace: task.Namespace,
-					SecretName: "workspace-credential", SecretKey: defaultACPWorkspaceCredentialKey,
+					SecretName: "workspace-credential", SecretKey: secretKey,
 					SecretUID: "workspace-credential-uid", ResourceVersion: frozenResourceVersion,
 				}}
 			}

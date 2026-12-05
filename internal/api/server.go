@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -142,6 +143,10 @@ type Server struct {
 
 	memoryConsolidationStore store.MemoryConsolidationStore
 
+	githubAppMinter        githubAppTokenMinter
+	githubAppMinterOnce    sync.Once
+	defaultGitHubAppMinter *githubAppHTTPMinter
+
 	substrateMCPProxyWriteTimeout time.Duration
 }
 
@@ -266,7 +271,7 @@ func requestBodyConfigWithNativeSessionLimit(header *fasthttp.RequestHeader, nat
 	if nativeURI.Parse(header.Host(), header.RequestURI()) == nil && isNativeSessionImportPath(string(nativeURI.PathOriginal())) {
 		return fasthttp.RequestConfig{MaxRequestBodySize: harnessv2.NativeSessionJSONLimit(nativeSessionMaxBytes), ReadTimeout: 30 * time.Second}
 	}
-	if strings.HasPrefix(path, "/internal/v2/acp/") {
+	if strings.HasPrefix(strings.ToLower(path), "/internal/v2/acp/") {
 		return fasthttp.RequestConfig{MaxRequestBodySize: 1 << 20, ReadTimeout: 30 * time.Second}
 	}
 	if isProviderRelayPath(path) {
