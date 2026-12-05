@@ -1689,7 +1689,9 @@ deduplicated, grouped and plan-carrying appends), the `Ownership` service,
 Session cleanup (intents, completions, identities and turn receipts), the
 controller epoch mirror, Task Job authority, Task data fences, the outbox,
 Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
-lineage and turn records) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
+lineage and turn records), usage accounting (monitor work, Task rows, counter
+observations, pull request links and observations, the as-of report and
+retention) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
 so its state provider answers `Ownership` for both, as it answers `Describe`.
@@ -1780,13 +1782,17 @@ artifact-fence cases run only in process.
   provider receives an empty result, receipt or artifact as an empty slice,
   as it would in process.
 - **List streaming.** `ListArtifacts`, `ListExecutionEvents`, the Session
-  cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough` and
-  `GetSession` return
-  lists the contract does not bound in length, so each is a server-streaming
+  cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough`,
+  `GetSession` and `ListTaskCounterObservations` return
+  lists the contract does not bound in length, and `LoadUsage` and
+  `ListUsageTasksInSessions` lists bounded only by a caller's record limit
+  (none for a zero `MaxRecords`) whose records, such as a usage Task's
+  phase history, it does not bound in size, so each is a server-streaming
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
   in the response or, like `GetSession`'s Session messages, in a message the
   response holds through singular fields. A response may mark several lists,
+  such as the five of `LoadUsage`'s report,
   which cross one after another in field order, so a part may end one list
   and start the next. The header
   `orka-storage-list-count` declares the number of items of all its lists in
@@ -1832,7 +1838,8 @@ artifact-fence cases run only in process.
   since the result, receipt and artifact RPCs, 3 since the execution event
   RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
   since the Session cleanup, Task data fence and outbox RPCs, 7 since
-  the Session RPCs and 8 since the Session turn record RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  the Session RPCs, 8 since the Session turn record RPCs and 9 since the
+  usage RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

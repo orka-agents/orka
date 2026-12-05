@@ -2862,6 +2862,198 @@ func fromWireUpdateBindingKeyRequest(in *storagepb.UpdateBindingKeyRequest, exac
 	return out, err
 }
 
+func toWireUsageData(in storagev1.UsageData) (*storagepb.UsageData, error) {
+	out := &storagepb.UsageData{}
+	var err error
+	for _, e59 := range in.Works {
+		w60, err := toWireUsageWorkRequest(e59)
+		if err != nil {
+			return nil, err
+		}
+		out.Works = append(out.Works, w60)
+	}
+	for _, e61 := range in.Tasks {
+		w62, err := toWireUsageTask(e61)
+		if err != nil {
+			return nil, err
+		}
+		out.Tasks = append(out.Tasks, w62)
+	}
+	for _, e63 := range in.Observations {
+		w64, err := toWireUsageObservation(e63)
+		if err != nil {
+			return nil, err
+		}
+		out.Observations = append(out.Observations, w64)
+	}
+	for _, e65 := range in.Links {
+		w66, err := toWireUsagePRLink(e65)
+		if err != nil {
+			return nil, err
+		}
+		out.Links = append(out.Links, w66)
+	}
+	for _, e67 := range in.PullRequests {
+		w68, err := toWireUsagePullRequest(e67)
+		if err != nil {
+			return nil, err
+		}
+		out.PullRequests = append(out.PullRequests, w68)
+	}
+	if out.RetainedSince, err = nullableTimeToWire(in.RetainedSince, "UsageData.RetainedSince"); err != nil {
+		return nil, err
+	}
+	out.HiddenTasks = map[string]bool(in.HiddenTasks)
+	out.HiddenSessionBaselines = map[string]bool(in.HiddenSessionBaselines)
+	return out, err
+}
+
+func fromWireUsageData(in *storagepb.UsageData, exact bool) (storagev1.UsageData, error) {
+	var out storagev1.UsageData
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	if len(in.Works) > 0 {
+		out.Works = make([]storagev1.UsageWorkRequest, 0, len(in.Works))
+	}
+	for _, e69 := range in.Works {
+		g70, err := fromWireUsageWorkRequest(e69, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Works = append(out.Works, g70)
+	}
+	if len(in.Tasks) > 0 {
+		out.Tasks = make([]storagev1.UsageTask, 0, len(in.Tasks))
+	}
+	for _, e71 := range in.Tasks {
+		g72, err := fromWireUsageTask(e71, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Tasks = append(out.Tasks, g72)
+	}
+	if len(in.Observations) > 0 {
+		out.Observations = make([]storagev1.UsageObservation, 0, len(in.Observations))
+	}
+	for _, e73 := range in.Observations {
+		g74, err := fromWireUsageObservation(e73, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Observations = append(out.Observations, g74)
+	}
+	if len(in.Links) > 0 {
+		out.Links = make([]storagev1.UsagePRLink, 0, len(in.Links))
+	}
+	for _, e75 := range in.Links {
+		g76, err := fromWireUsagePRLink(e75, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Links = append(out.Links, g76)
+	}
+	if len(in.PullRequests) > 0 {
+		out.PullRequests = make([]storagev1.UsagePullRequest, 0, len(in.PullRequests))
+	}
+	for _, e77 := range in.PullRequests {
+		g78, err := fromWireUsagePullRequest(e77, exact)
+		if err != nil {
+			return out, err
+		}
+		out.PullRequests = append(out.PullRequests, g78)
+	}
+	if out.RetainedSince, err = nullableTimeFromWire(in.RetainedSince, "UsageData.RetainedSince"); err != nil {
+		return out, err
+	}
+	out.HiddenTasks = map[string]bool(in.HiddenTasks)
+	out.HiddenSessionBaselines = map[string]bool(in.HiddenSessionBaselines)
+	return out, err
+}
+
+func toWireUsageFilter(in storagev1.UsageFilter) (*storagepb.UsageFilter, error) {
+	out := &storagepb.UsageFilter{}
+	var err error
+	for _, e79 := range in.Namespaces {
+		out.Namespaces = append(out.Namespaces, string(e79))
+	}
+	out.NamespaceUids = map[string]string(in.NamespaceUIDs)
+	out.WorkId = in.WorkID
+	out.MaxRecords = int64(in.MaxRecords)
+	out.Repository = in.Repository
+	out.Kind = in.Kind
+	out.Model = in.Model
+	if out.From, err = timeToWire(in.From, "UsageFilter.From"); err != nil {
+		return nil, err
+	}
+	if out.Until, err = timeToWire(in.Until, "UsageFilter.Until"); err != nil {
+		return nil, err
+	}
+	if out.AsOf, err = timeToWire(in.AsOf, "UsageFilter.AsOf"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireUsageFilter(in *storagepb.UsageFilter, exact bool) (storagev1.UsageFilter, error) {
+	var out storagev1.UsageFilter
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	if len(in.Namespaces) > 0 {
+		out.Namespaces = make([]string, 0, len(in.Namespaces))
+	}
+	for _, e80 := range in.Namespaces {
+		out.Namespaces = append(out.Namespaces, string(e80))
+	}
+	out.NamespaceUIDs = map[string]string(in.NamespaceUids)
+	out.WorkID = in.WorkId
+	if out.MaxRecords, err = intFromWire(in.MaxRecords, "UsageFilter.MaxRecords"); err != nil {
+		return out, err
+	}
+	out.Repository = in.Repository
+	out.Kind = in.Kind
+	out.Model = in.Model
+	if out.From, err = timeFromWire(in.From, "UsageFilter.From"); err != nil {
+		return out, err
+	}
+	if out.Until, err = timeFromWire(in.Until, "UsageFilter.Until"); err != nil {
+		return out, err
+	}
+	if out.AsOf, err = timeFromWire(in.AsOf, "UsageFilter.AsOf"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireUsageGatewayOwner(in storagev1.UsageGatewayOwner) (*storagepb.UsageGatewayOwner, error) {
+	out := &storagepb.UsageGatewayOwner{}
+	var err error
+	out.Namespace = in.Namespace
+	out.NamespaceUid = in.NamespaceUID
+	out.Name = in.Name
+	out.Uid = in.UID
+	return out, err
+}
+
+func fromWireUsageGatewayOwner(in *storagepb.UsageGatewayOwner, exact bool) (storagev1.UsageGatewayOwner, error) {
+	var out storagev1.UsageGatewayOwner
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.NamespaceUID = in.NamespaceUid
+	out.Name = in.Name
+	out.UID = in.Uid
+	return out, err
+}
+
 func toWireUsageObservation(in storagev1.UsageObservation) (*storagepb.UsageObservation, error) {
 	out := &storagepb.UsageObservation{}
 	var err error
@@ -2878,20 +3070,20 @@ func toWireUsageObservation(in storagev1.UsageObservation) (*storagepb.UsageObse
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v59 := int64(*in.InputTokens)
-		out.InputTokens = &v59
+		v81 := int64(*in.InputTokens)
+		out.InputTokens = &v81
 	}
 	if in.OutputTokens != nil {
-		v60 := int64(*in.OutputTokens)
-		out.OutputTokens = &v60
+		v82 := int64(*in.OutputTokens)
+		out.OutputTokens = &v82
 	}
 	if in.CachedInputTokens != nil {
-		v61 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v61
+		v83 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v83
 	}
 	if in.CacheWriteInputTokens != nil {
-		v62 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v62
+		v84 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v84
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
@@ -2921,24 +3113,307 @@ func fromWireUsageObservation(in *storagepb.UsageObservation, exact bool) (stora
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v63 := int64(*in.InputTokens)
-		out.InputTokens = &v63
+		v85 := int64(*in.InputTokens)
+		out.InputTokens = &v85
 	}
 	if in.OutputTokens != nil {
-		v64 := int64(*in.OutputTokens)
-		out.OutputTokens = &v64
+		v86 := int64(*in.OutputTokens)
+		out.OutputTokens = &v86
 	}
 	if in.CachedInputTokens != nil {
-		v65 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v65
+		v87 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v87
 	}
 	if in.CacheWriteInputTokens != nil {
-		v66 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v66
+		v88 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v88
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
 	if out.ObservedAt, err = timeFromWire(in.ObservedAt, "UsageObservation.ObservedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireUsagePRLink(in storagev1.UsagePRLink) (*storagepb.UsagePRLink, error) {
+	out := &storagepb.UsagePRLink{}
+	var err error
+	out.Namespace = in.Namespace
+	out.NamespaceUid = in.NamespaceUID
+	out.WorkId = in.WorkID
+	out.Repository = in.Repository
+	out.Number = in.Number
+	out.Origin = in.Origin
+	out.EvidenceId = in.EvidenceID
+	if out.LinkedAt, err = timeToWire(in.LinkedAt, "UsagePRLink.LinkedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireUsagePRLink(in *storagepb.UsagePRLink, exact bool) (storagev1.UsagePRLink, error) {
+	var out storagev1.UsagePRLink
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.NamespaceUID = in.NamespaceUid
+	out.WorkID = in.WorkId
+	out.Repository = in.Repository
+	out.Number = in.Number
+	out.Origin = in.Origin
+	out.EvidenceID = in.EvidenceId
+	if out.LinkedAt, err = timeFromWire(in.LinkedAt, "UsagePRLink.LinkedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireUsagePullRequest(in storagev1.UsagePullRequest) (*storagepb.UsagePullRequest, error) {
+	out := &storagepb.UsagePullRequest{}
+	var err error
+	out.Namespace = in.Namespace
+	out.NamespaceUid = in.NamespaceUID
+	out.Repository = in.Repository
+	out.Number = in.Number
+	out.GithubId = in.GitHubID
+	out.Url = in.URL
+	out.HeadSha = in.HeadSHA
+	out.State = in.State
+	out.Ready = in.Ready
+	out.ReadinessReason = in.ReadinessReason
+	if out.CreatedAt, err = nullableTimeToWire(in.CreatedAt, "UsagePullRequest.CreatedAt"); err != nil {
+		return nil, err
+	}
+	if out.MergedAt, err = nullableTimeToWire(in.MergedAt, "UsagePullRequest.MergedAt"); err != nil {
+		return nil, err
+	}
+	if out.ClosedAt, err = nullableTimeToWire(in.ClosedAt, "UsagePullRequest.ClosedAt"); err != nil {
+		return nil, err
+	}
+	if out.ObservedAt, err = timeToWire(in.ObservedAt, "UsagePullRequest.ObservedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireUsagePullRequest(in *storagepb.UsagePullRequest, exact bool) (storagev1.UsagePullRequest, error) {
+	var out storagev1.UsagePullRequest
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.NamespaceUID = in.NamespaceUid
+	out.Repository = in.Repository
+	out.Number = in.Number
+	out.GitHubID = in.GithubId
+	out.URL = in.Url
+	out.HeadSHA = in.HeadSha
+	out.State = in.State
+	out.Ready = in.Ready
+	out.ReadinessReason = in.ReadinessReason
+	if out.CreatedAt, err = nullableTimeFromWire(in.CreatedAt, "UsagePullRequest.CreatedAt"); err != nil {
+		return out, err
+	}
+	if out.MergedAt, err = nullableTimeFromWire(in.MergedAt, "UsagePullRequest.MergedAt"); err != nil {
+		return out, err
+	}
+	if out.ClosedAt, err = nullableTimeFromWire(in.ClosedAt, "UsagePullRequest.ClosedAt"); err != nil {
+		return out, err
+	}
+	if out.ObservedAt, err = timeFromWire(in.ObservedAt, "UsagePullRequest.ObservedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireUsageRequester(in storagev1.UsageRequester) (*storagepb.UsageRequester, error) {
+	out := &storagepb.UsageRequester{}
+	var err error
+	out.Issuer = in.Issuer
+	out.Subject = in.Subject
+	return out, err
+}
+
+func fromWireUsageRequester(in *storagepb.UsageRequester, exact bool) (storagev1.UsageRequester, error) {
+	var out storagev1.UsageRequester
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Issuer = in.Issuer
+	out.Subject = in.Subject
+	return out, err
+}
+
+func toWireUsageTask(in storagev1.UsageTask) (*storagepb.UsageTask, error) {
+	out := &storagepb.UsageTask{}
+	var err error
+	out.Namespace = in.Namespace
+	out.NamespaceUid = in.NamespaceUID
+	out.TaskUid = in.TaskUID
+	out.TaskName = in.TaskName
+	out.SessionName = in.SessionName
+	out.ParentTaskUid = in.ParentTaskUID
+	out.WorkId = in.WorkID
+	out.Repository = in.Repository
+	out.PrNumber = in.PRNumber
+	out.Phase = in.Phase
+	out.Role = in.Role
+	out.Runtime = in.Runtime
+	if out.StartedAt, err = timeToWire(in.StartedAt, "UsageTask.StartedAt"); err != nil {
+		return nil, err
+	}
+	for _, e89 := range in.PhaseHistory {
+		w90, err := toWireUsageTaskPhase(e89)
+		if err != nil {
+			return nil, err
+		}
+		out.PhaseHistory = append(out.PhaseHistory, w90)
+	}
+	if out.PhaseObservedAt, err = timeToWire(in.PhaseObservedAt, "UsageTask.PhaseObservedAt"); err != nil {
+		return nil, err
+	}
+	out.PhaseAttempt = in.PhaseAttempt
+	if in.GatewayOwner != nil {
+		if out.GatewayOwner, err = toWireUsageGatewayOwner(*in.GatewayOwner); err != nil {
+			return nil, err
+		}
+	}
+	if in.Requester != nil {
+		if out.Requester, err = toWireUsageRequester(*in.Requester); err != nil {
+			return nil, err
+		}
+	}
+	out.AhpTurn = in.AHPTurn
+	return out, err
+}
+
+func fromWireUsageTask(in *storagepb.UsageTask, exact bool) (storagev1.UsageTask, error) {
+	var out storagev1.UsageTask
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.NamespaceUID = in.NamespaceUid
+	out.TaskUID = in.TaskUid
+	out.TaskName = in.TaskName
+	out.SessionName = in.SessionName
+	out.ParentTaskUID = in.ParentTaskUid
+	out.WorkID = in.WorkId
+	out.Repository = in.Repository
+	out.PRNumber = in.PrNumber
+	out.Phase = in.Phase
+	out.Role = in.Role
+	out.Runtime = in.Runtime
+	if out.StartedAt, err = timeFromWire(in.StartedAt, "UsageTask.StartedAt"); err != nil {
+		return out, err
+	}
+	if len(in.PhaseHistory) > 0 {
+		out.PhaseHistory = make([]storagev1.UsageTaskPhase, 0, len(in.PhaseHistory))
+	}
+	for _, e91 := range in.PhaseHistory {
+		g92, err := fromWireUsageTaskPhase(e91, exact)
+		if err != nil {
+			return out, err
+		}
+		out.PhaseHistory = append(out.PhaseHistory, g92)
+	}
+	if out.PhaseObservedAt, err = timeFromWire(in.PhaseObservedAt, "UsageTask.PhaseObservedAt"); err != nil {
+		return out, err
+	}
+	out.PhaseAttempt = in.PhaseAttempt
+	if in.GatewayOwner != nil {
+		var v93 storagev1.UsageGatewayOwner
+		if v93, err = fromWireUsageGatewayOwner(in.GatewayOwner, exact); err != nil {
+			return out, err
+		}
+		out.GatewayOwner = &v93
+	}
+	if in.Requester != nil {
+		var v94 storagev1.UsageRequester
+		if v94, err = fromWireUsageRequester(in.Requester, exact); err != nil {
+			return out, err
+		}
+		out.Requester = &v94
+	}
+	out.AHPTurn = in.AhpTurn
+	return out, err
+}
+
+func toWireUsageTaskPhase(in storagev1.UsageTaskPhase) (*storagepb.UsageTaskPhase, error) {
+	out := &storagepb.UsageTaskPhase{}
+	var err error
+	out.Phase = in.Phase
+	if out.ObservedAt, err = timeToWire(in.ObservedAt, "UsageTaskPhase.ObservedAt"); err != nil {
+		return nil, err
+	}
+	if out.RecordedAt, err = timeToWire(in.RecordedAt, "UsageTaskPhase.RecordedAt"); err != nil {
+		return nil, err
+	}
+	out.Attempt = in.Attempt
+	return out, err
+}
+
+func fromWireUsageTaskPhase(in *storagepb.UsageTaskPhase, exact bool) (storagev1.UsageTaskPhase, error) {
+	var out storagev1.UsageTaskPhase
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Phase = in.Phase
+	if out.ObservedAt, err = timeFromWire(in.ObservedAt, "UsageTaskPhase.ObservedAt"); err != nil {
+		return out, err
+	}
+	if out.RecordedAt, err = timeFromWire(in.RecordedAt, "UsageTaskPhase.RecordedAt"); err != nil {
+		return out, err
+	}
+	out.Attempt = in.Attempt
+	return out, err
+}
+
+func toWireUsageWorkRequest(in storagev1.UsageWorkRequest) (*storagepb.UsageWorkRequest, error) {
+	out := &storagepb.UsageWorkRequest{}
+	var err error
+	out.Id = in.ID
+	out.Namespace = in.Namespace
+	out.NamespaceUid = in.NamespaceUID
+	out.MonitorName = in.MonitorName
+	out.MonitorUid = in.MonitorUID
+	out.Repository = in.Repository
+	out.Kind = in.Kind
+	out.Number = in.Number
+	if out.StartedAt, err = timeToWire(in.StartedAt, "UsageWorkRequest.StartedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireUsageWorkRequest(in *storagepb.UsageWorkRequest, exact bool) (storagev1.UsageWorkRequest, error) {
+	var out storagev1.UsageWorkRequest
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.ID = in.Id
+	out.Namespace = in.Namespace
+	out.NamespaceUID = in.NamespaceUid
+	out.MonitorName = in.MonitorName
+	out.MonitorUID = in.MonitorUid
+	out.Repository = in.Repository
+	out.Kind = in.Kind
+	out.Number = in.Number
+	if out.StartedAt, err = timeFromWire(in.StartedAt, "UsageWorkRequest.StartedAt"); err != nil {
 		return out, err
 	}
 	return out, err

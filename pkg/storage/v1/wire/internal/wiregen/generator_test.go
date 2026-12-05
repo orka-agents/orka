@@ -435,7 +435,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"AcquireChatTurn", "ReleaseChatTurn", "CommitSessionTurn", "AppendMessagesWithLock", "UpdateTokenCountsWithLock",
 		"ReleaseLockWithTokenUsage", "ReadSessionSoul", "EnsureSessionSoulWithLock", "ProjectSessionLineage",
 		"GetSessionLineage", "CreateSessionTurnRecord", "GetSessionTurn", "ReadSessionTurnFinalizationBasis",
-		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection"} {
+		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection", "RegisterUsageWork", "RegisterUsageTask",
+		"RecordUsage", "LinkUsagePullRequest", "RecordUsagePullRequest", "LoadUsage", "ListUsagePullRequestLinks",
+		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -455,7 +457,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"CompleteOutboxProjectionRequest", "SessionRecord", "SessionMessage", "SessionMetadata", "SessionPageCursor",
 		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult",
 		"CreateSessionTurnRecordRequest", "SealedNativeSession", "SessionTurnFinalizationBasis",
-		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest"} {
+		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest",
+		"UsageWorkRequest", "UsageTask", "UsageRequester", "UsageGatewayOwner", "UsageTaskPhase", "UsagePRLink",
+		"UsagePullRequest", "UsageFilter", "UsageData"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -663,4 +667,30 @@ func TestGenerationFailsOnInconsistentItemBlobs(t *testing.T) {
 			"carry 2 blob fields; an item carries at most one",
 		"orka.storage.v1.Artifacts.ListArtifacts streams blobs in its lists' items, but the method catalog gives class",
 		"orka.storage.v1.Artifacts.ListArtifacts has 0 blob fields in its request and 1 in its response")
+}
+
+func TestGenerationStreamsUsageLists(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	var load *rpcMethod
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+			if method.name == "LoadUsage" {
+				load = method
+			}
+		}
+	}
+	for name, want := range map[string]streamShape{"LoadUsage": streamList, "ListUsageTasksInSessions": streamList,
+		"ListTaskCounterObservations": streamList, "ListUsagePullRequestLinks": streamNone} {
+		if shapes[name] != want {
+			t.Errorf("%s streams %v; want %v", name, shapes[name], want)
+		}
+	}
+	if load == nil {
+		t.Fatal("LoadUsage has no RPC")
+	}
+	if lists := listPaths(load.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(lists) != 5 {
+		t.Fatalf("LoadUsage streams %d lists; want the report's five", len(lists))
+	}
 }
