@@ -23,6 +23,7 @@ const (
 	Gateway_GetGatewayEvent_FullMethodName                           = "/orka.storage.v1.Gateway/GetGatewayEvent"
 	Gateway_GetGatewayEventDuplicate_FullMethodName                  = "/orka.storage.v1.Gateway/GetGatewayEventDuplicate"
 	Gateway_GetGatewayEventForTask_FullMethodName                    = "/orka.storage.v1.Gateway/GetGatewayEventForTask"
+	Gateway_ListGatewayEventsForTasks_FullMethodName                 = "/orka.storage.v1.Gateway/ListGatewayEventsForTasks"
 	Gateway_HasGatewayTaskTombstone_FullMethodName                   = "/orka.storage.v1.Gateway/HasGatewayTaskTombstone"
 	Gateway_ListGatewayEvents_FullMethodName                         = "/orka.storage.v1.Gateway/ListGatewayEvents"
 	Gateway_ClaimNextGatewayEvent_FullMethodName                     = "/orka.storage.v1.Gateway/ClaimNextGatewayEvent"
@@ -62,14 +63,16 @@ const (
 // budgets, retention maintenance, Task cleanup receipts and Session cleanup
 // candidates. A claim returns at most one record, so its response is unary.
 // ListGatewayEvents and ListGatewayDeliveries return lists the contract does
-// not bound by length or size, and ListGatewayTaskCleanupReceipts and
-// ListGatewaySessionCleanupCandidates pages of at most 100 records it does
-// not bound by size, so all four stream them.
+// not bound by length or size, and ListGatewayEventsForTasks,
+// ListGatewayTaskCleanupReceipts and ListGatewaySessionCleanupCandidates
+// lists of at most 500, 100 and 100 records it does not bound by size, so all
+// five stream them.
 type GatewayClient interface {
 	AdmitGatewayEvent(ctx context.Context, in *AdmitGatewayEventRequest, opts ...grpc.CallOption) (*AdmitGatewayEventResponse, error)
 	GetGatewayEvent(ctx context.Context, in *GetGatewayEventRequest, opts ...grpc.CallOption) (*GetGatewayEventResponse, error)
 	GetGatewayEventDuplicate(ctx context.Context, in *GetGatewayEventDuplicateRequest, opts ...grpc.CallOption) (*GetGatewayEventDuplicateResponse, error)
 	GetGatewayEventForTask(ctx context.Context, in *GetGatewayEventForTaskRequest, opts ...grpc.CallOption) (*GetGatewayEventForTaskResponse, error)
+	ListGatewayEventsForTasks(ctx context.Context, in *ListGatewayEventsForTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayEventsForTasksResponse], error)
 	HasGatewayTaskTombstone(ctx context.Context, in *HasGatewayTaskTombstoneRequest, opts ...grpc.CallOption) (*HasGatewayTaskTombstoneResponse, error)
 	ListGatewayEvents(ctx context.Context, in *ListGatewayEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayEventsResponse], error)
 	ClaimNextGatewayEvent(ctx context.Context, in *ClaimNextGatewayEventRequest, opts ...grpc.CallOption) (*ClaimNextGatewayEventResponse, error)
@@ -148,6 +151,25 @@ func (c *gatewayClient) GetGatewayEventForTask(ctx context.Context, in *GetGatew
 	return out, nil
 }
 
+func (c *gatewayClient) ListGatewayEventsForTasks(ctx context.Context, in *ListGatewayEventsForTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayEventsForTasksResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[0], Gateway_ListGatewayEventsForTasks_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ListGatewayEventsForTasksRequest, ListGatewayEventsForTasksResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Gateway_ListGatewayEventsForTasksClient = grpc.ServerStreamingClient[ListGatewayEventsForTasksResponse]
+
 func (c *gatewayClient) HasGatewayTaskTombstone(ctx context.Context, in *HasGatewayTaskTombstoneRequest, opts ...grpc.CallOption) (*HasGatewayTaskTombstoneResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HasGatewayTaskTombstoneResponse)
@@ -160,7 +182,7 @@ func (c *gatewayClient) HasGatewayTaskTombstone(ctx context.Context, in *HasGate
 
 func (c *gatewayClient) ListGatewayEvents(ctx context.Context, in *ListGatewayEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayEventsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[0], Gateway_ListGatewayEvents_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[1], Gateway_ListGatewayEvents_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +351,7 @@ func (c *gatewayClient) GetGatewayDelivery(ctx context.Context, in *GetGatewayDe
 
 func (c *gatewayClient) ListGatewayDeliveries(ctx context.Context, in *ListGatewayDeliveriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayDeliveriesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[1], Gateway_ListGatewayDeliveries_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[2], Gateway_ListGatewayDeliveries_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +440,7 @@ func (c *gatewayClient) GetGatewayTaskCleanupReceipt(ctx context.Context, in *Ge
 
 func (c *gatewayClient) ListGatewayTaskCleanupReceipts(ctx context.Context, in *ListGatewayTaskCleanupReceiptsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewayTaskCleanupReceiptsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[2], Gateway_ListGatewayTaskCleanupReceipts_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[3], Gateway_ListGatewayTaskCleanupReceipts_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +469,7 @@ func (c *gatewayClient) DeleteGatewayTaskCleanupReceipt(ctx context.Context, in 
 
 func (c *gatewayClient) ListGatewaySessionCleanupCandidates(ctx context.Context, in *ListGatewaySessionCleanupCandidatesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListGatewaySessionCleanupCandidatesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[3], Gateway_ListGatewaySessionCleanupCandidates_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Gateway_ServiceDesc.Streams[4], Gateway_ListGatewaySessionCleanupCandidates_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -473,14 +495,16 @@ type Gateway_ListGatewaySessionCleanupCandidatesClient = grpc.ServerStreamingCli
 // budgets, retention maintenance, Task cleanup receipts and Session cleanup
 // candidates. A claim returns at most one record, so its response is unary.
 // ListGatewayEvents and ListGatewayDeliveries return lists the contract does
-// not bound by length or size, and ListGatewayTaskCleanupReceipts and
-// ListGatewaySessionCleanupCandidates pages of at most 100 records it does
-// not bound by size, so all four stream them.
+// not bound by length or size, and ListGatewayEventsForTasks,
+// ListGatewayTaskCleanupReceipts and ListGatewaySessionCleanupCandidates
+// lists of at most 500, 100 and 100 records it does not bound by size, so all
+// five stream them.
 type GatewayServer interface {
 	AdmitGatewayEvent(context.Context, *AdmitGatewayEventRequest) (*AdmitGatewayEventResponse, error)
 	GetGatewayEvent(context.Context, *GetGatewayEventRequest) (*GetGatewayEventResponse, error)
 	GetGatewayEventDuplicate(context.Context, *GetGatewayEventDuplicateRequest) (*GetGatewayEventDuplicateResponse, error)
 	GetGatewayEventForTask(context.Context, *GetGatewayEventForTaskRequest) (*GetGatewayEventForTaskResponse, error)
+	ListGatewayEventsForTasks(*ListGatewayEventsForTasksRequest, grpc.ServerStreamingServer[ListGatewayEventsForTasksResponse]) error
 	HasGatewayTaskTombstone(context.Context, *HasGatewayTaskTombstoneRequest) (*HasGatewayTaskTombstoneResponse, error)
 	ListGatewayEvents(*ListGatewayEventsRequest, grpc.ServerStreamingServer[ListGatewayEventsResponse]) error
 	ClaimNextGatewayEvent(context.Context, *ClaimNextGatewayEventRequest) (*ClaimNextGatewayEventResponse, error)
@@ -530,6 +554,9 @@ func (UnimplementedGatewayServer) GetGatewayEventDuplicate(context.Context, *Get
 }
 func (UnimplementedGatewayServer) GetGatewayEventForTask(context.Context, *GetGatewayEventForTaskRequest) (*GetGatewayEventForTaskResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetGatewayEventForTask not implemented")
+}
+func (UnimplementedGatewayServer) ListGatewayEventsForTasks(*ListGatewayEventsForTasksRequest, grpc.ServerStreamingServer[ListGatewayEventsForTasksResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method ListGatewayEventsForTasks not implemented")
 }
 func (UnimplementedGatewayServer) HasGatewayTaskTombstone(context.Context, *HasGatewayTaskTombstoneRequest) (*HasGatewayTaskTombstoneResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method HasGatewayTaskTombstone not implemented")
@@ -707,6 +734,17 @@ func _Gateway_GetGatewayEventForTask_Handler(srv interface{}, ctx context.Contex
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _Gateway_ListGatewayEventsForTasks_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ListGatewayEventsForTasksRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(GatewayServer).ListGatewayEventsForTasks(m, &grpc.GenericServerStream[ListGatewayEventsForTasksRequest, ListGatewayEventsForTasksResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Gateway_ListGatewayEventsForTasksServer = grpc.ServerStreamingServer[ListGatewayEventsForTasksResponse]
 
 func _Gateway_HasGatewayTaskTombstone_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HasGatewayTaskTombstoneRequest)
@@ -1305,6 +1343,11 @@ var Gateway_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ListGatewayEventsForTasks",
+			Handler:       _Gateway_ListGatewayEventsForTasks_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "ListGatewayEvents",
 			Handler:       _Gateway_ListGatewayEvents_Handler,

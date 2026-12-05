@@ -1998,6 +1998,22 @@ func (p *stateProvider) ListGatewayEvents(ctx context.Context, a1 storagev1.Gate
 	return r0, err
 }
 
+func (p *stateProvider) ListGatewayEventsForTasks(ctx context.Context, a1 []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	var r0 []storagev1.GatewayEvent
+	injected, err := p.injector.call(ctx, p.contract, "ListGatewayEventsForTasks", func(ctx context.Context) (err error) {
+		if responseWillBeLost(ctx) {
+			a1 = cloneArgument(a1)
+		}
+		r0, err = p.inner.ListGatewayEventsForTasks(ctx, a1)
+		return err
+	})
+	if injected {
+		var z0 []storagev1.GatewayEvent
+		return z0, err
+	}
+	return r0, err
+}
+
 func (p *stateProvider) ListGatewaySessionCleanupCandidates(ctx context.Context, a1 storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
 	var r0 storagev1.GatewaySessionCleanupPage
 	injected, err := p.injector.call(ctx, p.contract, "ListGatewaySessionCleanupCandidates", func(ctx context.Context) (err error) {

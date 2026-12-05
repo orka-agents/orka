@@ -565,6 +565,15 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "GatewayTaskKey",
+		goType:  reflect.TypeFor[storagev1.GatewayTaskKey](),
+		newWire: func() proto.Message { return &storagepb.GatewayTaskKey{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireGatewayTaskKey(value.(storagev1.GatewayTaskKey)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayTaskKey(message.(*storagepb.GatewayTaskKey), exact)
+		},
+	},
+	{
 		name:    "GatewayTerminalProjection",
 		goType:  reflect.TypeFor[storagev1.GatewayTerminalProjection](),
 		newWire: func() proto.Message { return &storagepb.GatewayTerminalProjection{} },

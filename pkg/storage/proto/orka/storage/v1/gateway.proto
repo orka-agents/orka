@@ -16,9 +16,10 @@ option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;s
 // budgets, retention maintenance, Task cleanup receipts and Session cleanup
 // candidates. A claim returns at most one record, so its response is unary.
 // ListGatewayEvents and ListGatewayDeliveries return lists the contract does
-// not bound by length or size, and ListGatewayTaskCleanupReceipts and
-// ListGatewaySessionCleanupCandidates pages of at most 100 records it does
-// not bound by size, so all four stream them.
+// not bound by length or size, and ListGatewayEventsForTasks,
+// ListGatewayTaskCleanupReceipts and ListGatewaySessionCleanupCandidates
+// lists of at most 500, 100 and 100 records it does not bound by size, so all
+// five stream them.
 service Gateway {
   option (go_interface) = "GatewayEventStore";
   option (go_interface) = "GatewayDeliveryStore";
@@ -41,6 +42,10 @@ service Gateway {
   rpc GetGatewayEventForTask(GetGatewayEventForTaskRequest) returns (GetGatewayEventForTaskResponse) {
     option (kind) = METHOD_KIND_READ;
     option (rpc_since) = 12;
+  }
+  rpc ListGatewayEventsForTasks(ListGatewayEventsForTasksRequest) returns (stream ListGatewayEventsForTasksResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 13;
   }
   rpc HasGatewayTaskTombstone(HasGatewayTaskTombstoneRequest) returns (HasGatewayTaskTombstoneResponse) {
     option (kind) = METHOD_KIND_READ;
@@ -246,6 +251,21 @@ message GetGatewayEventForTaskRequest {
 
 message GetGatewayEventForTaskResponse {
   GatewayEvent event = 1;
+}
+
+// GatewayTaskKey names a Task by namespace, name and UID.
+message GatewayTaskKey {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message ListGatewayEventsForTasksRequest {
+  repeated GatewayTaskKey keys = 1;
+}
+
+message ListGatewayEventsForTasksResponse {
+  repeated GatewayEvent events = 1 [(list) = true];
 }
 
 message HasGatewayTaskTombstoneRequest {

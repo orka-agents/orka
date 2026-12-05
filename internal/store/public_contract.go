@@ -54,6 +54,7 @@ type (
 	GatewayEvent                              = storagev1.GatewayEvent
 	GatewayEventAdmission                     = storagev1.GatewayEventAdmission
 	GatewayEventFilter                        = storagev1.GatewayEventFilter
+	GatewayTaskKey                            = storagev1.GatewayTaskKey
 	GatewayTerminalProjection                 = storagev1.GatewayTerminalProjection
 	GatewayExpiryProjection                   = storagev1.GatewayExpiryProjection
 	GatewayMessageBudgetQuery                 = storagev1.GatewayMessageBudgetQuery
@@ -295,6 +296,7 @@ const (
 	MaxOutboxPayloadBytes             = storagev1.MaxOutboxPayloadBytes
 	MaxOutboxClaim                    = storagev1.MaxOutboxClaim
 	MaxOutboxClaimBytes               = storagev1.MaxOutboxClaimBytes
+	MaxGatewayTaskKeys                = storagev1.MaxGatewayTaskKeys
 )
 
 var (

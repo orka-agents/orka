@@ -4,8 +4,29 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
+
+const MaxGatewayTaskKeys = 500
+
+type GatewayTaskKey struct {
+	Namespace string `json:"namespace"`
+	TaskName  string `json:"taskName"`
+	TaskUID   string `json:"taskUid"`
+}
+
+func ValidateGatewayTaskKeys(keys []GatewayTaskKey) error {
+	if len(keys) > MaxGatewayTaskKeys {
+		return ValidationErrorf("at most %d gateway Task keys can be read at once, not %d", MaxGatewayTaskKeys, len(keys))
+	}
+	for _, key := range keys {
+		if strings.TrimSpace(key.Namespace) == "" || strings.TrimSpace(key.TaskName) == "" || strings.TrimSpace(key.TaskUID) == "" {
+			return ValidationErrorf("every gateway Task key needs a namespace, a task name and a task UID")
+		}
+	}
+	return nil
+}
 
 type GatewayEventState string
 
