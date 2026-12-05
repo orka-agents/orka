@@ -1655,8 +1655,8 @@ plan state, Task results, prompt result receipts, execution events (with their
 deduplicated, grouped and plan-carrying appends), the `Ownership` service,
 Session cleanup (intents, completions, identities and turn receipts), the
 controller epoch mirror, Task Job authority, Task data fences, the outbox,
-Sessions (records, transcripts, locks, chat turns, fenced writes, souls and
-lineage) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
+Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
+lineage and turn records) and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
 so its state provider answers `Ownership` for both, as it answers `Describe`.
@@ -1717,9 +1717,11 @@ artifact-fence cases run only in process.
   digest covers them exactly as the caller wrote them; the client decodes a
   response's dynamic values as `encoding/json` does by default, as an
   in-process provider returns them.
-- **Blob framing.** Task results, prompt result receipts and artifacts move
-  on streaming RPCs. The request or response field marked with the `blob`
-  option crosses in messages of at most 1 MiB: the first message carries every
+- **Blob framing.** Task results, prompt result receipts, artifacts and the
+  sealed native Session state of a turn's finalization basis and sealed
+  commit move on streaming RPCs. The request or response field marked with
+  the `blob` option, directly or in a message held through singular fields,
+  crosses in messages of at most 1 MiB: the first message carries every
   other field and the first part of the blob, and each later message only the
   next part. The headers `orka-storage-blob-size` and
   `orka-storage-blob-sha256` describe the whole blob, so the receiver refuses
@@ -1762,8 +1764,8 @@ artifact-fence cases run only in process.
   never ignores a newer precondition. The protocol revision starts at 1, is 2
   since the result, receipt and artifact RPCs, 3 since the execution event
   RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
-  since the Session cleanup, Task data fence and outbox RPCs and 7 since
-  the Session RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  since the Session cleanup, Task data fence and outbox RPCs, 7 since
+  the Session RPCs and 8 since the Session turn record RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it
