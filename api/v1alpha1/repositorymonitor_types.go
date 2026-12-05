@@ -12,6 +12,7 @@ import (
 )
 
 // RepositoryMonitorSpec defines the desired state of RepositoryMonitor.
+// +kubebuilder:validation:XValidation:rule="!has(self.review) || !has(self.review.requesters) || (has(self.targets) && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels) && size(self.targets.pullRequests.includeLabels) > 0)",message="spec.review.requesters needs spec.targets.pullRequests.includeLabels; without review labels every pull request is reviewed and no request can be gated"
 type RepositoryMonitorSpec struct {
 	// Provider is the source control provider. GitHub is the only supported v1 provider.
 	// +kubebuilder:validation:Enum=github
@@ -385,9 +386,10 @@ type RepositoryMonitorReviewSpec struct {
 	// push reviews every new head: after a pull request's first review, a head
 	// that builds on the last reviewed head gets a follow-up review of the new
 	// changes and the open findings, and any other head a full review. open
-	// reviews each pull request once and later heads only on a review command;
-	// pull requests that automatic repair may fix are still reviewed on every
-	// push. Defaults to push.
+	// reviews each pull request once and later heads only on a review command
+	// or, with Requesters set, when an admitted account applies a review label
+	// again; pull requests that automatic repair may fix are still reviewed on
+	// every push. Defaults to push.
 	// +kubebuilder:validation:Enum=open;push
 	// +kubebuilder:default=push
 	// +optional
@@ -425,6 +427,20 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	StaleReviewTTL *metav1.Duration `json:"staleReviewTTL,omitempty"`
 
+	// Requesters limits who may request a pull request review by applying a
+	// spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
+	// label. When set, a labelled pull request is reviewed only while the
+	// account that last applied one of its present labels is admitted by
+	// CodeOwners or Teams, and that account applying the label again reviews
+	// the current head once more. Orka reads labellers from the GitHub issue
+	// events API and checks them on every run, so a webhook sender is never
+	// trusted. Lookups that fail or are refused admit nobody and are reported
+	// in the ReviewRequestersReady condition. It requires
+	// spec.targets.pullRequests.includeLabels, because without review labels
+	// every pull request is reviewed. Unset keeps label-only review selection.
+	// +optional
+	Requesters *RepositoryMonitorReviewRequestersSpec `json:"requesters,omitempty"`
+
 	// ExactEventEnabled enables exact-head review from repository events.
 	// +optional
 	ExactEventEnabled bool `json:"exactEventEnabled,omitempty"`
@@ -433,6 +449,32 @@ type RepositoryMonitorReviewSpec struct {
 	// Publishing is disabled by default and V1 only supports neutral COMMENT reviews.
 	// +optional
 	Publish RepositoryMonitorReviewPublishSpec `json:"publish,omitempty"`
+}
+
+// RepositoryMonitorReviewRequestersSpec names the GitHub accounts allowed to
+// request pull request reviews. An account is admitted when any configured
+// source admits it.
+// +kubebuilder:validation:XValidation:rule="has(self.codeOwners) || (has(self.teams) && size(self.teams) > 0)",message="requesters must set codeOwners or at least one team"
+type RepositoryMonitorReviewRequestersSpec struct {
+	// CodeOwners admits code owners from the CODEOWNERS file on the pull
+	// request's base branch (.github/CODEOWNERS, CODEOWNERS, then
+	// docs/CODEOWNERS). Repository admits an account named as an owner on any
+	// rule, or an active member of a team named as an owner on any rule, when
+	// that account has write, maintain or admin permission on the repository.
+	// Email owners are ignored. Reading the file requires Contents read
+	// permission, and team owners require organization Members read permission.
+	// +kubebuilder:validation:Enum=Repository
+	// +optional
+	CodeOwners string `json:"codeOwners,omitempty"`
+
+	// Teams admits active members of these GitHub teams, written as
+	// org/team-slug. Membership checks require organization Members read
+	// permission, and the team must be visible to the monitor credential.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`
+	// +optional
+	Teams []string `json:"teams,omitempty"`
 }
 
 // RepositoryMonitorReviewPublishSpec configures safe GitHub review publishing.

@@ -31,7 +31,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
-	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, `{"number":31,"title":"Fix me","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature-fix","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 31, `{"number":31,"title":"Fix me","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature-fix","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasSuffix(req.URL.Path, "/check-runs") {
@@ -50,6 +50,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 		}
 		original.ServeHTTP(w, req)
 	})
+	server.Start()
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("pr-fix")
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
@@ -328,7 +329,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 				{"number":1,"state":"open","base":{"ref":"main","sha":"base"},"head":{"ref":"first","sha":"head1","repo":{"full_name":"orka-agents/orka"}}},
 				{"number":2,"state":"open","base":{"ref":"main","sha":"base"},"head":{"ref":"second","sha":"head2","repo":{"full_name":"orka-agents/orka"}}}
 			]`
-			server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
+			server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, body, repositoryMonitorTestBearerHeader())
 			defer server.Close()
 			original := server.Config.Handler
 			server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -347,6 +348,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 				}
 				original.ServeHTTP(w, req)
 			})
+			server.Start()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
 			selected, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "poll", TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka")
 			if err != nil || selected != 1 || created != 1 {
@@ -395,7 +397,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 			case "new_base":
 				current["base"].(map[string]any)["ref"] = "other"
 			}
-			server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, oldPR, "Bearer forge-token")
+			server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 31, oldPR, "Bearer forge-token")
 			t.Cleanup(server.Close)
 			original := server.Config.Handler
 			writes := 0
@@ -420,6 +422,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 					original.ServeHTTP(w, req)
 				}
 			})
+			server.Start()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db, GitHubAPIBaseURL: server.URL}
 			run := &store.MonitorRun{ID: "fresh-run", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "workflow", TargetKind: repositoryMonitorPullRequestKind}
 			_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")

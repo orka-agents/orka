@@ -1,0 +1,241 @@
+package controller
+
+import (
+	"testing"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func (h *repositoryMonitorRequestersHarness) seedItem(item store.MonitorItem) {
+	h.t.Helper()
+	item.MonitorNamespace, item.MonitorName, item.Kind, item.ItemKey, item.Number = h.monitor.Namespace, h.monitor.Name, repositoryMonitorPullRequestKind, "7", 7
+	item.State, item.BaseBranch = repositoryMonitorItemStateOpen, "main"
+	if err := h.store.UpsertMonitorItem(h.ctx, &item); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersDistinguishSameSecondLabelEvents(t *testing.T) {
+	labelledAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", labelledAt)
+	h := newRepositoryMonitorRequestersHarness(t, "same-second", github, nil)
+	if created := h.run(repositoryMonitorRequestersPollRun("first")); created != 1 {
+		t.Fatalf("initial review tasks = %d, want 1", created)
+	}
+	item := h.item()
+	var task corev1alpha1.Task
+	if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: item.LastReviewID}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation]; got != "1" {
+		t.Fatalf("initial task label watermark = %q, want 1", got)
+	}
+	task.CreationTimestamp = metav1.NewTime(labelledAt)
+	if err := h.client.Update(h.ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: task.Name, LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7"})
+	if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
+		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 7, HeadSHA: "head7", TaskName: task.Name, Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: labelledAt.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	github.mu.Lock()
+	github.unlabeled("maintainer", labelledAt).labeled("maintainer", labelledAt)
+	github.mu.Unlock()
+	if created := h.run(repositoryMonitorRequestersPollRun("second")); created != 1 {
+		t.Fatalf("review tasks for a distinct same-second label event = %d, want 1", created)
+	}
+	events, _, err := h.store.ListMonitorEvents(h.ctx, store.MonitorEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 5})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("accepted review requests = %+v err=%v, want two distinct events", events, err)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersRelabelDuringAReviewCountsFromItsStart(t *testing.T) {
+	reviewStarted := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).
+		labeled("maintainer", reviewStarted.Add(-time.Hour)).
+		unlabeled("maintainer", reviewStarted.Add(10*time.Minute)).
+		labeled("maintainer", reviewStarted.Add(20*time.Minute))
+	h := newRepositoryMonitorRequestersHarness(t, "relabel-in-flight", github, func(m *corev1alpha1.RepositoryMonitor) {
+		m.Spec.Review.Trigger = repositoryMonitorReviewTriggerOpen
+	})
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "review-task-7", Namespace: h.monitor.Namespace, CreationTimestamp: metav1.NewTime(reviewStarted)}}
+	if err := h.client.Create(h.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	var stored corev1alpha1.Task
+	if err := h.client.Get(h.ctx, client.ObjectKeyFromObject(task), &stored); err != nil || !stored.CreationTimestamp.Equal(&task.CreationTimestamp) {
+		t.Fatalf("stored task creation = %v err=%v, want the seeded review start", stored.CreationTimestamp, err)
+	}
+	record := &store.ReviewRecord{
+		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 7, HeadSHA: "head7", TaskName: "review-task-7", Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: reviewStarted.Add(time.Hour),
+	}
+	if err := h.store.CreateReviewRecord(h.ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "review-task-7", LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7"})
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+		t.Fatalf("review tasks = %d, want 1 for a re-label made after the last review started", created)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersKeepAPendingReviewWhenTheLabellerChanges(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		task     *corev1alpha1.Task
+		wantKept bool
+	}{
+		{name: "running review is kept", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}, wantKept: true},
+		{name: "a finished review awaiting ingestion is kept", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}}, wantKept: true},
+		{name: "missing review task is refused"},
+		{name: "failed review task is refused", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("triager", time.Now().Add(-time.Hour))
+			h := newRepositoryMonitorRequestersHarness(t, "pending", github, nil)
+			if tt.task != nil {
+				status := tt.task.Status
+				if err := h.client.Create(h.ctx, tt.task); err != nil {
+					t.Fatal(err)
+				}
+				tt.task.Status = status
+				if err := h.client.Status().Update(h.ctx, tt.task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "pending-task", LastVerdict: repositoryMonitorRunPhaseQueued, Title: "old title"})
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
+				t.Fatalf("review tasks = %d, want 0", created)
+			}
+			item := h.item()
+			if item.Title != "Change" {
+				t.Fatalf("item title = %q, want the item refreshed from GitHub", item.Title)
+			}
+			if tt.wantKept {
+				if item.LastVerdict != repositoryMonitorRunPhaseQueued || item.LastReviewID != "pending-task" {
+					t.Fatalf("item = %+v, want the running review kept", item)
+				}
+				return
+			}
+			if item.SkipReason != repositoryMonitorSkipReasonRequesterNotAuthorized || h.skipEvents() != 1 {
+				t.Fatalf("item = %+v skip events = %d, want the refusal recorded", item, h.skipEvents())
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersTheLabelBehindAReviewIsUsed(t *testing.T) {
+	labelledAt := time.Now().Add(-time.Hour).Truncate(time.Second)
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", labelledAt)
+	h := newRepositoryMonitorRequestersHarness(t, "skew", github, nil)
+	if created := h.run(repositoryMonitorRequestersPollRun("first")); created != 1 {
+		t.Fatalf("first review tasks = %d, want 1", created)
+	}
+	item := h.item()
+	record := &store.ReviewRecord{
+		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 7, HeadSHA: "head7", TaskName: item.LastReviewID, Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: labelledAt.Add(-2 * time.Second),
+	}
+	if err := h.store.CreateReviewRecord(h.ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	item.LastVerdict, item.LastReviewedHeadSHA = repositoryMonitorReviewVerdictPassed, "head7"
+	if err := h.store.UpsertMonitorItem(h.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if created := h.run(repositoryMonitorRequestersPollRun("second")); created != 0 {
+		t.Fatalf("review tasks on the next run = %d, want 0: a cluster clock behind GitHub must not turn the first label into a new request", created)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersConditionFollowsFullRuns(t *testing.T) {
+	github := (&repositoryMonitorRequestersGitHub{contentsDeny: true, codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", time.Now().Add(-time.Hour))
+	h := newRepositoryMonitorRequestersHarness(t, "condition", github, nil)
+	set := func(mutate func(*repositoryMonitorRequestersGitHub)) {
+		github.mu.Lock()
+		defer github.mu.Unlock()
+		mutate(github)
+	}
+	h.run(repositoryMonitorRequestersPollRun("denied"))
+	if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonPermission {
+		t.Fatalf("condition = %+v, want %s", condition, repositoryMonitorRequestersReasonPermission)
+	}
+	set(func(g *repositoryMonitorRequestersGitHub) { g.contentsDeny = false })
+	h.run(repositoryMonitorRequestersWebhookRun("targeted"))
+	if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonPermission {
+		t.Fatalf("condition after a targeted run = %+v, want it left for a full run to clear", condition)
+	}
+	h.run(repositoryMonitorRequestersPollRun("granted"))
+	if condition := h.condition(); condition == nil || condition.Status != metav1.ConditionTrue {
+		t.Fatalf("condition after the permission was granted = %+v, want True", condition)
+	}
+	h.monitor.Spec.Targets.PullRequests.IncludeLabels = []string{"orka:other"}
+	h.run(repositoryMonitorRequestersPollRun("unlabelled"))
+	if condition := h.condition(); condition == nil || condition.Status != metav1.ConditionUnknown || condition.Reason != repositoryMonitorRequestersReasonNoneChecked {
+		t.Fatalf("condition with no standing label = %+v, want Unknown %s", condition, repositoryMonitorRequestersReasonNoneChecked)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersWithoutReviewLabelsReportThatNothingIsGated(t *testing.T) {
+	h := newRepositoryMonitorRequestersHarness(t, "no-labels", &repositoryMonitorRequestersGitHub{}, func(m *corev1alpha1.RepositoryMonitor) {
+		m.Spec.Targets.PullRequests.IncludeLabels = nil
+	})
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+		t.Fatalf("review tasks = %d, want 1", created)
+	}
+	if condition := h.condition(); condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != repositoryMonitorRequestersReasonNoLabels {
+		t.Fatalf("condition = %+v, want False %s", condition, repositoryMonitorRequestersReasonNoLabels)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersRateLimitFailsTheRun(t *testing.T) {
+	for _, body := range []string{
+		`{"message":"API rate limit exceeded for installation"}`,
+		`{"message":"You have exceeded a secondary rate limit."}`,
+		`{"message":"You have triggered an abuse detection mechanism."}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			github := (&repositoryMonitorRequestersGitHub{rateLimitBody: body}).labeled("maintainer", time.Now().Add(-time.Hour))
+			h := newRepositoryMonitorRequestersHarness(t, "rate-limited", github, nil)
+			run := repositoryMonitorRequestersPollRun("poll")
+			run.MonitorNamespace, run.MonitorName = h.monitor.Namespace, h.monitor.Name
+			_, created, _, err := h.reconciler.processPullRequestInventoryRun(h.ctx, h.monitor, run, "orka-agents", "orka")
+			if err == nil || created != 0 {
+				t.Fatalf("created = %d err = %v, want the run to fail without a review", created, err)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersOneAdmittedLabellerIsEnough(t *testing.T) {
+	labelledAt := time.Now().Add(-time.Hour)
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).
+		labeled("triager", labelledAt).
+		labeledWith("maintainer", "orka:also-review", labelledAt)
+	h := newRepositoryMonitorRequestersHarness(t, "two-labels", github, func(m *corev1alpha1.RepositoryMonitor) {
+		m.Spec.Targets.PullRequests.IncludeLabels = []string{"orka:review", "orka:also-review"}
+	})
+	pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:review", "orka:also-review"}}
+	decision, err := h.reconciler.repositoryMonitorReviewRequestDecision(h.ctx, h.monitor, "orka-agents", "orka", pr)
+	if err != nil || !decision.gated || !decision.admitted || decision.requestedBy.actor != "maintainer" {
+		t.Fatalf("decision = %+v err=%v, want admission through the maintainer's label", decision, err)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersRefusalIsRecordedAgainForANewHead(t *testing.T) {
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("triager", time.Now().Add(-time.Hour))
+	h := newRepositoryMonitorRequestersHarness(t, "new-head", github, nil)
+	h.seedItem(store.MonitorItem{HeadSHA: "old-head", LastVerdict: repositoryMonitorVerdictSkipped, SkipReason: repositoryMonitorSkipReasonRequesterNotAuthorized})
+	h.run(repositoryMonitorRequestersPollRun("poll"))
+	if got := h.skipEvents(); got != 1 {
+		t.Fatalf("item_skipped events = %d, want 1 for the new head", got)
+	}
+}

@@ -60,7 +60,7 @@ func newRepositoryMonitorForkRepairTestReconciler(t *testing.T, name, body strin
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
-	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, body, "Bearer forge-token")
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 31, body, "Bearer forge-token")
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasSuffix(req.URL.Path, "/check-runs") {
@@ -79,6 +79,7 @@ func newRepositoryMonitorForkRepairTestReconciler(t *testing.T, name, body strin
 		}
 		original.ServeHTTP(w, req)
 	})
+	server.Start()
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects(name)
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}

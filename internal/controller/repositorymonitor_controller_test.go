@@ -3717,7 +3717,14 @@ func newRepositoryMonitorSinglePullRequestServerWithBody(t *testing.T, number in
 
 func newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t *testing.T, number int64, body, wantAuth string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, number, body, wantAuth)
+	server.Start()
+	return server
+}
+
+func newUnstartedRepositoryMonitorSinglePullRequestServer(t *testing.T, number int64, body, wantAuth string) *httptest.Server {
+	t.Helper()
+	return httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wantPath := fmt.Sprintf("/repos/orka-agents/orka/pulls/%d", number)
 		if got := r.Header.Get("Authorization"); got != wantAuth {
 			t.Fatalf("Authorization header = %q, want %q", got, wantAuth)
@@ -3812,7 +3819,14 @@ func repositoryMonitorInventoryServerRoutesReviewContext(t *testing.T, w http.Re
 
 func newRepositoryMonitorPullRequestInventoryServerWithAuth(t *testing.T, body, wantAuth string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, body, wantAuth)
+	server.Start()
+	return server
+}
+
+func newUnstartedRepositoryMonitorPullRequestInventoryServer(t *testing.T, body, wantAuth string) *httptest.Server {
+	t.Helper()
+	return httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != wantAuth {
 			t.Fatalf("Authorization header = %q, want %q", got, wantAuth)
 		}
