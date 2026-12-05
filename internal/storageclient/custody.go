@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
 	"github.com/orka-agents/orka/internal/store"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/wire"
 )
 
 const SnapshotKeyBytes = 32
@@ -83,10 +86,27 @@ func (c *Client) activeCustody() (*keyCustody, error) {
 	return custody, nil
 }
 
+func (c *Client) skipUnserved(ctx context.Context, err error) bool {
+	if !c.partialWire {
+		return false
+	}
+	unserved, ok := errors.AsType[wire.UnservedFamilyError](err)
+	if !ok {
+		return false
+	}
+	logf.FromContext(ctx).WithName("storage-client").Info(
+		"WARNING: skipping snapshot key verification of a sealed family the storage adapter does not serve; "+
+			"it runs once the family is on the wire", "family", unserved.Family)
+	return true
+}
+
 func (c *Client) verifyRetainedSnapshots(ctx context.Context, custody *keyCustody) error {
 	cursor := ""
 	for {
 		page, err := c.ListSealedAgentExecutionSnapshots(ctx, cursor, snapshotVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("verify agent execution snapshot key: %w", err)
 		}
@@ -113,6 +133,9 @@ func (c *Client) verifyRetainedNativeSessions(ctx context.Context, custody *keyC
 	cursor := ""
 	for {
 		page, err := c.ListSealedNativeSessions(ctx, cursor, nativeSessionVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("verify native session key: %w", err)
 		}

@@ -785,3 +785,33 @@ func TestGenerationStreamsSealedRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestModelListsUnservedFamilies(t *testing.T) {
+	m := realModel(t)
+	stubs := map[string]string{}
+	for _, method := range m.unserved {
+		stubs[method.name] = method.family
+	}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if family, ok := stubs[method.name]; ok {
+				t.Errorf("method %s has an RPC and a stub for family %s", method.name, family)
+			}
+			if method.family == "" {
+				t.Errorf("method %s has no family", method.name)
+			}
+		}
+	}
+	families := map[string]*family{}
+	for _, fam := range m.families {
+		families[fam.name] = fam
+	}
+	for name, familyName := range stubs {
+		if fam, ok := families[familyName]; !ok || fam.since != 0 {
+			t.Errorf("stub %s names family %s, which is not an unserved family", name, familyName)
+		}
+	}
+	if fam := families["ArtifactStore"]; fam == nil || fam.since < 1 {
+		t.Errorf("ArtifactStore is not wholly on the wire: %+v", fam)
+	}
+}

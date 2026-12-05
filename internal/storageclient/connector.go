@@ -792,6 +792,9 @@ func (c *Client) prepareConnectorCommit(
 func (c *Client) verifyRetainedConnectorCustody(ctx context.Context, keys *keyCustody) error {
 	if err := pageConnectorRecords(func(cursor string) (string, error) {
 		page, err := c.ListSealedConnectorCredentials(ctx, cursor, connectorVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}
@@ -806,6 +809,9 @@ func (c *Client) verifyRetainedConnectorCustody(ctx context.Context, keys *keyCu
 	}
 	if err := pageConnectorRecords(func(cursor string) (string, error) {
 		page, err := c.ListSealedRetiredConnectorCredentials(ctx, cursor, connectorVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}
@@ -821,6 +827,9 @@ func (c *Client) verifyRetainedConnectorCustody(ctx context.Context, keys *keyCu
 	now := time.Now()
 	if err := pageConnectorRecords(func(cursor string) (string, error) {
 		page, err := c.ListSealedConnectorConsents(ctx, cursor, connectorVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}
@@ -838,6 +847,9 @@ func (c *Client) verifyRetainedConnectorCustody(ctx context.Context, keys *keyCu
 	}
 	return pageConnectorRecords(func(cursor string) (string, error) {
 		page, err := c.ListSealedConnectorCompletions(ctx, cursor, connectorVerificationPageSize)
+		if err != nil && cursor == "" && c.skipUnserved(ctx, err) {
+			return "", nil
+		}
 		if err != nil {
 			return "", err
 		}

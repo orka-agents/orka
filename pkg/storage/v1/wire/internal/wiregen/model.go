@@ -19,6 +19,19 @@ type model struct {
 	revision int
 	services []*service
 	records  []*record
+	families []*family
+	unserved []*unservedMethod
+}
+
+type family struct {
+	name  string
+	since int
+}
+
+type unservedMethod struct {
+	name   string
+	family string
+	sig    *types.Signature
 }
 
 const (
@@ -59,6 +72,7 @@ type rpcMethod struct {
 	results    []*binding
 	writeBacks []*writeBack
 	library    []protoreflect.FieldDescriptor
+	family     string
 }
 
 type writeBack struct {
@@ -166,6 +180,7 @@ func buildModel(contract *types.Package, catalog lookupMethod, files []protorefl
 		}
 		b.record(string(message.Name()), message.FullName())
 	}
+	b.buildFamilies(m)
 	if len(b.problems) > 0 {
 		sort.Strings(b.problems)
 		return nil, errors.New("the Go contract and the wire do not match:\n  " + strings.Join(b.problems, "\n  "))
@@ -335,6 +350,90 @@ func (b *builder) buildService(desc protoreflect.ServiceDescriptor, mapped map[s
 		}
 	}
 	return svc
+}
+
+func (b *builder) buildFamilies(m *model) {
+	rpcs := map[string]*rpcMethod{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			rpcs[method.name] = method
+		}
+	}
+	seen := map[string]*family{}
+	owner := map[string]string{}
+	for _, provider := range []string{"StateProvider", "ArtifactProvider"} {
+		object, ok := b.contract.Scope().Lookup(provider).(*types.TypeName)
+		if !ok {
+			b.problemf("the contract declares no %s", provider)
+			continue
+		}
+		iface, ok := object.Type().Underlying().(*types.Interface)
+		if !ok {
+			b.problemf("%s is not an interface", provider)
+			continue
+		}
+		if iface.NumExplicitMethods() > 0 {
+			b.problemf("%s declares methods of its own; every method belongs to an embedded family", provider)
+		}
+		for embedded := range iface.EmbeddedTypes() {
+			named, ok := embedded.(*types.Named)
+			if !ok {
+				b.problemf("%s embeds %s, which is not a named interface", provider, embedded)
+				continue
+			}
+			name := named.Obj().Name()
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			fam := &family{name: name}
+			seen[name] = fam
+			m.families = append(m.families, fam)
+			complete := true
+			for goMethod := range named.Underlying().(*types.Interface).Methods() {
+				if _, ok := owner[goMethod.Name()]; !ok {
+					owner[goMethod.Name()] = name
+				}
+				rpc, ok := rpcs[goMethod.Name()]
+				if !ok {
+					complete = false
+					continue
+				}
+				fam.since = max(fam.since, rpc.since)
+				for _, param := range rpc.params {
+					fam.since = max(fam.since, param.since)
+				}
+			}
+			if !complete {
+				fam.since = 0
+			}
+		}
+	}
+	for name, familyName := range owner {
+		if rpc, ok := rpcs[name]; ok {
+			rpc.family = familyName
+			continue
+		}
+		object, _, _ := types.LookupFieldOrMethod(b.contract.Scope().Lookup(familyName).Type(), false, b.contract, name)
+		goMethod, ok := object.(*types.Func)
+		if !ok {
+			b.problemf("family %s has no method %s", familyName, name)
+			continue
+		}
+		sig := goMethod.Type().(*types.Signature)
+		if results := sig.Results(); results.Len() == 0 || !types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
+			b.problemf("method %s of family %s does not return an error last", name, familyName)
+			continue
+		}
+		m.unserved = append(m.unserved, &unservedMethod{name: name, family: familyName, sig: sig})
+	}
+	sort.Slice(m.unserved, func(i, j int) bool { return m.unserved[i].name < m.unserved[j].name })
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if method.family == "" {
+				b.problemf("method %s has an RPC but belongs to no contract part", method.name)
+			}
+		}
+	}
 }
 
 func (b *builder) providerImplements(provider string, iface *types.Interface) bool {

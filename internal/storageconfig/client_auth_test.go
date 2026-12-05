@@ -80,10 +80,10 @@ func TestLoadServiceAccountTokenWithServiceRef(t *testing.T) {
 	if requireTokenAuth(t, cfg, storagev1.StateContract) == requireTokenAuth(t, cfg, storagev1.ArtifactsContract) {
 		t.Fatal("bindings share one token value; each binding must own its copy")
 	}
-	_, err = cfg.RequireEmbeddedSQLite()
-	configErr := requireConfigError(t, err, ReasonAdapterTransportUnavailable)
-	if configErr.Contract != storagev1.StateContract || configErr.Backend != "postgres" {
-		t.Fatalf("refusal names %s %q, want state.v1 postgres", configErr.Contract, configErr.Backend)
+	plan, err := cfg.Plan()
+	if err != nil || plan.Adapter == nil || plan.Adapter.Name != "postgres" ||
+		plan.Adapter.Source.ClientAuth.ServiceAccountToken == nil || *plan.Adapter.Source.ClientAuth.ServiceAccountToken != want {
+		t.Fatalf("Plan = %+v, %v; want the postgres adapter with its ServiceAccount token", plan, err)
 	}
 }
 

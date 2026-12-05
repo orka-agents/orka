@@ -1721,10 +1721,21 @@ artifact-fence cases run only in process.
   when its provider's `Describe` fails, a call that names one (the
   `UNAVAILABLE`, `UNAUTHENTICATED` or `INCOMPATIBLE` that `Describe` may
   return, or `UNAVAILABLE` for any other error). The server describes the
-  provider again before every read or administrative call that names a
-  dataset, so a provider whose dataset changed before such a call never
-  answers it for the dataset it served before. A switch while the provider
-  runs the call is not detected: its response can carry records from the new
+  provider again before every administrative call that names a dataset and,
+  by default, before every read. An adapter whose dataset can't change while
+  it serves may set `ServerConfig.DescriptionMaxAge`
+  (`adapterkit.Config.DescriptionMaxAge`): a read then reuses the last
+  description while it names the same dataset, didn't fail and is younger
+  than that age. `Refresh`, which `adapterkit` runs on its readiness
+  interval, and every `Describe` renew it. Within that age, a read after the
+  provider's dataset switched can carry records from the new dataset under
+  the dataset it named, so the age is off unless an adapter sets it. A
+  server whose two contract parts share one provider describes it once. From
+  the first description after a provider's dataset changed, the server
+  refuses calls for the dataset it served before. A read is refused
+  (`UNAVAILABLE`) when a description that started after its own failed or
+  found no single dataset, even if a later one recovered. A read the provider is
+  running when the dataset switches can still carry records from the new
   dataset under the dataset the check named. Closing that window is open in
   the provider contract, either by a provider serving one dataset for its
   lifetime or by each read checking the dataset it reads. A write is compared against
@@ -2284,6 +2295,11 @@ adapters:
       bearerTokenSecretRef: {name: blobs-client, key: token}
 ```
 
+The example shows both authentication modes. Loading accepts contracts bound
+to different backends, but startup refuses them with `SplitBindingUnsupported`
+(see "Connecting to an adapter"), so a running installation binds both
+contracts to one backend.
+
 `clientAuth` sets exactly one mode:
 
 - **`serviceAccountToken`** is the recommended mode for an adapter in the
@@ -2333,12 +2349,107 @@ SQLite reads nothing, and a `serviceAccountToken` adapter reads only its CA
 Secret, if any. A bearer token must have at least 32 bytes of visible ASCII,
 and a CA bundle at least one PEM certificate.
 
-Until the adapter transport exists, the controller serves both contracts only
-from embedded SQLite. After the Secrets resolve, a contract bound to an
-adapter stops startup with `AdapterTransportUnavailable`; nothing falls back to
+After the Secrets resolve, `Config.Plan` picks the one backend that serves
+both contracts: embedded SQLite or one adapter. Contracts bound to different
+backends stop startup with `SplitBindingUnsupported`; nothing falls back to
 SQLite. Every failure carries a stable reason for later status reporting:
 `InvalidConfiguration`, `SecretNotFound`, `SecretKeyMissing`, `InvalidSecret`,
-`SecretUnavailable` or `AdapterTransportUnavailable`.
+`SecretUnavailable`, `SplitBindingUnsupported`, or one of the adapter reasons
+below.
+
+### Connecting to an adapter
+
+`internal/storageclient/remote` connects the controller to an adapter.
+`remote.Open` dials a control connection and a bulk connection with
+`wire.Dial`: TLS 1.3 with the resolved CA bundle (system roots without one) and
+the server name, `<service>.<namespace>.svc` for a `serviceRef` unless
+`tls.serverName` overrides it. Per-call credentials ask their token source for
+the token on every call and require transport security: `remote.StaticToken`
+holds a resolved `bearerTokenSecretRef`, and `remote.FileToken` reads a
+`serviceAccountToken`'s projected `tokenPath`, so the kubelet's rotation takes
+effect without a restart. A token that cannot be read fails the call before
+it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
+`serviceRef`: besides the configuration check, `remote.NewOptions` refuses a
+`url` for it and `Open` refuses any target other than
+`dns:///<service>.<namespace>.svc:<port>`. `Open`
+then calls `DescribeServer` and builds `wire.NewClient` bound to the described
+dataset, the server's protocol revision, the bulk connection and the
+provider's limits. The checks run in this order, each with a stable reason:
+
+| Reason | Condition | Retried |
+| --- | --- | --- |
+| `AdapterUnavailable` | No answer to `Describe` before `--storage-adapter-connect-timeout` (default two minutes) | With backoff until the timeout; each retry also resets gRPC's reconnect backoff |
+| `AdapterTLSFailed` | The handshake failed on certificate verification, a TLS alert or a non-TLS peer | No |
+| `AdapterAuthRefused` | `Describe` returned `ErrUnauthenticated` | No |
+| `AdapterIncompatible` | `Describe` returned `ErrIncompatible`; another `ContractVersion`; a `ContractRevision` below this client's; a protocol revision below `wire.ProtocolRevision` (on a partial wire, one that does not serve every required family); `DatasetIncompatible`; no dataset ID; or no declared families | No |
+| `AdapterContractMissing` | `Describe.Contracts` lacks a contract part bound to the adapter | No |
+| `AdapterWireIncomplete` | The adapter does not declare a required family; or, with the partial wire off, the wire does not carry a family or the adapter does not declare one | No |
+
+The connection serves both contracts through one `wire.Provider`, which the
+storage client takes as `State`, `Artifacts` and `Embedded`, so the same-store
+check of `storageclient.New` holds. `Provider` embeds the `*wire.Client`, so
+every method with an RPC is the client's own method; wiregen writes
+`zz_generated.provider.go` with a stub for every contract method without one,
+returning `wire.UnservedFamilyError` (which matches `ErrIncompatible`, so callers
+treat it as permanent, never as a temporary `ErrUnavailable` they would requeue
+forever) and the tables behind `wire.UnservedFamilies(serverRevision)`. Wiring a
+family removes its stubs on the next generation. A client bound to an older
+server refuses a method newer than the server's revision with the same error.
+
+`Describe` also lists the families the adapter implements, so an adapter on the
+current revision that stubs part of the contract is refused at startup rather
+than when a stubbed method is first called. `wire.NewServer` declares each
+family on the wire whose methods its providers all implement. A provider that
+stubs methods implements `wire.PartialProvider`, whose `UnimplementedMethods`
+names them; one stubbed method withholds its whole family, and a name that is
+not a contract method fails `NewServer`. A provider's list counts only for the
+methods the server sends it: state methods go to the state provider, artifact
+methods to the artifacts provider, dataset and ownership methods to the state
+provider when there is one, and `HealthCheck` and `Describe` to both.
+`adapterkit.Serve` hands its providers to `NewServer`, so an adapter names the
+methods it stubs and never maintains a family list. A server built before the list declares
+nothing, and the controller refuses it with `AdapterIncompatible`, since it
+cannot tell what such an adapter stubs. This breaks no released adapter: every released library
+serves a protocol revision the controller already refuses. Unserved families
+are those newer than the server's revision plus those the server does not
+declare. Every family on the wire is required (`remote.RequiredFamilies`)
+except the gateway's delivery and cleanup families (`remote.OptionalFamilies`),
+which only `--gateway-enabled` uses; a family added to the wire is required
+until it is listed as optional and mapped to the feature flag that uses it.
+The client refuses a method of an undeclared family with an
+`UnservedFamilyError` without sending it.
+
+Startup on an adapter (`openControllerAdapterStore`) then:
+
+1. On a partial wire, refuses each enabled feature flag whose families are not
+   served (`--enable-ahp-api`, `--github-sign-in-enabled`,
+   `--connectors-enabled`, `--gateway-enabled`) with `AdapterWireIncomplete`.
+2. Loads the snapshot key. The managed Secret may mint one only when
+   `Describe` reports origin `new`, state `ready`, an incomplete bootstrap and
+   an empty dataset; any other dataset without a key fails closed.
+3. Activates the key. With `storageclient.Options.PartialWire`,
+   `ActivateSnapshotKey` skips and logs a sealed family the provider refuses
+   with `UnservedFamilyError`; Orka cannot have written to or read from it.
+   Without it nothing is skipped.
+4. Calls `CompleteDatasetBootstrap` over the wire when `Describe` reported the
+   bootstrap incomplete, retrying temporary failures and unknown outcomes
+   briefly, as repeating it is safe.
+5. Adds the connection as a runnable that does not need leader election. It
+   sets `orka_storage_adapter_up{contract,backend}` from a periodic health check
+   and closes both connections when the manager stops.
+
+Orka does not call `BindDataset` yet. A dataset's owning installation comes
+from `AdvanceControllerEpoch`, which records the installation on an unbound
+dataset and refuses any other installation with `ErrFenced`. The takeover's
+dataset identity, `DatasetChanged` hold and incarnation checks are unchanged.
+
+Fails closed: contracts on different backends, SQLite with an adapter, an
+incomplete wire without the flag, an adapter that declares no families or
+lacks a required one, an enabled feature whose families are missing, a dataset
+that needs a key the Secret lacks, and every refusal in the table. In the API,
+`storageHTTPError` is the one mapping from storage errors: `ErrNotReady` and
+`ErrUnavailable` answer `503` with `Retry-After`, `ErrOutcomeUnknown` answers
+`409` without one, and `UnservedFamilyError` answers `501` naming the family.
 
 ### Envelopes in the storage client
 

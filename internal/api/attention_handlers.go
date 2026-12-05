@@ -575,7 +575,7 @@ func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alp
 	}
 	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
 	if err != nil {
-		return nil, false, fiber.NewError(fiber.StatusInternalServerError, "failed to list approval events")
+		return nil, false, storageFailure(err, "failed to list approval events")
 	}
 	if !complete {
 		return nil, false, nil
@@ -878,7 +878,7 @@ func (h *Handlers) scanAttentionMonitors(c fiber.Ctx, req attentionRequest, scan
 			Cursor:    cursor,
 		})
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to list monitor workflow actions")
+			return storageFailure(err, "failed to list monitor workflow actions")
 		}
 		for i := range actions {
 			action := &actions[i]

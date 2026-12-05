@@ -2,6 +2,7 @@ package wire
 
 import (
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
@@ -46,6 +47,7 @@ type method struct {
 	since    int
 	stream   streamShape
 	contract string
+	family   string
 }
 
 func (m *method) mayChange() bool {
@@ -67,9 +69,13 @@ type ServerInfo struct {
 	LibraryVersion   string
 	AdapterName      string
 	AdapterVersion   string
+	Families         []string
 }
 
-const maxServerInfoText = 128
+const (
+	maxServerInfoText     = 128
+	maxServerInfoFamilies = 256
+)
 
 func serverInfoToWire(info ServerInfo) *storagepb.ServerInfo {
 	return &storagepb.ServerInfo{
@@ -77,6 +83,7 @@ func serverInfoToWire(info ServerInfo) *storagepb.ServerInfo {
 		LibraryVersion:   sanitizeText(info.LibraryVersion, maxServerInfoText),
 		AdapterName:      sanitizeText(info.AdapterName, maxServerInfoText),
 		AdapterVersion:   sanitizeText(info.AdapterVersion, maxServerInfoText),
+		Families:         sanitizeFamilies(info.Families),
 	}
 }
 
@@ -86,7 +93,19 @@ func serverInfoFromWire(info *storagepb.ServerInfo) ServerInfo {
 		LibraryVersion:   sanitizeText(info.GetLibraryVersion(), maxServerInfoText),
 		AdapterName:      sanitizeText(info.GetAdapterName(), maxServerInfoText),
 		AdapterVersion:   sanitizeText(info.GetAdapterVersion(), maxServerInfoText),
+		Families:         sanitizeFamilies(info.GetFamilies()),
 	}
+}
+
+func sanitizeFamilies(families []string) []string {
+	var clean []string
+	for _, family := range families[:min(len(families), maxServerInfoFamilies)] {
+		if family = sanitizeText(family, maxServerInfoText); family != "" {
+			clean = append(clean, family)
+		}
+	}
+	slices.Sort(clean)
+	return slices.Compact(clean)
 }
 
 const (

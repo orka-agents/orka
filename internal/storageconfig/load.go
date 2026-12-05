@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	yamlv3 "go.yaml.in/yaml/v3"
@@ -28,6 +29,8 @@ const DefaultStorePath = "/data/orka.db"
 
 const DefaultSQLiteSynchronous = "normal"
 
+const DefaultAdapterConnectTimeout = 2 * time.Minute
+
 const MaxFileBytes = 1 << 20
 
 var adapterURLPattern = regexp.MustCompile(`^https://[^\s@?#]+$`)
@@ -35,10 +38,12 @@ var adapterURLPattern = regexp.MustCompile(`^https://[^\s@?#]+$`)
 var serviceAccountTokenAudiencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:/@+=-]*$`)
 
 type Flags struct {
-	storeBackend      storeBackendFlag
-	StorePath         string
-	SQLiteSynchronous string
-	ConfigPath        string
+	storeBackend          storeBackendFlag
+	StorePath             string
+	SQLiteSynchronous     string
+	ConfigPath            string
+	AllowPartialWire      bool
+	AdapterConnectTimeout time.Duration
 }
 
 type storeBackendFlag struct {
@@ -71,6 +76,12 @@ func (f *Flags) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&f.ConfigPath, "storage-config", "",
 		"Path to a storage configuration file that binds each storage contract to sqlite or to a storage adapter. "+
 			"Empty binds both contracts to embedded SQLite at --store-path.")
+	fs.BoolVar(&f.AllowPartialWire, "storage-allow-partial-wire", false,
+		"Experimental: serve storage from an adapter whose orka.storage.v1 wire does not carry every contract family yet. "+
+			"Calls to a missing family fail as incompatible, and startup still refuses a feature flag whose families are missing. "+
+			"Never enable it in production.")
+	fs.DurationVar(&f.AdapterConnectTimeout, "storage-adapter-connect-timeout", DefaultAdapterConnectTimeout,
+		"How long startup keeps trying to reach a storage adapter that does not answer before the controller exits.")
 }
 
 func (f *Flags) Load() (*Config, error) {
@@ -106,6 +117,11 @@ func (f *Flags) Load() (*Config, error) {
 		cfg.Source = SourceFile
 		cfg.Path = f.ConfigPath
 	}
+	if f.AdapterConnectTimeout <= 0 {
+		return nil, invalidf("--storage-adapter-connect-timeout must be positive")
+	}
+	cfg.AllowPartialWire = f.AllowPartialWire
+	cfg.AdapterConnectTimeout = f.AdapterConnectTimeout
 	digest, err := computeDigest(cfg.Bindings)
 	if err != nil {
 		return nil, err
