@@ -46,6 +46,7 @@ type GitHubSignInConfig struct {
 	Allowed     githubauth.Allowed
 	CreateHosts bool
 	Sessions    store.AuthSessionStore
+	Invites     store.AHPStore
 	Credentials interface {
 		HostCredential(ctx context.Context, namespace, name string, horizon time.Duration) (credential.HostCredential, error)
 	}
