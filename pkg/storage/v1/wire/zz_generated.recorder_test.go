@@ -13,9 +13,28 @@ var wireMethods = []string{
 	"GetArtifact",
 	"ListArtifacts",
 	"SaveArtifact",
+	"BindSessionCleanupIdentity",
+	"CheckTaskDataFence",
 	"CheckTaskJobAuthority",
+	"ClaimOutboxProjectionRecords",
+	"CompleteOutboxProjectionRecord",
+	"CompleteSessionCleanup",
+	"CountUnsettledOutboxProjections",
 	"DeleteTaskJobRevocations",
+	"EnqueueOutboxProjectionRecord",
+	"GetOutboxProjection",
+	"GetSessionCleanupCompletion",
+	"GetSessionCleanupIdentity",
+	"GetSessionCleanupIntent",
 	"GetSessionTurnCleanupReceipt",
+	"HasSessionCleanupFenceForUID",
+	"HasSessionCleanupIntent",
+	"ListSessionCleanupIntents",
+	"ListSessionCleanupTurns",
+	"PrepareSessionCleanup",
+	"RegisterTaskDataFence",
+	"ReleaseTaskDataFence",
+	"ResolveTaskDataFence",
 	"RevokeTaskJob",
 	"SyncControllerEpochMirror",
 	"Describe",
@@ -83,10 +102,43 @@ func (p *recordingProvider) SaveArtifact(ctx context.Context, request storagev1.
 	return err
 }
 
+func (p *recordingProvider) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
+	results, err := p.called(ctx, "BindSessionCleanupIdentity", namespace, sessionName, sessionUID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CheckTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	results, err := p.called(ctx, "CheckTaskDataFence", fence)
+	_ = results
+	return err
+}
+
 func (p *recordingProvider) CheckTaskJobAuthority(ctx context.Context, identity storagev1.TaskJobIdentity) error {
 	results, err := p.called(ctx, "CheckTaskJobAuthority", identity)
 	_ = results
 	return err
+}
+
+func (p *recordingProvider) ClaimOutboxProjectionRecords(ctx context.Context, request storagev1.ClaimOutboxProjectionsRequest) ([]storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "ClaimOutboxProjectionRecords", request)
+	return resultAs[[]storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) CompleteOutboxProjectionRecord(ctx context.Context, request storagev1.CompleteOutboxProjectionRequest) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "CompleteOutboxProjectionRecord", request)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) CompleteSessionCleanup(ctx context.Context, request storagev1.CompleteSessionCleanupRequest) error {
+	results, err := p.called(ctx, "CompleteSessionCleanup", request)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CountUnsettledOutboxProjections(ctx context.Context) (int64, error) {
+	results, err := p.called(ctx, "CountUnsettledOutboxProjections")
+	return resultAs[int64](results, 0), err
 }
 
 func (p *recordingProvider) DeleteTaskJobRevocations(ctx context.Context, namespace string, taskName string, taskUID string) error {
@@ -95,9 +147,75 @@ func (p *recordingProvider) DeleteTaskJobRevocations(ctx context.Context, namesp
 	return err
 }
 
+func (p *recordingProvider) EnqueueOutboxProjectionRecord(ctx context.Context, projection *storagev1.OutboxProjection, fence storagev1.ControllerEpochFence) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "EnqueueOutboxProjectionRecord", projection, fence)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) GetOutboxProjection(ctx context.Context, id string) (*storagev1.OutboxProjection, error) {
+	results, err := p.called(ctx, "GetOutboxProjection", id)
+	return resultAs[*storagev1.OutboxProjection](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupCompletion(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupCompletion, error) {
+	results, err := p.called(ctx, "GetSessionCleanupCompletion", namespace, sessionName)
+	return resultAs[*storagev1.SessionCleanupCompletion](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string) (string, error) {
+	results, err := p.called(ctx, "GetSessionCleanupIdentity", namespace, sessionName)
+	return resultAs[string](results, 0), err
+}
+
+func (p *recordingProvider) GetSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "GetSessionCleanupIntent", namespace, sessionName)
+	return resultAs[*storagev1.SessionCleanupIntent](results, 0), err
+}
+
 func (p *recordingProvider) GetSessionTurnCleanupReceipt(ctx context.Context, namespace string, sessionName string, promptAttemptID string) (*storagev1.SessionTurnCleanupReceipt, error) {
 	results, err := p.called(ctx, "GetSessionTurnCleanupReceipt", namespace, sessionName, promptAttemptID)
 	return resultAs[*storagev1.SessionTurnCleanupReceipt](results, 0), err
+}
+
+func (p *recordingProvider) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID string) (bool, error) {
+	results, err := p.called(ctx, "HasSessionCleanupFenceForUID", sessionUID)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) HasSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (bool, error) {
+	results, err := p.called(ctx, "HasSessionCleanupIntent", namespace, sessionName)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionCleanupIntents(ctx context.Context) ([]storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "ListSessionCleanupIntents")
+	return resultAs[[]storagev1.SessionCleanupIntent](results, 0), err
+}
+
+func (p *recordingProvider) ListSessionCleanupTurns(ctx context.Context, intent storagev1.SessionCleanupIntent) ([]storagev1.SessionTurn, error) {
+	results, err := p.called(ctx, "ListSessionCleanupTurns", intent)
+	return resultAs[[]storagev1.SessionTurn](results, 0), err
+}
+
+func (p *recordingProvider) PrepareSessionCleanup(ctx context.Context, intent storagev1.SessionCleanupIntent) (*storagev1.SessionCleanupIntent, error) {
+	results, err := p.called(ctx, "PrepareSessionCleanup", intent)
+	return resultAs[*storagev1.SessionCleanupIntent](results, 0), err
+}
+
+func (p *recordingProvider) RegisterTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	results, err := p.called(ctx, "RegisterTaskDataFence", namespace, taskName)
+	return resultAs[storagev1.TaskDataFence](results, 0), resultAs[bool](results, 1), err
+}
+
+func (p *recordingProvider) ReleaseTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	results, err := p.called(ctx, "ReleaseTaskDataFence", fence)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ResolveTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	results, err := p.called(ctx, "ResolveTaskDataFence", namespace, taskName)
+	return resultAs[storagev1.TaskDataFence](results, 0), resultAs[bool](results, 1), err
 }
 
 func (p *recordingProvider) RevokeTaskJob(ctx context.Context, identity storagev1.TaskJobIdentity) error {

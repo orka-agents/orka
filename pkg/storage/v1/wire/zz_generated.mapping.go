@@ -169,6 +169,118 @@ func fromWireBindingConflictError(in *storagepb.BindingConflictError, exact bool
 	return out, err
 }
 
+func toWireClaimOutboxProjectionsRequest(in storagev1.ClaimOutboxProjectionsRequest) (*storagepb.ClaimOutboxProjectionsRequest, error) {
+	out := &storagepb.ClaimOutboxProjectionsRequest{}
+	var err error
+	if out.Fence, err = toWireControllerEpochFence(in.Fence); err != nil {
+		return nil, err
+	}
+	out.WorkerId = in.WorkerID
+	out.Limit = int64(in.Limit)
+	out.LeaseDuration = durationToWire(in.LeaseDuration)
+	if out.Now, err = timeToWire(in.Now, "ClaimOutboxProjectionsRequest.Now"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireClaimOutboxProjectionsRequest(in *storagepb.ClaimOutboxProjectionsRequest, exact bool) (storagev1.ClaimOutboxProjectionsRequest, error) {
+	var out storagev1.ClaimOutboxProjectionsRequest
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	if out.Fence, err = fromWireControllerEpochFence(in.Fence, exact); err != nil {
+		return out, err
+	}
+	out.WorkerID = in.WorkerId
+	if out.Limit, err = intFromWire(in.Limit, "ClaimOutboxProjectionsRequest.Limit"); err != nil {
+		return out, err
+	}
+	if out.LeaseDuration, err = durationFromWire(in.LeaseDuration, "ClaimOutboxProjectionsRequest.LeaseDuration"); err != nil {
+		return out, err
+	}
+	if out.Now, err = timeFromWire(in.Now, "ClaimOutboxProjectionsRequest.Now"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireCompleteOutboxProjectionRequest(in storagev1.CompleteOutboxProjectionRequest) (*storagepb.CompleteOutboxProjectionRequest, error) {
+	out := &storagepb.CompleteOutboxProjectionRequest{}
+	var err error
+	out.Id = in.ID
+	if out.Fence, err = toWireControllerEpochFence(in.Fence); err != nil {
+		return nil, err
+	}
+	out.ExpectedVersion = in.ExpectedVersion
+	out.LeaseOwner = in.LeaseOwner
+	out.OperationId = in.OperationID
+	out.OperationDigest = in.OperationDigest
+	out.NewState = string(in.NewState)
+	out.DeliveryDigest = in.DeliveryDigest
+	out.LastError = in.LastError
+	if out.AvailableAt, err = timeToWire(in.AvailableAt, "CompleteOutboxProjectionRequest.AvailableAt"); err != nil {
+		return nil, err
+	}
+	if out.UpdatedAt, err = timeToWire(in.UpdatedAt, "CompleteOutboxProjectionRequest.UpdatedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireCompleteOutboxProjectionRequest(in *storagepb.CompleteOutboxProjectionRequest, exact bool) (storagev1.CompleteOutboxProjectionRequest, error) {
+	var out storagev1.CompleteOutboxProjectionRequest
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.ID = in.Id
+	if out.Fence, err = fromWireControllerEpochFence(in.Fence, exact); err != nil {
+		return out, err
+	}
+	out.ExpectedVersion = in.ExpectedVersion
+	out.LeaseOwner = in.LeaseOwner
+	out.OperationID = in.OperationId
+	out.OperationDigest = in.OperationDigest
+	out.NewState = storagev1.OutboxProjectionState(in.NewState)
+	out.DeliveryDigest = in.DeliveryDigest
+	out.LastError = in.LastError
+	if out.AvailableAt, err = timeFromWire(in.AvailableAt, "CompleteOutboxProjectionRequest.AvailableAt"); err != nil {
+		return out, err
+	}
+	if out.UpdatedAt, err = timeFromWire(in.UpdatedAt, "CompleteOutboxProjectionRequest.UpdatedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireCompleteSessionCleanupRequest(in storagev1.CompleteSessionCleanupRequest) (*storagepb.CompleteSessionCleanupRequest, error) {
+	out := &storagepb.CompleteSessionCleanupRequest{}
+	var err error
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.OperationId = in.OperationID
+	out.OperationDigest = in.OperationDigest
+	return out, err
+}
+
+func fromWireCompleteSessionCleanupRequest(in *storagepb.CompleteSessionCleanupRequest, exact bool) (storagev1.CompleteSessionCleanupRequest, error) {
+	var out storagev1.CompleteSessionCleanupRequest
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.OperationID = in.OperationId
+	out.OperationDigest = in.OperationDigest
+	return out, err
+}
+
 func toWireConsumeMessagesRequest(in storagev1.ConsumeMessagesRequest) (*storagepb.ConsumeMessagesRequest, error) {
 	out := &storagepb.ConsumeMessagesRequest{}
 	var err error
@@ -654,6 +766,38 @@ func fromWireExecutionEventUsage(in *storagepb.ExecutionEventUsage, exact bool) 
 	return out, err
 }
 
+func toWireGatewaySessionCleanupProof(in storagev1.GatewaySessionCleanupProof) (*storagepb.GatewaySessionCleanupProof, error) {
+	out := &storagepb.GatewaySessionCleanupProof{}
+	var err error
+	out.GatewayUid = in.GatewayUID
+	out.BindingUid = in.BindingUID
+	if out.CreatedAt, err = timeToWire(in.CreatedAt, "GatewaySessionCleanupProof.CreatedAt"); err != nil {
+		return nil, err
+	}
+	if out.TerminalCutoff, err = timeToWire(in.TerminalCutoff, "GatewaySessionCleanupProof.TerminalCutoff"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireGatewaySessionCleanupProof(in *storagepb.GatewaySessionCleanupProof, exact bool) (storagev1.GatewaySessionCleanupProof, error) {
+	var out storagev1.GatewaySessionCleanupProof
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.GatewayUID = in.GatewayUid
+	out.BindingUID = in.BindingUid
+	if out.CreatedAt, err = timeFromWire(in.CreatedAt, "GatewaySessionCleanupProof.CreatedAt"); err != nil {
+		return out, err
+	}
+	if out.TerminalCutoff, err = timeFromWire(in.TerminalCutoff, "GatewaySessionCleanupProof.TerminalCutoff"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
 func toWireMessage(in storagev1.Message) (*storagepb.Message, error) {
 	out := &storagepb.Message{}
 	var err error
@@ -753,6 +897,94 @@ func fromWireOperationOutcome(in *storagepb.OperationOutcome, exact bool) (stora
 		return out, err
 	}
 	if out.RecordedAt, err = timeFromWire(in.RecordedAt, "OperationOutcome.RecordedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireOutboxProjection(in storagev1.OutboxProjection) (*storagepb.OutboxProjection, error) {
+	out := &storagepb.OutboxProjection{}
+	var err error
+	out.Id = in.ID
+	out.AggregateKind = in.AggregateKind
+	out.AggregateId = in.AggregateID
+	out.ProjectionKind = in.ProjectionKind
+	out.PayloadDigest = in.PayloadDigest
+	if out.Payload, err = rawJSONToWire(in.Payload, "OutboxProjection.Payload"); err != nil {
+		return nil, err
+	}
+	out.State = string(in.State)
+	out.Attempts = in.Attempts
+	if out.InitialAvailableAt, err = timeToWire(in.InitialAvailableAt, "OutboxProjection.InitialAvailableAt"); err != nil {
+		return nil, err
+	}
+	if out.AvailableAt, err = timeToWire(in.AvailableAt, "OutboxProjection.AvailableAt"); err != nil {
+		return nil, err
+	}
+	out.LeaseOwner = in.LeaseOwner
+	if out.LeaseExpiresAt, err = nullableTimeToWire(in.LeaseExpiresAt, "OutboxProjection.LeaseExpiresAt"); err != nil {
+		return nil, err
+	}
+	out.DeliveryDigest = in.DeliveryDigest
+	out.LastError = in.LastError
+	out.LastOperationId = in.LastOperationID
+	out.LastOperationDigest = in.LastOperationDigest
+	out.ControllerEpochName = in.ControllerEpochName
+	out.ControllerEpoch = in.ControllerEpoch
+	out.Version = in.Version
+	if out.CreatedAt, err = timeToWire(in.CreatedAt, "OutboxProjection.CreatedAt"); err != nil {
+		return nil, err
+	}
+	if out.UpdatedAt, err = timeToWire(in.UpdatedAt, "OutboxProjection.UpdatedAt"); err != nil {
+		return nil, err
+	}
+	if out.DeliveredAt, err = nullableTimeToWire(in.DeliveredAt, "OutboxProjection.DeliveredAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireOutboxProjection(in *storagepb.OutboxProjection, exact bool) (storagev1.OutboxProjection, error) {
+	var out storagev1.OutboxProjection
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.ID = in.Id
+	out.AggregateKind = in.AggregateKind
+	out.AggregateID = in.AggregateId
+	out.ProjectionKind = in.ProjectionKind
+	out.PayloadDigest = in.PayloadDigest
+	if out.Payload, err = rawJSONFromWire(in.Payload, "OutboxProjection.Payload"); err != nil {
+		return out, err
+	}
+	out.State = storagev1.OutboxProjectionState(in.State)
+	out.Attempts = in.Attempts
+	if out.InitialAvailableAt, err = timeFromWire(in.InitialAvailableAt, "OutboxProjection.InitialAvailableAt"); err != nil {
+		return out, err
+	}
+	if out.AvailableAt, err = timeFromWire(in.AvailableAt, "OutboxProjection.AvailableAt"); err != nil {
+		return out, err
+	}
+	out.LeaseOwner = in.LeaseOwner
+	if out.LeaseExpiresAt, err = nullableTimeFromWire(in.LeaseExpiresAt, "OutboxProjection.LeaseExpiresAt"); err != nil {
+		return out, err
+	}
+	out.DeliveryDigest = in.DeliveryDigest
+	out.LastError = in.LastError
+	out.LastOperationID = in.LastOperationId
+	out.LastOperationDigest = in.LastOperationDigest
+	out.ControllerEpochName = in.ControllerEpochName
+	out.ControllerEpoch = in.ControllerEpoch
+	out.Version = in.Version
+	if out.CreatedAt, err = timeFromWire(in.CreatedAt, "OutboxProjection.CreatedAt"); err != nil {
+		return out, err
+	}
+	if out.UpdatedAt, err = timeFromWire(in.UpdatedAt, "OutboxProjection.UpdatedAt"); err != nil {
+		return out, err
+	}
+	if out.DeliveredAt, err = nullableTimeFromWire(in.DeliveredAt, "OutboxProjection.DeliveredAt"); err != nil {
 		return out, err
 	}
 	return out, err
@@ -1297,6 +1529,171 @@ func fromWireSaveArtifactRequest(in *storagepb.SaveArtifactRequest, exact bool) 
 	return out, err
 }
 
+func toWireSessionCleanupBranchClaim(in storagev1.SessionCleanupBranchClaim) (*storagepb.SessionCleanupBranchClaim, error) {
+	out := &storagepb.SessionCleanupBranchClaim{}
+	var err error
+	out.Id = in.ID
+	out.ObjectUid = in.ObjectUID
+	out.ExpectedVersion = in.ExpectedVersion
+	out.ExpectedGeneration = in.ExpectedGeneration
+	out.ExpectedRepositoryId = in.ExpectedRepositoryID
+	out.ExpectedRef = in.ExpectedRef
+	out.ExpectedOwnerUid = in.ExpectedOwnerUID
+	if out.ExpectedLastVerified, err = toWireRemoteRefState(in.ExpectedLastVerified); err != nil {
+		return nil, err
+	}
+	out.ExpectedAvailability = string(in.ExpectedAvailability)
+	out.ExpectedBlockedReason = in.ExpectedBlockedReason
+	out.ExpectedPublicationId = in.ExpectedPublicationID
+	out.ExpectedRequestDigest = in.ExpectedRequestDigest
+	return out, err
+}
+
+func fromWireSessionCleanupBranchClaim(in *storagepb.SessionCleanupBranchClaim, exact bool) (storagev1.SessionCleanupBranchClaim, error) {
+	var out storagev1.SessionCleanupBranchClaim
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.ID = in.Id
+	out.ObjectUID = in.ObjectUid
+	out.ExpectedVersion = in.ExpectedVersion
+	out.ExpectedGeneration = in.ExpectedGeneration
+	out.ExpectedRepositoryID = in.ExpectedRepositoryId
+	out.ExpectedRef = in.ExpectedRef
+	out.ExpectedOwnerUID = in.ExpectedOwnerUid
+	if out.ExpectedLastVerified, err = fromWireRemoteRefState(in.ExpectedLastVerified, exact); err != nil {
+		return out, err
+	}
+	out.ExpectedAvailability = storagev1.BranchClaimAvailability(in.ExpectedAvailability)
+	out.ExpectedBlockedReason = in.ExpectedBlockedReason
+	out.ExpectedPublicationID = in.ExpectedPublicationId
+	out.ExpectedRequestDigest = in.ExpectedRequestDigest
+	return out, err
+}
+
+func toWireSessionCleanupCompletion(in storagev1.SessionCleanupCompletion) (*storagepb.SessionCleanupCompletion, error) {
+	out := &storagepb.SessionCleanupCompletion{}
+	var err error
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.SessionUid = in.SessionUID
+	out.OperationId = in.OperationID
+	out.OperationDigest = in.OperationDigest
+	if out.CompletedAt, err = timeToWire(in.CompletedAt, "SessionCleanupCompletion.CompletedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireSessionCleanupCompletion(in *storagepb.SessionCleanupCompletion, exact bool) (storagev1.SessionCleanupCompletion, error) {
+	var out storagev1.SessionCleanupCompletion
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.SessionUID = in.SessionUid
+	out.OperationID = in.OperationId
+	out.OperationDigest = in.OperationDigest
+	if out.CompletedAt, err = timeFromWire(in.CompletedAt, "SessionCleanupCompletion.CompletedAt"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireSessionCleanupIntent(in storagev1.SessionCleanupIntent) (*storagepb.SessionCleanupIntent, error) {
+	out := &storagepb.SessionCleanupIntent{}
+	var err error
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.SessionUid = in.SessionUID
+	out.ControlObjectUid = in.ControlObjectUID
+	out.ControlRequestDigest = in.ControlRequestDigest
+	out.ExpectedControlVersion = in.ExpectedControlVersion
+	out.ExpectedLeaseGeneration = in.ExpectedLeaseGeneration
+	out.ExpectedControlLastOperationId = in.ExpectedControlLastOperationID
+	out.ExpectedControlLastDigest = in.ExpectedControlLastDigest
+	if in.ExpectedVerifiedBaseline != nil {
+		if out.ExpectedVerifiedBaseline, err = toWireVerifiedBranchBaseline(*in.ExpectedVerifiedBaseline); err != nil {
+			return nil, err
+		}
+	}
+	out.LeaseName = in.LeaseName
+	out.LeaseObjectUid = in.LeaseObjectUID
+	for _, e24 := range in.BranchClaims {
+		w25, err := toWireSessionCleanupBranchClaim(e24)
+		if err != nil {
+			return nil, err
+		}
+		out.BranchClaims = append(out.BranchClaims, w25)
+	}
+	out.OperationId = in.OperationID
+	out.OperationDigest = in.OperationDigest
+	if out.PreparedAt, err = timeToWire(in.PreparedAt, "SessionCleanupIntent.PreparedAt"); err != nil {
+		return nil, err
+	}
+	if in.Gateway != nil {
+		if out.Gateway, err = toWireGatewaySessionCleanupProof(*in.Gateway); err != nil {
+			return nil, err
+		}
+	}
+	return out, err
+}
+
+func fromWireSessionCleanupIntent(in *storagepb.SessionCleanupIntent, exact bool) (storagev1.SessionCleanupIntent, error) {
+	var out storagev1.SessionCleanupIntent
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.SessionName = in.SessionName
+	out.SessionUID = in.SessionUid
+	out.ControlObjectUID = in.ControlObjectUid
+	out.ControlRequestDigest = in.ControlRequestDigest
+	out.ExpectedControlVersion = in.ExpectedControlVersion
+	out.ExpectedLeaseGeneration = in.ExpectedLeaseGeneration
+	out.ExpectedControlLastOperationID = in.ExpectedControlLastOperationId
+	out.ExpectedControlLastDigest = in.ExpectedControlLastDigest
+	if in.ExpectedVerifiedBaseline != nil {
+		var v26 storagev1.VerifiedBranchBaseline
+		if v26, err = fromWireVerifiedBranchBaseline(in.ExpectedVerifiedBaseline, exact); err != nil {
+			return out, err
+		}
+		out.ExpectedVerifiedBaseline = &v26
+	}
+	out.LeaseName = in.LeaseName
+	out.LeaseObjectUID = in.LeaseObjectUid
+	if len(in.BranchClaims) > 0 {
+		out.BranchClaims = make([]storagev1.SessionCleanupBranchClaim, 0, len(in.BranchClaims))
+	}
+	for _, e27 := range in.BranchClaims {
+		g28, err := fromWireSessionCleanupBranchClaim(e27, exact)
+		if err != nil {
+			return out, err
+		}
+		out.BranchClaims = append(out.BranchClaims, g28)
+	}
+	out.OperationID = in.OperationId
+	out.OperationDigest = in.OperationDigest
+	if out.PreparedAt, err = timeFromWire(in.PreparedAt, "SessionCleanupIntent.PreparedAt"); err != nil {
+		return out, err
+	}
+	if in.Gateway != nil {
+		var v29 storagev1.GatewaySessionCleanupProof
+		if v29, err = fromWireGatewaySessionCleanupProof(in.Gateway, exact); err != nil {
+			return out, err
+		}
+		out.Gateway = &v29
+	}
+	return out, err
+}
+
 func toWireSessionExecutionEvent(in storagev1.SessionExecutionEvent) (*storagepb.SessionExecutionEvent, error) {
 	out := &storagepb.SessionExecutionEvent{}
 	var err error
@@ -1328,8 +1725,8 @@ func toWireSessionExecutionEventFilter(in storagev1.SessionExecutionEventFilter)
 	var err error
 	out.Namespace = in.Namespace
 	out.SessionName = in.SessionName
-	for _, e24 := range in.EventTypes {
-		out.EventTypes = append(out.EventTypes, string(e24))
+	for _, e30 := range in.EventTypes {
+		out.EventTypes = append(out.EventTypes, string(e30))
 	}
 	out.AfterSeq = in.AfterSeq
 	out.Limit = int64(in.Limit)
@@ -1348,11 +1745,101 @@ func fromWireSessionExecutionEventFilter(in *storagepb.SessionExecutionEventFilt
 	if len(in.EventTypes) > 0 {
 		out.EventTypes = make([]string, 0, len(in.EventTypes))
 	}
-	for _, e25 := range in.EventTypes {
-		out.EventTypes = append(out.EventTypes, string(e25))
+	for _, e31 := range in.EventTypes {
+		out.EventTypes = append(out.EventTypes, string(e31))
 	}
 	out.AfterSeq = in.AfterSeq
 	if out.Limit, err = intFromWire(in.Limit, "SessionExecutionEventFilter.Limit"); err != nil {
+		return out, err
+	}
+	return out, err
+}
+
+func toWireSessionTurn(in storagev1.SessionTurn) (*storagepb.SessionTurn, error) {
+	out := &storagepb.SessionTurn{}
+	var err error
+	out.Id = in.ID
+	if out.Key, err = toWireSessionTurnKey(in.Key); err != nil {
+		return nil, err
+	}
+	out.PromptAttemptId = in.PromptAttemptID
+	out.RequestDigest = in.RequestDigest
+	out.UserPrompt = in.UserPrompt
+	out.State = string(in.State)
+	out.TerminalKind = string(in.TerminalKind)
+	out.TerminalContent = in.TerminalContent
+	out.FinalizationDigest = in.FinalizationDigest
+	out.NativeSessionDigest = in.NativeSessionDigest
+	out.PublicationId = in.PublicationID
+	if in.PublicationReceipt != nil {
+		if out.PublicationReceipt, err = toWirePublicationReceipt(*in.PublicationReceipt); err != nil {
+			return nil, err
+		}
+	}
+	out.ProjectionId = in.ProjectionID
+	out.ProjectionKind = in.ProjectionKind
+	out.ProjectionDigest = in.ProjectionDigest
+	if out.ProjectionAvailableAt, err = timeToWire(in.ProjectionAvailableAt, "SessionTurn.ProjectionAvailableAt"); err != nil {
+		return nil, err
+	}
+	out.ControllerEpochName = in.ControllerEpochName
+	out.ControllerEpoch = in.ControllerEpoch
+	out.Version = in.Version
+	if out.CreatedAt, err = timeToWire(in.CreatedAt, "SessionTurn.CreatedAt"); err != nil {
+		return nil, err
+	}
+	if out.FinalizedAt, err = nullableTimeToWire(in.FinalizedAt, "SessionTurn.FinalizedAt"); err != nil {
+		return nil, err
+	}
+	if out.UpdatedAt, err = timeToWire(in.UpdatedAt, "SessionTurn.UpdatedAt"); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func fromWireSessionTurn(in *storagepb.SessionTurn, exact bool) (storagev1.SessionTurn, error) {
+	var out storagev1.SessionTurn
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.ID = in.Id
+	if out.Key, err = fromWireSessionTurnKey(in.Key, exact); err != nil {
+		return out, err
+	}
+	out.PromptAttemptID = in.PromptAttemptId
+	out.RequestDigest = in.RequestDigest
+	out.UserPrompt = in.UserPrompt
+	out.State = storagev1.SessionTurnState(in.State)
+	out.TerminalKind = storagev1.SessionTurnTerminalKind(in.TerminalKind)
+	out.TerminalContent = in.TerminalContent
+	out.FinalizationDigest = in.FinalizationDigest
+	out.NativeSessionDigest = in.NativeSessionDigest
+	out.PublicationID = in.PublicationId
+	if in.PublicationReceipt != nil {
+		var v32 storagev1.PublicationReceipt
+		if v32, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
+			return out, err
+		}
+		out.PublicationReceipt = &v32
+	}
+	out.ProjectionID = in.ProjectionId
+	out.ProjectionKind = in.ProjectionKind
+	out.ProjectionDigest = in.ProjectionDigest
+	if out.ProjectionAvailableAt, err = timeFromWire(in.ProjectionAvailableAt, "SessionTurn.ProjectionAvailableAt"); err != nil {
+		return out, err
+	}
+	out.ControllerEpochName = in.ControllerEpochName
+	out.ControllerEpoch = in.ControllerEpoch
+	out.Version = in.Version
+	if out.CreatedAt, err = timeFromWire(in.CreatedAt, "SessionTurn.CreatedAt"); err != nil {
+		return out, err
+	}
+	if out.FinalizedAt, err = nullableTimeFromWire(in.FinalizedAt, "SessionTurn.FinalizedAt"); err != nil {
+		return out, err
+	}
+	if out.UpdatedAt, err = timeFromWire(in.UpdatedAt, "SessionTurn.UpdatedAt"); err != nil {
 		return out, err
 	}
 	return out, err
@@ -1417,11 +1904,11 @@ func fromWireSessionTurnCleanupReceipt(in *storagepb.SessionTurnCleanupReceipt, 
 	}
 	out.PublicationID = in.PublicationId
 	if in.PublicationReceipt != nil {
-		var v26 storagev1.PublicationReceipt
-		if v26, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
+		var v33 storagev1.PublicationReceipt
+		if v33, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
 			return out, err
 		}
-		out.PublicationReceipt = &v26
+		out.PublicationReceipt = &v33
 	}
 	out.ProjectionID = in.ProjectionId
 	out.ProjectionKind = in.ProjectionKind
@@ -1473,12 +1960,12 @@ func toWireTaskDataFence(in storagev1.TaskDataFence) (*storagepb.TaskDataFence, 
 	out.Namespace = in.Namespace
 	out.TaskName = in.TaskName
 	out.Generation = in.Generation
-	for _, e27 := range in.Jobs {
-		w28, err := toWireTaskJobIdentity(e27)
+	for _, e34 := range in.Jobs {
+		w35, err := toWireTaskJobIdentity(e34)
 		if err != nil {
 			return nil, err
 		}
-		out.Jobs = append(out.Jobs, w28)
+		out.Jobs = append(out.Jobs, w35)
 	}
 	return out, err
 }
@@ -1496,12 +1983,12 @@ func fromWireTaskDataFence(in *storagepb.TaskDataFence, exact bool) (storagev1.T
 	if len(in.Jobs) > 0 {
 		out.Jobs = make([]storagev1.TaskJobIdentity, 0, len(in.Jobs))
 	}
-	for _, e29 := range in.Jobs {
-		g30, err := fromWireTaskJobIdentity(e29, exact)
+	for _, e36 := range in.Jobs {
+		g37, err := fromWireTaskJobIdentity(e36, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Jobs = append(out.Jobs, g30)
+		out.Jobs = append(out.Jobs, g37)
 	}
 	return out, err
 }
@@ -1572,20 +2059,20 @@ func toWireUsageObservation(in storagev1.UsageObservation) (*storagepb.UsageObse
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v31 := int64(*in.InputTokens)
-		out.InputTokens = &v31
+		v38 := int64(*in.InputTokens)
+		out.InputTokens = &v38
 	}
 	if in.OutputTokens != nil {
-		v32 := int64(*in.OutputTokens)
-		out.OutputTokens = &v32
+		v39 := int64(*in.OutputTokens)
+		out.OutputTokens = &v39
 	}
 	if in.CachedInputTokens != nil {
-		v33 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v33
+		v40 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v40
 	}
 	if in.CacheWriteInputTokens != nil {
-		v34 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v34
+		v41 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v41
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
@@ -1615,26 +2102,48 @@ func fromWireUsageObservation(in *storagepb.UsageObservation, exact bool) (stora
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v35 := int64(*in.InputTokens)
-		out.InputTokens = &v35
+		v42 := int64(*in.InputTokens)
+		out.InputTokens = &v42
 	}
 	if in.OutputTokens != nil {
-		v36 := int64(*in.OutputTokens)
-		out.OutputTokens = &v36
+		v43 := int64(*in.OutputTokens)
+		out.OutputTokens = &v43
 	}
 	if in.CachedInputTokens != nil {
-		v37 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v37
+		v44 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v44
 	}
 	if in.CacheWriteInputTokens != nil {
-		v38 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v38
+		v45 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v45
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
 	if out.ObservedAt, err = timeFromWire(in.ObservedAt, "UsageObservation.ObservedAt"); err != nil {
 		return out, err
 	}
+	return out, err
+}
+
+func toWireVerifiedBranchBaseline(in storagev1.VerifiedBranchBaseline) (*storagepb.VerifiedBranchBaseline, error) {
+	out := &storagepb.VerifiedBranchBaseline{}
+	var err error
+	out.RepositoryId = in.RepositoryID
+	out.Ref = in.Ref
+	out.Sha = in.SHA
+	return out, err
+}
+
+func fromWireVerifiedBranchBaseline(in *storagepb.VerifiedBranchBaseline, exact bool) (storagev1.VerifiedBranchBaseline, error) {
+	var out storagev1.VerifiedBranchBaseline
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.RepositoryID = in.RepositoryId
+	out.Ref = in.Ref
+	out.SHA = in.Sha
 	return out, err
 }
 

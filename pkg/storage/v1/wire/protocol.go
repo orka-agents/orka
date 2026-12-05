@@ -8,7 +8,7 @@ import (
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb"
 )
 
-const ProtocolRevision = 5
+const ProtocolRevision = 6
 
 const (
 	HeaderContract      = "orka-storage-contract"
