@@ -118,6 +118,7 @@ The repository has additional GitHub Actions workflows in addition to the normal
 - `Live Copilot Proxy E2E` — runs by manual dispatch only. It exercises native `type: ai` and compatibility API paths through a live external proxy used as test infrastructure. `Agent Runtime E2E` separately executes the built-in Codex, OpenCode, Claude, and Copilot RuntimePools end to end.
 - `Live GitHub OIDC E2E` — builds the PR controller image, deploys it to Kind, authenticates to Orka with a real GitHub Actions OIDC token, and verifies `spec.requestedBy` stamping plus client provenance-tampering rejection.
 - `Gateway Live E2E` — runs on relevant pushes and pull requests or by manual dispatch. It creates a fresh Kind cluster, generates disposable TLS and bearer credentials, deploys the TLS reference adapter and deterministic echo `AgentRuntime`, and verifies invalid authentication, accepted and duplicate ingress, runtime-backed Task completion, final delivery, idempotency, and correlation metadata. It is model-free and secret-free and does not use repository or provider credentials.
+- `Storage Adapter E2E` — runs on pushes and pull requests touching the storage packages, the controller, the chart or the storage fixtures, or by manual dispatch. It runs `scripts/storage-adapter-e2e.sh`, which installs the chart in Kind with its storage bound to the test-only SQLite adapter in `test/fixtures/storageadapter` and checks Tasks, Session turns, a controller restart, an adapter outage and a wrong-audience refusal through the API. It is model-free and secret-free. See [Storage adapter E2E](testing.md#storage-adapter-e2e).
 - `Repository Monitor Smoke` — runs automatically on PRs and pushes touching monitor-relevant Go, CRD/config, worker, or dependency paths. It creates the UI embed stub and runs focused Go tests for monitor store/API/controller behavior, GitHub pull request event queueing, targeted single-PR inventory runs, read-only review task job construction, stdout result forwarding, `create_pr_monitor` repository URL and credential validation, GitHub tool `repo_url` scope enforcement, and PR review marker tooling.
 - `Live Connectors E2E` — builds the PR controller, the native AI worker, and the connectors fixture (an OIDC issuer, a fake OAuth provider with short-lived tokens, a resource API, and a scripted model) into Kind, then proves the linked-account lifecycle end to end: a person signs in through the OIDC fixture, links the fake provider (`POST /api/v1/connections`, the consent redirect, and the fragment-carried completion), a native `type: ai` Task created by that person reads through the linked token, its write parks for approval and runs once approved, the second read is served by a refreshed token because the first one expired meanwhile, another person sees no link, and disconnecting revokes the tokens and removes the Connection. It runs the controller with the fixture-only `--connectors-allow-private-endpoints` allowance (a literal acknowledgement value that the controller accepts only together with a plain-http localhost callback base) so the provider may live in the cluster. It is model-free and secret-free.
 
@@ -128,6 +129,7 @@ bash -n scripts/live-copilot-proxy-e2e.sh
 bash -n scripts/agent-runtime-e2e.sh scripts/agent-runtime-kind-e2e.sh scripts/lib/agent-runtime-kind-bootstrap.sh
 bash -n scripts/live-github-oidc-e2e.sh
 bash -n scripts/live-connectors-e2e.sh
+bash -n scripts/storage-adapter-e2e.sh
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-copilot-proxy-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/agent-runtime-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/release-qualification.yml
@@ -135,6 +137,7 @@ go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/gateway-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/repository-monitor-smoke.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-connectors-e2e.yml
+go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/storage-adapter-e2e.yml
 ```
 
 ### External workspace local proof

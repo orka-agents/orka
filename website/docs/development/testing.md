@@ -105,6 +105,55 @@ The `Repository Monitor Smoke` GitHub Actions workflow runs the same fake-GitHub
 relevant pull requests. Live model execution, publication, and GitHub rule enforcement need
 separate validation against an explicitly selected repository.
 
+### Storage adapter E2E
+
+`scripts/storage-adapter-e2e.sh` runs Orka against a separately deployed storage adapter in
+a Kind cluster it creates with `kindctl` and deletes afterwards. It builds the controller,
+the test-only SQLite adapter in `test/fixtures/storageadapter` and the deterministic external
+runtime, installs the staging Helm chart with `storage.bindings` on the
+adapter, ServiceAccount-token client authentication and
+`storage.experimental.allowPartialWire`, and then:
+
+- runs a Task and two Session turns through the deterministic runtime and reads them
+  through the API;
+- restarts the controller and reads them again;
+- scales the adapter to zero, expects the API to answer `503` with `Retry-After` and a new
+  Task to wait, then restores the adapter and expects the Task to complete;
+- checks that the adapter refuses a token issued for another audience;
+- swaps the fixture's dataset and expects a `DatasetChanged` storage recovery hold.
+
+```bash
+bash scripts/storage-adapter-e2e.sh
+STORAGE_E2E_KEEP_CLUSTER=1 bash scripts/storage-adapter-e2e.sh   # keep the cluster to debug
+```
+
+It is model-free and secret-free and needs Docker, Kind, `kubectl`, Helm, `jq`, OpenSSL
+and Go. The `Storage Adapter E2E` workflow runs it on changes to the storage packages,
+the controller, the chart, the fixtures and the script. These variables change what it
+runs:
+
+| Variable | Effect |
+| --- | --- |
+| `ORKA_IMAGE` | Controller image to install instead of building one. |
+| `ADAPTER_IMAGE` | Adapter image to deploy instead of building the fixture. |
+| `ADAPTER_MANIFEST` | Adapter manifest to apply instead of the fixture's. |
+| `STORAGE_E2E_KIND_TAG` | `kindctl` tag. The default is scoped to the run. |
+| `STORAGE_E2E_KINDCTL_BIN` | `kindctl` binary. The default is the repository's copy. |
+| `STORAGE_E2E_KEEP_CLUSTER` | `1` keeps the cluster for debugging. |
+| `STORAGE_E2E_CLEANUP_REPORT_DIR` | Directory for `kind-cleanup.json`. |
+
+An out-of-tree adapter can reuse the script against a pinned controller image with
+`ORKA_IMAGE`, `ADAPTER_IMAGE` and `ADAPTER_MANIFEST`. The script replaces `@NAME@`,
+`@NAMESPACE@`, `@IMAGE@`, `@AUDIENCE@`, `@CONTROLLER_SERVICE_ACCOUNT@` and `@DATABASE@`
+in the manifest, which must:
+
+- run a Deployment and a Service named `@NAME@`;
+- serve the storage wire on the Service's port 8443 with the certificate in Secret
+  `@NAME@-tls` (`tls.crt`, `tls.key`, `ca.crt`), issued for `@NAME@.@NAMESPACE@.svc`;
+- accept ServiceAccount tokens for `@AUDIENCE@` from `@CONTROLLER_SERVICE_ACCOUNT@` only.
+
+The dataset swap runs only against the in-tree fixture.
+
 ## Test structure
 
 ### Go tests
@@ -163,6 +212,7 @@ End-to-end tests run against a dedicated Kind cluster:
 | `.github/workflows/gateway-e2e.yml` | Focused, model-free, secret-free Gateway live E2E in Kind using generated bearer tokens, an ephemeral CA, the TLS reference adapter, and the deterministic echo runtime |
 | `.github/workflows/repository-monitor-smoke.yml` | Focused RepositoryMonitor smoke coverage for store CRUD, API handlers, pull request event handling, targeted single-PR inventory runs, controller queue/review flow, blocked status counts, read-only review task job building, result stdout forwarding, `create_pr_monitor` repository URL and credential validation, GitHub tool `repo_url` scope enforcement, and PR review marker tooling |
 | `.github/workflows/security-scan-e2e.yml` / `scripts/security-scan-e2e.sh` | Secret-free repository security scan Kind validation against pinned `sozercan/nodejs-goof` using the real mapper, deterministic fake Codex analyzer, v2 finding ingestion/drop diagnostics, threat-model rejection, idempotent rescan, and HITL no-auto-patch gating |
+| `.github/workflows/storage-adapter-e2e.yml` / `scripts/storage-adapter-e2e.sh` | Model-free, secret-free Kind run of Orka on a separately deployed storage adapter: Tasks and Session turns through the API, controller restart, adapter outage and recovery, wrong-audience refusal and a dataset swap. See [Storage adapter E2E](#storage-adapter-e2e) |
 | `test/e2e/tools_test.go` | Built-in tools (including `web_fetch`, `file_write`) and custom Tool CRD |
 | `test/e2e/scheduled_task_test.go` | Cron scheduling, suspend, `concurrencyPolicy: Forbid`, history-limit cleanup |
 | `test/e2e/task_lifecycle_test.go` | Timeout/retry/cancel plus session serialization and lock release |
