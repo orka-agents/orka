@@ -432,6 +432,31 @@ func runGatewayEvents(t *testing.T, newProvider StateFactory) {
 		require.Len(t, session.Messages, 1)
 	})
 
+	t.Run("an empty frozen tool policy allows no tools", func(t *testing.T) {
+		for _, policy := range []struct {
+			name  string
+			tools []string
+		}{{name: "nil", tools: nil}, {name: "empty", tools: []string{}}} {
+			t.Run(policy.name, func(t *testing.T) {
+				p := newProvider(t)
+				event := gatewayEvent(now, eventsTenant, "deny-all-"+policy.name)
+				admitGateway(t, p, event)
+				_, err := p.ClaimNextGatewayEvent(t.Context(), event.Namespace, "owner-a", now, time.Minute)
+				require.NoError(t, err)
+				frozen, err := p.FreezeGatewayEventTaskRuntimeAllowedTools(t.Context(), event.Namespace, event.ID, "owner-a", policy.tools, now)
+				require.NoError(t, err)
+				require.True(t, frozen.TaskPolicyFrozen)
+				require.Empty(t, frozen.TaskAllowedTools)
+				stored, err := p.GetGatewayEvent(t.Context(), event.Namespace, event.ID)
+				require.NoError(t, err)
+				require.True(t, stored.TaskPolicyFrozen, "a frozen policy that allows no tools stays frozen")
+				require.Empty(t, stored.TaskAllowedTools)
+				_, err = p.FreezeGatewayEventTaskRuntimeAllowedTools(t.Context(), event.Namespace, event.ID, "owner-a", []string{"tool"}, now)
+				require.ErrorIs(t, err, storagev1.ErrConflict, "the first frozen tool policy wins")
+			})
+		}
+	})
+
 	t.Run("claims are leased and fenced by owner", func(t *testing.T) {
 		p := newProvider(t)
 		event := gatewayEvent(now, eventsTenant, "claim")

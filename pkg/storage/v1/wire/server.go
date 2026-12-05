@@ -369,11 +369,19 @@ func (s *Server) intercept(ctx context.Context, req any, info *grpc.UnaryServerI
 	}
 	defer release()
 	ctx = callCtx
-	if message, ok := req.(proto.Message); ok && hasUnknownFields(message.ProtoReflect()) {
-		if isDescribe {
-			_ = grpc.SetHeader(ctx, s.responseHeader(served))
+	if message, ok := req.(proto.Message); ok {
+		if hasUnknownFields(message.ProtoReflect()) {
+			if isDescribe {
+				_ = grpc.SetHeader(ctx, s.responseHeader(served))
+			}
+			return nil, unsupportedFieldStatus()
 		}
-		return nil, unsupportedFieldStatus()
+		if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+			if isDescribe {
+				_ = grpc.SetHeader(ctx, s.responseHeader(served))
+			}
+			return nil, validationStatus("the request field " + field + " " + problem)
+		}
 	}
 	ctx = context.WithValue(ctx, interceptedCall{}, s)
 	resp, err = handler(ctx, req)
@@ -468,8 +476,13 @@ func (s *checkedStream) RecvMsg(message any) error {
 	if err := withinCall(s.ctx, func() error { return s.ServerStream.RecvMsg(message) }); err != nil {
 		return streamError(s.ctx, err)
 	}
-	if decoded, ok := message.(proto.Message); ok && hasUnknownFields(decoded.ProtoReflect()) {
-		return unsupportedFieldStatus()
+	if decoded, ok := message.(proto.Message); ok {
+		if hasUnknownFields(decoded.ProtoReflect()) {
+			return unsupportedFieldStatus()
+		}
+		if field, problem, forbidden := firstForbiddenString(decoded.ProtoReflect()); forbidden {
+			return validationStatus("the request field " + field + " " + problem)
+		}
 	}
 	if !s.headerSent {
 		header, _ := metadata.FromIncomingContext(s.ctx)
@@ -625,8 +638,8 @@ func decodeHeader(header metadata.MD, key, what string, message proto.Message) (
 		return false, errorStatus(codes.InvalidArgument, ReasonUnsupportedField,
 			"the "+what+" carries a field this storage server does not know", nil)
 	}
-	if field, invalid := firstInvalidString(message.ProtoReflect()); invalid {
-		return false, validationStatus("the " + what + " field " + field + " is not valid UTF-8")
+	if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+		return false, validationStatus("the " + what + " field " + field + " " + problem)
 	}
 	return true, nil
 }

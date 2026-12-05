@@ -1649,8 +1649,8 @@ func (s *Store) ListDroppedFindings(ctx context.Context, filter store.DroppedFin
 		args = append(args, filter.Reason)
 	}
 	if filter.ReasonContains != "" {
-		query.WriteString(` AND reason LIKE ?`)
-		args = append(args, "%"+filter.ReasonContains+"%")
+		query.WriteString(` AND lower(reason) LIKE ? ESCAPE '\'`)
+		args = append(args, containsPattern(filter.ReasonContains))
 	}
 	query.WriteString(` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
 	args = append(args, filter.Limit, offset)

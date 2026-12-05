@@ -719,8 +719,11 @@ func (s *Store) freezeGatewayEventTaskRuntimeAllowedToolsWrite(
 	allowedTools []string,
 	now time.Time,
 ) (*store.GatewayEvent, error) {
-	if strings.TrimSpace(owner) == "" || allowedTools == nil {
-		return nil, store.ValidationErrorf("claim owner and explicit allowedTools are required")
+	if strings.TrimSpace(owner) == "" {
+		return nil, store.ValidationErrorf("claim owner is required")
+	}
+	if allowedTools == nil {
+		allowedTools = []string{}
 	}
 	encoded, err := json.Marshal(allowedTools)
 	if err != nil {
