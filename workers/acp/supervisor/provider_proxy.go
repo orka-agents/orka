@@ -127,6 +127,7 @@ type providerProxySession struct {
 	basePath   string
 
 	mu                              sync.Mutex
+	upstreamDetailRedactor          *credentialRedactor
 	activePromptID                  string
 	leaseExpiresAt                  time.Time
 	leaseVersion                    uint64
@@ -701,7 +702,26 @@ func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCo
 	}
 	s.lastFailureSeq = seq
 	s.lastUpstreamStatus = statusCode
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
+}
+
+func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) string {
+	credential := string(s.credential)
+	values := []string{credential, openCodeServerPassword(credential)}
+	if s.proxy != nil {
+		values = append(values, string(s.proxy.upstreamToken))
+	}
+	text := newCredentialRedactor(values...).replace(printableProviderUpstreamText(detail))
+	return sanitizeProviderUpstreamDetail(s.upstreamDetailRedactor.replace(text))
+}
+
+func (s *providerProxySession) redactUpstreamDetailWith(redactor *credentialRedactor) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upstreamDetailRedactor = redactor
 }
 
 func (s *providerProxySession) attachInferenceFailureDetail(promptID string, class providerRequestClass, seq uint64, detail string) {
@@ -713,7 +733,7 @@ func (s *providerProxySession) attachInferenceFailureDetail(promptID string, cla
 	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq != seq || s.lastUpstreamDetail != "" {
 		return
 	}
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
 }
 
 func (s *providerProxySession) markInferenceResponseStarted(promptID string, class providerRequestClass, now time.Time) {
@@ -738,21 +758,32 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
+type providerUpstreamFailure struct {
+	inferenceSeq uint64
+	status       int
+	detail       string
+}
+
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
+	failure, failed := s.unrecoveredUpstreamFailure(promptID)
+	return failed, failure.status, failure.detail
+}
+
+func (s *providerProxySession) unrecoveredUpstreamFailure(promptID string) (providerUpstreamFailure, bool) {
 	if s == nil {
-		return false, 0, ""
+		return providerUpstreamFailure{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq == 0 || s.lastFailureSeq < s.lastSuccessSeq {
-		return false, 0, ""
+		return providerUpstreamFailure{}, false
 	}
-	return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	return providerUpstreamFailure{inferenceSeq: s.lastFailureSeq, status: s.lastUpstreamStatus, detail: s.lastUpstreamDetail}, true
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
 
-func sanitizeProviderUpstreamDetail(detail string) string {
+func printableProviderUpstreamText(detail string) string {
 	var printable strings.Builder
 	for _, r := range detail {
 		switch {
@@ -762,7 +793,11 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 			printable.WriteRune(r)
 		}
 	}
-	fields := strings.Fields(printable.String())
+	return printable.String()
+}
+
+func sanitizeProviderUpstreamDetail(detail string) string {
+	fields := strings.Fields(printableProviderUpstreamText(detail))
 	kept := fields[:0]
 	for _, field := range fields {
 		if strings.Contains(field, providerProxyPathPrefix) {
@@ -828,15 +863,20 @@ func (w *deliveredSSEWriter) Write(p []byte) (int, error) {
 }
 
 type prefixCapture struct {
-	limit  int
-	buffer []byte
+	limit     int
+	buffer    []byte
+	truncated bool
 }
 
 func (c *prefixCapture) Write(p []byte) (int, error) {
-	if room := c.limit - len(c.buffer); room > 0 {
-		c.buffer = append(c.buffer, p[:min(room, len(p))]...)
-	}
+	stored := min(c.limit-len(c.buffer), len(p))
+	c.buffer = append(c.buffer, p[:stored]...)
+	c.truncated = c.truncated || stored < len(p)
 	return len(p), nil
+}
+
+func (c *prefixCapture) holdsWholeBody() bool {
+	return !c.truncated
 }
 
 func requestHasCredential(r *http.Request, expected []byte) bool {
@@ -1016,7 +1056,7 @@ func (s *providerProxySession) forwardProviderRequest(
 					timer := time.AfterFunc(time.Until(deadline), result.cancel)
 					defer timer.Stop()
 					result.Header.Del("Content-Length")
-					result.Body = codexRetryErrorBody{result.Body, result.ctx}
+					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, incomplete: result.incompleteSnapshot}
 					writer := http.NewResponseController(w)
 					writeBudget := max(0, time.Until(deadline)) + codexErrorWriteGrace
 					_ = writer.SetWriteDeadline(time.Now().Add(writeBudget))
@@ -1178,7 +1218,8 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	recordIncompleteStream := func() {
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream ended before a terminal success event")
 	}
-	if upstreamFailed {
+	retryBody, _ := response.Body.(*codexRetryErrorBody)
+	if upstreamFailed && err == nil && capture.holdsWholeBody() && (retryBody == nil || !retryBody.incomplete) {
 		session.attachInferenceFailureDetail(promptID, requestClass, seq, providerUpstreamErrorDetail(capture.buffer))
 	}
 	if err != nil {
