@@ -166,11 +166,15 @@ func parseBlobHeader(header metadata.MD) (blobHeader, error) {
 	if len(sizes) != 1 || len(digests) != 1 {
 		return blobHeader{}, fmt.Errorf("%w: the stream must declare its blob size and digest once", errBlobFraming)
 	}
-	size, err := strconv.ParseInt(sizes[0], 10, 64)
+	return parseBlobValues(sizes[0], digests[0])
+}
+
+func parseBlobValues(sizeValue, digestValue string) (blobHeader, error) {
+	size, err := strconv.ParseInt(sizeValue, 10, 64)
 	if err != nil || size < 0 {
 		return blobHeader{}, fmt.Errorf("%w: the declared blob size is invalid", errBlobFraming)
 	}
-	digest, err := hex.DecodeString(digests[0])
+	digest, err := hex.DecodeString(digestValue)
 	if err != nil || len(digest) != sha256.Size {
 		return blobHeader{}, fmt.Errorf("%w: the declared blob digest is invalid", errBlobFraming)
 	}

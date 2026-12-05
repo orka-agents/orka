@@ -598,3 +598,69 @@ func TestGenerationStreamsNestedNativeSessionBlobs(t *testing.T) {
 			shapes["CreateSessionTurnRecord"])
 	}
 }
+
+func blobBytesField(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	field := &descriptorpb.FieldDescriptorProto{Name: new(name), Number: new(number),
+		JsonName: new(name), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+		Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()}
+	setBlob(field, true)
+	return field
+}
+
+const artifactCreatedAt = "\tCreatedAt   time.Time `json:\"createdAt\"`\n}\n\ntype PlanState struct"
+
+func TestGenerationStreamsItemBlobs(t *testing.T) {
+	contract, err := loadContract(editedContract(t, artifactCreatedAt,
+		"\tCreatedAt   time.Time `json:\"createdAt\"`\n\tPayload []byte `json:\"payload\"`\n}\n\ntype PlanState struct"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		metadata := message(t, protos, "artifacts.proto", "ArtifactMetadata")
+		metadata.Field = append(metadata.Field, blobBytesField("payload", 5))
+	})
+	bulk := func(name string) (storagev1.MethodInfo, bool) {
+		info, ok := storagev1.LookupMethod(name)
+		if name == "ListArtifacts" {
+			info.Class = storagev1.CallBulk
+		}
+		return info, ok
+	}
+	m, err := buildModel(contract, bulk, files, currentRevision(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list *rpcMethod
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if method.name == "ListArtifacts" {
+				list = method
+			}
+		}
+	}
+	if list == nil || list.stream != streamList || !list.itemBlobs {
+		t.Fatalf("ListArtifacts does not stream a list whose items carry blobs: %+v", list)
+	}
+	outputs, err := render(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service := string(outputs["zz_generated.service.go"]); !strings.Contains(service,
+		"return client.bulk.artifacts.ListArtifacts(ctx, wireRequest, opts...)") {
+		t.Error("the client does not stream ListArtifacts on the bulk connection")
+	}
+}
+
+func TestGenerationFailsOnInconsistentItemBlobs(t *testing.T) {
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		metadata := message(t, protos, "artifacts.proto", "ArtifactMetadata")
+		metadata.Field = append(metadata.Field, blobBytesField("payload", 5), blobBytesField("checksum", 6))
+		response := message(t, protos, "artifacts.proto", "ListArtifactsResponse")
+		response.Field = append(response.Field, blobBytesField("extra", 2))
+	})
+	expectProblem(t, testContractDir, files,
+		"orka.storage.v1.Artifacts.ListArtifacts: the items of orka.storage.v1.ListArtifactsResponse.artifacts "+
+			"carry 2 blob fields; an item carries at most one",
+		"orka.storage.v1.Artifacts.ListArtifacts streams blobs in its lists' items, but the method catalog gives class",
+		"orka.storage.v1.Artifacts.ListArtifacts has 0 blob fields in its request and 1 in its response")
+}
