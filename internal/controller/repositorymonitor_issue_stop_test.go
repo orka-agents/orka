@@ -1,0 +1,166 @@
+package controller
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+func TestRepositoryMonitorIssueStopCancelsWorkOnTargetsInventorySkips(t *testing.T) {
+	cases := []struct {
+		name  string
+		issue string
+	}{
+		{name: "closed issue", issue: `{"number":77,"title":"Done","state":"closed","labels":[]}`},
+		{name: "excluded issue", issue: `{"number":77,"title":"Parked","state":"open","labels":[{"name":"wontfix"}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			monitorStore := setupControllerSQLiteStore(t)
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.issue))
+			}))
+			t.Cleanup(server.Close)
+			monitor, secret := repositoryMonitorInventoryTestObjects("issue-stop")
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.Targets.Issues.ExcludeLabels = []string{"wontfix"}
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "active-implementation", Namespace: defaultNS, Labels: map[string]string{
+				labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
+				labels.LabelGitHubTarget:      labels.SelectorValue(repositoryMonitorIssueKind),
+				labels.LabelGitHubNumber:      labels.SelectorValue("77"),
+			}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(append(repositoryMonitorControllerObjects(monitor, secret), task)...).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+			if err := monitorStore.UpsertMonitorItem(ctx, &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "77", Number: 77, State: repositoryMonitorItemStateOpen, WorkflowPhase: repositoryMonitorIssuePhaseImplementationQueued}); err != nil {
+				t.Fatalf("UpsertMonitorItem() error = %v", err)
+			}
+			activeActionID := "wa-active-implementation"
+			if err := monitorStore.CreateWorkAction(ctx, &store.WorkAction{ID: activeActionID, MonitorNamespace: defaultNS, MonitorName: monitor.Name, TargetKind: repositoryMonitorIssueKind, TargetNumber: 77,
+				DesiredAction: repositoryMonitorIssueActionImplementation, DedupeKey: "active-implementation", Status: repositoryMonitorWorkActionStatusRunning, CreatedAt: time.Now()}); err != nil {
+				t.Fatalf("CreateWorkAction() error = %v", err)
+			}
+			command := &store.CommandEvent{ID: "cmd-stop-issue", MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77, Intent: repositoryMonitorCommandIntentStop, Status: "accepted", CreatedAt: time.Now()}
+			if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+				t.Fatalf("CreateCommandEvent() error = %v", err)
+			}
+			run := &store.MonitorRun{ID: "run-stop-issue", MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 77}
+			if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, run, "orka-agents", "orka"); err != nil {
+				t.Fatalf("processIssueInventoryRun() error = %v", err)
+			}
+
+			var currentTask corev1alpha1.Task
+			if err := cl.Get(ctx, types.NamespacedName{Namespace: defaultNS, Name: task.Name}, &currentTask); err != nil {
+				t.Fatalf("Get task error = %v", err)
+			}
+			if currentTask.Status.Phase != corev1alpha1.TaskPhaseCancelled {
+				t.Fatalf("task phase = %q, want the stop to cancel it", currentTask.Status.Phase)
+			}
+			active, err := monitorStore.GetWorkAction(ctx, defaultNS, activeActionID)
+			if err != nil || store.IsRepositoryMonitorWorkActionActive(active.Status) {
+				t.Fatalf("active action = %#v err = %v, want it cancelled", active, err)
+			}
+			stop, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentStop))
+			if err != nil || stop.Status != repositoryMonitorWorkActionStatusSucceeded {
+				t.Fatalf("stop action = %#v err = %v, want succeeded", stop, err)
+			}
+			item, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "77")
+			if err != nil || item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+				t.Fatalf("item = %#v err = %v, want it stopped by the command", item, err)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorIssueStopBeforeFirstInventoryBlocksLaterWork(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	openIssue := `{"number":78,"title":"New","state":"open","labels":[]}`
+	cases := []struct {
+		name        string
+		issueAtStop string
+	}{
+		{name: "open issue", issueAtStop: openIssue},
+		{name: "closed issue later reopened", issueAtStop: `{"number":78,"title":"New","state":"closed","labels":[]}`},
+		{name: "excluded issue later unlabelled", issueAtStop: `{"number":78,"title":"New","state":"open","labels":[{"name":"wontfix"}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := tc.issueAtStop
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/issues") {
+					if strings.Contains(issue, `"state":"open"`) {
+						_, _ = w.Write([]byte("[" + issue + "]"))
+						return
+					}
+					_, _ = w.Write([]byte("[]"))
+					return
+				}
+				_, _ = w.Write([]byte(issue))
+			}))
+			t.Cleanup(server.Close)
+			monitorStore := setupControllerSQLiteStore(t)
+			monitor, secret := repositoryMonitorInventoryTestObjects("issue-stop-first")
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.Targets.Issues.ExcludeLabels = []string{"wontfix"}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+			runCommand := func(id, intent string) {
+				t.Helper()
+				command := &store.CommandEvent{ID: id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 78, CommentID: id, Command: intent, Intent: intent, Status: "accepted", CreatedAt: time.Now()}
+				if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+					t.Fatalf("CreateCommandEvent() error = %v", err)
+				}
+				run := &store.MonitorRun{ID: "run-" + id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 78}
+				if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, run, "orka-agents", "orka"); err != nil {
+					t.Fatalf("processIssueInventoryRun(%s) error = %v", intent, err)
+				}
+			}
+
+			runCommand("cmd-stop-first", repositoryMonitorCommandIntentStop)
+			item, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "78")
+			if err != nil || item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+				t.Fatalf("item = %#v err = %v, want the stop persisted before any work", item, err)
+			}
+			scheduled := &store.MonitorRun{ID: "run-scheduled", MonitorNamespace: defaultNS, MonitorName: monitor.Name}
+			if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, scheduled, "orka-agents", "orka"); err != nil {
+				t.Fatalf("scheduled processIssueInventoryRun() error = %v", err)
+			}
+
+			issue = openIssue
+			runCommand("cmd-plan-after-stop", repositoryMonitorCommandIntentPlan)
+			plan, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID("cmd-plan-after-stop", repositoryMonitorCommandActionKind(repositoryMonitorCommandIntentPlan)))
+			if err != nil || plan.Status != repositoryMonitorWorkActionStatusBlocked || plan.BlockedReason != repositoryMonitorIssueSkipStoppedByCommand {
+				t.Fatalf("plan action = %#v err = %v, want it blocked until a resume", plan, err)
+			}
+		})
+	}
+}
