@@ -297,10 +297,9 @@ func TestRepositoryMonitorIssueCommandWithoutAgentIsBlocked(t *testing.T) {
 		requirePlan bool
 		wantAction  string
 		wantSkip    string
-		wantEvent   bool
 	}{
 		{name: "implement without implementer", requirePlan: false, wantAction: repositoryMonitorIssueActionImplementation, wantSkip: "missing_agent_" + repositoryMonitorIssueActionImplementation},
-		{name: "implement without planner", requirePlan: true, wantAction: repositoryMonitorIssueActionPlan, wantSkip: "missing_agent_" + repositoryMonitorIssueActionPlan, wantEvent: true},
+		{name: "implement without planner", requirePlan: true, wantAction: repositoryMonitorIssueActionPlan, wantSkip: "missing_agent_" + repositoryMonitorIssueActionPlan},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -327,13 +326,9 @@ func TestRepositoryMonitorIssueCommandWithoutAgentIsBlocked(t *testing.T) {
 			if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != tt.wantSkip {
 				t.Fatalf("work action = %+v err=%v, want blocked with %s", action, err, tt.wantSkip)
 			}
-			if tt.wantEvent {
-				blocked := repositoryMonitorTestEvents(t, monitorStore, monitor, "issue_action_blocked")
-				if len(blocked) != 1 || !strings.Contains(blocked[0].Summary, "no agent configured") {
-					t.Fatalf("issue_action_blocked events = %+v, want one naming the missing agent", blocked)
-				}
-			} else if allEvents := repositoryMonitorTestEvents(t, monitorStore, monitor, ""); len(allEvents) != 0 {
-				t.Fatalf("monitor events = %+v, want none when implementer is missing", allEvents)
+			blocked := repositoryMonitorTestEvents(t, monitorStore, monitor, "issue_action_blocked")
+			if len(blocked) != 1 || !strings.Contains(blocked[0].MetadataJSON, `"reason":"`+tt.wantSkip+`"`) {
+				t.Fatalf("issue_action_blocked events = %+v, want one with reason %s", blocked, tt.wantSkip)
 			}
 			if tasks := repositoryMonitorTestTaskCount(t, reconciler); tasks != 0 {
 				t.Fatalf("blocked issue command created %d Tasks", tasks)

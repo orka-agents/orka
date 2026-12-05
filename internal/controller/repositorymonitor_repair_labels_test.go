@@ -238,6 +238,7 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 		wantHandled bool
 		wantIntent  string
 		wantSkip    string
+		wantPolicy  string
 	}{
 		{
 			name:   "fix label waits for the head review",
@@ -349,6 +350,18 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 			github:      (&repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{"head31": {"tests": "failure"}, "base31": {"tests": "success"}}}).labeled("maintainer", "orka:fix-ci").unlabeled("maintainer", "orka:fix-ci").labeled("triager", "orka:fix-ci"),
 			wantHandled: true,
 			wantSkip:    repositoryMonitorRepairSkipLabelActorNotPermitted,
+			wantPolicy:  "spec.triggers.github.labels.requireActorPermission=write",
+		},
+		{
+			name:   "label added by a writer outside the permission allowlist is refused",
+			labels: []string{"orka:fix-ci"},
+			github: (&repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{"head31": {"tests": "failure"}, "base31": {"tests": "success"}}}).labeled("maintainer", "orka:fix-ci"),
+			mutate: func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Policy.AllowedRepositoryPermissions = []string{"admin"}
+			},
+			wantHandled: true,
+			wantSkip:    repositoryMonitorRepairSkipLabelActorNotPermitted,
+			wantPolicy:  "spec.policy.allowedRepositoryPermissions",
 		},
 		{
 			name:   "fix label ignores a review from before validation was configured",
@@ -394,6 +407,7 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 			github:      (&repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{"head31": {"tests": "failure"}, "base31": {"tests": "success"}}}).labeled("github-actions[bot]", "orka:fix-ci"),
 			wantHandled: true,
 			wantSkip:    repositoryMonitorRepairSkipLabelActorNotPermitted,
+			wantPolicy:  "spec.triggers.github.labels.requireActorPermission=write",
 		},
 	}
 	for _, tt := range tests {
@@ -471,6 +485,10 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 				events, _, err := monitorStore.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorEventRepairRefused, Limit: 5})
 				if err != nil || len(events) != 1 || !strings.Contains(events[0].Summary, tt.wantSkip) {
 					t.Fatalf("refusal events = %+v err=%v, want one naming %s", events, err, tt.wantSkip)
+				}
+				policy, _ := repositoryMonitorTestEventMetadata(t, events[0])[store.RepositoryMonitorEventPolicyField].(string)
+				if tt.wantSkip == repositoryMonitorRepairSkipLabelActorNotPermitted && policy != tt.wantPolicy {
+					t.Fatalf("refusal policy = %q, want %q", policy, tt.wantPolicy)
 				}
 			}
 		})
@@ -874,7 +892,7 @@ func TestRepositoryMonitorPolicyRepairRecheckLeavesExplicitCommandsAlone(t *test
 	monitor := &corev1alpha1.RepositoryMonitor{Spec: repositoryMonitorRepairLabelsTestSpec()}
 	pr := repositoryMonitorPullRequest{Number: 31, State: "open", BaseBranch: "main", HeadSHA: "head31", Labels: []string{"orka:review"}}
 	command := &store.CommandEvent{Source: "api", Intent: repositoryMonitorCommandIntentFixCI}
-	reason, err := (&RepositoryMonitorReconciler{}).repositoryMonitorPolicyRepairWithdrawnReason(context.Background(), monitor, command, "orka-agents", "orka", pr)
+	reason, _, err := (&RepositoryMonitorReconciler{}).repositoryMonitorPolicyRepairWithdrawnReason(context.Background(), monitor, command, "orka-agents", "orka", pr)
 	if err != nil || reason != "" {
 		t.Fatalf("reason = %q err=%v, want explicit commands unaffected", reason, err)
 	}
