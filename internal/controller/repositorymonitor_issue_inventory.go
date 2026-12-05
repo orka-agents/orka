@@ -98,6 +98,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	if !monitor.Spec.Targets.Issues.Enabled {
 		return 0, 0, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, 0, "", "inventory_skipped", "Issue monitoring is disabled", nil)
 	}
+	if stopped, err := r.stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx, monitor, run); err != nil || stopped {
+		return 0, 0, 0, err
+	}
 	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
 		return 0, 0, 0, err
@@ -250,6 +253,29 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	return selected, createdTasks, skipped, nil
 }
 
+func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) (bool, error) {
+	if run == nil || strings.TrimSpace(run.CommandEventID) == "" || run.TargetKind != repositoryMonitorIssueKind || run.TargetNumber == 0 {
+		return false, nil
+	}
+	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
+	if errorsIsStoreNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if command.Intent != repositoryMonitorCommandIntentStop {
+		return false, nil
+	}
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprintf("%d", run.TargetNumber))
+	if errorsIsStoreNotFound(err) {
+		item = &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: fmt.Sprintf("%d", run.TargetNumber), Number: run.TargetNumber}
+	} else if err != nil {
+		return false, err
+	}
+	return true, r.stopRepositoryMonitorIssueTarget(ctx, monitor, run, command, item)
+}
+
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueTargetCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, reason string) error {
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
 	if err != nil {
@@ -295,7 +321,7 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		if _, ok := seenKeys[item.ItemKey]; ok {
 			continue
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope && item.SkipReason == repositoryMonitorSkipReasonMissing {
+		if item.State == repositoryMonitorItemStateOutOfScope && (item.SkipReason == repositoryMonitorSkipReasonMissing || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand) {
 			continue
 		}
 		if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, &item, repositoryMonitorSkipReasonMissing); err != nil {
@@ -304,7 +330,9 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		item.State = repositoryMonitorItemStateOutOfScope
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = repositoryMonitorSkipReasonMissing
+		if item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+			item.SkipReason = repositoryMonitorSkipReasonMissing
+		}
 		if err := r.Store.UpsertMonitorItem(ctx, &item); err != nil {
 			return err
 		}
