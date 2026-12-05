@@ -1,0 +1,83 @@
+/*
+Copyright (c) 2026.
+
+MIT License - see LICENSE file for details.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+const acpInvalidRuntimeProfileReason corev1alpha1.TaskExecutionReason = "InvalidRuntimeProfile"
+
+func (r *TaskReconciler) checkBuiltInRuntimeServedByProviderProxy(agent *corev1alpha1.Agent, path agentExecutionPath) error {
+	if path != agentExecutionPathACP || agent == nil || agent.Spec.Runtime == nil {
+		return nil
+	}
+	return checkRuntimeTypeServedByProviderProxy(r.ACPProviderProxyEntraIdentity, agent.Name, agent.Spec.Runtime.Type)
+}
+
+func checkBoundRuntimeServedByProviderProxy(entraIdentity string, binding *corev1alpha1.AgentExecutionBinding) error {
+	if binding == nil || binding.Backend != corev1alpha1.AgentExecutionBackendRuntimePool {
+		return nil
+	}
+	agentName := ""
+	if binding.Agent != nil {
+		agentName = binding.Agent.Name
+	}
+	return checkRuntimeTypeServedByProviderProxy(entraIdentity, agentName, binding.RuntimeType)
+}
+
+func checkRuntimeTypeServedByProviderProxy(entraIdentity, agentName string, runtimeType corev1alpha1.AgentRuntimeType) error {
+	if entraIdentity == "" || runtimeType != corev1alpha1.AgentRuntimeClaude {
+		return nil
+	}
+	return fmt.Errorf("agent %q uses the claude runtime, but the provider auth proxy authenticates to Azure OpenAI with Entra "+
+		"(--acp-provider-proxy-entra-identity), which does not serve the Anthropic Messages API that Claude calls; "+
+		"use the codex, copilot or opencode runtime", agentName)
+}
+
+func (d *ACPDispatcher) settleProviderProxyIncompatibleTask(ctx context.Context, task *corev1alpha1.Task, message string) error {
+	attemptID, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		return err
+	}
+	fence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return err
+	}
+	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		return err
+	}
+	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) {
+		return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+	}
+	if !acpTaskExecutionBeforeSubmission(corev1alpha1.TaskExecutionState(attempt.ExecutionState)) {
+		return fmt.Errorf("%w: prompt attempt %s is past pre-admission", store.ErrConflict, attemptID)
+	}
+	_, complete, err := d.prepareReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	if err != nil || !complete {
+		return err
+	}
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "provider-proxy-incompatible", acpInvalidRuntimeProfileReason, message); err != nil {
+		return err
+	}
+	return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+}
+
+func (d *ACPDispatcher) projectProviderProxyAdmissionFailure(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {
+	if !acpTaskHasRestoredSourceIdentityBinding(task) {
+		reconciler := TaskReconciler{Client: d.Client, APIReader: d.APIReader, DurableControlStore: d.Store, ControllerEpochManager: d.Epochs}
+		if handled, _, err := reconciler.reconcileDurableACPPlanningFailure(ctx, task); handled || err != nil {
+			return err
+		}
+	}
+	return d.recoverStaleTask(ctx, task, fence)
+}
