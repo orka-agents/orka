@@ -65,10 +65,19 @@ func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *stor
 	if err := json.Unmarshal([]byte(finding.ValidationJSON), &artifact); err != nil {
 		return "", "", 0, "", false
 	}
-	if artifact.PoC == nil || artifact.PoCVerification == nil {
+	if artifact.PoC == nil {
 		return "", "", 0, "", false
 	}
-	if strings.TrimSpace(artifact.PoCVerification.Status) != pocVerifyStatusVerified {
+	if artifact.PoCVerification == nil {
+		if scan != nil && scan.Spec.PoCExecution != nil {
+			return "", "", 0, "finding PoC has not been controller-verified under spec.pocExecution; re-validate finding before patching", false
+		}
+		return "", "", 0, "", false
+	}
+	if status := strings.TrimSpace(artifact.PoCVerification.Status); status != pocVerifyStatusVerified {
+		if scan != nil && scan.Spec.PoCExecution != nil {
+			return "", "", 0, fmt.Sprintf("finding PoC verification status is %q (requires %q under spec.pocExecution); re-validate finding before patching", status, pocVerifyStatusVerified), false
+		}
 		return "", "", 0, "", false
 	}
 	cmd := strings.TrimSpace(artifact.PoC.Command)
