@@ -56,38 +56,38 @@ func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev
 	}
 }
 
-func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (command, controlCommand string, expectedExitCode int, ok bool) {
+func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (command, controlCommand string, expectedExitCode int, problem string, ok bool) {
 	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	var artifact security.ValidationArtifact
 	if err := json.Unmarshal([]byte(finding.ValidationJSON), &artifact); err != nil {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	if artifact.PoC == nil || artifact.PoCVerification == nil {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	if strings.TrimSpace(artifact.PoCVerification.Status) != pocVerifyStatusVerified {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	cmd := strings.TrimSpace(artifact.PoC.Command)
 	if cmd == "" {
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 	controlCmd := strings.TrimSpace(artifact.PoC.ControlCommand)
 	if scan != nil && scan.Spec.PoCExecution != nil {
 		if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
-			return "", "", 0, false
+			return "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
 		}
 		if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
-			return "", "", 0, false
+			return "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
 		}
 		currentDigest := pocExecutionPolicyDigest(scan)
 		if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
-			return "", "", 0, false
+			return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
 		}
 	}
-	return cmd, controlCmd, artifact.PoC.ExpectedExitCode, true
+	return cmd, controlCmd, artifact.PoC.ExpectedExitCode, "", true
 }
 
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {

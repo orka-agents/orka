@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -318,8 +319,16 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	tightened := scan.DeepCopy()
 	tightened.Spec.PoCExecution.AllowedHarnesses = []string{security.PoCHarnessPytest}
 	plans, problem = effectivePatchVerificationPlans(tightened, finding)
-	if problem != "" || len(plans) != 1 || plans[0].command != "go test ./..." {
-		t.Fatalf("expected tightened allowedHarnesses to drop disallowed PoC handoff, got plans=%#v problem=%q", plans, problem)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected tightened allowedHarnesses to fail closed with a policy error, got plans=%#v problem=%q", plans, problem)
+	}
+
+	timeoutChanged := scan.DeepCopy()
+	timeoutChanged.Spec.PatchVerification = nil
+	timeoutChanged.Spec.PoCExecution.Timeout = &metav1.Duration{Duration: 6 * time.Minute}
+	plans, problem = effectivePatchVerificationPlans(timeoutChanged, finding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected stale PoC policy digest to fail closed instead of silently dropping gate, got plans=%#v problem=%q", plans, problem)
 	}
 
 	whitespaceScan := scan.DeepCopy()
