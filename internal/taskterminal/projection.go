@@ -125,7 +125,7 @@ func validateProjection(
 		string(projection.Delivery.Outcome) != string(attempt.DeliveryState) {
 		return nil, conflict("restored terminal projection delivery outcome does not match its source attempt")
 	}
-	if projection.Phase != terminalPhase(wantState, attempt.DeliveryState) {
+	if projection.Phase != Phase(wantState, attempt.DeliveryState) {
 		return nil, conflict("restored terminal projection phase does not match its terminal outcome")
 	}
 	if task.Status.Delivery == nil || !equalDeliveryEvidence(task, projection.Delivery, task.Status.Delivery) {
@@ -220,7 +220,7 @@ func terminalExecution(state store.PromptExecutionState) (corev1alpha1.TaskExecu
 	}
 }
 
-func terminalPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
+func Phase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
 	if state == corev1alpha1.TaskExecutionStateCancelled {
 		return corev1alpha1.TaskPhaseCancelled
 	}

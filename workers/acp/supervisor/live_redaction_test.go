@@ -335,10 +335,10 @@ func TestSupervisorStreamNeverCarriesASessionCredential(t *testing.T) {
 
 func TestMapACPUpdateSendsLiveFieldsOnlyWhenAsked(t *testing.T) {
 	thought := &acp.SessionNotification{Update: json.RawMessage(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"considering"}}`)}
-	if update, _, ok, err := mapACPUpdate(thought); err != nil || ok || update != nil {
+	if update, _, ok, err := mapACPUpdate(thought, acpUpdateOptions{}); err != nil || ok || update != nil {
 		t.Fatalf("non-live thought = %#v ok=%v err=%v, want dropped", update, ok, err)
 	}
-	update, text, ok, err := mapACPUpdateWithOptions(thought, acpUpdateOptions{live: true})
+	update, text, ok, err := mapACPUpdate(thought, acpUpdateOptions{live: true})
 	if err != nil || !ok || text != "" || update.AssistantThought == nil || update.AssistantThought.Text != "considering" {
 		t.Fatalf("live thought = %#v text=%q ok=%v err=%v", update, text, ok, err)
 	}
@@ -348,12 +348,12 @@ func TestMapACPToolUpdateSendsLiveFieldsOnlyWhenAsked(t *testing.T) {
 	tool := &acp.SessionNotification{Update: json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","name":"edit_file","title":"Edit","kind":"edit",
 		"rawInput":{"path":"/w/a.go"},
 		"content":[{"type":"content","content":{"type":"text","text":"ok"}},{"type":"diff","path":"/w/a.go","oldText":"a","newText":"b"}]}`)}
-	plain, _, _, err := mapACPUpdate(tool)
+	plain, _, _, err := mapACPUpdate(tool, acpUpdateOptions{})
 	if err != nil || !plain.ToolCall.ContentOmitted || plain.ToolCall.Name != "" || plain.ToolCall.RawInput != nil || plain.ToolCall.Diffs != nil {
 		t.Fatalf("non-live tool update = %#v err=%v, want today's mapping", plain.ToolCall, err)
 	}
 	options := acpUpdateOptions{live: true, rawInputs: map[string]string{}, workspaceRoot: "/w"}
-	live, _, _, err := mapACPUpdateWithOptions(tool, options)
+	live, _, _, err := mapACPUpdate(tool, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,11 +368,11 @@ func TestMapACPToolUpdateSendsLiveFieldsOnlyWhenAsked(t *testing.T) {
 	}
 
 	repeat := &acp.SessionNotification{Update: json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","rawInput":{"path":"/w/a.go"}}`)}
-	if update, _, ok, err := mapACPUpdateWithOptions(repeat, options); err != nil || ok {
+	if update, _, ok, err := mapACPUpdate(repeat, options); err != nil || ok {
 		t.Fatalf("a repeated raw input was resent: %#v ok=%v err=%v", update, ok, err)
 	}
 	changed := &acp.SessionNotification{Update: json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","rawInput":{"path":"/w/b.go"}}`)}
-	if update, _, ok, err := mapACPUpdateWithOptions(changed, options); err != nil || !ok || string(update.ToolCall.RawInput) != `{"path":"/w/b.go"}` {
+	if update, _, ok, err := mapACPUpdate(changed, options); err != nil || !ok || string(update.ToolCall.RawInput) != `{"path":"/w/b.go"}` {
 		t.Fatalf("a changed raw input was not sent: %#v ok=%v err=%v", update, ok, err)
 	}
 }

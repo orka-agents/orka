@@ -2172,7 +2172,7 @@ func (s *Server) mapRuntimeUpdateLocked(state *sessionState, prompt *promptState
 	if err := prompt.rememberToolCallName(event.Update, state.profile.ProviderKind, toolPolicy); err != nil {
 		return nil, err
 	}
-	update, text, ok, err := mapACPUpdateWithOptions(event.Update, acpUpdateOptions{
+	update, text, ok, err := mapACPUpdate(event.Update, acpUpdateOptions{
 		live: prompt.live, rawInputs: prompt.rawInputs, exact: prompt.redactor.replace,
 		workspaceRoot: state.paths.Workspace,
 	})

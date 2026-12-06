@@ -50,16 +50,14 @@ func publisherBackedExternalEffectKind(kind string) bool {
 
 var externalEffectLeaseSequence atomic.Uint64
 
-func runACPExternalEffect[T any](
-	ctx context.Context,
-	d *ACPDispatcher,
-	fence store.ControllerEpochFence,
-	identity store.ExternalEffectIdentity,
-	request any,
-	call func(context.Context) (T, error),
-) (T, error) {
-	return runExternalEffect(ctx, d.Store, fence, identity, request, call)
-}
+type ExternalEffectDelivery int
+
+const (
+	ExternalEffectRetryable ExternalEffectDelivery = iota
+	ExternalEffectAtMostOnce
+)
+
+var errExternalEffectAlreadyStarted = errors.New("external effect was already started")
 
 func runExternalEffect[T any](
 	ctx context.Context,
@@ -69,58 +67,20 @@ func runExternalEffect[T any](
 	request any,
 	call func(context.Context) (T, error),
 ) (T, error) {
-	response, _, err := runExternalEffectWithReplay(ctx, effects, fence, identity, request, call)
+	response, _, err := RunExternalEffect(
+		ctx, effects, fence, identity, request, externalEffectCallTimeout(identity), ExternalEffectRetryable, call,
+	)
 	return response, err
 }
 
-func runExternalEffectWithReplay[T any](
-	ctx context.Context,
-	effects store.ExternalEffectStore,
-	fence store.ControllerEpochFence,
-	identity store.ExternalEffectIdentity,
-	request any,
-	call func(context.Context) (T, error),
-) (T, bool, error) {
-	return runExternalEffectWithReplayCallTimeout(
-		ctx, effects, fence, identity, request, externalEffectCallTimeout(identity), call,
-	)
-}
-
-var errExternalEffectAlreadyStarted = errors.New("external effect was already started")
-
-func runExternalEffectOnceWithReplay[T any](
-	ctx context.Context,
-	effects store.ExternalEffectStore,
-	fence store.ControllerEpochFence,
-	identity store.ExternalEffectIdentity,
-	request any,
-	call func(context.Context) (T, error),
-) (T, bool, error) {
-	return runExternalEffectWithReplayMode(
-		ctx, effects, fence, identity, request, externalEffectCallTimeout(identity), false, call,
-	)
-}
-
-func runExternalEffectWithReplayCallTimeout[T any](
+func RunExternalEffect[T any](
 	ctx context.Context,
 	effects store.ExternalEffectStore,
 	fence store.ControllerEpochFence,
 	identity store.ExternalEffectIdentity,
 	request any,
 	callTimeout time.Duration,
-	call func(context.Context) (T, error),
-) (T, bool, error) {
-	return runExternalEffectWithReplayMode(ctx, effects, fence, identity, request, callTimeout, true, call)
-}
-
-func runExternalEffectWithReplayMode[T any](
-	ctx context.Context,
-	effects store.ExternalEffectStore,
-	fence store.ControllerEpochFence,
-	identity store.ExternalEffectIdentity,
-	request any,
-	callTimeout time.Duration,
-	reclaim bool,
+	delivery ExternalEffectDelivery,
 	call func(context.Context) (T, error),
 ) (T, bool, error) {
 	var zero T
@@ -150,7 +110,7 @@ func runExternalEffectWithReplayMode[T any](
 		}
 		return response, true, nil
 	}
-	if !reclaim && effect.State == store.ExternalEffectFailed && len(effect.Response) > 0 {
+	if delivery == ExternalEffectAtMostOnce && effect.State == store.ExternalEffectFailed && len(effect.Response) > 0 {
 		var response T
 		if json.Unmarshal(effect.Response, &response) == nil {
 			return response, true, nil
@@ -159,7 +119,7 @@ func runExternalEffectWithReplayMode[T any](
 	if effect.State == store.ExternalEffectFailed || effect.State == store.ExternalEffectOutcomeUnknown {
 		return zero, false, fmt.Errorf("external effect %s is terminal in state %s", effect.ID, effect.State)
 	}
-	if !reclaim && effect.State == store.ExternalEffectInFlight {
+	if delivery == ExternalEffectAtMostOnce && effect.State == store.ExternalEffectInFlight {
 		return zero, false, errExternalEffectAlreadyStarted
 	}
 	leaseExpiry := now.Add(callTimeout + externalEffectLeaseSettlementMargin)
@@ -244,7 +204,7 @@ func runACPExternalEffectWithRetryPolicy[T any](
 	if retryBudget <= 0 || retryBudget > externalEffectCallTimeout(identity) {
 		return zero, fmt.Errorf("external-effect retry budget must be positive and leave the required lease settlement margin")
 	}
-	return runACPExternalEffect(ctx, d, fence, identity, request, func(callCtx context.Context) (T, error) {
+	return runExternalEffect(ctx, d.Store, fence, identity, request, func(callCtx context.Context) (T, error) {
 		retryCtx, cancel := context.WithTimeout(callCtx, retryBudget)
 		defer cancel()
 		for {
@@ -406,18 +366,6 @@ func (d *ACPDispatcher) reconcileExpiredExternalEffects(ctx context.Context, tas
 		}
 	}
 	return d.reconcileMCPApprovalExecutions(ctx, fence, tasks, approvalEffects)
-}
-
-func RunExternalEffectWithReplayCallTimeout[T any](
-	ctx context.Context,
-	effects store.ExternalEffectStore,
-	fence store.ControllerEpochFence,
-	identity store.ExternalEffectIdentity,
-	request any,
-	callTimeout time.Duration,
-	call func(context.Context) (T, error),
-) (T, bool, error) {
-	return runExternalEffectWithReplayCallTimeout(ctx, effects, fence, identity, request, callTimeout, call)
 }
 
 func SettleExternalEffect(

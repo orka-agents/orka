@@ -119,14 +119,10 @@ func (b *ACPMCPBroker) serveApprovedCall(w http.ResponseWriter, ctx context.Cont
 		writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval storage is unavailable")
 		return
 	}
-	connectionDigest := ""
-	if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
-		digest, digestErr := digester.ConnectionDigest(withACPMCPAuthenticatedTask(ctx, credentials.Task), request, descriptor)
-		if digestErr != nil {
-			writeACPMCPError(w, http.StatusBadGateway, "MCP tool connection binding is unavailable")
-			return
-		}
-		connectionDigest = digest
+	connectionDigest, digestErr := b.Executor.ConnectionDigest(withACPMCPAuthenticatedTask(ctx, credentials.Task), request, descriptor)
+	if digestErr != nil {
+		writeACPMCPError(w, http.StatusBadGateway, "MCP tool connection binding is unavailable")
+		return
 	}
 	call, secretUID, err := b.persistApprovalCall(ctx, request, descriptor, credentials.Task, connectionDigest)
 	if err != nil {
@@ -567,21 +563,15 @@ func (b *ACPMCPBroker) revalidateApproval(ctx context.Context, call *acpMCPAppro
 }
 
 func (b *ACPMCPBroker) validateApprovalTool(ctx context.Context, call *acpMCPApprovalCall) error {
-	if validator, ok := b.Executor.(interface {
-		ValidateACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) error
-	}); ok {
-		if err := validator.ValidateACPMCPTool(ctx, call.Request, call.Descriptor); err != nil {
-			return err
-		}
+	if err := b.Executor.ValidateACPMCPTool(ctx, call.Request, call.Descriptor); err != nil {
+		return err
 	}
-	if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
-		digest, err := digester.ConnectionDigest(withACPMCPAuthenticatedTask(ctx, call.Task), call.Request, call.Descriptor)
-		if err != nil {
-			return err
-		}
-		if digest != call.ConnectionDigest {
-			return errors.New("connector binding changed after prompt authorization")
-		}
+	digest, err := b.Executor.ConnectionDigest(withACPMCPAuthenticatedTask(ctx, call.Task), call.Request, call.Descriptor)
+	if err != nil {
+		return err
+	}
+	if digest != call.ConnectionDigest {
+		return errors.New("connector binding changed after prompt authorization")
 	}
 	return nil
 }
@@ -650,16 +640,12 @@ func (b *ACPMCPBroker) blockApproval(ctx context.Context, call *acpMCPApprovalCa
 }
 
 func (b *ACPMCPBroker) prepareApprovedCall(ctx context.Context, call *acpMCPApprovalCall, credentials ACPMCPBrokerCredentials) (acpMCPPreparedToolCall, error) {
-	prepared := acpMCPPreparedToolCall(func(callCtx context.Context) (json.RawMessage, error) {
-		return b.Executor.ExecuteACPMCPTool(callCtx, call.Request, call.Descriptor)
-	})
+	var prepared acpMCPPreparedToolCall
 	err := b.recordApprovalStart(ctx, call, credentials)
-	if preparer, ok := b.Executor.(interface {
-		prepareACPMCPTool(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (acpMCPPreparedToolCall, error)
-	}); err == nil && ok {
+	if err == nil {
 		err = b.readUnstartedApproval(ctx, call, func(checkCtx context.Context) error {
 			var prepareErr error
-			prepared, prepareErr = preparer.prepareACPMCPTool(withACPMCPAuthenticatedTask(checkCtx, credentials.Task), call.Request, call.Descriptor)
+			prepared, prepareErr = b.Executor.prepareACPMCPTool(withACPMCPAuthenticatedTask(checkCtx, credentials.Task), call.Request, call.Descriptor)
 			return prepareErr
 		})
 	}

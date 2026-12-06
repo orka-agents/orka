@@ -2164,7 +2164,9 @@ func main() {
 	}
 	upgradeDrain := controller.NewACPUpgradeDrainCoordinator(
 		mgr.GetClient(), mgr.GetAPIReader(), controllerEpochManager, kubeControlStore,
-		&controller.KubernetesACPUpgradeDrainBarrierObserver{Reader: mgr.GetAPIReader(), Outbox: appStorage},
+		&controller.KubernetesACPUpgradeDrainBarrierObserver{
+			Reader: mgr.GetAPIReader(), Outbox: appStorage, Namespace: watchNamespace,
+		},
 		acpAdmissionGate, acpUpgradeDrainOptions,
 	)
 

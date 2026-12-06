@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -439,6 +440,11 @@ type MCPBrokerCallRequest struct {
 	Lease         PromptLease            `json:"lease"`
 	Authorization PromptMCPAuthorization `json:"authorization"`
 	Call          MCPToolCall            `json:"call"`
+}
+
+func (r MCPBrokerCallRequest) SetPoolHeaders(header http.Header) {
+	header.Set(MCPBrokerPoolNamespaceHeader, r.Namespace)
+	header.Set(MCPBrokerPoolUIDHeader, string(r.Metadata.Fence.RuntimePoolUID))
 }
 
 func (r MCPBrokerCallRequest) ValidateAt(now time.Time) (MCPToolDescriptor, error) {

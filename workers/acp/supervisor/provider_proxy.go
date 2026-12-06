@@ -1094,7 +1094,7 @@ func (s *providerProxySession) forwardProviderRequest(
 		return
 	}
 	defer response.Body.Close() //nolint:errcheck
-	s.proxy.relayUpstreamResponseWithCancellation(ctx, w, s, auth.promptID, class, auth.inferenceSeq, response, waitForCancellation)
+	s.proxy.relayUpstreamResponse(ctx, w, s, auth.promptID, class, auth.inferenceSeq, response, waitForCancellation)
 }
 
 func newProviderProxyRequestContext(r *http.Request, gate context.Context) (context.Context, func(), func(error)) {
@@ -1158,18 +1158,6 @@ func (p *providerProxy) rejectInactiveRequest(w http.ResponseWriter, r *http.Req
 
 //nolint:unparam // Keep the direct relay entry point for existing streaming tests.
 func (p *providerProxy) relayUpstreamResponse(
-	ctx context.Context,
-	w http.ResponseWriter,
-	session *providerProxySession,
-	promptID string,
-	requestClass providerRequestClass,
-	seq uint64,
-	response *http.Response,
-) {
-	p.relayUpstreamResponseWithCancellation(ctx, w, session, promptID, requestClass, seq, response, nil)
-}
-
-func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	ctx context.Context,
 	w http.ResponseWriter,
 	session *providerProxySession,

@@ -171,14 +171,15 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterCallDeadline(t *testing.T) 
 	identity := store.ExternalEffectIdentity{
 		Kind: "acp-mcp-tool", Namespace: "default", AggregateID: "session-late", OperationID: "mcp-call-late",
 	}
-	result, replayed, err := runExternalEffectWithReplayCallTimeout(
+	result, replayed, err := RunExternalEffect(
 		context.Background(), controlStore, fence, identity, map[string]string{"call": "custom"},
-		time.Millisecond,
+		time.Millisecond, ExternalEffectRetryable,
+
 		func(context.Context) (string, error) {
 			time.Sleep(20 * time.Millisecond)
 			return testBrokeredEffectCommittedResult, nil
-		},
-	)
+		})
+
 	if result != "" || replayed || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("late call result = %q replayed=%v error = %v; want no result and deadline exceeded", result, replayed, err)
 	}
@@ -195,9 +196,10 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterUndeliveredCallDeadline(t *
 	}
 	ctx := undeliveredDeadlineContext{Context: context.Background(), deadline: time.Now().Add(50 * time.Millisecond)}
 
-	result, replayed, err := runExternalEffectWithReplayCallTimeout(
+	result, replayed, err := RunExternalEffect(
 		ctx, controlStore, fence, identity, map[string]string{"call": "custom"},
-		time.Minute,
+		time.Minute, ExternalEffectRetryable,
+
 		func(callCtx context.Context) (string, error) {
 			deadline, ok := callCtx.Deadline()
 			if !ok {
@@ -208,8 +210,8 @@ func TestRunExternalEffectRejectsSuccessReturnedAfterUndeliveredCallDeadline(t *
 				t.Fatalf("call context error = %v; want the deadline to pass without cancellation", err)
 			}
 			return testBrokeredEffectCommittedResult, nil
-		},
-	)
+		})
+
 	if result != "" || replayed || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("late call result = %q replayed=%v error = %v; want no result and deadline exceeded", result, replayed, err)
 	}
@@ -448,15 +450,14 @@ func TestRunExternalEffectOnceNeverRunsAStartedEffectAgain(t *testing.T) {
 	}
 	request := map[string]string{"call": "forwarded-write"}
 	delivered := errors.New("delivered, but the result was lost")
-	if _, _, err := runExternalEffectOnceWithReplay(context.Background(), controlStore, fence, identity, request,
-		func(context.Context) (string, error) { return "", delivered },
-	); !errors.Is(err, delivered) {
+	if _, _, err := RunExternalEffect(context.Background(), controlStore, fence, identity, request, externalEffectCallTimeout(identity), ExternalEffectAtMostOnce,
+		func(context.Context) (string, error) { return "", delivered }); !errors.Is(err, delivered) {
 		t.Fatalf("first delivery error = %v", err)
 	}
 	calls := 0
-	_, _, err := runExternalEffectOnceWithReplay(context.Background(), controlStore, fence, identity, request,
-		func(context.Context) (string, error) { calls++; return testBrokeredEffectCommittedResult, nil },
-	)
+	_, _, err := RunExternalEffect(context.Background(), controlStore, fence, identity, request, externalEffectCallTimeout(identity), ExternalEffectAtMostOnce,
+		func(context.Context) (string, error) { calls++; return testBrokeredEffectCommittedResult, nil })
+
 	if !errors.Is(err, errExternalEffectAlreadyStarted) || calls != 0 {
 		t.Fatalf("redelivery error = %v, calls = %d; want a refusal without a call", err, calls)
 	}

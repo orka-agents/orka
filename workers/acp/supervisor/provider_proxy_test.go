@@ -1515,7 +1515,7 @@ func TestProviderProxyChildAbandonBeforeAnyByteIsUnaccounted(t *testing.T) {
 				t.Fatalf("relay panic = %v, want http.ErrAbortHandler", recovered)
 			}
 		}()
-		proxy.relayUpstreamResponse(context.Background(), &zeroByteDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
+		proxy.relayUpstreamResponse(context.Background(), &zeroByteDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response, nil)
 	}()
 	if failed, status, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusTooManyRequests {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d, want the earlier failure still unrecovered", failed, status)
@@ -1548,7 +1548,7 @@ func TestProviderProxyChildDisconnectOnIncompleteStreamCountsAsFailure(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
+		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response, nil)
 	}()
 	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusBadGateway || detail != "provider stream ended before a terminal success event" {
 		t.Fatalf("upstreamFailureUnrecovered after child disconnect on incomplete stream = %v/%d/%q, want terminal-marker failure", failed, status, detail)
@@ -1639,7 +1639,8 @@ func TestProviderProxyChildDisconnectAccountsOnlyDeliveredStreamBytes(t *testing
 				proxy.relayUpstreamResponse(context.Background(), &prefixDisconnectedWriter{
 					header: http.Header{},
 					limit:  len(tt.delivered),
-				}, session, testPromptOneID, providerRequestInference, seq, response)
+				}, session, testPromptOneID, providerRequestInference, seq, response, nil)
+
 			}()
 			failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
 			if failed != tt.wantFailure {
@@ -1677,7 +1678,7 @@ func TestProviderProxyChildDisconnectOnNonStreamedResponseStaysUnaccounted(t *te
 		if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
+		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response, nil)
 	}()
 	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusTooManyRequests || !strings.Contains(detail, "rate limit") {
 		t.Fatalf("upstreamFailureUnrecovered after child disconnect on partial non-streamed 2xx = %v/%d/%q, want the earlier 429 unrecovered", failed, status, detail)

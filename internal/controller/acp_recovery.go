@@ -350,22 +350,6 @@ func restoredTerminalExecutionState(state store.PromptExecutionState) (corev1alp
 	}
 }
 
-func restoredTaskPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
-	switch state {
-	case corev1alpha1.TaskExecutionStateCancelled:
-		return corev1alpha1.TaskPhaseCancelled
-	case corev1alpha1.TaskExecutionStateSucceeded:
-		switch delivery {
-		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
-			store.PromptDeliveryVerifiedExact, store.PromptDeliveryDeliveredSuperseded:
-			return corev1alpha1.TaskPhaseSucceeded
-		case store.PromptDeliveryCancelledBeforePublish:
-			return corev1alpha1.TaskPhaseCancelled
-		}
-	}
-	return corev1alpha1.TaskPhaseFailed
-}
-
 func restoredTerminalDeliveryStatus(task *corev1alpha1.Task, state store.PromptDeliveryState) (*corev1alpha1.TaskDeliveryStatus, error) {
 	if !store.IsTerminalPromptDeliveryState(state) {
 		return nil, fmt.Errorf("%w: restored Task delivery state %q is not terminal", store.ErrConflict, state)
@@ -445,7 +429,7 @@ func (d *ACPDispatcher) ensureRestoredTaskTerminalProjection(
 	execution := *task.Status.Execution
 	execution.State = state
 	execution.Outcome = outcome
-	phase := restoredTaskPhase(state, attempt.DeliveryState)
+	phase := taskterminal.Phase(state, attempt.DeliveryState)
 	projectionMessage := message
 	if attempt.TerminalReason == acpRestoreIdentityChangedReason {
 		execution.Reason = corev1alpha1.TaskExecutionReason(acpRestoreIdentityChangedReason)
@@ -620,7 +604,7 @@ func (d *ACPDispatcher) patchRestoredTaskTerminal(
 		}
 		base := latest.DeepCopy()
 		now := metav1.Now()
-		latest.Status.Phase = restoredTaskPhase(state, deliveryState)
+		latest.Status.Phase = taskterminal.Phase(state, deliveryState)
 		latest.Status.Message = message
 		latest.Status.Execution.State = state
 		latest.Status.Execution.Outcome = outcome

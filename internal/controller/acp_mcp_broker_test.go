@@ -1288,6 +1288,7 @@ func performMCPBrokerCall(
 	httpRequest := httptest.NewRequest(http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+bearer)
+	request.SetPoolHeaders(httpRequest.Header)
 	httpRequest.Header.Set(harnessv2.OperationCapabilityHeader, capability)
 	response := httptest.NewRecorder()
 	broker.ServeHTTP(response, httpRequest)

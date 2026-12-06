@@ -98,6 +98,7 @@ func TestACPMCPBrokerCancelsInFlightToolWhenPromptAuthorityEnds(t *testing.T) {
 			incoming := httptest.NewRequest(http.MethodPost, harnessv2.MCPBrokerCallPath, bytes.NewReader(body))
 			incoming.Header.Set("Content-Type", "application/json")
 			incoming.Header.Set("Authorization", "Bearer "+bearer)
+			request.SetPoolHeaders(incoming.Header)
 			incoming.Header.Set(harnessv2.OperationCapabilityHeader, token)
 			type callResult struct {
 				code int

@@ -171,7 +171,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	preflightIdentity := store.ExternalEffectIdentity{
 		Kind: "publisher.preflight", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: preflightOperation,
 	}
-	preflight, err := runACPExternalEffect(ctx, d, fence, preflightIdentity, preflightRequest, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
+	preflight, err := runExternalEffect(ctx, d.Store, fence, preflightIdentity, preflightRequest, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, preflightRequest)
 	})
 	if err != nil {
@@ -361,7 +361,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publication.ID, OperationID: publishOperation},
 		CredentialRef: writeCredential, Prepared: preparedTransport, Request: publishRequest,
 	}
-	publishResponse, publishErr := runACPExternalEffect(settlementCtx, d, fence, store.ExternalEffectIdentity{
+	publishResponse, publishErr := runExternalEffect(settlementCtx, d.Store, fence, store.ExternalEffectIdentity{
 		Kind: publisherPublishOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: publishOperation,
 	}, publishServiceRequest, func(callCtx context.Context) (publisherservice.PublicationPublishResponse, error) {
 		return d.Publisher.Publish(callCtx, publishServiceRequest)
@@ -395,7 +395,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			BundleDigest: prepared.BundleDigest,
 		},
 	}
-	verifyResponse, verifyErr := runACPExternalEffect(settlementCtx, d, fence, store.ExternalEffectIdentity{
+	verifyResponse, verifyErr := runExternalEffect(settlementCtx, d.Store, fence, store.ExternalEffectIdentity{
 		Kind: publisherVerifyOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: verifyOperation,
 	}, verifyRequest, func(callCtx context.Context) (publisherservice.PublicationVerifyResponse, error) {
 		return d.Publisher.Verify(callCtx, verifyRequest)
@@ -483,7 +483,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		if err != nil {
 			return acpPublicationResult{}, err
 		}
-		prResponse, prErr := runACPExternalEffect(settlementCtx, d, fence, store.ExternalEffectIdentity{
+		prResponse, prErr := runExternalEffect(settlementCtx, d.Store, fence, store.ExternalEffectIdentity{
 			Kind: publisherPullRequestOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: prOperation,
 		}, prRequest, func(callCtx context.Context) (publisherservice.PullRequestReconcileResponse, error) {
 			return d.Publisher.ReconcilePullRequest(callCtx, prRequest)
@@ -652,7 +652,7 @@ func (d *ACPDispatcher) refreshBranchClaimBaseline(
 		Request:       publisher.PreflightRequest{Target: target, Claim: publisherBranchClaim(probe)},
 	}
 	identity := store.ExternalEffectIdentity{Kind: "publisher.claim-refresh", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
-	response, err := runACPExternalEffect(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
+	response, err := runExternalEffect(ctx, d.Store, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, request)
 	})
 	if err != nil {

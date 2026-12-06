@@ -71,7 +71,7 @@ func TestPersistedPullRequestRequestResumesOriginalExpiredEffect(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(selected, original) {
 				t.Fatalf("reconstructed request differs from the original: %v", err)
 			}
-			response, err := runACPExternalEffect(ctx, dispatcher, fence, identity, selected,
+			response, err := runExternalEffect(ctx, dispatcher.Store, fence, identity, selected,
 				func(ctx context.Context) (publisherservice.PullRequestReconcileResponse, error) {
 					return dispatcher.Publisher.ReconcilePullRequest(ctx, selected)
 				})
@@ -294,7 +294,7 @@ func TestRecoverPublicationPullRequestPreservesLegacyCommittedEffect(t *testing.
 		},
 	}
 	dispatcher := &ACPDispatcher{Store: controlStore}
-	if _, err := runACPExternalEffect(ctx, dispatcher, fence, identity, legacy,
+	if _, err := runExternalEffect(ctx, dispatcher.Store, fence, identity, legacy,
 		func(context.Context) (publisherservice.PullRequestReconcileResponse, error) { return response, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func TestCompletedPresentationRecoveryDoesNotProbePublisher(t *testing.T) {
 		Receipt: publisher.PullRequestReceipt{IntentKey: key, ForgeID: "github:101:42", URL: "https://github.com/orka/base/pull/42", State: publisher.PullRequestOpen, HeadOID: publication.PRIntent.ExpectedHeadSHA},
 	}
 	dispatcher := &ACPDispatcher{Store: controlStore}
-	if _, err := runACPExternalEffect(ctx, dispatcher, fence, identity, request, func(context.Context) (publisherservice.PullRequestReconcileResponse, error) { return response, nil }); err != nil {
+	if _, err := runExternalEffect(ctx, dispatcher.Store, fence, identity, request, func(context.Context) (publisherservice.PullRequestReconcileResponse, error) { return response, nil }); err != nil {
 		t.Fatal(err)
 	}
 	effect, err := controlStore.GetExternalEffectByIdentity(ctx, identity)
