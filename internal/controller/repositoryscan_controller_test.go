@@ -1299,7 +1299,7 @@ func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *
 	otherTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "release-1", "")
 	if err := st.UpsertFinding(ctx, &storepkg.Finding{
 		ID: "fnd_same_dismissed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
-		TargetKey: sameTargetKey,
+		TargetKey:   sameTargetKey,
 		Fingerprint: "fp_same_1", Title: "Same target dismissed noise", Category: "logging",
 		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/log.go",
 	}); err != nil {
@@ -1307,7 +1307,7 @@ func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *
 	}
 	if err := st.UpsertFinding(ctx, &storepkg.Finding{
 		ID: "fnd_same_suppressed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
-		TargetKey: sameTargetKey,
+		TargetKey:   sameTargetKey,
 		Fingerprint: "fp_same_2", Title: "Same target suppressed noise", Category: "auth",
 		Severity: "low", Confidence: "low", State: "suppressed", FilePath: "internal/api/auth.go",
 	}); err != nil {
@@ -1315,7 +1315,7 @@ func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *
 	}
 	if err := st.UpsertFinding(ctx, &storepkg.Finding{
 		ID: "fnd_other_target", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_other",
-		TargetKey: otherTargetKey,
+		TargetKey:   otherTargetKey,
 		Fingerprint: "fp_other_1", Title: "Other branch dismissed noise", Category: "logging",
 		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/other.go",
 	}); err != nil {
