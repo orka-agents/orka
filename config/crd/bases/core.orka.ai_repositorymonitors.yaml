@@ -1034,6 +1034,19 @@ spec:
                     - changed
                     - full
                     type: string
+                  outputTailBytes:
+                    description: |-
+                      OutputTailBytes keeps the last N bytes of the validation command's
+                      combined stdout and stderr, redacted inside the validation container and
+                      again by the controller, as untrusted review evidence. The reviewer, the
+                      review record and repair Tasks can read it. 0 (the default) discards all
+                      output. When enabled, the capturing process and its threads count
+                      against the validation process limit, leaving the command a few fewer.
+                      The capturing process reaps orphaned descendants of the command.
+                    format: int32
+                    maximum: 4096
+                    minimum: 0
+                    type: integer
                   unavailableExitCodes:
                     description: |-
                       UnavailableExitCodes lists exit codes that the validation image uses for

@@ -181,6 +181,23 @@ func (r *TaskReconciler) repositoryMonitorValidationTask(ctx context.Context, ta
 	return true, nil
 }
 
+func (r *TaskReconciler) repositoryMonitorValidationOutputTailBytes(ctx context.Context, task *corev1alpha1.Task) (int32, error) {
+	if task == nil || r.RepositoryValidationBindings == nil {
+		return 0, fmt.Errorf("%w: durable binding store is unavailable", errRepositoryMonitorValidationClassificationUnavailable)
+	}
+	binding, err := tools.FindRepositoryValidationCommandBinding(ctx, r.RepositoryValidationBindings, task.Namespace, task.Name)
+	if err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			return 0, repositoryMonitorValidationConfinementErrorf("load immutable validation provenance: %v", err)
+		}
+		return 0, fmt.Errorf("load immutable validation provenance: %w", err)
+	}
+	if binding == nil {
+		return 0, nil
+	}
+	return binding.OutputTailBytes, nil
+}
+
 func repositoryMonitorValidationResourceLabels(task *corev1alpha1.Task) map[string]string {
 	return map[string]string{
 		labels.LabelManaged: managedLabelValue,
@@ -387,7 +404,18 @@ func (r *TaskReconciler) validateConfinedVerificationJob(ctx context.Context, ta
 	if renderTask.Status.Attempts > 0 {
 		renderTask.Status.Attempts--
 	}
-	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{RepositoryMonitorValidation: monitorValidation})
+	var outputTailBytes int32
+	if monitorValidation {
+		tailBytes, err := r.repositoryMonitorValidationOutputTailBytes(ctx, task)
+		if err != nil {
+			return err
+		}
+		outputTailBytes = tailBytes
+	}
+	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{
+		RepositoryMonitorValidation: monitorValidation,
+		ValidationOutputTailBytes:   outputTailBytes,
+	})
 	if err != nil {
 		return repositoryMonitorValidationConfinementErrorf("render expected validation Job: %v", err)
 	}

@@ -9,7 +9,10 @@ MIT License - see LICENSE file for details.
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"unsafe"
 
@@ -61,20 +64,91 @@ func installValidationNetworkSandbox() error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("set no-new-privileges: %w", err)
 	}
-	if err := unix.Prctl(
-		unix.PR_SET_SECCOMP,
-		unix.SECCOMP_MODE_FILTER,
+	thread, _, errno := unix.Syscall(
+		unix.SYS_SECCOMP,
+		unix.SECCOMP_SET_MODE_FILTER,
+		unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&program)),
-		0,
-		0,
-	); err != nil {
-		return fmt.Errorf("install seccomp network filter: %w", err)
+	)
+	runtime.KeepAlive(&program)
+	if errno != 0 {
+		return fmt.Errorf("install seccomp network filter: %w", errno)
+	}
+	if thread != 0 {
+		return fmt.Errorf("install seccomp network filter: thread %d could not be synchronized", thread)
 	}
 	return nil
 }
 
+func protectValidationOutputTailSupervisor() error {
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return fmt.Errorf("make validation supervisor non-dumpable: %w", err)
+	}
+	return nil
+}
+
+func killValidationDescendants() {
+	if os.Getpid() == 1 {
+		_ = unix.Kill(-1, unix.SIGKILL)
+	}
+}
+
 func execValidationNetworkSandbox(path string, args, env []string) error {
 	return unix.Exec(path, args, env)
+}
+
+var (
+	validationWaitCommand       = waitValidationCommandReapingOrphans
+	validationReapsOrphans      = func() bool { return os.Getpid() == 1 }
+	validationKillDescendants   = killValidationDescendants
+	errValidationChildNotReaped = errors.New("validation command exited without being reaped")
+)
+
+func waitValidationCommandReapingOrphans(cmd *exec.Cmd) (int, error) {
+	if !validationReapsOrphans() {
+		return validationWaitCommandDirect(cmd)
+	}
+	pid := cmd.Process.Pid
+	for {
+		var status unix.WaitStatus
+		reaped, err := unix.Wait4(-1, &status, 0, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, unix.ECHILD) {
+				return 0, errValidationChildNotReaped
+			}
+			return 0, err
+		}
+		if reaped != pid {
+			continue
+		}
+		var code int
+		switch {
+		case status.Signaled():
+			code = 128 + int(status.Signal())
+		case status.Exited():
+			code = status.ExitStatus()
+		default:
+			continue
+		}
+		validationKillDescendants()
+		reapValidationDescendants()
+		return code, nil
+	}
+}
+
+func reapValidationDescendants() {
+	for {
+		_, err := unix.Wait4(-1, nil, 0, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func validationNetworkSandboxAuditArch() (uint32, error) {

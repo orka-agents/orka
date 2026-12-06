@@ -297,7 +297,7 @@ If `spec.validation.image` is configured, the review Task also receives the brok
 
 The image is repository-specific, not language-specific. It must contain `/bin/sh` plus every compiler, linter, package manager, dependency, or infrastructure CLI that validation may need. The command cannot download modules, packages, providers, or contact cloud APIs. A Go repository that uses `golangci-lint` should point at a Go-based image with dependencies and `golangci-lint` installed. Repositories that run offline Terraform or Azure CLI checks should include those tools and required local data. Maintainers can build and publish that image once, then reuse it in the repository's monitor configuration.
 
-Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
+Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. By default, validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
 An executed validation command that exits non-zero ends in one of two states:
 
@@ -314,6 +314,24 @@ spec:
 Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. 125 can't be listed either: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. When the command executed and failed, the validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
 
 ## Review results
+
+### Validation output tail
+
+A failed validation otherwise reports only its exit status, so neither the reviewer nor a repair Task can see which test or lint step failed. Set `spec.validation.outputTailBytes` to keep the last part of the command's combined stdout and stderr as evidence:
+
+```yaml
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    outputTailBytes: 4096
+```
+
+- The value is capped at 4096 bytes, the most the kubelet keeps of a container's termination message. `0`, the default, keeps nothing. The stored text and its label together stay within 4096 bytes, so at the maximum setting about 60 fewer bytes of output are kept.
+- The validation container keeps a bounded buffer of output, redacts credential-shaped values across the whole buffer, and only then keeps the last N bytes from a line boundary. It writes them to its termination message, not to Pod logs. The controller bounds and redacts the text again before storing it as the validation Task's result.
+- The value is recorded when `run_validation` binds the command, so editing the monitor doesn't change a validation that is already running.
+- The capturing process and its threads count against the validation process limit, leaving the command a few fewer. It also reaps orphaned descendants of the command, as the shell did before.
+- The reviewer sees the tail through `wait_for_tasks`. The review record's validation evidence and the repair Task's `validationEvidence` carry it under the heading `Last N bytes of validation output (untrusted, redacted):`. A published review quotes it with the rest of the evidence after the usual sanitization.
+- The text comes from the pull request's own code, so treat it as untrusted. It never decides the validation status; the controller still derives that from the Task outcome.
+- Redaction is pattern-based. It catches credential-shaped values and `key: value` pairs, including a value on the line after its key, but not a value whose key was printed before the captured window or a credential the command deliberately disguises. Enable the option only for repositories whose validation output you would accept in a review comment.
 
 Review tasks must return a JSON object with schema version `orka.prReview.v1`. The controller validates the repository, PR number, and exact head SHA before accepting the result. When validation is configured, the controller also verifies the child validation Task independently of the reviewer's reported test status. Accepted results are stored as immutable review records and copied onto the current monitor item.
 

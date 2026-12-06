@@ -61,8 +61,10 @@ It first creates a repair validation Task:
    `make test`. The repairer does not choose it: it is the party being checked.
    Without a repair command, repairs are not gated, as today.
 
-The command's output stays suppressed as it is for review validation. Only the
-exit status and the existing bounded, redacted evidence are recorded.
+The command's output stays suppressed as it is for review validation unless
+the monitor sets `spec.validation.outputTailBytes`. Then only a bounded tail is
+kept, redacted in the validation container and again in the controller. Only
+the exit status and that bounded, redacted evidence are recorded.
 
 ### Publish only what passed
 
