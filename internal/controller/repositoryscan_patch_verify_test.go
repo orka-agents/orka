@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -494,9 +495,42 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocBaseName}, pocBase); err != nil {
 		t.Fatalf("expected PoC base verify task %s: %v", pocBaseName, err)
 	}
+	pocBase.UID = types.UID("poc-base-uid-1")
 	pocBase.Status.Phase = corev1alpha1.TaskPhaseFailed
 	pocBase.Status.Message = "job failed: container exited with code 1 (reason=StartError)"
+	pocBase.Status.JobName = "poc-base-job-1"
+	pocBase.Status.JobUID = "poc-base-job-uid-1"
 	if err := fixture.reconciler.Update(ctx, pocBase); err != nil {
+		t.Fatal(err)
+	}
+	pocBaseJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocBase.Status.JobName,
+			Namespace:       pocBase.Namespace,
+			UID:             types.UID(pocBase.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBase, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+	}
+	pocBasePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-base-pod-1",
+			Namespace:       pocBase.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: pocBaseJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBaseJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := fixture.reconciler.Create(ctx, pocBaseJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.Create(ctx, pocBasePod); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
