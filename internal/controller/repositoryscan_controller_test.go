@@ -8088,6 +8088,21 @@ func assertCapacityClosedAndPartialColdStartBudgets(
 	if availPartial != 0 || poolPartial.Name != pool.Name {
 		t.Fatalf("partially assigned 4-task cold-start batch = (%d, %v), want (0, %s)", availPartial, poolPartial, pool.Name)
 	}
+
+	allUnassignedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			unassigned("cold-u0"), unassigned("cold-u1"), unassigned("cold-u2"), unassigned("cold-u3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	allUnassignedSnap, err := allUnassignedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_all_unassigned")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(allUnassigned) error = %v", err)
+	}
+	availAllUnassigned, poolAllUnassigned := allUnassignedSnap.budgetForAgent(ctx, allUnassignedReconciler, defaultNS, agentRef)
+	if availAllUnassigned != 0 || poolAllUnassigned.Name != "" {
+		t.Fatalf("all-unassigned 4-task cold-start batch across runs = (%d, %v), want (0, empty pool)", availAllUnassigned, poolAllUnassigned)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {

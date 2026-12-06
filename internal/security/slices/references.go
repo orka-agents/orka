@@ -212,6 +212,11 @@ func newGoImportGraph(root string, files []repoFile, lines map[string]int) *goIm
 	}
 	sort.Slice(graph.modules, func(i, j int) bool { return len(graph.modules[i].path) > len(graph.modules[j].path) })
 	if len(graph.modules) == 0 {
+		if enclosing := findEnclosingGoModule(root); enclosing.path != "" {
+			graph.modules = append(graph.modules, enclosing)
+		}
+	}
+	if len(graph.modules) == 0 {
 		return graph
 	}
 	fset := token.NewFileSet()
@@ -260,6 +265,30 @@ func link(edges map[string]map[string]struct{}, from, to string) {
 		edges[from] = map[string]struct{}{}
 	}
 	edges[from][to] = struct{}{}
+}
+
+func findEnclosingGoModule(root string) goModule {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return goModule{}
+	}
+	cur := filepath.Dir(absRoot)
+	for cur != "" && cur != filepath.Dir(cur) {
+		if modPath := readGoModulePath(filepath.Join(cur, goModFile)); modPath != "" {
+			rel, relErr := filepath.Rel(cur, absRoot)
+			if relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				return goModule{
+					path: path.Join(modPath, filepath.ToSlash(rel)),
+					dir:  ".",
+				}
+			}
+		}
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			break
+		}
+		cur = filepath.Dir(cur)
+	}
+	return goModule{}
 }
 
 func readGoModulePath(fullPath string) string {
