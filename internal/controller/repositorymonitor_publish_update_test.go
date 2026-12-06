@@ -19,6 +19,7 @@ import (
 )
 
 func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{repositoryMonitorPublishSameHeadPolicySkip, repositoryMonitorPublishSameHeadPolicyUpdate} {
 		t.Run(policy, func(t *testing.T) {
 			ctx := context.Background()
@@ -117,6 +118,7 @@ func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T
 }
 
 func TestRepositoryMonitorShownReviewReadsEveryPage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("shown-review-pages")
@@ -142,6 +144,7 @@ func TestRepositoryMonitorShownReviewReadsEveryPage(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewPublishRewritesAfterAnUnrecordedUpdate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()

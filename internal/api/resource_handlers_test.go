@@ -44,6 +44,7 @@ func (r *recordingResourceReader) Get(
 }
 
 func TestHandlers_ProviderCRUD(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/providers", handlers.ListProviders)
 	app.Post("/providers", handlers.CreateProvider)
@@ -95,6 +96,7 @@ func TestHandlers_ProviderCRUD(t *testing.T) {
 }
 
 func TestHandlers_ProviderUpdatePreservesExistingBaseURL(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "proxy-provider", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
@@ -130,6 +132,7 @@ func TestHandlers_ProviderUpdatePreservesExistingBaseURL(t *testing.T) {
 }
 
 func TestHandlers_UpdateProviderRetriesStatusOnlyConflictWithFreshRead(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -203,6 +206,7 @@ func TestHandlers_UpdateProviderRetriesStatusOnlyConflictWithFreshRead(t *testin
 }
 
 func TestHandlers_UpdateProviderRejectsConcurrentSpecEdit(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -270,6 +274,7 @@ func TestHandlers_UpdateProviderRejectsConcurrentSpecEdit(t *testing.T) {
 }
 
 func TestHandlers_ToolWriteRejectsBuiltInAndCRUD(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tools", handlers.CreateTool)
 	app.Put("/tools/:name", handlers.UpdateTool)
@@ -312,6 +317,7 @@ func TestHandlers_ToolWriteRejectsBuiltInAndCRUD(t *testing.T) {
 }
 
 func TestHandlers_UpdateToolRetriesStatusOnlyConflictWithFreshRead(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -385,6 +391,7 @@ func TestHandlers_UpdateToolRetriesStatusOnlyConflictWithFreshRead(t *testing.T)
 }
 
 func TestHandlers_UpdateToolRejectsConcurrentSpecEdit(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -448,6 +455,7 @@ func TestHandlers_UpdateToolRejectsConcurrentSpecEdit(t *testing.T) {
 }
 
 func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		path     string
@@ -531,6 +539,7 @@ func TestHandlers_ResourceUpdateExhaustedConflictReturnsConflict(t *testing.T) {
 }
 
 func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/substrate-actor-pools", handlers.ListSubstrateActorPools)
 	app.Post("/substrate-actor-pools", handlers.CreateSubstrateActorPool)
@@ -568,6 +577,7 @@ func TestHandlers_SubstrateActorPoolCRUD(t *testing.T) {
 }
 
 func TestServer_HandleAuthWhoAmI_Sanitized(t *testing.T) {
+	t.Parallel()
 	app := fiber.New()
 	server := &Server{app: app}
 	app.Use(func(c fiber.Ctx) error {
@@ -623,6 +633,7 @@ func testJSONRequest(t *testing.T, app *fiber.App, method, path string, body any
 }
 
 func TestHandlers_CreateTask_KubernetesStyleManifest(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 	body := map[string]any{
@@ -653,6 +664,7 @@ func TestHandlers_CreateTask_KubernetesStyleManifest(t *testing.T) {
 }
 
 func TestHandlers_CreateTaskFlatSchedulePreservesManifestTimeZone(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 	body := map[string]any{
@@ -679,11 +691,12 @@ func TestHandlers_CreateTaskFlatSchedulePreservesManifestTimeZone(t *testing.T) 
 }
 
 func TestHandlers_ProviderListExistingObject(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "anthropic", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:      corev1alpha1.ProviderTypeAnthropic,
-			SecretRef: corev1alpha1.ProviderSecretRef{Name: "anthropic-secret"},
+			SecretRef: &corev1alpha1.ProviderSecretRef{Name: "anthropic-secret"},
 		},
 	}
 	handlers, app := setupTestHandlersWithObjects(provider)
@@ -699,6 +712,7 @@ func TestHandlers_ProviderListExistingObject(t *testing.T) {
 }
 
 func TestHandlers_ProviderMutationRejectsContextTokenIdentity(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals(UserInfoContextKey, &UserInfo{AuthType: AuthTypeContextToken, Username: "txn"})
@@ -717,6 +731,7 @@ func TestHandlers_ProviderMutationRejectsContextTokenIdentity(t *testing.T) {
 }
 
 func TestHandlers_ToolRESTMutationRejectsCredentialHeaders(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tools", handlers.CreateTool)
 	resp := testJSONRequest(t, app, http.MethodPost, "/tools", map[string]any{
@@ -733,11 +748,12 @@ func TestHandlers_ToolRESTMutationRejectsCredentialHeaders(t *testing.T) {
 }
 
 func TestHandlers_ProviderReadFiltersContextTokenRestrictions(t *testing.T) {
+	t.Parallel()
 	allowed := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "allowed", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeOpenAI,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "allowed-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "allowed-secret"},
 			DefaultModel: "gpt-4o-mini",
 		},
 	}
@@ -745,7 +761,7 @@ func TestHandlers_ProviderReadFiltersContextTokenRestrictions(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "denied", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeOpenAI,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "denied-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "denied-secret"},
 			DefaultModel: "gpt-4o-mini",
 		},
 	}
@@ -783,6 +799,7 @@ func TestHandlers_ProviderReadFiltersContextTokenRestrictions(t *testing.T) {
 }
 
 func TestHandlers_CreateRepositoryScan_KubernetesStyleMetadata(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/security/repositories", handlers.CreateRepositoryScan)
 	body := map[string]any{
@@ -800,6 +817,7 @@ func TestHandlers_CreateRepositoryScan_KubernetesStyleMetadata(t *testing.T) {
 }
 
 func TestHandlers_ProviderRESTMutationRejectsBaseURL(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/providers", handlers.CreateProvider)
 	resp := testJSONRequest(t, app, http.MethodPost, "/providers", map[string]any{
@@ -813,7 +831,55 @@ func TestHandlers_ProviderRESTMutationRejectsBaseURL(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
+func TestHandlers_ProviderRESTMutationRejectsAndKeepsAuth(t *testing.T) {
+	t.Parallel()
+	handlers, app := setupTestHandlers()
+	app.Post("/providers", handlers.CreateProvider)
+	app.Put("/providers/:name", handlers.UpdateProvider)
+	resp := testJSONRequest(t, app, http.MethodPost, "/providers", map[string]any{
+		"name": "keyless",
+		"spec": map[string]any{
+			"type": "azure-openai",
+			"auth": map[string]any{"entra": map[string]any{"identity": "models"}},
+		},
+	})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	existing := &corev1alpha1.Provider{
+		ObjectMeta: metav1.ObjectMeta{Name: "keyless", Namespace: "default"},
+		Spec: corev1alpha1.ProviderSpec{
+			Type:    corev1alpha1.ProviderTypeAzureOpenAI,
+			BaseURL: "https://example.openai.azure.com",
+			Auth:    &corev1alpha1.ProviderAuth{Entra: &corev1alpha1.ProviderEntraAuth{Identity: "models"}},
+			Azure:   &corev1alpha1.AzureConfig{DeploymentName: "gpt-example"},
+		},
+	}
+	require.NoError(t, handlers.client.Create(t.Context(), existing))
+	resp = testJSONRequest(t, app, http.MethodPut, "/providers/keyless", map[string]any{
+		"spec": map[string]any{
+			"type":  "azure-openai",
+			"auth":  map[string]any{"entra": map[string]any{"identity": "other"}},
+			"azure": map[string]any{"deploymentName": "gpt-example"},
+		},
+	})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	resp = testJSONRequest(t, app, http.MethodPut, "/providers/keyless", map[string]any{
+		"spec": map[string]any{
+			"type":         "azure-openai",
+			"defaultModel": "gpt-new",
+			"azure":        map[string]any{"deploymentName": "gpt-example"},
+		},
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	stored := &corev1alpha1.Provider{}
+	require.NoError(t, handlers.client.Get(t.Context(), client.ObjectKeyFromObject(existing), stored))
+	require.Equal(t, "models", stored.EntraIdentity())
+	require.Equal(t, "gpt-new", stored.Spec.DefaultModel)
+}
+
 func TestHandlers_ToolRESTMutationRejectsMalformedURL(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tools", handlers.CreateTool)
 
@@ -830,6 +896,7 @@ func TestHandlers_ToolRESTMutationRejectsMalformedURL(t *testing.T) {
 }
 
 func TestHandlers_ToolRESTMutationRejectsGatewayTaskPass(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		method string
@@ -876,6 +943,7 @@ func TestHandlers_ToolRESTMutationRejectsGatewayTaskPass(t *testing.T) {
 }
 
 func TestHandlers_ToolRESTMutationRejectsAuthSecretRef(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tools", handlers.CreateTool)
 	resp := testJSONRequest(t, app, http.MethodPost, "/tools", map[string]any{
