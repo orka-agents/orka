@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -365,9 +366,10 @@ func TestCreateManualSecurityScan_ContextTokenTransactionContextAuthorizationDen
 	repoURL := securityTestRepoURL
 
 	tests := []struct {
-		name    string
-		scanRef string
-		tctx    map[string]any
+		name               string
+		scanRef            string
+		validationAgentRef *corev1alpha1.AgentReference
+		tctx               map[string]any
 	}{
 		{
 			name: "mismatched repo denied",
@@ -417,6 +419,16 @@ func TestCreateManualSecurityScan_ContextTokenTransactionContextAuthorizationDen
 				"agent":     "demo/other",
 			},
 		},
+		{
+			name:               "analysis-only token denies distinct validation agent",
+			validationAgentRef: &corev1alpha1.AgentReference{Name: "validator"},
+			tctx: map[string]any{
+				"namespace": "demo",
+				"repo":      repoURL,
+				"branch":    "main",
+				"agent":     "demo/analysis",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -427,10 +439,11 @@ func TestCreateManualSecurityScan_ContextTokenTransactionContextAuthorizationDen
 					Namespace: "demo",
 				},
 				Spec: corev1alpha1.RepositoryScanSpec{
-					RepoURL:          repoURL,
-					Branch:           "main",
-					Ref:              tt.scanRef,
-					AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+					RepoURL:            repoURL,
+					Branch:             "main",
+					Ref:                tt.scanRef,
+					AnalysisAgentRef:   corev1alpha1.AgentReference{Name: "analysis"},
+					ValidationAgentRef: tt.validationAgentRef,
 				},
 			}
 			app, handlers := setupSecurityHandlersWithAuthzFixture(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, scan)
@@ -449,6 +462,194 @@ func TestCreateManualSecurityScan_ContextTokenTransactionContextAuthorizationDen
 			require.Empty(t, tasks.Items)
 		})
 	}
+}
+
+func TestCreateManualSecurityScan_ContextTokenDeniesValidatorModelMismatch(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	repoURL := securityTestRepoURL
+
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scan-1",
+			Namespace: "demo",
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:            repoURL,
+			Branch:             "main",
+			AnalysisAgentRef:   corev1alpha1.AgentReference{Name: "analysis"},
+			ValidationAgentRef: &corev1alpha1.AgentReference{Name: "validator"},
+		},
+	}
+	analysisAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "analysis", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model: &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+		},
+	}
+	validatorAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model: &corev1alpha1.ModelConfig{Name: "gpt-5-restricted"},
+		},
+	}
+	app, handlers := setupSecurityHandlersWithAuthzFixture(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, scan, analysisAgent, validatorAgent)
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityWrite,
+		"tctx": map[string]any{
+			"namespace": "demo",
+			"repo":      repoURL,
+			"branch":    "main",
+			"model":     "gpt-4o-mini",
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/security/repositories/scan-1/scans?namespace=demo", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	var tasks corev1alpha1.TaskList
+	require.NoError(t, handlers.client.List(context.Background(), &tasks, client.InNamespace("demo")))
+	require.Empty(t, tasks.Items)
+}
+
+func TestCreateAndUpdateRepositoryScan_ContextTokenDeniesValidatorModelMismatch(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	repoURL := securityTestRepoURL
+
+	existing := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scan-existing",
+			Namespace: "demo",
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          repoURL,
+			Branch:           "main",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+		},
+	}
+	analysisAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "analysis", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	validatorAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "validator", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-5-restricted"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	app, _ := setupSecurityHandlersWithAuthzFixture(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, existing, analysisAgent, validatorAgent)
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityWrite,
+		"tctx": map[string]any{
+			"namespace": "demo",
+			"repo":      repoURL,
+			"branch":    "main",
+			"model":     "gpt-4o-mini",
+		},
+	})
+
+	createBody := fmt.Sprintf(`{"name":"scan-new","namespace":"demo","spec":{"repoURL":%q,"branch":"main","analysisAgentRef":{"name":"analysis"},"validationAgentRef":{"name":"validator"}}}`, repoURL)
+	createReq := httptest.NewRequest(http.MethodPost, "/security/repositories", strings.NewReader(createBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set(TransactionTokenHeaderName, token)
+	createResp, err := app.Test(createReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, createResp.StatusCode)
+
+	updateBody := fmt.Sprintf(`{"spec":{"repoURL":%q,"branch":"main","analysisAgentRef":{"name":"analysis"},"validationAgentRef":{"name":"validator"}}}`, repoURL)
+	updateReq := httptest.NewRequest(http.MethodPut, "/security/repositories/scan-existing?namespace=demo", strings.NewReader(updateBody))
+	updateReq.Header.Set("Content-Type", "application/json")
+	updateReq.Header.Set(TransactionTokenHeaderName, token)
+	updateResp, err := app.Test(updateReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, updateResp.StatusCode)
+}
+
+func TestRepositoryScanScoutAgentRefAuthorization(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	repoURL := securityTestRepoURL
+	existing := securityAuthzTestRepositoryScan("scan-existing", repoURL)
+	analysisAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "analysis", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	restrictedScout := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "scout-restricted", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-5-restricted"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	allowedScout := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "scout-allowed", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	app, handlers := setupSecurityHandlersWithAuthzFixture(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, existing, analysisAgent, restrictedScout, allowedScout)
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityWrite,
+		"tctx": map[string]any{
+			"namespace": "demo",
+			"repo":      repoURL,
+			"branch":    "main",
+			"model":     "gpt-4o-mini",
+		},
+	})
+
+	createDeniedBody := fmt.Sprintf(`{"name":"scan-denied","namespace":"demo","spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-restricted"}}}`, repoURL)
+	createDeniedReq := httptest.NewRequest(http.MethodPost, "/security/repositories", strings.NewReader(createDeniedBody))
+	createDeniedReq.Header.Set("Content-Type", "application/json")
+	createDeniedReq.Header.Set(TransactionTokenHeaderName, token)
+	createDeniedResp, err := app.Test(createDeniedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, createDeniedResp.StatusCode)
+	err = handlers.client.Get(context.Background(), client.ObjectKey{Namespace: "demo", Name: "scan-denied"}, &corev1alpha1.RepositoryScan{})
+	require.True(t, apierrors.IsNotFound(err), "denied scout create must not persist scan")
+
+	updateDeniedBody := fmt.Sprintf(`{"spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-restricted"}}}`, repoURL)
+	updateDeniedReq := httptest.NewRequest(http.MethodPut, "/security/repositories/scan-existing?namespace=demo", strings.NewReader(updateDeniedBody))
+	updateDeniedReq.Header.Set("Content-Type", "application/json")
+	updateDeniedReq.Header.Set(TransactionTokenHeaderName, token)
+	updateDeniedResp, err := app.Test(updateDeniedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, updateDeniedResp.StatusCode)
+	var afterDeniedUpdate corev1alpha1.RepositoryScan
+	require.NoError(t, handlers.client.Get(context.Background(), client.ObjectKey{Namespace: "demo", Name: "scan-existing"}, &afterDeniedUpdate))
+	require.Nil(t, afterDeniedUpdate.Spec.ScoutAgentRef, "denied scout update must leave scan unchanged")
+
+	createAllowedBody := fmt.Sprintf(`{"name":"scan-allowed","namespace":"demo","spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-allowed"}}}`, repoURL)
+	createAllowedReq := httptest.NewRequest(http.MethodPost, "/security/repositories", strings.NewReader(createAllowedBody))
+	createAllowedReq.Header.Set("Content-Type", "application/json")
+	createAllowedReq.Header.Set(TransactionTokenHeaderName, token)
+	createAllowedResp, err := app.Test(createAllowedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createAllowedResp.StatusCode)
+
+	existing.Spec.ValidationMode = "off"
+	existing.Spec.ScoutAgentRef = &corev1alpha1.AgentReference{Name: "scout-restricted"}
+	require.NoError(t, handlers.client.Update(context.Background(), existing))
+	manualReq := httptest.NewRequest(http.MethodPost, "/security/repositories/scan-existing/scans?namespace=demo", strings.NewReader(`{}`))
+	manualReq.Header.Set("Content-Type", "application/json")
+	manualReq.Header.Set(TransactionTokenHeaderName, token)
+	manualResp, err := app.Test(manualReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, manualResp.StatusCode)
+	runs, _, err := handlers.securityStore.ListScanRuns(context.Background(), "demo", "scan-existing", 10, "")
+	require.NoError(t, err)
+	require.Empty(t, runs, "denied manual scan must not create a scan run")
 }
 
 func TestCreateManualSecurityScan_ContextTokenAllowsRefOnlyWorkspaceWithBranchAndRef(t *testing.T) {
@@ -1090,6 +1291,7 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 		agent("empty-runtime", &corev1alpha1.AgentCLIRuntime{}),
 		agent("claude", &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}),
 		agent("external", &corev1alpha1.AgentCLIRuntime{RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "byo"}}),
+		&corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "external-other", Namespace: "agents-team"}, Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "byo"}}}},
 	}
 	for _, tt := range []struct {
 		name string
@@ -1103,6 +1305,9 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 		{name: "external runtime agent", refs: `"analysisAgentRef":{"name":"external"},"patchAgentRef":{"name":"claude"}`},
 		{name: "missing agent", refs: `"analysisAgentRef":{"name":"not-created-yet"},"patchAgentRef":{"name":"also-missing"}`},
 		{name: "agent in another namespace", refs: `"analysisAgentRef":{"name":"assistant","namespace":"other"}`},
+		{name: "sandbox workspace rejects external validation agent", refs: `"analysisAgentRef":{"name":"claude"},"validationAgentRef":{"name":"external"},"pocExecution":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sandboxWorkspaceClassRef":{"name":"gvisor-sandbox"}}`, want: `spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on spec.validationAgentRef agent "external"`},
+		{name: "sandbox workspace rejects external fallback analysis agent", refs: `"analysisAgentRef":{"name":"external"},"pocExecution":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sandboxWorkspaceClassRef":{"name":"gvisor-sandbox"}}`, want: `spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on spec.analysisAgentRef agent "external"`},
+		{name: "sandbox workspace rejects cross-namespace external validation agent", refs: `"analysisAgentRef":{"name":"claude"},"validationAgentRef":{"name":"external-other","namespace":"agents-team"},"pocExecution":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sandboxWorkspaceClassRef":{"name":"gvisor-sandbox"}}`, want: `spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on spec.validationAgentRef agent "external-other"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1128,7 +1333,6 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 				}
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode, req.method)
 				require.Contains(t, message, tt.want)
-				require.Contains(t, message, "spec.runtime.type or spec.runtime.runtimeRef")
 			}
 			if tt.want == "" {
 				return
@@ -1516,6 +1720,187 @@ func TestListSecurityFindingsReturnsEmptyItemsArray(t *testing.T) {
 	var body map[string]json.RawMessage
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	require.JSONEq(t, "[]", string(body["items"]))
+}
+
+func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	app, handlers := setupSecurityHandlersWithAuthzFixture(
+		t,
+		ctxTokenConfig,
+		ContextTokenAuthorizationModeOff,
+		securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL),
+	)
+	ctx := context.Background()
+	const totalFindings = 205
+	for i := range totalFindings {
+		severity := "low"
+		if i == 0 {
+			severity = "high"
+		}
+		err := handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+			ID:             fmt.Sprintf("fnd_%03d", i),
+			Namespace:      "demo",
+			RepositoryScan: "scan-1",
+			Fingerprint:    fmt.Sprintf("fp_%03d", i),
+			Title:          fmt.Sprintf("Finding %03d", i),
+			Category:       "auth",
+			Severity:       severity,
+			Confidence:     "high",
+			State:          "open",
+			FilePath:       "internal/api/auth.go",
+			Line:           i + 1,
+		})
+		require.NoError(t, err)
+	}
+
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityRead,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&failOn=invalid", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&limit=10&failOn=high", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var gateResp struct {
+		Items    []store.Finding     `json:"items"`
+		Metadata map[string]string   `json:"metadata"`
+		Gate     security.GateResult `json:"gate"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&gateResp))
+	require.Len(t, gateResp.Items, 10)
+	for _, item := range gateResp.Items {
+		require.NotEqual(t, "fnd_000", item.ID, "high finding must be on a later page beyond the first page")
+	}
+	require.NotEmpty(t, gateResp.Metadata["continue"])
+	require.False(t, gateResp.Gate.Passed, "gate must evaluate all pages, not just the first page")
+	require.Equal(t, 1, gateResp.Gate.MatchedCount)
+	require.Equal(t, totalFindings, gateResp.Gate.TotalOpen)
+
+	for _, query := range []string{
+		"namespace=demo&limit=10&format=sarif",
+		"namespace=demo&limit=10&format=sarif&cursor=" + url.QueryEscape(gateResp.Metadata["continue"]),
+	} {
+		sarifReq := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?"+query, nil)
+		sarifReq.Header.Set(TransactionTokenHeaderName, token)
+		sarifResp, sarifErr := app.Test(sarifReq)
+		require.NoError(t, sarifErr)
+		require.Equal(t, http.StatusOK, sarifResp.StatusCode)
+		var sarif security.SARIFLog
+		require.NoError(t, json.NewDecoder(sarifResp.Body).Decode(&sarif))
+		require.Len(t, sarif.Runs, 1)
+		require.Len(t, sarif.Runs[0].Results, totalFindings, "SARIF export must include all matching findings across pages for %s", query)
+	}
+
+	conflictReq := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&format=sarif&failOn=high", nil)
+	conflictReq.Header.Set(TransactionTokenHeaderName, token)
+	conflictResp, conflictErr := app.Test(conflictReq)
+	require.NoError(t, conflictErr)
+	require.Equal(t, http.StatusBadRequest, conflictResp.StatusCode)
+}
+
+func TestGetSecurityFindingFormatRuleContract(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	app, handlers := setupSecurityHandlersWithAuthzFixture(
+		t,
+		ctxTokenConfig,
+		ContextTokenAuthorizationModeOff,
+		securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL),
+	)
+	ctx := context.Background()
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityRead,
+	})
+
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_sink",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_sink",
+		Title:          "Archive traversal",
+		Category:       "path-traversal",
+		Severity:       "high",
+		Confidence:     "high",
+		State:          "open",
+		RootCause:      "Unsanitized archive entry path joined directly",
+		FilePath:       "internal/archive/extract.go",
+		Line:           42,
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "internal/archive/extract.go", StartLine: 40, EndLine: 45, Role: "sink", Symbol: "filepath.Join"},
+		},
+	}))
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_nosink",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_nosink",
+		Title:          "Missing tenant guard",
+		Category:       "authz",
+		Severity:       "medium",
+		Confidence:     "high",
+		State:          "open",
+		RootCause:      "Handler skips tenant check",
+		FilePath:       "internal/api/handler.go",
+		Line:           10,
+	}))
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_secret",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_secret",
+		Title:          "Leaked secret",
+		Category:       "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+		Severity:       "high",
+		Confidence:     "high",
+		State:          "open",
+		FilePath:       "internal/api/auth.go",
+		Line:           20,
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_sink?namespace=demo", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var defaultFinding store.Finding
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&defaultFinding))
+	require.Equal(t, "fnd_rule_sink", defaultFinding.ID)
+	require.Equal(t, "Archive traversal", defaultFinding.Title)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_sink?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var sinkRule security.DistilledRule
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&sinkRule))
+	require.Equal(t, "filepath.Join", sinkRule.SinkSymbol)
+	require.NotEmpty(t, sinkRule.SemgrepYAML)
+	require.NotEmpty(t, sinkRule.ScanPolicyHint)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_nosink?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var noSinkRule security.DistilledRule
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&noSinkRule))
+	require.Empty(t, noSinkRule.SemgrepYAML)
+	require.NotEmpty(t, noSinkRule.ScanPolicyHint)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_secret?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
 func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testing.T) {
@@ -2356,6 +2741,51 @@ func TestCreateSecurityPatchTaskRejectsLegacyCredentialReuse(t *testing.T) {
 	proposals, err := securityStore.ListPatchProposals(context.Background(), "demo", finding.ID)
 	require.NoError(t, err)
 	require.Empty(t, proposals)
+}
+
+func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
+	pinnedImage := "ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)
+	baseSpec := func() corev1alpha1.RepositoryScanSpec {
+		return corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/org/repo",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analyst"},
+		}
+	}
+
+	fallbackSpec := baseSpec()
+	fallbackSpec.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Image:   pinnedImage,
+		Command: "go test ./...",
+	}
+	fallbackSpec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		AllowedHarnesses: []string{"go-test", "pytest", "sh"},
+		Timeout:          &metav1.Duration{Duration: 5 * time.Second},
+	}
+	require.NoError(t, validateRepositoryScanSpecValues(fallbackSpec))
+
+	missingImage := baseSpec()
+	missingImage.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(missingImage), "digest-pinned OCI image")
+
+	unpinnedImage := baseSpec()
+	unpinnedImage.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image: "ghcr.io/example/runner:latest",
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(unpinnedImage), "digest-pinned OCI image")
+
+	badHarness := baseSpec()
+	badHarness.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:            pinnedImage,
+		AllowedHarnesses: []string{"ruby"},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(badHarness), "unsupported harness")
+
+	subSecondTimeout := baseSpec()
+	subSecondTimeout.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:   pinnedImage,
+		Timeout: &metav1.Duration{Duration: 500 * time.Millisecond},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(subSecondTimeout), "at least 1s")
 }
 
 func clientObjectKey(name string) client.ObjectKey {
