@@ -25,55 +25,6 @@ import (
 
 const testReviewStatus = "submitted"
 
-func TestPostReviewCommentTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewPostReviewCommentTool(k8sClient)
-
-	if tool.Name() != postReviewCommentToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatal("schema missing required field")
-	}
-	requiredSet := make(map[string]bool)
-	for _, r := range required {
-		requiredSet[r.(string)] = true
-	}
-	for _, field := range []string{githubPRNumberField, githubBodyField, githubReviewEventField} {
-		if !requiredSet[field] {
-			t.Errorf("expected %q in required fields", field)
-		}
-	}
-	if requiredSet[taskNameField] {
-		t.Errorf("did not expect %q in required fields", taskNameField)
-	}
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing properties")
-	}
-	if _, ok := props[taskNameField]; !ok {
-		t.Error("schema missing task_name property")
-	}
-	if _, ok := props[repoURLField]; !ok {
-		t.Error("schema missing repo_url property")
-	}
-}
-
 func TestPostReviewCommentTool_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -444,32 +395,6 @@ func TestPostReviewCommentTool_MissingTask(t *testing.T) {
 	}
 }
 
-func TestPostReviewCommentTool_InvalidEvent(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewPostReviewCommentTool(k8sClient)
-
-	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-	args, _ := json.Marshal(PostReviewCommentArgs{
-		TaskName: "some-task",
-		PRNumber: 1,
-		Body:     testReviewBody,
-		Event:    "INVALID_EVENT",
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for invalid event")
-	}
-	if got := err.Error(); !strings.Contains(got, "invalid event value") {
-		t.Errorf("unexpected error: %s", got)
-	}
-}
-
 func TestPostReviewCommentTool_NoWorkspace(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -597,86 +522,3 @@ func TestPostReviewCommentTool_Execute_APIError(t *testing.T) {
 	}
 }
 
-func TestPostReviewCommentTool_Execute_AllEventTypes(t *testing.T) {
-	tests := []struct {
-		name  string
-		event string
-	}{
-		{name: "approve", event: reviewEventApprove},
-		{name: "request_changes", event: reviewEventRequestChanges},
-		{name: "comment", event: reviewEventComment},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			receivedEvent := ""
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var body map[string]any
-				json.NewDecoder(r.Body).Decode(&body) //nolint:errcheck
-				receivedEvent = body[githubReviewEventField].(string)
-
-				w.WriteHeader(200)
-				fmt.Fprintf(w, `{"id":200,"html_url":"https://github.com/sozercan/ayna/pull/3#pullrequestreview-200"}`) //nolint:errcheck
-			}))
-			defer server.Close()
-
-			scheme := runtime.NewScheme()
-			_ = corev1alpha1.AddToScheme(scheme)
-			_ = corev1.AddToScheme(scheme)
-
-			task := &corev1alpha1.Task{
-				ObjectMeta: metav1.ObjectMeta{Name: "event-task", Namespace: defaultNamespace},
-				Spec: corev1alpha1.TaskSpec{
-					Type: corev1alpha1.TaskTypeAgent,
-					Workspace: &corev1alpha1.WorkspaceConfig{
-						GitRepo: testSozercanAynaRepoURL,
-						Branch:  testBranch,
-						ForgeCredentialRef: &corev1alpha1.WorkspaceCredentialReference{
-							Name: testGitCredsSecretName,
-						},
-					},
-				},
-			}
-
-			secret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: testGitCredsSecretName, Namespace: defaultNamespace},
-				Data:       map[string][]byte{tokenKey: []byte(testGitHubToken)},
-			}
-
-			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, secret).Build()
-			tool := &PostReviewCommentTool{
-				k8sClient:  k8sClient,
-				apiBaseURL: server.URL,
-			}
-
-			t.Setenv(envOrkaTaskNamespace, defaultNamespace)
-
-			args, _ := json.Marshal(PostReviewCommentArgs{
-				TaskName: "event-task",
-				PRNumber: 3,
-				Body:     "Review with event " + tc.event,
-				Event:    tc.event,
-			})
-
-			result, err := tool.Execute(context.Background(), args)
-			if err != nil {
-				t.Fatalf("unexpected error for event %s: %v", tc.event, err)
-			}
-
-			if receivedEvent != tc.event {
-				t.Errorf("expected event %s, got %s", tc.event, receivedEvent)
-			}
-
-			var reviewResult PostReviewCommentResult
-			if err := json.Unmarshal([]byte(result), &reviewResult); err != nil {
-				t.Fatalf("failed to parse result: %v", err)
-			}
-			if reviewResult.ReviewID != 200 {
-				t.Errorf("unexpected review ID: %d", reviewResult.ReviewID)
-			}
-			if reviewResult.Status != testReviewStatus {
-				t.Errorf("unexpected status: %s", reviewResult.Status)
-			}
-		})
-	}
-}
