@@ -134,6 +134,8 @@ func TestMapRepositoryAnnotatesGoSliceBlastRadiusTags(t *testing.T) {
 
 	subRoot := t.TempDir()
 	writeFile(t, subRoot, "go.mod", "module example.com/subblast\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/go.mod", "module example.com/nested\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/n.go", "package nested\nfunc N() {}\n")
 	writeFile(t, subRoot, "pkg/core/core.go", "package core\nfunc Core() {}\n")
 	for i := 1; i <= 5; i++ {
 		writeFile(t, subRoot, "pkg/svc"+strconv.Itoa(i)+"/svc.go", "package svc\nimport \"example.com/subblast/pkg/core\"\nfunc Run() { core.Core() }\n")
