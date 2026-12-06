@@ -22,6 +22,7 @@ import (
 
 //nolint:gocyclo // Keep automatic selection, Task creation, recovery, and bounded retry in one lifecycle fixture.
 func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -157,6 +158,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 
 //nolint:gocyclo // Keep the paused and resumed phases of one durable command in the same fixture.
 func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -270,6 +272,7 @@ func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairProjectionIgnoresOldHeadFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("projection")
@@ -291,6 +294,7 @@ func TestRepositoryMonitorRepairProjectionIgnoresOldHeadFailure(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{repositoryMonitorRepairPhaseFailed, repositoryMonitorRepairPhaseQueued} {
 		t.Run(phase, func(t *testing.T) {
 			ctx := context.Background()
@@ -363,6 +367,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
+	t.Parallel()
 	for _, guard := range []string{"pause", "draft", "closed", "new_head", "new_base"} {
 		t.Run(guard, func(t *testing.T) {
 			ctx := context.Background()
@@ -450,6 +455,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairPromptIncludesOnlyMatchingReviewEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("repair-evidence")

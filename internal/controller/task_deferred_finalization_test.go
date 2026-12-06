@@ -90,6 +90,7 @@ func cascadeDeferredJobPod(t *testing.T, r *TaskReconciler, pod *corev1.Pod) {
 }
 
 func TestCancellationPreservesPodOutputAcrossStorageOutageAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, sharedOutage := range []bool{false, true} {
 		for _, stdout := range []bool{false, true} {
 			name := "results"
@@ -174,6 +175,7 @@ func TestCancellationPreservesPodOutputAcrossStorageOutageAndRestart(t *testing.
 }
 
 func TestDeferredFinalizationStagingFailureRetainsJobAndOutput(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"output chunk", "intent"} {
 		t.Run(failure, func(t *testing.T) {
 			task, job, pod, namespace := deferredFinalizationFixture()
@@ -207,6 +209,7 @@ func TestDeferredFinalizationStagingFailureRetainsJobAndOutput(t *testing.T) {
 }
 
 func TestDeferredFinalizationRejectsForeignSecretsAndTaskNameReuse(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
 	serveDeferredResultLogs(t, r, "synthetic output")
@@ -232,6 +235,7 @@ func TestDeferredFinalizationRejectsForeignSecretsAndTaskNameReuse(t *testing.T)
 }
 
 func TestDeferredFinalizationReadFailureCannotCompleteWithoutResult(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
 	results := r.ResultStore
@@ -260,6 +264,7 @@ func TestDeferredFinalizationReadFailureCannotCompleteWithoutResult(t *testing.T
 }
 
 func TestDeferredFinalizationWithoutStartedPodNeedsNoLogsAfterRecovery(t *testing.T) {
+	t.Parallel()
 	for _, completedInit := range []bool{false, true} {
 		name := "no containers started"
 		if completedInit {
@@ -301,6 +306,7 @@ func TestDeferredFinalizationWithoutStartedPodNeedsNoLogsAfterRecovery(t *testin
 }
 
 func TestDeferredFailureStopsJobAfterRestartDuringUsageStorageOutage(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	task.Annotations = nil
 	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
@@ -346,6 +352,7 @@ func TestDeferredFailureStopsJobAfterRestartDuringUsageStorageOutage(t *testing.
 }
 
 func TestDeferredCancellationStopsJobDuringValidationClassificationOutage(t *testing.T) {
+	t.Parallel()
 	for _, sharedOutage := range []bool{false, true} {
 		name := "classification only"
 		if sharedOutage {
@@ -400,6 +407,7 @@ func TestDeferredCancellationStopsJobDuringValidationClassificationOutage(t *tes
 }
 
 func TestDeferredStdoutResultAboveTheLimitFinalizesWithoutIt(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	task.Spec.Type = corev1alpha1.TaskTypeAI
 	task.Annotations[labels.AnnotationAgentReadOnly] = booleanTrueValue
@@ -442,6 +450,7 @@ func TestDeferredStdoutResultAboveTheLimitFinalizesWithoutIt(t *testing.T) {
 }
 
 func TestDeferredStdoutResultLogAboveTheReadLimitFinalizesWithoutIt(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	task.Spec.Type = corev1alpha1.TaskTypeAI
 	task.Annotations[labels.AnnotationAgentReadOnly] = booleanTrueValue
@@ -473,6 +482,7 @@ func TestDeferredStdoutResultLogAboveTheReadLimitFinalizesWithoutIt(t *testing.T
 }
 
 func TestDeferredFinalizationRejectsALogRefusalWithoutAResultRefusal(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
 	data, err := json.Marshal(deferredTaskFinalization{
@@ -486,6 +496,7 @@ func TestDeferredFinalizationRejectsALogRefusalWithoutAResultRefusal(t *testing.
 }
 
 func TestDeferredFinalizationRejectsARefusedResultWithStagedOutput(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
 	data, err := json.Marshal(deferredTaskFinalization{
@@ -499,6 +510,7 @@ func TestDeferredFinalizationRejectsARefusedResultWithStagedOutput(t *testing.T)
 }
 
 func TestDeferredFinalizationStopsTheJobBeforeItsChildren(t *testing.T) {
+	t.Parallel()
 	task, job, pod, namespace := deferredFinalizationFixture()
 	controller := true
 	owner := []metav1.OwnerReference{{

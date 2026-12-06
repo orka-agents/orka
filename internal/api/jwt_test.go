@@ -19,6 +19,7 @@ import (
 )
 
 func TestVerifyJWT_MissingJWKSURL(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{})
 
@@ -36,6 +37,7 @@ func TestVerifyJWT_MissingJWKSURL(t *testing.T) {
 }
 
 func TestFilterJWTSigningKeys_AllowsECKeyForES256(t *testing.T) {
+	t.Parallel()
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("failed to generate EC key: %v", err)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestTaskDispatchabilityFollowsImmutableContract(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	if taskDispatchableByACP(task) {
 		t.Fatal("unbound agent Task must not be dispatchable")

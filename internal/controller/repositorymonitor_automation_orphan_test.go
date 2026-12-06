@@ -17,6 +17,7 @@ import (
 
 //nolint:gocyclo // Exercise retry identity and both configured bounds in one durable lifecycle.
 func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []string{"head", "pull_request"} {
 		t.Run(bound, func(t *testing.T) {
 			ctx := context.Background()
@@ -118,6 +119,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 }
 
 func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
+	t.Parallel()
 	for _, evidence := range []string{"none", "repair_job", "branch_update"} {
 		t.Run(evidence, func(t *testing.T) {
 			ctx := context.Background()

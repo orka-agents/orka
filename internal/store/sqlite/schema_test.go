@@ -13,6 +13,7 @@ import (
 )
 
 func TestNewDBRejectsIncompatibleSchemaWithoutChangingData(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		statement string
@@ -95,6 +96,7 @@ func TestNewDBRejectsIncompatibleSchemaWithoutChangingData(t *testing.T) {
 }
 
 func TestNewDBAcceptsCurrentSchemaFormatting(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "store.db")
 	db, err := NewDB(dbPath)
 	require.NoError(t, err)
@@ -110,6 +112,7 @@ func TestNewDBAcceptsCurrentSchemaFormatting(t *testing.T) {
 }
 
 func TestNewDBRejectsPreNativeSessionLayoutWithoutChangingData(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pre-native.db")
 	legacy, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -155,6 +158,7 @@ func TestNewDBRejectsPreNativeSessionLayoutWithoutChangingData(t *testing.T) {
 }
 
 func TestInitializeCurrentSchemaDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	require.NoError(t, s.SaveResult(context.Background(), "ns", "task", []byte("saved result")))
 	_, err := s.db.Exec(`PRAGMA query_only = ON`)

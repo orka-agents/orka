@@ -17,6 +17,7 @@ import (
 )
 
 func TestEffectiveACPAllowedToolsPreservesDelegatedChildMessagingInjection(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		DefaultAllowedTools: []string{providerNativeToolRead},
 	}}}
@@ -67,6 +68,7 @@ func TestEffectiveACPAllowedToolsPreservesDelegatedChildMessagingInjection(t *te
 }
 
 func TestEffectiveACPAllowedToolsPreservesOpenCodeExplicitEmptyChildPolicy(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode,
 	}}}
@@ -86,6 +88,7 @@ func TestEffectiveACPAllowedToolsPreservesOpenCodeExplicitEmptyChildPolicy(t *te
 }
 
 func TestEffectiveACPAllowedToolsUsesMaterializedRuntimeRefPolicyForDelegatedChild(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "external-runtime"},
 	}}}
@@ -115,6 +118,7 @@ func TestEffectiveACPAllowedToolsUsesMaterializedRuntimeRefPolicyForDelegatedChi
 }
 
 func TestPlanACPRuntimeHashesNormalizedDenyOnlyProviderNativePolicy(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		provider       corev1alpha1.AgentRuntimeType
@@ -185,6 +189,7 @@ func TestPlanACPRuntimeHashesNormalizedDenyOnlyProviderNativePolicy(t *testing.T
 }
 
 func TestPlanACPRuntimeTreatsExplicitEmptyDisallowedAsUnrestricted(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		runtime corev1alpha1.AgentRuntimeType
@@ -214,6 +219,7 @@ func TestPlanACPRuntimeTreatsExplicitEmptyDisallowedAsUnrestricted(t *testing.T)
 }
 
 func TestPlanACPRuntimeRejectsCodexExplicitEmptyProviderNativePolicy(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent,
 		AgentRuntime: &corev1alpha1.AgentRuntimeSpec{
@@ -240,6 +246,7 @@ func TestPlanACPRuntimeRejectsCodexExplicitEmptyProviderNativePolicy(t *testing.
 }
 
 func TestPlanACPRuntimeRejectsCodexDenyOnlyProviderNativePolicy(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent,
 		AgentRuntime: &corev1alpha1.AgentRuntimeSpec{
@@ -266,6 +273,7 @@ func TestPlanACPRuntimeRejectsCodexDenyOnlyProviderNativePolicy(t *testing.T) {
 }
 
 func TestPlanACPRuntimeRejectsCopilotDenyOnlyPolicyThatRetainsWebSearch(t *testing.T) {
+	t.Parallel()
 	allowBash := false
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent,
@@ -293,6 +301,7 @@ func TestPlanACPRuntimeRejectsCopilotDenyOnlyPolicyThatRetainsWebSearch(t *testi
 }
 
 func TestPlanACPRuntimeDeterministicAndIntentScoped(t *testing.T) {
+	t.Parallel()
 	maxTurns := int32(20)
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 3},
@@ -345,6 +354,7 @@ func TestPlanACPRuntimeDeterministicAndIntentScoped(t *testing.T) {
 }
 
 func TestPlanACPRuntimeRequiresModelAndPinnedImage(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type:            corev1alpha1.AgentRuntimeCodex,
 		ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
@@ -360,6 +370,7 @@ func TestPlanACPRuntimeRequiresModelAndPinnedImage(t *testing.T) {
 }
 
 func TestPlanACPRuntimeSelectsCopilotProfileAndPinnedImage(t *testing.T) {
+	t.Parallel()
 	image := "docker.io/example/copilot@sha256:" + strings.Repeat("c", 64)
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("copilot-agent"), Generation: 1},
@@ -394,6 +405,7 @@ func TestPlanACPRuntimeSelectsCopilotProfileAndPinnedImage(t *testing.T) {
 }
 
 func TestPlanACPRuntimePreservesExplicitEmptyAllowedTools(t *testing.T) {
+	t.Parallel()
 	image := "docker.io/example/claude@sha256:" + strings.Repeat("a", 64)
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},
@@ -428,6 +440,7 @@ func TestPlanACPRuntimePreservesExplicitEmptyAllowedTools(t *testing.T) {
 }
 
 func TestPlanACPRuntimeOpenCodeUsesNativeACPImage(t *testing.T) {
+	t.Parallel()
 	imageDigest := "sha256:" + strings.Repeat("d", 64)
 	image := "docker.io/example/opencode@" + imageDigest
 	agent := &corev1alpha1.Agent{
@@ -524,6 +537,7 @@ func TestPlanACPRuntimeOpenCodeUsesNativeACPImage(t *testing.T) {
 }
 
 func TestACPRuntimeImageAvailableRejectsPlaceholderAndMutableReferences(t *testing.T) {
+	t.Parallel()
 	valid := "docker.io/example/opencode@sha256:" + strings.Repeat("a", 64)
 	if !ACPRuntimeImageAvailable(valid) {
 		t.Fatalf("ACPRuntimeImageAvailable(%q) = false", valid)
@@ -540,6 +554,7 @@ func TestACPRuntimeImageAvailableRejectsPlaceholderAndMutableReferences(t *testi
 }
 
 func TestRuntimePoolProfileFromPlan(t *testing.T) {
+	t.Parallel()
 	plan := ACPRuntimePlan{Profile: harnessProfileForTest(), Digest: harnessv2.ProfileDigest("sha256:" + strings.Repeat("b", 64))}
 	profile := RuntimePoolProfileFromPlan(plan)
 	if profile.ProviderKind != plan.Profile.ProviderKind || profile.Digest != string(plan.Digest) || profile.DigestSchemaVersion != strconv.FormatUint(uint64(harnessv2.ProfileDigestSchemaVersion), 10) {
@@ -559,6 +574,7 @@ func harnessProfileForTest() harnessv2.RuntimeProfile {
 }
 
 func TestCurrentACPRuntimeDeliveryPlanRequiresCompatibleAdapters(t *testing.T) {
+	t.Parallel()
 	oldImage := "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)
 	newImage := "docker.io/example/codex@sha256:" + strings.Repeat("b", 64)
 	buildPlan := func(profile harnessv2.RuntimeProfile) ACPRuntimePlan {
@@ -644,6 +660,7 @@ func TestCurrentACPRuntimeDeliveryPlanRequiresCompatibleAdapters(t *testing.T) {
 }
 
 func TestPlanACPRuntimePoolIdentityRotatesWithImageDigest(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},

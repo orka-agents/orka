@@ -21,6 +21,7 @@ import (
 )
 
 func TestRepositoryMonitorRecoveredCommandRevokesReadinessBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, queuedRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing_queued_run_%t", queuedRun), func(t *testing.T) {
 			fixture := newRepositoryMonitorCommandReadinessFixture(t)
@@ -59,6 +60,7 @@ func TestRepositoryMonitorRecoveredCommandRevokesReadinessBeforeDispatch(t *test
 }
 
 func TestRepositoryMonitorCommandRecoveryPreservesExistingActions(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{repositoryMonitorWorkActionStatusRunning, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionStatusFailed, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorWorkActionStatusCancelled} {
 		t.Run(status, func(t *testing.T) {
 			fixture := newRepositoryMonitorCommandReadinessFixture(t)
@@ -96,6 +98,7 @@ func TestRepositoryMonitorCommandRecoveryPreservesExistingActions(t *testing.T) 
 }
 
 func TestRepositoryMonitorCommandRecoveryStopsWhenWorkActionCannotPersist(t *testing.T) {
+	t.Parallel()
 	fixture := newRepositoryMonitorCommandReadinessFixture(t)
 	fixture.reconciler.Store = failingUpdateBranchProjectionStore{
 		RepositoryMonitorStore: fixture.reconciler.Store,

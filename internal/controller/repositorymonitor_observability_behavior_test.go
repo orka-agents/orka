@@ -24,6 +24,7 @@ import (
 )
 
 func TestRepositoryMonitorReadinessDraftHoldIsWrittenOncePerHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("draft-hold")
@@ -97,6 +98,7 @@ func TestRepositoryMonitorReadinessDraftHoldIsWrittenOncePerHead(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairRestartReusesTaskAndPushRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitor, first, monitorStore := newRepositoryMonitorPolicyReconciler(t, "repair-restart", nil, nil)
 	pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head31", BaseSHA: "base31", HeadBranch: "feature-fix", HeadRepo: "orka-agents/orka", BaseBranch: "main"}
@@ -307,6 +309,7 @@ func (h *repairRestartHarness) runCrashAfterTaskCreate() {
 }
 
 func TestRepositoryMonitorGitHubTimeoutFailsRunWithBoundedRetries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()

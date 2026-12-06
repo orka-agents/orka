@@ -63,6 +63,7 @@ type ReviewContextManifest struct {
 	IncludedFiles     []ReviewContextIncludedFile  `json:"includedFiles"`
 	OmittedFiles      []ReviewContextOmittedFile   `json:"omittedFiles,omitempty"`
 	ReferenceFiles    []ReviewContextReferenceFile `json:"referenceFiles,omitempty"`
+	DismissedFeedback string                       `json:"dismissedFeedback,omitempty"`
 	PromptBytes       int                          `json:"promptBytes"`
 	ApproximateTokens int                          `json:"approximateTokens"`
 	Prompt            string                       `json:"prompt,omitempty"`
@@ -213,6 +214,9 @@ type FindingsV2ResolvedQuestion struct {
 type FindingsV2Finding struct {
 	Title                         string                  `json:"title"`
 	Category                      string                  `json:"category"`
+	Attacker                      string                  `json:"attacker,omitempty"`
+	TrustBoundary                 string                  `json:"trustBoundary,omitempty"`
+	BrokenControl                 string                  `json:"brokenControl,omitempty"`
 	Severity                      string                  `json:"severity"`
 	Confidence                    string                  `json:"confidence"`
 	Triage                        string                  `json:"triage"`
@@ -231,6 +235,9 @@ func (f *FindingsV2Finding) UnmarshalJSON(data []byte) error {
 	type plain FindingsV2Finding
 	var raw struct {
 		plain
+		Attacker                      FlexibleText `json:"attacker"`
+		TrustBoundary                 FlexibleText `json:"trustBoundary"`
+		BrokenControl                 FlexibleText `json:"brokenControl"`
 		Triage                        FlexibleText `json:"triage"`
 		Summary                       FlexibleText `json:"summary"`
 		RootCause                     FlexibleText `json:"rootCause"`
@@ -245,6 +252,9 @@ func (f *FindingsV2Finding) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*f = FindingsV2Finding(raw.plain)
+	f.Attacker = string(raw.Attacker)
+	f.TrustBoundary = string(raw.TrustBoundary)
+	f.BrokenControl = string(raw.BrokenControl)
 	f.Triage = string(raw.Triage)
 	f.Summary = string(raw.Summary)
 	f.RootCause = string(raw.RootCause)
@@ -299,17 +309,49 @@ type DroppedFindingDiagnostic struct {
 }
 
 type PatchSummaryArtifact struct {
-	SchemaVersion int            `json:"schemaVersion"`
-	FindingID     string         `json:"findingId"`
-	Summary       string         `json:"summary"`
-	ChangedFiles  []string       `json:"changedFiles"`
-	TestsRun      []PatchTestRun `json:"testsRun,omitempty"`
-	Risk          string         `json:"risk"`
+	SchemaVersion          int                          `json:"schemaVersion"`
+	FindingID              string                       `json:"findingId"`
+	Summary                string                       `json:"summary"`
+	ChangedFiles           []string                     `json:"changedFiles"`
+	TestsRun               []PatchTestRun               `json:"testsRun,omitempty"`
+	ControllerVerification *PatchControllerVerification `json:"controllerVerification,omitempty"`
+	Risk                   string                       `json:"risk"`
+}
+
+type PatchControllerVerification struct {
+	Status                string                        `json:"status"`
+	Command               string                        `json:"command,omitempty"`
+	RequireFailBeforePass bool                          `json:"requireFailBeforePass,omitempty"`
+	BaseCommit            string                        `json:"baseCommit,omitempty"`
+	PatchedCommit         string                        `json:"patchedCommit,omitempty"`
+	BaseTaskName          string                        `json:"baseTaskName,omitempty"`
+	PatchedTaskName       string                        `json:"patchedTaskName,omitempty"`
+	BasePassed            *bool                         `json:"basePassed,omitempty"`
+	PatchedPassed         *bool                         `json:"patchedPassed,omitempty"`
+	Steps                 []PatchControllerVerification `json:"steps,omitempty"`
 }
 
 type PatchTestRun struct {
 	Command  string `json:"command"`
 	ExitCode int    `json:"exitCode"`
+}
+
+func (r *PatchTestRun) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Command  string `json:"command"`
+		ExitCode *int   `json:"exitCode"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.ExitCode == nil {
+		return fmt.Errorf("patch testsRun exitCode is required")
+	}
+	r.Command = raw.Command
+	r.ExitCode = *raw.ExitCode
+	return nil
 }
 
 func ReviewContextArtifactName(sliceID string) string {

@@ -20,6 +20,7 @@ import (
 )
 
 func TestRecoveredPublicationSessionFinalizationUsesDurableDelivery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controls, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "recovered-publication.db"))
 	defer closeStore()
@@ -176,6 +177,7 @@ func TestRecoveredPublicationSessionFinalizationUsesDurableDelivery(t *testing.T
 }
 
 func TestRecoveredSessionFinalizationRejectsMismatchedDeliveryFallback(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		terminal store.PromptDeliveryState

@@ -16,6 +16,7 @@ import (
 )
 
 func TestRepositoryMonitorWorkflowRequeueRequiresPullRequestTarget(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			monitor, _ := repositoryMonitorInventoryTestObjects("poll-target")
@@ -53,6 +54,7 @@ func TestRepositoryMonitorWorkflowRequeueRequiresPullRequestTarget(t *testing.T)
 }
 
 func TestRepositoryMonitorPublishOnlyWorkflowPoll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("publish-only")
@@ -71,6 +73,7 @@ func TestRepositoryMonitorPublishOnlyWorkflowPoll(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairProjectionIgnoresQueuedOldHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("queued-old-head")
@@ -89,6 +92,7 @@ func TestRepositoryMonitorRepairProjectionIgnoresQueuedOldHead(t *testing.T) {
 }
 
 func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("update-budget")
@@ -130,6 +134,7 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessOwnershipSurvivesDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("deleted-owner")

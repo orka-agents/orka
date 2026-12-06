@@ -89,6 +89,7 @@ func (f *backendConformanceFixture) replacePod(t *testing.T) {
 }
 
 func TestAgentRuntimeServiceBackendReplacementRequiresDeepConformance(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		replace func(*testing.T, *backendConformanceFixture)
@@ -156,6 +157,7 @@ func TestAgentRuntimeServiceBackendReplacementRequiresDeepConformance(t *testing
 }
 
 func TestAgentRuntimeServiceBackendBrokenReplacementCannotInheritReady(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	f.reconcile(t)
 	if !f.runtime.Status.Ready {
@@ -197,6 +199,7 @@ func TestAgentRuntimeServiceBackendBrokenReplacementCannotInheritReady(t *testin
 }
 
 func TestAgentRuntimeServiceBackendNativeSidecarRestartRequiresConformance(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), f.pod); err != nil {
 		t.Fatal(err)
@@ -234,6 +237,7 @@ func TestAgentRuntimeServiceBackendNativeSidecarRestartRequiresConformance(t *te
 }
 
 func TestAgentRuntimeServiceBackendLegacyProofRequiresDeepConformance(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	f.reconcile(t)
 	secret, err := f.r.agentRuntimeCleanupSecret(t.Context(), f.runtime)
@@ -269,6 +273,7 @@ func TestAgentRuntimeServiceBackendLegacyProofRequiresDeepConformance(t *testing
 }
 
 func TestAgentRuntimeServiceBackendPublicationUsesProbedIdentity(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	observed, ready, controllerVersion, capabilityVersion, backendDigest, message := f.r.probeAgentRuntime(t.Context(), f.runtime)
 	if !ready || backendDigest == "" {
@@ -297,6 +302,7 @@ func (r *backendConformanceChangeReader) Get(ctx context.Context, key client.Obj
 }
 
 func TestAgentRuntimeServiceBackendChangeDuringConformanceCannotPublishReady(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	changed := false
 	f.r.APIReader = &backendConformanceChangeReader{Reader: f.r.APIReader, afterRead: func(object client.Object) {
@@ -318,6 +324,7 @@ func TestAgentRuntimeServiceBackendChangeDuringConformanceCannotPublishReady(t *
 }
 
 func TestAgentRuntimeServiceBackendConformanceCoversEveryPin(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []bool{false, true} {
 		name := "conformant replacement set"
 		if broken {
@@ -478,6 +485,7 @@ func backendExistingWorkMutation(t *testing.T, runtimeClient *harnessv2.Client, 
 }
 
 func TestACPDispatcherExternalServiceExistingWorkDoesNotRequireAdmissionConformance(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"renew_prompt_lease", "resolve_permission"} {
 		for _, constructAfterChange := range []bool{false, true} {
 			stage := "existing client"
@@ -544,6 +552,7 @@ func TestACPDispatcherExternalServiceExistingWorkDoesNotRequireAdmissionConforma
 }
 
 func TestACPDispatcherExternalServiceExistingWorkStillRejectsAuthorityDrift(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(*testing.T, *backendConformanceFixture)
