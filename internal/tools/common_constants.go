@@ -100,6 +100,7 @@ const (
 	taskNameField             = "task_name"
 	tokenKey                  = "token"
 	messageField              = "message"
+	reasonField               = "reason"
 	timeoutField              = "timeout"
 	githubPRNumberField       = "pr_number"
 	headSHAField              = "head_sha"

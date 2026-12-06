@@ -455,9 +455,9 @@ func (ch *ChatHandler) HandleChat(c fiber.Ctx) error {
 	executor.SetTaskCreateAuthorizer(func(ctx context.Context, task *corev1alpha1.Task) error {
 		return authorizeAndStampToolTaskCreate(ctx, authorizationReader, ch.kubeClient, contextToken, ch.contextTokenAuthorization, "chatToolCreateTask", userInfo, task)
 	})
-	executor.SetTaskDeleteAuthorizer(func(ctx context.Context, task *corev1alpha1.Task) error {
-		return authorizeContextTokenTaskDeleteObject(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolDeleteTask", task)
-	})
+	executor.SetTaskCanceller(toolTaskCanceller(authorizationReader, executor.client, userInfo, func(ctx context.Context, task *corev1alpha1.Task) error {
+		return authorizeContextTokenTaskCancelObject(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolCancelTask", task)
+	}))
 	executor.SetAgentCreateAuthorizer(func(ctx context.Context, agent *corev1alpha1.Agent) error {
 		if err := authorizeContextTokenToolAgentCreate(ctx, authorizationReader, contextToken, ch.contextTokenAuthorization, "chatToolCreateAgent", agent); err != nil {
 			return err

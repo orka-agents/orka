@@ -12,17 +12,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func authorizeTaskDelete(ctx context.Context, tc *ToolContext, task *corev1alpha1.Task) (string, bool) {
-	if tc == nil || tc.AuthorizeTaskDelete == nil {
-		return "", true
-	}
-	if err := tc.AuthorizeTaskDelete(ctx, task); err != nil {
-		result, _ := ChatToolErrorResult(err.Type, err.Message, err.Suggestion)
-		return result, false
-	}
-	return "", true
-}
-
 func authorizeAgentUpdate(ctx context.Context, tc *ToolContext, agent *corev1alpha1.Agent) (string, bool) {
 	if tc == nil || tc.AuthorizeAgentUpdate == nil {
 		return "", true

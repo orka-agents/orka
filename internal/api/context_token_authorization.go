@@ -436,13 +436,13 @@ func taskRequestSpecAI(req CreateTaskRequest) *corev1alpha1.AISpec {
 	return req.Spec.AI
 }
 
-func authorizeContextTokenTaskDeleteObject(ctx context.Context, reader client.Reader, token *ContextToken, cfg ContextTokenAuthorizationConfig, action string, task *corev1alpha1.Task) error {
+func authorizeContextTokenTaskCancelObject(ctx context.Context, reader client.Reader, token *ContextToken, cfg ContextTokenAuthorizationConfig, action string, task *corev1alpha1.Task) error {
 	if !cfg.Enabled() || token == nil || task == nil {
 		return nil
 	}
 	failures := []string{}
-	if !hasAnyScope(token.Scopes, cfg.TaskDeleteScopes) {
-		failures = append(failures, fmt.Sprintf("missing one of required scopes %q", strings.Join(cfg.TaskDeleteScopes, ",")))
+	if !hasAnyScope(token.Scopes, cfg.TaskUpdateScopes) {
+		failures = append(failures, fmt.Sprintf("missing one of required scopes %q", strings.Join(cfg.TaskUpdateScopes, ",")))
 	}
 	contextFailures, err := contextTokenLoadedTaskContextFailures(ctx, reader, token, task, true)
 	if err != nil {

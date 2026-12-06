@@ -154,7 +154,11 @@ func evalRegistryExecute(ctx context.Context, registry *Registry, name, args str
 
 func evalToolContext(fc client.Client) context.Context {
 	ctx := newCreateAgentTaskToolCtx(fc)
-	GetToolContext(ctx).ExecutionMode = executionmode.HarnessV2
+	tc := GetToolContext(ctx)
+	tc.ExecutionMode = executionmode.HarnessV2
+	tc.CancelTask = func(_ context.Context, _ *corev1alpha1.Task, reason string) (TaskCancellation, *ChatToolError) {
+		return TaskCancellation{Requested: true, Message: reason}, nil
+	}
 	return ctx
 }
 
@@ -1164,6 +1168,25 @@ func TestToolEvalSchemaLimitsEnforced(t *testing.T) {
 					}
 					if (*requests)[before].reason != strings.Repeat(character, MaxCancelReasonLength) {
 						return false, "the valid cancellation reason changed before reaching the controller"
+					}
+				}
+				return true, ""
+			},
+		},
+		{
+			name:   "chat cancel_task reason",
+			limits: []string{"chat/cancel_task.reason maxLength=500"},
+			check: func(t *testing.T) (bool, string) {
+				call := func() (Tool, context.Context) {
+					fc := evalToolClusters["seeded"]()
+					return &ChatCancelTaskTool{}, evalToolContext(fc)
+				}
+				for _, character := range []string{"x", "界"} {
+					reason := func(n int) string {
+						return fmt.Sprintf(`{"name":%q,"reason":%q}`, evalPlaceholder, strings.Repeat(character, n))
+					}
+					if ok, detail := evalRejectsChange(call, reason(MaxTaskCancelReasonLength), reason(MaxTaskCancelReasonLength+1), "reason"); !ok {
+						return false, detail
 					}
 				}
 				return true, ""

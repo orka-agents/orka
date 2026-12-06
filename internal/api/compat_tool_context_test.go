@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/tools"
 )
@@ -42,7 +44,7 @@ func TestCompatProxyToolContextOpenAIProfile(t *testing.T) {
 	if got := ctx.GenerateTaskName(); got != compatToolContextGeneratedName || generated != 1 {
 		t.Fatalf("GenerateTaskName = %q generated=%d", got, generated)
 	}
-	if ctx.AuthorizeAgentReference == nil || ctx.AuthorizeTaskCreate == nil || ctx.AuthorizeTaskDelete == nil || ctx.AuthorizeAgentCreate == nil || ctx.AuthorizeAgentUpdate == nil || ctx.AuthorizeAgentDelete == nil || ctx.AuthorizeSecretRead == nil {
+	if ctx.AuthorizeAgentReference == nil || ctx.AuthorizeTaskCreate == nil || ctx.CancelTask == nil || ctx.AuthorizeAgentCreate == nil || ctx.AuthorizeAgentUpdate == nil || ctx.AuthorizeAgentDelete == nil || ctx.AuthorizeSecretRead == nil {
 		t.Fatalf("OpenAI authorizers not fully installed: %#v", ctx)
 	}
 	if !ctx.RequireSecretReadAuthorization {
@@ -62,11 +64,11 @@ func TestCompatProxyToolContextAnthropicProfilePreservesAuthorizerSurface(t *tes
 	if got := ctx.TaskLabels()["orka.ai/source"]; got != "anthropic-proxy" {
 		t.Fatalf("source label = %q, want anthropic-proxy", got)
 	}
-	if ctx.AuthorizeAgentReference == nil || ctx.AuthorizeTaskCreate == nil || ctx.AuthorizeAgentCreate == nil || ctx.AuthorizeSecretRead == nil {
+	if ctx.AuthorizeAgentReference == nil || ctx.AuthorizeTaskCreate == nil || ctx.CancelTask == nil || ctx.AuthorizeAgentCreate == nil || ctx.AuthorizeSecretRead == nil {
 		t.Fatalf("Anthropic required authorizers missing: %#v", ctx)
 	}
-	if ctx.AuthorizeTaskDelete != nil || ctx.AuthorizeAgentUpdate != nil || ctx.AuthorizeAgentDelete != nil {
-		t.Fatalf("Anthropic optional mutation authorizers = taskDelete:%v agentUpdate:%v agentDelete:%v; want nil to preserve behavior", ctx.AuthorizeTaskDelete != nil, ctx.AuthorizeAgentUpdate != nil, ctx.AuthorizeAgentDelete != nil)
+	if ctx.AuthorizeAgentUpdate != nil || ctx.AuthorizeAgentDelete != nil {
+		t.Fatalf("Anthropic optional mutation authorizers = agentUpdate:%v agentDelete:%v; want nil to preserve behavior", ctx.AuthorizeAgentUpdate != nil, ctx.AuthorizeAgentDelete != nil)
 	}
 }
 
@@ -88,21 +90,27 @@ func TestCompatProxyToolContextTaskLimitIsPerContext(t *testing.T) {
 	}
 }
 
-func TestCompatProxyToolContextTaskDeleteAuthorizationUsesContextToken(t *testing.T) {
+func TestCompatProxyToolContextTaskCancelAuthorizationUsesContextToken(t *testing.T) {
 	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
 	}
-	ctx := newCompatProxyToolContext(compatProxyToolContextConfig{
-		Profile:             openAICompatProxyToolContextProfile,
-		AuthorizationConfig: authz,
-		AuthContext:         &ContextToken{Scopes: []string{ContextTokenScopeTaskGet}},
-	})
-
-	toolErr := ctx.AuthorizeTaskDelete(context.Background(), &corev1alpha1.Task{})
-	if toolErr == nil || toolErr.Type != compatToolAuthFailed || !strings.Contains(toolErr.Message, "openAIToolDeleteTask") || toolErr.Suggestion != "Use a task authorized by the context token" {
-		t.Fatalf("AuthorizeTaskDelete = %#v, want OpenAI delete-task authorization error", toolErr)
+	for _, profile := range []compatProxyToolContextProfile{openAICompatProxyToolContextProfile, anthropicCompatProxyToolContextProfile} {
+		t.Run(profile.SourceLabel, func(t *testing.T) {
+			t.Parallel()
+			ctx := newCompatProxyToolContext(compatProxyToolContextConfig{
+				Namespace:           compatToolContextNamespace,
+				Profile:             profile,
+				AuthorizationConfig: authz,
+				AuthContext:         &ContextToken{Scopes: []string{ContextTokenScopeTaskGet}},
+			})
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "running", Namespace: compatToolContextNamespace}}
+			_, toolErr := ctx.CancelTask(context.Background(), task, "")
+			if toolErr == nil || toolErr.Type != compatToolAuthFailed || !strings.Contains(toolErr.Message, profile.TaskCancelAction) || toolErr.Suggestion != "Use a task authorized by the context token" {
+				t.Fatalf("CancelTask = %#v, want %s authorization error", toolErr, profile.TaskCancelAction)
+			}
+		})
 	}
 }
 

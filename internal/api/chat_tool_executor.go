@@ -70,7 +70,7 @@ type ToolExecutor struct {
 	registry                  *tools.Registry
 	allowedToolNames          map[string]struct{}
 	authorizeTaskCreate       func(context.Context, *corev1alpha1.Task) error
-	authorizeTaskDelete       func(context.Context, *corev1alpha1.Task) error
+	cancelTask                tools.TaskCanceller
 	authorizeAgentCreate      func(context.Context, *corev1alpha1.Agent) error
 	authorizeAgentReference   func(context.Context, *corev1alpha1.Agent) error
 	authorizeAgentUpdate      func(context.Context, *corev1alpha1.Agent) error
@@ -123,8 +123,8 @@ func (e *ToolExecutor) SetTaskCreateAuthorizer(authorize func(context.Context, *
 	e.authorizeTaskCreate = authorize
 }
 
-func (e *ToolExecutor) SetTaskDeleteAuthorizer(authorize func(context.Context, *corev1alpha1.Task) error) {
-	e.authorizeTaskDelete = authorize
+func (e *ToolExecutor) SetTaskCanceller(cancel tools.TaskCanceller) {
+	e.cancelTask = cancel
 }
 
 func (e *ToolExecutor) SetAgentCreateAuthorizer(authorize func(context.Context, *corev1alpha1.Agent) error) {
@@ -222,9 +222,7 @@ func (e *ToolExecutor) Execute(ctx context.Context, toolCall llm.ToolCall) (stri
 		AuthorizeConnectorRead: e.authorizeConnectorRead,
 		DashboardEnabled:       e.dashboardEnabled,
 		CreatedTasks:           e.createdTasks,
-		AuthorizeTaskDelete: func(ctx context.Context, task *corev1alpha1.Task) *tools.ChatToolError {
-			return chatToolAuthorizationError(e.authorizeTaskDelete, ctx, task, "Use a task authorized by the context token")
-		},
+		CancelTask:             e.cancelTask,
 		AuthorizeAgentCreate: func(ctx context.Context, agent *corev1alpha1.Agent) *tools.ChatToolError {
 			return chatToolAuthorizationError(e.authorizeAgentCreate, ctx, agent, "Use an agent configuration authorized by the context token")
 		},

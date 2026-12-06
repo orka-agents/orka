@@ -17,6 +17,8 @@ import (
 
 const MaxCancelReasonLength = 512
 
+const MaxTaskCancelReasonLength = 500
+
 type CancelTaskTool struct{}
 
 type CancelTaskArgs struct {
