@@ -487,11 +487,15 @@ func pocTaskMessageHasDisallowedFailureReason(task *corev1alpha1.Task) bool {
 		return true
 	}
 	msg := strings.TrimSpace(task.Status.Message)
+	if msg != "" && !strings.HasPrefix(msg, "job failed") {
+		return true
+	}
 	return strings.Contains(msg, "reason=StartError") ||
 		strings.Contains(msg, "reason=ContainerCannotRun") ||
 		strings.Contains(msg, "Evicted") ||
 		strings.Contains(msg, "timed out") ||
-		strings.Contains(msg, "DeadlineExceeded")
+		strings.Contains(msg, "DeadlineExceeded") ||
+		strings.Contains(msg, "confinement failed")
 }
 
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context, task *corev1alpha1.Task) (int, bool, error) {

@@ -441,6 +441,14 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 	if pocCommandTriggered(pytestUsageTask, security.PoCHarnessPytest, 0) {
 		t.Fatal("expected pytest usage-error exit code 4 to be rejected")
 	}
+	if !pocTaskMessageHasDisallowedFailureReason(&corev1alpha1.Task{
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "repository validation confinement failed: NetworkPolicy missing",
+		},
+	}) {
+		t.Fatal("expected confinement failure message to be rejected")
+	}
 }
 
 func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *testing.T) {
