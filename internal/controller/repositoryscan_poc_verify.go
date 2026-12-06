@@ -221,16 +221,16 @@ func pocCommandMatchesHarness(harness, command string) bool {
 	}
 	switch strings.ToLower(strings.TrimSpace(harness)) {
 	case security.PoCHarnessGoTest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
-		if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" {
+		if len(fields) < 3 || fields[0] != "go" || fields[1] != "test" {
 			return false
 		}
-		return !goTestHasExecutionOverrideFlag(fields[2:])
+		return goTestArgsAllowed(fields[2:])
 	case security.PoCHarnessPytest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
@@ -243,32 +243,64 @@ func pocCommandMatchesHarness(harness, command string) bool {
 	}
 }
 
-func goTestHasExecutionOverrideFlag(args []string) bool {
+func goTestArgsAllowed(args []string) bool {
+	hasPackage := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--" {
-			break
-		}
 		if !strings.HasPrefix(arg, "-") {
+			hasPackage = true
 			continue
+		}
+		if arg == "-" || arg == "--" {
+			return false
 		}
 		flag := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
 		name, value, hasEq := strings.Cut(flag, "=")
 		switch name {
-		case "exec", "toolexec", "overlay", "modfile":
-			return true
-		case "parallel", "test.parallel":
-			if !hasEq && i+1 < len(args) {
+		case "v", "race", "short", "failfast", "json":
+			if hasEq && value != "true" && value != "false" {
+				return false
+			}
+		case "run", "skip", "tags":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
+				i++
+				value = args[i]
+			}
+			if strings.TrimSpace(value) == "" || strings.HasPrefix(value, "-") {
+				return false
+			}
+		case "count", "parallel":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
 				i++
 				value = args[i]
 			}
 			n, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || n < 1 {
-				return true
+				return false
 			}
+		case "timeout":
+			if !hasEq {
+				if i+1 >= len(args) {
+					return false
+				}
+				i++
+				value = args[i]
+			}
+			d, err := time.ParseDuration(strings.TrimSpace(value))
+			if err != nil || d <= 0 {
+				return false
+			}
+		default:
+			return false
 		}
 	}
-	return false
+	return hasPackage
 }
 
 func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
@@ -324,7 +356,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 		return false, nil
 	}
 	if strings.TrimSpace(task.Status.JobName) == "" {
-		return true, nil
+		return false, nil
 	}
 	expectedCode, hasExpectedCode := pocTaskCommandExitCode(task)
 	job := &batchv1.Job{}
