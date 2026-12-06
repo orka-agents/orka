@@ -1281,6 +1281,121 @@ func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
 	}
 }
 
+func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *testing.T) {
+	ctx := context.Background()
+	st := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: st,
+		ArtifactStore: st,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset-fb", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/kaset",
+			Branch:  "main",
+		},
+	}
+	sameTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "main", "")
+	otherTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "release-1", "")
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_dismissed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey: sameTargetKey,
+		Fingerprint: "fp_same_1", Title: "Same target dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/log.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_suppressed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey: sameTargetKey,
+		Fingerprint: "fp_same_2", Title: "Same target suppressed noise", Category: "auth",
+		Severity: "low", Confidence: "low", State: "suppressed", FilePath: "internal/api/auth.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_other_target", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_other",
+		TargetKey: otherTargetKey,
+		Fingerprint: "fp_other_1", Title: "Other branch dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/other.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-fb-mapper",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: scan.Name,
+				labels.LabelSecurityScanID: "scan_mapper_fb",
+				labels.LabelSecurityMode:   "initial",
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion: security.SchemaVersionReviewSlices,
+		Slices: []storepkg.ReviewSlice{{
+			ID:             "slice_fb_api",
+			RepositoryScan: scan.Name,
+			Source:         "deterministic-go-package",
+			Title:          "Go package internal/api",
+			Summary:        "API handlers",
+			Kind:           "package",
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+			Confidence:     "high",
+			Status:         reviewSliceStatusPending,
+		}},
+	}
+	saveMapperArtifactWithContexts(t, st, task, artifact)
+	run := &storepkg.ScanRun{
+		ID: "scan_mapper_fb", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+		RepositoryScanUID: string(scan.UID), RepositoryScanGeneration: scan.Generation,
+		TaskName: task.Name, Mode: "initial", Phase: scanRunPhaseRunning,
+	}
+	if err := st.CreateScanRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, task); err != nil {
+		t.Fatalf("ingestScanTask() error = %v", err)
+	}
+	got, err := st.GetReviewSlice(ctx, defaultNS, scan.Name, "slice_fb_api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, digest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != got.ReviewContextHash {
+		t.Fatalf("digest mismatch: %q != %q", digest, got.ReviewContextHash)
+	}
+	if !strings.Contains(parsed.DismissedFeedback, "Same target dismissed noise") || !strings.Contains(parsed.DismissedFeedback, "Same target suppressed noise") {
+		t.Fatalf("expected matching dismissed and suppressed feedback in manifest, got:\n%s", parsed.DismissedFeedback)
+	}
+	if strings.Contains(parsed.DismissedFeedback, "Other branch dismissed noise") {
+		t.Fatalf("expected different-target dismissal to be excluded, got:\n%s", parsed.DismissedFeedback)
+	}
+
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_late", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		Fingerprint: "fp_same_3", Title: "Added after mapper froze context", Category: "xss",
+		Severity: "low", Confidence: "low", State: "dismissed", FilePath: "internal/api/late.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayedDigest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayedDigest != digest || replayed.DismissedFeedback != parsed.DismissedFeedback || strings.Contains(replayed.DismissedFeedback, "Added after mapper froze context") {
+		t.Fatalf("expected frozen feedback to remain unchanged across replay, got digest=%q feedback=%q", replayedDigest, replayed.DismissedFeedback)
+	}
+}
+
 func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) {
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
@@ -7893,6 +8008,71 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 	reconciler.reviewTaskLedger().record(types.NamespacedName{Namespace: defaultNS, Name: "other-02"}, poolKey, time.Now())
 	if got, err = reconciler.reviewTaskBudget(context.Background(), []corev1alpha1.Task{*own}, "scan_this"); err != nil || got != 0 {
 		t.Fatalf("reviewTaskBudget(unqueued review on the pool) = %d, %v; want 0", got, err)
+	}
+}
+
+func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool", Namespace: defaultNS}}
+	pool.Status.Capacity.MaxRunningPrompts = 1
+	agentRef := corev1alpha1.AgentReference{Name: "scout"}
+	queued := func(name, runID string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: defaultNS, Labels: map[string]string{
+				labels.LabelSecurityStage: security.StageReview, labels.LabelSecurityScanID: runID,
+			}},
+			Spec: corev1alpha1.TaskSpec{
+				AgentRef: &agentRef,
+			},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name},
+			},
+		}
+	}
+	existing := []*corev1alpha1.Task{
+		queued("scan1-00", "scan_1"),
+		queued("scan1-01", "scan_1"),
+		queued("scan2-00", "scan_2"),
+	}
+	objs := []client.Object{pool}
+	for _, task := range existing {
+		objs = append(objs, task)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+
+	snap1, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[0], *existing[1]}, "scan_1")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(1) error = %v", err)
+	}
+	avail1, pool1 := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail1 != 1 || pool1.Name != pool.Name {
+		t.Fatalf("first snapshot budgetForAgent() = (%d, %v), want (1, %s)", avail1, pool1, pool.Name)
+	}
+
+	newTaskKey := types.NamespacedName{Namespace: defaultNS, Name: "scan1-02"}
+	reconciler.reviewTaskLedger().record(newTaskKey, pool1, time.Now())
+	snap1.recordCreated(newTaskKey, defaultNS, agentRef, pool1)
+
+	availAfter, _ := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfter != 0 {
+		t.Fatalf("first snapshot budgetForAgent after recordCreated = %d, want 0", availAfter)
+	}
+
+	snap2, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[2]}, "scan_2")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(2) error = %v", err)
+	}
+	avail2, _ := snap2.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail2 != 0 {
+		t.Fatalf("second scan snapshot before cache observation = %d, want 0 (shared ledger entry must not be prematurely settled)", avail2)
 	}
 }
 

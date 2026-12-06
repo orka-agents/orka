@@ -125,6 +125,7 @@ type patchVerificationStep struct {
 	command               string
 	controlCommand        string
 	requireFailBeforePass bool
+	fromPoC               bool
 	expectedBaseExitCode  int
 	timeout               time.Duration
 }
@@ -142,7 +143,7 @@ func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding 
 			timeout:               patchVerifyTimeout,
 		})
 	}
-	if pocCmd, controlCmd, expectedExitCode, ok := validatedFindingPoCCommand(finding); ok {
+	if pocCmd, controlCmd, expectedExitCode, ok := validatedFindingPoCCommand(scan, finding); ok {
 		img := effectivePoCVerificationImage(scan)
 		if img == "" && scan != nil && scan.Spec.PatchVerification != nil {
 			img = strings.TrimSpace(scan.Spec.PatchVerification.Image)
@@ -158,6 +159,7 @@ func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding 
 		for i := range plans {
 			if plans[i].image == img && plans[i].command == pocCmd {
 				plans[i].requireFailBeforePass = true
+				plans[i].fromPoC = true
 				plans[i].controlCommand = controlCmd
 				plans[i].expectedBaseExitCode = expectedExitCode
 				plans[i].timeout = pocTimeout
@@ -171,6 +173,7 @@ func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding 
 				command:               pocCmd,
 				controlCommand:        controlCmd,
 				requireFailBeforePass: true,
+				fromPoC:               true,
 				expectedBaseExitCode:  expectedExitCode,
 				timeout:               pocTimeout,
 			})
@@ -306,8 +309,15 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 			}, "controller fail->pass verification rejected: command already passed on unpatched base commit", nil
 		}
 		baseTriggered := patchVerifyBaseCommandExitedNonZero(baseTask)
-		if plan.expectedBaseExitCode > 0 {
+		if plan.fromPoC || plan.expectedBaseExitCode > 0 {
 			baseTriggered = pocCommandTriggered(baseTask, plan.expectedBaseExitCode)
+			if baseTriggered {
+				executed, execErr := r.pocTaskWorkerPodExecuted(ctx, baseTask)
+				if execErr != nil {
+					return false, nil, "", execErr
+				}
+				baseTriggered = executed
+			}
 		}
 		if !baseTriggered {
 			failedVerification := &security.PatchControllerVerification{

@@ -43,6 +43,7 @@ type SARIFRule struct {
 	ID               string           `json:"id"`
 	Name             string           `json:"name,omitempty"`
 	ShortDescription SARIFMessageText `json:"shortDescription"`
+	Properties       map[string]any   `json:"properties,omitempty"`
 }
 
 type SARIFMessageText struct {
@@ -94,12 +95,17 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 		if state == "fixed" || state == "resolved" {
 			continue
 		}
-		ruleID := sarifRuleID(finding.Category)
+		severity := strings.ToLower(strings.TrimSpace(finding.Severity))
+		ruleID := sarifRuleID(finding.Category, severity)
 		if _, ok := ruleSeen[ruleID]; !ok {
 			ruleSeen[ruleID] = struct{}{}
 			rules = append(rules, SARIFRule{
 				ID:               ruleID,
 				ShortDescription: SARIFMessageText{Text: strings.TrimSpace(finding.Category)},
+				Properties: map[string]any{
+					"tags":              []string{"security"},
+					"security-severity": sarifSecuritySeverity(severity),
+				},
 			})
 		}
 
@@ -110,10 +116,11 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 
 		result := SARIFResult{
 			RuleID:  ruleID,
-			Level:   sarifLevel(finding.Severity),
+			Level:   sarifLevel(severity),
 			Message: SARIFMessageText{Text: msg},
 			Properties: map[string]any{
 				"findingId":        finding.ID,
+				"category":         strings.TrimSpace(finding.Category),
 				sarifPropSeverity:  finding.Severity,
 				sarifPropConf:      finding.Confidence,
 				"state":            finding.State,
@@ -154,12 +161,43 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 	}
 }
 
-func sarifRuleID(category string) string {
-	clean := sanitizeName(strings.TrimSpace(category))
+func sarifRuleID(category, severity string) string {
+	trimmed := strings.TrimSpace(category)
+	clean := sanitizeName(trimmed)
 	if clean == "" {
-		return "orka-security-finding"
+		clean = "security-finding"
 	}
-	return "orka/" + clean
+	sev := sarifCanonicalSeverity(severity)
+	if trimmed == "" {
+		return fmt.Sprintf("orka/%s/%s", clean, sev)
+	}
+	return fmt.Sprintf("orka/%s-%s/%s", clean, shortHash(strings.ToLower(trimmed))[:8], sev)
+}
+
+func sarifCanonicalSeverity(severity string) string {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case findingSeverityCritical:
+		return findingSeverityCritical
+	case findingLevelHigh:
+		return findingLevelHigh
+	case findingLevelMedium:
+		return findingLevelMedium
+	default:
+		return findingLevelLow
+	}
+}
+
+func sarifSecuritySeverity(severity string) string {
+	switch sarifCanonicalSeverity(severity) {
+	case findingSeverityCritical:
+		return "9.5"
+	case findingLevelHigh:
+		return "8.0"
+	case findingLevelMedium:
+		return "5.5"
+	default:
+		return "2.5"
+	}
 }
 
 func sarifLevel(severity string) string {
@@ -264,7 +302,7 @@ func BuildDismissedFindingsFeedback(findings []store.Finding) string {
 	for i := range findings {
 		f := findings[i]
 		state := strings.ToLower(strings.TrimSpace(f.State))
-		if state != "false_positive" && state != "wont_fix" && state != "dismissed" {
+		if state != "false_positive" && state != "wont_fix" && state != "dismissed" && state != "suppressed" {
 			continue
 		}
 		title := sanitizeDroppedSampleValue(redact.SensitiveText(f.Title))
