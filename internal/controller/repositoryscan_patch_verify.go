@@ -143,7 +143,9 @@ func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding 
 			timeout:               patchVerifyTimeout,
 		})
 	}
-	if pocCmd, controlCmd, expectedExitCode, ok := validatedFindingPoCCommand(scan, finding); ok {
+	if pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
+		return nil, pocProblem
+	} else if ok {
 		img := effectivePoCVerificationImage(scan)
 		if img == "" && scan != nil && scan.Spec.PatchVerification != nil {
 			img = strings.TrimSpace(scan.Spec.PatchVerification.Image)
@@ -240,27 +242,24 @@ func aggregatePatchControllerVerifications(results []*security.PatchControllerVe
 	if len(results) == 1 {
 		return results[0]
 	}
-	last := results[len(results)-1]
-	commands := make([]string, 0, len(results))
+	steps := make([]security.PatchControllerVerification, 0, len(results))
 	requireFailBeforePass := false
 	for _, item := range results {
-		if cmd := strings.TrimSpace(item.Command); cmd != "" {
-			commands = append(commands, cmd)
+		if item == nil {
+			continue
 		}
+		steps = append(steps, *item)
 		if item.RequireFailBeforePass {
 			requireFailBeforePass = true
 		}
 	}
+	last := results[len(results)-1]
 	return &security.PatchControllerVerification{
 		Status:                patchVerifyStatusVerify,
-		Command:               strings.Join(commands, " && "),
 		RequireFailBeforePass: requireFailBeforePass,
 		BaseCommit:            last.BaseCommit,
 		PatchedCommit:         last.PatchedCommit,
-		BaseTaskName:          last.BaseTaskName,
-		PatchedTaskName:       last.PatchedTaskName,
-		BasePassed:            last.BasePassed,
-		PatchedPassed:         last.PatchedPassed,
+		Steps:                 steps,
 	}
 }
 

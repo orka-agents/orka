@@ -556,7 +556,10 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	if err := json.Unmarshal(data, &verification); err != nil {
 		t.Fatal(err)
 	}
-	if verification.Status != patchVerifyStatusVerify || !verification.RequireFailBeforePass {
+	if verification.Status != patchVerifyStatusVerify || !verification.RequireFailBeforePass || len(verification.Steps) != 2 || verification.Command != "" {
 		t.Fatalf("unexpected combined controller verification receipt: %#v", verification)
+	}
+	if verification.Steps[0].RequireFailBeforePass || !verification.Steps[1].RequireFailBeforePass {
+		t.Fatalf("expected separate per-step fail->pass metadata, got %#v", verification.Steps)
 	}
 }
