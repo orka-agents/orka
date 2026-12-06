@@ -54,13 +54,6 @@ const (
 	sessionTestRoleAssistant = "assistant"
 )
 
-func TestNewSessionManager(t *testing.T) {
-	sm, _ := setupSessionManager()
-	if sm == nil {
-		t.Fatal("NewSessionManager returned nil")
-	}
-}
-
 func TestSessionManager_IsLocked_NoSessionRef(t *testing.T) {
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
