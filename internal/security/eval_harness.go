@@ -133,6 +133,9 @@ func EvaluateCommitPairCorpus(pairs []EvalCommitPair, records []EvalCommitRunRec
 	for i := range records {
 		rec := records[i]
 		key := evalRecordKey(rec.CaseID, rec.CommitSHA)
+		if _, dup := byKey[key]; dup {
+			return EvalScorecard{}, fmt.Errorf("duplicate eval run record for case %q commit %q", rec.CaseID, rec.CommitSHA)
+		}
 		byKey[key] = rec
 	}
 

@@ -203,4 +203,10 @@ func TestEvaluateCommitPairCorpusRejectsInvalidPairAndConvertsFindings(t *testin
 	if card.TruePositives != 0 || card.FalseNegatives != 1 || card.FalseRejections != 1 {
 		t.Fatalf("expected poc_failed observation to count as false rejection, got %+v", card)
 	}
+	if _, err := EvaluateCommitPairCorpus(nil, []EvalCommitRunRecord{
+		{CaseID: "dup", CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunPhase: "succeeded"},
+		{CaseID: "dup", CommitSHA: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", RunPhase: "succeeded"},
+	}); err == nil {
+		t.Fatal("expected duplicate case/commit records to be rejected")
+	}
 }
