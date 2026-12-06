@@ -202,8 +202,8 @@ func TestParseAnthropicSystem(t *testing.T) {
 	}
 }
 
-func TestConvertAnthropicMessages(t *testing.T) {
-	t.Parallel() //nolint:gocyclo
+func TestConvertAnthropicMessages(t *testing.T) { //nolint:gocyclo
+	t.Parallel()
 	tests := []struct {
 		name     string
 		messages []AnthropicMessage

@@ -18,8 +18,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-const testCancelTaskName = cancelTaskToolName
-
 func TestCancelTaskTool_Parameters(t *testing.T) {
 	tool := NewCancelTaskTool()
 	params := tool.Parameters()

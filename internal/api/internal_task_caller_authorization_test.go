@@ -116,8 +116,8 @@ func TestInternalTaskCallerRejectsRecreatedWorkloadIdentity(t *testing.T) {
 	})
 }
 
-func TestInternalTaskScopedHandlersRequireActiveOwningWorker(t *testing.T) {
-	t.Parallel() //nolint:gocyclo // One matrix proves the shared authorization boundary.
+func TestInternalTaskScopedHandlersRequireActiveOwningWorker(t *testing.T) { //nolint:gocyclo // One matrix proves the shared authorization boundary.
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	coordinatorA := internalCallerAuthTaskObject("coordinator-a", "coordinator-a-uid", "", "", "")
 	coordinatorB := internalCallerAuthTaskObject("coordinator-b", "coordinator-b-uid", "", "", "")

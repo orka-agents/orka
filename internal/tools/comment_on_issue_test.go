@@ -182,4 +182,3 @@ func TestCommentOnIssueTool_WithRepoURL(t *testing.T) {
 		t.Errorf("expected status 'created', got %s", commentResult.Status)
 	}
 }
-

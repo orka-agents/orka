@@ -563,15 +563,6 @@ func containsString(values []string, want string) bool {
 	return slices.Contains(values, want)
 }
 
-func containsAnyString(values []any, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
 func TestCreatePRMonitorTool_ExecuteSealsCreatedTask(t *testing.T) {
 	_, gitSecret := githubRepoTaskWithSecret("https://github.com/orka-agents/orka")
 	fc := newFakeClient(

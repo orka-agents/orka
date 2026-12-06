@@ -204,8 +204,8 @@ func TestGetMessagesMarkReadLargeInbox(t *testing.T) {
 	}
 }
 
-func TestMessageStore(t *testing.T) {
-	t.Parallel() //nolint:gocyclo
+func TestMessageStore(t *testing.T) { //nolint:gocyclo
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
