@@ -75,8 +75,9 @@ built-in runtime holds for the Task's requester can be decided only by that requ
 Cancelling a Task requires `update` on `tasks/cancel`, not `patch` or `delete` on
 `tasks`, so an on-call role can stop Tasks without editing or deleting them;
 cancelling keeps everything the Task produced. The chat and OpenAI- and
-Anthropic-compatible `cancel_task` tools check the same `update` on `tasks/cancel`
-and, for a context token, a task-update scope. Stopping a Session's turn requires
+Anthropic-compatible `cancel_task` tools check the same `update` on `tasks/cancel`.
+When context-token authorization is enforced, they also require a task-update
+scope (`orka:tasks:update` by default, set with `--context-token-task-update-scopes`). Stopping a Session's turn requires
 `get` on the Session and `update` on `tasks/cancel`. A monitor run or
 command also needs `patch` on its RepositoryMonitor. Commands also require named
 `create` on `repositorymonitors/runs` before the command or its derived run is
