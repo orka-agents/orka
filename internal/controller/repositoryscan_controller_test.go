@@ -8131,6 +8131,87 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	if availWithBoth != 0 || poolWithBoth.Name != pool.Name {
 		t.Fatalf("fresh scan with both old completed pool and active current pool = (%d, %v), want (0, %s)", availWithBoth, poolWithBoth, pool.Name)
 	}
+
+	assertCapacityClosedAndPartialColdStartBudgets(t, ctx, reconciler, pool, oldCompletedTask, existing[0], agentRef)
+}
+
+func assertCapacityClosedAndPartialColdStartBudgets(
+	t *testing.T,
+	ctx context.Context,
+	reconciler *RepositoryScanReconciler,
+	pool *corev1alpha1.RuntimePool,
+	oldCompletedTask, activeTask *corev1alpha1.Task,
+	agentRef corev1alpha1.AgentReference,
+) {
+	t.Helper()
+	pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	if err := reconciler.Update(ctx, pool); err != nil {
+		t.Fatalf("Update(pool capacity-closed) error = %v", err)
+	}
+	snapClosed := &reviewTaskBudgetSnapshot{
+		runID:          "scan_closed",
+		allReviewTasks: []corev1alpha1.Task{*activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availClosed, poolClosed := snapClosed.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availClosed != 0 || poolClosed.Name != pool.Name {
+		t.Fatalf("capacity-closed Serving/Closed pool = (%d, %v), want (0, %s)", availClosed, poolClosed, pool.Name)
+	}
+
+	completedInCurrentRun := oldCompletedTask.DeepCopy()
+	completedInCurrentRun.Labels[labels.LabelSecurityScanID] = "scan_current_completed"
+	snapRunCompleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_current_completed",
+		runTasks:       []corev1alpha1.Task{*completedInCurrentRun},
+		allReviewTasks: []corev1alpha1.Task{*completedInCurrentRun, *activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRunCompleted, poolRunCompleted := snapRunCompleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availRunCompleted != 0 || poolRunCompleted.Name != pool.Name {
+		t.Fatalf("completed current-run task with active other-run task on full pool = (%d, %v), want (0, %s)", availRunCompleted, poolRunCompleted, pool.Name)
+	}
+
+	partialScheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(partialScheme); err != nil {
+		t.Fatal(err)
+	}
+	assignedTask := activeTask.DeepCopy()
+	assignedTask.Name = "cold-00"
+	unassigned := func(name string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_cold",
+				},
+			},
+			Spec:   corev1alpha1.TaskSpec{AgentRef: &agentRef},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+		}
+	}
+	partialReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			pool.DeepCopy(), assignedTask, unassigned("cold-01"), unassigned("cold-02"), unassigned("cold-03"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	partialSnap, err := partialReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_partial")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(partial) error = %v", err)
+	}
+	availPartial, poolPartial := partialSnap.budgetForAgent(ctx, partialReconciler, defaultNS, agentRef)
+	if availPartial != 0 || poolPartial.Name != pool.Name {
+		t.Fatalf("partially assigned 4-task cold-start batch = (%d, %v), want (0, %s)", availPartial, poolPartial, pool.Name)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
