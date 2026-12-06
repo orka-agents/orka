@@ -379,6 +379,8 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 		"go test -toolexec=/bin/false ./...",
 		"go test -overlay=/tmp/o.json ./...",
 		"go test -modfile=/tmp/go.mod ./...",
+		"go test -timeout=1ns ./...",
+		"go test -timeout=500ms ./...",
 	} {
 		if pocCommandMatchesHarness(security.PoCHarnessGoTest, cmd) {
 			t.Fatalf("expected go-test harness to reject execution override command %q", cmd)
@@ -544,14 +546,25 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 	}
 
 	tamperedPathJob := ownedJob.DeepCopy()
-	tamperedPathJob.Spec.Template.Spec.Containers[0].Env = append(tamperedPathJob.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: "PATH", Value: "/tmp/evil"})
+	tamperedPathJob.Spec.Template.Spec.Containers[0].Env = append(tamperedPathJob.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: "GOFLAGS", Value: "-exec=/bin/false"})
 	tamperedPathPod := unownedPod.DeepCopy()
-	tamperedPathPod.Spec.Containers[0].Env = append(tamperedPathPod.Spec.Containers[0].Env, corev1.EnvVar{Name: "PATH", Value: "/tmp/evil"})
+	tamperedPathPod.Spec.Containers[0].Env = append(tamperedPathPod.Spec.Containers[0].Env, corev1.EnvVar{Name: "GOFLAGS", Value: "-exec=/bin/false"})
 	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedPathJob, tamperedPathPod).Build()
 	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
 	if err != nil || executed {
-		t.Fatalf("expected PATH override in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+		t.Fatalf("expected GOFLAGS override in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedEnvFromJob := ownedJob.DeepCopy()
+	tamperedEnvFromJob.Spec.Template.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "evil"}}}}
+	tamperedEnvFromPod := unownedPod.DeepCopy()
+	tamperedEnvFromPod.Spec.Containers[0].EnvFrom = tamperedEnvFromJob.Spec.Template.Spec.Containers[0].EnvFrom
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedEnvFromJob, tamperedEnvFromPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected EnvFrom injection in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
 	}
 
 	scanMutated := &corev1alpha1.RepositoryScan{
