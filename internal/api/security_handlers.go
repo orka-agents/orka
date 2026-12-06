@@ -1323,24 +1323,18 @@ func (h *Handlers) evaluateSecurityFindingsGate(
 	gateCtx := security.GateScanContext{
 		RequestedCommit: requestedCommit,
 	}
-	runs, _, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 1, "")
+	runs, _, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, "")
 	if runErr != nil {
 		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
 	}
 	if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
 		latest := runs[0]
 		gateCtx.LatestRun = &latest
-		droppedCap, _, dropErr := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
-			Namespace:      namespace,
-			RepositoryScan: scan.Name,
-			ScanRunID:      latest.ID,
-			Layer:          "cap",
-			Limit:          1,
-		})
-		if dropErr != nil {
-			return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", dropErr))
+		capped, capErr := h.scanRunChainHasCapDiagnostics(ctx, namespace, scan, runs)
+		if capErr != nil {
+			return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", capErr))
 		}
-		gateCtx.CappedFindings = len(droppedCap) > 0
+		gateCtx.CappedFindings = capped
 	}
 	gateFindings, listErr := h.listAllMatchingSecurityFindings(ctx, filter)
 	if listErr != nil {
@@ -1348,6 +1342,37 @@ func (h *Handlers) evaluateSecurityFindingsGate(
 	}
 	gateFindings = filterGateFindingsForTarget(scan, gateCtx.LatestRun, gateFindings)
 	return security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx), nil
+}
+
+func (h *Handlers) scanRunChainHasCapDiagnostics(
+	ctx context.Context,
+	namespace string,
+	scan *corev1alpha1.RepositoryScan,
+	runs []store.ScanRun,
+) (bool, error) {
+	for i := range runs {
+		run := &runs[i]
+		if !security.ScanRunMatchesRepositoryScan(run, scan) {
+			break
+		}
+		droppedCap, _, err := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
+			Namespace:      namespace,
+			RepositoryScan: scan.Name,
+			ScanRunID:      run.ID,
+			Layer:          "cap",
+			Limit:          1,
+		})
+		if err != nil {
+			return false, err
+		}
+		if len(droppedCap) > 0 {
+			return true, nil
+		}
+		if run.SkippedSliceCount == 0 {
+			return false, nil
+		}
+	}
+	return false, nil
 }
 
 func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {
