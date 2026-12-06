@@ -130,14 +130,15 @@ func preserveVerifiedPoCAcrossRevalidation(finding *store.Finding, artifact *sec
 	if err := json.Unmarshal([]byte(finding.ValidationJSON), &prior); err != nil {
 		return
 	}
-	if prior.PoC == nil || prior.PoCVerification == nil || strings.TrimSpace(prior.PoCVerification.Status) != pocVerifyStatusVerified {
+	if prior.PoC == nil {
+		return
+	}
+	if prior.PoCVerification != nil && strings.TrimSpace(prior.PoCVerification.CommitSHA) != "" &&
+		strings.TrimSpace(finding.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
 		return
 	}
 	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
-		return
-	}
-	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(finding.CommitSHA) != "" &&
-		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
 		return
 	}
 	copied := *prior.PoC
