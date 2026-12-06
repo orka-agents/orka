@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -123,9 +123,14 @@ func TestAHPWorkspaceStillStopsSessionsInAnOutOfPolicyPod(t *testing.T) {
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+	unreachable := &rest.Config{Host: "http://127.0.0.1:1"}
+	clientset, err := kubernetes.NewForConfig(unreachable)
+	require.NoError(t, err)
+	w.clientset, w.rest = clientset, unreachable
 
 	pod, err := w.runningForCleanup(context.Background(), principal)
 	require.NoError(t, err)
 	require.NotNil(t, pod, "cleanup still reaches processes in an out-of-policy workspace")
-	require.False(t, apierrors.IsNotFound(err))
+	require.Error(t, env.backend.stopSession(context.Background(), principal, ahpTerminalPIDFile(principal.UserKey, "ahp-terminal:/a")),
+		"stopping a session execs into the out-of-policy workspace instead of skipping it")
 }
