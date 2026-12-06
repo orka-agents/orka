@@ -25,6 +25,7 @@ func requesterDecisionsTask(task *corev1alpha1.Task) {
 }
 
 func TestTaskNativePermissionsFollowPermissionDecisions(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, harnessv2.NativePermissionsPreapproved, taskNativePermissions(nil))
 	require.Equal(t, harnessv2.NativePermissionsPreapproved, taskNativePermissions(&corev1alpha1.AgentRuntimeSpec{}))
 	require.Equal(t, harnessv2.NativePermissionsPreapproved, taskNativePermissions(
@@ -34,6 +35,7 @@ func TestTaskNativePermissionsFollowPermissionDecisions(t *testing.T) {
 }
 
 func TestValidateFrozenNativePermissions(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.AgentRuntimeSpec{PermissionDecisions: corev1alpha1.PermissionDecisionsRequester}
 	pool, external := corev1alpha1.AgentExecutionBackendRuntimePool, corev1alpha1.AgentExecutionBackendExternalEndpoint
 	for _, test := range []struct {
@@ -59,6 +61,7 @@ func TestValidateFrozenNativePermissions(t *testing.T) {
 }
 
 func TestRequesterTaskFreezesAnAskingLaunch(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		mode harnessv2.NativePermissionMode
@@ -87,6 +90,7 @@ func TestRequesterTaskFreezesAnAskingLaunch(t *testing.T) {
 }
 
 func TestRuntimeSessionBindingFollowsTheLaunchMode(t *testing.T) {
+	t.Parallel()
 	preapproved := harnessv2.MCPPolicyConfiguration{
 		ToolPolicyDigest: testControlDigestForDispatcher("tool"), ApprovalPolicyDigest: testControlDigestForDispatcher("approval"),
 		MCPConfigurationDigest: testControlDigestForDispatcher("mcp"),
@@ -130,6 +134,7 @@ func TestRuntimeSessionBindingFollowsTheLaunchMode(t *testing.T) {
 }
 
 func TestSessionTurnWithAnotherLaunchModeRecreatesTheRuntimeSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "mode-switch.db"))
 	defer closeStore()
@@ -170,6 +175,7 @@ func TestSessionTurnWithAnotherLaunchModeRecreatesTheRuntimeSession(t *testing.T
 }
 
 func TestACPDispatcherLaunchesRequesterTasksOnlyToAsk(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		capability bool

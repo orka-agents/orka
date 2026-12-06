@@ -28,6 +28,7 @@ import (
 )
 
 func TestHandlers_CreateTaskKubernetesRBACFailsClosed(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		kubeClient *kubefake.Clientset
@@ -63,6 +64,7 @@ func TestHandlers_CreateTaskKubernetesRBACFailsClosed(t *testing.T) {
 }
 
 func TestHandlers_CreateTaskWorkspaceClassUseChecksContextTokenCaller(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -119,6 +121,7 @@ func TestHandlers_CreateTaskWorkspaceClassUseChecksContextTokenCaller(t *testing
 }
 
 func TestHandlers_ToolWorkspaceClassUseChecksProxyCallerOnCreateAndUpdate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		method   string
@@ -191,6 +194,7 @@ func TestHandlers_ToolWorkspaceClassUseChecksProxyCallerOnCreateAndUpdate(t *tes
 }
 
 func TestForkTaskRequiresKubernetesRBACForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "source-task", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "source-task")
@@ -219,6 +223,7 @@ func TestForkTaskRequiresKubernetesRBACForTokenReviewUser(t *testing.T) {
 }
 
 func TestAuthorizeAndStampToolTaskCreateRequiresKubernetesRBACForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -242,6 +247,7 @@ func TestAuthorizeAndStampToolTaskCreateRequiresKubernetesRBACForTokenReviewUser
 }
 
 func TestCreateManualSecurityScanRequiresKubernetesRBACForTaskCreate(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -320,6 +326,7 @@ func tokenReviewUserMiddleware(userInfo *UserInfo) fiber.Handler {
 }
 
 func TestHandlers_CreateTaskRejectsClasslessWorkspace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -340,6 +347,7 @@ func TestHandlers_CreateTaskRejectsClasslessWorkspace(t *testing.T) {
 }
 
 func TestAuthorizeTaskMemoryConsolidationReviewsTheCanonicalIdentity(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "consolidate", Namespace: "default"},
 		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI,
 			AI: &corev1alpha1.AISpec{MemoryConsolidation: &corev1alpha1.MemoryConsolidationSpec{}}}}

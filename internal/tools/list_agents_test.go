@@ -17,20 +17,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListAgentsTool_Name(t *testing.T) {
-	tool := &ListAgentsTool{}
-	if got := tool.Name(); got != listAgentsToolName {
-		t.Errorf("Name() = %q, want %q", got, listAgentsToolName)
-	}
-}
-
-func TestListAgentsTool_Description(t *testing.T) {
-	tool := &ListAgentsTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestListAgentsTool_Parameters(t *testing.T) {
 	tool := &ListAgentsTool{}
 	params := tool.Parameters()

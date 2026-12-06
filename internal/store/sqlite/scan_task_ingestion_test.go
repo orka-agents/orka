@@ -12,6 +12,7 @@ import (
 )
 
 func TestScanTaskIngestionRollsBackAndRetries(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct{ name, trigger string }{
 		{"finding", "BEFORE INSERT ON security_findings WHEN NEW.id = 'finding-2'"},
 		{"counters", "BEFORE UPDATE ON security_scan_runs"},
@@ -108,6 +109,7 @@ func TestScanTaskIngestionRollsBackAndRetries(t *testing.T) {
 }
 
 func TestScanTaskIngestionFencesRunAndTaskIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	identity := store.ScanTaskIdentity{Namespace: "ns", RepositoryScan: "repo", ScanRunID: "run", TaskName: "mapper", TaskUID: "uid-1", Stage: "mapper"}
@@ -148,6 +150,7 @@ func TestScanTaskIngestionFencesRunAndTaskIdentity(t *testing.T) {
 }
 
 func TestScanTaskIngestionConcurrentReplay(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	identity := store.ScanTaskIdentity{Namespace: "ns", RepositoryScan: "repo", ScanRunID: "run", TaskName: "review", TaskUID: "uid", Stage: "review"}

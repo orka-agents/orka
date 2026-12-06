@@ -14,6 +14,7 @@ import (
 )
 
 func TestCheckpointSourceWebhookMatchesSharedAdmission(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join(
 		"..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml"))
 	if err != nil {
@@ -52,6 +53,7 @@ func TestCheckpointSourceWebhookMatchesSharedAdmission(t *testing.T) {
 }
 
 func TestWorkspaceUsePoliciesMatchSharedAdmission(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "policy", "workspace_class_use_policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +93,7 @@ func TestWorkspaceUsePoliciesMatchSharedAdmission(t *testing.T) {
 }
 
 func TestOperatorAccessPolicyMatchesSharedAdmission(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join(
 		"..", "..", "..", "config", "policy", "workspace_class_operator_access_policy.yaml"))
 	if err != nil {
@@ -122,6 +125,7 @@ func TestOperatorAccessPolicyMatchesSharedAdmission(t *testing.T) {
 }
 
 func TestStaticChartGrantsGenericWorkspaceCheckpointAndObservationRBAC(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/rbac.yaml")
 	var role rbacv1.Role
 	roleDoc := requireRenderedDocument(t, rendered, "# Controller tenant Role.", "kind: Role\n")

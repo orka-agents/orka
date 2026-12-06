@@ -594,7 +594,7 @@ build_fake_runtime() {
   local dockerfile="${work_dir}/security-scan-fake-runtime.Dockerfile"
   cat >"${dockerfile}" <<'DOCKERFILE'
 # syntax=docker/dockerfile:1.7.1@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -982,7 +982,7 @@ spec:
   branch: ${target_branch}
   ref: ${target_ref}
   validationMode: "off"
-  maxFindingsPerRun: 20
+  maxFindingsPerRun: 50
   analysisAgentRef:
     name: ${agent_name}
 YAML
@@ -1122,6 +1122,11 @@ assert_positive_scan_snapshot() {
     ($sliceItems | length) == $runItems[0].sliceCount and
     all($sliceItems[]; .status == "reviewed" and (.reviewContextHash | test("^sha256:[0-9a-f]{64}$"))) and
     any($findingItems[]; .category == "authorization" and .severity == "high" and (.evidence | length) > 0) and
+    (($findingItems | map(select(.category == "credential disclosure"))) as $sharedDispatcherFindings |
+      ($sharedDispatcherFindings | length) == 2 and
+      ($sharedDispatcherFindings | map(.filePath) | unique) == ["routes/index.js"] and
+      ($sharedDispatcherFindings | map([.evidence[] | select(.role == "sink") | .startLine] | unique) | sort) == [[20], [40]]
+    ) and
     all($findingItems[]; .repositoryScan == $scanName and .scanRunID == $scanID and (.id | length) > 0) and
     any($dropItems[]; .layer == "validation" and (.reason | contains("review context"))) and
     all($dropItems[];

@@ -22,6 +22,7 @@ import (
 )
 
 func TestReleaseMemoryConsolidationRunClearsAnUnfinishedRun(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "consolidation.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })

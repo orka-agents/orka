@@ -35,6 +35,7 @@ func rolesGrantingClassOperatorAccess(t *testing.T, manifest string) []string {
 }
 
 func TestNoBundledRoleGrantsClassOperatorAccess(t *testing.T) {
+	t.Parallel()
 	installer, err := os.ReadFile(filepath.Join("..", "..", "..", "manifest_staging", "deploy", "orka.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestNoBundledRoleGrantsClassOperatorAccess(t *testing.T) {
 }
 
 func TestGrantsClassOperatorAccessSeesWildcards(t *testing.T) {
+	t.Parallel()
 	const group, classes = "workspace.orka.ai", "executionworkspaceclasses"
 	rule := func(group, resource string, verbs ...string) []rbacv1.PolicyRule {
 		return []rbacv1.PolicyRule{{APIGroups: []string{group}, Resources: []string{resource}, Verbs: verbs}}

@@ -19,6 +19,7 @@ import (
 )
 
 func TestGatewayTaskPassDelegatedTools(t *testing.T) {
+	t.Parallel()
 	g := &childPassGateway{bindings: map[string]childPassRequest{}}
 	server := httptest.NewTLSServer(http.HandlerFunc(g.serve))
 	defer server.Close()
