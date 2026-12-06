@@ -53,6 +53,7 @@ func brokeredGitHubRegistry(t *testing.T) *tools.Registry {
 }
 
 func TestBuiltinConnectorToolCatalogMatchesBrokeredEffects(t *testing.T) {
+	t.Parallel()
 	registry := brokeredGitHubRegistry(t)
 	for _, name := range connectors.BuiltinConnectorToolNames() {
 		class, _ := connectors.BuiltinConnectorToolClass(name)
@@ -70,6 +71,7 @@ func TestBuiltinConnectorToolCatalogMatchesBrokeredEffects(t *testing.T) {
 }
 
 func TestClassifyConnectorToolsBuiltins(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	names := []string{"list_pull_requests", "create_pull_request", "web_search", "gh_read"}
@@ -119,6 +121,7 @@ func TestClassifyConnectorToolsBuiltins(t *testing.T) {
 }
 
 func TestFreezeAndFilterBuiltinConnectorTools(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	github := acceptedBuiltinProvider("github", "list_pull_requests", "create_pull_request")
@@ -183,6 +186,7 @@ func TestFreezeAndFilterBuiltinConnectorTools(t *testing.T) {
 }
 
 func TestNativePathNeverBindsBuiltinConnectorTools(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	github := acceptedBuiltinProvider("github", "list_pull_requests", "create_pull_request")
@@ -198,6 +202,7 @@ func TestNativePathNeverBindsBuiltinConnectorTools(t *testing.T) {
 }
 
 func TestBuiltinConnectorToolsReadOnlyAndAmbiguousProviders(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	github := acceptedBuiltinProvider("github", "list_pull_requests", "create_pull_request")
@@ -239,6 +244,7 @@ func (f *fakeLinkedSource) ResolveConnectionCredential(_ context.Context, req ou
 }
 
 func TestLinkedBuiltinAccounts(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
 	frozen := map[string]outboundaccess.FrozenConnection{
 		outboundaccess.BuiltinConnectionKey("list_pull_requests"):  {UID: "conn-uid", Generation: 3, GrantSequence: 1, Provider: "github"},
@@ -275,6 +281,7 @@ func TestLinkedBuiltinAccounts(t *testing.T) {
 }
 
 func TestLinkedBuiltinAccountsFailClosed(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
 	frozen := map[string]outboundaccess.FrozenConnection{
 		outboundaccess.BuiltinConnectionKey("list_pull_requests"):  {UID: "conn-uid", Generation: 3, GrantSequence: 1, Provider: "github"},
@@ -340,6 +347,7 @@ func (t *contextCapturingTool) Execute(ctx context.Context, _ json.RawMessage) (
 }
 
 func TestRegistryACPMCPToolExecutorBindsLinkedAccountsForBuiltins(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	task := f.task.DeepCopy()
 	task.Status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{
@@ -423,6 +431,7 @@ func TestRegistryACPMCPToolExecutorBindsLinkedAccountsForBuiltins(t *testing.T) 
 }
 
 func TestRegistryACPMCPToolExecutorScopesLinkedBuiltinsToTheAuthenticatedTask(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	task := f.task.DeepCopy()
 	task.Status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{
@@ -484,6 +493,7 @@ func requireCatalogBuiltinsNeedToolContext(ctx context.Context, t *testing.T, ex
 }
 
 func TestBrokeredLinkedBuiltins(t *testing.T) {
+	t.Parallel()
 	registry := brokeredGitHubRegistry(t)
 	names := []string{"web_search", "list_pull_requests", "gh_read", "create_pull_request"}
 	if got := strings.Join(brokeredLinkedBuiltins(registry, names), ","); got != "list_pull_requests,create_pull_request" {
@@ -498,6 +508,7 @@ func TestBrokeredLinkedBuiltins(t *testing.T) {
 }
 
 func TestClassifyConnectorToolsWithoutBrokerRegistry(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	github := acceptedBuiltinProvider("github", "list_pull_requests", "create_pull_request")
 	infos, err := classifyConnectorTools(context.Background(), f.reader(github), nil, "tenant",
@@ -518,6 +529,7 @@ func TestClassifyConnectorToolsWithoutBrokerRegistry(t *testing.T) {
 }
 
 func TestLinkedRepositoryScopeInherited(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	workspace := func(repos ...string) *corev1alpha1.WorkspaceConfig {
@@ -639,6 +651,7 @@ func requireLinkUnbound(t *testing.T, label string, accounts tools.LinkedAccount
 }
 
 func TestLiveLinkedAccounts(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	registry := brokeredGitHubRegistry(t)
@@ -691,6 +704,7 @@ func TestLiveLinkedAccounts(t *testing.T) {
 }
 
 func TestLiveLinkedAccountsUnusableLinkFailsClosed(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	registry := brokeredGitHubRegistry(t)
 	github := acceptedBuiltinProvider("github", "list_pull_requests", "create_pull_request")
@@ -753,6 +767,7 @@ func TestLiveLinkedAccountsUnusableLinkFailsClosed(t *testing.T) {
 }
 
 func TestRegistryACPMCPToolExecutorHandsRequesterToListConnections(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	task := f.task.DeepCopy()
 	registry := tools.NewRegistry()

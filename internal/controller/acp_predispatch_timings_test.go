@@ -64,6 +64,7 @@ func preDispatchValues(values []any) map[string]any {
 }
 
 func TestACPPreDispatchTimingsReportsEachStepOnce(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 18, 18, 29, 17, 0, time.UTC)
 	clock := &steppingClock{now: created.Add(300 * time.Millisecond)}
 	timings := newACPPreDispatchTimings(clock.Now)
@@ -107,6 +108,7 @@ func TestACPPreDispatchTimingsReportsEachStepOnce(t *testing.T) {
 }
 
 func TestACPPreDispatchTimingsIgnoresNonAgentTasksAndBoundsRecords(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 18, 18, 0, 0, 0, time.UTC)
 	clock := &steppingClock{now: created}
 	timings := newACPPreDispatchTimings(clock.Now)
@@ -135,6 +137,7 @@ func TestACPPreDispatchTimingsIgnoresNonAgentTasksAndBoundsRecords(t *testing.T)
 }
 
 func TestACPPreDispatchTimingsIsSafeForConcurrentReconciles(t *testing.T) {
+	t.Parallel()
 	timings := newACPPreDispatchTimings(time.Now)
 	var wg sync.WaitGroup
 	for worker := range 8 {
@@ -152,6 +155,7 @@ func TestACPPreDispatchTimingsIsSafeForConcurrentReconciles(t *testing.T) {
 }
 
 func TestACPDispatchPoolRetirementDue(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 18, 18, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
@@ -170,6 +174,7 @@ func TestACPDispatchPoolRetirementDue(t *testing.T) {
 }
 
 func TestReapIdlePoolsWithoutRetirementRefreshesCapacityOnly(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -248,6 +253,7 @@ func TestReapIdlePoolsWithoutRetirementRefreshesCapacityOnly(t *testing.T) {
 }
 
 func TestEffectiveTaskMaxConcurrentReconciles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		configured int
 		want       int
@@ -270,6 +276,7 @@ func TestEffectiveTaskMaxConcurrentReconciles(t *testing.T) {
 }
 
 func TestTrustedServiceGrantCreateAcceptsConcurrentIdenticalCreate(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	desiredRole := func() *rbacv1.Role {
 		return &rbacv1.Role{
@@ -315,6 +322,7 @@ func TestTrustedServiceGrantCreateAcceptsConcurrentIdenticalCreate(t *testing.T)
 }
 
 func TestQueueACPRuntimeTaskRecordsQueuedBeforeTheStatusWriteIsVisible(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -409,6 +417,7 @@ func TestQueueACPRuntimeTaskRecordsQueuedBeforeTheStatusWriteIsVisible(t *testin
 }
 
 func TestACPPreDispatchTimingsLateMarksNeverRecreateAReportedRecord(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 18, 18, 0, 0, 0, time.UTC)
 	clock := &steppingClock{now: created}
 	timings := newACPPreDispatchTimings(clock.Now)
@@ -435,6 +444,7 @@ func TestACPPreDispatchTimingsLateMarksNeverRecreateAReportedRecord(t *testing.T
 }
 
 func TestACPPreDispatchTimingsStartedIsTheLatestAttempt(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 18, 18, 0, 0, 0, time.UTC)
 	clock := &steppingClock{now: created.Add(time.Second)}
 	timings := newACPPreDispatchTimings(clock.Now)
@@ -456,6 +466,7 @@ func TestACPPreDispatchTimingsStartedIsTheLatestAttempt(t *testing.T) {
 }
 
 func TestExecuteReservedTaskEarlyExitKeepsPreDispatchMilestones(t *testing.T) {
+	t.Parallel()
 	task := preDispatchTestTask("55555555-5555-5555-5555-555555555555", time.Now())
 	acpPreDispatch.mark(task, acpPreDispatchObserved)
 	acpPreDispatch.markQueueWriteIssued(task)
@@ -480,6 +491,7 @@ func TestExecuteReservedTaskEarlyExitKeepsPreDispatchMilestones(t *testing.T) {
 }
 
 func TestACPPreDispatchInformerAddedOrdering(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	t.Run("add before the first reconcile", func(t *testing.T) {
 		clock := &steppingClock{now: created.Add(100 * time.Millisecond)}

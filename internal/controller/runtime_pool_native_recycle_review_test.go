@@ -67,6 +67,7 @@ func nativeRecycleReviewAuthSecret(t *testing.T, f *externalRuntimePoolFixture) 
 }
 
 func TestExternalNativeRuntimePublicRecyclingTriggers(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []string{"unhealthy", "in-place restart", "identity exhaustion"} {
 		t.Run(cause, func(t *testing.T) {
 			f, w, pod, worker := nativeRecycleReviewFixture(t)
@@ -116,6 +117,7 @@ func TestExternalNativeRuntimePublicRecyclingTriggers(t *testing.T) {
 }
 
 func TestExternalNativeRuntimeRecyclingRetainsLegacyCleanupIdentity(t *testing.T) {
+	t.Parallel()
 	f, w, _ := nativeIdentityReviewFixture(t)
 	env := nativeIdentityReviewEnv(t, w.Spec.Workload)
 	*env = corev1.EnvVar{Name: env.Name, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}}
@@ -159,6 +161,7 @@ func TestExternalNativeRuntimeRecyclingRetainsLegacyCleanupIdentity(t *testing.T
 }
 
 func TestExternalNativeRuntimeRecyclingKeepsRetirementAndRotationFences(t *testing.T) {
+	t.Parallel()
 	f, w, pod, worker := nativeRecycleReviewFixture(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	oldRequest := w.Spec.Workload.DeepCopy()
@@ -220,6 +223,7 @@ func TestExternalNativeRuntimeRecyclingKeepsRetirementAndRotationFences(t *testi
 }
 
 func TestExternalNativeRuntimeRecyclingRejectsDrift(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"raw allocation", "saved raw allocation", "saved opaque UID", "synthetic UID", "sequence", "request revision", "worker evidence", "worker replacement", "endpoint", "stale observation", "duplicate opaque UID", "missing saved evidence"} {
 		t.Run(change, func(t *testing.T) {
 			f, w, pod, worker := nativeRecycleReviewFixture(t)

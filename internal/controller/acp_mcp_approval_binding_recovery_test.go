@@ -16,6 +16,7 @@ import (
 )
 
 func TestMCPApprovalBindingRecoveryIgnoresPatchedDiscoveryHint(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		state   store.ExternalEffectState
@@ -75,6 +76,7 @@ func TestMCPApprovalBindingRecoveryIgnoresPatchedDiscoveryHint(t *testing.T) {
 }
 
 func TestMCPApprovalBindingRecoveryProjectsExpiredLeaseAfterLabelPatch(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		name := "current_epoch"
 		if restart {
@@ -121,6 +123,7 @@ func TestMCPApprovalBindingRecoveryProjectsExpiredLeaseAfterLabelPatch(t *testin
 }
 
 func TestMCPApprovalBindingRecoveryPreservesLegacyHintBehavior(t *testing.T) {
+	t.Parallel()
 	for _, hint := range []string{"own", "", "another-task-uid"} {
 		t.Run("hint="+hint, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -164,6 +167,7 @@ func TestMCPApprovalBindingRecoveryPreservesLegacyHintBehavior(t *testing.T) {
 }
 
 func TestMCPApprovalBindingRecoveryDoesNotBorrowAnotherTasksEffect(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.ExternalEffectState{store.ExternalEffectPending, store.ExternalEffectSucceeded} {
 		t.Run(string(state), func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)

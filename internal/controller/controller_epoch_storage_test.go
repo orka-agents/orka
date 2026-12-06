@@ -47,6 +47,7 @@ func writeFenceWithin(manager *ControllerEpochManager, contract string, wait tim
 }
 
 func TestControllerEpochManagerOpensEachStorageDatasetIndependently(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	authority, _ := newKubernetesControllerEpochAuthority(t)
 	state := newRecordingEpochDataset("dataset-state")
@@ -100,6 +101,7 @@ func TestControllerEpochManagerOpensEachStorageDatasetIndependently(t *testing.T
 }
 
 func TestControllerEpochManagerAdvancesASharedDatasetOnce(t *testing.T) {
+	t.Parallel()
 	authority, _ := newKubernetesControllerEpochAuthority(t)
 	dataset := newRecordingEpochDataset("dataset-shared")
 	manager := NewControllerEpochManager(authority, "controller-a").
@@ -122,6 +124,7 @@ func TestControllerEpochManagerAdvancesASharedDatasetOnce(t *testing.T) {
 }
 
 func TestControllerEpochManagerStopsWhenADatasetRefusesTheAdvance(t *testing.T) {
+	t.Parallel()
 	authority, _ := newKubernetesControllerEpochAuthority(t)
 	dataset := newRecordingEpochDataset("dataset-a")
 	dataset.advanceErrs = []error{
@@ -150,6 +153,7 @@ func TestControllerEpochManagerStopsWhenADatasetRefusesTheAdvance(t *testing.T) 
 }
 
 func TestControllerEpochManagerRejectsIncompatibleDatasets(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"describe error", "describe state", "advance error"} {
 		t.Run(source, func(t *testing.T) {
 			authority, _ := newKubernetesControllerEpochAuthority(t)
@@ -214,6 +218,7 @@ func newFencedStorageClient(t *testing.T, backend storageclient.EmbeddedStore, m
 }
 
 func TestReplacedControllerDelayedWriteIsFencedAfterTakeover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	authority, _ := newKubernetesControllerEpochAuthority(t)
 	backend, err := sqlite.OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))

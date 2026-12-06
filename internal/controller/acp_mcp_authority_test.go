@@ -52,6 +52,7 @@ func (s mcpAuthorityFailureSnapshots) GetAgentExecutionSnapshot(context.Context,
 }
 
 func TestKubernetesMCPAuthorityReadFailuresRemainDistinguishable(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"task list", "runtime", "auth secret", "snapshot"} {
 		for _, failure := range []struct {
 			name string
@@ -87,6 +88,7 @@ func TestKubernetesMCPAuthorityReadFailuresRemainDistinguishable(t *testing.T) {
 }
 
 func TestKubernetesMCPAuthorityDriftRemainsDefinitive(t *testing.T) {
+	t.Parallel()
 	f, _, request, resolver := newSnapshotBackedExternalMCPResolver(t)
 	changed := f.runtime.DeepCopy()
 	changed.Generation++

@@ -20,6 +20,7 @@ import (
 )
 
 func TestProductionACPMCPBrokerRejectsLateCustomToolDrift(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Tool, string)

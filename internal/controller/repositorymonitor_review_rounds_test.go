@@ -18,6 +18,7 @@ import (
 )
 
 func TestRepositoryMonitorReviewRoundsFor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "rounds", Namespace: "default"}}
@@ -62,6 +63,7 @@ func TestRepositoryMonitorReviewRoundsFor(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewRoundsSkipUnfinishedExhaustivePasses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -109,6 +111,7 @@ func TestRepositoryMonitorReviewRoundsSkipUnfinishedExhaustivePasses(t *testing.
 }
 
 func TestRepositoryMonitorMaxRoundsEscalatesNeedsChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -176,6 +179,7 @@ func TestRepositoryMonitorMaxRoundsEscalatesNeedsChanges(t *testing.T) {
 }
 
 func TestRecordRepositoryMonitorReviewMetrics(t *testing.T) {
+	t.Parallel()
 	reviews := func(mode, verdict string) float64 {
 		return metrics.CounterVecValue(metrics.RepositoryMonitorReviewsTotal, mode, verdict)
 	}
@@ -217,6 +221,7 @@ func TestRecordRepositoryMonitorReviewMetrics(t *testing.T) {
 }
 
 func TestRepositoryMonitorRoundsToPassRecordsEachPullRequestOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -284,6 +289,7 @@ func TestRepositoryMonitorRoundsToPassRecordsEachPullRequestOnce(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewMetricLabelsAreBounded(t *testing.T) {
+	t.Parallel()
 	for mode, want := range map[string]string{
 		"":                              repositoryMonitorReviewModeFull,
 		repositoryMonitorReviewModeFull: repositoryMonitorReviewModeFull,
@@ -303,6 +309,7 @@ func TestRepositoryMonitorReviewMetricLabelsAreBounded(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairPromptAsksForEveryInstanceOnlyWhenFixingFindings(t *testing.T) {
+	t.Parallel()
 	r := &RepositoryMonitorReconciler{}
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "prompt", Namespace: "default"}}
 	pr := repositoryMonitorPullRequest{Number: 3, HeadSHA: "h1"}

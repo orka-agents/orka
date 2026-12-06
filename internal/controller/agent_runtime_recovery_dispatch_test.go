@@ -102,6 +102,7 @@ func retireManagedFixtureBoot(t *testing.T, f *externalACPDispatchFixture, r *Ag
 }
 
 func TestAgentRuntimeRecoverySessionCleanupUsesExposureAndPreservesProjection(t *testing.T) {
+	t.Parallel()
 	for _, taskFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("task-first-%t", taskFirst), func(t *testing.T) {
 			f, r, witness := newManagedExternalACPDispatchFixture(t)
@@ -173,6 +174,7 @@ func TestAgentRuntimeRecoverySessionCleanupUsesExposureAndPreservesProjection(t 
 }
 
 func TestAgentRuntimeRecoveryExposureRejectsTaskAndProofDrift(t *testing.T) {
+	t.Parallel()
 	f, r, witness := newManagedExternalACPDispatchFixture(t)
 	task := f.dispatch(t, f.queueTask(t, "exposure-guard", "exposure-guard-uid", "hello", &corev1alpha1.SessionReference{Name: "cleanup-conversation", Create: true, Append: true}))
 	retireManagedFixtureBoot(t, f, r, witness)
@@ -223,6 +225,7 @@ func (*missingRuntimeExposureStore) GetExternalEffectByIdentity(context.Context,
 }
 
 func TestAgentRuntimeRecoveryFirstEnrollmentAtOldEpoch(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.advanceEpoch(t)
 	f.reconcile(t)

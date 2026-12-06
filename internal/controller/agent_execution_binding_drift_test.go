@@ -42,6 +42,7 @@ func (r externalRuntimeGetErrorReader) Get(
 }
 
 func TestEnsureAgentExecutionBindingFrozenExternalDriftBeforeQueueIsTerminal(t *testing.T) {
+	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	bound := bindExternalTaskBeforeQueue(t, fixture, "external-prequeue-runtime-drift", "runtime drift")
 
@@ -62,6 +63,7 @@ func TestEnsureAgentExecutionBindingFrozenExternalDriftBeforeQueueIsTerminal(t *
 }
 
 func TestHandleBoundAgentTaskPendingFrozenExternalSecretDriftBeforeQueueIsTerminal(t *testing.T) {
+	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	bound := bindExternalTaskBeforeQueue(t, fixture, "external-prequeue-secret-drift", "Secret drift")
 
@@ -90,6 +92,7 @@ func TestHandleBoundAgentTaskPendingFrozenExternalSecretDriftBeforeQueueIsTermin
 }
 
 func TestEnsureAgentExecutionBindingRetriesTransientExternalRuntimeRead(t *testing.T) {
+	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	bound := bindExternalTaskBeforeQueue(t, fixture, "external-prequeue-read-retry", "retry read")
 	fixture.reconciler.APIReader = externalRuntimeGetErrorReader{

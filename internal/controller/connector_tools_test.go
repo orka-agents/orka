@@ -143,6 +143,7 @@ func consentedConnection(connection *corev1alpha1.Connection, provider *corev1al
 }
 
 func TestFilterConnectorToolsForRequester(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	names := []string{"gh_read", "gh_write", "plain", "direct_write", "missing"}
 	ctx := context.Background()
@@ -186,6 +187,7 @@ func TestFilterConnectorToolsForRequester(t *testing.T) {
 }
 
 func TestFreezeAndBindNativeConnections(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	frozen, err := freezeRequesterConnectionsForTools(ctx, f.reader(f.connection(corev1alpha1.ConnectionModeReadWrite, true)), nil, f.task, []string{"gh_read", "gh_write", "plain", "direct_write"}, connectorScope{})
@@ -235,6 +237,7 @@ func TestFreezeAndBindNativeConnections(t *testing.T) {
 }
 
 func TestRegistryACPMCPToolExecutorConnectionDigest(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	task := f.task.DeepCopy()
 	task.Status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{
@@ -306,6 +309,7 @@ func TestRegistryACPMCPToolExecutorConnectionDigest(t *testing.T) {
 }
 
 func TestBuildRuntimeSessionMCPConfigurationConnectorWriteTools(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	allowBash := false
 	task := f.task.DeepCopy()
@@ -384,6 +388,7 @@ func TestBuildRuntimeSessionMCPConfigurationConnectorWriteTools(t *testing.T) {
 }
 
 func TestConnectorToolsSkipBuiltinNames(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	shadow := f.writeTool.DeepCopy()
 	shadow.Name = "web_search"
@@ -409,6 +414,7 @@ func TestConnectorToolsSkipBuiltinNames(t *testing.T) {
 }
 
 func TestRequesterConnectionRevalidatesAgainstCurrentProvider(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	provider := acceptedBuiltinProvider("github")
@@ -446,6 +452,7 @@ func TestRequesterConnectionRevalidatesAgainstCurrentProvider(t *testing.T) {
 }
 
 func TestConnectorClassificationUnchanged(t *testing.T) {
+	t.Parallel()
 	read := connectorToolInfo{PolicyName: "github-conn", PolicyUID: "policy-uid", PolicyGeneration: 3, Provider: "github", Class: corev1alpha1.AgentRuntimeBrokeredToolClassRead}
 	planned := map[string]connectorToolInfo{"gh_read": read}
 	names := []string{"gh_read", "plain"}
@@ -472,6 +479,7 @@ func TestConnectorClassificationUnchanged(t *testing.T) {
 }
 
 func TestCreateTaskJobBoundsAMissingToolPolicy(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "ai-agent", Namespace: "default"},
 		Spec: corev1alpha1.AgentSpec{
@@ -515,6 +523,7 @@ func TestCreateTaskJobBoundsAMissingToolPolicy(t *testing.T) {
 }
 
 func TestNativeWorkerToolRegistryLeavesProxyPRToolsToCoordination(t *testing.T) {
+	t.Parallel()
 	defaults := tools.NewRegistry()
 	defaults.Register(tools.NewCreatePullRequestTool(nil))
 	defaults.Register(tools.NewCheckPullRequestCITool(nil))
@@ -534,6 +543,7 @@ func TestNativeWorkerToolRegistryLeavesProxyPRToolsToCoordination(t *testing.T) 
 }
 
 func TestTaskBindersCarryOnlyAVerifiedRequester(t *testing.T) {
+	t.Parallel()
 	f := newConnectorToolFixture(t)
 	ctx := context.Background()
 	unstamped := f.task.DeepCopy()

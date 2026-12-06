@@ -50,6 +50,7 @@ func acpReplyPlanningFixture(t *testing.T, linked bool) (*TaskReconciler, *corev
 }
 
 func TestACPReplyProviderDefaults(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 		t.Run(string(provider), func(t *testing.T) {
 			r, task, agent := acpReplyPlanningFixture(t, true)
@@ -81,6 +82,7 @@ func TestACPReplyProviderDefaults(t *testing.T) {
 }
 
 func TestACPReplyImplicitGrantRespectsCeiling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		reply bool
@@ -107,6 +109,7 @@ func TestACPReplyImplicitGrantRespectsCeiling(t *testing.T) {
 }
 
 func TestACPReplyGrantRevalidatesCeiling(t *testing.T) {
+	t.Parallel()
 	no := false
 	yes := true
 	for _, tc := range []struct {
@@ -141,6 +144,7 @@ func TestACPReplyGrantRevalidatesCeiling(t *testing.T) {
 }
 
 func TestACPReplyFrozenPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Task, *corev1alpha1.Agent)
@@ -204,6 +208,7 @@ func TestACPReplyFrozenPolicy(t *testing.T) {
 }
 
 func TestACPReplyExternalRegisteredOptIn(t *testing.T) {
+	t.Parallel()
 	tools.DefaultRegistry.Register(tools.NewReplyInConversationTool())
 	for _, eligible := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordinary", true: "gateway"}[eligible], func(t *testing.T) {
@@ -259,6 +264,7 @@ func TestACPReplyExternalRegisteredOptIn(t *testing.T) {
 }
 
 func TestACPReplyRestoredBindingDoesNotUpgrade(t *testing.T) {
+	t.Parallel()
 	r, task, agent := acpReplyPlanningFixture(t, true)
 	task.Spec.AgentRuntime = &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{"Read"}}
 	require.NoError(t, r.Update(t.Context(), task))
@@ -284,6 +290,7 @@ func TestACPReplyRestoredBindingDoesNotUpgrade(t *testing.T) {
 }
 
 func TestACPReplyPendingLinkDefersFreeze(t *testing.T) {
+	t.Parallel()
 	r, task, agent := acpReplyPlanningFixture(t, false)
 	candidate, err := r.resolveAgentExecutionCandidate(t.Context(), task, agent)
 	require.ErrorIs(t, err, store.ErrNotReady)

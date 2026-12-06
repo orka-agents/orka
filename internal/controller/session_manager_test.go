@@ -55,6 +55,7 @@ const (
 )
 
 func TestSessionManager_IsLocked_NoSessionRef(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -72,6 +73,7 @@ func TestSessionManager_IsLocked_NoSessionRef(t *testing.T) {
 }
 
 func TestSessionManager_IsLocked_SessionNotFound(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -95,6 +97,7 @@ func TestSessionManager_IsLocked_SessionNotFound(t *testing.T) {
 }
 
 func TestSessionManager_IsLocked_NotLocked(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -126,6 +129,7 @@ func TestSessionManager_IsLocked_NotLocked(t *testing.T) {
 }
 
 func TestSessionManager_IsLocked_LockedByOther(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -158,6 +162,7 @@ func TestSessionManager_IsLocked_LockedByOther(t *testing.T) {
 }
 
 func TestSessionManager_IsLocked_LockedBySelf(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -190,6 +195,7 @@ func TestSessionManager_IsLocked_LockedBySelf(t *testing.T) {
 }
 
 func TestSessionManager_AcquireLock_NoSessionRef(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -204,6 +210,7 @@ func TestSessionManager_AcquireLock_NoSessionRef(t *testing.T) {
 }
 
 func TestSessionManager_AcquireLock_CreateSession(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -233,6 +240,7 @@ func TestSessionManager_AcquireLock_CreateSession(t *testing.T) {
 }
 
 func TestSessionManager_AcquireLock_SessionNotFound_NoCreate(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -254,6 +262,7 @@ func TestSessionManager_AcquireLock_SessionNotFound_NoCreate(t *testing.T) {
 }
 
 func TestSessionManager_AcquireLock_AlreadyLockedByOther(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -283,6 +292,7 @@ func TestSessionManager_AcquireLock_AlreadyLockedByOther(t *testing.T) {
 }
 
 func TestSessionManager_ReleaseLock_NoSessionRef(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -297,6 +307,7 @@ func TestSessionManager_ReleaseLock_NoSessionRef(t *testing.T) {
 }
 
 func TestSessionManager_ReleaseLock_SessionNotFound(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -317,6 +328,7 @@ func TestSessionManager_ReleaseLock_SessionNotFound(t *testing.T) {
 }
 
 func TestSessionManager_ReleaseLock_NotOwner(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -351,6 +363,7 @@ func TestSessionManager_ReleaseLock_NotOwner(t *testing.T) {
 }
 
 func TestSessionManager_LoadTranscript_NoSessionRef(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -368,6 +381,7 @@ func TestSessionManager_LoadTranscript_NoSessionRef(t *testing.T) {
 }
 
 func TestSessionManager_LoadTranscript_SessionNotFound(t *testing.T) {
+	t.Parallel()
 	sm, _ := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -391,6 +405,7 @@ func TestSessionManager_LoadTranscript_SessionNotFound(t *testing.T) {
 }
 
 func TestSessionManager_LoadTranscript_WithMessages(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -426,6 +441,7 @@ func TestSessionManager_LoadTranscript_WithMessages(t *testing.T) {
 }
 
 func TestSessionManager_LoadTranscript_MaxMessages(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -465,6 +481,7 @@ func TestSessionManager_LoadTranscript_MaxMessages(t *testing.T) {
 }
 
 func TestSessionManager_GetSession(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -484,6 +501,7 @@ func TestSessionManager_GetSession(t *testing.T) {
 }
 
 func TestSessionManager_DeleteSession(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -505,6 +523,7 @@ func TestSessionManager_DeleteSession(t *testing.T) {
 }
 
 func TestSessionManager_ListSessions(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -529,6 +548,7 @@ func TestSessionManager_ListSessions(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_NoSessionRef(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -543,6 +563,7 @@ func TestSessionManager_AppendMessages_NoSessionRef(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_AppendFalse(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	task := &corev1alpha1.Task{
 		Spec: corev1alpha1.TaskSpec{
@@ -560,6 +581,7 @@ func TestSessionManager_AppendMessages_AppendFalse(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_MissingSessionNoops(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -582,6 +604,7 @@ func TestSessionManager_AppendMessages_MissingSessionNoops(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_WithPromptAndResult(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -635,6 +658,7 @@ func TestSessionManager_AppendMessages_WithPromptAndResult(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_PromptIncludedSkipsDuplicateUserMessage(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
@@ -670,6 +694,7 @@ func TestSessionManager_AppendMessages_PromptIncludedSkipsDuplicateUserMessage(t
 }
 
 func TestSessionManager_AppendMessages_NilResultStore(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -717,6 +742,7 @@ func TestSessionManager_AppendMessages_NilResultStore(t *testing.T) {
 }
 
 func TestSessionManager_AppendMessages_NoPromptNoResult(t *testing.T) {
+	t.Parallel()
 	sm, ss := setupSessionManager()
 	ctx := context.Background()
 
@@ -754,6 +780,7 @@ func TestSessionManager_AppendMessages_NoPromptNoResult(t *testing.T) {
 }
 
 func TestSessionManagerNativeAIGatewayFinalization(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
@@ -873,6 +900,7 @@ func TestSessionManagerNativeAIGatewayFinalization(t *testing.T) {
 }
 
 func TestSessionManagerLoadsTranscriptThroughStableMessageID(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -922,6 +950,7 @@ func TestSessionManagerLoadsTranscriptThroughStableMessageID(t *testing.T) {
 }
 
 func TestSessionManagerDefersGatewayTranscriptAndLockFinalization(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatal(err)

@@ -30,6 +30,7 @@ const repositoryMonitorValidationTestCommand = "go test ./..."
 const repositoryMonitorValidationTestCommandDigest = "sha256:1bb497e3e13a1105cf24e3359fa3ef75de08b66ff8a2839cd7f9ea97824d9eb3"
 
 func TestRepositoryMonitorPostRepairValidationRetriesAreBounded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	maxRetries := int32(1)
@@ -125,6 +126,7 @@ func TestRepositoryMonitorPostRepairValidationRetriesAreBounded(t *testing.T) {
 }
 
 func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhausted(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		maxRetries int32
@@ -214,6 +216,7 @@ func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhaus
 }
 
 func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name               string
 		validationTask     func(*corev1alpha1.RepositoryMonitor, *corev1alpha1.Task) *corev1alpha1.Task
@@ -475,6 +478,7 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 }
 
 func TestRepositoryMonitorPendingValidationRequeuesReviewIngestion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -541,6 +545,7 @@ func assertRepositoryMonitorValidationTaskCleanup(t *testing.T, ctx context.Cont
 }
 
 func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsAbsent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -566,6 +571,7 @@ func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsAbse
 }
 
 func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsTerminating(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -601,6 +607,7 @@ func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsTerm
 }
 
 func TestRepositoryMonitorValidationCleanupRetriesBindingStoreFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -645,6 +652,7 @@ func TestRepositoryMonitorValidationCleanupRetriesBindingStoreFailure(t *testing
 }
 
 func TestRepositoryMonitorValidationCleanupLeavesUnboundTaskUntouched(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{
 		corev1alpha1.TaskPhaseRunning,
 		corev1alpha1.TaskPhaseSucceeded,
@@ -677,6 +685,7 @@ func TestRepositoryMonitorValidationCleanupLeavesUnboundTaskUntouched(t *testing
 }
 
 func TestRepositoryMonitorValidationCleanupSettlesForeignTaskCollision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -707,6 +716,7 @@ func TestRepositoryMonitorValidationCleanupSettlesForeignTaskCollision(t *testin
 }
 
 func TestRepositoryMonitorRejectedReviewCancelsAndCleansValidationTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -763,6 +773,7 @@ func TestRepositoryMonitorRejectedReviewCancelsAndCleansValidationTask(t *testin
 }
 
 func TestRepositoryMonitorReviewValidationMissingBoundChildStaysRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -815,6 +826,7 @@ func TestRepositoryMonitorReviewValidationMissingBoundChildStaysRetryable(t *tes
 }
 
 func TestRepositoryMonitorReviewValidationRequiresTaskImageBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -856,6 +868,7 @@ func TestRepositoryMonitorReviewValidationRequiresTaskImageBinding(t *testing.T)
 }
 
 func TestRepositoryMonitorReviewValidationIgnoresUnexpectedMatchingTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -882,6 +895,7 @@ func TestRepositoryMonitorReviewValidationIgnoresUnexpectedMatchingTasks(t *test
 }
 
 func TestRepositoryMonitorReviewValidationBindingStoreFailureStaysRetryableAndSkipsPublish(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -1093,6 +1107,7 @@ func repositoryMonitorValidationTestScheme(t *testing.T) *runtime.Scheme {
 }
 
 func TestRepositoryMonitorValidationRejectsTransactionTokenSecret(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-token-secret")
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reviewTask := repositoryMonitorReviewIngestTestTask("validation-token-secret-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
@@ -1107,6 +1122,7 @@ func TestRepositoryMonitorValidationRejectsTransactionTokenSecret(t *testing.T) 
 }
 
 func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorReviewIngestTestMonitor("render-validation")
 	item := &store.MonitorItem{Number: 1}
 	task := repositoryMonitorReviewIngestTestTask("render-validation-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
@@ -1130,6 +1146,7 @@ func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.
 }
 
 func TestBoundRepositoryMonitorValidationEvidenceRedactsCredentials(t *testing.T) {
+	t.Parallel()
 	secret := "ghp_" + strings.Repeat("a", 30)
 	evidence := boundRepositoryMonitorValidationEvidence("validation failed with token=" + secret)
 	if strings.Contains(evidence, secret) || !strings.Contains(evidence, "[REDACTED]") {
@@ -1138,6 +1155,7 @@ func TestBoundRepositoryMonitorValidationEvidenceRedactsCredentials(t *testing.T
 }
 
 func TestRepositoryMonitorValidationAllowsAutomergeRequiresCurrentPassedValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-automerge")

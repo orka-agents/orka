@@ -152,6 +152,7 @@ func requireCancelledApprovalReceipt(t *testing.T, f *mcpApprovalRecoveryFixture
 }
 
 func TestMCPApprovalCleanupWinsBrokerProjection(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"late_cancel", "terminal_receipt", "unknown"} {
 		t.Run(path, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -203,6 +204,7 @@ func TestMCPApprovalCleanupWinsBrokerProjection(t *testing.T) {
 }
 
 func TestMCPApprovalCleanupWinsRecoveryPair(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	f.task.Status.Phase = corev1alpha1.TaskPhaseCancelled
@@ -223,6 +225,7 @@ func TestMCPApprovalCleanupWinsRecoveryPair(t *testing.T) {
 }
 
 func TestMCPApprovalCleanupAfterRetainedReadRefusesProjection(t *testing.T) {
+	t.Parallel()
 	for _, recovery := range []bool{false, true} {
 		name := "broker"
 		if recovery {
@@ -265,6 +268,7 @@ func TestMCPApprovalCleanupAfterRetainedReadRefusesProjection(t *testing.T) {
 }
 
 func TestMCPApprovalSessionCleanupAfterRecoveryReadRefusesProjection(t *testing.T) {
+	t.Parallel()
 	const session = "approval-session"
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPendingInSession(t, f, true, session)
@@ -310,6 +314,7 @@ func TestMCPApprovalSessionCleanupAfterRecoveryReadRefusesProjection(t *testing.
 }
 
 func TestMCPApprovalBrokerProjectionIgnoresOtherTaskCleanup(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, _ := seedMCPApprovalPending(t, f, true)
 	pause, entered, release := approvalCleanupBarrier(t)
@@ -335,6 +340,7 @@ func TestMCPApprovalBrokerProjectionIgnoresOtherTaskCleanup(t *testing.T) {
 }
 
 func TestMCPApprovalMissingStartRequestBlocksExecution(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, _ := seedMCPApprovalPending(t, f, true)
 	f.decide(call.ID, events.ExecutionEventTypeApprovalApproved)
@@ -354,6 +360,7 @@ func TestMCPApprovalMissingStartRequestBlocksExecution(t *testing.T) {
 }
 
 func TestMCPApprovalProjectionRequiresExactRetainedRequest(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"broker_decision", "broker_outcome", "recovery"} {
 		for _, mismatch := range []string{"absent", "decision_only", "task_uid", "missing_uid", "binding", "expiry", "approval_id", "namespace", "task_name"} {
 			t.Run(path+"/"+mismatch, func(t *testing.T) {
@@ -418,6 +425,7 @@ func TestMCPApprovalProjectionRequiresExactRetainedRequest(t *testing.T) {
 }
 
 func TestMCPApprovalProjectionReadErrorsRemainRetryable(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"decision", "outcome", "recovery"} {
 		t.Run(path, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -457,6 +465,7 @@ func TestMCPApprovalProjectionReadErrorsRemainRetryable(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryPairRollsBackOnOutcomeWriteError(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	f.task.Status.Phase = corev1alpha1.TaskPhaseCancelled

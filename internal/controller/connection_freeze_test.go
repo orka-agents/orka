@@ -89,6 +89,7 @@ func brokeredConfiguration(names ...string) harnessv2.MCPPolicyConfiguration {
 }
 
 func TestFreezeRequesterConnections(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	tool, policy, connection, task := freezeFixtures(true)
 	reader := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(freezeProvider(), tool, policy, connection).Build()
@@ -152,6 +153,7 @@ func (f fakeSnapshotStore) GetAgentExecutionSnapshot(context.Context, store.Agen
 func (f fakeSnapshotStore) DeleteAgentExecutionSnapshots(context.Context, string) error { return nil }
 
 func TestBindFrozenConnections(t *testing.T) {
+	t.Parallel()
 	_, _, _, task := freezeFixtures(true)
 	task.Status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{Snapshot: corev1alpha1.AgentExecutionSnapshotRef{Digest: "abc"}}
 	body, err := json.Marshal(agentExecutionSnapshotBody{Connections: []agentExecutionSnapshotConnection{
@@ -199,6 +201,7 @@ func TestBindFrozenConnections(t *testing.T) {
 }
 
 func TestFreezeRequiresVerifiedRequesterProvenance(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	tool, policy, connection, stamped := freezeFixtures(true)
 	forged := stamped.DeepCopy()
@@ -292,6 +295,7 @@ func TestFreezeRequiresVerifiedRequesterProvenance(t *testing.T) {
 }
 
 func TestACPChildTaskSealerSealsOwnedChildren(t *testing.T) {
+	t.Parallel()
 	SetRequesterStampKey(testRequesterStampKey)
 	t.Cleanup(func() { SetRequesterStampKey(nil) })
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
@@ -370,6 +374,7 @@ func TestACPChildTaskSealerSealsOwnedChildren(t *testing.T) {
 }
 
 func TestACPChildTaskSealerSkipsWhatItCannotSeal(t *testing.T) {
+	t.Parallel()
 	var reads atomic.Int32
 	c := ctrlfake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithInterceptorFuncs(interceptor.Funcs{
@@ -400,6 +405,7 @@ func TestACPChildTaskSealerSkipsWhatItCannotSeal(t *testing.T) {
 }
 
 func TestHandleScheduledSealsRunsOfAVerifiedRequester(t *testing.T) {
+	t.Parallel()
 	SetRequesterStampKey(testRequesterStampKey)
 	t.Cleanup(func() { SetRequesterStampKey(nil) })
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
@@ -449,6 +455,7 @@ func frozenWithoutConnection(frozen []agentExecutionSnapshotConnection) bool {
 }
 
 func TestFreezeRequesterConnectionsRequiresOneOwnedLink(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	tool, policy, canonical, task := freezeFixtures(true)
 	adopted := canonical.(*corev1alpha1.Connection).DeepCopy()
@@ -471,6 +478,7 @@ func TestFreezeRequesterConnectionsRequiresOneOwnedLink(t *testing.T) {
 }
 
 func TestACPChildTaskSealerRetriesTransientFailures(t *testing.T) {
+	t.Parallel()
 	SetRequesterStampKey(testRequesterStampKey)
 	t.Cleanup(func() { SetRequesterStampKey(nil) })
 	previous := acpChildSealRetryBackoff
@@ -511,6 +519,7 @@ func TestACPChildTaskSealerRetriesTransientFailures(t *testing.T) {
 }
 
 func TestConnectorToolsForWaitsForAMissingPolicy(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	tool, _, _, _ := freezeFixtures(true)
 	reader := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(tool).Build()
@@ -526,6 +535,7 @@ func TestConnectorToolsForWaitsForAMissingPolicy(t *testing.T) {
 }
 
 func TestBrokeredCustomCandidatesFollowDescriptorPrecedence(t *testing.T) {
+	t.Parallel()
 	native := acp.BuiltInRuntimeNativeToolNames("codex")
 	if len(native) == 0 {
 		t.Skip("no provider-native tools for codex")
