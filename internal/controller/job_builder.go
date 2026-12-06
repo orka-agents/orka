@@ -550,6 +550,13 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		delete(transactionTokenTask.Annotations, labels.AnnotationTransactionTokenSecret)
 	}
 	b.addTransactionTokenSecret(job, transactionTokenTask)
+	if confinedTask {
+		for i := range job.Spec.Template.Spec.Containers {
+			container := &job.Spec.Template.Spec.Containers[i]
+			container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
+			container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+		}
+	}
 
 	if taskNeedsWorkspace(task) {
 		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
