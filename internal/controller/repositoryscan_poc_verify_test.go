@@ -336,7 +336,10 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	task.UID = types.UID("poc-task-uid")
 	task.Labels[labels.LabelSecurityStage] = security.StagePoCVerify
 
-	job, err := setupJobBuilder().Build(ctx, task, nil, nil)
+	builder := setupJobBuilder()
+	builder.OutboundAccessTrustedGatewayServices = "gateway.orka-system.svc"
+	builder.OutboundAccessTrustedTokenEndpointServices = "tts.orka-system.svc"
+	job, err := builder.Build(ctx, task, nil, nil)
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}
@@ -365,6 +368,22 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	})
 	if pocPodSpecMatchesTask(*injectedOrkaEnvSpec, task) {
 		t.Fatal("expected arbitrary ORKA_* env var injection to be rejected by pocPodSpecMatchesTask")
+	}
+	injectedTraceSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedTraceSpec.Containers[0].Env = append(injectedTraceSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  workerenv.TraceParent,
+		Value: "1",
+	})
+	if pocPodSpecMatchesTask(*injectedTraceSpec, task) {
+		t.Fatal("expected injected ORKA_TRACEPARENT without matching Task annotation to be rejected")
+	}
+	injectedSubpathSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedSubpathSpec.Containers[0].Env = append(injectedSubpathSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  workerenv.WorkspaceSubpath,
+		Value: "injected",
+	})
+	if pocPodSpecMatchesTask(*injectedSubpathSpec, task) {
+		t.Fatal("expected injected ORKA_WORKSPACE_SUBPATH without matching workspace subpath to be rejected")
 	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
@@ -618,6 +637,20 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
 	if err != nil || executed {
 		t.Fatalf("expected EnvFrom injection in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	rogueVolumePod := unownedPod.DeepCopy()
+	rogueVolumePod.Spec.Volumes = append(rogueVolumePod.Spec.Volumes, corev1.Volume{
+		Name: "rogue-sandbox",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
+		},
+	})
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, rogueVolumePod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected Pod with mismatched Volumes vs Job template to be rejected, got executed=%v err=%v", executed, err)
 	}
 
 	scanMutated := &corev1alpha1.RepositoryScan{
