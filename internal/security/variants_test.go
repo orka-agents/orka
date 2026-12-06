@@ -227,4 +227,24 @@ func TestDistillFindingRule(t *testing.T) {
 			t.Fatalf("expected %s sink to use javascript Semgrep language, got:\n%s", ext, jsRule.SemgrepYAML)
 		}
 	}
+
+	mixedSinkFinding := &store.Finding{
+		ID:        "fnd_mixed_sink",
+		Title:     "Command execution",
+		Category:  "command-injection",
+		Severity:  "high",
+		RootCause: "Untrusted command passed to shell and Python subprocess",
+		FilePath:  "scripts/a.sh",
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "scripts/a.sh", StartLine: 5, EndLine: 7, Role: "sink", Symbol: "eval"},
+			{Kind: "file", Path: "scripts/b.py", StartLine: 10, EndLine: 12, Role: "sink", Symbol: "subprocess.run"},
+		},
+	}
+	mixedSinkRule, err := DistillFindingRule(mixedSinkFinding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(mixedSink) error = %v", err)
+	}
+	if mixedSinkRule.SinkSymbol != "subprocess.run" || !strings.Contains(mixedSinkRule.SemgrepYAML, "languages: [python]") {
+		t.Fatalf("expected supported Python sink to be preferred over unsupported shell sink, got %#v", mixedSinkRule)
+	}
 }

@@ -184,18 +184,27 @@ func distilledSinkSymbol(finding *store.Finding) (string, string) {
 	if finding == nil {
 		return "", ""
 	}
+	fallbackSym, fallbackPath := "", ""
 	for _, ref := range finding.Evidence {
-		if strings.EqualFold(strings.TrimSpace(ref.Role), "sink") {
-			if sym := strings.TrimSpace(ref.Symbol); safeSemgrepSymbolPattern.MatchString(sym) {
-				path := strings.TrimSpace(ref.Path)
-				if path == "" {
-					path = finding.FilePath
-				}
-				return sym, path
-			}
+		if !strings.EqualFold(strings.TrimSpace(ref.Role), "sink") {
+			continue
+		}
+		sym := strings.TrimSpace(ref.Symbol)
+		if !safeSemgrepSymbolPattern.MatchString(sym) {
+			continue
+		}
+		path := strings.TrimSpace(ref.Path)
+		if path == "" {
+			path = finding.FilePath
+		}
+		if semgrepLanguageForPath(path) != "" {
+			return sym, path
+		}
+		if fallbackSym == "" {
+			fallbackSym, fallbackPath = sym, path
 		}
 	}
-	return "", ""
+	return fallbackSym, fallbackPath
 }
 
 func semgrepLanguageForPath(filePath string) string {
