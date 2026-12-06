@@ -347,6 +347,26 @@ func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("expected non-submodule repository files to remain in prepared workspace archive")
 	}
+
+	nestedDir := filepath.Join(repository.seed, "vendor")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, ".gitmodules"), []byte("nested"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", "vendor/.gitmodules")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add nested gitmodules")
+	nestedOID := strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	_, err = fixture.client.PrepareWorkspace(context.Background(), WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-nested-gitmodules", TaskID: "task-nested-gitmodules"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: nestedOID,
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("PrepareWorkspace(nested .gitmodules) error = %v, want invalid_request error", err)
+	}
 }
 
 func syntheticGitBlobBatch(

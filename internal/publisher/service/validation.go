@@ -212,26 +212,8 @@ func validateObjectID(value string) error {
 	return nil
 }
 
-func isGitmodulesPath(value string) bool {
-	if value == "" || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") ||
-		strings.TrimSpace(value) != value || !utf8.ValidString(value) || hasControl(value) {
-		return false
-	}
-	cleaned := path.Clean(value)
-	if cleaned != value || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return false
-	}
-	hasGitmodules := false
-	for component := range strings.SplitSeq(value, "/") {
-		lower := strings.ToLower(component)
-		if component == "" || component == "." || component == ".." || lower == ".git" {
-			return false
-		}
-		if lower == ".gitmodules" {
-			hasGitmodules = true
-		}
-	}
-	return hasGitmodules
+func isRootGitmodulesPath(value string) bool {
+	return strings.EqualFold(value, ".gitmodules")
 }
 
 func validateWorkspacePath(value string, maxBytes int) error {

@@ -620,7 +620,7 @@ func (r *gitRunner) listTree(
 			return nil, err
 		}
 		filePath := string(rawPath)
-		if isGitmodulesPath(filePath) {
+		if isRootGitmodulesPath(filePath) {
 			continue
 		}
 		if err := validateWorkspacePath(filePath, limits.MaxPathBytes); err != nil {
