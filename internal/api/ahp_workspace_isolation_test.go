@@ -1,0 +1,131 @@
+/*
+Copyright (c) 2026.
+
+MIT License - see LICENSE file for details.
+*/
+
+package api
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/orka-agents/orka/internal/ahphost"
+	"github.com/orka-agents/orka/internal/k8scaps"
+)
+
+func ahpIsolationTestWorkspaces(t *testing.T, caps k8scaps.Capabilities, credentials *atomic.Int32) (*ahpTestEnv, *ahpWorkspaces) {
+	t.Helper()
+	env := newAHPTestEnv(t)
+	env.backend.cfg.RepositoryCredential = func(context.Context, string, string, string) (string, error) {
+		credentials.Add(1)
+		return "not-a-real-token", nil
+	}
+	w := &ahpWorkspaces{
+		b: env.backend, clientset: kubefake.NewClientset(), rest: &rest.Config{},
+		namespace: "orka-ahp-workspaces", image: "example.com/git@sha256:" + ahpHash("x"),
+		writeToken: func(context.Context, *corev1.Pod, string) error { return nil },
+		readToken:  func(context.Context, *corev1.Pod) (string, error) { return "", nil },
+	}
+	env.backend.workspaces = w
+	return env, w
+}
+
+func ahpRunningWorkspacePod(t *testing.T, env *ahpTestEnv, w *ahpWorkspaces, principal ahphost.Principal) *corev1.Pod {
+	t.Helper()
+	pod := w.podSpec(principal)
+	pod.Annotations = map[string]string{ahpWorkspaceRestoredAnnotation: "true"}
+	pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+		Name: ahpWorkspaceContainer, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+	}}}
+	require.NoError(t, env.kube.Create(context.Background(), pod))
+	return pod
+}
+
+func TestAHPWorkspaceIsolationPolicyMatch(t *testing.T) {
+	t.Parallel()
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	for _, tc := range []struct {
+		name string
+		caps k8scaps.Capabilities
+	}{
+		{name: "user namespaces", caps: k8scaps.Capabilities{PodUserNamespaces: true}},
+		{name: "strict supplemental groups", caps: k8scaps.Capabilities{SupplementalGroupsStrict: true}},
+		{name: "both", caps: k8scaps.Capabilities{PodUserNamespaces: true, SupplementalGroupsStrict: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			legacy := &ahpWorkspaces{b: &ahpBackend{h: &Handlers{}}, namespace: "ns", image: "img"}
+			current := &ahpWorkspaces{b: &ahpBackend{h: &Handlers{clusterCapabilities: tc.caps}}, namespace: "ns", image: "img"}
+			require.True(t, current.meetsIsolationPolicy(current.podSpec(principal)))
+			require.False(t, current.meetsIsolationPolicy(legacy.podSpec(principal)))
+			require.True(t, legacy.meetsIsolationPolicy(legacy.podSpec(principal)))
+		})
+	}
+	w := &ahpWorkspaces{b: &ahpBackend{h: &Handlers{clusterCapabilities: k8scaps.Capabilities{PodUserNamespaces: true}}}}
+	pod := w.podSpec(principal)
+	pod.Spec.HostUsers = new(true)
+	require.False(t, w.meetsIsolationPolicy(pod), "an explicit host user namespace does not match")
+}
+
+func TestAHPWorkspaceRefusesAnOutOfPolicyPodHoldingWork(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	pod := ahpRunningWorkspacePod(t, env, w, principal)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true, SupplementalGroupsStrict: true}
+	w.inspectWork = func(context.Context, *corev1.Pod) bool { return true }
+
+	_, err := w.ensure(context.Background(), principal, time.Second)
+	require.ErrorContains(t, err, "Pod isolation settings")
+	require.Zero(t, credentials.Load(), "no credential reaches an out-of-policy workspace")
+	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}), "the workspace and its work stay")
+
+	_, ok := w.running(context.Background(), principal)
+	require.False(t, ok, "file and terminal operations do not use an out-of-policy workspace")
+}
+
+func TestAHPWorkspaceReplacesAnOutOfPolicyPodWithoutWork(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	pod := ahpRunningWorkspacePod(t, env, w, principal)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+	w.inspectWork = func(context.Context, *corev1.Pod) bool { return false }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := w.ensure(ctx, principal, time.Millisecond)
+	require.Error(t, err, "the replacement is still starting")
+	require.Zero(t, credentials.Load())
+	replacement := &corev1.Pod{}
+	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), replacement))
+	require.True(t, w.meetsIsolationPolicy(replacement), "the out-of-policy Pod was replaced")
+	require.NotNil(t, replacement.Spec.HostUsers)
+	require.False(t, *replacement.Spec.HostUsers)
+}
+
+func TestAHPWorkspaceStillStopsSessionsInAnOutOfPolicyPod(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	ahpRunningWorkspacePod(t, env, w, principal)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+
+	pod, err := w.runningForCleanup(context.Background(), principal)
+	require.NoError(t, err)
+	require.NotNil(t, pod, "cleanup still reaches processes in an out-of-policy workspace")
+	require.False(t, apierrors.IsNotFound(err))
+}

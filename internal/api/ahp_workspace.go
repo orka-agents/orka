@@ -88,6 +88,7 @@ type ahpWorkspaces struct {
 	writeToken  func(ctx context.Context, pod *corev1.Pod, token string) error
 	removeToken func(ctx context.Context, pod *corev1.Pod) error
 	readToken   func(ctx context.Context, pod *corev1.Pod) (string, error)
+	inspectWork func(ctx context.Context, pod *corev1.Pod) bool
 	recovered   map[string]types.UID
 	collecting  map[string]chan struct{}
 	git         map[string]chan struct{}
@@ -198,6 +199,14 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case !pod.DeletionTimestamp.IsZero():
 		case pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded:
 			_ = w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})
+		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod) && !w.meetsIsolationPolicy(pod):
+			if w.holdsWork(ctx, pod) {
+				return nil, errors.New("the workspace predates this host's Pod isolation settings and holds unsaved work; " +
+					"an operator must recover or remove the workspace Pod before it can be used")
+			}
+			if err := w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil && !apierrors.IsNotFound(err) {
+				return nil, fmt.Errorf("replace the workspace: %w", err)
+			}
 		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod):
 			w.touch(principal, pod.DeepCopy())
 			if err := w.recoverToken(ctx, principal, pod); err != nil {
@@ -218,6 +227,22 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (w *ahpWorkspaces) meetsIsolationPolicy(pod *corev1.Pod) bool {
+	if w.b == nil || w.b.h == nil {
+		return true
+	}
+	caps := w.b.h.clusterCapabilities
+	if caps.PodUserNamespaces && (pod.Spec.HostUsers == nil || *pod.Spec.HostUsers) {
+		return false
+	}
+	if caps.SupplementalGroupsStrict && (pod.Spec.SecurityContext == nil ||
+		pod.Spec.SecurityContext.SupplementalGroupsPolicy == nil ||
+		*pod.Spec.SecurityContext.SupplementalGroupsPolicy != corev1.SupplementalGroupsPolicyStrict) {
+		return false
+	}
+	return true
 }
 
 func (w *ahpWorkspaces) runningForCleanup(ctx context.Context, principal ahphost.Principal) (*corev1.Pod, error) {
@@ -621,7 +646,7 @@ func (w *ahpWorkspaces) running(ctx context.Context, principal ahphost.Principal
 		return nil, false
 	}
 	return pod, pod.Labels[ahpWorkspaceUserLabel] == principal.UserKey[:40] && pod.DeletionTimestamp.IsZero() &&
-		pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod)
+		pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod) && w.meetsIsolationPolicy(pod)
 }
 
 type ahpBoundedBuffer struct {
