@@ -9029,4 +9029,21 @@ func TestFindingWithSharedAnchorDoesNotFalseMergeDistinctCategoriesAtSharedSink(
 	if got := findingWithSharedAnchor(sameCategoryAtSameSink, kept); got == nil || got.ID != "fnd_sqli" {
 		t.Fatalf("findingWithSharedAnchor(same category at shared sink) = %#v, want fnd_sqli", got)
 	}
+	cmdKept := []*storepkg.Finding{{
+		ID:       "fnd_cmd",
+		Category: "command injection",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/exec/run.go", StartLine: 10, EndLine: 20, Role: "sink",
+		}},
+	}}
+	argInj := &storepkg.Finding{
+		ID:       "fnd_arg_inj",
+		Category: "command argument injection",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/exec/run.go", StartLine: 12, EndLine: 18, Role: "sink",
+		}},
+	}
+	if got := findingWithSharedAnchor(argInj, cmdKept); got != nil {
+		t.Fatalf("findingWithSharedAnchor(command injection vs command argument injection) = %s, want nil", got.ID)
+	}
 }

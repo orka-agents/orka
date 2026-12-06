@@ -85,17 +85,18 @@ func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *stor
 		return "", "", 0, "", false
 	}
 	controlCmd := strings.TrimSpace(artifact.PoC.ControlCommand)
-	if scan != nil && scan.Spec.PoCExecution != nil {
-		if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
-			return "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
-		}
-		if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
-			return "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
-		}
-		currentDigest := pocExecutionPolicyDigest(scan)
-		if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
-			return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
-		}
+	if scan == nil || scan.Spec.PoCExecution == nil {
+		return "", "", 0, "", false
+	}
+	if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
+		return "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
+	}
+	if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
+		return "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
+	}
+	currentDigest := pocExecutionPolicyDigest(scan)
+	if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
+		return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
 	}
 	expectedExitCode = artifact.PoC.ExpectedExitCode
 	if strings.EqualFold(strings.TrimSpace(artifact.PoC.Harness), security.PoCHarnessPytest) && expectedExitCode <= 0 {
