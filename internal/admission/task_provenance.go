@@ -309,9 +309,20 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	if hasSecurityProvenanceLabel(oldTask.Labels) || hasSecurityProvenanceLabel(newTask.Labels) {
 		fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, []string{labels.LabelCreatedBy})...)
 	}
+	if isPrePushSecurityValidator(oldTask) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
+		fields = append(fields, "spec")
+	}
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels)...)
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations)...)
 	return fields
+}
+
+func isPrePushSecurityValidator(task *corev1alpha1.Task) bool {
+	if task == nil || task.Labels == nil {
+		return false
+	}
+	mode := strings.TrimSpace(task.Labels[labels.LabelSecurityMode])
+	return mode == "prepush" || mode == "prepush-base"
 }
 
 func hasSecurityProvenanceLabel(values map[string]string) bool {
