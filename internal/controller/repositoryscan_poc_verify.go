@@ -440,10 +440,10 @@ func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
 				return false
 			}
 			hasReadOnlySandbox = true
+		case workerTempPath, workerHomePath:
+			continue
 		default:
-			if strings.HasPrefix(cleaned, workspaceRootPath+"/") {
-				return false
-			}
+			return false
 		}
 	}
 	return hasReadOnlyWorkspace && hasReadOnlySandbox

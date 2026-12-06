@@ -373,6 +373,15 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	if pocPodSpecMatchesTask(*overlaySpec, task) {
 		t.Fatal("expected workspace overlay mount under /workspace/ to be rejected by pocPodSpecMatchesTask")
 	}
+	secretMountSpec := job.Spec.Template.Spec.DeepCopy()
+	secretMountSpec.Containers[0].VolumeMounts = append(secretMountSpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+		Name:      "task-secret",
+		MountPath: "/secrets/task",
+		ReadOnly:  true,
+	})
+	if pocPodSpecMatchesTask(*secretMountSpec, task) {
+		t.Fatal("expected unexpected mount such as /secrets/task to be rejected by pocPodSpecMatchesTask")
+	}
 	injectedOrkaEnvSpec := job.Spec.Template.Spec.DeepCopy()
 	injectedOrkaEnvSpec.Containers[0].Env = append(injectedOrkaEnvSpec.Containers[0].Env, corev1.EnvVar{
 		Name:  "ORKA_POC_EXIT",
