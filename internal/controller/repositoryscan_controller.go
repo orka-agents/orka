@@ -5376,10 +5376,13 @@ func patchTaskMatchesCurrentFindingOccurrence(task *corev1alpha1.Task, proposal 
 	if task == nil || proposal == nil || finding == nil {
 		return false
 	}
+	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
+	if findingScanRunID := strings.TrimSpace(finding.ScanRunID); findingScanRunID != "" && taskScanRunID != findingScanRunID {
+		return false
+	}
 	if currentProposalID := strings.TrimSpace(finding.PatchProposalID); currentProposalID != "" {
 		return currentProposalID == proposal.ID
 	}
-	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 	return taskScanRunID != "" && taskScanRunID == strings.TrimSpace(finding.ScanRunID)
 }
 
