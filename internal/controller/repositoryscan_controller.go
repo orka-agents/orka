@@ -1629,6 +1629,7 @@ type reviewTaskBudgetSnapshot struct {
 	pendingOnPool            map[types.NamespacedName]int
 	unassignedActiveByAgent  map[reviewAgentScopeKey]int
 	pendingNamedByAgent      map[reviewAgentScopeKey]int
+	pendingOnPoolByAgent     map[reviewAgentScopeKey]map[types.NamespacedName]int
 	unassignedCreatedByAgent map[reviewAgentScopeKey]int
 	agentPools               map[types.NamespacedName]reviewPoolBudgetInfo
 	agentOutstandingInRun    map[types.NamespacedName]int
@@ -1717,6 +1718,7 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 		pendingOnPool:           pending.byPool,
 		unassignedActiveByAgent: unassignedActiveByAgent,
 		pendingNamedByAgent:     pending.namedByAgent,
+		pendingOnPoolByAgent:    pending.byAgentPool,
 		agentPools:              make(map[types.NamespacedName]reviewPoolBudgetInfo),
 		agentOutstandingInRun:   agentOutstanding,
 		poolCreated:             make(map[types.NamespacedName]int),
@@ -1745,7 +1747,8 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 	available = min(available, max(s.perPlace*s.dispatch-(s.sharedActive+s.sharedCreated), 0))
 	scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
 	if info.prompts > 0 {
-		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + s.poolCreated[info.pool]
+		otherPoolNamed := max(s.pendingNamedByAgent[scope]-s.pendingOnPoolByAgent[scope][info.pool], 0)
+		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + otherPoolNamed + s.poolCreated[info.pool]
 		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
 	} else {
 		unassigned := s.unassignedActiveByAgent[scope] + s.pendingNamedByAgent[scope] + s.unassignedCreatedByAgent[scope]
@@ -1880,6 +1883,7 @@ type createdPendingSnapshot struct {
 	byPool            map[types.NamespacedName]int
 	unassignedByAgent map[reviewAgentScopeKey]int
 	namedByAgent      map[reviewAgentScopeKey]int
+	byAgentPool       map[reviewAgentScopeKey]map[types.NamespacedName]int
 }
 
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
@@ -1907,6 +1911,7 @@ func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, no
 		byPool:            make(map[types.NamespacedName]int),
 		unassignedByAgent: make(map[reviewAgentScopeKey]int),
 		namedByAgent:      make(map[reviewAgentScopeKey]int),
+		byAgentPool:       make(map[reviewAgentScopeKey]map[types.NamespacedName]int),
 	}
 	for key, task := range c.created {
 		done, listed := settled[key]
@@ -1925,6 +1930,10 @@ func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, no
 			snap.byPool[task.pool]++
 			if hasScope {
 				snap.namedByAgent[task.scope]++
+				if snap.byAgentPool[task.scope] == nil {
+					snap.byAgentPool[task.scope] = make(map[types.NamespacedName]int)
+				}
+				snap.byAgentPool[task.scope][task.pool]++
 			}
 		}
 	}
