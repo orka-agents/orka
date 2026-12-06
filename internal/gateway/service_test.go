@@ -373,7 +373,6 @@ func TestGatewayNativeAIAdmissionFIFOAndTerminalDelivery(t *testing.T) {
 }
 
 func TestGatewayDispatchSelectsKindAtCreationAndPreservesItOnRecovery(t *testing.T) {
-	t.Parallel()
 	for _, nativeAtAdmission := range []bool{false, true} {
 		for _, editBeforeCreation := range []bool{false, true} {
 			t.Run(fmt.Sprintf("native=%t/editBeforeCreation=%t", nativeAtAdmission, editBeforeCreation), func(t *testing.T) {
@@ -497,7 +496,6 @@ func TestGatewayDispatchMaterializesExternalRuntimeAllowedTools(t *testing.T) {
 }
 
 func TestGatewayDispatchRecoveryMatchesMaterializedExternalRuntimePolicy(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name             string
 		allowedTools     []string
@@ -1807,7 +1805,6 @@ func TestRejectedEventRetryRepairsMissingDenialDelivery(t *testing.T) {
 }
 
 func TestExpiredDispatchCrashLinksExistingTaskBeforeCleanup(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 1100 * time.Millisecond
 	service.Config.ClaimLease = time.Millisecond
@@ -1839,7 +1836,6 @@ func TestExpiredDispatchCrashLinksExistingTaskBeforeCleanup(t *testing.T) {
 }
 
 func TestExpiredDispatchClaimRejectsNoncanonicalExistingTask(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 1100 * time.Millisecond
 	service.Config.ClaimLease = time.Millisecond
@@ -1873,7 +1869,6 @@ func TestExpiredDispatchClaimRejectsNoncanonicalExistingTask(t *testing.T) {
 }
 
 func TestExpiredDispatchClaimRejectsRecreatedDependencies(t *testing.T) {
-	t.Parallel()
 	for _, testCase := range []struct {
 		name    string
 		replace func(*testing.T, *Service, context.Context)
@@ -1990,7 +1985,6 @@ func (r *delayFirstGatewayRead) Get(
 }
 
 func TestExpiredDispatchClaimUsesTimeAfterDependencyResolution(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 2 * time.Second
 	service.Config.ClaimLease = time.Millisecond
@@ -2023,7 +2017,6 @@ func TestExpiredDispatchClaimUsesTimeAfterDependencyResolution(t *testing.T) {
 }
 
 func TestTerminalResultIsProjectedAfterEventDeadline(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 1100 * time.Millisecond
 	ctx := context.Background()
@@ -2160,7 +2153,6 @@ func TestSucceededTaskWithoutResultRefUsesPersistedResult(t *testing.T) {
 }
 
 func TestExpiredQueuedEventsDeliverInAdmissionOrder(t *testing.T) {
-	t.Parallel()
 	service, _, adapter := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 25 * time.Millisecond
 	service.Config.BatchSize = 2
@@ -2221,7 +2213,6 @@ func TestRepairExpiredEventsCreatesVisibleDelivery(t *testing.T) {
 }
 
 func TestExpiredMissingDeliveryBlocksLaterSessionExpiryUntilRepaired(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 25 * time.Millisecond
 	service.Config.BatchSize = 2
@@ -2269,7 +2260,6 @@ func TestExpiredMissingDeliveryBlocksLaterSessionExpiryUntilRepaired(t *testing.
 }
 
 func TestGatewayDeliveryExpiryIncludesStaleClaimRecoveryWindow(t *testing.T) {
-	t.Parallel()
 	now := time.Now().UTC()
 	got := gatewayDeliveryExpiresAt(now.Add(time.Second), now, Config{
 		EventExpiry: time.Second,
@@ -2281,7 +2271,6 @@ func TestGatewayDeliveryExpiryIncludesStaleClaimRecoveryWindow(t *testing.T) {
 }
 
 func TestSucceededTaskResultGraceSurvivesEventDeadline(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 1100 * time.Millisecond
 	ctx := context.Background()
@@ -2470,7 +2459,6 @@ func TestTerminalProjectionRejectsReplacementTaskUID(t *testing.T) {
 }
 
 func TestReplacementTaskIsNotDeletedWhenEventExpires(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Config.EventExpiry = 1100 * time.Millisecond
 	service.Config.PollInterval = time.Millisecond
@@ -3150,7 +3138,6 @@ func TestDeliveredResultCommitsWhenTaskIsReplacedDuringCorrelationPatch(t *testi
 }
 
 func TestHTTP408DeliveryIsRetried(t *testing.T) {
-	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	var respondedAt time.Time
 	service.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
