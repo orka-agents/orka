@@ -66,13 +66,17 @@ func repositoryMonitorReviewFailedAttemptDelay(spec corev1alpha1.RepositoryMonit
 	base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
 	delay := base
 	for i := 1; i < failures && delay < ceiling; i++ {
+		if delay > ceiling/2 {
+			delay = ceiling
+			break
+		}
 		delay *= 2
 	}
 	delay = min(delay, ceiling)
 	hash := fnv.New64a()
 	_, _ = hash.Write([]byte(seed))
 	jitter := time.Duration(hash.Sum64() % uint64(delay/repositoryMonitorFailedAttemptJitterDivisor+1))
-	if delay+jitter > ceiling {
+	if jitter > ceiling-delay {
 		return ceiling - jitter
 	}
 	return delay + jitter
@@ -131,23 +135,30 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (time.Time, error) {
-	commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
-		Namespace:   monitor.Namespace,
-		MonitorName: monitor.Name,
-		Kind:        repositoryMonitorPullRequestKind,
-		Number:      number,
-		Intent:      repositoryMonitorCommandIntentReview,
-		Limit:       repositoryMonitorReviewResetCommandLookup,
-	})
-	if err != nil {
-		return time.Time{}, err
-	}
-	for i := range commands {
-		if repositoryMonitorCommandResetsReviewFailures(&commands[i]) {
-			return commands[i].CreatedAt, nil
+	var resetAt time.Time
+	for _, status := range []string{repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted} {
+		commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
+			Namespace:   monitor.Namespace,
+			MonitorName: monitor.Name,
+			Kind:        repositoryMonitorPullRequestKind,
+			Number:      number,
+			Intent:      repositoryMonitorCommandIntentReview,
+			Status:      status,
+			Limit:       repositoryMonitorReviewResetCommandLookup,
+		})
+		if err != nil {
+			return time.Time{}, err
+		}
+		for i := range commands {
+			if repositoryMonitorCommandResetsReviewFailures(&commands[i]) {
+				if commands[i].CreatedAt.After(resetAt) {
+					resetAt = commands[i].CreatedAt
+				}
+				break
+			}
 		}
 	}
-	return time.Time{}, nil
+	return resetAt, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string, lastFailureAt time.Time) (bool, error) {

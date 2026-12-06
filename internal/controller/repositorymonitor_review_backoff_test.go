@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,39 @@ func TestRepositoryMonitorReviewFailureDefaults(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorReviewFailedAttemptDelayDoesNotOverflow(t *testing.T) {
+	t.Parallel()
+	const huge = time.Duration(1<<62) + time.Duration(1<<61)
+	spec := corev1alpha1.RepositoryMonitorSpec{Review: corev1alpha1.RepositoryMonitorReviewSpec{
+		MaxFailedAttempts:       new(int32(20)),
+		FailedAttemptBackoff:    &metav1.Duration{Duration: huge / 4 * 3},
+		MaxFailedAttemptBackoff: &metav1.Duration{Duration: huge},
+	}}
+	for failures := 1; failures <= 20; failures++ {
+		delay := repositoryMonitorReviewFailedAttemptDelay(spec, failures, "seed")
+		if delay < huge/2 || delay > huge {
+			t.Fatalf("delay after %d failures = %s, want within [%s, %s]", failures, delay, huge/2, huge)
+		}
+	}
+}
+
+func TestRepositoryMonitorReviewFailedAttemptJitterDoesNotOverflowAtTheLimit(t *testing.T) {
+	t.Parallel()
+	const limit = time.Duration(math.MaxInt64)
+	spec := corev1alpha1.RepositoryMonitorSpec{Review: corev1alpha1.RepositoryMonitorReviewSpec{
+		FailedAttemptBackoff:    &metav1.Duration{Duration: limit - 1},
+		MaxFailedAttemptBackoff: &metav1.Duration{Duration: limit},
+	}}
+	for i := range 64 {
+		for _, failures := range []int{1, 2, 3} {
+			delay := repositoryMonitorReviewFailedAttemptDelay(spec, failures, fmt.Sprintf("seed-%d", i))
+			if delay <= 0 || delay > limit {
+				t.Fatalf("delay after %d failures with seed-%d = %d, want within (0, %d]", failures, i, delay, limit)
+			}
+		}
+	}
+}
+
 func TestRepositoryMonitorReviewFailureStateFor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -128,6 +162,14 @@ func TestRepositoryMonitorReviewFailureStateFor(t *testing.T) {
 		record(fmt.Sprintf("pr5-%d", i), 5, "h", repositoryMonitorReviewVerdictFailed, i)
 	}
 
+	record("pr6-1", 6, "h", repositoryMonitorReviewVerdictFailed, 1)
+	record("pr6-2", 6, "h", repositoryMonitorReviewVerdictFailed, 2)
+	command("pr6-review", 6, "issue_comment", repositoryMonitorCommandCompleted, 3)
+	for i := range 12 {
+		command(fmt.Sprintf("pr6-rejected-%d", i), 6, "issue_comment", "rejected", 4)
+	}
+	record("pr6-3", 6, "h", repositoryMonitorReviewVerdictFailed, 5)
+
 	for _, tc := range []struct {
 		name   string
 		number int64
@@ -140,6 +182,7 @@ func TestRepositoryMonitorReviewFailureStateFor(t *testing.T) {
 		{"another review result on the head ends the run of failures", 3, "h", 1},
 		{"rejected and policy commands do not reset the count", 4, "h", 3},
 		{"many failures read at most maxFailedAttempts records", 5, "h", 3},
+		{"newer rejected commands do not hide an earlier reset", 6, "h", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, tc.number, tc.head)
