@@ -361,3 +361,123 @@ func TestAuthorizeTaskMemoryConsolidationReviewsTheCanonicalIdentity(t *testing.
 	require.Error(t, authorizeTaskMemoryConsolidation(context.Background(), clientset,
 		&UserInfo{AuthType: AuthTypeOIDC, Username: "cluster-admin"}, task), "an OIDC caller without issuer and subject is refused")
 }
+
+func TestHandlers_RepositoryScanSandboxWorkspaceClassUseAuthorization(t *testing.T) {
+	const (
+		scanNS    = "demo"
+		scanName  = "sandbox-scan"
+		className = "gvisor-sandbox"
+		pocImage  = "ghcr.io/orka-agents/test@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+
+	payload := map[string]any{
+		"name":      scanName,
+		"namespace": scanNS,
+		"spec": map[string]any{
+			"repoURL":          "https://github.com/orka-agents/example",
+			"branch":           "main",
+			"analysisAgentRef": map[string]any{"name": "codex-sec"},
+			"pocExecution": map[string]any{
+				"image":                    pocImage,
+				"sandboxWorkspaceClassRef": map[string]any{"name": className},
+			},
+		},
+	}
+
+	cases := []struct {
+		name         string
+		method       string
+		path         string
+		withExisting bool
+		allowed      bool
+		reviewErr    error
+		wantStatus   int
+	}{
+		{name: "create allowed", method: http.MethodPost, path: "/security/scans", allowed: true, wantStatus: http.StatusCreated},
+		{name: "create denied", method: http.MethodPost, path: "/security/scans", allowed: false, wantStatus: http.StatusForbidden},
+		{name: "create review error", method: http.MethodPost, path: "/security/scans", reviewErr: errors.New("sar unavailable"), wantStatus: http.StatusForbidden},
+		{name: "update allowed", method: http.MethodPut, path: "/security/scans/" + scanName + "?namespace=" + scanNS, withExisting: true, allowed: true, wantStatus: http.StatusOK},
+		{name: "update denied", method: http.MethodPut, path: "/security/scans/" + scanName + "?namespace=" + scanNS, withExisting: true, allowed: false, wantStatus: http.StatusForbidden},
+		{name: "update review error", method: http.MethodPut, path: "/security/scans/" + scanName + "?namespace=" + scanNS, withExisting: true, reviewErr: errors.New("sar unavailable"), wantStatus: http.StatusForbidden},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sarObserved *authorizationv1.SubjectAccessReviewSpec
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1alpha1.AddToScheme(scheme))
+			builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+				&corev1alpha1.Agent{
+					ObjectMeta: metav1.ObjectMeta{Name: "codex-sec", Namespace: scanNS},
+					Spec: corev1alpha1.AgentSpec{
+						Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+					},
+				},
+			)
+			if tc.withExisting {
+				builder = builder.WithObjects(&corev1alpha1.RepositoryScan{
+					ObjectMeta: metav1.ObjectMeta{Name: scanName, Namespace: scanNS},
+					Spec: corev1alpha1.RepositoryScanSpec{
+						RepoURL:          "https://github.com/orka-agents/example",
+						Branch:           "main",
+						AnalysisAgentRef: corev1alpha1.AgentReference{Name: "codex-sec"},
+					},
+				})
+			}
+			fakeClient := builder.Build()
+			kubeClient := kubefake.NewSimpleClientset()
+			kubeClient.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				sar := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview)
+				sarObserved = sar.Spec.DeepCopy()
+				if tc.reviewErr != nil {
+					return true, nil, tc.reviewErr
+				}
+				sar.Status.Allowed = tc.allowed
+				return true, sar, nil
+			})
+			handlers := NewHandlers(HandlersConfig{Client: fakeClient, KubeClient: kubeClient})
+			app := fiber.New()
+			app.Use(func(c fiber.Ctx) error {
+				c.Locals(UserInfoContextKey, &UserInfo{
+					Username: "kontxt-user",
+					Groups:   []string{"security-team"},
+					AuthType: AuthTypeContextToken,
+					ContextToken: &ContextToken{
+						Subject: "kontxt-user",
+					},
+				})
+				return c.Next()
+			})
+			app.Post("/security/scans", handlers.CreateRepositoryScan)
+			app.Put("/security/scans/:name", handlers.UpdateRepositoryScan)
+
+			resp := testJSONRequest(t, app, tc.method, tc.path, payload)
+			require.Equal(t, tc.wantStatus, resp.StatusCode)
+			require.NoError(t, resp.Body.Close())
+
+			require.NotNil(t, sarObserved)
+			require.Equal(t, "kontxt-user", sarObserved.User)
+			require.Equal(t, []string{"security-team"}, sarObserved.Groups)
+			require.NotNil(t, sarObserved.ResourceAttributes)
+			require.Equal(t, scanNS, sarObserved.ResourceAttributes.Namespace)
+			require.Equal(t, "use", sarObserved.ResourceAttributes.Verb)
+			require.Equal(t, workspacev1alpha1.GroupVersion.Group, sarObserved.ResourceAttributes.Group)
+			require.Equal(t, "executionworkspaceclasses", sarObserved.ResourceAttributes.Resource)
+			require.Equal(t, className, sarObserved.ResourceAttributes.Name)
+
+			stored := &corev1alpha1.RepositoryScan{}
+			err := fakeClient.Get(context.Background(), types.NamespacedName{Name: scanName, Namespace: scanNS}, stored)
+			if tc.allowed && tc.reviewErr == nil {
+				require.NoError(t, err)
+				require.NotNil(t, stored.Spec.PoCExecution)
+				require.NotNil(t, stored.Spec.PoCExecution.SandboxWorkspaceClassRef)
+				require.Equal(t, className, stored.Spec.PoCExecution.SandboxWorkspaceClassRef.Name)
+			} else if !tc.withExisting {
+				require.True(t, apierrors.IsNotFound(err))
+			} else {
+				require.NoError(t, err)
+				require.Nil(t, stored.Spec.PoCExecution)
+			}
+		})
+	}
+}
