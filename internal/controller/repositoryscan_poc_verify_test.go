@@ -380,6 +380,35 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 		t.Fatalf("expected stale PoC policy digest to fail closed instead of silently dropping gate, got plans=%#v problem=%q", plans, problem)
 	}
 
+	reingestedScan := tightened.DeepCopy()
+	reingestedScan.Spec.PatchVerification = nil
+	var reingestedArtifact security.ValidationArtifact
+	if err := json.Unmarshal(valJSON, &reingestedArtifact); err != nil {
+		t.Fatal(err)
+	}
+	reingestedArtifact.PoCVerification = nil
+	reconciler := &RepositoryScanReconciler{}
+	pending, verification, err := reconciler.evaluateControllerPoCVerification(
+		context.Background(),
+		reingestedScan,
+		&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "val-reingest", Namespace: reingestedScan.Namespace}},
+		&store.Finding{ID: "fnd-1", ScanRunID: "run-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)},
+		&reingestedArtifact,
+	)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("expected re-ingested validation under tightened allowedHarnesses to produce poc_skipped, got pending=%v verification=%#v err=%v", pending, verification, err)
+	}
+	reingestedArtifact.PoCVerification = verification
+	reingestedJSON, err := json.Marshal(reingestedArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reingestedFinding := &store.Finding{ID: "fnd-1", ValidationJSON: string(reingestedJSON)}
+	plans, problem = effectivePatchVerificationPlans(reingestedScan, reingestedFinding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected poc_skipped receipt after validation re-ingestion to fail closed instead of dropping PoC gate, got plans=%#v problem=%q", plans, problem)
+	}
+
 	whitespaceScan := scan.DeepCopy()
 	whitespaceScan.Spec.PoCExecution.SandboxWorkspaceClassRef = &corev1alpha1.WorkspaceClassReference{Name: "   "}
 	wsExec := repositoryScanValidationExecution(whitespaceScan)
