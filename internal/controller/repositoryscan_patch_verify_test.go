@@ -503,12 +503,23 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	if err := fixture.reconciler.Update(ctx, pocBase); err != nil {
 		t.Fatal(err)
 	}
+	pocBaseWorker := corev1.Container{
+		Name:    workerContainerName,
+		Image:   pocBase.Spec.Image,
+		Command: []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
+		Args:    append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, pocBase.Spec.Command...), pocBase.Spec.Args...),
+	}
 	pocBaseJob := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            pocBase.Status.JobName,
 			Namespace:       pocBase.Namespace,
 			UID:             types.UID(pocBase.Status.JobUID),
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBase, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{pocBaseWorker}},
+			},
 		},
 	}
 	pocBasePod := &corev1.Pod{
@@ -518,6 +529,7 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 			Labels:          map[string]string{batchv1.JobNameLabel: pocBaseJob.Name},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBaseJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
 		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{pocBaseWorker}},
 		Status: corev1.PodStatus{
 			ContainerStatuses: []corev1.ContainerStatus{{
 				Name: workerContainerName,
