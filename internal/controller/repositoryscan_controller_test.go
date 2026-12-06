@@ -8085,6 +8085,97 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	}
 }
 
+func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scoutRef := corev1alpha1.AgentReference{Name: "scout-agent"}
+	analystRef := corev1alpha1.AgentReference{Name: "analyst-agent"}
+	scanWithScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "tiered", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+			ScoutAgentRef:    &scoutRef,
+		},
+	}
+	scanNoScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "flat", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+		},
+	}
+	pkgSlice := storepkg.ReviewSlice{ID: "slice_pkg", Kind: "package"}
+	invSlice := storepkg.ReviewSlice{ID: "slice_inv", Kind: security.SliceKindInvestigation}
+	baseSlice := storepkg.ReviewSlice{ID: "slice_base", Kind: security.SliceKindBaseline}
+
+	if got := reviewSliceAgentRef(scanWithScout, pkgSlice); got != scoutRef {
+		t.Fatalf("component slice agent = %#v, want scout %#v", got, scoutRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, invSlice); got != analystRef {
+		t.Fatalf("investigation slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, baseSlice); got != analystRef {
+		t.Fatalf("baseline slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanNoScout, pkgSlice); got != analystRef {
+		t.Fatalf("omitted scout component slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+
+	scoutPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-tier", Namespace: defaultNS}}
+	scoutPool.Status.Capacity.MaxRunningPrompts = 1
+	analystPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-analyst-tier", Namespace: defaultNS}}
+	analystPool.Status.Capacity.MaxRunningPrompts = 1
+	mkTask := func(name string, ref corev1alpha1.AgentReference, poolName string) *corev1alpha1.Task {
+		r := ref
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_mix",
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{AgentRef: &r},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: poolName},
+			},
+		}
+	}
+	scoutTasks := []*corev1alpha1.Task{
+		mkTask("mix-s0", scoutRef, scoutPool.Name),
+		mkTask("mix-s1", scoutRef, scoutPool.Name),
+		mkTask("mix-s2", scoutRef, scoutPool.Name),
+		mkTask("mix-s3", scoutRef, scoutPool.Name),
+	}
+	analystTask := mkTask("mix-a0", analystRef, analystPool.Name)
+	objs := []client.Object{scoutPool, analystPool, analystTask}
+	runTasks := []corev1alpha1.Task{*analystTask}
+	for _, st := range scoutTasks {
+		objs = append(objs, st)
+		runTasks = append(runTasks, *st)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	snap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, runTasks, "scan_mix")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot() error = %v", err)
+	}
+	scoutAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, scoutRef)
+	analystAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, analystRef)
+	if scoutAvail != 0 {
+		t.Fatalf("full scout pool budget = %d, want 0", scoutAvail)
+	}
+	if analystAvail != 3 {
+		t.Fatalf("separate analyst pool budget = %d, want 3 while scout pool is full", analystAvail)
+	}
+}
+
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
