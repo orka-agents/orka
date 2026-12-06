@@ -1298,6 +1298,121 @@ func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
 	}
 }
 
+func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *testing.T) {
+	ctx := context.Background()
+	st := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: st,
+		ArtifactStore: st,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset-fb", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/kaset",
+			Branch:  "main",
+		},
+	}
+	sameTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "main", "")
+	otherTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "release-1", "")
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_dismissed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey:   sameTargetKey,
+		Fingerprint: "fp_same_1", Title: "Same target dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/log.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_suppressed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey:   sameTargetKey,
+		Fingerprint: "fp_same_2", Title: "Same target suppressed noise", Category: "auth",
+		Severity: "low", Confidence: "low", State: "suppressed", FilePath: "internal/api/auth.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_other_target", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_other",
+		TargetKey:   otherTargetKey,
+		Fingerprint: "fp_other_1", Title: "Other branch dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/other.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-fb-mapper",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: scan.Name,
+				labels.LabelSecurityScanID: "scan_mapper_fb",
+				labels.LabelSecurityMode:   "initial",
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion: security.SchemaVersionReviewSlices,
+		Slices: []storepkg.ReviewSlice{{
+			ID:             "slice_fb_api",
+			RepositoryScan: scan.Name,
+			Source:         "deterministic-go-package",
+			Title:          "Go package internal/api",
+			Summary:        "API handlers",
+			Kind:           "package",
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+			Confidence:     "high",
+			Status:         reviewSliceStatusPending,
+		}},
+	}
+	saveMapperArtifactWithContexts(t, st, task, artifact)
+	run := &storepkg.ScanRun{
+		ID: "scan_mapper_fb", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+		RepositoryScanUID: string(scan.UID), RepositoryScanGeneration: scan.Generation,
+		TaskName: task.Name, Mode: "initial", Phase: scanRunPhaseRunning,
+	}
+	if err := st.CreateScanRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, task); err != nil {
+		t.Fatalf("ingestScanTask() error = %v", err)
+	}
+	got, err := st.GetReviewSlice(ctx, defaultNS, scan.Name, "slice_fb_api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, digest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != got.ReviewContextHash {
+		t.Fatalf("digest mismatch: %q != %q", digest, got.ReviewContextHash)
+	}
+	if !strings.Contains(parsed.DismissedFeedback, "Same target dismissed noise") || !strings.Contains(parsed.DismissedFeedback, "Same target suppressed noise") {
+		t.Fatalf("expected matching dismissed and suppressed feedback in manifest, got:\n%s", parsed.DismissedFeedback)
+	}
+	if strings.Contains(parsed.DismissedFeedback, "Other branch dismissed noise") {
+		t.Fatalf("expected different-target dismissal to be excluded, got:\n%s", parsed.DismissedFeedback)
+	}
+
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_late", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		Fingerprint: "fp_same_3", Title: "Added after mapper froze context", Category: "xss",
+		Severity: "low", Confidence: "low", State: "dismissed", FilePath: "internal/api/late.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayedDigest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayedDigest != digest || replayed.DismissedFeedback != parsed.DismissedFeedback || strings.Contains(replayed.DismissedFeedback, "Added after mapper froze context") {
+		t.Fatalf("expected frozen feedback to remain unchanged across replay, got digest=%q feedback=%q", replayedDigest, replayed.DismissedFeedback)
+	}
+}
+
 func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

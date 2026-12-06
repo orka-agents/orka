@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -1639,6 +1640,90 @@ func TestListSecurityFindingsReturnsEmptyItemsArray(t *testing.T) {
 	var body map[string]json.RawMessage
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	require.JSONEq(t, "[]", string(body["items"]))
+}
+
+func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	app, handlers := setupSecurityHandlersWithAuthzFixture(
+		t,
+		ctxTokenConfig,
+		ContextTokenAuthorizationModeOff,
+		securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL),
+	)
+	ctx := context.Background()
+	const totalFindings = 205
+	for i := range totalFindings {
+		severity := "low"
+		if i == 0 {
+			severity = "high"
+		}
+		err := handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+			ID:             fmt.Sprintf("fnd_%03d", i),
+			Namespace:      "demo",
+			RepositoryScan: "scan-1",
+			Fingerprint:    fmt.Sprintf("fp_%03d", i),
+			Title:          fmt.Sprintf("Finding %03d", i),
+			Category:       "auth",
+			Severity:       severity,
+			Confidence:     "high",
+			State:          "open",
+			FilePath:       "internal/api/auth.go",
+			Line:           i + 1,
+		})
+		require.NoError(t, err)
+	}
+
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityRead,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&failOn=invalid", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&limit=10&failOn=high", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var gateResp struct {
+		Items    []store.Finding     `json:"items"`
+		Metadata map[string]string   `json:"metadata"`
+		Gate     security.GateResult `json:"gate"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&gateResp))
+	require.Len(t, gateResp.Items, 10)
+	for _, item := range gateResp.Items {
+		require.NotEqual(t, "fnd_000", item.ID, "high finding must be on a later page beyond the first page")
+	}
+	require.NotEmpty(t, gateResp.Metadata["continue"])
+	require.False(t, gateResp.Gate.Passed, "gate must evaluate all pages, not just the first page")
+	require.Equal(t, 1, gateResp.Gate.MatchedCount)
+	require.Equal(t, totalFindings, gateResp.Gate.TotalOpen)
+
+	for _, query := range []string{
+		"namespace=demo&limit=10&format=sarif",
+		"namespace=demo&limit=10&format=sarif&cursor=" + url.QueryEscape(gateResp.Metadata["continue"]),
+	} {
+		sarifReq := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?"+query, nil)
+		sarifReq.Header.Set(TransactionTokenHeaderName, token)
+		sarifResp, sarifErr := app.Test(sarifReq)
+		require.NoError(t, sarifErr)
+		require.Equal(t, http.StatusOK, sarifResp.StatusCode)
+		var sarif security.SARIFLog
+		require.NoError(t, json.NewDecoder(sarifResp.Body).Decode(&sarif))
+		require.Len(t, sarif.Runs, 1)
+		require.Len(t, sarif.Runs[0].Results, totalFindings, "SARIF export must include all matching findings across pages for %s", query)
+	}
+
+	conflictReq := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&format=sarif&failOn=high", nil)
+	conflictReq.Header.Set(TransactionTokenHeaderName, token)
+	conflictResp, conflictErr := app.Test(conflictReq)
+	require.NoError(t, conflictErr)
+	require.Equal(t, http.StatusBadRequest, conflictResp.StatusCode)
 }
 
 func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testing.T) {
