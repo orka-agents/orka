@@ -188,6 +188,64 @@ capacity remains. Preventing a burst requires bounded, cancellable admission
 before each physical model send, against the same operator-allocated deployment
 budget across callers and replicas. This is not a feature of Vekil v0.14.14.
 
+### Retrying in the auth proxy for a direct provider upstream
+
+When `providerProxy.upstreamBaseURL` is the model provider itself, such as an
+Azure OpenAI resource's `/openai` endpoint, the auth proxy is the only hop that
+sees the provider's response status. A qualified Codex route needs a
+gateway hop, so it doesn't fit this setup. Instead, the auth proxy can retry on
+its own:
+
+```yaml
+providerProxy:
+  upstreamRetry:
+    enabled: true
+    bufferBytes: 33554432
+```
+
+With it enabled, the auth proxy resends a request in two cases, both before it
+has relayed any response header or byte to the runtime:
+
+- The upstream answered with HTTP **429**.
+- The connection failed before the whole request was written, for example
+  when the dial or TLS handshake failed or the connection reset early. The
+  provider can't have started work on an incomplete request.
+
+It never resends:
+
+- after the request was fully written, even if no response arrived;
+- after a 200 response has started streaming, including a stream that later
+  reports a rate limit;
+- for any other status.
+
+Each request gets at most three sends. The proxy waits for the longest
+`Retry-After`, `Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint, or a jittered
+backoff from 500 ms when there is none. Retries stop 75 seconds after the
+first send. If a hint would wait past that, the proxy relays the 429 at once
+with its original headers and body. It logs one line per retry with the
+attempt, status and delay, and never the request.
+
+To resend a request, the proxy keeps its body in memory until the response
+starts. It doesn't hold a body larger than 4 MiB, and `bufferBytes` (default
+32 MiB, a quarter of the default memory limit) caps the total held across all
+in-flight requests. A request that doesn't fit streams through as before,
+without a retry. Raise `bufferBytes` together with
+`providerProxy.resources.limits.memory`.
+
+Requests that carry a qualified Codex challenge are never retried here, so
+the session proxy stays their only retry owner.
+
+The option is off by default for two reasons:
+
+- A gateway upstream can report HTTP 429 after it has accepted the request
+  (see [Vekil and Azure/Foundry](#vekil-and-azurefoundry)). Resending that
+  request repeats work the model already did.
+- Clients that keep their own retries would multiply the sends for each
+  request. Built-in Codex runtimes disable theirs; other runtimes may not.
+
+To turn it off, set `providerProxy.upstreamRetry.enabled: false`, or drop the
+`--upstream-retry` flag (`ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY`).
+
 ## Example: Vekil on the same cluster
 
 [Vekil](https://github.com/sozercan/vekil) is a small reverse proxy that fronts
