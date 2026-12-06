@@ -4496,7 +4496,7 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 					continue
 				}
 				if strings.TrimSpace(finding.Category) != "" && strings.TrimSpace(candidate.Category) != "" &&
-					!findingCategoryMatches(finding.Category, candidate.Category) {
+					!findingSharedSinkCategoryMatches(finding.Category, candidate.Category) {
 					continue
 				}
 			}
@@ -4511,6 +4511,24 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 		return nil
 	}
 	return nil
+}
+
+func findingSharedSinkCategoryMatches(left, right string) bool {
+	leftTokens, rightTokens := findingIdentityTokens(left), findingIdentityTokens(right)
+	if len(leftTokens) == 0 || len(rightTokens) == 0 {
+		return false
+	}
+	leftCWEs, rightCWEs := findingCategoryCWEIDs(leftTokens), findingCategoryCWEIDs(rightTokens)
+	if len(leftCWEs) > 0 && len(rightCWEs) > 0 {
+		for cwe := range leftCWEs {
+			if _, ok := rightCWEs[cwe]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	leftTerms, rightTerms := findingCategoryTerms(leftTokens), findingCategoryTerms(rightTokens)
+	return len(leftTerms) > 0 && slices.Equal(leftTerms, rightTerms)
 }
 
 func findingEvidenceWithRole(finding *store.Finding, role string) []store.FindingEvidenceRef {
