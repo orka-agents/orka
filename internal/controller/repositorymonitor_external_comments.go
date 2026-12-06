@@ -575,6 +575,9 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 			body := formatRepositoryMonitorExternalReplyBody(status, shortPushed, note, marker)
 			if err := r.postRepositoryMonitorExternalThreadReply(ctx, monitor, job, threadID, body, token); err != nil {
 				errs = append(errs, err)
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
 			}
 		}
 
@@ -621,26 +624,18 @@ func (r *RepositoryMonitorReconciler) postRepositoryMonitorExternalThreadReply(
 	mutID := repositoryMonitorExternalReplyMutationID(monitor, job.PRNumber, threadID, job.HeadSHA)
 	var mutation *store.GitHubMutationRecord
 	if r.Store != nil {
-		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			mutation = &store.GitHubMutationRecord{
-				ID:           mutID,
-				Operation:    repositoryMonitorExternalReplyOperation,
-				TargetKind:   repositoryMonitorPullRequestKind,
-				TargetNumber: job.PRNumber,
-				TargetSHA:    job.HeadSHA,
-				Reason:       threadID,
-				ExternalID:   job.PushedSHA,
-				Status:       repositoryMonitorAutomergeStateStarted,
-			}
-			if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-				return err
-			}
-		case err != nil:
+		var err error
+		mutation, err = r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{
+			ID:           mutID,
+			Operation:    repositoryMonitorExternalReplyOperation,
+			TargetKind:   repositoryMonitorPullRequestKind,
+			TargetNumber: job.PRNumber,
+			TargetSHA:    job.HeadSHA,
+			Reason:       threadID,
+			ExternalID:   job.PushedSHA,
+		})
+		if err != nil {
 			return err
-		default:
-			mutation = existing
 		}
 		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 			return nil
@@ -682,26 +677,18 @@ func (r *RepositoryMonitorReconciler) resolveRepositoryMonitorExternalThreadOnce
 	mutID := repositoryMonitorExternalResolveMutationID(monitor, job.PRNumber, threadID, job.HeadSHA)
 	var mutation *store.GitHubMutationRecord
 	if r.Store != nil {
-		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			mutation = &store.GitHubMutationRecord{
-				ID:           mutID,
-				Operation:    repositoryMonitorExternalResolveOperation,
-				TargetKind:   repositoryMonitorPullRequestKind,
-				TargetNumber: job.PRNumber,
-				TargetSHA:    job.HeadSHA,
-				Reason:       threadID,
-				ExternalID:   job.PushedSHA,
-				Status:       repositoryMonitorAutomergeStateStarted,
-			}
-			if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-				return err
-			}
-		case err != nil:
+		var err error
+		mutation, err = r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{
+			ID:           mutID,
+			Operation:    repositoryMonitorExternalResolveOperation,
+			TargetKind:   repositoryMonitorPullRequestKind,
+			TargetNumber: job.PRNumber,
+			TargetSHA:    job.HeadSHA,
+			Reason:       threadID,
+			ExternalID:   job.PushedSHA,
+		})
+		if err != nil {
 			return err
-		default:
-			mutation = existing
 		}
 		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 			return nil

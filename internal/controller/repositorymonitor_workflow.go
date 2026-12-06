@@ -227,11 +227,32 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 			existing.TargetKind != record.TargetKind || existing.TargetNumber != record.TargetNumber || existing.TargetSHA != record.TargetSHA {
 			return err
 		}
+		if record.Status == repositoryMonitorAutomergeStateStarted && existing.Status != repositoryMonitorRunPhaseSucceeded {
+			return err
+		}
 		*record = *existing
 		return nil
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
 	return nil
+}
+
+func (r *RepositoryMonitorReconciler) beginRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord) (*store.GitHubMutationRecord, error) {
+	existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutation.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		mutation.Status = repositoryMonitorAutomergeStateStarted
+		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+			return nil, err
+		}
+		return mutation, nil
+	case err != nil:
+		return nil, err
+	case existing.Status == repositoryMonitorAutomergeStateStarted:
+		return nil, store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID)
+	default:
+		return existing, nil
+	}
 }
 
 func repositoryMonitorDuplicateCreate(err error) bool {

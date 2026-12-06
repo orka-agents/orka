@@ -114,3 +114,48 @@ func TestRepositoryMonitorIssueStatusCommentRecoversSucceededMutationConflict(t 
 		t.Fatalf("persisted status comment = (%q, %q), want (%q, %q)", current.StatusCommentID, current.StatusCommentURL, existing.ExternalID, existing.GitHubURL)
 	}
 }
+
+func TestRepositoryMonitorIssueStatusCommentDefersStartedMutation(t *testing.T) {
+	ctx := t.Context()
+	monitor, forgeSecret := repositoryMonitorInventoryTestObjects("comment-in-flight")
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	db := setupControllerSQLiteStore(t)
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
+	record := &store.ActionRecord{ID: "plan-44", CommandEventID: "cmd-plan", ActionKind: repositoryMonitorIssueActionPlan}
+	existing := &store.GitHubMutationRecord{
+		ID:               "ghmut-" + repositoryMonitorShortHash(record.ID+"|create_comment"),
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		CommandEventID:   record.CommandEventID,
+		Operation:        "create_comment",
+		TargetKind:       item.Kind,
+		TargetNumber:     item.Number,
+		Status:           repositoryMonitorAutomergeStateStarted,
+	}
+	transport := controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected duplicate GitHub request: %s %s", req.Method, req.URL.Path)
+		return nil, errors.New("unexpected duplicate GitHub request")
+	})
+	reconciler := &RepositoryMonitorReconciler{
+		Client:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build(),
+		Store:      &mutationCreateErrorStore{RepositoryMonitorStore: db, err: store.ErrConflict, existing: existing},
+		HTTPClient: &http.Client{Transport: transport},
+	}
+	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("create conflict with started mutation returned %v, want conflict", err)
+	}
+	reconciler.Store = db
+	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("lookup of started mutation returned %v, want conflict", err)
+	}
+	current, err := db.GetGitHubMutationRecord(ctx, monitor.Namespace, existing.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != repositoryMonitorAutomergeStateStarted {
+		t.Fatalf("mutation status = %q, want started", current.Status)
+	}
+}
