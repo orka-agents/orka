@@ -1315,7 +1315,11 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		gateCtx := security.GateScanContext{
 			RequestedCommit: strings.TrimSpace(c.Query("commit")),
 		}
-		if runs, _, runErr := h.securityStore.ListScanRuns(c.Context(), namespace, scan.Name, 1, ""); runErr == nil && len(runs) > 0 {
+		runs, _, runErr := h.securityStore.ListScanRuns(c.Context(), namespace, scan.Name, 1, "")
+		if runErr != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
+		}
+		if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
 			latest := runs[0]
 			gateCtx.LatestRun = &latest
 		}

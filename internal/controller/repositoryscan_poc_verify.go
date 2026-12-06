@@ -109,6 +109,13 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 	if scan == nil || scan.Spec.PoCExecution == nil {
 		return ""
 	}
+	return pocExecutionPolicyDigestForSubPath(scan, scan.Spec.SubPath)
+}
+
+func pocExecutionPolicyDigestForSubPath(scan *corev1alpha1.RepositoryScan, subPath string) string {
+	if scan == nil || scan.Spec.PoCExecution == nil {
+		return ""
+	}
 	allowed := make([]string, 0, len(scan.Spec.PoCExecution.AllowedHarnesses))
 	for _, h := range scan.Spec.PoCExecution.AllowedHarnesses {
 		if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
@@ -120,7 +127,7 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 		effectivePoCVerificationImage(scan),
 		effectivePoCVerificationTimeout(scan.Spec.PoCExecution).String(),
 		strings.Join(allowed, ","),
-		strings.Trim(strings.TrimSpace(scan.Spec.SubPath), "/"),
+		strings.Trim(strings.TrimSpace(subPath), "/"),
 	}, "\n")))
 	return "sha256:" + hex.EncodeToString(sum[:8])
 }
@@ -966,7 +973,13 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		return false, nil, nil
 	}
 	poc := artifact.PoC
-	policyDigest := pocExecutionPolicyDigest(scan)
+	executedSubPath := scan.Spec.SubPath
+	if validationTask != nil {
+		if frozen := effectiveWorkspace(validationTask); frozen != nil {
+			executedSubPath = frozen.SubPath
+		}
+	}
+	policyDigest := pocExecutionPolicyDigestForSubPath(scan, executedSubPath)
 	if rejected := preflightControllerPoCVerification(scan, finding, poc, policyDigest); rejected != nil {
 		return false, rejected, nil
 	}

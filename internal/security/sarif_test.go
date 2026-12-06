@@ -95,6 +95,10 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 
 func assertGateRunStates(t *testing.T) {
 	t.Helper()
+	gateNoRunNoCommit := EvaluateFindingsGateForRun(nil, "high", GateScanContext{})
+	if gateNoRunNoCommit.Passed || gateNoRunNoCommit.State != GateStateNotEvaluated {
+		t.Fatalf("EvaluateFindingsGateForRun(no run, no commit) = %#v, want not_evaluated", gateNoRunNoCommit)
+	}
 	gateNotEval := EvaluateFindingsGateForRun(nil, "high", GateScanContext{RequestedCommit: "1111111111111111111111111111111111111111"})
 	if gateNotEval.Passed || gateNotEval.State != GateStateNotEvaluated {
 		t.Fatalf("EvaluateFindingsGateForRun(no run) = %#v, want not_evaluated", gateNotEval)
@@ -106,6 +110,19 @@ func assertGateRunStates(t *testing.T) {
 	if gateIncomplete.Passed || gateIncomplete.State != GateStateIncomplete {
 		t.Fatalf("EvaluateFindingsGateForRun(running) = %#v, want incomplete", gateIncomplete)
 	}
+	gatePartialSlices := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun: &store.ScanRun{
+			Phase:              "succeeded",
+			HeadCommit:         "1111111111111111111111111111111111111111",
+			SliceCount:         4,
+			ReviewedSliceCount: 2,
+			SkippedSliceCount:  1,
+		},
+	})
+	if gatePartialSlices.Passed || gatePartialSlices.State != GateStateIncomplete {
+		t.Fatalf("EvaluateFindingsGateForRun(partial slices) = %#v, want incomplete", gatePartialSlices)
+	}
 	gateWrongSHA := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
 		RequestedCommit: "2222222222222222222222222222222222222222",
 		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111"},
@@ -115,7 +132,7 @@ func assertGateRunStates(t *testing.T) {
 	}
 	gateClean := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
 		RequestedCommit: "1111111111111111111111111111111111111111",
-		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111"},
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111", SliceCount: 2, ReviewedSliceCount: 2},
 	})
 	if !gateClean.Passed || gateClean.State != GateStateClean {
 		t.Fatalf("EvaluateFindingsGateForRun(matching succeeded) = %#v, want clean", gateClean)

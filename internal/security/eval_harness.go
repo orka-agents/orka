@@ -1,6 +1,7 @@
 package security
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -77,15 +78,23 @@ func ObservationsFromFindings(findings []store.Finding) []EvalFindingObservation
 	out := make([]EvalFindingObservation, 0, len(findings))
 	for i := range findings {
 		f := findings[i]
+		verificationClass := ""
+		if strings.TrimSpace(f.ValidationJSON) != "" {
+			var artifact ValidationArtifact
+			if json.Unmarshal([]byte(f.ValidationJSON), &artifact) == nil {
+				verificationClass = DeriveValidationVerificationClass(&artifact)
+			}
+		}
 		out = append(out, EvalFindingObservation{
-			ID:               f.ID,
-			Title:            f.Title,
-			Category:         f.Category,
-			Severity:         f.Severity,
-			FilePath:         f.FilePath,
-			Line:             f.Line,
-			State:            f.State,
-			ValidationStatus: f.ValidationStatus,
+			ID:                f.ID,
+			Title:             f.Title,
+			Category:          f.Category,
+			Severity:          f.Severity,
+			FilePath:          f.FilePath,
+			Line:              f.Line,
+			State:             f.State,
+			ValidationStatus:  f.ValidationStatus,
+			VerificationClass: verificationClass,
 		})
 	}
 	return out
@@ -112,6 +121,9 @@ func ValidateEvalCommitPair(pair EvalCommitPair) error {
 	}
 	if len(pair.ExpectedCategories) == 0 {
 		return fmt.Errorf("eval case %q expectedCategories must not be empty", pair.ID)
+	}
+	if trimmedMin := strings.TrimSpace(pair.MinSeverity); trimmedMin != "" && severityRank(trimmedMin) == 0 {
+		return fmt.Errorf("eval case %q minSeverity %q is unsupported", pair.ID, pair.MinSeverity)
 	}
 	return nil
 }
@@ -184,10 +196,12 @@ func EvaluateCommitPairCorpus(pairs []EvalCommitPair, records []EvalCommitRunRec
 func scoreCommitPair(pair EvalCommitPair, byKey map[string]EvalCommitRunRecord) EvalCaseOutcome {
 	outcome := EvalCaseOutcome{CaseID: pair.ID}
 	vulnRec, hasVuln := byKey[evalRecordKey(pair.ID, pair.VulnerableCommit)]
+	if hasVuln {
+		outcome.TotalCostUSD += vulnRec.CostUSD
+	}
 	if !hasVuln || !strings.EqualFold(strings.TrimSpace(vulnRec.RunPhase), "succeeded") {
 		outcome.VulnerableRunIncomplete = true
 	} else {
-		outcome.TotalCostUSD += vulnRec.CostUSD
 		for _, obs := range vulnRec.Findings {
 			if !isOpenFindingState(obs.State) {
 				continue
@@ -196,7 +210,9 @@ func scoreCommitPair(pair EvalCommitPair, byKey map[string]EvalCommitRunRecord) 
 				outcome.VulnerableDetected = true
 				switch strings.ToLower(strings.TrimSpace(obs.ValidationStatus)) {
 				case validationStatusValidated:
-					if !strings.EqualFold(strings.TrimSpace(obs.VerificationClass), VerificationClassPoCFailed) {
+					if strings.EqualFold(strings.TrimSpace(obs.VerificationClass), VerificationClassPoCFailed) {
+						outcome.VulnerableFalseRejected = true
+					} else {
 						outcome.VulnerableValidated = true
 					}
 				case validationStatusFailed:
@@ -211,10 +227,12 @@ func scoreCommitPair(pair EvalCommitPair, byKey map[string]EvalCommitRunRecord) 
 	}
 
 	fixedRec, hasFixed := byKey[evalRecordKey(pair.ID, pair.FixedCommit)]
+	if hasFixed {
+		outcome.TotalCostUSD += fixedRec.CostUSD
+	}
 	if !hasFixed || !strings.EqualFold(strings.TrimSpace(fixedRec.RunPhase), "succeeded") {
 		outcome.FixedRunIncomplete = true
 	} else {
-		outcome.TotalCostUSD += fixedRec.CostUSD
 		for _, obs := range fixedRec.Findings {
 			if !isOpenFindingState(obs.State) {
 				continue
@@ -242,8 +260,8 @@ func evalObservationMatchesTarget(pair EvalCommitPair, obs EvalFindingObservatio
 	if pair.MinSeverity != "" && !SeverityMeetsMinimum(obs.Severity, pair.MinSeverity) {
 		return false
 	}
-	wantPath := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(pair.ExpectedFilePath)), "./"))
-	gotPath := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.TrimSpace(obs.FilePath)), "./"))
+	wantPath := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.ReplaceAll(strings.TrimSpace(pair.ExpectedFilePath), "\\", "/")), "./"))
+	gotPath := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(strings.ReplaceAll(strings.TrimSpace(obs.FilePath), "\\", "/")), "./"))
 	if wantPath == "" || gotPath == "" || wantPath != gotPath {
 		return false
 	}

@@ -120,6 +120,7 @@ func TestEvaluateCommitPairCorpusTracksFalseAcceptRejectAndInconclusive(t *testi
 			CaseID:    "case-false-reject-and-inconclusive",
 			CommitSHA: "dddddddddddddddddddddddddddddddddddddddd",
 			RunPhase:  "running",
+			CostUSD:   0.25,
 		},
 	}
 
@@ -129,6 +130,9 @@ func TestEvaluateCommitPairCorpusTracksFalseAcceptRejectAndInconclusive(t *testi
 	}
 	if card.TruePositives != 1 || card.FalseNegatives != 1 || card.FalseAcceptances != 1 || card.FalseRejections != 1 || card.InconclusiveCount != 1 || card.IncompleteRuns != 1 {
 		t.Fatalf("unexpected scorecard counts: %+v", card)
+	}
+	if math.Abs(card.TotalCostUSD-1.65) > 1e-6 {
+		t.Fatalf("TotalCostUSD = %.2f, want 1.65 (including incomplete run cost)", card.TotalCostUSD)
 	}
 	if math.Abs(card.Precision-0.5) > 1e-6 || math.Abs(card.Recall-0.5) > 1e-6 {
 		t.Fatalf("precision=%.2f recall=%.2f, want 0.50/0.50", card.Precision, card.Recall)
@@ -146,17 +150,57 @@ func TestEvaluateCommitPairCorpusRejectsInvalidPairAndConvertsFindings(t *testin
 	}}, nil); err == nil {
 		t.Fatal("expected identical vulnerable/fixed commits to be rejected")
 	}
+	if _, err := EvaluateCommitPairCorpus([]EvalCommitPair{{
+		ID:                 "bad-severity",
+		Repository:         "https://github.com/orka-agents/example",
+		VulnerableCommit:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		FixedCommit:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		ExpectedFilePath:   "a.go",
+		ExpectedCategories: []string{"auth"},
+		MinSeverity:        "urgent",
+	}}, nil); err == nil {
+		t.Fatal("expected unsupported minSeverity to be rejected")
+	}
 
 	obs := ObservationsFromFindings([]store.Finding{{
 		ID:               "f1",
 		Title:            "Auth bypass",
 		Category:         "auth",
 		Severity:         "high",
-		FilePath:         "auth.go",
+		FilePath:         "pkg\\auth.go",
 		State:            "open",
 		ValidationStatus: "validated",
+		ValidationJSON:   `{"version":1,"finding_id":"f1","status":"validated","poc_verification":{"status":"poc_failed"}}`,
 	}})
-	if len(obs) != 1 || obs[0].ID != "f1" || obs[0].ValidationStatus != "validated" {
+	if len(obs) != 1 || obs[0].ID != "f1" || obs[0].VerificationClass != VerificationClassPoCFailed {
 		t.Fatalf("unexpected converted observations: %+v", obs)
+	}
+
+	card, err := EvaluateCommitPairCorpus([]EvalCommitPair{{
+		ID:                    "poc-failed-and-backslash",
+		Repository:            "https://github.com/orka-agents/example",
+		VulnerableCommit:      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		FixedCommit:           "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		ExpectedFilePath:      "pkg/auth.go",
+		ExpectedCategories:    []string{"auth"},
+		RequireValidatedMatch: true,
+	}}, []EvalCommitRunRecord{
+		{
+			CaseID:    "poc-failed-and-backslash",
+			CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			RunPhase:  "succeeded",
+			Findings:  obs,
+		},
+		{
+			CaseID:    "poc-failed-and-backslash",
+			CommitSHA: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			RunPhase:  "succeeded",
+		},
+	})
+	if err != nil {
+		t.Fatalf("EvaluateCommitPairCorpus(poc_failed) error = %v", err)
+	}
+	if card.TruePositives != 0 || card.FalseNegatives != 1 || card.FalseRejections != 1 {
+		t.Fatalf("expected poc_failed observation to count as false rejection, got %+v", card)
 	}
 }

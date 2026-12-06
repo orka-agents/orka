@@ -5489,6 +5489,7 @@ func applyValidationArtifactOutcome(finding *store.Finding, taskName string, art
 	finding.ValidationStatus = strings.TrimSpace(artifact.Status)
 	if artifact.VerificationClass == security.VerificationClassPoCFailed && finding.ValidationStatus == findingValidationStatusValidated {
 		finding.ValidationStatus = findingValidationStatusFailed
+		artifact.Status = findingValidationStatusFailed
 	}
 	data, err := json.Marshal(artifact)
 	if err != nil {
@@ -5586,12 +5587,24 @@ func mergeFindingValidationState(target, source *store.Finding) {
 		strings.TrimSpace(source.ScanRunID) != strings.TrimSpace(target.ScanRunID) {
 		return
 	}
-	if findingValidationStatusRank(source.ValidationStatus) < findingValidationStatusRank(target.ValidationStatus) {
+	if findingValidationStatusRank(source.ValidationStatus) < findingValidationStatusRank(target.ValidationStatus) &&
+		!isPoCFailedValidationJSON(source.ValidationJSON) {
 		return
 	}
 	target.ValidationStatus = source.ValidationStatus
 	target.ValidationJSON = validationJSONForFinding(source.ValidationJSON, target.ID)
 	applyValidatedRatings(target)
+}
+
+func isPoCFailedValidationJSON(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	var artifact security.ValidationArtifact
+	if json.Unmarshal([]byte(raw), &artifact) != nil {
+		return false
+	}
+	return security.DeriveValidationVerificationClass(&artifact) == security.VerificationClassPoCFailed
 }
 
 func applyValidatedRatings(finding *store.Finding) {
