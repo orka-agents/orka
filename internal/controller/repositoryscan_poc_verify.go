@@ -360,14 +360,26 @@ func containerEnvValue(env []corev1.EnvVar, name string) (string, bool) {
 	return "", false
 }
 
-func pocWorkerEnvAllowed(envVar corev1.EnvVar) bool {
+func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 	if envVar.ValueFrom != nil {
 		return false
 	}
-	if strings.HasPrefix(envVar.Name, "ORKA_") || strings.HasPrefix(envVar.Name, "OTEL_") {
-		return true
-	}
 	switch envVar.Name {
+	case workerenv.TaskName:
+		return task != nil && envVar.Value == task.Name
+	case workerenv.TaskNamespace:
+		return task != nil && envVar.Value == task.Namespace
+	case workerenv.TaskUID:
+		return task != nil && envVar.Value == string(task.UID)
+	case workerenv.AITools, workerenv.GatewayReplyEnabled, workerenv.CoordinationEnabled,
+		workerenv.AutonomousMode, workerenv.ResolvedApprovals, workerenv.ApprovalRequiredTools,
+		workerenv.ConnectionBindings:
+		return envVar.Value == ""
+	case workerenv.ResultEndpoint, workerenv.ControllerURL,
+		workerenv.TraceParent, workerenv.TraceState,
+		workerenv.GitRepo, workerenv.GitBranch, workerenv.GitRef, workerenv.WorkspaceSubpath,
+		workerenv.TransactionCredentialAuthorizationEnforced, workerenv.TransactionCredentialReadScopes:
+		return true
 	case "HOME":
 		return envVar.Value == workerHomePath
 	case workerenv.GitConfigCount:
@@ -420,7 +432,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			return false
 		}
 		for _, envVar := range c.Env {
-			if !pocWorkerEnvAllowed(envVar) {
+			if !pocWorkerEnvAllowed(envVar, task) {
 				return false
 			}
 		}
