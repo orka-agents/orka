@@ -539,4 +539,60 @@ func TestHandlers_RepositoryScanSandboxWorkspaceClassUseAuthorization(t *testing
 		require.Error(t, err)
 		require.Nil(t, observed)
 	})
+
+	t.Run("manual scan denies caller without sandbox workspace class use", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		require.NoError(t, corev1alpha1.AddToScheme(scheme))
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&corev1alpha1.Agent{
+				ObjectMeta: metav1.ObjectMeta{Name: "codex-sec", Namespace: scanNS},
+				Spec:       corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex}},
+			},
+			&corev1alpha1.RepositoryScan{
+				ObjectMeta: metav1.ObjectMeta{Name: scanName, Namespace: scanNS},
+				Spec: corev1alpha1.RepositoryScanSpec{
+					RepoURL:          "https://github.com/orka-agents/example",
+					Branch:           "main",
+					AnalysisAgentRef: corev1alpha1.AgentReference{Name: "codex-sec"},
+					PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+						Image:                    pocImage,
+						SandboxWorkspaceClassRef: &corev1alpha1.WorkspaceClassReference{Name: className},
+					},
+				},
+			},
+		).Build()
+		classChecked := false
+		kubeClient := kubefake.NewSimpleClientset()
+		kubeClient.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			sar := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview)
+			if sar.Spec.ResourceAttributes != nil && sar.Spec.ResourceAttributes.Resource == "executionworkspaceclasses" {
+				classChecked = true
+				sar.Status.Allowed = false
+				return true, sar, nil
+			}
+			sar.Status.Allowed = true
+			return true, sar, nil
+		})
+		handlers := NewHandlers(HandlersConfig{Client: fakeClient, KubeClient: kubeClient})
+		app := fiber.New()
+		app.Use(func(c fiber.Ctx) error {
+			c.Locals(UserInfoContextKey, &UserInfo{
+				Username: "kontxt-user",
+				Issuer:   "https://issuer.orka.test",
+				Subject:  "kontxt-user",
+				AuthType: AuthTypeContextToken,
+				ContextToken: &ContextToken{
+					Issuer:  "https://issuer.orka.test",
+					Subject: "kontxt-user",
+				},
+			})
+			return c.Next()
+		})
+		app.Post("/security/repositories/:name/scans", handlers.CreateManualSecurityScan)
+
+		resp := testJSONRequest(t, app, http.MethodPost, "/security/repositories/"+scanName+"/scans?namespace="+scanNS, nil)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		require.NoError(t, resp.Body.Close())
+		require.True(t, classChecked, "manual scan must check executionworkspaceclasses use")
+	})
 }

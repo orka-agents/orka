@@ -520,6 +520,21 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	if wsExec == nil || wsExec.Workspace == nil || wsExec.Workspace.ClassRef == nil || wsExec.Workspace.ClassRef.Name != "" {
 		t.Fatalf("expected whitespace sandboxWorkspaceClassRef to remain explicit so admission rejects it, got %#v", wsExec)
 	}
+
+	extScheme := repositoryMonitorValidationRuntimeScheme(t)
+	extAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ext-validator", Namespace: scan.Namespace},
+		Spec: corev1alpha1.AgentSpec{
+			Runtime: &corev1alpha1.AgentCLIRuntime{
+				RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "ext-runtime"},
+			},
+		},
+	}
+	extClient := fake.NewClientBuilder().WithScheme(extScheme).WithObjects(extAgent).Build()
+	extReconciler := &RepositoryScanReconciler{Client: extClient, APIReader: extClient, Scheme: extScheme}
+	if err := extReconciler.validateSandboxWorkspaceValidationAgent(context.Background(), scan.Namespace, corev1alpha1.AgentReference{Name: extAgent.Name}); err == nil {
+		t.Fatal("expected controller validation to reject external runtimeRef with sandboxWorkspaceClassRef")
+	}
 }
 
 func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alpha1.RepositoryScan, valJSON []byte) {
