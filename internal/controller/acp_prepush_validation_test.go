@@ -79,6 +79,7 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 	verifyTaskName := prePushDeltaValidationTaskName(
 		scan.Name,
 		patchTask.Name,
+		"patched",
 		baseSHA,
 		patchTask.Spec.Workspace.GitRepo,
 		patchTask.Spec.Workspace.SubPath,
@@ -229,6 +230,111 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 		var deliveryErr *acpDeliveryError
 		if !errors.As(err, &deliveryErr) || deliveryErr.reason != "PrePushPatchValidationConflict" {
 			t.Fatalf("expected PrePushPatchValidationConflict, got %v", err)
+		}
+	})
+
+	t.Run("enforces fail-before-pass baseline check when configured", func(t *testing.T) {
+		failBeforePassScan := scan.DeepCopy()
+		failBeforePassScan.Spec.PatchVerification.RequireFailBeforePass = true
+		baseTaskName := prePushDeltaValidationTaskName(
+			failBeforePassScan.Name,
+			patchTask.Name,
+			"base",
+			baseSHA,
+			patchTask.Spec.Workspace.GitRepo,
+			patchTask.Spec.Workspace.SubPath,
+			"",
+			failBeforePassScan.Spec.PatchVerification.Image,
+			failBeforePassScan.Spec.PatchVerification.Command,
+		)
+		baseTaskPassing := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            baseTaskName,
+				Namespace:       "default",
+				UID:             types.UID("base-task-uid"),
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(failBeforePassScan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+				Labels: map[string]string{
+					labels.LabelManaged:           scheduledRunLabelValue,
+					labels.LabelCreatedBy:         repositorySecurityTaskCreator,
+					labels.LabelSecurityTarget:    labels.SelectorValue(failBeforePassScan.Name),
+					labels.LabelSecurityScanID:    "run-1",
+					labels.LabelSecurityMode:      "prepush-base",
+					labels.LabelSecurityStage:     security.StagePatchVerify,
+					labels.LabelSecurityFindingID: "fnd-1",
+				},
+				Annotations: map[string]string{
+					labels.AnnotationWorkspaceInitContainer: scheduledRunLabelValue,
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{
+				Type:     corev1alpha1.TaskTypeContainer,
+				Image:    testPatchVerificationImage,
+				Command:  []string{patchVerifyShell, "-c"},
+				Args:     []string{"go test ./..."},
+				Timeout:  &timeout,
+				Priority: &priority,
+				Workspace: &corev1alpha1.WorkspaceConfig{
+					Intent:  corev1alpha1.WorkspaceIntentRead,
+					GitRepo: "https://github.com/orka-agents/example",
+					SubPath: "pkg",
+					Ref:     baseSHA,
+				},
+			},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(failBeforePassScan, patchTask, baseTaskPassing).Build()
+		dispatcher := &ACPDispatcher{
+			Client:                   cl,
+			APIReader:                cl,
+			ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
+			ArtifactReservations:     &stubArtifactReservationRecorder{},
+		}
+		err := dispatcher.validateSecurityPatchDeltaBeforePublication(
+			context.Background(),
+			patchTask,
+			harnessv2.WorkspaceBaseline{Revision: baseSHA},
+			harnessv2.WorkspaceDeltaDescriptor{
+				RelativeRoot: "pkg",
+				Artifact: &harnessv2.ArtifactReference{
+					ArtifactID: "delta-1",
+					Digest:     deltaDigest,
+					SizeBytes:  256,
+					MediaType:  artifactcap.MediaTypeWorkspaceDelta,
+				},
+			},
+		)
+		var deliveryErr *acpDeliveryError
+		if !errors.As(err, &deliveryErr) || deliveryErr.reason != "PrePushPatchValidationFailed" {
+			t.Fatalf("expected PrePushPatchValidationFailed when baseline passes under requireFailBeforePass, got %v", err)
+		}
+	})
+
+	t.Run("pre-push validator bypasses occupied namespace task limit", func(t *testing.T) {
+		verifyTask := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            verifyTaskName,
+				Namespace:       "default",
+				UID:             types.UID("verify-task-uid"),
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+				Labels: map[string]string{
+					labels.LabelCreatedBy:     repositorySecurityTaskCreator,
+					labels.LabelSecurityMode:  "prepush",
+					labels.LabelSecurityStage: security.StagePatchVerify,
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
+		}
+		runningPatch := patchTask.DeepCopy()
+		runningPatch.Status.Phase = corev1alpha1.TaskPhaseRunning
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, runningPatch, verifyTask).Build()
+		reconciler := &TaskReconciler{
+			Client:               cl,
+			APIReader:            cl,
+			MaxTasksPerNamespace: 1,
+		}
+		_, done, waiting, err := reconciler.acquireNamespaceAdmission(context.Background(), verifyTask)
+		if err != nil || done || waiting {
+			t.Fatalf("expected verified pre-push validator to bypass occupied namespace limit, got done=%v waiting=%v err=%v", done, waiting, err)
 		}
 	})
 }
