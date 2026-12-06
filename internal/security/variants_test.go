@@ -185,6 +185,12 @@ func TestDistillFindingRule(t *testing.T) {
 		t.Fatalf("expected long code identifier to be preserved without redaction, got hint=%q yaml=%s", identRule.ScanPolicyHint, identRule.SemgrepYAML)
 	}
 
+	assertLanguageSpecificSinkDistillation(t)
+	assertJSSinkSymbolDistillation(t)
+}
+
+func assertLanguageSpecificSinkDistillation(t *testing.T) {
+	t.Helper()
 	shellFinding := &store.Finding{
 		ID:        "fnd_shell_eval",
 		Title:     "Shell command injection",
@@ -287,8 +293,6 @@ func TestDistillFindingRule(t *testing.T) {
 	if javaRule.SinkSymbol != "java.nio.file.Files.write" || !strings.Contains(javaRule.SemgrepYAML, "languages: [java]") || !strings.Contains(javaRule.SemgrepYAML, "java.nio.file.Files.write(...)") {
 		t.Fatalf("expected deeply qualified Java sink to emit java Semgrep rule, got %#v", javaRule)
 	}
-
-	assertJSSinkSymbolDistillation(t)
 }
 
 func assertJSSinkSymbolDistillation(t *testing.T) {
