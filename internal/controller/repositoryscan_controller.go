@@ -5304,7 +5304,7 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 	if pending, reason, err := r.evaluateControllerPatchVerification(ctx, scan, task, finding, publication, verified); err != nil {
 		return err
 	} else if reason != "" {
-		r.failPatchProposal(ctx, task, proposal, reason)
+		r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 		return nil
 	} else if pending {
 		proposal.Status = scanRunPhasePending
