@@ -351,6 +351,14 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
 		t.Fatalf("rendered Job PodSpec must satisfy pocPodSpecMatchesTask; worker env=%#v", worker.Env)
 	}
+	overlaySpec := job.Spec.Template.Spec.DeepCopy()
+	overlaySpec.Containers[0].VolumeMounts = append(overlaySpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+		Name:      "skill-injected",
+		MountPath: "/workspace/.skills/injected",
+	})
+	if pocPodSpecMatchesTask(*overlaySpec, task) {
+		t.Fatal("expected workspace overlay mount under /workspace/ to be rejected by pocPodSpecMatchesTask")
+	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
@@ -547,6 +555,19 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 	aliasReceipt := preservedValidationPoCVerification(scan, canonicalFinding, aliasNoPoC)
 	if aliasReceipt == nil || aliasReceipt.Status != pocVerifyStatusVerified {
 		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC receipt, got %#v", aliasReceipt)
+	}
+
+	for _, status := range []string{findingValidationStatusSkipped, findingValidationStatusFailed} {
+		nonValidated := &security.ValidationArtifact{
+			Version:   1,
+			FindingID: "fnd-1",
+			Status:    status,
+			Summary:   "Revalidation returned " + status + " without PoC",
+		}
+		preserveVerifiedPoCAcrossRevalidation(canonicalFinding, nonValidated)
+		if nonValidated.PoC == nil || nonValidated.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+			t.Fatalf("expected %s revalidation without PoC to preserve prior PoC, got %#v", status, nonValidated.PoC)
+		}
 	}
 }
 
