@@ -1259,11 +1259,15 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
-	streamFailed := func() bool {
+	streamFailed := func(cutOff bool) bool {
 		if streamScanner == nil {
 			return false
 		}
-		streamScanner.flush()
+		if cutOff {
+			streamScanner.flushCutOff()
+		} else {
+			streamScanner.flush()
+		}
 		return streamScanner.failed
 	}
 	recordStreamFailure := func() {
@@ -1279,7 +1283,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	if err != nil {
 		if !upstreamFailed {
 			if errors.Is(err, providerproxy.ErrDestinationWrite) || ctx.Err() != nil {
-				if streamFailed() {
+				if streamFailed(true) {
 					recordStreamFailure()
 				} else if relayed.n > 0 && streamScanner != nil {
 					if !streamScanner.completed {
@@ -1298,7 +1302,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		panic(http.ErrAbortHandler)
 	}
 	if !upstreamFailed {
-		if streamFailed() {
+		if streamFailed(false) {
 			recordStreamFailure()
 			return
 		}
@@ -1315,7 +1319,7 @@ func providerResponseCanWaitForCancellation(err error, upstreamFailed bool, stre
 		return false
 	}
 	if streamScanner != nil {
-		streamScanner.flush()
+		streamScanner.flushCutOff()
 		return !streamScanner.failed && !streamScanner.completed
 	}
 	return true
@@ -1330,6 +1334,7 @@ type sseTerminalErrorScanner struct {
 	awaitingErrorData bool
 	eventMarker       []byte
 	completed         bool
+	lineCutOff        bool
 	detail            string
 }
 
@@ -1409,6 +1414,11 @@ func (c *sseTerminalErrorScanner) flush() {
 	}
 }
 
+func (c *sseTerminalErrorScanner) flushCutOff() {
+	c.lineCutOff = true
+	c.flush()
+}
+
 func (c *sseTerminalErrorScanner) scanWindow() {
 	for _, marker := range sseTerminalErrorPayloadMarkers {
 		if bytes.HasSuffix(c.lineWindow, marker) {
@@ -1467,7 +1477,9 @@ func (c *sseTerminalErrorScanner) markFailure(marker []byte) {
 		if rest, ok := bytes.CutPrefix(payload, sseDataFieldPrefix); ok {
 			payload = bytes.TrimSpace(rest)
 		}
-		c.detail = providerUpstreamErrorDetail(payload)
+		if !c.lineCutOff || json.Valid(payload) {
+			c.detail = providerUpstreamErrorDetail(payload)
+		}
 	}
 	if c.detail == "" {
 		c.detail = string(marker)

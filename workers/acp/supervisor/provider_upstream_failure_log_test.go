@@ -96,11 +96,12 @@ func TestUpstreamFailureLogNamesTheFinalRequestWithoutProviderText(t *testing.T)
 	const opaqueValue = "unlisted-opaque-value"
 	credential := string(session.credential)
 	for _, tc := range []struct {
-		name, body string
-		stream     bool
-		status     int
+		name, body     string
+		stream         bool
+		status         int
+		callerSeesText bool
 	}{
-		{name: "HTTP rejection", status: http.StatusBadRequest, body: `{"error":"` + privateText + ` Bearer ` + opaqueValue + `"}`},
+		{name: "HTTP rejection", status: http.StatusBadRequest, callerSeesText: true, body: `{"error":"` + privateText + ` Bearer ` + opaqueValue + `"}`},
 		{name: "interrupted SSE terminal error", stream: true, status: http.StatusBadGateway,
 			body: `data: {"type":"response.failed","error":"` + privateText + ` ` + credential},
 	} {
@@ -127,8 +128,11 @@ func TestUpstreamFailureLogNamesTheFinalRequestWithoutProviderText(t *testing.T)
 			}
 			buffer.Reset()
 			result := providerUpstreamFailureResult(state, prompt, acp.PromptResult{Outcome: acp.PromptOutcomeCompleted})
-			if result.Outcome != acp.PromptOutcomeFailed || result.Err == nil || !strings.Contains(result.Err.Error(), privateText) {
-				t.Fatal("expected settlement to retain the failure detail for the caller")
+			if result.Outcome != acp.PromptOutcomeFailed || result.Err == nil {
+				t.Fatal("expected settlement to fail the prompt")
+			}
+			if callerDetail := result.Err.Error(); strings.Contains(callerDetail, privateText) != tc.callerSeesText || strings.Contains(callerDetail, credential[:6]) {
+				t.Fatalf("caller detail %q: want provider text only from a whole error line or body, and never a credential fragment", callerDetail)
 			}
 			var record map[string]any
 			if err := json.Unmarshal(buffer.Bytes(), &record); err != nil {
