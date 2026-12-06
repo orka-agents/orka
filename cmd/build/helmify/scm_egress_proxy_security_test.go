@@ -15,6 +15,7 @@ import (
 const serviceAccountAutomountDisabledMarker = "automountServiceAccountToken: false"
 
 func TestSCMEgressProxyStandaloneWorkloadHasNoKubernetesCredential(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..", "config", "scm-egress-proxy")
 	deploymentManifest, err := os.ReadFile(filepath.Join(root, "deployment.yaml"))
 	if err != nil {
@@ -88,6 +89,7 @@ func assertSCMProxyPodSecurityContext(t *testing.T, pod corev1.PodSpec) {
 }
 
 func TestSCMEgressProxyStandaloneNetworkPolicyRetainsDirectPrivateAddressDefense(t *testing.T) {
+	t.Parallel()
 	manifestPath := filepath.Join("..", "..", "..", "config", "scm-egress-proxy", "networkpolicy.yaml")
 	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
@@ -152,6 +154,7 @@ func TestSCMEgressProxyStandaloneNetworkPolicyRetainsDirectPrivateAddressDefense
 }
 
 func TestStaticChartSCMEgressProxyNetworkPolicyRejectsSpecialUseRanges(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/scm-egress-proxy-networkpolicy.yaml")
 	for _, required := range []string{
 		"192.88.99.0/24",
@@ -169,6 +172,7 @@ func TestStaticChartSCMEgressProxyNetworkPolicyRejectsSpecialUseRanges(t *testin
 }
 
 func TestStaticChartSCMEgressProxyWorkloadHasNoKubernetesCredential(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/scm-egress-proxy-deployment.yaml")
 	for _, required := range []string{
 		serviceAccountAutomountDisabledMarker,
