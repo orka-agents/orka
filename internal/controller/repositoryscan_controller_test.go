@@ -7919,7 +7919,8 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 		queued("scan1-01", "scan_1"),
 		queued("scan2-00", "scan_2"),
 	}
-	objs := []client.Object{pool}
+	objs := make([]client.Object, 0, 1+len(existing))
+	objs = append(objs, pool)
 	for _, task := range existing {
 		objs = append(objs, task)
 	}
@@ -8392,8 +8393,10 @@ func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
 		mkTask("mix-s3", scoutRef, scoutPool.Name),
 	}
 	analystTask := mkTask("mix-a0", analystRef, analystPool.Name)
-	objs := []client.Object{scoutPool, analystPool, analystTask}
-	runTasks := []corev1alpha1.Task{*analystTask}
+	objs := make([]client.Object, 0, 3+len(scoutTasks))
+	objs = append(objs, scoutPool, analystPool, analystTask)
+	runTasks := make([]corev1alpha1.Task, 0, 1+len(scoutTasks))
+	runTasks = append(runTasks, *analystTask)
 	for _, st := range scoutTasks {
 		objs = append(objs, st)
 		runTasks = append(runTasks, *st)
