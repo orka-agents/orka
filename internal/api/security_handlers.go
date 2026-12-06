@@ -1277,7 +1277,8 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		}
 	}
 
-	if failOn := strings.TrimSpace(c.Query("failOn")); failOn != "" {
+	failOn := strings.TrimSpace(c.Query("failOn"))
+	if failOn != "" {
 		switch strings.ToLower(failOn) {
 		case "critical", "high", "medium", "low":
 		default:
@@ -1285,6 +1286,9 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(c.Query("format")), "sarif") {
+		if failOn != "" {
+			return fiber.NewError(fiber.StatusBadRequest, "failOn cannot be combined with format=sarif; omit format=sarif to evaluate the findings gate")
+		}
 		sarifFindings := findings
 		if next != "" || filter.Cursor != "" {
 			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
@@ -1296,7 +1300,7 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		return c.JSON(security.BuildSARIFLog(sarifFindings), "application/sarif+json")
 	}
 	resp := fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}}
-	if failOn := strings.TrimSpace(c.Query("failOn")); failOn != "" {
+	if failOn != "" {
 		gateFindings := findings
 		if next != "" || filter.Cursor != "" {
 			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)

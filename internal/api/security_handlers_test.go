@@ -1772,6 +1772,12 @@ func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
 		require.Len(t, sarif.Runs, 1)
 		require.Len(t, sarif.Runs[0].Results, totalFindings, "SARIF export must include all matching findings across pages for %s", query)
 	}
+
+	conflictReq := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo&format=sarif&failOn=high", nil)
+	conflictReq.Header.Set(TransactionTokenHeaderName, token)
+	conflictResp, conflictErr := app.Test(conflictReq)
+	require.NoError(t, conflictErr)
+	require.Equal(t, http.StatusBadRequest, conflictResp.StatusCode)
 }
 
 func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testing.T) {
