@@ -117,9 +117,6 @@ func (b *retryableBody) release() {
 }
 
 func (b *retryableBody) reader() io.ReadCloser {
-	if len(b.data) == 0 {
-		return http.NoBody
-	}
 	return &releasingReader{data: b.data}
 }
 

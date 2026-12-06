@@ -53,6 +53,35 @@ func TestProviderAuthProxyConcurrencyEnvironment(t *testing.T) {
 	}
 }
 
+func TestUpstreamRetryFlagsMatchChartArguments(t *testing.T) {
+	t.Setenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY", "")
+	t.Setenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", "")
+	flags := flag.NewFlagSet("provider-auth-proxy", flag.ContinueOnError)
+	apply := registerUpstreamRetryFlags(flags)
+	var config proxyConfig
+	apply(&config)
+	if config.UpstreamRetry || config.UpstreamRetryBuffer != defaultUpstreamRetryBufferBytes {
+		t.Fatalf("defaults: retry=%t buffer=%d, want off with the default buffer", config.UpstreamRetry, config.UpstreamRetryBuffer)
+	}
+	if err := flags.Parse([]string{"--upstream-retry=true", "--upstream-retry-buffer-bytes=16777216"}); err != nil {
+		t.Fatal(err)
+	}
+	apply(&config)
+	if !config.UpstreamRetry || config.UpstreamRetryBuffer != 16777216 {
+		t.Fatalf("chart arguments: retry=%t buffer=%d", config.UpstreamRetry, config.UpstreamRetryBuffer)
+	}
+}
+
+func TestUpstreamRetryEnvironment(t *testing.T) {
+	t.Setenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY", "true")
+	t.Setenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", "1048576")
+	var config proxyConfig
+	registerUpstreamRetryFlags(flag.NewFlagSet("provider-auth-proxy", flag.ContinueOnError))(&config)
+	if !config.UpstreamRetry || config.UpstreamRetryBuffer != 1<<20 {
+		t.Fatalf("environment: retry=%t buffer=%d", config.UpstreamRetry, config.UpstreamRetryBuffer)
+	}
+}
+
 func TestNormalizeProxyConfigConcurrencyDefault(t *testing.T) {
 	for _, scenario := range []struct {
 		value, want int
