@@ -60,7 +60,7 @@ func TestTaskWaitDeadlineDuringRequest(t *testing.T) {
 
 	root := newRootCmd()
 	root.SetOut(io.Discard)
-	root.SetArgs([]string{"task", "wait", "example-task", "--server", srv.URL, "--timeout", "2s"})
+	root.SetArgs([]string{"task", "wait", "example-task", "--server", srv.URL, "--timeout", "100ms"})
 
 	resultCh := make(chan error, 1)
 	go func() {

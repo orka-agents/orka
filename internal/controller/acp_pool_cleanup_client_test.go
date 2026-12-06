@@ -21,6 +21,7 @@ import (
 )
 
 func TestRetainedPoolCleanupOperationScope(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"create_runtime_session", "start_prompt", "renew_prompt_lease", "resolve_permission", "export_workspace_delta", "drain", "unknown"} {
 		for _, deleteOnly := range []bool{false, true} {
 			if runtimePoolRetainedCleanupOperationAllowed(operation, deleteOnly) {
@@ -40,6 +41,7 @@ func TestRetainedPoolCleanupOperationScope(t *testing.T) {
 
 //nolint:gocyclo // Keep the exact-identity drift and takeover matrix beside its shared wire-level fixture.
 func TestRetainedPoolCleanupRevalidatesAuthorityBeforeDelete(t *testing.T) {
+	t.Parallel()
 	for _, ownerEpoch := range []int64{1, 2} {
 		t.Run(fmt.Sprintf("owner-epoch-%d", ownerEpoch), func(t *testing.T) {
 			for _, change := range []string{"none", "leader", "task binding", "pool UID", "boot", "pod UID", "pod address", "auth version", "status epoch", "guard takeover", "peer lease", "different outgoing session", "different outgoing task"} {
@@ -170,6 +172,7 @@ func TestRetainedPoolCleanupRevalidatesAuthorityBeforeDelete(t *testing.T) {
 }
 
 func TestRetainedPoolCleanupPodAddressNormalization(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		address, ip string
 		want        bool

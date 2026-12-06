@@ -128,6 +128,7 @@ func requireExplicitTaskAllowedTools(t *testing.T, task *corev1alpha1.Task, want
 }
 
 func TestRepositoryScanConditionMessageUsesFallback(t *testing.T) {
+	t.Parallel()
 	got := repositoryScanConditionMessage("  \n\t ", "scan completed successfully")
 	if got != "scan completed successfully" {
 		t.Fatalf("repositoryScanConditionMessage() = %q, want fallback", got)
@@ -135,6 +136,7 @@ func TestRepositoryScanConditionMessageUsesFallback(t *testing.T) {
 }
 
 func TestRepositoryScanConditionMessageTruncatesToKubernetesLimit(t *testing.T) {
+	t.Parallel()
 	longMessage := strings.Repeat("世", repositoryScanConditionMessageLimit)
 
 	got := repositoryScanConditionMessage(longMessage, "fallback")
@@ -151,6 +153,7 @@ func TestRepositoryScanConditionMessageTruncatesToKubernetesLimit(t *testing.T) 
 }
 
 func TestApplyScanRunProgressPreservesTerminalErrorWithActiveTasks(t *testing.T) {
+	t.Parallel()
 	completed := mustParseTime(t, "2026-05-04T03:02:01Z")
 	run := &storepkg.ScanRun{Phase: scanRunPhaseFailed, ErrorMessage: "scanner policy digest changed", CompletedAt: &completed}
 
@@ -162,6 +165,7 @@ func TestApplyScanRunProgressPreservesTerminalErrorWithActiveTasks(t *testing.T)
 }
 
 func TestApplyScanRunProgressStampsTerminalErrorCompletion(t *testing.T) {
+	t.Parallel()
 	completed := mustParseTime(t, "2026-05-04T03:02:01Z")
 	run := &storepkg.ScanRun{ErrorMessage: "terminal result binding mismatch"}
 
@@ -173,6 +177,7 @@ func TestApplyScanRunProgressStampsTerminalErrorCompletion(t *testing.T) {
 }
 
 func TestIngestMapperTaskSkipsFailedRun(t *testing.T) {
+	t.Parallel()
 	reconciler := &RepositoryScanReconciler{}
 	run := &storepkg.ScanRun{Phase: scanRunPhaseFailed, ErrorMessage: "scanner policy digest changed"}
 	task := &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}}
@@ -187,6 +192,7 @@ func TestIngestMapperTaskSkipsFailedRun(t *testing.T) {
 
 //nolint:gocyclo // This table-driven regression intentionally verifies terminal state across the run, scan, slice, and retry paths.
 func TestRepositoryScanReconcileTreatsCancelledPipelineTasksAsTerminalFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		stage       string
@@ -361,6 +367,7 @@ func TestRepositoryScanReconcileTreatsCancelledPipelineTasksAsTerminalFailures(t
 }
 
 func TestRepositoryScanReconcileDatesFailedRunWithoutTaskCompletionTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -427,6 +434,7 @@ func TestRepositoryScanReconcileDatesFailedRunWithoutTaskCompletionTime(t *testi
 }
 
 func TestTrustedFindingsRepositoryScopesCheckoutTarget(t *testing.T) {
+	t.Parallel()
 	run := &storepkg.ScanRun{
 		BaseCommit: "base",
 		HeadCommit: "head",
@@ -469,6 +477,7 @@ func TestTrustedFindingsRepositoryScopesCheckoutTarget(t *testing.T) {
 }
 
 func TestLatestOwnedScanPipelineRunIDIgnoresPatchAndValidationTasks(t *testing.T) {
+	t.Parallel()
 	tasks := []corev1alpha1.Task{
 		{
 			ObjectMeta: metav1.ObjectMeta{
@@ -851,6 +860,7 @@ func (f *reviewResultRetryFixture) getRetryTask(t *testing.T) *corev1alpha1.Task
 }
 
 func TestIngestReviewTaskCreatesOneControllerRebuiltRetry(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -908,6 +918,7 @@ func TestIngestReviewTaskCreatesOneControllerRebuiltRetry(t *testing.T) {
 }
 
 func TestIngestReviewTaskAcceptsRetryOnceAndCountsOneLogicalSlice(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -971,6 +982,7 @@ func TestIngestReviewTaskAcceptsRetryOnceAndCountsOneLogicalSlice(t *testing.T) 
 }
 
 func TestIngestReviewTaskMalformedRetryExhaustsWithoutAttemptTwo(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -1022,6 +1034,7 @@ func TestIngestReviewTaskMalformedRetryExhaustsWithoutAttemptTwo(t *testing.T) {
 }
 
 func TestIngestReviewTaskRejectsConflictingDeterministicRetry(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	conflict := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: fixture.retryTaskName(), Namespace: defaultNS}}
 	if err := fixture.client.Create(fixture.ctx, conflict); err != nil {
@@ -1060,6 +1073,7 @@ func TestIngestReviewTaskRejectsConflictingDeterministicRetry(t *testing.T) {
 }
 
 func TestIngestReviewTaskRejectsInvalidAttemptIdentityWithoutRetry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		annotation   string
@@ -1102,6 +1116,7 @@ func TestIngestReviewTaskRejectsInvalidAttemptIdentityWithoutRetry(t *testing.T)
 }
 
 func TestIngestReviewTaskResultRetryEligibility(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		mutate    func(*reviewResultRetryFixture)
@@ -1206,6 +1221,7 @@ func saveValidationTaskResult(
 }
 
 func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1282,6 +1298,7 @@ func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
 }
 
 func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1403,6 +1420,7 @@ func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) 
 }
 
 func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1532,6 +1550,7 @@ func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
 }
 
 func TestRepositoryScanCustomPolicyIncludedInReviewPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1612,6 +1631,7 @@ func TestRepositoryScanCustomPolicyIncludedInReviewPrompt(t *testing.T) {
 }
 
 func TestRepositoryScanCustomPolicyMissingConfigMapFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1647,6 +1667,7 @@ func TestRepositoryScanCustomPolicyMissingConfigMapFails(t *testing.T) {
 }
 
 func TestRepositoryScanIdempotencySkipsDuplicateActiveRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1690,6 +1711,7 @@ func TestRepositoryScanIdempotencySkipsDuplicateActiveRun(t *testing.T) {
 }
 
 func TestRepositoryScanIdempotencyMarksOrphanedRunFailedAndStartsReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1732,6 +1754,7 @@ func TestRepositoryScanIdempotencyMarksOrphanedRunFailedAndStartsReplacement(t *
 }
 
 func TestRepositoryScanReconcileRejectsInvalidScheduleBeforeInitialRun(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		schedule  string
@@ -1789,6 +1812,7 @@ func TestRepositoryScanReconcileRejectsInvalidScheduleBeforeInitialRun(t *testin
 }
 
 func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1851,6 +1875,7 @@ func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
 }
 
 func TestCreateScanRunConcurrentReconcilesCreateOnePipeline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1901,6 +1926,7 @@ func TestCreateScanRunConcurrentReconcilesCreateOnePipeline(t *testing.T) {
 }
 
 func TestProgressLatestScanRunStartsReviewTasksForPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2000,6 +2026,7 @@ func TestProgressLatestScanRunStartsReviewTasksForPendingSlices(t *testing.T) {
 }
 
 func TestProgressLatestScanRunFailsMapperArtifactValidationProblem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2083,6 +2110,7 @@ func TestProgressLatestScanRunFailsMapperArtifactValidationProblem(t *testing.T)
 }
 
 func TestProgressLatestScanRunRetriesPendingSlicesWithoutTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2202,6 +2230,7 @@ func TestProgressLatestScanRunRetriesPendingSlicesWithoutTasks(t *testing.T) {
 }
 
 func TestPendingReviewSlicesPaginatesAllPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -2256,6 +2285,7 @@ func TestPendingReviewSlicesPaginatesAllPendingSlices(t *testing.T) {
 }
 
 func TestProgressLatestScanRunCompletesNoopIncrementalWhenNoSlicesMatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2359,6 +2389,7 @@ func TestProgressLatestScanRunCompletesNoopIncrementalWhenNoSlicesMatch(t *testi
 }
 
 func TestRefreshScanRunStatusKeepsReviewRunRunningWithPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2470,6 +2501,7 @@ func TestRefreshScanRunStatusKeepsReviewRunRunningWithPendingSlices(t *testing.T
 }
 
 func TestIngestReviewTaskRejectsMismatchedV2SliceID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -2569,6 +2601,7 @@ func TestIngestReviewTaskRejectsMismatchedV2SliceID(t *testing.T) {
 }
 
 func TestIngestReviewTaskPartitionsV2FindingsAndMarksSliceReviewed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -2740,6 +2773,7 @@ func TestIngestReviewTaskPartitionsV2FindingsAndMarksSliceReviewed(t *testing.T)
 }
 
 func TestIngestReviewTaskPersistsFilterDroppedDiagnosticsBeforeCap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store, ArtifactStore: store, ResultStore: store}
@@ -2792,6 +2826,7 @@ func TestIngestReviewTaskPersistsFilterDroppedDiagnosticsBeforeCap(t *testing.T)
 }
 
 func TestIngestReviewTaskChecksPolicyDriftBeforeFilteringFindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2847,6 +2882,7 @@ func TestIngestReviewTaskChecksPolicyDriftBeforeFilteringFindings(t *testing.T) 
 }
 
 func TestIngestReviewTaskSkipsStaleSliceRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -2988,6 +3024,7 @@ func TestIngestReviewTaskSkipsStaleSliceRun(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedDeduplicatesRedactedResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -3022,6 +3059,7 @@ func TestPersistThreatModelIfChangedDeduplicatesRedactedResult(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3067,6 +3105,7 @@ func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3115,6 +3154,7 @@ func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
 }
 
 func TestIngestValidationTaskUpdatesFindingValidationDetails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3212,6 +3252,7 @@ func TestIngestValidationTaskUpdatesFindingValidationDetails(t *testing.T) {
 }
 
 func TestIngestValidationTaskIgnoresPriorFindingOccurrence(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed} {
 		t.Run(string(phase), func(t *testing.T) {
 			ctx := context.Background()
@@ -3258,6 +3299,7 @@ func TestIngestValidationTaskIgnoresPriorFindingOccurrence(t *testing.T) {
 }
 
 func TestIngestValidationTaskRedirectsDuplicateResultToCanonicalFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -3357,6 +3399,7 @@ func TestIngestValidationTaskRedirectsDuplicateResultToCanonicalFinding(t *testi
 }
 
 func TestIngestValidationTaskDoesNotRedirectPriorAliasOccurrenceToCanonical(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -3418,6 +3461,7 @@ func TestIngestValidationTaskDoesNotRedirectPriorAliasOccurrenceToCanonical(t *t
 }
 
 func TestProgressLatestScanRunUsesNewestOwnedScanWhenStatusIsStale(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3545,6 +3589,7 @@ func TestProgressLatestScanRunUsesNewestOwnedScanWhenStatusIsStale(t *testing.T)
 }
 
 func TestCreateScanRunDoesNotAdoptUnreservedTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3891,6 +3936,7 @@ func savePatchArtifactsWithSummary(t *testing.T, fixture patchIngestFixture, dif
 }
 
 func TestIngestPatchTaskRetriesTransientPublishedCommitFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tt := range []struct {
 		name   string
@@ -3962,6 +4008,7 @@ func TestIngestPatchTaskRetriesTransientPublishedCommitFailures(t *testing.T) {
 }
 
 func TestIngestPatchTaskRejectsCredentialShapedPreexistingSummaryArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "secret-summary", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -3997,6 +4044,7 @@ func TestIngestPatchTaskRejectsCredentialShapedPreexistingSummaryArtifact(t *tes
 }
 
 func TestIngestPatchTaskSanitizesPreexistingDiffArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	const secret = "ak-live-0123456789abcdef"
@@ -4069,6 +4117,7 @@ func assertPatchIngestState(t *testing.T, fixture patchIngestFixture, wantPropos
 }
 
 func TestIngestPatchTaskMarksPROpenAfterExactPublicationReceipt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "ready", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4102,6 +4151,7 @@ func TestIngestPatchTaskMarksPROpenAfterExactPublicationReceipt(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotReopenResolvedFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "resolved-reconcile", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4127,6 +4177,7 @@ func TestIngestPatchTaskDoesNotReopenResolvedFinding(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotProjectPriorOccurrenceOntoReopenedFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "reopened-occurrence", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4171,6 +4222,7 @@ func TestIngestPatchTaskDoesNotProjectPriorOccurrenceOntoReopenedFinding(t *test
 }
 
 func TestIngestPatchTaskAcceptsDiffArtifactWithDifferentIndexFormatting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "diff-index-format", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4209,6 +4261,7 @@ func TestIngestPatchTaskAcceptsDiffArtifactWithDifferentIndexFormatting(t *testi
 }
 
 func TestIngestPatchTaskAcceptsSubPathRelativeChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "subpath", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "services/api/app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4229,6 +4282,7 @@ func TestIngestPatchTaskAcceptsSubPathRelativeChangedFiles(t *testing.T) {
 }
 
 func TestIngestPatchTaskUsesDurablePublicationWhenTaskDeliveryReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "task-receipt-missing", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4244,6 +4298,7 @@ func TestIngestPatchTaskUsesDurablePublicationWhenTaskDeliveryReceiptIsMissing(t
 }
 
 func TestIngestPatchTaskRejectsArtifactsNotMatchingPublishedCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "artifact-commit-mismatch", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "evil.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-x\n+y"}}, &seenToken), true)
@@ -4263,6 +4318,7 @@ func TestIngestPatchTaskRejectsArtifactsNotMatchingPublishedCommit(t *testing.T)
 }
 
 func TestIngestPatchTaskRejectsMissingDurablePullRequestReceipt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "durable-pr-receipt-missing")
 	diff := testPatchDiffHeader
@@ -4277,6 +4333,7 @@ func TestIngestPatchTaskRejectsMissingDurablePullRequestReceipt(t *testing.T) {
 }
 
 func TestVerifiedSecurityPatchPublicationRejectsDurableRecordDrift(t *testing.T) {
+	t.Parallel()
 	const mismatchedBranchRef = "refs/heads/other"
 
 	tests := []struct {
@@ -4334,6 +4391,7 @@ func TestVerifiedSecurityPatchPublicationRejectsDurableRecordDrift(t *testing.T)
 }
 
 func TestIngestPatchTaskRejectsMissingDiffArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "missing-diff")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4350,6 +4408,7 @@ func TestIngestPatchTaskRejectsMissingDiffArtifact(t *testing.T) {
 }
 
 func TestIngestPatchTaskRejectsMissingDiffArtifactWhenEarlierDirectiveIsSpoofed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "spoofed-directive")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4370,6 +4429,7 @@ func TestIngestPatchTaskRejectsMissingDiffArtifactWhenEarlierDirectiveIsSpoofed(
 }
 
 func TestIngestPatchTaskLegacyResultDiffCannotRescueMismatchedArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "stale-diff", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4413,6 +4473,7 @@ func TestIngestPatchTaskLegacyResultDiffCannotRescueMismatchedArtifact(t *testin
 }
 
 func TestIngestPatchTaskRejectsConfirmedPushWithoutArtifactContract(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "no-artifacts")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4431,6 +4492,7 @@ func TestIngestPatchTaskRejectsConfirmedPushWithoutArtifactContract(t *testing.T
 }
 
 func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "mismatched-files")
 	diff := testPatchDiffHeader
@@ -4449,6 +4511,7 @@ func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
 }
 
 func TestIngestPatchTaskIgnoresLegacyStructuredResultPushError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "failed", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4466,6 +4529,7 @@ func TestIngestPatchTaskIgnoresLegacyStructuredResultPushError(t *testing.T) {
 }
 
 func TestIngestPatchTaskIgnoresLegacyStructuredResultWithoutPushBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "missing-push", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4482,6 +4546,7 @@ func TestIngestPatchTaskIgnoresLegacyStructuredResultWithoutPushBranch(t *testin
 }
 
 func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "pending-ref", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4494,6 +4559,7 @@ func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotRequireLegacyResultRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "pending-result", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4506,6 +4572,7 @@ func TestIngestPatchTaskDoesNotRequireLegacyResultRecord(t *testing.T) {
 }
 
 func TestMergeExistingFindingCollapsesSemanticDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4603,6 +4670,7 @@ func TestMergeExistingFindingCollapsesSemanticDuplicates(t *testing.T) {
 }
 
 func TestMergeExistingFindingCollapsesSemanticDuplicatesForExistingFingerprint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4675,6 +4743,7 @@ func TestMergeExistingFindingCollapsesSemanticDuplicatesForExistingFingerprint(t
 }
 
 func TestMergeExistingFindingKeepsDifferentScanTargetsIndependent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4737,6 +4806,7 @@ func TestMergeExistingFindingKeepsDifferentScanTargetsIndependent(t *testing.T) 
 }
 
 func TestMergeExistingFindingReconcilesLegacyTargetKeyFromFrozenRunTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		repoURL       string
@@ -4815,6 +4885,7 @@ func TestMergeExistingFindingReconcilesLegacyTargetKeyFromFrozenRunTarget(t *tes
 }
 
 func TestMergeExistingFindingReconcilesLegacyRunTargetWhenRefConfigured(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -4884,6 +4955,7 @@ func (failingObservedFindingStore) UpsertObservedFinding(context.Context, *store
 }
 
 func TestMergeExistingFindingPersistsCanonicalBeforeMarkingDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: failingObservedFindingStore{SecurityStore: securityStore}}
@@ -5023,6 +5095,7 @@ func TestMergeExistingFindingPersistsCanonicalBeforeMarkingDuplicates(t *testing
 }
 
 func TestMergeExistingFindingDoesNotBridgeCanonicalThroughAlias(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5075,6 +5148,7 @@ func TestMergeExistingFindingDoesNotBridgeCanonicalThroughAlias(t *testing.T) {
 }
 
 func TestMergeExistingFindingDoesNotBridgeIndependentCanonicalMatches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5130,6 +5204,7 @@ func TestMergeExistingFindingDoesNotBridgeIndependentCanonicalMatches(t *testing
 }
 
 func TestMergeExistingFindingReopensResolvedFindingWithoutRemediationProjection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5190,6 +5265,7 @@ func TestMergeExistingFindingReopensResolvedFindingWithoutRemediationProjection(
 }
 
 func TestMergeExistingFindingDoesNotProjectTerminalDuplicateRemediationOntoActiveCanonical(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5279,6 +5355,7 @@ func TestMergeExistingFindingDoesNotProjectTerminalDuplicateRemediationOntoActiv
 }
 
 func TestMergeExistingFindingPreservesTerminalValidationFromSemanticMatch(t *testing.T) {
+	t.Parallel()
 	for _, validationStatus := range []string{findingValidationStatusFailed, findingValidationStatusSkipped} {
 		t.Run(validationStatus, func(t *testing.T) {
 			ctx := context.Background()
@@ -5357,6 +5434,7 @@ func TestMergeExistingFindingPreservesTerminalValidationFromSemanticMatch(t *tes
 }
 
 func TestFindingIdentityMatchScoreRequiresCategoryAndStableLocation(t *testing.T) {
+	t.Parallel()
 	base := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5386,6 +5464,7 @@ func TestFindingIdentityMatchScoreRequiresCategoryAndStableLocation(t *testing.T
 }
 
 func TestFindingIdentityMatchScoreRejectsConflictingPrimarySymbolsWithSharedSupport(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5410,6 +5489,7 @@ func TestFindingIdentityMatchScoreRejectsConflictingPrimarySymbolsWithSharedSupp
 }
 
 func TestFindingIdentityMatchScoreRejectsDistinctPrimaryLocationsWithSharedSupport(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5434,6 +5514,7 @@ func TestFindingIdentityMatchScoreRejectsDistinctPrimaryLocationsWithSharedSuppo
 }
 
 func TestFindingIdentityMatchScoreRejectsSharedEnclosingRangeWithDistinctSinks(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "command injection",
 		FilePath: "handler.go",
@@ -5480,6 +5561,7 @@ func sharedDispatcherFinding(id, sinkPath string, sinkStart, sinkEnd int) *store
 }
 
 func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing.T) {
+	t.Parallel()
 	serviceProxy := sharedDispatcherFinding("fnd_service_proxy", "backend/pkg/serviceproxy/service.go", 44, 49)
 	tests := []struct {
 		name  string
@@ -5552,6 +5634,7 @@ func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing
 }
 
 func TestMergeExistingFindingKeepsDistinctSinksBehindSharedDispatcherSeparate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5588,6 +5671,7 @@ func TestMergeExistingFindingKeepsDistinctSinksBehindSharedDispatcherSeparate(t 
 }
 
 func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
+	t.Parallel()
 	failed := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusFailed, ValidationJSON: `{"status":"failed"}`}
 	skipped := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusSkipped, ValidationJSON: `{"status":"skipped"}`}
 
@@ -5605,6 +5689,7 @@ func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
 }
 
 func TestFindingCategoryMatchesRequiresSpecificSharedIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		left, right string
@@ -5630,6 +5715,7 @@ func TestFindingCategoryMatchesRequiresSpecificSharedIdentity(t *testing.T) {
 }
 
 func TestMergeFindingEvidenceAndRemediationPreservesUserDecisionAndIgnoresAliasWorkflow(t *testing.T) {
+	t.Parallel()
 	target := &storepkg.Finding{ID: "canonical", State: findingStateOpen, UpdatedAt: mustParseTime(t, "2026-08-01T00:00:00Z")}
 	dismissedAt := mustParseTime(t, "2026-08-02T00:00:00Z")
 	dismissed := &storepkg.Finding{ID: "dismissed", State: "dismissed", DecisionAt: dismissedAt, UpdatedAt: dismissedAt}
@@ -5656,6 +5742,7 @@ func TestMergeFindingEvidenceAndRemediationPreservesUserDecisionAndIgnoresAliasW
 }
 
 func TestRefreshScanRunStatusResolvesUnseenFindingAfterRemediationPRMerged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := map[int]int{}
@@ -5771,6 +5858,7 @@ func TestRefreshScanRunStatusResolvesUnseenFindingAfterRemediationPRMerged(t *te
 }
 
 func TestRefreshScanRunStatusUsesFrozenTaskTargetAfterSpecChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	requests := map[int]int{}
@@ -5856,6 +5944,7 @@ func TestRefreshScanRunStatusUsesFrozenTaskTargetAfterSpecChanges(t *testing.T) 
 }
 
 func TestRefreshScanRunStatusRetriesMergedPRLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullAttempts := 0
@@ -5936,6 +6025,7 @@ func TestRefreshScanRunStatusRetriesMergedPRLookup(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusRetriesMergedResolutionAfterForgeCredentialReturns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := 0
@@ -6020,6 +6110,7 @@ func (r failingRepositoryScanReader) Get(context.Context, client.ObjectKey, clie
 }
 
 func TestResolveMergedFindingsRetriesForgeCredentialReadErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	transientErr := errors.New("transient secret read failure")
 	scan := &corev1alpha1.RepositoryScan{
@@ -6050,6 +6141,7 @@ func TestResolveMergedFindingsRetriesForgeCredentialReadErrors(t *testing.T) {
 }
 
 func TestResolveMergedFindingsScopesRunToReviewedSlices(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"initial", scanModeIncremental} {
 		t.Run(mode, func(t *testing.T) {
 			testResolveMergedFindingsScopesRunToReviewedSlices(t, mode)
@@ -6166,6 +6258,7 @@ func testResolveMergedFindingsScopesRunToReviewedSlices(t *testing.T, mode strin
 }
 
 func TestResolveMergedFindingsCollectsAllPagesBeforeMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := 0
@@ -6242,6 +6335,7 @@ func TestResolveMergedFindingsCollectsAllPagesBeforeMutation(t *testing.T) {
 }
 
 func TestResolveMergedFindingsSkipsRunWithCappedOutput(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS}}
@@ -6265,6 +6359,7 @@ func TestResolveMergedFindingsSkipsRunWithCappedOutput(t *testing.T) {
 }
 
 func TestResolveMergedFindingsSkipsSlicesWithDroppedResults(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	requests := map[int]int{}
@@ -6326,6 +6421,7 @@ func TestResolveMergedFindingsSkipsSlicesWithDroppedResults(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusSetsLastScanAtOnFailedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	secStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6363,6 +6459,7 @@ func TestRefreshScanRunStatusSetsLastScanAtOnFailedRun(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusSetsBothTimestampsOnSuccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	secStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6412,6 +6509,7 @@ func setupControllerSQLiteStore(t *testing.T) *storageclient.Client {
 	return storageclienttest.NewEmbedded(t, sqlitestore.NewStore(db, ":memory:"))
 }
 func TestShouldAutoValidateFindingHonorsModeAndThresholds(t *testing.T) {
+	t.Parallel()
 	reconciler := &RepositoryScanReconciler{}
 	maxOne := int32(1)
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
@@ -6452,6 +6550,7 @@ func TestShouldAutoValidateFindingHonorsModeAndThresholds(t *testing.T) {
 }
 
 func TestEnqueueAutoValidationTasksScopesActiveTaskToFindingOccurrence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -6544,6 +6643,7 @@ func TestEnqueueAutoValidationTasksScopesActiveTaskToFindingOccurrence(t *testin
 }
 
 func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -6589,6 +6689,7 @@ func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T)
 }
 
 func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6639,6 +6740,7 @@ func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
 }
 
 func TestRepositoryScanPolicyDigestDriftFailsValidationTaskCreationWithoutRequeue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6686,6 +6788,7 @@ func TestRepositoryScanPolicyDigestDriftFailsValidationTaskCreationWithoutRequeu
 }
 
 func TestRepositoryScanValidationTaskMaterializesRuntimeRefAllowedTools(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6731,6 +6834,7 @@ func TestRepositoryScanValidationTaskMaterializesRuntimeRefAllowedTools(t *testi
 }
 
 func TestRepositoryScanUnreadablePolicyRefFailsMapperTaskCreation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6777,6 +6881,7 @@ func TestRepositoryScanUnreadablePolicyRefFailsMapperTaskCreation(t *testing.T) 
 }
 
 func TestTerminalScannerPolicyLoadErrorOnlyTerminalForDeterministicErrors(t *testing.T) {
+	t.Parallel()
 	if !terminalScannerPolicyLoadError(fmt.Errorf("customScanInstructionsRef: key %q is missing in ConfigMap %q", "policy", "scan-policy")) {
 		t.Fatal("terminalScannerPolicyLoadError() = false, want true for policy validation/config error")
 	}
@@ -6902,6 +7007,7 @@ func patchFixtureWithForgeSecret(t *testing.T, id string, server *httptest.Serve
 }
 
 func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	server, pullRequest := newPatchCommitServerWithPullRequest(t, []repositoryScanCommitFileResponse{
@@ -6961,6 +7067,7 @@ func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testin
 }
 
 func TestIngestPatchTaskV2ResultFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	textFiles := []repositoryScanCommitFileResponse{{Filename: "app.py", Status: repositoryMonitorReviewContextStatusModified, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}
 	cases := []struct {
@@ -7097,6 +7204,7 @@ func TestPatchEvidenceRejectsTruncatedAndDuplicateCommitContent(t *testing.T) {
 }
 
 func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const secret = "ak-live-0123456789abcdef"
 	commitPatch := "@@ -1 +1 @@\n-api_key=" + secret + "\n+api_key=vault://key"
@@ -7122,6 +7230,7 @@ func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) 
 }
 
 func TestMapperCrossComponentEnvAppliesOnlyToFullScans(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7169,6 +7278,7 @@ func TestMapperCrossComponentEnvAppliesOnlyToFullScans(t *testing.T) {
 }
 
 func TestIngestValidationTaskMarksUndecodableResultAsError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store, ArtifactStore: store, ResultStore: store}
@@ -7212,6 +7322,7 @@ func TestIngestValidationTaskMarksUndecodableResultAsError(t *testing.T) {
 }
 
 func TestIngestReviewTaskRetriesFailedPromptOnce(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	fixture.sourceTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	fixture.sourceTask.Status.Message = "prompt failed"
@@ -7265,6 +7376,7 @@ func TestIngestReviewTaskRetriesFailedPromptOnce(t *testing.T) {
 }
 
 func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -7395,6 +7507,7 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 }
 
 func TestIngestReviewTaskStoresRepeatedControlAsDuplicateOutsideCap(t *testing.T) {
+	t.Parallel()
 	run, all := ingestOneSliceUnderCapOfOne(t,
 		duplicateTestFinding("Missing authorization check", "authz", 5),
 		duplicateTestFinding("Callers bypass the API permission gate", "CWE-863", 6),
@@ -7420,6 +7533,7 @@ func TestIngestReviewTaskStoresRepeatedControlAsDuplicateOutsideCap(t *testing.T
 }
 
 func TestIngestReviewTaskDropsRepeatOfCappedFinding(t *testing.T) {
+	t.Parallel()
 	run, all := ingestOneSliceUnderCapOfOne(t,
 		duplicateTestFinding("Missing authorization check", "authz", 5),
 		duplicateTestFinding("Audit bypass", "authz", 9),
@@ -7520,6 +7634,7 @@ func (f *sliceIngestionFixture) ingestRun(t *testing.T, runID string, results ..
 }
 
 func TestIngestReviewTaskCarriesADecisionOnARepeatToItsCanonical(t *testing.T) {
+	t.Parallel()
 	fixture := newSliceIngestionFixture(t, 25)
 	repeat := duplicateTestFinding("Callers bypass the API permission gate", "CWE-863", 6)
 	firstRun, first := fixture.ingestRun(t, "scan_first", []security.FindingsV2Finding{repeat})
@@ -7557,6 +7672,7 @@ func TestIngestReviewTaskCarriesADecisionOnARepeatToItsCanonical(t *testing.T) {
 }
 
 func TestCompareScanTasksForIngestionPutsFailedFirstReviewsFirst(t *testing.T) {
+	t.Parallel()
 	review := func(name string, created time.Time, phase corev1alpha1.TaskPhase, attempt string) corev1alpha1.Task {
 		task := corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 			Name: name, CreationTimestamp: metav1.NewTime(created),
@@ -7580,6 +7696,7 @@ func TestCompareScanTasksForIngestionPutsFailedFirstReviewsFirst(t *testing.T) {
 }
 
 func TestIngestReviewTaskCountsAFindingReportedByOverlappingSlicesOnce(t *testing.T) {
+	t.Parallel()
 	same := security.FindingsV2Finding{
 		Title: "Missing authorization check", Category: "authz", Severity: "high", Confidence: "high",
 		Summary: "Missing authorization check", Remediation: "Check authorization.",
@@ -7592,6 +7709,7 @@ func TestIngestReviewTaskCountsAFindingReportedByOverlappingSlicesOnce(t *testin
 }
 
 func TestFindingWithSharedAnchorRequiresMarkedRoles(t *testing.T) {
+	t.Parallel()
 	ref := func(role string, start int) storepkg.FindingEvidenceRef {
 		return storepkg.FindingEvidenceRef{Kind: "file", Path: "pkg/a.go", StartLine: start, EndLine: start + 2, Role: role}
 	}
@@ -7618,6 +7736,7 @@ func TestFindingWithSharedAnchorRequiresMarkedRoles(t *testing.T) {
 }
 
 func TestApplyScanRunProgressReportsUnreviewableSlices(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		progress  scanRunProgress
 		wantPhase string
@@ -7646,6 +7765,7 @@ func TestApplyScanRunProgressReportsUnreviewableSlices(t *testing.T) {
 }
 
 func TestMergeEvidenceRefsKeepsARoleReportedLater(t *testing.T) {
+	t.Parallel()
 	location := storepkg.FindingEvidenceRef{Kind: "file", Path: "pkg/a.go", StartLine: 3, EndLine: 5}
 	withRole := location
 	withRole.Role = "root_control"
@@ -7661,6 +7781,7 @@ func TestMergeEvidenceRefsKeepsARoleReportedLater(t *testing.T) {
 }
 
 func TestKeepThreatModelInvestigationsCarriesSavedQuestions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7681,6 +7802,7 @@ func TestKeepThreatModelInvestigationsCarriesSavedQuestions(t *testing.T) {
 }
 
 func TestCollectScanRunProgressKeepsRunActiveWhenRetryReadFails(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7711,6 +7833,7 @@ func TestCollectScanRunProgressKeepsRunActiveWhenRetryReadFails(t *testing.T) {
 }
 
 func TestUnreviewableFirstBatchKeepsRunForPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7737,6 +7860,7 @@ func TestUnreviewableFirstBatchKeepsRunForPendingSlices(t *testing.T) {
 }
 
 func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
+	t.Parallel()
 	for _, dispatch := range []int{0, 1, 8, 100} {
 		reconciler := &RepositoryScanReconciler{ACPDispatchMaxConcurrentTasks: dispatch}
 		if got := reconciler.reviewTaskWindow(context.Background(), nil, "scan_window"); got != 4 {
@@ -7774,6 +7898,7 @@ func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
 }
 
 func TestRecordValidationErrorKeepsAnEarlierVerdict(t *testing.T) {
+	t.Parallel()
 	refuted := &storepkg.Finding{ID: "fnd_refuted", ValidationStatus: findingValidationStatusPending, ValidationJSON: `{"status":"failed","summary":"Not reachable."}`}
 	recordValidationError(refuted, "validation task failed")
 	if refuted.ValidationStatus != findingValidationStatusFailed || !strings.Contains(refuted.ValidationJSON, "Not reachable.") {
@@ -7788,6 +7913,7 @@ func TestRecordValidationErrorKeepsAnEarlierVerdict(t *testing.T) {
 }
 
 func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7825,6 +7951,7 @@ func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
 }
 
 func TestMergeFindingValidationStateEndsPendingWithError(t *testing.T) {
+	t.Parallel()
 	canonical := &storepkg.Finding{ID: "fnd_canonical", ScanRunID: "run", ValidationStatus: findingValidationStatusPending}
 	errored := &storepkg.Finding{ID: "fnd_duplicate", ScanRunID: "run", ValidationStatus: findingValidationStatusError, ValidationJSON: `{"status":"error"}`}
 	mergeFindingValidationState(canonical, errored)
@@ -7839,6 +7966,7 @@ func TestMergeFindingValidationStateEndsPendingWithError(t *testing.T) {
 }
 
 func TestMergeFindingValidationStateKeepsCalibratedRatings(t *testing.T) {
+	t.Parallel()
 	existing := &storepkg.Finding{ID: "fnd_1", ScanRunID: "run_1", ValidationStatus: findingValidationStatusValidated,
 		ValidationJSON: `{"version":1,"finding_id":"fnd_1","status":"validated","severity":"low","confidence":"medium"}`}
 	reported := &storepkg.Finding{ID: "fnd_1", ScanRunID: "run_2", Severity: "high", Confidence: "high", ValidationStatus: "unvalidated"}
@@ -7856,6 +7984,7 @@ func TestMergeFindingValidationStateKeepsCalibratedRatings(t *testing.T) {
 }
 
 func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7892,6 +8021,7 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 }
 
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)

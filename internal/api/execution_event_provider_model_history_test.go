@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutionEventProviderModelPublicCopyPermutations(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{
 		"accepted", "usage", "context", "completed", "completed-explicit", "failed", "cancelled", "outcome-unknown",
 		"stream-failure", "terminal-usage", "terminal-usage-explicit",
@@ -80,6 +81,7 @@ func TestExecutionEventProviderModelPublicCopyPermutations(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryWithoutModel(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{
 		"usage", "context", "completed", "failed", "cancelled", "outcome-unknown", "stream-failure", "terminal-usage",
@@ -119,6 +121,7 @@ func TestExecutionEventProviderHistoryWithoutModel(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryProtectsLaterTool(t *testing.T) {
+	t.Parallel()
 	journal, state := newProviderModelHistoryJournal(t, "pw", "")
 	appendModelHistoryAccepted(t, state, true)
 	const value = "provider-history-fixture-value"

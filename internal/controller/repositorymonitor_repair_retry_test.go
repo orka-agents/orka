@@ -15,6 +15,7 @@ import (
 )
 
 func TestRepositoryMonitorFixRepairRetryKeepsStoredPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -116,6 +117,7 @@ func TestRepositoryMonitorFixRepairRetryKeepsStoredPrompt(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairPromptInstructionsMatch(t *testing.T) {
+	t.Parallel()
 	payload := "{\n  \"schemaVersion\": \"orka.prRepair.input.v1\"\n}\n"
 	current := repositoryMonitorRepairPromptPreamble(repositoryMonitorCommandIntentFix, false, false) + repositoryMonitorRepairPromptInputMarker + payload
 	if !repositoryMonitorRepairPromptInstructionsMatch(current, repositoryMonitorCommandIntentFix) {

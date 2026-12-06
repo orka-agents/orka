@@ -17,6 +17,7 @@ import (
 )
 
 func TestResponsesProductionFunctionArgumentIdentity(t *testing.T) {
+	t.Parallel()
 	for _, eventType := range []string{"response.function_call_arguments.delta", "response.function_call_arguments.done"} {
 		for _, identity := range []string{"item", "index", "missing"} {
 			t.Run(eventType+"/"+identity, func(t *testing.T) {
@@ -59,6 +60,7 @@ func TestResponsesProductionFunctionArgumentIdentity(t *testing.T) {
 }
 
 func TestResponsesProductionMetadataErrorDoesNotRetry(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"event", "nested-error", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			var completions, streams atomic.Int32

@@ -85,6 +85,7 @@ func workspaceBindingTestTask(mutate func(*corev1alpha1.ExecutionWorkspaceSpec))
 }
 
 func TestResolveACPWorkspaceBinding(t *testing.T) {
+	t.Parallel()
 	resolved := testResolvedACPWorkspaceClass(t)
 	for _, tc := range []struct {
 		name       string
@@ -133,6 +134,7 @@ func TestResolveACPWorkspaceBinding(t *testing.T) {
 }
 
 func TestApplyACPWorkspaceBindingToPlanChangesPoolIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -176,6 +178,7 @@ func TestApplyACPWorkspaceBindingToPlanChangesPoolIdentity(t *testing.T) {
 }
 
 func TestSessionWorkspacePoolIdentityRejectsRuntimeProfileRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -231,6 +234,7 @@ func TestSessionWorkspacePoolIdentityRejectsRuntimeProfileRotation(t *testing.T)
 }
 
 func TestSessionWorkspacePoolIdentityRejectsWorkspaceSelectionRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	firstTask := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -290,6 +294,7 @@ func TestSessionWorkspacePoolIdentityRejectsWorkspaceSelectionRotation(t *testin
 }
 
 func TestAgentExecutionBindingFreezesWorkspaceBinding(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := workspaceBindingTestTask(nil)
@@ -325,6 +330,7 @@ func TestAgentExecutionBindingFreezesWorkspaceBinding(t *testing.T) {
 }
 
 func TestAgentExecutionBindingFreezesImmutableWorkspaceSessionUID(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
@@ -377,6 +383,7 @@ func TestAgentExecutionBindingFreezesImmutableWorkspaceSessionUID(t *testing.T) 
 }
 
 func TestResolveAgentExecutionCandidateKeepsPostSessionQuotaFailureTransient(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	limit := int32(1)
 	fixture := newACPClassFixture(t, RuntimeProviderBackendSubstrate, func(f *acpClassFixture) {
@@ -428,6 +435,7 @@ func TestResolveAgentExecutionCandidateKeepsPostSessionQuotaFailureTransient(t *
 }
 
 func TestResolveAgentExecutionCandidateDoesNotCreateWorkspaceSessionBeforeValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -452,6 +460,7 @@ func TestResolveAgentExecutionCandidateDoesNotCreateWorkspaceSessionBeforeValida
 }
 
 func TestResolveAgentExecutionCandidateClassifiesMissingWorkspaceSessionAsPermanent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -470,6 +479,7 @@ func TestResolveAgentExecutionCandidateClassifiesMissingWorkspaceSessionAsPerman
 }
 
 func TestPermanentACPWorkspaceSessionPlanningError(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{store.ErrNotFound, store.ErrConflict, store.ErrValidation} {
 		if !permanentACPWorkspaceSessionPlanningError(err) {
 			t.Fatalf("planning error %v was not classified as permanent", err)
@@ -481,6 +491,7 @@ func TestPermanentACPWorkspaceSessionPlanningError(t *testing.T) {
 }
 
 func TestAgentExecutionBindingDoesNotCreateWorkspaceSessionBeforeSnapshotPersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -507,6 +518,7 @@ func TestAgentExecutionBindingDoesNotCreateWorkspaceSessionBeforeSnapshotPersist
 }
 
 func TestSessionWorkspacePoolIdentityRotatesWithSessionUID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := workspaceBindingTestTask(func(ws *corev1alpha1.ExecutionWorkspaceSpec) {
 		ws.ReusePolicy = corev1alpha1.WorkspaceReusePolicySession
@@ -544,6 +556,7 @@ func TestSessionWorkspacePoolIdentityRotatesWithSessionUID(t *testing.T) {
 }
 
 func TestSessionWorkspaceLineageConfigPinsRuntimeImageAndBinding(t *testing.T) {
+	t.Parallel()
 	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("session-workspace-lineage-profile"))
 	plan := ACPRuntimePlan{
 		Image:  "registry.example/orka-acp@sha256:" + strings.Repeat("a", 64),
@@ -585,6 +598,7 @@ func TestSessionWorkspaceLineageConfigPinsRuntimeImageAndBinding(t *testing.T) {
 }
 
 func TestVerifiedSnapshotWorkspaceBindingRejectsTamperedIdentity(t *testing.T) {
+	t.Parallel()
 	binding := &corev1alpha1.AgentExecutionBinding{
 		Task: corev1alpha1.AgentExecutionBindingTaskRef{UID: types.UID("11111111-1111-1111-1111-111111111111")},
 	}
@@ -635,6 +649,7 @@ func TestVerifiedSnapshotWorkspaceBindingRejectsTamperedIdentity(t *testing.T) {
 }
 
 func TestVerifiedSnapshotWorkspaceBindingAcceptsLegacyClassOnDetachDigest(t *testing.T) {
+	t.Parallel()
 	task := acpClassTestTask()
 	fixture := newACPClassFixture(t, RuntimeProviderBackendAgentSandbox)
 	reconciler := acpClassTestReconciler(t, fixture.objects()...)
@@ -687,6 +702,7 @@ func TestVerifiedSnapshotWorkspaceBindingAcceptsLegacyClassOnDetachDigest(t *tes
 }
 
 func TestQueueACPRuntimeTaskKeepsFrozenExternalWorkspaceNamespace(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	fixture := suspendableSubstrateFixture(t)
@@ -950,6 +966,7 @@ func TestVerifyACPWorkspaceReadyForPool(t *testing.T) {
 }
 
 func TestReapIdlePoolsDeletesStoppedWorkspacePools(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1016,6 +1033,7 @@ func TestReapIdlePoolsDeletesStoppedWorkspacePools(t *testing.T) {
 }
 
 func TestReapIdlePoolsUsesFrozenWorkspaceIdleTimeoutForScaleDown(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name          string
 		globalTTL     time.Duration
@@ -1126,6 +1144,7 @@ func TestReapIdlePoolsUsesFrozenWorkspaceIdleTimeoutForScaleDown(t *testing.T) {
 }
 
 func TestReapIdlePoolsPreservesQuarantinedWorkspaces(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1337,6 +1356,7 @@ func (c *missingExecutionWorkspaceGetClient) Get(
 }
 
 func TestProjectACPExecutionWorkspaceStatusTransitions(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	task := workspaceBindingTestTask(nil)
 	task.Labels = map[string]string{acpRuntimeTaskPoolLabel: acpWorkspaceTestRuntimePoolName}
@@ -1396,6 +1416,7 @@ func TestProjectACPExecutionWorkspaceStatusTransitions(t *testing.T) {
 }
 
 func TestTaskExpectsDurableResumeRequiresCommittedSession(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("register workspace scheme: %v", err)
@@ -1462,6 +1483,7 @@ func TestTaskExpectsDurableResumeRequiresCommittedSession(t *testing.T) {
 }
 
 func TestCheckpointRestoreRequiresDataBeforeDestinationLineageExists(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1499,6 +1521,7 @@ func TestCheckpointRestoreRequiresDataBeforeDestinationLineageExists(t *testing.
 }
 
 func TestProjectACPClassAttachmentIdentityRequiresAcknowledgedEpoch(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("register workspace scheme: %v", err)
@@ -1549,6 +1572,7 @@ func TestProjectACPClassAttachmentIdentityRequiresAcknowledgedEpoch(t *testing.T
 }
 
 func TestRefreshACPReleasedWorkspaceProjectionClearsAttachment(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("register workspace scheme: %v", err)
@@ -1631,6 +1655,7 @@ func TestRefreshACPReleasedWorkspaceProjectionClearsAttachment(t *testing.T) {
 }
 
 func TestReapIdlePoolsReclaimsFailedSuspensions(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1713,6 +1738,7 @@ func TestReapIdlePoolsReclaimsFailedSuspensions(t *testing.T) {
 }
 
 func TestProjectACPExecutionWorkspaceStatusRetriesOnIdentityReadFailure(t *testing.T) {
+	t.Parallel()
 	scheme := bindingTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("register workspace scheme: %v", err)
@@ -1794,6 +1820,7 @@ func installTestACPWorkspaceClass(t *testing.T, r *TaskReconciler) {
 }
 
 func TestVerifiedSnapshotWorkspaceBindingRejectsRetiredClasslessBinding(t *testing.T) {
+	t.Parallel()
 	task := workspaceBindingTestTask(nil)
 	frozen, err := resolveTestACPWorkspaceBinding(t, task, "")
 	if err != nil {

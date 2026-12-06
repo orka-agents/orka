@@ -17,6 +17,7 @@ import (
 )
 
 func TestRestrictedWorkerContextGrantHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, scope, namespace, taskType string
 		want                             int
@@ -57,6 +58,7 @@ func TestRestrictedWorkerContextGrantHTTP(t *testing.T) {
 }
 
 func TestRestrictedWorkerContextGrantProxyTool(t *testing.T) {
+	t.Parallel()
 	for _, profile := range []compatProxyToolContextProfile{openAICompatProxyToolContextProfile, anthropicCompatProxyToolContextProfile} {
 		for _, tc := range []struct {
 			name, scope, taskType string

@@ -7,6 +7,7 @@ import (
 )
 
 func TestWorkspaceRepositoryCanonicalizesGitHubOwnerRepoCasing(t *testing.T) {
+	t.Parallel()
 	const wantID = "github.com/orka-agents/orka"
 	variants := []string{
 		"https://github.com/orka-agents/orka.git",
@@ -37,6 +38,7 @@ func TestWorkspaceRepositoryCanonicalizesGitHubOwnerRepoCasing(t *testing.T) {
 }
 
 func TestCanonicalWorkspaceRepositoryURLPreservesNonGitHubPathCasing(t *testing.T) {
+	t.Parallel()
 	upperURL := "https://git.example.com/Acme/Repo.git"
 	lowerURL := "https://git.example.com/acme/repo.git"
 
@@ -64,6 +66,7 @@ func TestCanonicalWorkspaceRepositoryURLPreservesNonGitHubPathCasing(t *testing.
 }
 
 func TestWorkspaceRepositoryAcceptsLegacyMixedCaseGitHubIdentity(t *testing.T) {
+	t.Parallel()
 	workspace := &corev1alpha1.WorkspaceConfig{
 		GitRepo: "https://github.com/Orka-Agents/Orka.git",
 		SourceRepository: &corev1alpha1.RepositoryIdentity{
@@ -94,6 +97,7 @@ func TestWorkspaceRepositoryAcceptsLegacyMixedCaseGitHubIdentity(t *testing.T) {
 }
 
 func TestWorkspaceRepositoryIdentityCompatibilityIsGitHubOnly(t *testing.T) {
+	t.Parallel()
 	if !sameWorkspaceRepositoryIdentity("github.com/Orka-Agents/Orka", "github.com/orka-agents/orka") {
 		t.Fatal("legacy mixed-case GitHub identity was not accepted")
 	}

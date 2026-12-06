@@ -93,6 +93,7 @@ func assertPreRequestResourcesGone(t *testing.T, f *externalRuntimePoolFixture, 
 }
 
 func TestExecutionWorkspacePreRequestDeletionCleansCoreCredentialsWithExactOwnership(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		foreign string
@@ -185,6 +186,7 @@ func TestExecutionWorkspacePreRequestDeletionCleansCoreCredentialsWithExactOwner
 }
 
 func TestWorkspaceMaxLifetimePoolFirstReconcileDeletesAndFinalizesWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, secret, lease := preRequestDeletionFixture(t)
 	w := f.currentWorkspace(t)
@@ -232,6 +234,7 @@ func TestWorkspaceMaxLifetimePoolFirstReconcileDeletesAndFinalizesWorkspace(t *t
 }
 
 func TestDeletedDesiredStateDeletesAndFinalizesWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, secret, lease := preRequestDeletionFixture(t)
 	w := f.currentWorkspace(t)

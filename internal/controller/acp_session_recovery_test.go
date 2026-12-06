@@ -9,6 +9,7 @@ import (
 )
 
 func TestRecoverBlockedSessionResumesAfterBranchIntentCommitted(t *testing.T) {
+	t.Parallel()
 	verifiedAt := time.Date(2026, 7, 25, 13, 0, 0, 0, time.UTC)
 	receipt, err := NewACPIndependentBranchReceipt(
 		"reconcile-session", "repo-id", "refs/heads/session", acpSessionTestSHA2, verifiedAt,
@@ -101,6 +102,7 @@ func (s *blockedSessionRecoveryStore) ReconcileSessionControl(_ context.Context,
 }
 
 func TestRecoverBlockedSessionFinishesCommittedStatusLeaseTail(t *testing.T) {
+	t.Parallel()
 	verifiedAt := time.Date(2026, 7, 25, 14, 0, 0, 0, time.UTC)
 	receipt, err := NewACPIndependentBranchReceipt("reconcile-tail", "repo-tail", "refs/heads/session", acpSessionTestSHA2, verifiedAt)
 	if err != nil {

@@ -46,6 +46,7 @@ func approvalLeaseRenewal(request harnessv2.MCPBrokerCallRequest, expiresAt time
 }
 
 func TestACPMCPPromptLeaseRegistryRequiresExactIdentity(t *testing.T) {
+	t.Parallel()
 	request := approvalLeaseCall(t)
 	registry := &ACPMCPPromptLeaseRegistry{}
 	leaseCtx, cancel := context.WithCancel(t.Context())
@@ -82,6 +83,7 @@ func TestACPMCPPromptLeaseRegistryRequiresExactIdentity(t *testing.T) {
 }
 
 func TestACPMCPPromptLeaseRegistryExpiryCannotBeRevived(t *testing.T) {
+	t.Parallel()
 	for _, deadline := range []string{"lease", "authorization"} {
 		t.Run(deadline, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -105,6 +107,7 @@ func TestACPMCPPromptLeaseRegistryExpiryCannotBeRevived(t *testing.T) {
 }
 
 func TestACPMCPPromptLeaseRegistryUsesConfirmedRenewalForHeldCall(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := approvalLeaseCall(t)
 		request.Lease.ExpiresAt = time.Now().UTC().Add(2 * time.Second)
@@ -124,6 +127,7 @@ func TestACPMCPPromptLeaseRegistryUsesConfirmedRenewalForHeldCall(t *testing.T) 
 }
 
 func TestACPMCPPromptLeaseRegistryFencesRenewalAndRelease(t *testing.T) {
+	t.Parallel()
 	request := approvalLeaseCall(t)
 	registry := &ACPMCPPromptLeaseRegistry{}
 	old := registerApprovalLease(t, registry, t.Context(), request)
@@ -143,6 +147,7 @@ func TestACPMCPPromptLeaseRegistryFencesRenewalAndRelease(t *testing.T) {
 }
 
 func TestACPMCPPromptLeaseRegistryMissingAuthorityFailsClosed(t *testing.T) {
+	t.Parallel()
 	request := approvalLeaseCall(t)
 	var missing *ACPMCPPromptLeaseRegistry
 	_, err := missing.register(t.Context(), request.Namespace, harnessv2.StartPromptRequest{MCPAuthorization: request.Authorization})
@@ -168,6 +173,7 @@ func (s delayedMCPLeaseAttemptStore) GetPromptAttempt(ctx context.Context, id st
 }
 
 func TestDurableACPMCPPromptAuthorizerChecksLeaseAfterDurableRead(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := approvalLeaseCall(t)
 		request.Authorization.ExpiresAt = time.Now().UTC().Add(time.Second)
