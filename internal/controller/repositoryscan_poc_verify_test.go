@@ -556,6 +556,19 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 	if aliasReceipt == nil || aliasReceipt.Status != pocVerifyStatusVerified {
 		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC receipt, got %#v", aliasReceipt)
 	}
+
+	for _, status := range []string{findingValidationStatusSkipped, findingValidationStatusFailed} {
+		nonValidated := &security.ValidationArtifact{
+			Version:   1,
+			FindingID: "fnd-1",
+			Status:    status,
+			Summary:   "Revalidation returned " + status + " without PoC",
+		}
+		preserveVerifiedPoCAcrossRevalidation(canonicalFinding, nonValidated)
+		if nonValidated.PoC == nil || nonValidated.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+			t.Fatalf("expected %s revalidation without PoC to preserve prior PoC, got %#v", status, nonValidated.PoC)
+		}
+	}
 }
 
 func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {

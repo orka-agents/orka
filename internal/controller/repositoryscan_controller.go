@@ -4764,25 +4764,12 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
-			preserveVerifiedPoCAcrossRevalidation(finding, artifact)
-			if canonical != nil && canonical != finding {
-				preserveVerifiedPoCAcrossRevalidation(canonical, artifact)
+			pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
+			if pocErr != nil {
+				return pocErr
 			}
-			existing := preservedValidationPoCVerification(scan, finding, artifact)
-			if existing == nil && canonical != nil && canonical != finding {
-				existing = preservedValidationPoCVerification(scan, canonical, artifact)
-			}
-			if existing != nil {
-				artifact.PoCVerification = existing
-			} else {
-				pendingPoC, pocVerification, pocErr := r.evaluateControllerPoCVerification(ctx, scan, task, finding, artifact)
-				if pocErr != nil {
-					return pocErr
-				}
-				if pendingPoC {
-					return nil
-				}
-				artifact.PoCVerification = pocVerification
+			if pendingPoC {
+				return nil
 			}
 			finding.ValidationStatus = strings.TrimSpace(artifact.Status)
 			validationMetricStatus = finding.ValidationStatus
