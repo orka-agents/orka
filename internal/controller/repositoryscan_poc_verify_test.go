@@ -28,6 +28,75 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
+func createAttestedPoCVerifyJobAndPod(
+	t *testing.T,
+	k8sClient client.Client,
+	pocTask *corev1alpha1.Task,
+	podSpec corev1.PodSpec,
+	podName string,
+	exitCode int32,
+	reason string,
+) {
+	t.Helper()
+	ctx := context.Background()
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocTask.Status.JobName,
+			Namespace:       pocTask.Namespace,
+			UID:             types.UID(pocTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: podSpec}},
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            podName,
+			Namespace:       pocTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: job.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: podSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Reason: reason, StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertShellControlAndSubPathPolicyDigest(
+	t *testing.T,
+	reconciler *RepositoryScanReconciler,
+	scan *corev1alpha1.RepositoryScan,
+	validationTask *corev1alpha1.Task,
+	finding *store.Finding,
+) {
+	t.Helper()
+	shellWithoutControl := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessShell, Command: "false", ExpectedExitCode: 1},
+	}
+	shellScan := scan.DeepCopy()
+	shellScan.Spec.PoCExecution.AllowedHarnesses = nil
+	if p, v, e := reconciler.evaluateControllerPoCVerification(context.Background(), shellScan, validationTask, finding, shellWithoutControl); e != nil || p || v == nil || v.Status != pocVerifyStatusSkipped {
+		t.Fatalf("shell without control = (pending=%v, verification=%#v, err=%v), want skipped", p, v, e)
+	}
+	subPathChanged := scan.DeepCopy()
+	subPathChanged.Spec.SubPath = "services/other"
+	if pocExecutionPolicyDigest(scan) == pocExecutionPolicyDigest(subPathChanged) {
+		t.Fatal("expected pocExecutionPolicyDigest to change when spec.subPath changes")
+	}
+}
+
 func testPoCVerifyPodSpec(task *corev1alpha1.Task) corev1.PodSpec {
 	ws := effectiveWorkspace(task)
 	initEnv := []corev1.EnvVar{}
@@ -282,20 +351,7 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, missingOracle); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
 		t.Fatalf("missing oracle = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
 	}
-	shellWithoutControl := &security.ValidationArtifact{
-		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
-		PoC: &security.ValidationPoC{Harness: security.PoCHarnessShell, Command: "false", ExpectedExitCode: 1},
-	}
-	shellScan := scan.DeepCopy()
-	shellScan.Spec.PoCExecution.AllowedHarnesses = nil
-	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, shellScan, validationTask, finding, shellWithoutControl); e != nil || p || v == nil || v.Status != pocVerifyStatusSkipped {
-		t.Fatalf("shell without control = (pending=%v, verification=%#v, err=%v), want skipped", p, v, e)
-	}
-	subPathChanged := scan.DeepCopy()
-	subPathChanged.Spec.SubPath = "services/other"
-	if pocExecutionPolicyDigest(scan) == pocExecutionPolicyDigest(subPathChanged) {
-		t.Fatal("expected pocExecutionPolicyDigest to change when spec.subPath changes")
-	}
+	assertShellControlAndSubPathPolicyDigest(t, reconciler, scan, validationTask, finding)
 	spoofedHarness := &security.ValidationArtifact{
 		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
 		PoC: &security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "sh -c 'exit 1'", ExpectedExitCode: 1},
@@ -324,38 +380,7 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 		t.Fatalf("unverified succeeded PoC without pod evidence = (pending=%v, verification=%#v, err=%v), want skipped", pending, verification, err)
 	}
 	zeroPodSpec := testPoCVerifyPodSpec(pocTask)
-	zeroJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            pocTask.Status.JobName,
-			Namespace:       pocTask.Namespace,
-			UID:             types.UID(pocTask.Status.JobUID),
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
-		},
-		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: zeroPodSpec}},
-	}
-	zeroPod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "poc-zero-exit-pod",
-			Namespace:       pocTask.Namespace,
-			Labels:          map[string]string{batchv1.JobNameLabel: zeroJob.Name},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(zeroJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
-		},
-		Spec: zeroPodSpec,
-		Status: corev1.PodStatus{
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name: workerContainerName,
-				State: corev1.ContainerState{
-					Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
-				},
-			}},
-		},
-	}
-	if err := k8sClient.Create(ctx, zeroJob); err != nil {
-		t.Fatal(err)
-	}
-	if err := k8sClient.Create(ctx, zeroPod); err != nil {
-		t.Fatal(err)
-	}
+	createAttestedPoCVerifyJobAndPod(t, k8sClient, pocTask, zeroPodSpec, "poc-zero-exit-pod", 0, "Completed")
 	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, allowed)
 	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusFailed {
 		t.Fatalf("zero-exit PoC = (pending=%v, verification=%#v, err=%v), want failed", pending, verification, err)

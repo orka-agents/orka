@@ -1052,52 +1052,66 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 
 	if strings.TrimSpace(poc.ControlCommand) != "" {
-		controlTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhaseControl, commitSHA, image, poc.ControlCommand)
+		return r.evaluateControllerPoCControlStep(ctx, scan, validationTask, finding, poc, commitSHA, image, result)
+	}
+
+	return false, result, nil
+}
+
+func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	validationTask *corev1alpha1.Task,
+	finding *store.Finding,
+	poc *security.ValidationPoC,
+	commitSHA string,
+	image string,
+	result *security.ValidationPoCVerification,
+) (bool, *security.ValidationPoCVerification, error) {
+	controlTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhaseControl, commitSHA, image, poc.ControlCommand)
+	if err != nil {
+		return false, nil, err
+	}
+	if problem != "" {
+		result.Status = pocVerifyStatusFailed
+		result.Reason = problem
+		return false, result, nil
+	}
+	if !controlTask.Status.Phase.IsTerminal() {
+		return true, nil, nil
+	}
+	result.ControlTaskName = controlTask.Name
+	if controlTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		result.Status = pocVerifyStatusSkipped
+		result.Reason = "PoC benign control verification task was cancelled"
+		return false, result, nil
+	}
+	controlPassed := false
+	controlExecuted := false
+	if controlTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+		ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, controlTask, 0)
 		if err != nil {
 			return false, nil, err
 		}
-		if problem != "" {
-			result.Status = pocVerifyStatusFailed
-			result.Reason = problem
-			return false, result, nil
+		controlExecuted = ran
+		controlPassed = ran
+	} else if controlTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(controlTask) {
+		_, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
+		if err != nil {
+			return false, nil, err
 		}
-		if !controlTask.Status.Phase.IsTerminal() {
-			return true, nil, nil
-		}
-		result.ControlTaskName = controlTask.Name
-		if controlTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
-			result.Status = pocVerifyStatusSkipped
-			result.Reason = "PoC benign control verification task was cancelled"
-			return false, result, nil
-		}
-		controlPassed := false
-		controlExecuted := false
-		if controlTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-			ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, controlTask, 0)
-			if err != nil {
-				return false, nil, err
-			}
-			controlExecuted = ran
-			controlPassed = ran
-		} else if controlTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(controlTask) {
-			_, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
-			if err != nil {
-				return false, nil, err
-			}
-			controlExecuted = ran
-		}
-		if !controlExecuted {
-			result.Status = pocVerifyStatusSkipped
-			result.Reason = "PoC benign control verification pod did not execute cleanly"
-			return false, result, nil
-		}
-		result.ControlPassed = &controlPassed
-		if !controlPassed {
-			result.Status = pocVerifyStatusFailed
-			result.Reason = "PoC benign control command failed on the pinned commit"
-			return false, result, nil
-		}
+		controlExecuted = ran
 	}
-
+	if !controlExecuted {
+		result.Status = pocVerifyStatusSkipped
+		result.Reason = "PoC benign control verification pod did not execute cleanly"
+		return false, result, nil
+	}
+	result.ControlPassed = &controlPassed
+	if !controlPassed {
+		result.Status = pocVerifyStatusFailed
+		result.Reason = "PoC benign control command failed on the pinned commit"
+		return false, result, nil
+	}
 	return false, result, nil
 }
