@@ -116,7 +116,7 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 
 	pocTask.UID = types.UID("poc-task-uid-1")
 	pocTask.Status.Phase = corev1alpha1.TaskPhaseFailed
-	pocTask.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+	pocTask.Status.Message = "job failed"
 	pocTask.Status.JobName = "poc-job-1"
 	pocTask.Status.JobUID = "poc-job-uid-1"
 	if err := k8sClient.Update(ctx, pocTask); err != nil {

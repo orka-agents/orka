@@ -457,6 +457,92 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	return false
 }
 
+func pocExitCodeMatches(code int, harness string, expectedExitCode int) bool {
+	if code < 1 || code > patchVerifyMaxExitCode || code == workerenv.RepositoryValidationUnavailableExitCode {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(harness), security.PoCHarnessPytest) && code != 1 {
+		return false
+	}
+	if expectedExitCode > 0 {
+		return code == expectedExitCode
+	}
+	return true
+}
+
+func pocTaskMessageHasDisallowedFailureReason(task *corev1alpha1.Task) bool {
+	if task == nil {
+		return true
+	}
+	msg := strings.TrimSpace(task.Status.Message)
+	return strings.Contains(msg, "reason=StartError") ||
+		strings.Contains(msg, "reason=ContainerCannotRun") ||
+		strings.Contains(msg, "Evicted") ||
+		strings.Contains(msg, "timed out") ||
+		strings.Contains(msg, "DeadlineExceeded")
+}
+
+func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context, task *corev1alpha1.Task) (int, bool, error) {
+	reader := client.Reader(r.Client)
+	if r.APIReader != nil {
+		reader = r.APIReader
+	}
+	if task == nil || reader == nil {
+		return 0, false, nil
+	}
+	if strings.TrimSpace(task.Status.JobName) == "" {
+		return 0, false, nil
+	}
+	job := &batchv1.Job{}
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
+		if apierrors.IsNotFound(err) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if !metav1.IsControlledBy(job, task) {
+		return 0, false, nil
+	}
+	if strings.TrimSpace(task.Status.JobUID) != "" && string(job.UID) != strings.TrimSpace(task.Status.JobUID) {
+		return 0, false, nil
+	}
+	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
+		return 0, false, nil
+	}
+	var pods corev1.PodList
+	if err := reader.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
+		batchv1.JobNameLabel: job.Name,
+	}); err != nil {
+		return 0, false, err
+	}
+	if len(pods.Items) == 0 {
+		return 0, false, nil
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !metav1.IsControlledBy(pod, job) {
+			continue
+		}
+		if repositoryMonitorValidationPodDisrupted(pod) {
+			return 0, false, nil
+		}
+		if !pocPodSpecMatchesTask(pod.Spec, task) {
+			return 0, false, nil
+		}
+		for j := range pod.Status.ContainerStatuses {
+			status := &pod.Status.ContainerStatuses[j]
+			if status.Name != workerContainerName || status.State.Terminated == nil {
+				continue
+			}
+			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
+				return 0, false, nil
+			}
+			return int(status.State.Terminated.ExitCode), true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
 	expectedCode, hasExpectedCode := pocTaskCommandExitCode(task)
 	if !hasExpectedCode {
@@ -466,67 +552,11 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 }
 
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExecutedWithExitCode(ctx context.Context, task *corev1alpha1.Task, expectedCode int) (bool, error) {
-	reader := client.Reader(r.Client)
-	if r.APIReader != nil {
-		reader = r.APIReader
-	}
-	if task == nil || reader == nil {
-		return false, nil
-	}
-	if strings.TrimSpace(task.Status.JobName) == "" {
-		return false, nil
-	}
-	job := &batchv1.Job{}
-	if err := reader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
+	code, ok, err := r.pocTaskWorkerPodExitCode(ctx, task)
+	if err != nil || !ok {
 		return false, err
 	}
-	if !metav1.IsControlledBy(job, task) {
-		return false, nil
-	}
-	if strings.TrimSpace(task.Status.JobUID) != "" && string(job.UID) != strings.TrimSpace(task.Status.JobUID) {
-		return false, nil
-	}
-	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
-		return false, nil
-	}
-	var pods corev1.PodList
-	if err := reader.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
-		batchv1.JobNameLabel: job.Name,
-	}); err != nil {
-		return false, err
-	}
-	if len(pods.Items) == 0 {
-		return false, nil
-	}
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if !metav1.IsControlledBy(pod, job) {
-			continue
-		}
-		if repositoryMonitorValidationPodDisrupted(pod) {
-			return false, nil
-		}
-		if !pocPodSpecMatchesTask(pod.Spec, task) {
-			return false, nil
-		}
-		for j := range pod.Status.ContainerStatuses {
-			status := &pod.Status.ContainerStatuses[j]
-			if status.Name != workerContainerName || status.State.Terminated == nil {
-				continue
-			}
-			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
-				return false, nil
-			}
-			if int(status.State.Terminated.ExitCode) != expectedCode {
-				return false, nil
-			}
-			return true, nil
-		}
-	}
-	return false, nil
+	return code == expectedCode, nil
 }
 
 func pocCommandTriggered(task *corev1alpha1.Task, harness string, expectedExitCode int) bool {
@@ -757,13 +787,13 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			Reason:       "controller PoC verification task was cancelled",
 		}, nil
 	}
-	triggered := pocCommandTriggered(pocTask, poc.Harness, poc.ExpectedExitCode)
-	if triggered {
-		executed, err := r.pocTaskWorkerPodExecuted(ctx, pocTask)
+	triggered := false
+	if pocTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(pocTask) {
+		exitCode, executed, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
 		if err != nil {
 			return false, nil, err
 		}
-		triggered = executed
+		triggered = executed && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
 	}
 	result := &security.ValidationPoCVerification{
 		Status:       pocVerifyStatusVerified,
