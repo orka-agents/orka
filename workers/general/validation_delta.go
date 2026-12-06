@@ -126,42 +126,55 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w: apply workspace delta: %w", errValidationDeltaUnavailable, err)
 	}
-	if err := refreshWorkspaceGitIndex(ctx, targetRoot, applied); err != nil {
+	if err := refreshWorkspaceGitIndex(ctx, targetRoot, relativeRoot, applied); err != nil {
 		return fmt.Errorf("%w: refresh workspace git index: %w", errValidationDeltaUnavailable, err)
 	}
 	return nil
 }
 
-func refreshWorkspaceGitIndex(ctx context.Context, targetRoot string, applied workspacedelta.ApplyResult) error {
-	if len(applied.Deletions) == 0 && len(applied.Upserts) == 0 {
-		return nil
-	}
+func refreshWorkspaceGitIndex(
+	ctx context.Context,
+	targetRoot, relativeRoot string,
+	applied workspacedelta.ApplyResult,
+) error {
 	if _, err := os.Stat(filepath.Join(targetRoot, ".git")); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	nullOID := strings.Repeat("0", 40)
-	if len(applied.Deletions) > 0 {
-		if formatOut, err := runDeltaGitCommand(ctx, targetRoot, nil, "rev-parse", "--show-object-format"); err == nil &&
-			strings.EqualFold(strings.TrimSpace(formatOut), "sha256") {
-			nullOID = strings.Repeat("0", 64)
+	if len(applied.Deletions) > 0 || len(applied.Upserts) > 0 {
+		nullOID := strings.Repeat("0", 40)
+		if len(applied.Deletions) > 0 {
+			if formatOut, err := runDeltaGitCommand(ctx, targetRoot, nil, "rev-parse", "--show-object-format"); err == nil &&
+				strings.EqualFold(strings.TrimSpace(formatOut), "sha256") {
+				nullOID = strings.Repeat("0", 64)
+			}
+		}
+		var indexInfo bytes.Buffer
+		for _, delPath := range applied.Deletions {
+			fmt.Fprintf(&indexInfo, "0 %s\t%s\n", nullOID, delPath)
+		}
+		for _, entry := range applied.Upserts {
+			oid, err := runDeltaGitCommand(ctx, targetRoot, entry.Content, "hash-object", "-w", "--stdin")
+			if err != nil {
+				return fmt.Errorf("git hash-object %q: %w", entry.Path, err)
+			}
+			fmt.Fprintf(&indexInfo, "%s %s\t%s\n", entry.GitMode, strings.TrimSpace(oid), entry.Path)
+		}
+		if _, err := runDeltaGitCommand(ctx, targetRoot, indexInfo.Bytes(), "update-index", "--index-info"); err != nil {
+			return fmt.Errorf("git update-index: %w", err)
 		}
 	}
-	var indexInfo bytes.Buffer
-	for _, delPath := range applied.Deletions {
-		fmt.Fprintf(&indexInfo, "0 %s\t%s\n", nullOID, delPath)
-	}
-	for _, entry := range applied.Upserts {
-		oid, err := runDeltaGitCommand(ctx, targetRoot, entry.Content, "hash-object", "-w", "--stdin")
+	rel := strings.Trim(strings.TrimSpace(relativeRoot), "/")
+	if rel != "" && rel != "." {
+		tracked, err := runDeltaGitCommand(ctx, targetRoot, nil, "ls-files", "--", rel)
 		if err != nil {
-			return fmt.Errorf("git hash-object %q: %w", entry.Path, err)
+			return fmt.Errorf("git ls-files %q: %w", rel, err)
 		}
-		fmt.Fprintf(&indexInfo, "%s %s\t%s\n", entry.GitMode, strings.TrimSpace(oid), entry.Path)
-	}
-	if _, err := runDeltaGitCommand(ctx, targetRoot, indexInfo.Bytes(), "update-index", "--index-info"); err != nil {
-		return fmt.Errorf("git update-index: %w", err)
+		if strings.TrimSpace(tracked) == "" {
+			return fmt.Errorf("verification subpath %q has no tracked files after applying workspace delta", rel)
+		}
 	}
 	return nil
 }
