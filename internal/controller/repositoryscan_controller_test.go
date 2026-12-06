@@ -8150,6 +8150,534 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 	}
 }
 
+func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool", Namespace: defaultNS}}
+	pool.Status.Capacity.MaxRunningPrompts = 1
+	agentRef := corev1alpha1.AgentReference{Name: "scout"}
+	queued := func(name, runID string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: defaultNS, Labels: map[string]string{
+				labels.LabelSecurityStage: security.StageReview, labels.LabelSecurityScanID: runID,
+			}},
+			Spec: corev1alpha1.TaskSpec{
+				AgentRef: &agentRef,
+			},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name},
+			},
+		}
+	}
+	existing := []*corev1alpha1.Task{
+		queued("scan1-00", "scan_1"),
+		queued("scan1-01", "scan_1"),
+		queued("scan2-00", "scan_2"),
+	}
+	objs := make([]client.Object, 0, 1+len(existing))
+	objs = append(objs, pool)
+	for _, task := range existing {
+		objs = append(objs, task)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+
+	snap1, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[0], *existing[1]}, "scan_1")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(1) error = %v", err)
+	}
+	avail1, pool1 := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail1 != 1 || pool1.Name != pool.Name {
+		t.Fatalf("first snapshot budgetForAgent() = (%d, %v), want (1, %s)", avail1, pool1, pool.Name)
+	}
+
+	newTaskKey := types.NamespacedName{Namespace: defaultNS, Name: "scan1-02"}
+	reconciler.reviewTaskLedger().record(newTaskKey, pool1, time.Now())
+	snap1.recordCreated(newTaskKey, defaultNS, agentRef, pool1)
+
+	availAfter, _ := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfter != 0 {
+		t.Fatalf("first snapshot budgetForAgent after recordCreated = %d, want 0", availAfter)
+	}
+
+	snap2, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[2]}, "scan_2")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(2) error = %v", err)
+	}
+	avail2, _ := snap2.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail2 != 0 {
+		t.Fatalf("second scan snapshot before cache observation = %d, want 0 (shared ledger entry must not be prematurely settled)", avail2)
+	}
+
+	freshSnap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(fresh) error = %v", err)
+	}
+	availFresh, poolFresh := freshSnap.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availFresh != 0 || poolFresh.Name != pool.Name {
+		t.Fatalf("fresh scan targeting full scout pool = (%d, %v), want (0, %s)", availFresh, poolFresh, pool.Name)
+	}
+
+	otherNSAvail, otherNSPool := freshSnap.budgetForAgent(ctx, reconciler, "team-other", agentRef)
+	if otherNSAvail == 0 || otherNSPool.Name != "" {
+		t.Fatalf("fresh scan in another namespace with same-named scout = (%d, %v), want non-zero budget and no cross-namespace pool match", otherNSAvail, otherNSPool)
+	}
+
+	deletedPoolTask := queued("scan0-old", "scan_0")
+	deletedPoolTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	deletedPoolTask.Status.Execution.RuntimePoolName = "acp-scout-deleted"
+	snapWithDeleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_2",
+		allReviewTasks: []corev1alpha1.Task{*deletedPoolTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availAfterDeleted, poolAfterDeleted := snapWithDeleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfterDeleted != 0 || poolAfterDeleted.Name != pool.Name {
+		t.Fatalf("fresh scan after deleted historical pool = (%d, %v), want (0, %s)", availAfterDeleted, poolAfterDeleted, pool.Name)
+	}
+
+	oldPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool-old", Namespace: defaultNS}}
+	oldPool.Status.Capacity.MaxRunningPrompts = 1
+	oldPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	if err := reconciler.Create(ctx, oldPool); err != nil {
+		t.Fatalf("Create(oldPool) error = %v", err)
+	}
+	oldCompletedTask := queued("scan0-completed-old-pool", "scan_0")
+	oldCompletedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	oldCompletedTask.Status.Execution.RuntimePoolName = oldPool.Name
+	snapWithBothPools := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_3",
+		allReviewTasks: []corev1alpha1.Task{*oldCompletedTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availWithBoth, poolWithBoth := snapWithBothPools.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availWithBoth != 0 || poolWithBoth.Name != pool.Name {
+		t.Fatalf("fresh scan with both old completed pool and active current pool = (%d, %v), want (0, %s)", availWithBoth, poolWithBoth, pool.Name)
+	}
+
+	assertCapacityClosedAndPartialColdStartBudgets(t, ctx, reconciler, pool, oldCompletedTask, existing[0], agentRef)
+}
+
+func assertCapacityClosedAndPartialColdStartBudgets(
+	t *testing.T,
+	ctx context.Context,
+	reconciler *RepositoryScanReconciler,
+	pool *corev1alpha1.RuntimePool,
+	oldCompletedTask, activeTask *corev1alpha1.Task,
+	agentRef corev1alpha1.AgentReference,
+) {
+	t.Helper()
+	pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	if err := reconciler.Update(ctx, pool); err != nil {
+		t.Fatalf("Update(pool capacity-closed) error = %v", err)
+	}
+	snapClosed := &reviewTaskBudgetSnapshot{
+		runID:          "scan_closed",
+		allReviewTasks: []corev1alpha1.Task{*activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availClosed, poolClosed := snapClosed.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availClosed != 0 || poolClosed.Name != pool.Name {
+		t.Fatalf("capacity-closed Serving/Closed pool = (%d, %v), want (0, %s)", availClosed, poolClosed, pool.Name)
+	}
+
+	completedInCurrentRun := oldCompletedTask.DeepCopy()
+	completedInCurrentRun.Labels[labels.LabelSecurityScanID] = "scan_current_completed"
+	snapRunCompleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_current_completed",
+		runTasks:       []corev1alpha1.Task{*completedInCurrentRun},
+		allReviewTasks: []corev1alpha1.Task{*completedInCurrentRun, *activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRunCompleted, poolRunCompleted := snapRunCompleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availRunCompleted != 0 || poolRunCompleted.Name != pool.Name {
+		t.Fatalf("completed current-run task with active other-run task on full pool = (%d, %v), want (0, %s)", availRunCompleted, poolRunCompleted, pool.Name)
+	}
+
+	partialScheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(partialScheme); err != nil {
+		t.Fatal(err)
+	}
+	assignedTask := activeTask.DeepCopy()
+	assignedTask.Name = "cold-00"
+	unassigned := func(name string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_cold",
+				},
+			},
+			Spec:   corev1alpha1.TaskSpec{AgentRef: &agentRef},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+		}
+	}
+	partialReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			pool.DeepCopy(), assignedTask, unassigned("cold-01"), unassigned("cold-02"), unassigned("cold-03"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	partialSnap, err := partialReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_partial")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(partial) error = %v", err)
+	}
+	availPartial, poolPartial := partialSnap.budgetForAgent(ctx, partialReconciler, defaultNS, agentRef)
+	if availPartial != 0 || poolPartial.Name != pool.Name {
+		t.Fatalf("partially assigned 4-task cold-start batch = (%d, %v), want (0, %s)", availPartial, poolPartial, pool.Name)
+	}
+
+	allUnassignedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			unassigned("cold-u0"), unassigned("cold-u1"), unassigned("cold-u2"), unassigned("cold-u3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	allUnassignedSnap, err := allUnassignedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_all_unassigned")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(allUnassigned) error = %v", err)
+	}
+	availAllUnassigned, poolAllUnassigned := allUnassignedSnap.budgetForAgent(ctx, allUnassignedReconciler, defaultNS, agentRef)
+	if availAllUnassigned != 0 || poolAllUnassigned.Name != "" {
+		t.Fatalf("all-unassigned 4-task cold-start batch across runs = (%d, %v), want (0, empty pool)", availAllUnassigned, poolAllUnassigned)
+	}
+
+	oldActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-old",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-10 * time.Minute)),
+		},
+	}
+	oldActivePool.Status.Capacity.MaxRunningPrompts = 1
+	oldActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	newActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-new",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Minute)),
+		},
+	}
+	newActivePool.Status.Capacity.MaxRunningPrompts = 1
+	newActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	oldActiveTask := activeTask.DeepCopy()
+	oldActiveTask.Name = "rot-old-0"
+	oldActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-9 * time.Minute))
+	oldActiveTask.Status.Execution.RuntimePoolName = oldActivePool.Name
+	newActiveTask := activeTask.DeepCopy()
+	newActiveTask.Name = "rot-new-0"
+	newActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-30 * time.Second))
+	newActiveTask.Status.Execution.RuntimePoolName = newActivePool.Name
+	rotReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(oldActivePool, newActivePool).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	rotSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_rotated",
+		allReviewTasks: []corev1alpha1.Task{*oldActiveTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRot, poolRot := rotSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availRot != 0 || poolRot.Name != newActivePool.Name {
+		t.Fatalf("both old and new pools active after rotation = (%d, %v), want (0, %s)", availRot, poolRot, newActivePool.Name)
+	}
+
+	rotCurrentRunTask := oldActiveTask.DeepCopy()
+	rotCurrentRunTask.Labels[labels.LabelSecurityScanID] = "scan_topup_rotated"
+	rotTopUpSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_topup_rotated",
+		runTasks:       []corev1alpha1.Task{*rotCurrentRunTask},
+		allReviewTasks: []corev1alpha1.Task{*rotCurrentRunTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availTopUp, poolTopUp := rotTopUpSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availTopUp != 0 || poolTopUp.Name != newActivePool.Name {
+		t.Fatalf("top-up with old current-run pool and newer pool in allReviewTasks = (%d, %v), want (0, %s)", availTopUp, poolTopUp, newActivePool.Name)
+	}
+
+	unlistedLedgerReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	for i := range 4 {
+		unlistedLedgerReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-cold-%d", i)},
+			types.NamespacedName{},
+			scope,
+			time.Now(),
+		)
+	}
+	unlistedSnap, err := unlistedLedgerReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_second_cold")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(unlistedLedger) error = %v", err)
+	}
+	availUnlisted, _ := unlistedSnap.budgetForAgent(ctx, unlistedLedgerReconciler, defaultNS, agentRef)
+	if availUnlisted != 0 {
+		t.Fatalf("second scan while 4 unlisted pool-less ledger reservations exist = %d, want 0", availUnlisted)
+	}
+
+	namedUnlistedReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		namedUnlistedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	namedUnlistedSnap, err := namedUnlistedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_named_unlisted")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(namedUnlisted) error = %v", err)
+	}
+	availNamedUnlisted, _ := namedUnlistedSnap.budgetForAgent(ctx, namedUnlistedReconciler, defaultNS, agentRef)
+	if availNamedUnlisted != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 unlisted named-pool reservations exist = %d, want 0", availNamedUnlisted)
+	}
+
+	assertListedNamedReservationAndPoolMemoization(t, ctx, partialScheme, pool, agentRef, unassigned)
+}
+
+func assertListedNamedReservationAndPoolMemoization(
+	t *testing.T,
+	ctx context.Context,
+	scheme *runtime.Scheme,
+	pool *corev1alpha1.RuntimePool,
+	agentRef corev1alpha1.AgentReference,
+	unassigned func(string) *corev1alpha1.Task,
+) {
+	t.Helper()
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	listedNamedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			unassigned("listed-named-0"), unassigned("listed-named-1"), unassigned("listed-named-2"), unassigned("listed-named-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		listedNamedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("listed-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	listedNamedSnap, err := listedNamedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_listed_named")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(listedNamed) error = %v", err)
+	}
+	availListedNamed, _ := listedNamedSnap.budgetForAgent(ctx, listedNamedReconciler, defaultNS, agentRef)
+	if availListedNamed != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 listed-but-unassigned named-pool reservations exist = %d, want 0", availListedNamed)
+	}
+
+	poolGets := 0
+	memoClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				poolGets++
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	memoReconciler := &RepositoryScanReconciler{Client: memoClient, ACPDispatchMaxConcurrentTasks: 8}
+	repeated := make([]corev1alpha1.Task, 0, 20)
+	for i := range 20 {
+		task := unassigned(fmt.Sprintf("hist-%d", i))
+		task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+		task.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+		repeated = append(repeated, *task)
+	}
+	memoReconciler.reviewRuntimePoolForAgent(ctx, repeated, repeated, "scan_cold", defaultNS, agentRef)
+	if poolGets != 1 {
+		t.Fatalf("RuntimePool Get calls across repeated historical tasks = %d, want 1", poolGets)
+	}
+
+	errPoolClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				return errors.New("apiserver timeout")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	errReconciler := &RepositoryScanReconciler{Client: errPoolClient, ACPDispatchMaxConcurrentTasks: 8}
+	activeOnErrPool := unassigned("active-err-pool-0")
+	activeOnErrPool.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+	errSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_err",
+		allReviewTasks: []corev1alpha1.Task{*activeOnErrPool},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	if availErr, _ := errSnap.budgetForAgent(ctx, errReconciler, defaultNS, agentRef); availErr != 0 {
+		t.Fatalf("budgetForAgent on non-NotFound RuntimePool read error = %d, want 0 (fail closed)", availErr)
+	}
+
+	newPool := pool.DeepCopy()
+	newPool.Name = "acp-scout-pool-new"
+	newPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	boundNew := unassigned("rot-res-0")
+	boundNew.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: newPool.Name}
+	rotResReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newPool, boundNew, unassigned("rot-res-1"), unassigned("rot-res-2"), unassigned("rot-res-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := 1; i <= 3; i++ {
+		rotResReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("rot-res-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	rotResSnap, err := rotResReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_pool_change")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(rotRes) error = %v", err)
+	}
+	availRotRes, poolRotRes := rotResSnap.budgetForAgent(ctx, rotResReconciler, defaultNS, agentRef)
+	if availRotRes != 0 || poolRotRes.Name != newPool.Name {
+		t.Fatalf("pool-change batch with 1 bound to new pool + 3 old-pool reservations = (%d, %v), want (0, %s)", availRotRes, poolRotRes, newPool.Name)
+	}
+}
+
+func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scoutRef := corev1alpha1.AgentReference{Name: "scout-agent"}
+	analystRef := corev1alpha1.AgentReference{Name: "analyst-agent"}
+	scanWithScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "tiered", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+			ScoutAgentRef:    &scoutRef,
+		},
+	}
+	scanNoScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "flat", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+		},
+	}
+	pkgSlice := storepkg.ReviewSlice{ID: "slice_pkg", Kind: "package"}
+	invSlice := storepkg.ReviewSlice{ID: "slice_inv", Kind: security.SliceKindInvestigation}
+	baseSlice := storepkg.ReviewSlice{ID: "slice_base", Kind: security.SliceKindBaseline}
+
+	if got := reviewSliceAgentRef(scanWithScout, pkgSlice); got != scoutRef {
+		t.Fatalf("component slice agent = %#v, want scout %#v", got, scoutRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, invSlice); got != analystRef {
+		t.Fatalf("investigation slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, baseSlice); got != analystRef {
+		t.Fatalf("baseline slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanNoScout, pkgSlice); got != analystRef {
+		t.Fatalf("omitted scout component slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+
+	scoutPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-tier", Namespace: defaultNS}}
+	scoutPool.Status.Capacity.MaxRunningPrompts = 1
+	analystPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-analyst-tier", Namespace: defaultNS}}
+	analystPool.Status.Capacity.MaxRunningPrompts = 1
+	mkTask := func(name string, ref corev1alpha1.AgentReference, poolName string) *corev1alpha1.Task {
+		r := ref
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_mix",
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{AgentRef: &r},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: poolName},
+			},
+		}
+	}
+	scoutTasks := []*corev1alpha1.Task{
+		mkTask("mix-s0", scoutRef, scoutPool.Name),
+		mkTask("mix-s1", scoutRef, scoutPool.Name),
+		mkTask("mix-s2", scoutRef, scoutPool.Name),
+		mkTask("mix-s3", scoutRef, scoutPool.Name),
+	}
+	analystTask := mkTask("mix-a0", analystRef, analystPool.Name)
+	objs := make([]client.Object, 0, 3+len(scoutTasks))
+	objs = append(objs, scoutPool, analystPool, analystTask)
+	runTasks := make([]corev1alpha1.Task, 0, 1+len(scoutTasks))
+	runTasks = append(runTasks, *analystTask)
+	for _, st := range scoutTasks {
+		objs = append(objs, st)
+		runTasks = append(runTasks, *st)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	snap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, runTasks, "scan_mix")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot() error = %v", err)
+	}
+	scoutAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, scoutRef)
+	analystAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, analystRef)
+	if scoutAvail != 0 {
+		t.Fatalf("full scout pool budget = %d, want 0", scoutAvail)
+	}
+	if analystAvail != 3 {
+		t.Fatalf("separate analyst pool budget = %d, want 3 while scout pool is full", analystAvail)
+	}
+}
+
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
 	t.Parallel()
 	scheme := runtime.NewScheme()

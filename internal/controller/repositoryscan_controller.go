@@ -1091,6 +1091,15 @@ func trustedFindingsBranch(scan *corev1alpha1.RepositoryScan) string {
 	return security.EffectiveBranch(scan)
 }
 
+func reviewSliceAgentRef(scan *corev1alpha1.RepositoryScan, reviewSlice store.ReviewSlice) corev1alpha1.AgentReference {
+	reviewAgentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ScoutAgentRef != nil && strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) != "" &&
+		reviewSlice.Kind != security.SliceKindInvestigation && reviewSlice.Kind != security.SliceKindBaseline {
+		reviewAgentRef = *scan.Spec.ScoutAgentRef
+	}
+	return reviewAgentRef
+}
+
 func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, threatModel string, reviewSlices []store.ReviewSlice) error {
 	if !security.ScanRunMatchesRepositoryScan(run, scan) {
 		return store.ErrConflict
@@ -1112,20 +1121,40 @@ func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *
 	if err != nil {
 		return err
 	}
-	var pool types.NamespacedName
+	var existingTasks []corev1alpha1.Task
+	var budgetSnapshot *reviewTaskBudgetSnapshot
+	var singlePool types.NamespacedName
+	usePerAgentBudget := targetScan.Spec.ScoutAgentRef != nil && strings.TrimSpace(targetScan.Spec.ScoutAgentRef.Name) != ""
 	if r.Client != nil {
 		existing, err := r.listCurrentScanTasksFrom(ctx, uncachedReader(r.APIReader, r.Client), scan, "")
 		if err != nil {
 			return err
 		}
-		available, err := r.reviewTaskBudget(ctx, existing.Items, run.ID)
-		if err != nil {
-			return err
+		existingTasks = existing.Items
+		if usePerAgentBudget {
+			budgetSnapshot, err = r.newReviewTaskBudgetSnapshot(ctx, existingTasks, run.ID)
+			if err != nil {
+				return err
+			}
+		} else {
+			available, err := r.reviewTaskBudget(ctx, existingTasks, run.ID)
+			if err != nil {
+				return err
+			}
+			reviewSlices = reviewSlices[:min(len(reviewSlices), available)]
+			singlePool, _ = r.reviewRuntimePool(ctx, existingTasks, run.ID)
 		}
-		reviewSlices = reviewSlices[:min(len(reviewSlices), available)]
-		pool, _ = r.reviewRuntimePool(ctx, existing.Items, run.ID)
 	}
 	for _, reviewSlice := range reviewSlices {
+		agentRef := reviewSliceAgentRef(targetScan, reviewSlice)
+		pool := singlePool
+		if budgetSnapshot != nil {
+			available, agentPool := budgetSnapshot.budgetForAgent(ctx, r, scan.Namespace, agentRef)
+			if available <= 0 {
+				continue
+			}
+			pool = agentPool
+		}
 		task, err := r.buildReviewTask(ctx, targetScan, run, threatModel, reviewSlice, policy, securityReviewInitialAttempt)
 		if err != nil {
 			return err
@@ -1133,7 +1162,13 @@ func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *
 		if err := r.createOrValidateScanStageTask(ctx, scan, run, task); err != nil {
 			return err
 		}
-		r.reviewTaskLedger().record(client.ObjectKeyFromObject(task), pool, time.Now())
+		r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(task), pool, reviewAgentScopeKey{
+			taskNamespace: task.Namespace,
+			agent:         agentRefKey(scan.Namespace, agentRef),
+		}, time.Now())
+		if budgetSnapshot != nil {
+			budgetSnapshot.recordCreated(client.ObjectKeyFromObject(task), scan.Namespace, agentRef, pool)
+		}
 	}
 	return nil
 }
@@ -1180,6 +1215,7 @@ func (r *RepositoryScanReconciler) buildReviewTask(
 	}
 	timeout := metav1.Duration{Duration: 2 * time.Hour}
 	priority := int32(700)
+	reviewAgentRef := reviewSliceAgentRef(scan, reviewSlice)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -1199,7 +1235,7 @@ func (r *RepositoryScanReconciler) buildReviewTask(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &scan.Spec.AnalysisAgentRef,
+			AgentRef:  &reviewAgentRef,
 			Prompt:    prompt,
 			Timeout:   &timeout,
 			Priority:  &priority,
@@ -1376,8 +1412,10 @@ func (r *RepositoryScanReconciler) topUpReviewTasks(ctx context.Context, scan *c
 			return nil
 		}
 	}
-	if outstandingReviewTasks(tasks.Items, scanID) >= r.reviewTaskWindow(ctx, tasks.Items, scanID) {
-		return nil
+	if scan.Spec.ScoutAgentRef == nil || strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) == "" {
+		if outstandingReviewTasks(tasks.Items, scanID) >= r.reviewTaskWindow(ctx, tasks.Items, scanID) {
+			return nil
+		}
 	}
 	run, err := r.SecurityStore.GetScanRun(ctx, scan.Namespace, scanID)
 	if err != nil {
@@ -1404,6 +1442,336 @@ func (r *RepositoryScanReconciler) reviewTaskWindow(ctx context.Context, tasks [
 	return maxOutstandingReviewTasks / DefaultACPDispatchWorkers * min(dispatch, prompts)
 }
 
+type reviewPoolCandidate struct {
+	key           types.NamespacedName
+	prompts       int
+	poolCreatedAt metav1.Time
+	taskCreatedAt metav1.Time
+}
+
+func newerReviewPoolCandidate(a, b reviewPoolCandidate) reviewPoolCandidate {
+	if b.prompts <= 0 {
+		return a
+	}
+	if a.prompts <= 0 {
+		return b
+	}
+	if b.poolCreatedAt.After(a.poolCreatedAt.Time) {
+		return b
+	}
+	if b.poolCreatedAt.Equal(&a.poolCreatedAt) && b.taskCreatedAt.After(a.taskCreatedAt.Time) {
+		return b
+	}
+	return a
+}
+
+type reviewPoolLookupResult struct {
+	prompts   int
+	createdAt metav1.Time
+	valid     bool
+	err       bool
+}
+
+func (r *RepositoryScanReconciler) lookupReviewRuntimePool(
+	ctx context.Context,
+	cache map[types.NamespacedName]reviewPoolLookupResult,
+	key types.NamespacedName,
+) reviewPoolLookupResult {
+	if cached, ok := cache[key]; ok {
+		return cached
+	}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := r.Get(ctx, key, pool); err != nil {
+		res := reviewPoolLookupResult{err: !apierrors.IsNotFound(err)}
+		cache[key] = res
+		return res
+	}
+	if !pool.DeletionTimestamp.IsZero() {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.Lifecycle != "" && pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.AdmissionState != "" &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	prompts := int(pool.Status.Capacity.MaxRunningPrompts)
+	if prompts <= 0 && pool.Spec.Capacity != nil {
+		prompts = int(pool.Spec.Capacity.MaxRunningPrompts)
+	}
+	if prompts <= 0 {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	res := reviewPoolLookupResult{prompts: prompts, createdAt: pool.CreationTimestamp, valid: true}
+	cache[key] = res
+	return res
+}
+
+func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
+	ctx context.Context,
+	tasks []corev1alpha1.Task,
+	allReviewTasks []corev1alpha1.Task,
+	runID string,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+) (types.NamespacedName, int, bool) {
+	if r.Client == nil {
+		return types.NamespacedName{}, 0, false
+	}
+	poolCache := make(map[types.NamespacedName]reviewPoolLookupResult)
+	activeRun, errRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, true)
+	activeAll, errAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, true)
+	if errRun || errAll {
+		return types.NamespacedName{}, 0, true
+	}
+	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
+		return bestActive.key, bestActive.prompts, false
+	}
+	doneRun, errDoneRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, false)
+	doneAll, errDoneAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	if errDoneRun || errDoneAll {
+		return types.NamespacedName{}, 0, true
+	}
+	bestDone := newerReviewPoolCandidate(doneRun, doneAll)
+	return bestDone.key, bestDone.prompts, false
+}
+
+func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
+	ctx context.Context,
+	poolCache map[types.NamespacedName]reviewPoolLookupResult,
+	tasks []corev1alpha1.Task,
+	runID string,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+	matchRunID bool,
+	activeOnly bool,
+) (reviewPoolCandidate, bool) {
+	var best reviewPoolCandidate
+	for i := range tasks {
+		task := &tasks[i]
+		stage := taskSecurityStage(task)
+		if matchRunID && scanTaskRunID(task) != runID {
+			continue
+		}
+		if (stage != security.StageReview && stage != security.StageThreatModel) || task.Status.Execution == nil {
+			continue
+		}
+		if task.Namespace != defaultNamespace {
+			continue
+		}
+		if task.Spec.AgentRef == nil || agentRefKey(task.Namespace, *task.Spec.AgentRef) != agentRefKey(defaultNamespace, agentRef) {
+			continue
+		}
+		isActive := task.Status.Phase == "" || isActiveTaskPhase(task.Status.Phase)
+		if activeOnly && !isActive {
+			continue
+		}
+		name := strings.TrimSpace(task.Status.Execution.RuntimePoolName)
+		if name == "" {
+			continue
+		}
+		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
+		looked := r.lookupReviewRuntimePool(ctx, poolCache, key)
+		if looked.err {
+			return reviewPoolCandidate{}, true
+		}
+		if !looked.valid {
+			continue
+		}
+		best = newerReviewPoolCandidate(best, reviewPoolCandidate{
+			key:           key,
+			prompts:       looked.prompts,
+			poolCreatedAt: looked.createdAt,
+			taskCreatedAt: task.CreationTimestamp,
+		})
+	}
+	return best, false
+}
+
+func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {
+	dispatch := r.ACPDispatchMaxConcurrentTasks
+	if dispatch <= 0 {
+		dispatch = DefaultACPDispatchWorkers
+	}
+	prompts := 1
+	if live > 0 {
+		prompts = live
+	}
+	return maxOutstandingReviewTasks / DefaultACPDispatchWorkers * min(dispatch, prompts)
+}
+
+type reviewPoolBudgetInfo struct {
+	pool      types.NamespacedName
+	prompts   int
+	lookupErr bool
+}
+
+type reviewAgentScopeKey struct {
+	taskNamespace string
+	agent         types.NamespacedName
+}
+
+type reviewTaskBudgetSnapshot struct {
+	runID                    string
+	runTasks                 []corev1alpha1.Task
+	allReviewTasks           []corev1alpha1.Task
+	dispatch                 int
+	perPlace                 int
+	sharedActive             int
+	settled                  map[types.NamespacedName]bool
+	activeOnPool             map[types.NamespacedName]int
+	pendingOnPool            map[types.NamespacedName]int
+	unassignedActiveByAgent  map[reviewAgentScopeKey]int
+	pendingNamedByAgent      map[reviewAgentScopeKey]int
+	pendingOnPoolByAgent     map[reviewAgentScopeKey]map[types.NamespacedName]int
+	unassignedCreatedByAgent map[reviewAgentScopeKey]int
+	agentPools               map[types.NamespacedName]reviewPoolBudgetInfo
+	agentOutstandingInRun    map[types.NamespacedName]int
+	poolCreated              map[types.NamespacedName]int
+	sharedCreated            int
+	now                      time.Time
+}
+
+func agentRefKey(defaultNamespace string, ref corev1alpha1.AgentReference) types.NamespacedName {
+	ns := strings.TrimSpace(ref.Namespace)
+	if ns == "" {
+		ns = defaultNamespace
+	}
+	return types.NamespacedName{Namespace: ns, Name: strings.TrimSpace(ref.Name)}
+}
+
+func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
+	ctx context.Context,
+	runTasks []corev1alpha1.Task,
+	runID string,
+) (*reviewTaskBudgetSnapshot, error) {
+	var all corev1alpha1.TaskList
+	if err := r.List(ctx, &all, client.MatchingLabels{labels.LabelSecurityStage: security.StageReview}); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	settled := make(map[types.NamespacedName]bool, len(all.Items))
+	activeOnPool := make(map[types.NamespacedName]int)
+	unassignedActiveByAgent := make(map[reviewAgentScopeKey]int)
+	shared := 0
+	for i := range all.Items {
+		task := &all.Items[i]
+		poolName := ""
+		if task.Status.Execution != nil {
+			poolName = strings.TrimSpace(task.Status.Execution.RuntimePoolName)
+		}
+		named := poolName != ""
+		active := task.Status.Phase == "" || isActiveTaskPhase(task.Status.Phase)
+		taskKey := client.ObjectKeyFromObject(task)
+		settled[taskKey] = named || !active
+		if !active {
+			continue
+		}
+		shared++
+		if named {
+			activeOnPool[types.NamespacedName{Namespace: task.Namespace, Name: poolName}]++
+		} else if task.Spec.AgentRef != nil && !r.reviewTaskLedger().hasPoolReservation(taskKey, now) {
+			scope := reviewAgentScopeKey{
+				taskNamespace: task.Namespace,
+				agent:         agentRefKey(task.Namespace, *task.Spec.AgentRef),
+			}
+			unassignedActiveByAgent[scope]++
+		}
+	}
+	pending := r.reviewTaskLedger().snapshotPending(settled, now)
+	shared += pending.unlisted
+	for scope, count := range pending.unassignedByAgent {
+		unassignedActiveByAgent[scope] += count
+	}
+	dispatch := r.ACPDispatchMaxConcurrentTasks
+	if dispatch <= 0 {
+		dispatch = DefaultACPDispatchWorkers
+	}
+	agentOutstanding := make(map[types.NamespacedName]int)
+	for i := range runTasks {
+		task := &runTasks[i]
+		if scanTaskRunID(task) != runID || taskSecurityStage(task) != security.StageReview {
+			continue
+		}
+		if task.Status.Phase != "" && !isActiveTaskPhase(task.Status.Phase) {
+			continue
+		}
+		if task.Spec.AgentRef != nil {
+			agentOutstanding[agentRefKey(task.Namespace, *task.Spec.AgentRef)]++
+		}
+	}
+	return &reviewTaskBudgetSnapshot{
+		runID:                   runID,
+		runTasks:                runTasks,
+		allReviewTasks:          all.Items,
+		dispatch:                dispatch,
+		perPlace:                maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		sharedActive:            shared,
+		settled:                 settled,
+		activeOnPool:            activeOnPool,
+		pendingOnPool:           pending.byPool,
+		unassignedActiveByAgent: unassignedActiveByAgent,
+		pendingNamedByAgent:     pending.namedByAgent,
+		pendingOnPoolByAgent:    pending.byAgentPool,
+		agentPools:              make(map[types.NamespacedName]reviewPoolBudgetInfo),
+		agentOutstandingInRun:   agentOutstanding,
+		poolCreated:             make(map[types.NamespacedName]int),
+		now:                     now,
+	}, nil
+}
+
+func (s *reviewTaskBudgetSnapshot) budgetForAgent(
+	ctx context.Context,
+	r *RepositoryScanReconciler,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+) (int, types.NamespacedName) {
+	key := agentRefKey(defaultNamespace, agentRef)
+	info, ok := s.agentPools[key]
+	if !ok {
+		pool, prompts, lookupErr := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.allReviewTasks, s.runID, defaultNamespace, agentRef)
+		info = reviewPoolBudgetInfo{pool: pool, prompts: prompts, lookupErr: lookupErr}
+		s.agentPools[key] = info
+	}
+	if info.lookupErr {
+		return 0, types.NamespacedName{}
+	}
+	window := r.reviewTaskWindowForPool(info.prompts)
+	available := max(window-s.agentOutstandingInRun[key], 0)
+	available = min(available, max(s.perPlace*s.dispatch-(s.sharedActive+s.sharedCreated), 0))
+	scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
+	if info.prompts > 0 {
+		otherPoolNamed := max(s.pendingNamedByAgent[scope]-s.pendingOnPoolByAgent[scope][info.pool], 0)
+		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + otherPoolNamed + s.poolCreated[info.pool]
+		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
+	} else {
+		unassigned := s.unassignedActiveByAgent[scope] + s.pendingNamedByAgent[scope] + s.unassignedCreatedByAgent[scope]
+		available = min(available, max(window-unassigned, 0))
+	}
+	return available, info.pool
+}
+
+func (s *reviewTaskBudgetSnapshot) recordCreated(_ types.NamespacedName, defaultNamespace string, agentRef corev1alpha1.AgentReference, pool types.NamespacedName) {
+	key := agentRefKey(defaultNamespace, agentRef)
+	s.agentOutstandingInRun[key]++
+	s.sharedCreated++
+	if pool.Name != "" {
+		s.poolCreated[pool]++
+	} else {
+		scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
+		if s.unassignedCreatedByAgent == nil {
+			s.unassignedCreatedByAgent = make(map[reviewAgentScopeKey]int)
+		}
+		s.unassignedCreatedByAgent[scope]++
+	}
+}
+
 func (r *RepositoryScanReconciler) reviewRuntimePool(ctx context.Context, tasks []corev1alpha1.Task, runID string) (types.NamespacedName, int) {
 	if r.Client == nil {
 		return types.NamespacedName{}, 0
@@ -1421,6 +1789,9 @@ func (r *RepositoryScanReconciler) reviewRuntimePool(ctx context.Context, tasks 
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
 		pool := &corev1alpha1.RuntimePool{}
 		if err := r.Get(ctx, key, pool); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
 			return types.NamespacedName{}, 0
 		}
 		if pool.Status.Capacity.MaxRunningPrompts > 0 {
@@ -1489,37 +1860,84 @@ type createdTasks struct {
 }
 
 type createdTask struct {
-	at   time.Time
-	pool types.NamespacedName
+	at    time.Time
+	pool  types.NamespacedName
+	scope reviewAgentScopeKey
 }
 
 func (c *createdTasks) record(key, pool types.NamespacedName, now time.Time) {
+	c.recordForAgent(key, pool, reviewAgentScopeKey{}, now)
+}
+
+func (c *createdTasks) recordForAgent(key, pool types.NamespacedName, scope reviewAgentScopeKey, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.created == nil {
 		c.created = map[types.NamespacedName]createdTask{}
 	}
-	c.created[key] = createdTask{at: now, pool: pool}
+	c.created[key] = createdTask{at: now, pool: pool, scope: scope}
+}
+
+type createdPendingSnapshot struct {
+	unlisted          int
+	byPool            map[types.NamespacedName]int
+	unassignedByAgent map[reviewAgentScopeKey]int
+	namedByAgent      map[reviewAgentScopeKey]int
+	byAgentPool       map[reviewAgentScopeKey]map[types.NamespacedName]int
 }
 
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
+	snap := c.snapshotPending(settled, now)
+	if pool.Name == "" {
+		return snap.unlisted, 0
+	}
+	return snap.unlisted, snap.byPool[pool]
+}
+
+func (c *createdTasks) hasPoolReservation(key types.NamespacedName, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	unlisted, onPool := 0, 0
+	task, ok := c.created[key]
+	if !ok || now.Sub(task.at) > createdTaskCacheGrace {
+		return false
+	}
+	return task.pool.Name != ""
+}
+
+func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) createdPendingSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap := createdPendingSnapshot{
+		byPool:            make(map[types.NamespacedName]int),
+		unassignedByAgent: make(map[reviewAgentScopeKey]int),
+		namedByAgent:      make(map[reviewAgentScopeKey]int),
+		byAgentPool:       make(map[reviewAgentScopeKey]map[types.NamespacedName]int),
+	}
 	for key, task := range c.created {
 		done, listed := settled[key]
 		if done || now.Sub(task.at) > createdTaskCacheGrace {
 			delete(c.created, key)
 			continue
 		}
+		hasScope := task.scope.taskNamespace != "" && task.scope.agent.Name != ""
 		if !listed {
-			unlisted++
+			snap.unlisted++
+			if hasScope && task.pool.Name == "" {
+				snap.unassignedByAgent[task.scope]++
+			}
 		}
-		if pool.Name != "" && task.pool == pool {
-			onPool++
+		if task.pool.Name != "" {
+			snap.byPool[task.pool]++
+			if hasScope {
+				snap.namedByAgent[task.scope]++
+				if snap.byAgentPool[task.scope] == nil {
+					snap.byAgentPool[task.scope] = make(map[types.NamespacedName]int)
+				}
+				snap.byAgentPool[task.scope][task.pool]++
+			}
 		}
 	}
-	return unlisted, onPool
+	return snap
 }
 
 func outstandingReviewTasks(tasks []corev1alpha1.Task, runID string) int {
@@ -4329,7 +4747,14 @@ func (r *RepositoryScanReconciler) ensureReviewResultRetry(
 	if sourceTask.Status.Execution != nil {
 		retryPool = types.NamespacedName{Namespace: sourceTask.Namespace, Name: strings.TrimSpace(sourceTask.Status.Execution.RuntimePoolName)}
 	}
-	r.reviewTaskLedger().record(client.ObjectKeyFromObject(desired), retryPool, time.Now())
+	var retryScope reviewAgentScopeKey
+	if desired.Spec.AgentRef != nil {
+		retryScope = reviewAgentScopeKey{
+			taskNamespace: desired.Namespace,
+			agent:         agentRefKey(desired.Namespace, *desired.Spec.AgentRef),
+		}
+	}
+	r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(desired), retryPool, retryScope, time.Now())
 	if err := r.Create(ctx, desired); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return false, err
