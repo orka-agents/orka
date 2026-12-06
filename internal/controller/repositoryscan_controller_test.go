@@ -8083,6 +8083,11 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	if availFresh != 0 || poolFresh.Name != pool.Name {
 		t.Fatalf("fresh scan targeting full scout pool = (%d, %v), want (0, %s)", availFresh, poolFresh, pool.Name)
 	}
+
+	otherNSAvail, otherNSPool := freshSnap.budgetForAgent(ctx, reconciler, "team-other", agentRef)
+	if otherNSAvail == 0 || otherNSPool.Name != "" {
+		t.Fatalf("fresh scan in another namespace with same-named scout = (%d, %v), want non-zero budget and no cross-namespace pool match", otherNSAvail, otherNSPool)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
