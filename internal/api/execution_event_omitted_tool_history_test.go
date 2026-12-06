@@ -10,6 +10,7 @@ import (
 )
 
 func TestExecutionEventOmittedToolHistoryMatchesSQLiteDTO(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"upstream", "overflow", "multiple blocks", "metadata pending", "retained"} {
 		for _, title := range []string{"Inspect", ""} {
 			t.Run(mode+"/title="+title, func(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 )
 
 func TestDeletingACPTaskDefersPromptAttemptReclamationWhenStoreIsNotReady(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	controlStore := &promptAttemptReclaimControlStore{attempt: attempt, reclaimErr: store.ErrNotReady}
 	reconciler := &TaskReconciler{
@@ -40,6 +41,7 @@ func TestDeletingACPTaskDefersPromptAttemptReclamationWhenStoreIsNotReady(t *tes
 }
 
 func TestDeletingACPTaskReclaimsPromptAttemptsAfterFinalizationBarriers(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	controlStore := &promptAttemptReclaimControlStore{attempt: attempt, reclaimed: 2}
 	epochs := readyPromptAttemptReclaimEpochManager()
@@ -65,6 +67,7 @@ func TestDeletingACPTaskReclaimsPromptAttemptsAfterFinalizationBarriers(t *testi
 }
 
 func TestDeletingRestoredACPTaskUsesFrozenSourceIdentityForCleanup(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	sourceUID := task.UID
 	restoredUID := types.UID("99999999-8888-7777-6666-555555555555")
@@ -158,6 +161,7 @@ func TestDeletingRestoredACPTaskUsesFrozenSourceIdentityForCleanup(t *testing.T)
 }
 
 func TestDeletingACPTaskRejectsUnvalidatedMismatchedBindingUID(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	foreignUID := types.UID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 	binding := testACPExecuteBindingForDispatcher()
@@ -179,6 +183,7 @@ func TestDeletingACPTaskRejectsUnvalidatedMismatchedBindingUID(t *testing.T) {
 }
 
 func TestDeletingACPTaskStillUsesDurableCleanupStoreWhenACPAdmissionDisabled(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	controlStore := &promptAttemptReclaimControlStore{attempt: attempt, reclaimed: 1}
 	reconciler := &TaskReconciler{
@@ -199,6 +204,7 @@ func TestDeletingACPTaskStillUsesDurableCleanupStoreWhenACPAdmissionDisabled(t *
 }
 
 func TestDeletingACPTaskUsesStandaloneProjectionBeforeSessionBinding(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "unbound-session", Create: true, Append: true}
 	attempt.ExecutionState = store.PromptExecutionCancelled
@@ -221,6 +227,7 @@ func TestDeletingACPTaskUsesStandaloneProjectionBeforeSessionBinding(t *testing.
 }
 
 func TestACPTaskTimeoutRequiresAuthoritativeAttemptDiscovery(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
 		Phase: corev1alpha1.TaskPhaseCancelled,
 		Execution: &corev1alpha1.TaskExecutionStatus{
@@ -240,6 +247,7 @@ func TestACPTaskTimeoutRequiresAuthoritativeAttemptDiscovery(t *testing.T) {
 }
 
 func TestACPNoAttemptReclamationIgnoresUnboundSessionReference(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"InvalidWorkspace", "WorkspaceFailed"} {
 		t.Run(reason, func(t *testing.T) {
 			task := artifactRetentionTask()
@@ -267,6 +275,7 @@ func TestACPNoAttemptReclamationIgnoresUnboundSessionReference(t *testing.T) {
 }
 
 func TestACPQueuedTimeoutPreservesTerminalProjectionBarrier(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	task.Status.Execution.State = corev1alpha1.TaskExecutionStateCancelled
 	task.Status.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeCancelled
@@ -300,6 +309,7 @@ func TestACPQueuedTimeoutPreservesTerminalProjectionBarrier(t *testing.T) {
 }
 
 func TestDeletingACPTaskReclaimsPublisherCacheBeforeDurableArtifactsAndRetries(t *testing.T) {
+	t.Parallel()
 	task, attempt := promptAttemptReclaimFinalizerFixture(t)
 	task.Finalizers = []string{labels.TaskFinalizer}
 	publicationID := publicationIDForTask(task)

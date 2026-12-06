@@ -17,6 +17,7 @@ import (
 )
 
 func TestSecurityPatchDecorationPreservesEditedPublisherBody(t *testing.T) {
+	t.Parallel()
 	for _, edit := range []string{"append", "prepend", "replace description"} {
 		t.Run(edit, func(t *testing.T) {
 			var seenToken string
@@ -40,6 +41,7 @@ func TestSecurityPatchDecorationPreservesEditedPublisherBody(t *testing.T) {
 }
 
 func TestIngestPatchTaskBindsPublishedFileModes(t *testing.T) {
+	t.Parallel()
 	modeDiff := strings.Replace(testPatchFullDiff, "\n--- ", "\nold mode 100644\nnew mode 100755\n--- ", 1)
 	modified := repositoryScanCommitFileResponse{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}
 	added := repositoryScanCommitFileResponse{Filename: "app.py", Status: "added", Additions: 1, Patch: "@@ -0,0 +1 @@\n+safe()"}
@@ -93,6 +95,7 @@ func TestIngestPatchTaskBindsPublishedFileModes(t *testing.T) {
 }
 
 func TestIngestPatchTaskRetriesTransientPublishedDiffFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	server, response := newPatchCommitServerWithPullRequest(t, []repositoryScanCommitFileResponse{
@@ -114,6 +117,7 @@ func TestIngestPatchTaskRetriesTransientPublishedDiffFailure(t *testing.T) {
 }
 
 func TestSecurityPatchDecorationWithTaskPresentation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                                                                string
 		legacy, missingTitle, session, editedTitle, editedBody, explicitTitle, explicitBody bool

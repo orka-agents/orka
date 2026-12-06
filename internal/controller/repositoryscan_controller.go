@@ -3005,10 +3005,7 @@ func findingIdentityMatchScore(left, right *store.Finding) int {
 	if left == nil || right == nil || !findingCategoryMatches(left.Category, right.Category) || strings.TrimSpace(left.FilePath) == "" || left.FilePath != right.FilePath {
 		return 0
 	}
-	if findingHasEnclosingPrimaryEvidence(left) || findingHasEnclosingPrimaryEvidence(right) {
-		return 0
-	}
-	if !findingPrimaryEvidenceLocationsAgree(left, right) || findingPrimaryEvidenceSymbolsConflict(left, right) {
+	if findingEvidenceRulesOutIdentity(left, right) {
 		return 0
 	}
 	best := 0
@@ -3084,6 +3081,58 @@ func findingPrimaryEvidenceLocationsAgree(left, right *store.Finding) bool {
 		}
 	}
 	return false
+}
+
+func findingEvidenceRulesOutIdentity(left, right *store.Finding) bool {
+	return findingHasEnclosingPrimaryEvidence(left) || findingHasEnclosingPrimaryEvidence(right) ||
+		!findingPrimaryEvidenceLocationsAgree(left, right) ||
+		findingPrimaryEvidenceSymbolsConflict(left, right) ||
+		findingSinkEvidenceConflicts(left, right)
+}
+
+func findingSinkEvidenceConflicts(left, right *store.Finding) bool {
+	leftSinks, rightSinks := findingEvidenceWithRole(left, "sink"), findingEvidenceWithRole(right, "sink")
+	if len(leftSinks) == 0 || len(rightSinks) == 0 {
+		return false
+	}
+	for _, leftSink := range leftSinks {
+		for _, rightSink := range rightSinks {
+			if findingSinksAgree(leftSink, rightSink) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func findingSinksAgree(left, right store.FindingEvidenceRef) bool {
+	if left.Path != right.Path {
+		return false
+	}
+	if findingSinkSymbolsConflict(left.Symbol, right.Symbol) {
+		return false
+	}
+	return left.StartLine <= 0 || right.StartLine <= 0 || findingRangeGap(left, right) <= 5
+}
+
+func findingSinkSymbolsConflict(left, right string) bool {
+	left, right = findingSinkSymbolName(left), findingSinkSymbolName(right)
+	if left == "" || right == "" || left == right {
+		return false
+	}
+	return !strings.HasSuffix(left, "."+right) && !strings.HasSuffix(right, "."+left)
+}
+
+var findingSinkSymbolQualifiers = strings.NewReplacer("::", ".", "->", ".", "#", ".")
+
+func findingSinkSymbolName(symbol string) string {
+	symbol = strings.TrimSuffix(strings.TrimSpace(symbol), "()")
+	return findingSinkSymbolQualifiers.Replace(symbol)
+}
+
+func findingRangeGap(left, right store.FindingEvidenceRef) int {
+	leftEnd, rightEnd := max(left.StartLine, left.EndLine), max(right.StartLine, right.EndLine)
+	return max(0, max(left.StartLine, right.StartLine)-min(leftEnd, rightEnd))
 }
 
 func findingPrimaryEvidenceSymbolsConflict(left, right *store.Finding) bool {

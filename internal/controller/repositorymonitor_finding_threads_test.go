@@ -68,6 +68,7 @@ func (g *repositoryMonitorFindingThreadsGitHub) ServeHTTP(w http.ResponseWriter,
 }
 
 func TestRepositoryMonitorMarksFixedFindingThreads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	github := &repositoryMonitorFindingThreadsGitHub{t: t, currentHead: "moved99"}
 	server := httptest.NewServer(github)
@@ -155,6 +156,7 @@ func TestRepositoryMonitorMarksFixedFindingThreads(t *testing.T) {
 }
 
 func TestRepositoryMonitorRetriesFailedFindingThreadMarking(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	github := &repositoryMonitorFindingThreadsGitHub{t: t, currentHead: "newhead1", failPatches: 1}
 	server := httptest.NewServer(github)

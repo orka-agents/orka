@@ -40,6 +40,7 @@ func presentationTestPublisher(t *testing.T, supports bool, calls *atomic.Int32)
 }
 
 func TestPublisherPresentationCapabilityGatesExplicitOverrides(t *testing.T) {
+	t.Parallel()
 	for _, supports := range []bool{false, true} {
 		for _, field := range []string{"default", "title", "body"} {
 			t.Run(field+"/supported="+fmt.Sprint(supports), func(t *testing.T) {
@@ -74,6 +75,7 @@ func TestPublisherPresentationCapabilityGatesExplicitOverrides(t *testing.T) {
 }
 
 func TestTaskPresentationRejectsSensitivePromptBeforePublisherCalls(t *testing.T) {
+	t.Parallel()
 	fakeToken := "g" + "hp_" + strings.Repeat("NOTAREALSECRET", 3)
 	for _, line := range []string{"fix: remove " + fakeToken, strings.Repeat("x", publisher.MaxPullRequestTitleLength-3) + " " + fakeToken} {
 		var calls atomic.Int32
@@ -97,6 +99,7 @@ func TestTaskPresentationRejectsSensitivePromptBeforePublisherCalls(t *testing.T
 }
 
 func TestPresentationTextDoesNotRequestPullRequestCreation(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type:      corev1alpha1.TaskTypeAgent,
 		Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead, PRTitle: "Configured title", PRBody: "Configured body"},

@@ -28,6 +28,7 @@ import (
 )
 
 func TestSetupStaticFiles_IndexHTML(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -52,6 +53,7 @@ func TestSetupStaticFiles_IndexHTML(t *testing.T) {
 }
 
 func TestSetupStaticFiles_SPARoutes(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -90,6 +92,7 @@ func TestSetupStaticFiles_SPARoutes(t *testing.T) {
 }
 
 func TestSetupStaticFiles_Favicon(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -109,6 +112,7 @@ func TestSetupStaticFiles_Favicon(t *testing.T) {
 }
 
 func TestSetupStaticFiles_Assets(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -143,6 +147,7 @@ func TestSetupStaticFiles_Assets(t *testing.T) {
 }
 
 func TestSetupStaticFiles_DoesNotInterfereWithAPI(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -170,6 +175,7 @@ func TestSetupStaticFiles_DoesNotInterfereWithAPI(t *testing.T) {
 }
 
 func TestSetupStaticFiles_IndexContent(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -194,6 +200,7 @@ func TestSetupStaticFiles_IndexContent(t *testing.T) {
 }
 
 func TestSPAContentSecurityPolicyHashesInlineScripts(t *testing.T) {
+	t.Parallel()
 	inline := "\n      document.documentElement.classList.add('dark')\n    "
 	html := "<!doctype html><html><head>" +
 		"<script>" + strings.ReplaceAll(inline, "\n", "\r\n") + "</script>" +
@@ -253,6 +260,7 @@ func staticTestFS() fstest.MapFS {
 }
 
 func TestStaticFiles_CacheAndSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	server := newStaticTestServer(t, staticTestFS())
 	wantCSP := spaContentSecurityPolicy(staticTestFS()["index.html"].Data)
 
@@ -307,6 +315,7 @@ func TestStaticFiles_CacheAndSecurityHeaders(t *testing.T) {
 }
 
 func TestStaticFiles_MissingAssetIsNotFound(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/assets/index-stale.js", "/assets/nested/index-abc.js", "/assets"} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := newStaticTestServer(t, staticTestFS()).app.Test(httptest.NewRequest(http.MethodGet, path, nil))
@@ -330,6 +339,7 @@ func TestStaticFiles_MissingAssetIsNotFound(t *testing.T) {
 }
 
 func TestStaticFiles_EveryUIRouteIsRegistered(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(filepath.Join("..", "..", "ui", "src", "routes"))
 	if err != nil {
 		t.Fatalf("read UI routes: %v", err)
@@ -376,6 +386,7 @@ func TestStaticFiles_EveryUIRouteIsRegistered(t *testing.T) {
 }
 
 func TestStaticFiles_CompressionNegotiation(t *testing.T) {
+	t.Parallel()
 	distFS := staticTestFS()
 	server := newStaticTestServer(t, distFS)
 
@@ -434,6 +445,7 @@ func TestStaticFiles_CompressionNegotiation(t *testing.T) {
 }
 
 func TestSetupStaticFiles_EmbeddedFallbackHeaders(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -477,6 +489,7 @@ func newConfiguredTestServer(t *testing.T, config ServerConfig) *Server {
 }
 
 func TestSetupStaticFiles_DashboardDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	server := newConfiguredTestServer(t, ServerConfig{})
 
 	for _, path := range []string{"/", "/login", "/tasks", "/settings/connectors", "/some-ui-route", "/assets/main.js", "/favicon.svg"} {
@@ -517,6 +530,7 @@ func getConnectorCompletionPage(t *testing.T, server *Server, target string) (*h
 }
 
 func TestConnectorCompletionPage_WithoutDashboard(t *testing.T) {
+	t.Parallel()
 	server := newConfiguredTestServer(t, ServerConfig{Connectors: ConnectorConfig{Enabled: true}})
 
 	resp, body := getConnectorCompletionPage(t, server, connectorSettingsPath+"?status=pending&connection=github-abc123&namespace=team-a")
@@ -548,6 +562,7 @@ func TestConnectorCompletionPage_WithoutDashboard(t *testing.T) {
 }
 
 func TestConnectorCompletionPage_ShowsOnlyValidatedQueryValues(t *testing.T) {
+	t.Parallel()
 	server := newConfiguredTestServer(t, ServerConfig{Connectors: ConnectorConfig{Enabled: true}})
 
 	_, body := getConnectorCompletionPage(t, server, connectorSettingsPath+
@@ -568,6 +583,7 @@ func TestConnectorCompletionPage_ShowsOnlyValidatedQueryValues(t *testing.T) {
 }
 
 func TestConnectorCompletionPage_DashboardOwnsThePath(t *testing.T) {
+	t.Parallel()
 	server := newConfiguredTestServer(t, ServerConfig{DashboardEnabled: true, Connectors: ConnectorConfig{Enabled: true}})
 
 	index, ok := embeddedSPAIndexPage()

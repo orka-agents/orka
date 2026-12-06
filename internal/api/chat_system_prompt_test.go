@@ -27,24 +27,8 @@ import (
 	chattools "github.com/orka-agents/orka/internal/tools"
 )
 
-func TestNewSystemPromptBuilder(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	b := NewSystemPromptBuilder(c, "test-ns", ACPRuntimeAvailability{})
-	if b == nil {
-		t.Fatal("expected non-nil builder")
-	}
-	if b.namespace != "test-ns" {
-		t.Errorf("namespace = %q, want %q", b.namespace, "test-ns")
-	}
-	if b.client == nil {
-		t.Error("expected non-nil client")
-	}
-}
-
 func TestBuildIdentitySection(t *testing.T) {
+	t.Parallel()
 	s := buildIdentitySection()
 	if !strings.Contains(s, "<identity>") {
 		t.Error("missing <identity> tag")
@@ -58,6 +42,7 @@ func TestBuildIdentitySection(t *testing.T) {
 }
 
 func TestBuildCapabilitiesSection(t *testing.T) {
+	t.Parallel()
 	s := buildCapabilitiesSection()
 	if !strings.Contains(s, "<capabilities>") {
 		t.Error("missing <capabilities> tag")
@@ -71,6 +56,7 @@ func TestBuildCapabilitiesSection(t *testing.T) {
 }
 
 func TestBuildBehaviorSection(t *testing.T) {
+	t.Parallel()
 	s := buildBehaviorSection()
 	if !strings.Contains(s, "<behavior>") {
 		t.Error("missing <behavior> tag")
@@ -84,6 +70,7 @@ func TestBuildBehaviorSection(t *testing.T) {
 }
 
 func TestBuildToolCallStyleSection(t *testing.T) {
+	t.Parallel()
 	s := buildToolCallStyleSection()
 	if !strings.Contains(s, "<tool_call_style>") {
 		t.Error("missing <tool_call_style> tag")
@@ -94,6 +81,7 @@ func TestBuildToolCallStyleSection(t *testing.T) {
 }
 
 func TestBuildTaskTypesSection(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		wantImages    bool
@@ -143,6 +131,7 @@ func TestBuildTaskTypesSection(t *testing.T) {
 }
 
 func TestBuildValidationSection(t *testing.T) {
+	t.Parallel()
 	s := buildValidationSection()
 	for _, want := range []string{
 		"<validation>",
@@ -167,6 +156,7 @@ func TestBuildValidationSection(t *testing.T) {
 }
 
 func TestBuildCoordinationSection(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		wantLen  bool
@@ -208,6 +198,7 @@ func TestBuildCoordinationSection(t *testing.T) {
 }
 
 func TestBuildSchedulingSection(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		wantLen bool
@@ -235,6 +226,7 @@ func TestBuildSchedulingSection(t *testing.T) {
 }
 
 func TestBuildRulesSection(t *testing.T) {
+	t.Parallel()
 	s := buildRulesSection()
 	if !strings.Contains(s, "<rules>") {
 		t.Error("missing <rules> tag")
@@ -264,6 +256,7 @@ func TestBuildRulesSection(t *testing.T) {
 }
 
 func TestBuildExamplesSection(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		wantLen bool
@@ -291,6 +284,7 @@ func TestBuildExamplesSection(t *testing.T) {
 }
 
 func TestFormatAgent(t *testing.T) {
+	t.Parallel()
 	boolTrue := true
 	boolFalse := false
 
@@ -435,6 +429,7 @@ func TestFormatAgent(t *testing.T) {
 
 //nolint:gocyclo // Table-driven subtests cover the complete dynamic prompt inventory.
 func TestBuildDynamicContext(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -652,6 +647,7 @@ func TestBuildDynamicContext(t *testing.T) {
 }
 
 func TestBuildSystemPrompt(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -801,6 +797,7 @@ func TestBuildSystemPrompt(t *testing.T) {
 }
 
 func TestBuildDynamicContextSkillListError(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -827,6 +824,7 @@ func TestBuildDynamicContextSkillListError(t *testing.T) {
 }
 
 func TestBuildSystemPromptDistinguishesWorkerCatalogFromChatTools(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(
 		&corev1alpha1.Tool{
 			ObjectMeta: metav1.ObjectMeta{Name: "namespace-tool", Namespace: "default"},
@@ -893,6 +891,7 @@ func TestBuildSystemPromptDistinguishesWorkerCatalogFromChatTools(t *testing.T) 
 }
 
 func TestBuildSystemPromptActionMandateIncludesPRMonitor(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	for _, tt := range []struct {
 		name         string
@@ -937,6 +936,7 @@ func TestBuildSystemPromptActionMandateIncludesPRMonitor(t *testing.T) {
 }
 
 func TestBuildSystemPromptActionMandateCoversRegisteredCreators(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	for _, name := range chattools.ChatToolNames() {
 		if !strings.HasPrefix(name, "create_") {
@@ -957,6 +957,7 @@ func TestBuildSystemPromptActionMandateCoversRegisteredCreators(t *testing.T) {
 }
 
 func TestBuildSystemPromptLimitsGuidanceToAvailableChatTools(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	full, err := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{}).BuildSystemPrompt(context.Background(), "")
 	if err != nil {
@@ -993,6 +994,7 @@ func TestBuildSystemPromptLimitsGuidanceToAvailableChatTools(t *testing.T) {
 }
 
 func TestBuildSystemPromptKeepsGuidanceForEachOfferedTaskTool(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	build := func(allowed ...string) string {
 		b := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{})
@@ -1049,6 +1051,7 @@ func TestBuildSystemPromptKeepsGuidanceForEachOfferedTaskTool(t *testing.T) {
 }
 
 func TestPromptPartsDeclareTheChatToolsTheyName(t *testing.T) {
+	t.Parallel()
 	for section, parts := range promptSections() {
 		for i, part := range parts {
 			for _, name := range chattools.ChatToolNames() {
@@ -1064,6 +1067,7 @@ func TestPromptPartsDeclareTheChatToolsTheyName(t *testing.T) {
 }
 
 func TestBuildSystemPromptKeepsGeneralRulesForScopedCallers(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	b := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{})
 	b.SetAvailableChatTools([]string{"list_agents", "list_tasks"})
@@ -1089,6 +1093,7 @@ func TestBuildSystemPromptKeepsGeneralRulesForScopedCallers(t *testing.T) {
 }
 
 func TestBuildSystemPromptKeepsSingleCreatorRouting(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"create_ai_task", "create_container_task", "create_agent_task"} {
 		t.Run(tool, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
@@ -1115,6 +1120,7 @@ func TestBuildSystemPromptKeepsSingleCreatorRouting(t *testing.T) {
 }
 
 func TestSystemPromptChatProviderMustBeVisible(t *testing.T) {
+	t.Parallel()
 	for _, visible := range []bool{false, true} {
 		t.Run(fmt.Sprint(visible), func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
@@ -1137,6 +1143,7 @@ func TestSystemPromptChatProviderMustBeVisible(t *testing.T) {
 }
 
 func TestScopedAIProviderGuidanceKeepsExplicitOverrides(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	b := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{})
 	b.SetAvailableChatTools([]string{"create_ai_task"})
@@ -1152,6 +1159,7 @@ func TestScopedAIProviderGuidanceKeepsExplicitOverrides(t *testing.T) {
 }
 
 func TestSystemPromptAgentProviderPrecedence(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	prompt, err := NewSystemPromptBuilder(c, "default", ACPRuntimeAvailability{}).BuildSystemPrompt(context.Background(), "")
 	if err != nil {
@@ -1176,6 +1184,7 @@ func TestSystemPromptAgentProviderPrecedence(t *testing.T) {
 }
 
 func TestSystemPromptCoordinatorCreationRequiresCreateAgent(t *testing.T) {
+	t.Parallel()
 	for _, canCreate := range []bool{false, true} {
 		t.Run(fmt.Sprint(canCreate), func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
@@ -1202,6 +1211,7 @@ func TestSystemPromptCoordinatorCreationRequiresCreateAgent(t *testing.T) {
 }
 
 func TestSystemPromptAgentTaskExamplesMatchSchema(t *testing.T) {
+	t.Parallel()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	var schema map[string]any
 	if err := json.Unmarshal((&chattools.CreateAgentTaskTool{}).Parameters(), &schema); err != nil {

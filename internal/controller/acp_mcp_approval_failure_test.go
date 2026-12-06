@@ -81,6 +81,7 @@ func (f *mcpApprovalFixture) approval() approvals.Approval {
 }
 
 func TestMCPApprovalDefiniteToolFailureSettlesFailedWithSummary(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	const summary = "GitHub refused the request (HTTP 403): Resource not accessible by integration"
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
@@ -142,6 +143,7 @@ func TestMCPApprovalDefiniteToolFailureSettlesFailedWithSummary(t *testing.T) {
 }
 
 func TestMCPApprovalUncertainToolFailureStaysUnknownAndIsLogged(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 		f.count.Add(1)
@@ -169,6 +171,7 @@ func TestMCPApprovalUncertainToolFailureStaysUnknownAndIsLogged(t *testing.T) {
 }
 
 func TestCustomToolNoEffectError(t *testing.T) {
+	t.Parallel()
 	attempted := func(err error) error { return workerexecutor.ToolRequestAttemptedError{Err: err} }
 	status := func(code int) error {
 		return workerexecutor.ToolHTTPStatusError{StatusCode: code, Err: fmt.Errorf("tool returned HTTP %d: upstream body", code)}
@@ -207,6 +210,7 @@ func TestCustomToolNoEffectError(t *testing.T) {
 }
 
 func TestAcpApprovalFailureSummaryRedactsBeforeBounding(t *testing.T) {
+	t.Parallel()
 	const exposed = "https://user:pa"
 	padding := strings.Repeat("x", acpPromptFailureMessageLimit-len("token=")-len(approvalFailureTestToken)-2-len(exposed))
 	summary := "token=" + approvalFailureTestToken + " " + padding + " https://user:password-value@example.com/hook"
@@ -239,6 +243,7 @@ func connectionRequiredRefusal(t *testing.T, reason string) *acpMCPRefusedWithou
 const expiredLinkReason = "Azure is not linked for the person who asked. They need to run `orka connect azure -n team-a`, then run this Task again"
 
 func TestMCPApprovalExpiredLinkFailsWithoutEffect(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 		f.count.Add(1)
@@ -267,6 +272,7 @@ func TestMCPApprovalExpiredLinkFailsWithoutEffect(t *testing.T) {
 }
 
 func TestMCPApprovalResponseLookingLikeARefusalIsNoProofOfNoEffect(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	refusal := connectionRequiredRefusal(t, "Reconnect your account")
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
@@ -300,6 +306,7 @@ func (s approvalFailedReceiptFaultStore) TransitionExternalEffect(ctx context.Co
 }
 
 func TestMCPApprovalRefusalWhoseReceiptFailsIsNeverSucceeded(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.Effects = approvalFailedReceiptFaultStore{ExternalEffectStore: f.broker.Effects, failed: &atomic.Bool{}}
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {

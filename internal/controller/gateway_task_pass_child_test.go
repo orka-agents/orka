@@ -130,6 +130,7 @@ func newGatewayPassChild(t *testing.T, r *TaskReconciler, parent *corev1alpha1.T
 }
 
 func TestGatewayTaskPassChildInheritance(t *testing.T) {
+	t.Parallel()
 	g := &childPassGateway{bindings: map[string]childPassRequest{}}
 	server := httptest.NewTLSServer(http.HandlerFunc(g.serve))
 	defer server.Close()
