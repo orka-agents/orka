@@ -468,6 +468,33 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 		t.Fatalf("expected poc_skipped receipt after validation re-ingestion to fail closed instead of dropping PoC gate, got plans=%#v problem=%q", plans, problem)
 	}
 
+	noPoCArtifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Re-validated without repeating PoC",
+	}
+	priorVerifiedFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)}
+	preserveVerifiedPoCAcrossRevalidation(priorVerifiedFinding, noPoCArtifact)
+	if noPoCArtifact.PoC == nil || noPoCArtifact.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected controller-verified PoC to be preserved across no-PoC revalidation, got %#v", noPoCArtifact.PoC)
+	}
+	preservedReceipt := preservedValidationPoCVerification(scan, priorVerifiedFinding, noPoCArtifact)
+	if preservedReceipt == nil || preservedReceipt.Status != pocVerifyStatusVerified {
+		t.Fatalf("expected preserved PoC verification receipt across no-PoC revalidation, got %#v", preservedReceipt)
+	}
+	noPoCArtifact.PoCVerification = preservedReceipt
+	noPoCJSON, err := json.Marshal(noPoCArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pocOnlyScan := scan.DeepCopy()
+	pocOnlyScan.Spec.PatchVerification = nil
+	plans, problem = effectivePatchVerificationPlans(pocOnlyScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(noPoCJSON)})
+	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected PoC-only scan to retain fail->pass PoC plan after no-PoC revalidation, got plans=%#v problem=%q", plans, problem)
+	}
+
 	whitespaceScan := scan.DeepCopy()
 	whitespaceScan.Spec.PoCExecution.SandboxWorkspaceClassRef = &corev1alpha1.WorkspaceClassReference{Name: "   "}
 	wsExec := repositoryScanValidationExecution(whitespaceScan)

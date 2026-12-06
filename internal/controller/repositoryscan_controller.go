@@ -5105,6 +5105,7 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
+			preserveVerifiedPoCAcrossRevalidation(finding, artifact)
 			if existing := preservedValidationPoCVerification(scan, finding, artifact); existing != nil {
 				artifact.PoCVerification = existing
 			} else {
