@@ -119,6 +119,31 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 	return "sha256:" + hex.EncodeToString(sum[:8])
 }
 
+func preserveVerifiedPoCAcrossRevalidation(finding *store.Finding, artifact *security.ValidationArtifact) {
+	if finding == nil || artifact == nil || artifact.PoC != nil || strings.TrimSpace(finding.ValidationJSON) == "" {
+		return
+	}
+	if strings.TrimSpace(artifact.Status) != findingValidationStatusValidated {
+		return
+	}
+	var prior security.ValidationArtifact
+	if err := json.Unmarshal([]byte(finding.ValidationJSON), &prior); err != nil {
+		return
+	}
+	if prior.PoC == nil || prior.PoCVerification == nil || strings.TrimSpace(prior.PoCVerification.Status) != pocVerifyStatusVerified {
+		return
+	}
+	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
+		return
+	}
+	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(finding.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
+		return
+	}
+	copied := *prior.PoC
+	artifact.PoC = &copied
+}
+
 func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, finding *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
 	if finding == nil || artifact == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
 		return nil
