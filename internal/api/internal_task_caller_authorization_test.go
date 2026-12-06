@@ -24,6 +24,7 @@ import (
 )
 
 func TestInternalTaskCallerRejectsRecreatedWorkloadIdentity(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 
 	t.Run("pod UID", func(t *testing.T) {
@@ -115,7 +116,8 @@ func TestInternalTaskCallerRejectsRecreatedWorkloadIdentity(t *testing.T) {
 	})
 }
 
-func TestInternalTaskScopedHandlersRequireActiveOwningWorker(t *testing.T) { //nolint:gocyclo // One matrix proves the shared authorization boundary.
+func TestInternalTaskScopedHandlersRequireActiveOwningWorker(t *testing.T) {
+	t.Parallel() //nolint:gocyclo // One matrix proves the shared authorization boundary.
 	scheme := internalCallerAuthScheme(t)
 	coordinatorA := internalCallerAuthTaskObject("coordinator-a", "coordinator-a-uid", "", "", "")
 	coordinatorB := internalCallerAuthTaskObject("coordinator-b", "coordinator-b-uid", "", "", "")
@@ -202,6 +204,7 @@ func TestInternalTaskScopedHandlersRequireActiveOwningWorker(t *testing.T) { //n
 }
 
 func TestInternalCallerAuthorizationUsesAPIReader(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	currentTask := internalCallerAuthTaskObject("task-a", "current-task-uid", "current-job", "", "")
 	currentJob := internalCallerAuthJob(currentTask, "current-job", "current-job-uid")
@@ -320,6 +323,7 @@ func requireInternalForbidden(t *testing.T, err error) {
 }
 
 func TestActiveInternalWorkerTaskPhases(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		phase   corev1alpha1.TaskPhase

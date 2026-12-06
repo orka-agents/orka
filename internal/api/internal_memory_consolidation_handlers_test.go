@@ -111,6 +111,7 @@ func (f consolidationFixture) seedSessions(t *testing.T, count int) {
 }
 
 func TestMemoryConsolidationRunProposesValidatedOperations(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	for _, id := range []string{"mem-a", "mem-b"} {
@@ -167,6 +168,7 @@ func TestMemoryConsolidationRunProposesValidatedOperations(t *testing.T) {
 }
 
 func TestMemoryConsolidationDryRunCreatesNoProposals(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{})
 	f.seedSessions(t, 5)
 	var begin memoryconsolidation.BeginResponse
@@ -184,6 +186,7 @@ func TestMemoryConsolidationDryRunCreatesNoProposals(t *testing.T) {
 }
 
 func TestMemoryConsolidationSkipsWithoutEnoughSessions(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{})
 	f.seedSessions(t, 2)
 	var begin memoryconsolidation.BeginResponse
@@ -201,12 +204,14 @@ func TestMemoryConsolidationSkipsWithoutEnoughSessions(t *testing.T) {
 }
 
 func TestMemoryConsolidationRoutesRefuseOtherTasks(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, nil)
 	require.Equal(t, http.StatusForbidden, f.post(t, "begin", struct{}{}, nil))
 	require.Equal(t, http.StatusForbidden, f.post(t, "complete", memoryconsolidation.Submission{}, nil))
 }
 
 func TestMemoryConsolidationRefusesASecondRunningRun(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	now := time.Now().UTC()
@@ -218,6 +223,7 @@ func TestMemoryConsolidationRefusesASecondRunningRun(t *testing.T) {
 }
 
 func TestMemoryConsolidationValidatesAgainstWhatTheRunRead(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	for _, id := range []string{"mem-a", "mem-b", "mem-c"} {
@@ -250,6 +256,7 @@ func TestMemoryConsolidationValidatesAgainstWhatTheRunRead(t *testing.T) {
 }
 
 func TestMemoryConsolidationAbandonedRunCannotResumeOrComplete(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	var begin memoryconsolidation.BeginResponse
@@ -265,6 +272,7 @@ func TestMemoryConsolidationAbandonedRunCannotResumeOrComplete(t *testing.T) {
 }
 
 func TestMemoryConsolidationRefusesARevokedWorker(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	var begun memoryconsolidation.BeginResponse
@@ -287,6 +295,7 @@ func TestMemoryConsolidationRefusesARevokedWorker(t *testing.T) {
 }
 
 func TestMemoryConsolidationBeginsAgainAfterTheCursorMoved(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		refusals int
 		status   int
@@ -310,6 +319,7 @@ func TestMemoryConsolidationBeginsAgainAfterTheCursorMoved(t *testing.T) {
 }
 
 func TestMemoryConsolidationRefusesAResultWithoutOperations(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, nil))
@@ -326,6 +336,7 @@ func TestMemoryConsolidationRefusesAResultWithoutOperations(t *testing.T) {
 }
 
 func TestMemoryConsolidationRedactsTheProposalsItCreates(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	require.Equal(t, http.StatusOK, f.post(t, "begin", struct{}{}, nil))
@@ -347,6 +358,7 @@ func TestMemoryConsolidationRedactsTheProposalsItCreates(t *testing.T) {
 }
 
 func TestMemoryConsolidationReportsAWindowCutPastMaxLookback(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	old := time.Now().UTC().Add(-memoryconsolidation.MaxLookback - 48*time.Hour).Truncate(time.Second)
@@ -370,6 +382,7 @@ func TestMemoryConsolidationReportsAWindowCutPastMaxLookback(t *testing.T) {
 }
 
 func TestMemoryConsolidationDoesNotRepeatAnOpenProposal(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose, MinNewSessions: new(int32(1))})
 	f.seedSessions(t, 1)
 	for _, id := range []string{"mem-a", "mem-b", "mem-c", "mem-d"} {
@@ -409,6 +422,7 @@ func TestMemoryConsolidationDoesNotRepeatAnOpenProposal(t *testing.T) {
 }
 
 func TestMemoryConsolidationReportsALaterProposalReloadThatReachedItsLimit(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{MinNewSessions: new(int32(1))})
 	f.seedSessions(t, 1)
 	var begin memoryconsolidation.BeginResponse
@@ -424,6 +438,7 @@ func TestMemoryConsolidationReportsALaterProposalReloadThatReachedItsLimit(t *te
 }
 
 func TestMemoryConsolidationDoesNotCoverAProposalReviewedWhileItRan(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose, MinNewSessions: new(int32(1))})
 	f.seedSessions(t, 1)
 	require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: "mem-go", Namespace: "default", Content: "Use Go 1.24."}))
@@ -445,6 +460,7 @@ func TestMemoryConsolidationDoesNotCoverAProposalReviewedWhileItRan(t *testing.T
 }
 
 func TestMemoryConsolidationSubmissionCannotSetServerOwnedFields(t *testing.T) {
+	t.Parallel()
 	f := newConsolidationFixture(t, &corev1alpha1.MemoryConsolidationSpec{Mode: corev1alpha1.MemoryConsolidationPropose})
 	f.seedSessions(t, 5)
 	for _, id := range []string{"mem-a", "mem-b"} {

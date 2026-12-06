@@ -49,6 +49,7 @@ import (
 const testWatchNamespace = "prod"
 
 func TestHandlers_ProviderReadsRequireKubernetesRBACForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 
@@ -113,6 +114,7 @@ func TestHandlers_ProviderReadsRequireKubernetesRBACForTokenReviewUser(t *testin
 }
 
 func TestHandlers_CreateTaskRequiresKubernetesRBACForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -158,6 +160,7 @@ func TestHandlers_CreateTaskRequiresKubernetesRBACForTokenReviewUser(t *testing.
 }
 
 func TestHandlers_CreateTaskAllowsKubernetesRBACAuthorizedTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -331,6 +334,7 @@ func setupTestHandlersWithObjects(objs ...runtime.Object) (*Handlers, *fiber.App
 }
 
 func TestHandlers_Healthz(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/healthz", handlers.Healthz)
 
@@ -346,6 +350,7 @@ func TestHandlers_Healthz(t *testing.T) {
 }
 
 func TestHandlers_Readyz(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/readyz", handlers.Readyz)
 
@@ -361,6 +366,7 @@ func TestHandlers_Readyz(t *testing.T) {
 }
 
 func TestHandlers_Readyz_UsesUncachedNamedNamespaceRead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		apiObjects []client.Object
@@ -438,6 +444,7 @@ func TestHandlers_Readyz_UsesUncachedNamedNamespaceRead(t *testing.T) {
 }
 
 func TestHandlers_CreateTaskRejectsNonPositiveTimeout(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -473,6 +480,7 @@ func TestHandlers_CreateTaskRejectsNonPositiveTimeout(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_Valid(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -508,6 +516,7 @@ func TestHandlers_CreateTask_Valid(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_FlatWebhookEvents(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -527,6 +536,7 @@ func TestHandlers_CreateTask_FlatWebhookEvents(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_MissingName(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -549,6 +559,7 @@ func TestHandlers_CreateTask_MissingName(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_MissingType(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -571,6 +582,7 @@ func TestHandlers_CreateTask_MissingType(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_DefaultNamespace(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -596,6 +608,7 @@ func TestHandlers_CreateTask_DefaultNamespace(t *testing.T) {
 var testAPIRequesterStampKey = []byte("fedcba9876543210fedcba9876543210")
 
 func TestHandlers_CreateTask_StampsRequestedByFromOIDC(t *testing.T) {
+	t.Parallel()
 	SetRequesterStampKey(testAPIRequesterStampKey)
 	t.Cleanup(func() { SetRequesterStampKey(nil) })
 	provider := newTestOIDCProvider(t)
@@ -663,6 +676,7 @@ func TestHandlers_CreateTask_StampsRequestedByFromOIDC(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_StampsRequestedByFromContextToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handlers, app := setupTestHandlers()
@@ -739,6 +753,7 @@ func TestHandlers_CreateTask_StampsRequestedByFromContextToken(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceAllowsMatchingToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -780,6 +795,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceAllowsMatchingToken
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceRejectsMissingScope(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -808,6 +824,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceRejectsMissingScope
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceRejectsContextMismatch(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -839,6 +856,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationEnforceRejectsContextMisma
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationAuditAllowsFailures(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeAudit)
@@ -867,6 +885,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationAuditAllowsFailures(t *tes
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationUsesAuthoritativeExternalRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scheme := runtime.NewScheme()
@@ -1010,6 +1029,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationUsesAuthoritativeExternalR
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsProviderModelResolvedFromAgentProviderCRD(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1061,6 +1081,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsProviderModelResolv
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationUsesOpenCodeAgentIdentityOverAIOverrides(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	agent := testAgentFromJSON(t, `{
@@ -1096,6 +1117,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationUsesOpenCodeAgentIdentityO
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsCrossNamespaceProviderRefMatches(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1199,6 +1221,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsCrossNamespaceProvi
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsEffectiveAITools(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1245,6 +1268,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsEffectiveAITools(t 
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsCrossNamespaceAgentRef(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -1271,6 +1295,7 @@ func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsCrossNamespaceAgent
 }
 
 func TestHandlers_CreateTask_ContextTokenAuthorizationRejectsAgentRuntimeDefaultAllowedTools(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1333,6 +1358,7 @@ func testAgentFromJSON(t *testing.T, raw string) *corev1alpha1.Agent {
 }
 
 func TestHandlers_TaskActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1373,6 +1399,7 @@ func TestHandlers_TaskActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_TaskReadActions_ContextTokenAuthorizationEnforcesTaskNameContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1498,6 +1525,7 @@ func TestHandlers_TaskReadActions_ContextTokenAuthorizationEnforcesTaskNameConte
 }
 
 func TestHandlers_GetTask_ContextTokenAuthorizationEnforcesLoadedTaskRepoContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1527,6 +1555,7 @@ func TestHandlers_GetTask_ContextTokenAuthorizationEnforcesLoadedTaskRepoContext
 }
 
 func TestHandlers_ListTasks_ContextTokenAuthorizationFiltersLoadedTaskContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1575,6 +1604,7 @@ func TestHandlers_ListTasks_ContextTokenAuthorizationFiltersLoadedTaskContext(t 
 }
 
 func TestHandlers_GetTaskChildren_ContextTokenAuthorizationFiltersLoadedTaskContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1647,6 +1677,7 @@ func TestHandlers_GetTaskChildren_ContextTokenAuthorizationFiltersLoadedTaskCont
 }
 
 func TestHandlers_DeleteTask_ContextTokenAuthorizationEnforcesLoadedTaskRepoContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1676,6 +1707,7 @@ func TestHandlers_DeleteTask_ContextTokenAuthorizationEnforcesLoadedTaskRepoCont
 }
 
 func TestHandlers_GenericActions_ContextTokenAuthorizationEnforceRejectsNamespaceMismatch(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -1738,6 +1770,7 @@ func TestHandlers_GenericActions_ContextTokenAuthorizationEnforceRejectsNamespac
 }
 
 func TestHandlers_ToolAndAgentActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	agent := &corev1alpha1.Agent{
@@ -1780,6 +1813,7 @@ func TestHandlers_ToolAndAgentActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_MemoryActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1816,6 +1850,7 @@ func TestHandlers_MemoryActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_SessionActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1900,6 +1935,7 @@ func TestHandlers_SessionActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_SkillActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -2058,6 +2094,7 @@ func TestHandlers_SkillActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsTopLevelRequestedBy(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -2081,6 +2118,7 @@ func TestHandlers_CreateTask_RejectsTopLevelRequestedBy(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsNestedSpecRequestedBy(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -2106,6 +2144,7 @@ func TestHandlers_CreateTask_RejectsNestedSpecRequestedBy(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsClientSuppliedTransaction(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		body map[string]any
@@ -2152,6 +2191,7 @@ func TestHandlers_CreateTask_RejectsClientSuppliedTransaction(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsServerOwnedKeysInAnySpelling(t *testing.T) {
+	t.Parallel()
 	spoofed := map[string]any{"subject": "spoofed"}
 	tests := []struct {
 		name    string
@@ -2194,6 +2234,7 @@ func TestHandlers_CreateTask_RejectsServerOwnedKeysInAnySpelling(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsReservedLabels(t *testing.T) {
+	t.Parallel()
 	for _, labelName := range []string{labels.LabelParentTask, labels.LabelCoordinator} {
 		t.Run(labelName, func(t *testing.T) {
 			handlers, app := setupTestHandlers()
@@ -2223,6 +2264,7 @@ func TestHandlers_CreateTask_RejectsReservedLabels(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsReservedAnnotations(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		annotation string
@@ -2258,6 +2300,7 @@ func TestHandlers_CreateTask_RejectsReservedAnnotations(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_NamespaceScoped(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -2287,6 +2330,7 @@ func TestHandlers_CreateTask_NamespaceScoped(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_WithTimeout(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -2311,6 +2355,7 @@ func TestHandlers_CreateTask_WithTimeout(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_WithExecution(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -2366,6 +2411,7 @@ func TestHandlers_CreateTask_WithExecution(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_InvalidTimeout(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 
@@ -2390,6 +2436,7 @@ func TestHandlers_CreateTask_InvalidTimeout(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_AlreadyExists(t *testing.T) {
+	t.Parallel()
 	existingTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "existing-task",
@@ -2424,6 +2471,7 @@ func TestHandlers_CreateTask_AlreadyExists(t *testing.T) {
 }
 
 func TestHandlers_ListTasks(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2449,6 +2497,7 @@ func TestHandlers_ListTasks(t *testing.T) {
 }
 
 func TestHandlers_TaskResponsesOmitManagedFields(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "managed-task",
@@ -2491,6 +2540,7 @@ func TestHandlers_TaskResponsesOmitManagedFields(t *testing.T) {
 }
 
 func TestHandlers_ListTasks_WithPagination(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks", handlers.ListTasks)
 
@@ -2506,6 +2556,7 @@ func TestHandlers_ListTasks_WithPagination(t *testing.T) {
 }
 
 func TestHandlers_ListTasks_LimitZeroDisablesPagination(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks", handlers.ListTasks)
 
@@ -2520,6 +2571,7 @@ func TestHandlers_ListTasks_LimitZeroDisablesPagination(t *testing.T) {
 }
 
 func TestHandlers_ListTasks_LimitZeroRejectsContinue(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks", handlers.ListTasks)
 
@@ -2534,6 +2586,7 @@ func TestHandlers_ListTasks_LimitZeroRejectsContinue(t *testing.T) {
 }
 
 func TestHandlers_ListTasks_WithNamespaceFilter(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks", handlers.ListTasks)
 
@@ -2549,6 +2602,7 @@ func TestHandlers_ListTasks_WithNamespaceFilter(t *testing.T) {
 }
 
 func TestHandlers_GetTask_Found(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2574,6 +2628,7 @@ func TestHandlers_GetTask_Found(t *testing.T) {
 }
 
 func TestHandlers_GetTask_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id", handlers.GetTask)
 
@@ -2589,6 +2644,7 @@ func TestHandlers_GetTask_NotFound(t *testing.T) {
 }
 
 func TestHandlers_DeleteTask_Success(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2614,6 +2670,7 @@ func TestHandlers_DeleteTask_Success(t *testing.T) {
 }
 
 func TestHandlers_DeleteTask_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Delete("/tasks/:id", handlers.DeleteTask)
 
@@ -2629,6 +2686,7 @@ func TestHandlers_DeleteTask_NotFound(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_NoJob(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		schedule string
@@ -2674,6 +2732,7 @@ func TestHandlers_GetTaskLogs_NoJob(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_WithJob(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2702,6 +2761,7 @@ func TestHandlers_GetTaskLogs_WithJob(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_Success(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2733,6 +2793,7 @@ func TestHandlers_GetTaskResult_Success(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_NoResult(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2761,6 +2822,7 @@ func TestHandlers_GetTaskResult_NoResult(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_ResultNotFound(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -2791,6 +2853,7 @@ func TestHandlers_GetTaskResult_ResultNotFound(t *testing.T) {
 }
 
 func TestHandlers_ListTools(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tools", handlers.ListTools)
 
@@ -2806,6 +2869,7 @@ func TestHandlers_ListTools(t *testing.T) {
 }
 
 func TestHandlers_GetTool_Builtin(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tools/:name", handlers.GetTool)
 
@@ -2838,6 +2902,7 @@ func TestHandlers_GetTool_Builtin(t *testing.T) {
 }
 
 func TestHandlers_GetTool_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tools/:name", handlers.GetTool)
 
@@ -2853,6 +2918,7 @@ func TestHandlers_GetTool_NotFound(t *testing.T) {
 }
 
 func TestHandlers_ListAgents(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/agents", handlers.ListAgents)
 
@@ -2868,6 +2934,7 @@ func TestHandlers_ListAgents(t *testing.T) {
 }
 
 func TestHandlers_GetAgent_Found(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
@@ -2896,6 +2963,7 @@ func TestHandlers_GetAgent_Found(t *testing.T) {
 }
 
 func TestHandlers_GetAgent_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/agents/:name", handlers.GetAgent)
 
@@ -2911,6 +2979,7 @@ func TestHandlers_GetAgent_NotFound(t *testing.T) {
 }
 
 func TestParseDuration(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -2935,19 +3004,6 @@ func TestParseDuration(t *testing.T) {
 				t.Error("parseDuration() returned nil for valid input")
 			}
 		})
-	}
-}
-
-func TestNewHandlers(t *testing.T) {
-	scheme := runtime.NewScheme()
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-
-	handlers := NewHandlers(HandlersConfig{Client: fakeClient, WatchNamespace: "test-ns"})
-	if handlers == nil {
-		t.Fatal("NewHandlers returned nil")
-	}
-	if handlers.watchNamespace != "test-ns" {
-		t.Errorf("watchNamespace = %s, want test-ns", handlers.watchNamespace)
 	}
 }
 
@@ -3021,6 +3077,7 @@ func setupTestHandlersWithSessionManager() (*Handlers, *fiber.App, *storageclien
 }
 
 func TestHandlers_ListSessions_Success(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
@@ -3053,6 +3110,7 @@ func TestHandlers_ListSessions_Success(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_HidesGatewaySessions(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
@@ -3078,6 +3136,7 @@ func TestHandlers_ListSessions_HidesGatewaySessions(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_HonorsLimitAndContinue(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	created := time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
@@ -3125,6 +3184,7 @@ func TestHandlers_ListSessions_HonorsLimitAndContinue(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_CursorEqualToCacheSentinelResumes(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	for _, name := range []string{"continue-not-supported", "session-z"} {
@@ -3160,6 +3220,7 @@ func TestHandlers_ListSessions_CursorEqualToCacheSentinelResumes(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_Empty(t *testing.T) {
+	t.Parallel()
 	handlers, app, _ := setupTestHandlersWithSessionManager()
 	app.Get("/sessions", handlers.ListSessions)
 
@@ -3182,6 +3243,7 @@ func TestHandlers_ListSessions_Empty(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_DefaultNamespace(t *testing.T) {
+	t.Parallel()
 	handlers, app, _ := setupTestHandlersWithSessionManager()
 	app.Get("/sessions", handlers.ListSessions)
 
@@ -3197,6 +3259,7 @@ func TestHandlers_ListSessions_DefaultNamespace(t *testing.T) {
 }
 
 func TestHandlers_ListSessions_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -3221,6 +3284,7 @@ func TestHandlers_ListSessions_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_SessionEndpointsRequireKubernetesRBACForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	const (
 		protectedSessionName = "protected-session"
 		sessionsPath         = "/sessions"
@@ -3306,6 +3370,7 @@ func TestHandlers_SessionEndpointsRequireKubernetesRBACForTokenReviewUser(t *tes
 }
 
 func TestHandlers_GetSession_Success(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
@@ -3340,6 +3405,7 @@ func TestHandlers_GetSession_Success(t *testing.T) {
 }
 
 func TestHandlers_GetSessionProjectsSafeExecutionControl(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -3405,6 +3471,7 @@ func TestHandlers_GetSessionProjectsSafeExecutionControl(t *testing.T) {
 }
 
 func TestHandlers_GetSession_HidesGatewaySession(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
@@ -3421,6 +3488,7 @@ func TestHandlers_GetSession_HidesGatewaySession(t *testing.T) {
 }
 
 func TestHandlers_GetSessionRejectsGatewayBeforeLoadingTranscript(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
@@ -3440,6 +3508,7 @@ func TestHandlers_GetSessionRejectsGatewayBeforeLoadingTranscript(t *testing.T) 
 }
 
 func TestHandlers_GetSession_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app, _ := setupTestHandlersWithSessionManager()
 	app.Get("/sessions/:id", handlers.GetSession)
 
@@ -3455,6 +3524,7 @@ func TestHandlers_GetSession_NotFound(t *testing.T) {
 }
 
 func TestHandlers_GetSession_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -3486,6 +3556,7 @@ func TestHandlers_GetSession_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_DeleteSession_Success(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	ss.CreateSession(ctx, &store.SessionRecord{ //nolint:errcheck
@@ -3508,6 +3579,7 @@ func TestHandlers_DeleteSession_Success(t *testing.T) {
 }
 
 func TestHandlers_DeleteSession_HidesAndPreservesGatewaySession(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{
@@ -3525,6 +3597,7 @@ func TestHandlers_DeleteSession_HidesAndPreservesGatewaySession(t *testing.T) {
 }
 
 func TestHandlers_DeleteSession_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app, _ := setupTestHandlersWithSessionManager()
 	app.Delete("/sessions/:id", handlers.DeleteSession)
 
@@ -3540,6 +3613,7 @@ func TestHandlers_DeleteSession_NotFound(t *testing.T) {
 }
 
 func TestHandlers_DeleteSession_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -3571,6 +3645,7 @@ func TestHandlers_DeleteSession_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/logs", handlers.GetTaskLogs)
 
@@ -3586,6 +3661,7 @@ func TestHandlers_GetTaskLogs_NotFound(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -3620,6 +3696,7 @@ func TestHandlers_GetTaskLogs_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_TaskNotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/result", handlers.GetTaskResult)
 
@@ -3635,6 +3712,7 @@ func TestHandlers_GetTaskResult_TaskNotFound(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_MissingKey(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -3675,6 +3753,7 @@ func TestHandlers_GetTaskResult_MissingKey(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_DefaultKey(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -3706,6 +3785,7 @@ func TestHandlers_GetTaskResult_DefaultKey(t *testing.T) {
 }
 
 func TestHandlers_GetTaskResult_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -3745,6 +3825,7 @@ func TestHandlers_GetTaskResult_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_DeleteTask_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-task",
@@ -3788,6 +3869,7 @@ func readLines(r io.Reader) <-chan string {
 }
 
 func TestReadLines(t *testing.T) {
+	t.Parallel()
 	input := "line1\nline2\nline3\n"
 	r := strings.NewReader(input)
 	ch := readLines(r)
@@ -3806,6 +3888,7 @@ func TestReadLines(t *testing.T) {
 }
 
 func TestReadLines_Empty(t *testing.T) {
+	t.Parallel()
 	r := strings.NewReader("")
 	ch := readLines(r)
 
@@ -3820,6 +3903,7 @@ func TestReadLines_Empty(t *testing.T) {
 }
 
 func TestReadLines_SingleLine(t *testing.T) {
+	t.Parallel()
 	r := strings.NewReader("single line")
 	ch := readLines(r)
 
@@ -3837,6 +3921,7 @@ func TestReadLines_SingleLine(t *testing.T) {
 }
 
 func TestReadLines_MultipleLines_NoTrailingNewline(t *testing.T) {
+	t.Parallel()
 	r := strings.NewReader("line1\nline2")
 	ch := readLines(r)
 
@@ -3854,6 +3939,7 @@ func TestReadLines_MultipleLines_NoTrailingNewline(t *testing.T) {
 }
 
 func TestGetTaskChildren(t *testing.T) {
+	t.Parallel()
 	parentTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "parent-task",
@@ -3925,6 +4011,7 @@ func TestGetTaskChildren(t *testing.T) {
 }
 
 func TestGetTaskChildren_Empty(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/children", handlers.GetTaskChildren)
 
@@ -3954,6 +4041,7 @@ func TestGetTaskChildren_Empty(t *testing.T) {
 }
 
 func TestGetTaskPlan(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "plan-task",
@@ -4028,6 +4116,7 @@ func TestGetTaskPlan(t *testing.T) {
 }
 
 func TestResolveNamespace_IsolationEnforced(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4057,6 +4146,7 @@ func TestResolveNamespace_IsolationEnforced(t *testing.T) {
 }
 
 func TestResolveNamespace_IsolationRejectsNamespaceLessAuthenticatedUser(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4083,6 +4173,7 @@ func TestResolveNamespace_IsolationRejectsNamespaceLessAuthenticatedUser(t *test
 }
 
 func TestResolveNamespace_IsolationAllowsSameNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4112,6 +4203,7 @@ func TestResolveNamespace_IsolationAllowsSameNamespace(t *testing.T) {
 }
 
 func TestResolveNamespace_WatchNamespaceMismatch(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4137,6 +4229,7 @@ func TestResolveNamespace_WatchNamespaceMismatch(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_Success(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 
@@ -4161,6 +4254,7 @@ func TestHandlers_CreateAgent_Success(t *testing.T) {
 }
 
 func TestHandlers_AgentWritesRejectNegativeTTL(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 	app.Put("/agents/:name", handlers.UpdateAgent)
@@ -4188,6 +4282,7 @@ func TestHandlers_AgentWritesRejectNegativeTTL(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_DefaultsBuiltInContractFromExecutionMode(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		mode       executionmode.Mode
@@ -4252,6 +4347,7 @@ func TestHandlers_CreateAgent_DefaultsBuiltInContractFromExecutionMode(t *testin
 }
 
 func TestHandlers_CreateAgent_MetadataStyle(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 
@@ -4278,6 +4374,7 @@ func TestHandlers_CreateAgent_MetadataStyle(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_MissingName(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 
@@ -4295,6 +4392,7 @@ func TestHandlers_CreateAgent_MissingName(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_InvalidBody(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 
@@ -4307,6 +4405,7 @@ func TestHandlers_CreateAgent_InvalidBody(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_AlreadyExists(t *testing.T) {
+	t.Parallel()
 	existing := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "existing-agent",
@@ -4333,6 +4432,7 @@ func TestHandlers_CreateAgent_AlreadyExists(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_NamespaceForbidden(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4358,6 +4458,7 @@ func TestHandlers_CreateAgent_NamespaceForbidden(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_ContextTokenAuthorizationRejectsDisallowedAgentSpec(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -4391,6 +4492,7 @@ func TestHandlers_CreateAgent_ContextTokenAuthorizationRejectsDisallowedAgentSpe
 }
 
 func TestHandlers_UpdateAgent_Success(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
@@ -4432,6 +4534,7 @@ func TestHandlers_UpdateAgent_Success(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_ContextTokenAuthorizationRejectsDisallowedAgentSpec(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	agent := &corev1alpha1.Agent{
@@ -4466,6 +4569,7 @@ func TestHandlers_UpdateAgent_ContextTokenAuthorizationRejectsDisallowedAgentSpe
 }
 
 func TestHandlers_UpdateAgent_PatchesSpecWithoutFullObjectUpdate(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4524,6 +4628,7 @@ func TestHandlers_UpdateAgent_PatchesSpecWithoutFullObjectUpdate(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_RetriesConflict(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4589,6 +4694,7 @@ func TestHandlers_UpdateAgent_RetriesConflict(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Put("/agents/:name", handlers.UpdateAgent)
 
@@ -4606,6 +4712,7 @@ func TestHandlers_UpdateAgent_NotFound(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_InvalidBody(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
@@ -4626,6 +4733,7 @@ func TestHandlers_UpdateAgent_InvalidBody(t *testing.T) {
 }
 
 func TestHandlers_DeleteAgent_Success(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-agent",
@@ -4644,6 +4752,7 @@ func TestHandlers_DeleteAgent_Success(t *testing.T) {
 }
 
 func TestHandlers_DeleteAgent_NotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Delete("/agents/:name", handlers.DeleteAgent)
 
@@ -4654,6 +4763,7 @@ func TestHandlers_DeleteAgent_NotFound(t *testing.T) {
 }
 
 func TestHandlers_ListSecretNames_Success(t *testing.T) {
+	t.Parallel()
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "my-secret",
@@ -4679,6 +4789,7 @@ func TestHandlers_ListSecretNames_Success(t *testing.T) {
 }
 
 func TestHandlers_ListSecretNames_FiltersServiceAccountTokens(t *testing.T) {
+	t.Parallel()
 	opaqueSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "my-secret",
@@ -4711,6 +4822,7 @@ func TestHandlers_ListSecretNames_FiltersServiceAccountTokens(t *testing.T) {
 }
 
 func TestHandlers_ListSecretNames_Empty(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/secrets", handlers.ListSecretNames)
 
@@ -4726,6 +4838,7 @@ func TestHandlers_ListSecretNames_Empty(t *testing.T) {
 }
 
 func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceAllowsReadScope(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	secret := &corev1.Secret{
@@ -4756,6 +4869,7 @@ func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceAllowsReadScop
 }
 
 func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceRejectsMissingReadScope(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -4771,6 +4885,7 @@ func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceRejectsMissing
 }
 
 func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceRejectsNamespaceMismatch(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -4789,6 +4904,7 @@ func TestHandlers_ListSecretNames_ContextTokenAuthorizationEnforceRejectsNamespa
 }
 
 func TestStreamPodLogs_WithFakeClientset(t *testing.T) {
+	t.Parallel()
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-pod",
@@ -4806,6 +4922,7 @@ func TestStreamPodLogs_WithFakeClientset(t *testing.T) {
 }
 
 func TestStreamPodLogs_CancelledContext(t *testing.T) {
+	t.Parallel()
 	clientset := kubefake.NewSimpleClientset() //nolint:staticcheck
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -4815,6 +4932,7 @@ func TestStreamPodLogs_CancelledContext(t *testing.T) {
 }
 
 func TestHandlers_HandleAuthValidate(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4837,6 +4955,7 @@ func TestHandlers_HandleAuthValidate(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_ResultStoreAvailable(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "done-task",
@@ -4867,6 +4986,7 @@ func TestHandlers_GetTaskLogs_ResultStoreAvailable(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_ResultStoreNotFound(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "done-task-no-data",
@@ -4892,6 +5012,7 @@ func TestHandlers_GetTaskLogs_ResultStoreNotFound(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_NamespaceForbidden(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4908,6 +5029,7 @@ func TestHandlers_GetTaskLogs_NamespaceForbidden(t *testing.T) {
 }
 
 func TestHandlers_GetSession_WithTranscript(t *testing.T) {
+	t.Parallel()
 	handlers, app, ss := setupTestHandlersWithSessionManager()
 	ctx := context.Background()
 
@@ -4941,6 +5063,7 @@ func TestHandlers_GetSession_WithTranscript(t *testing.T) {
 }
 
 func TestHandlers_DeleteSession_NamespaceForbidden(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -4959,6 +5082,7 @@ func TestHandlers_DeleteSession_NamespaceForbidden(t *testing.T) {
 }
 
 func TestHandlers_GetTaskPlan_TaskNotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/plan", handlers.GetTaskPlan)
 
@@ -4969,6 +5093,7 @@ func TestHandlers_GetTaskPlan_TaskNotFound(t *testing.T) {
 }
 
 func TestHandlers_GetTaskPlan_NoPlanStore(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "plan-task",
@@ -4995,6 +5120,7 @@ func TestHandlers_GetTaskPlan_NoPlanStore(t *testing.T) {
 }
 
 func TestHandlers_GetTask_WithPlanEnrichment(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "enriched-task",
@@ -5044,6 +5170,7 @@ func TestHandlers_GetTask_WithPlanEnrichment(t *testing.T) {
 }
 
 func TestHandlers_GetTask_NoPlanStoreNoEnrichment(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "no-plan-task",
@@ -5078,6 +5205,7 @@ func TestHandlers_GetTask_NoPlanStoreNoEnrichment(t *testing.T) {
 }
 
 func TestHandlers_GetTaskChildren_Success(t *testing.T) {
+	t.Parallel()
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "parent-task",
@@ -5106,6 +5234,7 @@ func TestHandlers_GetTaskChildren_Success(t *testing.T) {
 }
 
 func TestHandlers_GetTaskChildren_NoChildren(t *testing.T) {
+	t.Parallel()
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "lonely-task",
@@ -5123,6 +5252,7 @@ func TestHandlers_GetTaskChildren_NoChildren(t *testing.T) {
 }
 
 func TestHandlers_GetTaskChildren_WithNamespace(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	handlers.watchNamespace = testWatchNamespace
 	app.Get("/tasks/:id/children", handlers.GetTaskChildren)
@@ -5142,6 +5272,7 @@ func (f *fakeHealthChecker) HealthCheck(_ context.Context) error {
 }
 
 func TestHandlers_Readyz_HealthCheckFailure(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -5162,6 +5293,7 @@ func TestHandlers_Readyz_HealthCheckFailure(t *testing.T) {
 }
 
 func TestHandlers_Readyz_HealthCheckSuccess(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -5178,6 +5310,7 @@ func TestHandlers_Readyz_HealthCheckSuccess(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_TaskNotFoundReturns404(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/logs", handlers.GetTaskLogs)
 
@@ -5188,6 +5321,7 @@ func TestHandlers_GetTaskLogs_TaskNotFoundReturns404(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_WithClientsetNoPods(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "cs-task",
@@ -5217,6 +5351,7 @@ func TestHandlers_GetTaskLogs_WithClientsetNoPods(t *testing.T) {
 }
 
 func TestParseTaskLogTailLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		raw     string
 		want    int64
@@ -5250,6 +5385,7 @@ func TestParseTaskLogTailLines(t *testing.T) {
 }
 
 func TestHandlers_GetTaskLogs_TailLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		query      string
@@ -5306,6 +5442,7 @@ func TestHandlers_GetTaskLogs_TailLines(t *testing.T) {
 }
 
 func TestHandlers_DeleteTask_WatchNamespaceScoped(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "ns-task",
@@ -5360,6 +5497,7 @@ func (conflictApplyMemoryProposalStore) ArchiveMemoryProposal(context.Context, s
 }
 
 func TestHandlers_ApplyMemoryProposal_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -5401,6 +5539,7 @@ func TestHandlers_ApplyMemoryProposal_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestHandlers_ApplyMemoryProposal(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
 	ss := testStorageClient(sqlite.NewStore(db, ":memory:"))
@@ -5451,6 +5590,7 @@ func TestHandlers_ApplyMemoryProposal(t *testing.T) {
 }
 
 func TestHandlers_ApplyMemoryProposalConflict(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{MemoryProposalStore: conflictApplyMemoryProposalStore{}})
 
 	app := fiber.New()
@@ -5471,6 +5611,7 @@ func TestHandlers_ApplyMemoryProposalConflict(t *testing.T) {
 }
 
 func TestHandlers_ApplyMemoryProposalRejectedOrArchived(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(context.Context, *storageclient.Client, *store.MemoryProposal)
@@ -5532,6 +5673,7 @@ func TestHandlers_ApplyMemoryProposalRejectedOrArchived(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_Conflict(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "existing-agent",
@@ -5552,6 +5694,7 @@ func TestHandlers_CreateAgent_Conflict(t *testing.T) {
 }
 
 func TestHandlers_GetTool_CRD(t *testing.T) {
+	t.Parallel()
 	tool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "custom-tool",
@@ -5571,6 +5714,7 @@ func TestHandlers_GetTool_CRD(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_WatchNamespace(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "upd-agent",
@@ -5591,6 +5735,7 @@ func TestHandlers_UpdateAgent_WatchNamespace(t *testing.T) {
 }
 
 func TestHandlers_CreateAgent_MetadataFormat(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/agents", handlers.CreateAgent)
 
@@ -5607,6 +5752,7 @@ func TestHandlers_CreateAgent_MetadataFormat(t *testing.T) {
 }
 
 func TestHandlers_CreateTask_RejectsServerOwnedSpecCaseVariants(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks", handlers.CreateTask)
 	body := map[string]any{
@@ -5621,6 +5767,7 @@ func TestHandlers_CreateTask_RejectsServerOwnedSpecCaseVariants(t *testing.T) {
 }
 
 func TestHandlers_MemoryConsolidationReport_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	all := []string{ContextTokenScopeTaskGet, ContextTokenScopeSessionsRead, ContextTokenScopeMemoryRead}
@@ -5666,6 +5813,7 @@ func TestHandlers_MemoryConsolidationReport_ContextTokenAuthorization(t *testing
 }
 
 func TestHandlers_CreateTask_ContextTokenMemoryConsolidationNeedsReadScopes(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)

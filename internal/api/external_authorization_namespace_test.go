@@ -12,6 +12,7 @@ import (
 )
 
 func TestExternalAPIAuthorizesResolvedNamespace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, route, path, body string
 		status                  int
