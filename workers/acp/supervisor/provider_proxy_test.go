@@ -1290,6 +1290,8 @@ func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *tes
 func TestProviderProxyAuxiliaryModelMismatchDuringStreamCompletionDoesNotFailPrompt(t *testing.T) {
 	completedFlushed := make(chan struct{})
 	releaseEOF := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseEOF) }) }
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1300,7 +1302,10 @@ func TestProviderProxyAuxiliaryModelMismatchDuringStreamCompletionDoesNotFailPro
 		close(completedFlushed)
 		<-releaseEOF
 	}))
-	defer upstream.Close()
+	defer func() {
+		release()
+		upstream.Close()
+	}()
 
 	_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
 		UpstreamBaseURL: upstream.URL + "/v1", UpstreamBearerToken: testUpstreamToken,
@@ -1334,7 +1339,7 @@ func TestProviderProxyAuxiliaryModelMismatchDuringStreamCompletionDoesNotFailPro
 		t.Fatalf("auxiliary mismatch status = %d, want %d", auxResp.StatusCode, http.StatusForbidden)
 	}
 
-	close(releaseEOF)
+	release()
 	if err := <-primaryDone; err != nil {
 		t.Fatal(err)
 	}
