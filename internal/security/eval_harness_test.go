@@ -209,4 +209,22 @@ func TestEvaluateCommitPairCorpusRejectsInvalidPairAndConvertsFindings(t *testin
 	}); err == nil {
 		t.Fatal("expected duplicate case/commit records to be rejected")
 	}
+	dupPair := EvalCommitPair{
+		ID:                 "dup-case",
+		Repository:         "https://github.com/orka-agents/example",
+		VulnerableCommit:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		FixedCommit:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		ExpectedFilePath:   "a.go",
+		ExpectedCategories: []string{"auth"},
+	}
+	if _, err := EvaluateCommitPairCorpus([]EvalCommitPair{dupPair, {
+		ID:                 " dup-case ",
+		Repository:         dupPair.Repository,
+		VulnerableCommit:   dupPair.VulnerableCommit,
+		FixedCommit:        dupPair.FixedCommit,
+		ExpectedFilePath:   dupPair.ExpectedFilePath,
+		ExpectedCategories: dupPair.ExpectedCategories,
+	}}, nil); err == nil {
+		t.Fatal("expected duplicate eval case IDs to be rejected")
+	}
 }

@@ -150,10 +150,16 @@ func EvaluateCommitPairCorpus(pairs []EvalCommitPair, records []EvalCommitRunRec
 		Cases:      make([]EvalCaseOutcome, 0, len(sortedPairs)),
 	}
 
+	seenPairIDs := make(map[string]struct{}, len(sortedPairs))
 	for _, pair := range sortedPairs {
 		if err := ValidateEvalCommitPair(pair); err != nil {
 			return EvalScorecard{}, err
 		}
+		pairID := strings.TrimSpace(pair.ID)
+		if _, dup := seenPairIDs[pairID]; dup {
+			return EvalScorecard{}, fmt.Errorf("duplicate eval case id %q", pair.ID)
+		}
+		seenPairIDs[pairID] = struct{}{}
 		outcome := scoreCommitPair(pair, byKey)
 		card.Cases = append(card.Cases, outcome)
 		card.TotalCostUSD += outcome.TotalCostUSD
