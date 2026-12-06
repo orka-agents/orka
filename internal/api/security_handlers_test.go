@@ -1806,6 +1806,103 @@ func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, conflictResp.StatusCode)
 }
 
+func TestGetSecurityFindingFormatRuleContract(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	app, handlers := setupSecurityHandlersWithAuthzFixture(
+		t,
+		ctxTokenConfig,
+		ContextTokenAuthorizationModeOff,
+		securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL),
+	)
+	ctx := context.Background()
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityRead,
+	})
+
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_sink",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_sink",
+		Title:          "Archive traversal",
+		Category:       "path-traversal",
+		Severity:       "high",
+		Confidence:     "high",
+		State:          "open",
+		RootCause:      "Unsanitized archive entry path joined directly",
+		FilePath:       "internal/archive/extract.go",
+		Line:           42,
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "internal/archive/extract.go", StartLine: 40, EndLine: 45, Role: "sink", Symbol: "filepath.Join"},
+		},
+	}))
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_nosink",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_nosink",
+		Title:          "Missing tenant guard",
+		Category:       "authz",
+		Severity:       "medium",
+		Confidence:     "high",
+		State:          "open",
+		RootCause:      "Handler skips tenant check",
+		FilePath:       "internal/api/handler.go",
+		Line:           10,
+	}))
+	require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+		ID:             "fnd_rule_secret",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		Fingerprint:    "fp_rule_secret",
+		Title:          "Leaked secret",
+		Category:       "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+		Severity:       "high",
+		Confidence:     "high",
+		State:          "open",
+		FilePath:       "internal/api/auth.go",
+		Line:           20,
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_sink?namespace=demo", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var defaultFinding store.Finding
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&defaultFinding))
+	require.Equal(t, "fnd_rule_sink", defaultFinding.ID)
+	require.Equal(t, "Archive traversal", defaultFinding.Title)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_sink?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var sinkRule security.DistilledRule
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&sinkRule))
+	require.Equal(t, "filepath.Join", sinkRule.SinkSymbol)
+	require.NotEmpty(t, sinkRule.SemgrepYAML)
+	require.NotEmpty(t, sinkRule.ScanPolicyHint)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_nosink?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var noSinkRule security.DistilledRule
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&noSinkRule))
+	require.Empty(t, noSinkRule.SemgrepYAML)
+	require.NotEmpty(t, noSinkRule.ScanPolicyHint)
+
+	req = httptest.NewRequest(http.MethodGet, "/security/findings/fnd_rule_secret?namespace=demo&format=rule", nil)
+	req.Header.Set(TransactionTokenHeaderName, token)
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
 func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testing.T) {
 	t.Parallel()
 	provider := newTestOIDCProvider(t)
