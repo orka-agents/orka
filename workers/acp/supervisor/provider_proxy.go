@@ -966,12 +966,16 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	requestClass, err := validateProviderRequest(p.providerKind, p.model, suffix, r.Method, body)
 	if err != nil {
+		logPath := "<disallowed-path>"
+		if allowed, _, _ := providerRequestRoute(p.providerKind, suffix, r.Method); allowed {
+			logPath = suffix
+		}
 		slog.Warn(
 			"ACP provider proxy rejected request outside the immutable profile",
 			"promptID", authorization.promptID,
 			"provider", p.providerKind,
 			"method", r.Method,
-			"path", suffix,
+			"path", logPath,
 			"pinnedModel", p.model,
 			"reason", err.Error(),
 		)
