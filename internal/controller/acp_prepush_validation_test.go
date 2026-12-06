@@ -62,15 +62,32 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 			UID:             types.UID("patch-task-uid"),
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
 			Labels: map[string]string{
-				labels.LabelCreatedBy:         repositorySecurityTaskCreator,
-				labels.LabelSecurityStage:     security.StagePatch,
 				labels.LabelSecurityScanID:    "run-1",
 				labels.LabelSecurityFindingID: "fnd-1",
 			},
 		},
+		Spec: corev1alpha1.TaskSpec{
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentWrite,
+				GitRepo: "https://github.com/orka-agents/example",
+				SubPath: "pkg",
+				Branch:  "main",
+			},
+		},
 	}
 
-	verifyTaskName := prePushDeltaValidationTaskName(scan.Name, patchTask.Name, deltaDigest)
+	verifyTaskName := prePushDeltaValidationTaskName(
+		scan.Name,
+		patchTask.Name,
+		baseSHA,
+		patchTask.Spec.Workspace.GitRepo,
+		patchTask.Spec.Workspace.SubPath,
+		deltaDigest,
+		scan.Spec.PatchVerification.Image,
+		scan.Spec.PatchVerification.Command,
+	)
+	timeout := metav1.Duration{Duration: patchVerifyTimeout}
+	priority := int32(745)
 	for _, tc := range []struct {
 		name      string
 		phase     corev1alpha1.TaskPhase
@@ -81,8 +98,34 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preExistingVerify := &corev1alpha1.Task{
-				ObjectMeta: metav1.ObjectMeta{Name: verifyTaskName, Namespace: "default"},
-				Status:     corev1alpha1.TaskStatus{Phase: tc.phase, Message: "tests failed"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:            verifyTaskName,
+					Namespace:       "default",
+					UID:             types.UID("verify-task-uid"),
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+					Annotations: map[string]string{
+						labels.AnnotationWorkspaceInitContainer:          scheduledRunLabelValue,
+						labels.AnnotationValidationDeltaDigest:           deltaDigest,
+						labels.AnnotationValidationDeltaSize:             "256",
+						labels.AnnotationValidationDeltaRelativeRoot:     "pkg",
+						labels.AnnotationValidationDeltaCapabilitySecret: verifyTaskName + "-delta-cap",
+					},
+				},
+				Spec: corev1alpha1.TaskSpec{
+					Type:     corev1alpha1.TaskTypeContainer,
+					Image:    testPatchVerificationImage,
+					Command:  []string{patchVerifyShell, "-c"},
+					Args:     []string{"go test ./..."},
+					Timeout:  &timeout,
+					Priority: &priority,
+					Workspace: &corev1alpha1.WorkspaceConfig{
+						Intent:  corev1alpha1.WorkspaceIntentRead,
+						GitRepo: "https://github.com/orka-agents/example",
+						SubPath: "pkg",
+						Ref:     baseSHA,
+					},
+				},
+				Status: corev1alpha1.TaskStatus{Phase: tc.phase, Message: "tests failed"},
 			}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, patchTask, preExistingVerify).Build()
 			recorder := &stubArtifactReservationRecorder{}
@@ -119,6 +162,66 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 			}
 		})
 	}
+
+	t.Run("fails closed when owning RepositoryScan is missing", func(t *testing.T) {
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(patchTask).Build()
+		dispatcher := &ACPDispatcher{
+			Client:                   cl,
+			APIReader:                cl,
+			ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
+			ArtifactReservations:     &stubArtifactReservationRecorder{},
+		}
+		err := dispatcher.validateSecurityPatchDeltaBeforePublication(
+			context.Background(),
+			patchTask,
+			harnessv2.WorkspaceBaseline{Revision: baseSHA},
+			harnessv2.WorkspaceDeltaDescriptor{
+				RelativeRoot: "pkg",
+				Artifact: &harnessv2.ArtifactReference{
+					ArtifactID: "delta-1",
+					Digest:     deltaDigest,
+					SizeBytes:  256,
+					MediaType:  artifactcap.MediaTypeWorkspaceDelta,
+				},
+			},
+		)
+		var deliveryErr *acpDeliveryError
+		if !errors.As(err, &deliveryErr) || deliveryErr.reason != "PrePushPatchValidationOwnerMissing" {
+			t.Fatalf("expected PrePushPatchValidationOwnerMissing, got %v", err)
+		}
+	})
+
+	t.Run("fails closed on mismatched pre-existing validation task", func(t *testing.T) {
+		tampered := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: verifyTaskName, Namespace: "default", UID: types.UID("tampered-uid")},
+			Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, patchTask, tampered).Build()
+		dispatcher := &ACPDispatcher{
+			Client:                   cl,
+			APIReader:                cl,
+			ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
+			ArtifactReservations:     &stubArtifactReservationRecorder{},
+		}
+		err := dispatcher.validateSecurityPatchDeltaBeforePublication(
+			context.Background(),
+			patchTask,
+			harnessv2.WorkspaceBaseline{Revision: baseSHA},
+			harnessv2.WorkspaceDeltaDescriptor{
+				RelativeRoot: "pkg",
+				Artifact: &harnessv2.ArtifactReference{
+					ArtifactID: "delta-1",
+					Digest:     deltaDigest,
+					SizeBytes:  256,
+					MediaType:  artifactcap.MediaTypeWorkspaceDelta,
+				},
+			},
+		)
+		var deliveryErr *acpDeliveryError
+		if !errors.As(err, &deliveryErr) || deliveryErr.reason != "PrePushPatchValidationConflict" {
+			t.Fatalf("expected PrePushPatchValidationConflict, got %v", err)
+		}
+	})
 }
 
 func TestJobBuilderAddsDeltaApplyInitContainerBeforeNetworkGate(t *testing.T) {

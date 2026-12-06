@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +34,22 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	baseline harnessv2.WorkspaceBaseline,
 	delta harnessv2.WorkspaceDeltaDescriptor,
 ) error {
-	if !isSecurityPatchTask(task) || delta.Artifact == nil {
+	if !isRepositoryScanOwnedWriteTask(task) || delta.Artifact == nil {
 		return nil
 	}
 	scan, err := d.owningRepositoryScanForPatchTask(ctx, task)
 	if err != nil {
 		return err
 	}
-	if scan == nil || scan.Spec.PatchVerification == nil {
+	if scan == nil {
+		return &acpDeliveryError{
+			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+			reason:  "PrePushPatchValidationOwnerMissing",
+			message: "owning RepositoryScan could not be resolved for security patch Task",
+		}
+	}
+	if scan.Spec.PatchVerification == nil {
 		return nil
 	}
 	if errMsg := validateRepositoryScanPatchVerificationSpec(scan.Spec.PatchVerification); errMsg != "" {
@@ -60,7 +69,25 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		}
 	}
 
-	validationTaskName := prePushDeltaValidationTaskName(scan.Name, task.Name, delta.Artifact.Digest)
+	workspace := prePushDeltaValidationWorkspace(task, scan, baseline.Revision)
+	if workspace == nil {
+		return &acpDeliveryError{
+			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+			reason:  "PrePushPatchValidationInvalid",
+			message: "security patch Task workspace is required for pre-push validation",
+		}
+	}
+	validationTaskName := prePushDeltaValidationTaskName(
+		scan.Name,
+		task.Name,
+		baseline.Revision,
+		workspace.GitRepo,
+		workspace.SubPath,
+		delta.Artifact.Digest,
+		scan.Spec.PatchVerification.Image,
+		scan.Spec.PatchVerification.Command,
+	)
 	capabilitySecretName := validationTaskName + "-delta-cap"
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
 	scanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
@@ -84,7 +111,6 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
-	workspace := repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, baseline.Revision)
 	verifyTask := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      validationTaskName,
@@ -124,24 +150,112 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	}
 	defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan.Namespace, capabilitySecretName)
 
-	existing := &corev1alpha1.Task{}
-	if err := d.Client.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: validationTaskName}, existing); apierrors.IsNotFound(err) {
-		if createErr := d.Client.Create(ctx, verifyTask); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
-			return fmt.Errorf("create pre-push patch validation task: %w", createErr)
-		}
-	} else if err != nil {
-		return fmt.Errorf("read pre-push patch validation task: %w", err)
+	ensured, err := d.ensurePrePushValidationTask(ctx, scan, verifyTask)
+	if err != nil {
+		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan.Namespace, validationTaskName)
+	return d.waitForPrePushDeltaValidation(ctx, scan.Namespace, ensured.Name, ensured.UID)
 }
 
-func isSecurityPatchTask(task *corev1alpha1.Task) bool {
-	if task == nil || task.Labels == nil {
+func isRepositoryScanOwnedWriteTask(task *corev1alpha1.Task) bool {
+	if task == nil || task.Spec.Workspace == nil || task.Spec.Workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
 		return false
 	}
-	return task.Labels[labels.LabelCreatedBy] == repositorySecurityTaskCreator &&
-		task.Labels[labels.LabelSecurityStage] == security.StagePatch
+	owner := metav1.GetControllerOf(task)
+	return owner != nil &&
+		owner.Kind == repositoryScanResourceKind &&
+		owner.APIVersion == corev1alpha1.GroupVersion.String()
+}
+
+func prePushDeltaValidationWorkspace(
+	task *corev1alpha1.Task,
+	scan *corev1alpha1.RepositoryScan,
+	baselineRevision string,
+) *corev1alpha1.WorkspaceConfig {
+	if task == nil || task.Spec.Workspace == nil {
+		return nil
+	}
+	src := task.Spec.Workspace
+	repo := strings.TrimSpace(src.GitRepo)
+	if repo == "" && scan != nil {
+		repo = strings.TrimSpace(scan.Spec.RepoURL)
+	}
+	if repo == "" {
+		return nil
+	}
+	readCred := src.ReadCredentialRef
+	if readCred == nil && scan != nil {
+		if secretRef := repositoryScanReadCredentialRef(scan); secretRef != nil {
+			readCred = &corev1alpha1.WorkspaceCredentialReference{Name: secretRef.Name}
+		}
+	}
+	ws := &corev1alpha1.WorkspaceConfig{
+		Intent:            corev1alpha1.WorkspaceIntentRead,
+		GitRepo:           repo,
+		SubPath:           strings.TrimSpace(src.SubPath),
+		ReadCredentialRef: readCred.DeepCopy(),
+	}
+	if rev := strings.TrimSpace(baselineRevision); rev != "" {
+		ws.Ref = rev
+	} else if ref := strings.TrimSpace(src.Ref); ref != "" {
+		ws.Ref = ref
+	} else if branch := strings.TrimSpace(src.Branch); branch != "" {
+		ws.Branch = branch
+	}
+	return ws
+}
+
+func (d *ACPDispatcher) ensurePrePushValidationTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	desired *corev1alpha1.Task,
+) (*corev1alpha1.Task, error) {
+	existing := &corev1alpha1.Task{}
+	err := d.Client.Get(ctx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, existing)
+	if apierrors.IsNotFound(err) {
+		createErr := d.Client.Create(ctx, desired)
+		if createErr == nil {
+			return desired, nil
+		}
+		if !apierrors.IsAlreadyExists(createErr) {
+			return nil, fmt.Errorf("create pre-push patch validation task: %w", createErr)
+		}
+		if getErr := d.Client.Get(ctx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, existing); getErr != nil {
+			return nil, fmt.Errorf("read existing pre-push patch validation task: %w", getErr)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("read pre-push patch validation task: %w", err)
+	}
+	if !prePushValidationTaskMatchesDesired(scan, existing, desired) {
+		return nil, &acpDeliveryError{
+			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+			reason:  "PrePushPatchValidationConflict",
+			message: fmt.Sprintf("existing pre-push patch validation task %s does not match expected owner, spec, or delta metadata", desired.Name),
+		}
+	}
+	return existing, nil
+}
+
+func prePushValidationTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, desired *corev1alpha1.Task) bool {
+	if existing == nil || desired == nil || !metav1.IsControlledBy(existing, scan) {
+		return false
+	}
+	for _, key := range []string{
+		labels.AnnotationWorkspaceInitContainer,
+		labels.AnnotationValidationDeltaDigest,
+		labels.AnnotationValidationDeltaSize,
+		labels.AnnotationValidationDeltaRelativeRoot,
+		labels.AnnotationValidationDeltaCapabilitySecret,
+	} {
+		if existing.Annotations[key] != desired.Annotations[key] {
+			return false
+		}
+	}
+	have := taskSpecWithServerDefaults(existing.Spec)
+	want := taskSpecWithServerDefaults(desired.Spec)
+	return reflect.DeepEqual(have, want)
 }
 
 func (d *ACPDispatcher) owningRepositoryScanForPatchTask(ctx context.Context, task *corev1alpha1.Task) (*corev1alpha1.RepositoryScan, error) {
@@ -166,8 +280,17 @@ func (d *ACPDispatcher) owningRepositoryScanForPatchTask(ctx context.Context, ta
 	return scan, nil
 }
 
-func prePushDeltaValidationTaskName(scanName, patchTaskName, deltaDigest string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{scanName, patchTaskName, deltaDigest}, "\n")))
+func prePushDeltaValidationTaskName(scanName, patchTaskName, baselineRevision, repoURL, subPath, deltaDigest, image, command string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		scanName,
+		patchTaskName,
+		strings.TrimSpace(baselineRevision),
+		strings.TrimSpace(repoURL),
+		strings.TrimSpace(subPath),
+		strings.TrimSpace(deltaDigest),
+		strings.TrimSpace(image),
+		strings.TrimSpace(command),
+	}, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-pv-pre-"
 	maxPrefix := patchVerifyMaxTaskNameBytes - len(suffix)
@@ -213,7 +336,7 @@ func (d *ACPDispatcher) cleanupPrePushDeltaCapabilitySecret(ctx context.Context,
 	_ = d.Client.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}})
 }
 
-func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, namespace, taskName string) error {
+func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, namespace, taskName string, expectedUID types.UID) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
 	defer cancel()
 	reader := d.APIReader
@@ -227,6 +350,14 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, names
 		current := &corev1alpha1.Task{}
 		if err := reader.Get(waitCtx, types.NamespacedName{Namespace: namespace, Name: taskName}, current); err != nil {
 			return fmt.Errorf("poll pre-push patch validation task %s: %w", taskName, err)
+		}
+		if expectedUID != "" && current.UID != expectedUID {
+			return &acpDeliveryError{
+				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+				reason:  "PrePushPatchValidationConflict",
+				message: fmt.Sprintf("pre-push patch validation task %s UID changed while waiting for completion", taskName),
+			}
 		}
 		if current.Status.Phase.IsTerminal() {
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
@@ -248,8 +379,8 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, names
 			return &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-				reason:  "PrePushPatchValidationTimedOut",
-				message: "pre-push patch validation did not complete before publication deadline",
+				reason:  "PrePushPatchValidationTimeout",
+				message: "timed out waiting for pre-push patch validation task to complete",
 			}
 		case <-ticker.C:
 		}
