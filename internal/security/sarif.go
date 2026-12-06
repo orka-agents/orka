@@ -109,8 +109,8 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 			})
 		}
 
-		msg := strings.TrimSpace(finding.Title)
-		if summary := strings.TrimSpace(finding.Summary); summary != "" {
+		msg := strings.TrimSpace(redact.SensitiveText(finding.Title))
+		if summary := strings.TrimSpace(redact.SensitiveText(finding.Summary)); summary != "" {
 			msg = fmt.Sprintf("%s: %s", msg, summary)
 		}
 

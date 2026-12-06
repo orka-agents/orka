@@ -1627,7 +1627,7 @@ func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
 	const totalFindings = 205
 	for i := range totalFindings {
 		severity := "low"
-		if i == totalFindings-1 {
+		if i == 0 {
 			severity = "high"
 		}
 		err := handlers.securityStore.UpsertFinding(ctx, &store.Finding{
@@ -1668,6 +1668,9 @@ func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&gateResp))
 	require.Len(t, gateResp.Items, 10)
+	for _, item := range gateResp.Items {
+		require.NotEqual(t, "fnd_000", item.ID, "high finding must be on a later page beyond the first page")
+	}
 	require.NotEmpty(t, gateResp.Metadata["continue"])
 	require.False(t, gateResp.Gate.Passed, "gate must evaluate all pages, not just the first page")
 	require.Equal(t, 1, gateResp.Gate.MatchedCount)
