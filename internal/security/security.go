@@ -35,8 +35,30 @@ const (
 	StageMapper      = "mapper"
 	StageReview      = "review"
 	StageValidation  = "validation"
+	StagePoCVerify   = "poc-verify"
 	StagePatch       = "patch"
+	StagePatchVerify = "patch-verify"
 )
+
+type ValidationPoC struct {
+	Harness          string `json:"harness"`
+	Command          string `json:"command"`
+	ControlCommand   string `json:"control_command,omitempty"`
+	ExpectedExitCode int    `json:"expected_exit_code,omitempty"`
+	ExpectedSignal   string `json:"expected_signal,omitempty"`
+}
+
+type ValidationPoCVerification struct {
+	Status          string `json:"status"`
+	Harness         string `json:"harness"`
+	CommitSHA       string `json:"commit_sha"`
+	PolicyDigest    string `json:"policy_digest,omitempty"`
+	PoCTaskName     string `json:"poc_task_name,omitempty"`
+	ControlTaskName string `json:"control_task_name,omitempty"`
+	PoCTriggered    *bool  `json:"poc_triggered,omitempty"`
+	ControlPassed   *bool  `json:"control_passed,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
 
 type ValidationArtifact struct {
 	Version            int                            `json:"version"`
@@ -54,6 +76,8 @@ type ValidationArtifact struct {
 	Evidence           ValidationArtifactEvidenceRefs `json:"evidence,omitempty"`
 	Severity           string                         `json:"severity,omitempty"`
 	Confidence         string                         `json:"confidence,omitempty"`
+	PoC                *ValidationPoC                 `json:"poc,omitempty"`
+	PoCVerification    *ValidationPoCVerification     `json:"poc_verification,omitempty"`
 }
 
 const validationStatusValidated = "validated"
@@ -691,7 +715,7 @@ func BuildReviewResultPrompt(
 		prompt.WriteString("\n")
 	}
 	appendReferenceFilesPrompt(&prompt, manifest.ReferenceFiles)
-	prompt.WriteString("Each finding object must use these keys: title, category, severity, confidence, triage, evidence, summary, rootCause, reproduction, remediation, suggestedAction, whyTestsDoNotAlreadyCoverThis, suggestedRegressionTest, minimumFixScope.\n")
+	prompt.WriteString("Each finding object must use these keys: title, category, severity, confidence, triage, evidence, summary, rootCause, reproduction, remediation, suggestedAction, whyTestsDoNotAlreadyCoverThis, suggestedRegressionTest, minimumFixScope, and optional threat-model fields attacker, trustBoundary, brokenControl (omit or populate with concrete non-placeholder values).\n")
 	prompt.WriteString("Use severity exactly one of: critical, high, medium, low. Use confidence exactly one of: high, medium, low.\n")
 	prompt.WriteString("Set scan.sliceId exactly to the slice ID above. Even when this slice has zero findings, write valid JSON with an empty findings array.\n")
 
@@ -766,6 +790,12 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("Use status=validated when the code path and validation strongly support the issue.\n")
 	prompt.WriteString("Use status=failed when the original claim does not hold after review or reproduction attempts.\n")
 	prompt.WriteString("Use status=skipped when the environment or safety constraints prevent meaningful validation.\n")
+	if scan != nil && scan.Spec.PoCExecution != nil {
+		prompt.WriteString("When status=validated and a deterministic command can reproduce the issue on the pinned commit, include validation.poc with harness (go-test, pytest, or sh), command (must exit non-zero on the vulnerable commit), and at least one of control_command (must exit 0 for a benign control) or expected_exit_code (1-124; pytest requires expected_exit_code=1 if set). Orka will replay it independently in an egress-denied container.\n")
+		if scan.Spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name) != "" {
+			prompt.WriteString("An isolated sandbox execution workspace is attached; inspect the read-only checkout and return a minimal reproducer in validation.poc for clean controller replay.\n")
+		}
+	}
 	prompt.WriteString("If you create additional evidence or transcript artifacts, reference them in the evidence array.\n")
 	return prompt.String()
 }
@@ -792,7 +822,7 @@ func BuildPatchPrompt(scan *corev1alpha1.RepositoryScan, finding *store.Finding,
 	prompt.WriteString("2. Apply the fix directly to the checked-out workspace files. Do not stop at a diff artifact or a written description.\n")
 	prompt.WriteString("3. Keep the code diff as small and reviewable as possible.\n")
 	prompt.WriteString("4. Preserve existing behavior unless the vulnerability requires a behavior change.\n")
-	prompt.WriteString("5. Run focused tests when available.\n")
+	prompt.WriteString("5. Run focused tests when available and record only commands you actually executed in testsRun. All reported testsRun entries must pass (exitCode 0); leave testsRun empty if no tests could be run.\n")
 	prompt.WriteString("6. The changedFiles you report in the terminal result below must exactly match the workspace files you actually edited.\n")
 	prompt.WriteString("7. Do not commit, push, or open a pull request directly. Leave the final file changes in the workspace so Orka can create the commit and push it to the patch branch automatically.\n")
 	prompt.WriteString("8. Change only source files that belong to the fix. Do not create diff, summary, or metadata files anywhere in the workspace (no .orka-artifacts directory): every workspace change becomes part of the published commit, and unexpected files fail the proposal.\n")
@@ -954,16 +984,55 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 			}
 			section("**Changed files:**", files.String())
 		}
-		if len(summary.TestsRun) > 0 {
+		if summary.ControllerVerification != nil {
+			switch summary.ControllerVerification.Status {
+			case "verified":
+				if summary.ControllerVerification.RequireFailBeforePass {
+					section("**Verification status:**", "Controller-verified fix (fail->pass): verification command failed on base commit and passed on patched commit.")
+				} else {
+					section("**Verification status:**", "Controller-verified fix: verification command passed on patched commit.")
+				}
+			case "failed":
+				section("**Verification status:**", "Controller verification failed; fix behavior is unverified and requires CI and human review.")
+			default:
+				section("**Verification status:**", "Controller verification pending; fix behavior is not yet verified.")
+			}
+			if len(summary.ControllerVerification.Steps) > 0 {
+				var steps strings.Builder
+				for _, step := range summary.ControllerVerification.Steps {
+					mode := "patched-only"
+					if step.RequireFailBeforePass {
+						mode = "fail->pass"
+					}
+					fmt.Fprintf(&steps, "- `%s` (%s, %s)\n", strings.TrimSpace(step.Command), mode, strings.TrimSpace(step.Status))
+				}
+				section("**Controller verification steps:**", steps.String())
+			} else if cmd := strings.TrimSpace(summary.ControllerVerification.Command); cmd != "" {
+				section("**Controller verification command:**", "`"+cmd+"`")
+			}
+		} else if len(summary.TestsRun) > 0 {
 			var tests strings.Builder
+			allPassed := true
 			for _, test := range summary.TestsRun {
+				if test.ExitCode != 0 {
+					allPassed = false
+				}
 				fmt.Fprintf(&tests, "- `%s` (exit %d)\n", test.Command, test.ExitCode)
 			}
-			section("**Tests run:**", tests.String())
+			if allPassed {
+				section("**Verification status:**", "Published diff verified against `changedFiles`. Agent-reported tests passed (not independently executed by Orka; CI and human review required).")
+			} else {
+				section("**Verification status:**", "Published diff verified against `changedFiles`. One or more agent-reported tests failed; fix behavior is unverified and requires CI and human review.")
+			}
+			section("**Agent-reported tests run:**", tests.String())
+		} else {
+			section("**Verification status:**", "Published diff verified against `changedFiles` only. No regression tests were reported; fix behavior is unverified and requires CI and human review.")
 		}
 		if summary.Risk != "" {
 			section("**Risk:**", summary.Risk)
 		}
+	} else {
+		section("**Verification status:**", "Patch summary artifact is unavailable; fix behavior is unverified and requires CI and human review.")
 	}
 	body.WriteString("Generated by Orka repository security scanning; the branch was published by the clean-room workspace publisher.")
 	return body.String()
