@@ -143,7 +143,7 @@ func (h *Handlers) validateRepositoryScanAgentRuntimes(ctx context.Context, name
 		hasSandboxWorkspace := spec.PoCExecution != nil && spec.PoCExecution.SandboxWorkspaceClassRef != nil
 		agentNamespace := strings.TrimSpace(candidate.ref.Namespace)
 		crossNamespace := agentNamespace != "" && agentNamespace != namespace
-		if crossNamespace && !(hasSandboxWorkspace && isEffectiveValidationAgent) {
+		if crossNamespace && (!hasSandboxWorkspace || !isEffectiveValidationAgent) {
 			continue
 		}
 		lookupNS := namespace

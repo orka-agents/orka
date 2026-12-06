@@ -439,6 +439,18 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 		t.Fatalf("expected stale PoC policy digest to fail closed instead of silently dropping gate, got plans=%#v problem=%q", plans, problem)
 	}
 
+	assertPoCRevalidationPreservesGate(t, scan, tightened, valJSON)
+
+	whitespaceScan := scan.DeepCopy()
+	whitespaceScan.Spec.PoCExecution.SandboxWorkspaceClassRef = &corev1alpha1.WorkspaceClassReference{Name: "   "}
+	wsExec := repositoryScanValidationExecution(whitespaceScan)
+	if wsExec == nil || wsExec.Workspace == nil || wsExec.Workspace.ClassRef == nil || wsExec.Workspace.ClassRef.Name != "" {
+		t.Fatalf("expected whitespace sandboxWorkspaceClassRef to remain explicit so admission rejects it, got %#v", wsExec)
+	}
+}
+
+func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alpha1.RepositoryScan, valJSON []byte) {
+	t.Helper()
 	reingestedScan := tightened.DeepCopy()
 	reingestedScan.Spec.PatchVerification = nil
 	var reingestedArtifact security.ValidationArtifact
@@ -463,7 +475,7 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	reingestedFinding := &store.Finding{ID: "fnd-1", ValidationJSON: string(reingestedJSON)}
-	plans, problem = effectivePatchVerificationPlans(reingestedScan, reingestedFinding)
+	plans, problem := effectivePatchVerificationPlans(reingestedScan, reingestedFinding)
 	if problem == "" || len(plans) != 0 {
 		t.Fatalf("expected poc_skipped receipt after validation re-ingestion to fail closed instead of dropping PoC gate, got plans=%#v problem=%q", plans, problem)
 	}
@@ -493,13 +505,6 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	plans, problem = effectivePatchVerificationPlans(pocOnlyScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(noPoCJSON)})
 	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test ./pkg/auth -run TestPoC" {
 		t.Fatalf("expected PoC-only scan to retain fail->pass PoC plan after no-PoC revalidation, got plans=%#v problem=%q", plans, problem)
-	}
-
-	whitespaceScan := scan.DeepCopy()
-	whitespaceScan.Spec.PoCExecution.SandboxWorkspaceClassRef = &corev1alpha1.WorkspaceClassReference{Name: "   "}
-	wsExec := repositoryScanValidationExecution(whitespaceScan)
-	if wsExec == nil || wsExec.Workspace == nil || wsExec.Workspace.ClassRef == nil || wsExec.Workspace.ClassRef.Name != "" {
-		t.Fatalf("expected whitespace sandboxWorkspaceClassRef to remain explicit so admission rejects it, got %#v", wsExec)
 	}
 }
 
