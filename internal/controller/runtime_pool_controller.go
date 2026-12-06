@@ -2363,7 +2363,7 @@ func (r *RuntimePoolReconciler) ensureRuntimePoolDeployment(
 		}
 		deployment.Spec.Replicas = new(replicas)
 		deployment.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
-		deployment.Spec.MinReadySeconds = 2
+		deployment.Spec.MinReadySeconds = 0
 		deployment.Spec.ProgressDeadlineSeconds = new(max(int32(30), pool.Spec.ColdStartTimeoutSeconds))
 		deployment.Spec.RevisionHistoryLimit = new(int32(1))
 		if creating {
@@ -2444,8 +2444,8 @@ func (r *RuntimePoolReconciler) runtimePoolPodTemplate(
 					{Name: runtimePoolTempVolume, MountPath: workerTempPath},
 					{Name: runtimePoolHomeVolume, MountPath: workerHomePath},
 				},
-				StartupProbe:   runtimePoolHTTPProbe(30, 2, 1),
-				ReadinessProbe: runtimePoolHTTPProbe(3, 5, 2),
+				StartupProbe:   runtimePoolHTTPProbe(60, 1, 1),
+				ReadinessProbe: runtimePoolHTTPProbe(3, 1, 1),
 				LivenessProbe:  runtimePoolHTTPProbe(3, 10, 3),
 				Lifecycle:      &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: 5}}},
 			}},

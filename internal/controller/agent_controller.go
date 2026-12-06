@@ -46,12 +46,15 @@ const (
 
 type AgentReconciler struct {
 	client.Client
-	Scheme           *runtime.Scheme
-	Mode             executionmode.Mode
-	ToolboxPolicy    ACPToolboxPolicy
-	Identity         agentidentity.Config
-	APIReader        client.Reader
-	IdentityVerifier AgentIdentityVerifier
+	Scheme                 *runtime.Scheme
+	Mode                   executionmode.Mode
+	ToolboxPolicy          ACPToolboxPolicy
+	Identity               agentidentity.Config
+	APIReader              client.Reader
+	IdentityVerifier       AgentIdentityVerifier
+	ACPRuntimeImages       ACPRuntimeImages
+	ACPRuntimeNamespace    string
+	ACPRuntimePoolCapacity corev1alpha1.RuntimePoolCapacitySpec
 
 	issuerBackoff struct {
 		sync.Mutex
@@ -138,6 +141,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 
 	result, err := r.updateStatus(ctx, agent, activeTasks, validationErr, claim, identity)
+	if err == nil && validationErr == nil {
+		if prewarmErr := r.prewarmACPRuntimePool(ctx, agent); prewarmErr != nil {
+			logger.Error(prewarmErr, "Failed to prewarm ACP RuntimePool for Agent", "agent", agent.Name)
+		}
+	}
 	if err == nil && identity.retryAfter > 0 && (result.RequeueAfter == 0 || result.RequeueAfter > identity.retryAfter) {
 		result.RequeueAfter = identity.retryAfter
 	}

@@ -2364,6 +2364,15 @@ func main() {
 		ToolboxPolicy: acpToolboxPolicy,
 		Identity:      agentIdentityConfig,
 		APIReader:     mgr.GetAPIReader(),
+		ACPRuntimeImages: controller.ACPRuntimeImages{
+			Codex: acpCodexRuntimeImage, Claude: acpClaudeRuntimeImage, Copilot: acpCopilotRuntimeImage,
+			Opencode: acpOpencodeRuntimeImage,
+		},
+		ACPRuntimeNamespace: acpRuntimeNamespace,
+		ACPRuntimePoolCapacity: corev1alpha1.RuntimePoolCapacitySpec{
+			MaxRunningPrompts:   int32(acpRuntimePoolMaxRunningPrompts),
+			MaxResidentSessions: int32(acpRuntimePoolMaxResidentSessions),
+		},
 		IdentityVerifier: func() controller.AgentIdentityVerifier {
 			if agentIdentitySource == nil {
 				return nil
