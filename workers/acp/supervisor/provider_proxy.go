@@ -713,8 +713,8 @@ func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) s
 	if s.proxy != nil {
 		values = append(values, string(s.proxy.upstreamToken))
 	}
-	text := newCredentialRedactor(values...).replace(printableProviderUpstreamText(detail))
-	return sanitizeProviderUpstreamDetail(s.upstreamDetailRedactor.replace(text))
+	redactor := s.upstreamDetailRedactor.withValues(values...)
+	return sanitizeProviderUpstreamDetail(redactor.replaceOverlapping(printableProviderUpstreamText(detail)))
 }
 
 func (s *providerProxySession) redactUpstreamDetailWith(redactor *credentialRedactor) {

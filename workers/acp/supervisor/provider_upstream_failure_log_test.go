@@ -187,3 +187,46 @@ func TestUpstreamFailureDetailRedactsCredentialsCutAtTheDetailLimit(t *testing.T
 		}
 	}
 }
+
+func TestUpstreamFailureDetailRedactsOverlappingCredentialsAcrossSets(t *testing.T) {
+	_, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
+	})
+	defer session.close()
+	containsProxyBearer := "HEADCTRL-" + testUpstreamToken + "-TAILCTRL"
+	const leftOverlap, rightOverlap = "LEFTMCP-shared-span", "shared-span-RIGHTMCP"
+	session.redactUpstreamDetailWith(newCredentialRedactor(containsProxyBearer, leftOverlap, rightOverlap))
+	for name, tc := range map[string]struct {
+		reflected string
+		fragments []string
+	}{
+		"proxy bearer inside a longer session secret":      {reflected: containsProxyBearer, fragments: []string{"HEADCTRL", "TAILCTRL", testUpstreamToken}},
+		"session secrets overlapping at different offsets": {reflected: "LEFTMCP-shared-span-RIGHTMCP", fragments: []string{"LEFTMCP", "RIGHTMCP", "shared-span"}},
+	} {
+		detail := "word word " + tc.reflected + " tail"
+		for path, record := range map[string]func(seq uint64){
+			"recorded": func(seq uint64) {
+				session.recordInferenceOutcome(testPromptOneID, providerRequestInference, seq, http.StatusBadGateway, detail)
+			},
+			"attached": func(seq uint64) {
+				session.recordInferenceOutcome(testPromptOneID, providerRequestInference, seq, http.StatusBadGateway, "")
+				session.attachInferenceFailureDetail(testPromptOneID, providerRequestInference, seq, detail)
+			},
+		} {
+			seq := testAllocateInferenceSeq(session)
+			if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			record(seq)
+			failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
+			if !failed || failure.inferenceSeq != seq || !strings.HasPrefix(failure.detail, "word word") || !strings.HasSuffix(failure.detail, "tail") {
+				t.Fatalf("%s %s: failure = %+v/%v, want request %d with its prose", name, path, failure, failed, seq)
+			}
+			for _, fragment := range tc.fragments {
+				if strings.Contains(failure.detail, fragment) {
+					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.detail, fragment)
+				}
+			}
+		}
+	}
+}
