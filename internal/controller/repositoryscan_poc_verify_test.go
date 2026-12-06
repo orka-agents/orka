@@ -1,0 +1,736 @@
+/*
+Copyright (c) 2026.
+MIT License - see LICENSE file for details.
+*/
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workerenv"
+)
+
+func testPoCVerifyPodSpec(task *corev1alpha1.Task) corev1.PodSpec {
+	ws := effectiveWorkspace(task)
+	initEnv := []corev1.EnvVar{}
+	if ws != nil {
+		initEnv = append(initEnv,
+			corev1.EnvVar{Name: workerenv.GitRepo, Value: ws.GitRepo},
+			corev1.EnvVar{Name: workerenv.GitRef, Value: ws.Ref},
+		)
+		if ws.SubPath != "" {
+			initEnv = append(initEnv, corev1.EnvVar{Name: workerenv.WorkspaceSubpath, Value: ws.SubPath})
+		}
+	}
+	return corev1.PodSpec{
+		InitContainers: []corev1.Container{
+			{
+				Name: workspacePreparationInitContainerName,
+				Env:  initEnv,
+			},
+			{
+				Name: repositoryMonitorValidationNetworkProbeContainer,
+			},
+			{
+				Name: repositoryMonitorValidationNetworkGateContainer,
+			},
+		},
+		Containers: []corev1.Container{{
+			Name:       workerContainerName,
+			Image:      task.Spec.Image,
+			WorkingDir: workspaceWorkingDir(task),
+			Command:    []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
+			Args:       append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, task.Spec.Command...), task.Spec.Args...),
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "workspace", MountPath: workspaceRootPath, ReadOnly: true},
+				{Name: repositoryMonitorValidationNetworkSandboxVolume, MountPath: repositoryMonitorValidationNetworkSandboxMount, ReadOnly: true},
+			},
+		}},
+	}
+}
+
+func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	commitSHA := strings.Repeat("d", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "poc-scan",
+			Namespace: "default",
+			UID:       types.UID("poc-scan-uid"),
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessGoTest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "poc-scan-val-1", Namespace: "default"},
+	}
+	finding := &store.Finding{
+		ID:        "fnd-poc-1",
+		ScanRunID: "scan-poc-1",
+		CommitSHA: commitSHA,
+	}
+	artifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed path traversal.",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessGoTest,
+			Command:          "go test ./internal/archive -run TestTraversalPoC",
+			ControlCommand:   "go test ./internal/archive -run TestSafeExtract",
+			ExpectedExitCode: 1,
+		},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+
+	pending, verification, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending || verification != nil {
+		t.Fatalf("first PoC eval = (pending=%v, verification=%#v, err=%v), want pending PoC task", pending, verification, err)
+	}
+
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.Command, pocVerifyDefaultTimeout)
+	pocTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
+		t.Fatalf("expected PoC task %s: %v", pocTaskName, err)
+	}
+	if !isRepositoryScanPoCVerifyTask(pocTask) {
+		t.Fatal("expected created PoC task to satisfy isRepositoryScanPoCVerifyTask")
+	}
+	if !isConfinedVerificationTask(pocTask, false) {
+		t.Fatal("expected PoC task to be classified as confined verification task")
+	}
+
+	pocTask.UID = types.UID("poc-task-uid-1")
+	pocTask.Status.Phase = corev1alpha1.TaskPhaseFailed
+	pocTask.Status.Message = "job failed"
+	pocTask.Status.JobName = "poc-job-1"
+	pocTask.Status.JobUID = "poc-job-uid-1"
+	if err := k8sClient.Update(ctx, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pocPodSpec := testPoCVerifyPodSpec(pocTask)
+	pocJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocTask.Status.JobName,
+			Namespace:       pocTask.Namespace,
+			UID:             types.UID(pocTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: pocPodSpec,
+			},
+		},
+	}
+	pocPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-pod-1",
+			Namespace:       pocTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: pocJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: pocPodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, pocJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Create(ctx, pocPod); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending || verification != nil {
+		t.Fatalf("second PoC eval = (pending=%v, verification=%#v, err=%v), want pending control task", pending, verification, err)
+	}
+
+	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.ControlCommand, pocVerifyDefaultTimeout)
+	controlTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: controlTaskName}, controlTask); err != nil {
+		t.Fatalf("expected control task %s: %v", controlTaskName, err)
+	}
+	controlTask.UID = types.UID("control-task-uid-1")
+	controlTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	controlTask.Status.JobName = "control-job-1"
+	controlTask.Status.JobUID = "control-job-uid-1"
+	if err := k8sClient.Update(ctx, controlTask); err != nil {
+		t.Fatal(err)
+	}
+	controlPodSpec := testPoCVerifyPodSpec(controlTask)
+	controlJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            controlTask.Status.JobName,
+			Namespace:       controlTask.Namespace,
+			UID:             types.UID(controlTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(controlTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: controlPodSpec,
+			},
+		},
+	}
+	controlPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "control-pod-1",
+			Namespace:       controlTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: controlJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(controlJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: controlPodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, controlJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Create(ctx, controlPod); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || pending || verification == nil {
+		t.Fatalf("final PoC eval = (pending=%v, verification=%#v, err=%v), want verified result", pending, verification, err)
+	}
+	if verification.Status != pocVerifyStatusVerified || verification.PoCTriggered == nil || !*verification.PoCTriggered || verification.ControlPassed == nil || !*verification.ControlPassed {
+		t.Fatalf("unexpected PoC verification result: %#v", verification)
+	}
+}
+
+func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	commitSHA := strings.Repeat("e", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "poc-scan-reject",
+			Namespace: "default",
+			UID:       types.UID("poc-scan-reject-uid"),
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessGoTest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "poc-val-2", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-poc-2", ScanRunID: "scan-poc-2", CommitSHA: commitSHA}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+
+	disallowed := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessShell, Command: "exit 1"},
+	}
+	pending, verification, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, disallowed)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("disallowed harness = (pending=%v, verification=%#v, err=%v), want skipped", pending, verification, err)
+	}
+
+	allowed := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "go test ./...", ExpectedExitCode: 1},
+	}
+	missingOracle := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "go test ./..."},
+	}
+	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, missingOracle); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
+		t.Fatalf("missing oracle = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
+	}
+	spoofedHarness := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "sh -c 'exit 1'", ExpectedExitCode: 1},
+	}
+	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, spoofedHarness); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
+		t.Fatalf("spoofed harness = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
+	}
+	pending, _, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, allowed)
+	if err != nil || !pending {
+		t.Fatalf("expected pending PoC task, got pending=%v err=%v", pending, err)
+	}
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, allowed.PoC.Command, pocVerifyDefaultTimeout)
+	pocTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pocTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := k8sClient.Update(ctx, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, allowed)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusFailed {
+		t.Fatalf("zero-exit PoC = (pending=%v, verification=%#v, err=%v), want failed", pending, verification, err)
+	}
+
+	raw, err := json.Marshal(security.ValidationResultEnvelope{
+		SchemaVersion:  security.AgentResultSchemaVersion,
+		Kind:           security.AgentResultKindValidation,
+		RepositoryScan: scan.Name,
+		ScanID:         finding.ScanRunID,
+		FindingID:      finding.ID,
+		PolicyDigest:   "sha256:abc",
+		Validation: security.ValidationArtifact{
+			Version:         1,
+			FindingID:       finding.ID,
+			Status:          findingValidationStatusValidated,
+			Summary:         "Agent tried to forge PoC verification",
+			PoCVerification: &security.ValidationPoCVerification{Status: pocVerifyStatusVerified},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := security.ParseValidationResult(raw, security.ValidationResultExpectation{
+		Binding: security.AgentResultBinding{RepositoryScan: scan.Name, ScanID: finding.ScanRunID, PolicyDigest: "sha256:abc"},
+		Finding: finding,
+	}); err == nil || !strings.Contains(err.Error(), "controller-owned") {
+		t.Fatalf("expected agent-supplied poc_verification rejection, got %v", err)
+	}
+}
+
+func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
+	ctx := context.Background()
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "poc-job", Namespace: "default", UID: types.UID("poc-job-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:      "https://github.com/orka-agents/example",
+			Branch:       "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{Image: testPatchVerificationImage},
+		},
+	}
+	valTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "val-1", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-1", ScanRunID: "run-1"}
+	task := buildDesiredPoCVerifyTask(scan, valTask, finding, pocVerifyPhasePoC, strings.Repeat("a", 40), testPatchVerificationImage, "go test ./...")
+	task.UID = types.UID("poc-task-uid")
+	task.Labels[labels.LabelSecurityStage] = security.StagePoCVerify
+
+	builder := setupJobBuilder()
+	builder.OutboundAccessTrustedGatewayServices = "gateway.orka-system.svc"
+	builder.OutboundAccessTrustedTokenEndpointServices = "tts.orka-system.svc"
+	job, err := builder.Build(ctx, task, nil, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if len(job.Spec.Template.Spec.InitContainers) != 3 {
+		t.Fatalf("init containers = %#v, want 3 confinement init containers", job.Spec.Template.Spec.InitContainers)
+	}
+	worker := job.Spec.Template.Spec.Containers[0]
+	if len(worker.Command) != 1 || !strings.HasSuffix(worker.Command[0], "/"+repositoryMonitorValidationNetworkSandboxBinary) {
+		t.Fatalf("worker command = %#v, want network sandbox binary", worker.Command)
+	}
+	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
+		t.Fatalf("rendered Job PodSpec must satisfy pocPodSpecMatchesTask; worker env=%#v", worker.Env)
+	}
+	overlaySpec := job.Spec.Template.Spec.DeepCopy()
+	overlaySpec.Containers[0].VolumeMounts = append(overlaySpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+		Name:      "skill-injected",
+		MountPath: "/workspace/.skills/injected",
+	})
+	if pocPodSpecMatchesTask(*overlaySpec, task) {
+		t.Fatal("expected workspace overlay mount under /workspace/ to be rejected by pocPodSpecMatchesTask")
+	}
+	secretMountSpec := job.Spec.Template.Spec.DeepCopy()
+	secretMountSpec.Containers[0].VolumeMounts = append(secretMountSpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+		Name:      "task-secret",
+		MountPath: "/secrets/task",
+		ReadOnly:  true,
+	})
+	if pocPodSpecMatchesTask(*secretMountSpec, task) {
+		t.Fatal("expected unexpected mount such as /secrets/task to be rejected by pocPodSpecMatchesTask")
+	}
+	injectedOrkaEnvSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedOrkaEnvSpec.Containers[0].Env = append(injectedOrkaEnvSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  "ORKA_POC_EXIT",
+		Value: "1",
+	})
+	if pocPodSpecMatchesTask(*injectedOrkaEnvSpec, task) {
+		t.Fatal("expected arbitrary ORKA_* env var injection to be rejected by pocPodSpecMatchesTask")
+	}
+	injectedTraceSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedTraceSpec.Containers[0].Env = append(injectedTraceSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  workerenv.TraceParent,
+		Value: "1",
+	})
+	if pocPodSpecMatchesTask(*injectedTraceSpec, task) {
+		t.Fatal("expected injected ORKA_TRACEPARENT without matching Task annotation to be rejected")
+	}
+	injectedSubpathSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedSubpathSpec.Containers[0].Env = append(injectedSubpathSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  workerenv.WorkspaceSubpath,
+		Value: "injected",
+	})
+	if pocPodSpecMatchesTask(*injectedSubpathSpec, task) {
+		t.Fatal("expected injected ORKA_WORKSPACE_SUBPATH without matching workspace subpath to be rejected")
+	}
+	writableWorkspaceSpec := job.Spec.Template.Spec.DeepCopy()
+	for i := range writableWorkspaceSpec.Containers[0].VolumeMounts {
+		if writableWorkspaceSpec.Containers[0].VolumeMounts[i].MountPath == workspaceRootPath {
+			writableWorkspaceSpec.Containers[0].VolumeMounts[i].ReadOnly = false
+		}
+	}
+	if pocPodSpecMatchesTask(*writableWorkspaceSpec, task) {
+		t.Fatal("expected writable /workspace mount to be rejected by pocPodSpecMatchesTask")
+	}
+	missingNetworkGateSpec := job.Spec.Template.Spec.DeepCopy()
+	missingNetworkGateSpec.InitContainers = missingNetworkGateSpec.InitContainers[:1]
+	if pocPodSpecMatchesTask(*missingNetworkGateSpec, task) {
+		t.Fatal("expected PodSpec without network probe / sandbox init containers to be rejected")
+	}
+	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 125 (reason=Error)",
+		},
+	}); ok {
+		t.Fatal("expected reserved sandbox exit code 125 to be rejected")
+	}
+	if err := security.ValidateValidationPoC(&security.ValidationPoC{
+		Harness:        security.PoCHarnessGoTest,
+		Command:        "go test ./...",
+		ExpectedSignal: "panic: index out of range",
+	}); err == nil {
+		t.Fatal("expected nonempty expected_signal to be rejected until supported")
+	}
+	_ = corev1.Pod{}
+}
+
+func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
+	for _, cmd := range []string{
+		"go test -exec=/bin/false ./...",
+		"go test -exec /bin/false ./...",
+		"go test --exec=/bin/false ./...",
+		"go test '-exec=/bin/false' ./...",
+		"go test \"-exec=/bin/false\" ./...",
+		"go test [-]exec=/bin/false ./...",
+		"go test ./internal/security -args -bogus",
+		"go test -parallel=0 ./...",
+		"go test -parallel 0 ./...",
+		"go test -toolexec=/bin/false ./...",
+		"go test -overlay=/tmp/o.json ./...",
+		"go test -modfile=/tmp/go.mod ./...",
+		"go test -timeout=1ns ./...",
+		"go test -timeout=500ms ./...",
+	} {
+		if pocCommandMatchesHarness(security.PoCHarnessGoTest, cmd) {
+			t.Fatalf("expected go-test harness to reject execution override command %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"go test",
+		"go test -count=1",
+		"go test -run TestTraversal",
+		"go test -count=1 ./internal/archive -run TestTraversal",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessGoTest, cmd) {
+			t.Fatalf("expected valid go test command %q to be allowed", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"pytest --definitely-not-a-pytest-option",
+		"python3 -m pytest --rootdir=/tmp tests/",
+		"pytest --maxfail=0 tests/test_poc.py",
+	} {
+		if pocCommandMatchesHarness(security.PoCHarnessPytest, cmd) {
+			t.Fatalf("expected pytest harness to reject invalid/unrecognized option %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"pytest -q tests/test_poc.py",
+		"python3 -m pytest -k test_traversal --maxfail=1 tests/",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessPytest, cmd) {
+			t.Fatalf("expected valid pytest command %q to be allowed", cmd)
+		}
+	}
+	pytestUsageTask := &corev1alpha1.Task{
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 4 (reason=Error)",
+		},
+	}
+	if pocCommandTriggered(pytestUsageTask, security.PoCHarnessPytest, 0) {
+		t.Fatal("expected pytest usage-error exit code 4 to be rejected")
+	}
+	if !pocTaskMessageHasDisallowedFailureReason(&corev1alpha1.Task{
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "repository validation confinement failed: NetworkPolicy missing",
+		},
+	}) {
+		t.Fatal("expected confinement failure message to be rejected")
+	}
+}
+
+func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "poc-task-1",
+			Namespace: "default",
+			UID:       types.UID("task-uid-1"),
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:    corev1alpha1.TaskTypeContainer,
+			Image:   testPatchVerificationImage,
+			Command: []string{patchVerifyShell, "-c"},
+			Args:    []string{"go test -run TestTraversal ./internal/archive"},
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentRead,
+				GitRepo: "https://github.com/orka-agents/example.git",
+				Ref:     strings.Repeat("a", 40),
+				SubPath: "service-a",
+			},
+		},
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 1 (reason=Error)",
+			JobName: "poc-job-1",
+			JobUID:  "job-uid-expected",
+		},
+	}
+	matchingPodSpec := testPoCVerifyPodSpec(task)
+	wrongUIDJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-job-1",
+			Namespace:       "default",
+			UID:             types.UID("job-uid-replacement"),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: matchingPodSpec,
+			},
+		},
+	}
+	replacementPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-pod-1",
+			Namespace:       "default",
+			Labels:          map[string]string{batchv1.JobNameLabel: wrongUIDJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(wrongUIDJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: matchingPodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "worker",
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, wrongUIDJob, replacementPod).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err := reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil {
+		t.Fatalf("unexpected error for UID mismatch: %v", err)
+	}
+	if executed {
+		t.Fatal("expected replacement Job with mismatched UID to be rejected")
+	}
+
+	unownedJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "poc-job-1",
+			Namespace: "default",
+			UID:       types.UID("job-uid-expected"),
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: matchingPodSpec,
+			},
+		},
+	}
+	unownedPod := replacementPod.DeepCopy()
+	unownedPod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(unownedJob, batchv1.SchemeGroupVersion.WithKind("Job"))}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, unownedJob, unownedPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil {
+		t.Fatalf("unexpected error for unowned Job: %v", err)
+	}
+	if executed {
+		t.Fatal("expected Job not controlled by Task to be rejected")
+	}
+
+	ownedJob := unownedJob.DeepCopy()
+	ownedJob.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))}
+	sidecarOnlyPod := unownedPod.DeepCopy()
+	sidecarOnlyPod.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{
+			Name: "istio-proxy",
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+			},
+		},
+		{
+			Name: workerContainerName,
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+			},
+		},
+	}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, sidecarOnlyPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected sidecar failure with worker exit 0 to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, unownedPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || !executed {
+		t.Fatalf("expected matching owned Job+Pod to pass, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedJob := ownedJob.DeepCopy()
+	tamperedJob.Spec.Template.Spec.Containers[0].Args = []string{repositoryMonitorValidationSandboxWorkerMode, patchVerifyShell, "-c", "exit 1"}
+	tamperedPod := unownedPod.DeepCopy()
+	tamperedPod.Spec.Containers[0].Args = []string{repositoryMonitorValidationSandboxWorkerMode, patchVerifyShell, "-c", "exit 1"}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedJob, tamperedPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected tampered Job/Pod command to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedRefJob := ownedJob.DeepCopy()
+	tamperedRefJob.Spec.Template.Spec.InitContainers[0].Env[1].Value = strings.Repeat("b", 40)
+	tamperedRefPod := unownedPod.DeepCopy()
+	tamperedRefPod.Spec.InitContainers[0].Env[1].Value = strings.Repeat("b", 40)
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedRefJob, tamperedRefPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected tampered workspace ref in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedPathJob := ownedJob.DeepCopy()
+	tamperedPathJob.Spec.Template.Spec.Containers[0].Env = append(tamperedPathJob.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: "GOFLAGS", Value: "-exec=/bin/false"})
+	tamperedPathPod := unownedPod.DeepCopy()
+	tamperedPathPod.Spec.Containers[0].Env = append(tamperedPathPod.Spec.Containers[0].Env, corev1.EnvVar{Name: "GOFLAGS", Value: "-exec=/bin/false"})
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedPathJob, tamperedPathPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected GOFLAGS override in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedEnvFromJob := ownedJob.DeepCopy()
+	tamperedEnvFromJob.Spec.Template.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "evil"}}}}
+	tamperedEnvFromPod := unownedPod.DeepCopy()
+	tamperedEnvFromPod.Spec.Containers[0].EnvFrom = tamperedEnvFromJob.Spec.Template.Spec.Containers[0].EnvFrom
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedEnvFromJob, tamperedEnvFromPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected EnvFrom injection in Job/Pod to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	rogueVolumePod := unownedPod.DeepCopy()
+	rogueVolumePod.Spec.Volumes = append(rogueVolumePod.Spec.Volumes, corev1.Volume{
+		Name: "rogue-sandbox",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{},
+		},
+	})
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, rogueVolumePod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected Pod with mismatched Volumes vs Job template to be rejected, got executed=%v err=%v", executed, err)
+	}
+
+	scanMutated := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "poc-subpath", Namespace: "default", UID: types.UID("poc-subpath-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:      "https://github.com/orka-agents/example",
+			Branch:       "main",
+			SubPath:      "service-b",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{Image: testPatchVerificationImage},
+		},
+	}
+	frozenValTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "val-frozen", Namespace: "default"},
+		Spec: corev1alpha1.TaskSpec{
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentRead,
+				GitRepo: "https://github.com/orka-agents/example.git",
+				Branch:  "main",
+				SubPath: "service-a",
+			},
+		},
+	}
+	desiredReplay := buildDesiredPoCVerifyTask(scanMutated, frozenValTask, &store.Finding{ID: "fnd-sub", ScanRunID: "run-sub"}, pocVerifyPhasePoC, strings.Repeat("c", 40), testPatchVerificationImage, "go test ./...")
+	if desiredReplay.Spec.Workspace == nil || desiredReplay.Spec.Workspace.SubPath != "service-a" {
+		t.Fatalf("expected replay workspace to preserve validation frozen subPath service-a, got %#v", desiredReplay.Spec.Workspace)
+	}
+
+	noJobTask := task.DeepCopy()
+	noJobTask.Status.JobName = ""
+	noJobTask.Status.JobUID = ""
+	if executed, err := reconciler.pocTaskWorkerPodExecuted(ctx, noJobTask); err != nil || executed {
+		t.Fatalf("expected missing JobName to fail closed, got executed=%v err=%v", executed, err)
+	}
+
+	transientErr := errors.New("transient apiserver timeout")
+	errClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*batchv1.Job); ok {
+				return transientErr
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	reconciler = &RepositoryScanReconciler{Client: errClient, APIReader: errClient, Scheme: scheme}
+	if executed, err := reconciler.pocTaskWorkerPodExecuted(ctx, task); !errors.Is(err, transientErr) || executed {
+		t.Fatalf("expected transient Job GET error to propagate, got executed=%v err=%v", executed, err)
+	}
+}
