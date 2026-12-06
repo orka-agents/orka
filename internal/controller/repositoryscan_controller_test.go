@@ -1535,6 +1535,71 @@ func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) 
 	}
 }
 
+func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: store}
+
+	for _, slice := range []*storepkg.ReviewSlice{
+		{
+			ID:             "slice_interrupted_pending",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			Status:         reviewSliceStatusPending,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/interrupted.go"}},
+		},
+		{
+			ID:             "slice_old_partition_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_new_partition_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_still_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/uncovered.go"}},
+		},
+	} {
+		if err := store.UpsertReviewSlice(ctx, slice); err != nil {
+			t.Fatalf("UpsertReviewSlice(%s) error = %v", slice.ID, err)
+		}
+	}
+
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, defaultNS, "kaset")
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
+	}
+	if _, ok := cov.ids["slice_interrupted_pending"]; !ok {
+		t.Fatalf("expected interrupted pending slice in coverage IDs: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/interrupted.go"]; !ok {
+		t.Fatalf("expected interrupted pending file in coverage files: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_still_failed"]; !ok {
+		t.Fatalf("expected uncovered failed slice in coverage IDs: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/uncovered.go"]; !ok {
+		t.Fatalf("expected uncovered failed file in coverage files: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed"]; ok {
+		t.Fatalf("expected retired failed partition slice to be excluded once files are reviewed: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/repartitioned.go"]; ok {
+		t.Fatalf("expected reviewed replacement file to be excluded from failed coverage: %+v", cov.files)
+	}
+}
+
 func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

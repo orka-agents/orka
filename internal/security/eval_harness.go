@@ -35,11 +35,15 @@ type EvalFindingObservation struct {
 }
 
 type EvalCommitRunRecord struct {
-	CaseID    string                   `json:"caseId"`
-	CommitSHA string                   `json:"commitSHA"`
-	RunPhase  string                   `json:"runPhase"`
-	CostUSD   float64                  `json:"costUSD,omitempty"`
-	Findings  []EvalFindingObservation `json:"findings"`
+	CaseID             string                   `json:"caseId"`
+	CommitSHA          string                   `json:"commitSHA"`
+	RunPhase           string                   `json:"runPhase"`
+	SliceCount         int                      `json:"sliceCount,omitempty"`
+	ReviewedSliceCount int                      `json:"reviewedSliceCount,omitempty"`
+	SkippedSliceCount  int                      `json:"skippedSliceCount,omitempty"`
+	CappedFindings     bool                     `json:"cappedFindings,omitempty"`
+	CostUSD            float64                  `json:"costUSD,omitempty"`
+	Findings           []EvalFindingObservation `json:"findings"`
 }
 
 type EvalCaseOutcome struct {
@@ -208,7 +212,7 @@ func scoreCommitPair(pair EvalCommitPair, byKey map[string]EvalCommitRunRecord) 
 	if hasVuln {
 		outcome.TotalCostUSD += vulnRec.CostUSD
 	}
-	if !hasVuln || !strings.EqualFold(strings.TrimSpace(vulnRec.RunPhase), "succeeded") {
+	if !hasVuln || evalCommitRunIncomplete(vulnRec) {
 		outcome.VulnerableRunIncomplete = true
 	} else {
 		for _, obs := range vulnRec.Findings {
@@ -239,7 +243,7 @@ func scoreCommitPair(pair EvalCommitPair, byKey map[string]EvalCommitRunRecord) 
 	if hasFixed {
 		outcome.TotalCostUSD += fixedRec.CostUSD
 	}
-	if !hasFixed || !strings.EqualFold(strings.TrimSpace(fixedRec.RunPhase), "succeeded") {
+	if !hasFixed || evalCommitRunIncomplete(fixedRec) {
 		outcome.FixedRunIncomplete = true
 	} else {
 		for _, obs := range fixedRec.Findings {
@@ -286,6 +290,21 @@ func evalObservationMatchesTarget(pair EvalCommitPair, obs EvalFindingObservatio
 		}
 	}
 	return false
+}
+
+func evalCommitRunIncomplete(rec EvalCommitRunRecord) bool {
+	gate := EvaluateFindingsGateForRun(nil, findingLevelHigh, GateScanContext{
+		RequestedCommit: rec.CommitSHA,
+		LatestRun: &store.ScanRun{
+			Phase:              rec.RunPhase,
+			HeadCommit:         rec.CommitSHA,
+			SliceCount:         rec.SliceCount,
+			ReviewedSliceCount: rec.ReviewedSliceCount,
+			SkippedSliceCount:  rec.SkippedSliceCount,
+		},
+		CappedFindings: rec.CappedFindings,
+	})
+	return gate.State == GateStateIncomplete || gate.State == GateStateNotEvaluated
 }
 
 func evalRecordKey(caseID, commitSHA string) string {

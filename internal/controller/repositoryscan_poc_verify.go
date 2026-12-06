@@ -1032,8 +1032,12 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		if err != nil {
 			return false, nil, err
 		}
-		executed = ran
-		triggered = ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
+		if ran && isPoCHarnessUnavailableExitCode(poc.Harness, exitCode) {
+			executed = false
+		} else {
+			executed = ran
+			triggered = ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
+		}
 	}
 	result := &security.ValidationPoCVerification{
 		Status:       pocVerifyStatusVerified,
@@ -1103,11 +1107,11 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 		controlExecuted = ran
 		controlPassed = ran
 	} else if controlTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(controlTask) {
-		_, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
+		exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
 		if err != nil {
 			return false, nil, err
 		}
-		controlExecuted = ran
+		controlExecuted = ran && !isPoCHarnessUnavailableExitCode(poc.Harness, exitCode)
 	}
 	if !controlExecuted {
 		result.Status = pocVerifyStatusSkipped
@@ -1121,4 +1125,8 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 		return false, result, nil
 	}
 	return false, result, nil
+}
+
+func isPoCHarnessUnavailableExitCode(harness string, exitCode int) bool {
+	return strings.EqualFold(strings.TrimSpace(harness), security.PoCHarnessPytest) && exitCode > 1
 }

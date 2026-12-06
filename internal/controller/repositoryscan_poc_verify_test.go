@@ -412,6 +412,100 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	}
 }
 
+func TestEvaluateControllerPoCVerificationTreatsPytestHarnessErrorsAsSkipped(t *testing.T) {
+	ctx := context.Background()
+	commitSHA := strings.Repeat("b", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "poc-pytest", Namespace: "default", UID: types.UID("poc-pytest-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessPytest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "val-pytest", Namespace: "default"},
+	}
+	finding := &store.Finding{
+		ID:        "fnd-pytest-1",
+		ScanRunID: "run-pytest-1",
+		CommitSHA: commitSHA,
+	}
+	artifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessPytest,
+			Command:          "pytest tests/test_poc.py",
+			ControlCommand:   "pytest tests/test_control.py",
+			ExpectedExitCode: 1,
+		},
+	}
+
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, validationTask).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+
+	pending, _, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending {
+		t.Fatalf("initial evaluate = (pending=%v, err=%v), want pending", pending, err)
+	}
+	pocTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhasePoC, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.Command, pocVerifyDefaultTimeout)
+	pocTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pocTask.UID = types.UID("poc-pytest-task-uid")
+	pocTask.Status.Phase = corev1alpha1.TaskPhaseFailed
+	pocTask.Status.JobName = "poc-pytest-job"
+	pocTask.Status.JobUID = "poc-pytest-job-uid"
+	if err := k8sClient.Update(ctx, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	createAttestedPoCVerifyJobAndPod(t, k8sClient, pocTask, testPoCVerifyPodSpec(pocTask), "poc-pytest-pod-2", 2, "Error")
+
+	pending, verification, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("pytest PoC exit 2 = (pending=%v, verification=%#v, err=%v), want skipped", pending, verification, err)
+	}
+
+	var pocPod corev1.Pod
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: "poc-pytest-pod-2"}, &pocPod); err != nil {
+		t.Fatal(err)
+	}
+	pocPod.Status.ContainerStatuses[0].State.Terminated.ExitCode = 1
+	if err := k8sClient.Status().Update(ctx, &pocPod); err != nil {
+		t.Fatal(err)
+	}
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending {
+		t.Fatalf("control dispatch = (pending=%v, verification=%#v, err=%v), want pending", pending, verification, err)
+	}
+	controlTaskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, pocVerifyPhaseControl, security.CanonicalRepositoryCloneURL(scan.Spec.RepoURL), "", commitSHA, testPatchVerificationImage, artifact.PoC.ControlCommand, pocVerifyDefaultTimeout)
+	controlTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: controlTaskName}, controlTask); err != nil {
+		t.Fatal(err)
+	}
+	controlTask.UID = types.UID("control-pytest-task-uid")
+	controlTask.Status.Phase = corev1alpha1.TaskPhaseFailed
+	controlTask.Status.JobName = "control-pytest-job"
+	controlTask.Status.JobUID = "control-pytest-job-uid"
+	if err := k8sClient.Update(ctx, controlTask); err != nil {
+		t.Fatal(err)
+	}
+	createAttestedPoCVerifyJobAndPod(t, k8sClient, controlTask, testPoCVerifyPodSpec(controlTask), "control-pytest-pod-5", 5, "Error")
+
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("pytest control exit 5 = (pending=%v, verification=%#v, err=%v), want skipped", pending, verification, err)
+	}
+}
+
 func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	ctx := context.Background()
 	scan := &corev1alpha1.RepositoryScan{

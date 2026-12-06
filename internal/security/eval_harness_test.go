@@ -228,3 +228,81 @@ func TestEvaluateCommitPairCorpusRejectsInvalidPairAndConvertsFindings(t *testin
 		t.Fatal("expected duplicate eval case IDs to be rejected")
 	}
 }
+
+func TestEvaluateCommitPairCorpusMarksPartialAndCappedSucceededRunsIncomplete(t *testing.T) {
+	pairs := []EvalCommitPair{
+		{
+			ID:                 "case-partial-fixed",
+			Repository:         "https://github.com/orka-agents/example",
+			Language:           "go",
+			VulnerableCommit:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			FixedCommit:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			ExpectedFilePath:   "pkg/auth/check.go",
+			ExpectedCategories: []string{"auth_bypass"},
+			MinSeverity:        "high",
+		},
+		{
+			ID:                 "case-capped-vuln",
+			Repository:         "https://github.com/orka-agents/example",
+			Language:           "go",
+			VulnerableCommit:   "cccccccccccccccccccccccccccccccccccccccc",
+			FixedCommit:        "dddddddddddddddddddddddddddddddddddddddd",
+			ExpectedFilePath:   "pkg/fs/path.go",
+			ExpectedCategories: []string{"path_traversal"},
+			MinSeverity:        "high",
+		},
+	}
+	records := []EvalCommitRunRecord{
+		{
+			CaseID:             "case-partial-fixed",
+			CommitSHA:          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			RunPhase:           "succeeded",
+			SliceCount:         2,
+			ReviewedSliceCount: 2,
+			Findings: []EvalFindingObservation{{
+				ID:               "f1",
+				Category:         "auth_bypass",
+				Severity:         "high",
+				FilePath:         "pkg/auth/check.go",
+				State:            "open",
+				ValidationStatus: "validated",
+			}},
+		},
+		{
+			CaseID:             "case-partial-fixed",
+			CommitSHA:          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			RunPhase:           "succeeded",
+			SliceCount:         2,
+			ReviewedSliceCount: 1,
+		},
+		{
+			CaseID:             "case-capped-vuln",
+			CommitSHA:          "cccccccccccccccccccccccccccccccccccccccc",
+			RunPhase:           "succeeded",
+			SliceCount:         2,
+			ReviewedSliceCount: 2,
+			CappedFindings:     true,
+		},
+		{
+			CaseID:             "case-capped-vuln",
+			CommitSHA:          "dddddddddddddddddddddddddddddddddddddddd",
+			RunPhase:           "succeeded",
+			SliceCount:         2,
+			ReviewedSliceCount: 2,
+		},
+	}
+
+	card, err := EvaluateCommitPairCorpus(pairs, records)
+	if err != nil {
+		t.Fatalf("EvaluateCommitPairCorpus() error = %v", err)
+	}
+	if card.IncompleteRuns != 2 {
+		t.Fatalf("IncompleteRuns = %d, want 2: %+v", card.IncompleteRuns, card)
+	}
+	if !card.Cases[0].VulnerableRunIncomplete || card.Cases[0].FixedRunIncomplete {
+		t.Fatalf("case-capped-vuln incomplete flags = (%v, %v), want (true, false)", card.Cases[0].VulnerableRunIncomplete, card.Cases[0].FixedRunIncomplete)
+	}
+	if card.Cases[1].VulnerableRunIncomplete || !card.Cases[1].FixedRunIncomplete {
+		t.Fatalf("case-partial-fixed incomplete flags = (%v, %v), want (false, true)", card.Cases[1].VulnerableRunIncomplete, card.Cases[1].FixedRunIncomplete)
+	}
+}

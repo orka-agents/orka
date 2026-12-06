@@ -5233,12 +5233,13 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 		ids:   make(map[string]struct{}),
 		files: make(map[string]struct{}),
 	}
+	reviewedFiles := make(map[string]struct{})
+	var unresolved []store.ReviewSlice
 	cursor := ""
 	for {
 		page, next, err := r.SecurityStore.ListReviewSlices(ctx, store.ReviewSliceFilter{
 			Namespace:      namespace,
 			RepositoryScan: scanName,
-			Status:         reviewSliceStatusFailed,
 			Limit:          200,
 			Cursor:         cursor,
 		})
@@ -5246,18 +5247,42 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 			return failedSliceCoverage{}, err
 		}
 		for i := range page {
-			result.ids[page[i].ID] = struct{}{}
-			for _, f := range page[i].OwnedFiles {
-				if normalized := normalizeRepoPath(f.Path); normalized != "" {
-					result.files[normalized] = struct{}{}
+			slice := page[i]
+			switch slice.Status {
+			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
+				for _, f := range slice.OwnedFiles {
+					if normalized := normalizeRepoPath(f.Path); normalized != "" {
+						reviewedFiles[normalized] = struct{}{}
+					}
 				}
+			case reviewSliceStatusFailed, reviewSliceStatusPending:
+				unresolved = append(unresolved, slice)
 			}
 		}
 		if next == "" {
-			return result, nil
+			break
 		}
 		cursor = next
 	}
+	for i := range unresolved {
+		slice := unresolved[i]
+		hasUncoveredFile := false
+		for _, f := range slice.OwnedFiles {
+			normalized := normalizeRepoPath(f.Path)
+			if normalized == "" {
+				continue
+			}
+			if _, covered := reviewedFiles[normalized]; covered {
+				continue
+			}
+			result.files[normalized] = struct{}{}
+			hasUncoveredFile = true
+		}
+		if len(slice.OwnedFiles) == 0 || hasUncoveredFile {
+			result.ids[slice.ID] = struct{}{}
+		}
+	}
+	return result, nil
 }
 
 func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
