@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -60,20 +61,52 @@ func ApplyToDirectory(targetRoot string, artifact []byte, opts ApplyOptions) err
 		}
 	}
 
+	hasSymlinkChange := false
 	for _, change := range parsed.manifest.Entries {
+		if change.Kind == EntrySymlink {
+			hasSymlinkChange = true
+		}
 		if err := applyEntry(applyRoot, change, parsed.files); err != nil {
 			return err
 		}
 	}
-	for _, change := range parsed.manifest.Entries {
-		if change.Kind != EntrySymlink {
-			continue
-		}
-		if err := verifySymlinkResolvesInsideRoot(applyRoot, change.Path); err != nil {
+	if hasSymlinkChange {
+		if err := verifyAllSymlinksInsideRoot(applyRoot); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func verifyAllSymlinksInsideRoot(root *os.Root) error {
+	return fs.WalkDir(root.FS(), ".", func(relPath string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if relPath == "." {
+			return nil
+		}
+		name := d.Name()
+		if strings.EqualFold(name, ".git") || strings.EqualFold(name, ".gitmodules") || isMandatoryReservedName(name) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return verifySymlinkResolvesInsideRoot(root, relPath)
+		}
+		return nil
+	})
+}
+
+func isMandatoryReservedName(name string) bool {
+	for _, reserved := range mandatoryReservedNames {
+		if strings.EqualFold(name, reserved) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyDeletion(root *os.Root, relPath string) error {
@@ -185,6 +218,7 @@ func parseDeltaArchive(artifact []byte, maxBytes int64) (parsedArchive, error) {
 func readDeltaTarEntries(artifact []byte, maxBytes int64) (map[string][]byte, error) {
 	reader := tar.NewReader(bytes.NewReader(artifact))
 	entries := make(map[string][]byte)
+	var totalBytes int64
 	for count := 0; ; count++ {
 		if count > applyMaxDeltaEntries {
 			return nil, fmt.Errorf("%w: workspace delta has too many tar entries", ErrLimitExceeded)
@@ -199,19 +233,21 @@ func readDeltaTarEntries(artifact []byte, maxBytes int64) (map[string][]byte, er
 		if header.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("%w: workspace delta entry %q is not a regular file", ErrInvalidBaseline, header.Name)
 		}
-		if header.Size < 0 || header.Size > maxBytes {
+		remaining := maxBytes - totalBytes
+		if header.Size < 0 || header.Size > remaining {
 			return nil, fmt.Errorf("%w: workspace delta entry %q exceeds size limit", ErrLimitExceeded, header.Name)
 		}
 		if _, dup := entries[header.Name]; dup {
 			return nil, fmt.Errorf("%w: duplicate tar entry %q", ErrInvalidBaseline, header.Name)
 		}
-		data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+		data, err := io.ReadAll(io.LimitReader(reader, remaining+1))
 		if err != nil {
 			return nil, fmt.Errorf("read workspace delta entry %q: %w", header.Name, err)
 		}
-		if int64(len(data)) != header.Size || int64(len(data)) > maxBytes {
+		if int64(len(data)) != header.Size || int64(len(data)) > remaining {
 			return nil, fmt.Errorf("%w: workspace delta entry %q size mismatch", ErrInvalidBaseline, header.Name)
 		}
+		totalBytes += int64(len(data))
 		entries[header.Name] = data
 	}
 	return entries, nil

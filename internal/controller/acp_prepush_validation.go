@@ -23,9 +23,11 @@ import (
 )
 
 const (
-	prePushDeltaCapabilityTTL = artifactcap.MaxCapabilityTTL
-	prePushDeltaPollInterval  = 2 * time.Second
-	prePushDeltaWaitTimeout   = 30 * time.Minute
+	prePushDeltaCapabilityTTL       = artifactcap.MaxCapabilityTTL
+	prePushDeltaPollInterval        = 2 * time.Second
+	prePushDeltaWaitTimeout         = 30 * time.Minute
+	prePushValidationConflictReason = "PrePushPatchValidationConflict"
+	prePushValidationFailedReason   = "PrePushPatchValidationFailed"
 )
 
 func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
@@ -319,7 +321,7 @@ func (d *ACPDispatcher) ensurePrePushValidationTask(
 		return nil, &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-			reason:  "PrePushPatchValidationConflict",
+			reason:  prePushValidationConflictReason,
 			message: fmt.Sprintf("existing pre-push patch validation task %s does not match expected owner, spec, or delta metadata", desired.Name),
 		}
 	}
@@ -434,7 +436,7 @@ func (d *ACPDispatcher) ensurePrePushDeltaCapabilitySecret(
 			return &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-				reason:  "PrePushPatchValidationConflict",
+				reason:  prePushValidationConflictReason,
 				message: fmt.Sprintf("existing secret %s is not owned by RepositoryScan %s", name, scan.Name),
 			}
 		}
@@ -482,7 +484,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			return &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-				reason:  "PrePushPatchValidationConflict",
+				reason:  prePushValidationConflictReason,
 				message: fmt.Sprintf("pre-push patch validation task %s was modified or replaced while waiting for completion", desired.Name),
 			}
 		}
@@ -494,7 +496,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				return &acpDeliveryError{
 					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-					reason:  "PrePushPatchValidationFailed",
+					reason:  prePushValidationFailedReason,
 					message: "pre-push baseline verification did not fail with a normal non-zero command exit code",
 				}
 			}
@@ -508,7 +510,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			return &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-				reason:  "PrePushPatchValidationFailed",
+				reason:  prePushValidationFailedReason,
 				message: msg,
 			}
 		}
