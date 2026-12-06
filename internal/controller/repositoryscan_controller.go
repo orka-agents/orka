@@ -1103,8 +1103,15 @@ func repositoryScanWithFrozenWorkspaceTarget(scan *corev1alpha1.RepositoryScan, 
 	}
 	frozen := scan.DeepCopy()
 	frozen.Spec.Branch = branch
-	if branch != "" && ref != "" && security.EffectiveRef(scan) == "" && store.ValidateGitObjectID("pinned scan commit", ref) == nil {
-		frozen.Spec.Ref = ""
+	declaredRef := security.EffectiveRef(scan)
+	if ref != "" && store.ValidateGitObjectID("pinned scan commit", ref) == nil {
+		if declaredRef != "" && !strings.EqualFold(declaredRef, ref) {
+			frozen.Spec.Ref = declaredRef
+		} else if declaredRef == "" && branch != "" {
+			frozen.Spec.Ref = ""
+		} else {
+			frozen.Spec.Ref = ref
+		}
 	} else {
 		frozen.Spec.Ref = ref
 	}
@@ -5216,8 +5223,16 @@ func (r *RepositoryScanReconciler) reviewSliceForTaskRun(
 	return reviewSlice, false, nil
 }
 
-func (r *RepositoryScanReconciler) listFailedReviewSliceIDs(ctx context.Context, namespace, scanName string) (map[string]struct{}, error) {
-	result := make(map[string]struct{})
+type failedSliceCoverage struct {
+	ids   map[string]struct{}
+	files map[string]struct{}
+}
+
+func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Context, namespace, scanName string) (failedSliceCoverage, error) {
+	result := failedSliceCoverage{
+		ids:   make(map[string]struct{}),
+		files: make(map[string]struct{}),
+	}
 	cursor := ""
 	for {
 		page, next, err := r.SecurityStore.ListReviewSlices(ctx, store.ReviewSliceFilter{
@@ -5228,10 +5243,15 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceIDs(ctx context.Context,
 			Cursor:         cursor,
 		})
 		if err != nil {
-			return nil, err
+			return failedSliceCoverage{}, err
 		}
 		for i := range page {
-			result[page[i].ID] = struct{}{}
+			result.ids[page[i].ID] = struct{}{}
+			for _, f := range page[i].OwnedFiles {
+				if normalized := normalizeRepoPath(f.Path); normalized != "" {
+					result.files[normalized] = struct{}{}
+				}
+			}
 		}
 		if next == "" {
 			return result, nil
@@ -5244,19 +5264,21 @@ func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
 	incrementalSelection bool,
-) (map[string]struct{}, error) {
+) (failedSliceCoverage, error) {
 	if !incrementalSelection {
-		return nil, nil
+		return failedSliceCoverage{}, nil
 	}
-	return r.listFailedReviewSliceIDs(ctx, scan.Namespace, scan.Name)
+	return r.listFailedReviewSliceCoverage(ctx, scan.Namespace, scan.Name)
 }
 
 func applyIncrementalSliceSelection(
 	slice *store.ReviewSlice,
 	changedFiles map[string]struct{},
-	failedSlices map[string]struct{},
+	failedSlices failedSliceCoverage,
 ) bool {
-	if _, previouslyFailed := failedSlices[slice.ID]; previouslyFailed || reviewSliceMatchesChangedFiles(*slice, changedFiles) {
+	if _, previouslyFailed := failedSlices.ids[slice.ID]; previouslyFailed ||
+		reviewSliceMatchesChangedFiles(*slice, changedFiles) ||
+		reviewSliceMatchesChangedFiles(*slice, failedSlices.files) {
 		slice.Status = reviewSliceStatusPending
 		return false
 	}
