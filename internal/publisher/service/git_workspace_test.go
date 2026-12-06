@@ -318,7 +318,8 @@ exec %s "$@"
 
 func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
 	repository := newRepositoryFixture(t, false)
-	if err := os.WriteFile(filepath.Join(repository.seed, ".gitmodules"), []byte("[submodule \"third_party/sub\"]\n\tpath = third_party/sub\n\turl = https://example.com/sub.git\n"), 0o644); err != nil {
+	validGitmodules := []byte("[submodule \"third_party/sub\"]\n\tpath = third_party/sub\n\turl = https://example.com/sub.git\n")
+	if err := os.WriteFile(filepath.Join(repository.seed, ".gitmodules"), validGitmodules, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, repository.seed, "add", ".gitmodules")
@@ -352,7 +353,7 @@ func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
 	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nestedDir, ".gitmodules"), []byte("nested"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(nestedDir, ".gitmodules"), validGitmodules, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, repository.seed, "add", "vendor/.gitmodules")
@@ -372,7 +373,7 @@ func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, repository.seed, "rm", "-q", "vendor/.gitmodules")
-	if err := os.WriteFile(filepath.Join(repository.seed, ".GITMODULES"), []byte("upper"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repository.seed, ".GITMODULES"), validGitmodules, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, repository.seed, "add", ".GITMODULES")
