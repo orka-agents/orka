@@ -601,6 +601,11 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 		t.Fatalf("expected tightened policy + second no-PoC revalidation to keep failing closed, got plans=%#v problem=%q", plans, problem)
 	}
 
+	assertPoCRevalidationAliasAndNonValidatedPreserveGate(t, scan, valJSON)
+}
+
+func assertPoCRevalidationAliasAndNonValidatedPreserveGate(t *testing.T, scan *corev1alpha1.RepositoryScan, valJSON []byte) {
+	t.Helper()
 	aliasNoPoC := &security.ValidationArtifact{
 		Version:   1,
 		FindingID: "fnd-dup-1",
