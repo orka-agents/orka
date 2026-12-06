@@ -94,12 +94,25 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
 		t.Fatal(err)
 	}
+	pocWorkerContainer := corev1.Container{
+		Name:    workerContainerName,
+		Image:   pocTask.Spec.Image,
+		Command: []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
+		Args:    append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, pocTask.Spec.Command...), pocTask.Spec.Args...),
+	}
 	pocJob := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            pocTask.Status.JobName,
 			Namespace:       pocTask.Namespace,
 			UID:             types.UID(pocTask.Status.JobUID),
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{pocWorkerContainer},
+				},
+			},
 		},
 	}
 	pocPod := &corev1.Pod{
@@ -108,6 +121,9 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 			Namespace:       pocTask.Namespace,
 			Labels:          map[string]string{batchv1.JobNameLabel: pocJob.Name},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{pocWorkerContainer},
 		},
 		Status: corev1.PodStatus{
 			ContainerStatuses: []corev1.ContainerStatus{{
@@ -309,8 +325,15 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 			t.Fatalf("expected go-test harness to reject execution override command %q", cmd)
 		}
 	}
-	if !pocCommandMatchesHarness(security.PoCHarnessGoTest, "go test -count=1 ./internal/archive -run TestTraversal") {
-		t.Fatal("expected normal go test command to be allowed")
+	for _, cmd := range []string{
+		"go test",
+		"go test -count=1",
+		"go test -run TestTraversal",
+		"go test -count=1 ./internal/archive -run TestTraversal",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessGoTest, cmd) {
+			t.Fatalf("expected valid go test command %q to be allowed", cmd)
+		}
 	}
 }
 
@@ -323,6 +346,12 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 			Namespace: "default",
 			UID:       types.UID("task-uid-1"),
 		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:    corev1alpha1.TaskTypeContainer,
+			Image:   testPatchVerificationImage,
+			Command: []string{patchVerifyShell, "-c"},
+			Args:    []string{"go test -run TestTraversal ./internal/archive"},
+		},
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
 			Message: "job failed: container exited with code 1 (reason=Error)",
@@ -330,12 +359,23 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 			JobUID:  "job-uid-expected",
 		},
 	}
+	matchingWorker := corev1.Container{
+		Name:    workerContainerName,
+		Image:   task.Spec.Image,
+		Command: []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
+		Args:    append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, task.Spec.Command...), task.Spec.Args...),
+	}
 	wrongUIDJob := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "poc-job-1",
 			Namespace:       "default",
 			UID:             types.UID("job-uid-replacement"),
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{matchingWorker}},
+			},
 		},
 	}
 	replacementPod := &corev1.Pod{
@@ -345,6 +385,7 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 			Labels:          map[string]string{batchv1.JobNameLabel: wrongUIDJob.Name},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(wrongUIDJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
 		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{matchingWorker}},
 		Status: corev1.PodStatus{
 			ContainerStatuses: []corev1.ContainerStatus{{
 				Name: "worker",
@@ -370,6 +411,11 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 			Name:      "poc-job-1",
 			Namespace: "default",
 			UID:       types.UID("job-uid-expected"),
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{matchingWorker}},
+			},
 		},
 	}
 	unownedPod := replacementPod.DeepCopy()
@@ -413,6 +459,17 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
 	if err != nil || !executed {
 		t.Fatalf("expected matching owned Job+Pod to pass, got executed=%v err=%v", executed, err)
+	}
+
+	tamperedJob := ownedJob.DeepCopy()
+	tamperedJob.Spec.Template.Spec.Containers[0].Args = []string{repositoryMonitorValidationSandboxWorkerMode, patchVerifyShell, "-c", "exit 1"}
+	tamperedPod := unownedPod.DeepCopy()
+	tamperedPod.Spec.Containers[0].Args = []string{repositoryMonitorValidationSandboxWorkerMode, patchVerifyShell, "-c", "exit 1"}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, tamperedJob, tamperedPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected tampered Job/Pod command to be rejected, got executed=%v err=%v", executed, err)
 	}
 
 	noJobTask := task.DeepCopy()

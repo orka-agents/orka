@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"reflect"
 	"slices"
 	"strconv"
@@ -178,7 +179,7 @@ func pocCommandMatchesHarness(harness, command string) bool {
 			return false
 		}
 		fields := strings.Fields(trimmed)
-		if len(fields) < 3 || fields[0] != "go" || fields[1] != "test" {
+		if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" {
 			return false
 		}
 		return goTestArgsAllowed(fields[2:])
@@ -197,11 +198,9 @@ func pocCommandMatchesHarness(harness, command string) bool {
 }
 
 func goTestArgsAllowed(args []string) bool {
-	hasPackage := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
-			hasPackage = true
 			continue
 		}
 		if arg == "-" || arg == "--" {
@@ -211,7 +210,7 @@ func goTestArgsAllowed(args []string) bool {
 		name, value, hasEq := strings.Cut(flag, "=")
 		switch name {
 		case "v", "race", "short", "failfast", "json":
-			if hasEq && value != "true" && value != "false" {
+			if hasEq && value != repositoryMonitorValidationNetworkGateReady && value != "false" {
 				return false
 			}
 		case "run", "skip", "tags":
@@ -237,7 +236,7 @@ func goTestArgsAllowed(args []string) bool {
 			if err != nil || n < 1 {
 				return false
 			}
-		case "timeout":
+		case repositoryMonitorReviewContextErrorTimeout:
 			if !hasEq {
 				if i+1 >= len(args) {
 					return false
@@ -253,7 +252,7 @@ func goTestArgsAllowed(args []string) bool {
 			return false
 		}
 	}
-	return hasPackage
+	return true
 }
 
 func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
@@ -300,6 +299,27 @@ func pocTaskCommandExitCode(task *corev1alpha1.Task) (int, bool) {
 	return code, true
 }
 
+func pocWorkerContainerMatchesTask(containers []corev1.Container, task *corev1alpha1.Task) bool {
+	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
+		return false
+	}
+	wantCommand := []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
+	wantArgs := make([]string, 0, 1+len(task.Spec.Command)+len(task.Spec.Args))
+	wantArgs = append(wantArgs, repositoryMonitorValidationSandboxWorkerMode)
+	wantArgs = append(wantArgs, task.Spec.Command...)
+	wantArgs = append(wantArgs, task.Spec.Args...)
+	for i := range containers {
+		c := &containers[i]
+		if c.Name != workerContainerName {
+			continue
+		}
+		return c.Image == task.Spec.Image &&
+			slices.Equal(c.Command, wantCommand) &&
+			slices.Equal(c.Args, wantArgs)
+	}
+	return false
+}
+
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
 	reader := client.Reader(r.Client)
 	if r.APIReader != nil {
@@ -325,6 +345,9 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 	if strings.TrimSpace(task.Status.JobUID) != "" && string(job.UID) != strings.TrimSpace(task.Status.JobUID) {
 		return false, nil
 	}
+	if !pocWorkerContainerMatchesTask(job.Spec.Template.Spec.Containers, task) {
+		return false, nil
+	}
 	var pods corev1.PodList
 	if err := reader.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
 		batchv1.JobNameLabel: job.Name,
@@ -340,6 +363,9 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 			continue
 		}
 		if repositoryMonitorValidationPodDisrupted(pod) {
+			return false, nil
+		}
+		if !pocWorkerContainerMatchesTask(pod.Spec.Containers, task) {
 			return false, nil
 		}
 		for j := range pod.Status.ContainerStatuses {
