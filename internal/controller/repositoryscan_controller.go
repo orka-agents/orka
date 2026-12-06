@@ -5313,6 +5313,9 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 			slice := page[i]
 			switch slice.Status {
 			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
+				if len(slice.ChangedFiles) > 0 || len(slice.ChangedLineRanges) > 0 {
+					continue
+				}
 				runOrder := 0
 				if slice.LastScanRunID != "" {
 					var ok bool

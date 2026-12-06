@@ -1644,6 +1644,23 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 			Status:         reviewSliceStatusFailed,
 			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
 		},
+		{
+			ID:             "slice_failed_before_changed_only_manual",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+		},
+		{
+			ID:             "slice_changed_only_manual_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+			ChangedFiles:   []string{"pkg/manual_partial.go"},
+		},
 	} {
 		if err := store.UpsertReviewSlice(ctx, slice); err != nil {
 			t.Fatalf("UpsertReviewSlice(%s) error = %v", slice.ID, err)
@@ -1677,6 +1694,12 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 	}
 	if _, ok := cov.files["pkg/lineage.go"]; !ok {
 		t.Fatalf("expected current-lineage failed file not to be suppressed by another target lineage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_failed_before_changed_only_manual"]; !ok {
+		t.Fatalf("expected changed-only reviewed slice not to retire older failed full-slice work: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/manual_partial.go"]; !ok {
+		t.Fatalf("expected file covered only by changed-only review to remain unresolved: %+v", cov.files)
 	}
 }
 
