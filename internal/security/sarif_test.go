@@ -21,8 +21,8 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 			State:            "open",
 			ValidationStatus: "validated",
 			Evidence: []store.FindingEvidenceRef{
-				{Kind: "file", Path: "internal/archive/extract.go", StartLine: 40, EndLine: 55},
-				{Kind: "file", Path: "src/a#b/my handler%20.go", StartLine: 1, EndLine: 2},
+				{Kind: "file", Path: "src/a#b/my handler%20.go", StartLine: 1, EndLine: 2, Role: "entrypoint"},
+				{Kind: "file", Path: "internal/archive/extract.go", StartLine: 40, EndLine: 55, Role: "root_control"},
 			},
 		},
 		{
@@ -78,6 +78,10 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 			Category: "secret-leak ghp_abcdef0123456789abcdef0123456789abcd",
 			Severity: "high",
 			State:    "open",
+			FilePath: "secrets/ghp_9999999999abcdefghijklmnopqrstuvwxyz.txt",
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: "fixtures/ghp_8888888888abcdefghijklmnopqrstuvwxyz.json", StartLine: 1, EndLine: 2},
+			},
 		},
 	})
 	rawSecretSARIF, err := json.Marshal(secretSarif)
@@ -85,14 +89,18 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 		t.Fatalf("json.Marshal(secretSarif) error = %v", err)
 	}
 	serialized := string(rawSecretSARIF)
-	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") {
-		t.Fatalf("expected serialized SARIF log to redact credentials across title, summary, and category, got %s", serialized)
+	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") || strings.Contains(serialized, "ghp_9999999999") || strings.Contains(serialized, "ghp_8888888888") {
+		t.Fatalf("expected serialized SARIF log to redact or omit credentials across title, summary, category, and paths, got %s", serialized)
 	}
-	if len(sarif.Runs[0].Results[0].Locations) != 2 || sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
-		t.Fatalf("unexpected SARIF locations: %#v", sarif.Runs[0].Results[0].Locations)
+	if len(sarif.Runs[0].Results[0].Locations) != 1 ||
+		sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.ArtifactLocation.URI != "internal/archive/extract.go" ||
+		sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
+		t.Fatalf("expected root_control evidence as primary SARIF location, got: %#v", sarif.Runs[0].Results[0].Locations)
 	}
-	if got := sarif.Runs[0].Results[0].Locations[1].PhysicalLocation.ArtifactLocation.URI; got != "src/a%23b/my%20handler%2520.go" {
-		t.Fatalf("encoded SARIF URI = %q, want %q", got, "src/a%23b/my%20handler%2520.go")
+	if len(sarif.Runs[0].Results[0].RelatedLocations) != 1 ||
+		sarif.Runs[0].Results[0].RelatedLocations[0].PhysicalLocation.ArtifactLocation.URI != "src/a%23b/my%20handler%2520.go" ||
+		sarif.Runs[0].Results[0].RelatedLocations[0].ID != 1 {
+		t.Fatalf("expected auxiliary evidence in relatedLocations with encoded URI, got: %#v", sarif.Runs[0].Results[0].RelatedLocations)
 	}
 
 	gateHigh := EvaluateFindingsGate(findings, "high")
