@@ -309,13 +309,13 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		}
 		baseTriggered := patchVerifyBaseCommandExitedNonZero(baseTask)
 		if plan.fromPoC || plan.expectedBaseExitCode > 0 {
-			baseTriggered = pocCommandTriggered(baseTask, "", plan.expectedBaseExitCode)
-			if baseTriggered {
-				executed, execErr := r.pocTaskWorkerPodExecuted(ctx, baseTask)
+			baseTriggered = false
+			if baseTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(baseTask) {
+				exitCode, executed, execErr := r.pocTaskWorkerPodExitCode(ctx, baseTask)
 				if execErr != nil {
 					return false, nil, "", execErr
 				}
-				baseTriggered = executed
+				baseTriggered = executed && pocExitCodeMatches(exitCode, "", plan.expectedBaseExitCode)
 			}
 		}
 		if !baseTriggered {
