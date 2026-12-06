@@ -522,6 +522,9 @@ func TestPromptUntrustedDataFencingIsTaskBoundAndDeterministic(t *testing.T) {
 	if got := DeriveValidationVerificationClass(&ValidationArtifact{Status: "validated", PoCVerification: &ValidationPoCVerification{Status: "poc_failed"}}); got != VerificationClassPoCFailed {
 		t.Fatalf("DeriveValidationVerificationClass(poc_failed) = %q, want %q", got, VerificationClassPoCFailed)
 	}
+	if got := DeriveValidationVerificationClass(&ValidationArtifact{Status: "failed", PoCVerification: &ValidationPoCVerification{Status: "poc_failed"}}); got != VerificationClassPoCFailed {
+		t.Fatalf("DeriveValidationVerificationClass(failed+poc_failed) = %q, want %q", got, VerificationClassPoCFailed)
+	}
 	if got := DeriveValidationVerificationClass(&ValidationArtifact{Status: "validated", PoCVerification: &ValidationPoCVerification{Status: "poc_skipped"}}); got != VerificationClassPoCUnknown {
 		t.Fatalf("DeriveValidationVerificationClass(poc_skipped) = %q, want %q", got, VerificationClassPoCUnknown)
 	}

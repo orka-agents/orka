@@ -378,9 +378,6 @@ func EvaluateFindingsGateForRun(findings []store.Finding, failOnSeverity string,
 	if scanCtx.LatestRun != nil {
 		res.EvaluatedCommit = strings.TrimSpace(scanCtx.LatestRun.HeadCommit)
 	}
-	if res.MatchedCount > 0 {
-		return res
-	}
 	if scanCtx.LatestRun == nil {
 		res.Passed = false
 		res.State = GateStateNotEvaluated

@@ -93,7 +93,13 @@ func DeriveValidationVerificationClass(artifact *ValidationArtifact) string {
 	if artifact == nil {
 		return ""
 	}
-	if strings.TrimSpace(artifact.Status) != validationStatusValidated {
+	status := strings.TrimSpace(artifact.Status)
+	if artifact.PoCVerification != nil &&
+		strings.EqualFold(strings.TrimSpace(artifact.PoCVerification.Status), "poc_failed") &&
+		(status == validationStatusValidated || status == validationStatusFailed) {
+		return VerificationClassPoCFailed
+	}
+	if status != validationStatusValidated {
 		return ""
 	}
 	if artifact.PoCVerification == nil {
@@ -830,7 +836,7 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("Use status=failed when the original claim does not hold after review or reproduction attempts.\n")
 	prompt.WriteString("Use status=skipped when the environment or safety constraints prevent meaningful validation.\n")
 	if scan != nil && scan.Spec.PoCExecution != nil {
-		prompt.WriteString("When status=validated and a deterministic command can reproduce the issue on the pinned commit, include validation.poc with harness (go-test, pytest, or sh), command (must exit non-zero on the vulnerable commit), and at least one of control_command (must exit 0 for a benign control) or expected_exit_code (1-124; pytest requires expected_exit_code=1 if set). Orka will replay it independently in an egress-denied container.\n")
+		prompt.WriteString("When status=validated and a deterministic command can reproduce the issue on the pinned commit, include validation.poc with harness (go-test, pytest, or sh), command (must exit non-zero on the vulnerable commit), and for sh always include control_command (must exit 0 for a benign control); for go-test and pytest include at least one of control_command or expected_exit_code (1-124; pytest requires expected_exit_code=1 if set). Orka will replay it independently in an egress-denied container.\n")
 		if scan.Spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name) != "" {
 			prompt.WriteString("An isolated sandbox execution workspace is attached; inspect the read-only checkout and return a minimal reproducer in validation.poc for clean controller replay.\n")
 		}
