@@ -19,6 +19,7 @@ import (
 )
 
 func TestExternalAPIRepositoryMonitorReferencedReads(t *testing.T) {
+	t.Parallel()
 	const monitorSpec = `{
 		"repoURL":"https://github.com/orka-agents/orka",
 		"branch":"authorized-reference",
