@@ -279,6 +279,9 @@ func findEnclosingGoModule(root string) goModule {
 	if err != nil {
 		return goModule{}
 	}
+	if _, err := os.Stat(filepath.Join(absRoot, ".git")); err == nil {
+		return goModule{}
+	}
 	cur := filepath.Dir(absRoot)
 	for cur != "" && cur != filepath.Dir(cur) {
 		if modPath := readGoModulePath(filepath.Join(cur, goModFile)); modPath != "" {

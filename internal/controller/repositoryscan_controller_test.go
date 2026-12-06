@@ -8337,6 +8337,64 @@ func assertCapacityClosedAndPartialColdStartBudgets(
 	if availNamedUnlisted != 0 {
 		t.Fatalf("fresh scan with no discovered pool while 4 unlisted named-pool reservations exist = %d, want 0", availNamedUnlisted)
 	}
+
+	assertListedNamedReservationAndPoolMemoization(t, ctx, partialScheme, pool, agentRef, unassigned)
+}
+
+func assertListedNamedReservationAndPoolMemoization(
+	t *testing.T,
+	ctx context.Context,
+	scheme *runtime.Scheme,
+	pool *corev1alpha1.RuntimePool,
+	agentRef corev1alpha1.AgentReference,
+	unassigned func(string) *corev1alpha1.Task,
+) {
+	t.Helper()
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	listedNamedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			unassigned("listed-named-0"), unassigned("listed-named-1"), unassigned("listed-named-2"), unassigned("listed-named-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		listedNamedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("listed-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	listedNamedSnap, err := listedNamedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_listed_named")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(listedNamed) error = %v", err)
+	}
+	availListedNamed, _ := listedNamedSnap.budgetForAgent(ctx, listedNamedReconciler, defaultNS, agentRef)
+	if availListedNamed != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 listed-but-unassigned named-pool reservations exist = %d, want 0", availListedNamed)
+	}
+
+	poolGets := 0
+	memoClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				poolGets++
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	memoReconciler := &RepositoryScanReconciler{Client: memoClient, ACPDispatchMaxConcurrentTasks: 8}
+	repeated := make([]corev1alpha1.Task, 0, 20)
+	for i := range 20 {
+		task := unassigned(fmt.Sprintf("hist-%d", i))
+		task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+		task.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+		repeated = append(repeated, *task)
+	}
+	memoReconciler.reviewRuntimePoolForAgent(ctx, repeated, repeated, "scan_cold", defaultNS, agentRef)
+	if poolGets != 1 {
+		t.Fatalf("RuntimePool Get calls across repeated historical tasks = %d, want 1", poolGets)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {

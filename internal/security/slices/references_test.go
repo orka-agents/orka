@@ -148,6 +148,14 @@ func TestMapRepositoryAnnotatesGoSliceBlastRadiusTags(t *testing.T) {
 	if !containsString(subCore.Tags, "importers:5") || !containsString(subCore.Tags, "high-fan-in") {
 		t.Fatalf("subPath core tags = %v, want importers:5 and high-fan-in when go.mod lives at checkout root", subCore.Tags)
 	}
+
+	outerRoot := t.TempDir()
+	writeFile(t, outerRoot, "go.mod", "module example.com/unrelated-parent\n\ngo 1.22\n")
+	nestedCheckout := filepath.Join(outerRoot, "checkout")
+	writeFile(t, nestedCheckout, ".git/HEAD", "ref: refs/heads/main\n")
+	if got := findEnclosingGoModule(nestedCheckout); got.path != "" {
+		t.Fatalf("findEnclosingGoModule(root with .git) = %+v, want empty module", got)
+	}
 }
 
 func sliceByTitle(t *testing.T, slices []store.ReviewSlice, title string) store.ReviewSlice {
