@@ -1304,46 +1304,75 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 	}
 	resp := fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}}
 	if failOn != "" {
-		gateCtx := security.GateScanContext{
-			RequestedCommit: strings.TrimSpace(c.Query("commit")),
+		gate, gateErr := h.evaluateSecurityFindingsGate(c.Context(), namespace, scan, filter, failOn, strings.TrimSpace(c.Query("commit")))
+		if gateErr != nil {
+			return gateErr
 		}
-		runs, _, runErr := h.securityStore.ListScanRuns(c.Context(), namespace, scan.Name, 1, "")
-		if runErr != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
-		}
-		if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
-			latest := runs[0]
-			gateCtx.LatestRun = &latest
-			droppedCap, _, dropErr := h.securityStore.ListDroppedFindings(c.Context(), store.DroppedFindingFilter{
-				Namespace:      namespace,
-				RepositoryScan: scan.Name,
-				ScanRunID:      latest.ID,
-				Layer:          "cap",
-				Limit:          1,
-			})
-			if dropErr != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", dropErr))
-			}
-			gateCtx.CappedFindings = len(droppedCap) > 0
-		}
-		gateFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
-		if listErr != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
-		}
-		targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.EffectiveBranch(scan), scan.Spec.SubPath)
-		if targetKey != "" {
-			filtered := make([]store.Finding, 0, len(gateFindings))
-			for i := range gateFindings {
-				tk := strings.TrimSpace(gateFindings[i].TargetKey)
-				if tk == "" || tk == targetKey {
-					filtered = append(filtered, gateFindings[i])
-				}
-			}
-			gateFindings = filtered
-		}
-		resp["gate"] = security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx)
+		resp["gate"] = gate
 	}
 	return c.JSON(resp)
+}
+
+func (h *Handlers) evaluateSecurityFindingsGate(
+	ctx context.Context,
+	namespace string,
+	scan *corev1alpha1.RepositoryScan,
+	filter store.FindingFilter,
+	failOn string,
+	requestedCommit string,
+) (security.GateResult, error) {
+	gateCtx := security.GateScanContext{
+		RequestedCommit: requestedCommit,
+	}
+	runs, _, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 1, "")
+	if runErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
+	}
+	if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
+		latest := runs[0]
+		gateCtx.LatestRun = &latest
+		droppedCap, _, dropErr := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
+			Namespace:      namespace,
+			RepositoryScan: scan.Name,
+			ScanRunID:      latest.ID,
+			Layer:          "cap",
+			Limit:          1,
+		})
+		if dropErr != nil {
+			return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", dropErr))
+		}
+		gateCtx.CappedFindings = len(droppedCap) > 0
+	}
+	gateFindings, listErr := h.listAllMatchingSecurityFindings(ctx, filter)
+	if listErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
+	}
+	gateFindings = filterGateFindingsForTarget(scan, gateCtx.LatestRun, gateFindings)
+	return security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx), nil
+}
+
+func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {
+	targetBranch := security.EffectiveBranch(scan)
+	if ref := security.EffectiveRef(scan); ref != "" {
+		targetBranch = "ref:" + ref
+	}
+	targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, targetBranch, scan.Spec.SubPath)
+	pinnedTargetKey := ""
+	if latestRun != nil && strings.TrimSpace(latestRun.HeadCommit) != "" {
+		pinnedTargetKey = security.FindingV2TargetKey(scan.Spec.RepoURL, "ref:"+strings.TrimSpace(latestRun.HeadCommit), scan.Spec.SubPath)
+	}
+	if targetKey == "" {
+		return findings
+	}
+	filtered := make([]store.Finding, 0, len(findings))
+	for i := range findings {
+		tk := strings.TrimSpace(findings[i].TargetKey)
+		sameLatestRun := latestRun != nil && strings.TrimSpace(findings[i].ScanRunID) == latestRun.ID
+		if tk == "" || tk == targetKey || (pinnedTargetKey != "" && tk == pinnedTargetKey) || sameLatestRun {
+			filtered = append(filtered, findings[i])
+		}
+	}
+	return filtered
 }
 
 func (h *Handlers) listAllMatchingSecurityFindings(ctx context.Context, base store.FindingFilter) ([]store.Finding, error) {

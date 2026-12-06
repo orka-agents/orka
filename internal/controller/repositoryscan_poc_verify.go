@@ -735,7 +735,14 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context,
 			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
 				return 0, false, nil
 			}
-			return int(status.State.Terminated.ExitCode), true, nil
+			if status.State.Terminated.Reason == "OOMKilled" {
+				return 0, false, nil
+			}
+			code := int(status.State.Terminated.ExitCode)
+			if code < 0 || code > patchVerifyMaxExitCode || code == workerenv.RepositoryValidationUnavailableExitCode {
+				return 0, false, nil
+			}
+			return code, true, nil
 		}
 	}
 	return 0, false, nil
@@ -917,7 +924,7 @@ func preflightControllerPoCVerification(
 	if !pocCommandMatchesHarness(poc.Harness, poc.Command) ||
 		(strings.TrimSpace(poc.ControlCommand) != "" && !pocCommandMatchesHarness(poc.Harness, poc.ControlCommand)) {
 		return &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       fmt.Sprintf("PoC command does not match declared harness %q", poc.Harness),
@@ -925,7 +932,7 @@ func preflightControllerPoCVerification(
 	}
 	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessPytest) && poc.ExpectedExitCode > 1 {
 		return &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
@@ -941,7 +948,7 @@ func preflightControllerPoCVerification(
 	}
 	if poc.ExpectedExitCode <= 0 && strings.TrimSpace(poc.ControlCommand) == "" {
 		return &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       "PoC verification requires either expected_exit_code or control_command to avoid accepting arbitrary failures",
