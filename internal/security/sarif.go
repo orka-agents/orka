@@ -13,8 +13,10 @@ const (
 	SARIFSchemaURI    = "https://json.schemastore.org/sarif-2.1.0.json"
 	SARIFVersion      = "2.1.0"
 	SARIFToolName     = "Orka Security Scanner"
+	sarifPropCategory = "category"
 	sarifPropSeverity = "severity"
 	sarifPropConf     = "confidence"
+	sarifTagSecurity  = "security"
 	sarifLevelNote    = "note"
 )
 
@@ -103,7 +105,7 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 				ID:               ruleID,
 				ShortDescription: SARIFMessageText{Text: strings.TrimSpace(finding.Category)},
 				Properties: map[string]any{
-					"tags":              []string{"security"},
+					"tags":              []string{sarifTagSecurity},
 					"security-severity": sarifSecuritySeverity(severity),
 				},
 			})
@@ -120,7 +122,7 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 			Message: SARIFMessageText{Text: msg},
 			Properties: map[string]any{
 				"findingId":        finding.ID,
-				"category":         strings.TrimSpace(finding.Category),
+				sarifPropCategory:  strings.TrimSpace(finding.Category),
 				sarifPropSeverity:  finding.Severity,
 				sarifPropConf:      finding.Confidence,
 				"state":            finding.State,
