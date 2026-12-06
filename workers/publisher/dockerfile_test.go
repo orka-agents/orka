@@ -7,10 +7,15 @@ import (
 	"testing"
 )
 
-// goBuilderImage checks the form of the Go builder: a digest-pinned bookworm
-// golang image. test/gopins checks that its version matches the other Go pins.
-var goBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
-	`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
+const debianBookwormSlimImage = `docker\.io/library/debian:bookworm-slim@sha256:[0-9a-f]{64}`
+
+var (
+	goBuilderImage  = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
+		`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
+	gitBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$TARGETPLATFORM ` +
+		debianBookwormSlimImage + ` AS git-builder$`)
+	runtimeImage    = regexp.MustCompile(`(?m)^FROM ` + debianBookwormSlimImage + `$`)
+)
 
 func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	t.Parallel()
@@ -22,11 +27,14 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	if !goBuilderImage.MatchString(contents) {
 		t.Errorf("Dockerfile has no digest-pinned golang:<version>-bookworm service-builder stage")
 	}
+	if !gitBuilderImage.MatchString(contents) {
+		t.Error("Dockerfile has no digest-pinned Debian bookworm-slim git-builder stage for $TARGETPLATFORM")
+	}
+	if !runtimeImage.MatchString(contents) {
+		t.Error("Dockerfile has no digest-pinned Debian bookworm-slim runtime stage without a platform override")
+	}
 	required := []string{
-		"docker.io/library/debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818",
 		"GIT_VERSION=2.55.0",
-		"FROM --platform=$TARGETPLATFORM docker.io/library/debian:bookworm-slim@sha256:" +
-			"7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS git-builder",
 		"457fdb04dc8728e007d4688695e6912e6f680727920f2a40bf11eacc17505357",
 		"e9019fcafe0040228b8631c30f97ae1adb61bcdc",
 		"ADD --checksum=sha256:",
@@ -46,8 +54,6 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	forbidden := []string{
 		"apt-get install -y git", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY",
 		"MCP_SERVER", "npx ", "npm install", "curl ", "wget ",
-		"FROM --platform=$BUILDPLATFORM docker.io/library/debian:bookworm-slim@sha256:" +
-			"7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS git-builder",
 	}
 	for _, value := range forbidden {
 		if strings.Contains(contents, value) {

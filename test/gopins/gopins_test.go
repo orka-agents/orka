@@ -1,5 +1,3 @@
-// Package gopins checks that every Go version pin in the repository names the
-// same Go release.
 package gopins
 
 import (
@@ -11,22 +9,19 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 var (
 	toolchainLine = regexp.MustCompile(`^toolchain go(\S+)\s*$`)
-	// golangImage matches a golang image reference such as
-	// golang:1.27.4@sha256:<digest> or
-	// docker.io/library/golang:1.27.4-bookworm@sha256:<digest>.
-	golangImage   = regexp.MustCompile(`(?:^|[\s="'\x60])((?:[\w.-]+/)*golang:([^\s@"'\x60]+)(@sha256:[0-9a-f]{64})?)`)
+	golangImage   = regexp.MustCompile(`^(?:[\w.-]+(?::\d+)?/)*golang(?::([^@]+))?(@.*)?$`)
+	sha256Digest  = regexp.MustCompile(`^@sha256:[0-9a-f]{64}$`)
 	goVersionKey  = regexp.MustCompile(`^\s*go-version:\s*["']?([^"'\s#]+)`)
 	tagVersion    = regexp.MustCompile(`^(\d+\.\d+(?:\.\d+)?)(?:-[\w.]+)?$`)
 	docsToolchain = regexp.MustCompile(`toolchain go(\d+\.\d+\.\d+)`)
 	docsDownloads = regexp.MustCompile(`Go downloads (\d+\.\d+\.\d+)`)
 )
 
-// skippedDirs are never walked for Dockerfiles: VCS metadata, local tool
-// state, build output and dependency trees.
 var skippedDirs = map[string]bool{
 	".git":         true,
 	".claude":      true,
@@ -36,12 +31,10 @@ var skippedDirs = map[string]bool{
 }
 
 type pin struct {
-	file    string
-	line    int
-	source  string
-	version string
-	// minorOnly allows a major.minor value, such as a workflow go-version of
-	// "1.27", which resolves to the newest patch release of that line.
+	file      string
+	line      int
+	source    string
+	version   string
 	minorOnly bool
 }
 
@@ -128,23 +121,24 @@ func (c *checker) toolchain(rel string) string {
 	return found
 }
 
-// images records every golang image in rel and fails when there is none.
 func (c *checker) images(rel, source string) {
 	if c.scanImages(rel, source) == 0 {
 		c.missing(rel, "golang image")
 	}
 }
 
-// scanImages records every golang image in rel, requires each to be pinned by
-// digest and returns how many it found.
 func (c *checker) scanImages(rel, source string) int {
 	count := 0
 	file := filepath.ToSlash(rel)
 	for i, line := range c.lines(rel) {
-		for _, m := range golangImage.FindAllStringSubmatch(line, -1) {
+		for ref := range strings.FieldsFuncSeq(line, imageTokenSeparator) {
+			match := golangImage.FindStringSubmatch(ref)
+			if match == nil {
+				continue
+			}
 			count++
-			ref, tag, digest := m[1], m[2], m[3]
-			if digest == "" {
+			tag, digest := match[1], match[2]
+			if !sha256Digest.MatchString(digest) {
 				c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s %q is not pinned by @sha256 digest",
 					file, i+1, source, ref))
 			}
@@ -156,6 +150,38 @@ func (c *checker) scanImages(rel, source string) int {
 		}
 	}
 	return count
+}
+
+func imageTokenSeparator(char rune) bool {
+	return unicode.IsSpace(char) || strings.ContainsRune("=\"'`|,()<>", char)
+}
+
+func TestScanImagesRecognizesTaglessGoImages(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		line         string
+		wantProblems int
+	}{
+		{name: "without digest", line: "FROM golang AS builder", wantProblems: 1},
+		{name: "with digest", line: "FROM docker.io/library/golang@sha256:" + strings.Repeat("a", 64)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte(test.line+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := &checker{root: root}
+			if got := check.scanImages("Dockerfile", "golang image"); got != 1 {
+				t.Fatalf("found %d Go images, want 1", got)
+			}
+			if len(check.pins) != 1 || check.pins[0].version != "" {
+				t.Fatalf("got pins %v, want one pin with a missing version", check.pins)
+			}
+			if len(check.problems) != test.wantProblems {
+				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
+			}
+		})
+	}
 }
 
 func isDockerfile(name string) bool {
