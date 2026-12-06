@@ -48,7 +48,6 @@ func captureTurnTimingsLogger(t *testing.T) (context.Context, *[]capturedTurnTim
 }
 
 func TestACPTurnTimingsLogStepsInOrderWithTaskAge(t *testing.T) {
-	t.Parallel()
 	created := time.Unix(1000, 0)
 	clock := &acpTurnTimingsClock{now: created.Add(4 * time.Second)}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "turn", CreationTimestamp: metav1.NewTime(created)}}
@@ -93,7 +92,6 @@ func TestACPTurnTimingsLogStepsInOrderWithTaskAge(t *testing.T) {
 }
 
 func TestACPTurnTimingsLogUnpromptedExecutionsAtDebug(t *testing.T) {
-	t.Parallel()
 	clock := &acpTurnTimingsClock{now: time.Unix(1000, 0)}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "queued"}}
 	timings := newACPTurnTimings(task, clock.Now)
@@ -114,7 +112,6 @@ func TestACPTurnTimingsLogUnpromptedExecutionsAtDebug(t *testing.T) {
 }
 
 func TestACPTurnTimingsRecordAcceptedPromptWhoseStreamFails(t *testing.T) {
-	t.Parallel()
 	clock := &acpTurnTimingsClock{now: time.Unix(1000, 0)}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "stream-failed"}}
 	timings := newACPTurnTimings(task, clock.Now)
@@ -143,7 +140,6 @@ func TestACPTurnTimingsRecordAcceptedPromptWhoseStreamFails(t *testing.T) {
 }
 
 func TestACPTurnTimingsFailedStreamAcceptedOnlyBySummary(t *testing.T) {
-	t.Parallel()
 	clock := &acpTurnTimingsClock{now: time.Unix(1000, 0)}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "summary-accepted"}}
 	timings := newACPTurnTimings(task, clock.Now)
@@ -156,7 +152,6 @@ func TestACPTurnTimingsFailedStreamAcceptedOnlyBySummary(t *testing.T) {
 }
 
 func TestACPTurnTimingsFailedUnacceptedStreamRecordsNothing(t *testing.T) {
-	t.Parallel()
 	clock := &acpTurnTimingsClock{now: time.Unix(1000, 0)}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "rejected"}}
 	timings := newACPTurnTimings(task, clock.Now)
@@ -167,7 +162,6 @@ func TestACPTurnTimingsFailedUnacceptedStreamRecordsNothing(t *testing.T) {
 }
 
 func TestACPTurnTimingsNilReceiverIsSafe(t *testing.T) {
-	t.Parallel()
 	var timings *acpTurnTimings
 	timings.mark(acpTurnStepSessionCreate)
 	timings.markPromptAccepted()
