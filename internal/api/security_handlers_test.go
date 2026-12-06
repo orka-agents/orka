@@ -2478,6 +2478,51 @@ func TestCreateSecurityPatchTaskRejectsLegacyCredentialReuse(t *testing.T) {
 	require.Empty(t, proposals)
 }
 
+func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
+	pinnedImage := "ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)
+	baseSpec := func() corev1alpha1.RepositoryScanSpec {
+		return corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/org/repo",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analyst"},
+		}
+	}
+
+	fallbackSpec := baseSpec()
+	fallbackSpec.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Image:   pinnedImage,
+		Command: "go test ./...",
+	}
+	fallbackSpec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		AllowedHarnesses: []string{"go-test", "pytest", "sh"},
+		Timeout:          &metav1.Duration{Duration: 5 * time.Second},
+	}
+	require.NoError(t, validateRepositoryScanSpecValues(fallbackSpec))
+
+	missingImage := baseSpec()
+	missingImage.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(missingImage), "digest-pinned OCI image")
+
+	unpinnedImage := baseSpec()
+	unpinnedImage.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image: "ghcr.io/example/runner:latest",
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(unpinnedImage), "digest-pinned OCI image")
+
+	badHarness := baseSpec()
+	badHarness.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:            pinnedImage,
+		AllowedHarnesses: []string{"ruby"},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(badHarness), "unsupported harness")
+
+	subSecondTimeout := baseSpec()
+	subSecondTimeout.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:   pinnedImage,
+		Timeout: &metav1.Duration{Duration: 500 * time.Millisecond},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(subSecondTimeout), "at least 1s")
+}
+
 func clientObjectKey(name string) client.ObjectKey {
 	return client.ObjectKey{Namespace: "demo", Name: name}
 }
