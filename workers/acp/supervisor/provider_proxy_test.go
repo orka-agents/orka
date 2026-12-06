@@ -1220,6 +1220,61 @@ func TestRecordRejectedInferenceRequestCountsAsFinalFailure(t *testing.T) {
 	}
 }
 
+func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *testing.T) {
+	var reached atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","status":"completed"}`)
+	}))
+	defer upstream.Close()
+
+	_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: upstream.URL + "/v1", UpstreamBearerToken: testUpstreamToken,
+		ProviderKind: providerKindCodex, Model: "gpt-6.2-astra",
+	})
+	defer session.close()
+
+	mismatchBeforeSuccess := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"codex-auto-review"}`), nil,
+	)
+	_ = mismatchBeforeSuccess.Body.Close()
+	if mismatchBeforeSuccess.StatusCode != http.StatusForbidden {
+		t.Fatalf("model mismatch before success status = %d, want %d", mismatchBeforeSuccess.StatusCode, http.StatusForbidden)
+	}
+	if failed, status, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusForbidden {
+		t.Fatalf("upstreamFailureUnrecovered before any success = (%v, %d), want (true, 403)", failed, status)
+	}
+
+	okResp := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"gpt-6.2-astra"}`), nil,
+	)
+	_ = okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("pinned model status = %d, want %d", okResp.StatusCode, http.StatusOK)
+	}
+	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+		t.Fatal("successful pinned-model inference did not clear earlier failure")
+	}
+
+	mismatchAfterSuccess := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"codex-auto-review"}`), nil,
+	)
+	_ = mismatchAfterSuccess.Body.Close()
+	if mismatchAfterSuccess.StatusCode != http.StatusForbidden {
+		t.Fatalf("auxiliary model mismatch after success status = %d, want %d", mismatchAfterSuccess.StatusCode, http.StatusForbidden)
+	}
+	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+		t.Fatalf("auxiliary model mismatch after successful inference poisoned prompt: (%v, %d, %q)", failed, status, detail)
+	}
+	if got := reached.Load(); got != 1 {
+		t.Fatalf("upstream requests = %d, want 1", got)
+	}
+}
+
 func TestSanitizeProviderUpstreamDetailIsBounded(t *testing.T) {
 	long := strings.Repeat("y", providerUpstreamDetailMaxBytes+10) + "界"
 	if got := sanitizeProviderUpstreamDetail(long); len(got) > providerUpstreamDetailMaxBytes {

@@ -738,6 +738,15 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
+func (s *providerProxySession) hasSuccessfulInference(promptID string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turnPromptID == strings.TrimSpace(promptID) && s.inferenceSuccesses > 0
+}
+
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
 	if s == nil {
 		return false, 0, ""
@@ -939,12 +948,34 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	requestClass, err := validateProviderRequest(p.providerKind, p.model, suffix, r.Method, body)
 	if err != nil {
+		slog.Warn(
+			"ACP provider proxy rejected request outside the immutable profile",
+			"promptID", authorization.promptID,
+			"provider", p.providerKind,
+			"method", r.Method,
+			"path", suffix,
+			"pinnedModel", p.model,
+			"reason", err.Error(),
+		)
+		if errors.Is(err, errProviderModelMismatch) && session.hasSuccessfulInference(authorization.promptID) {
+			providerproxy.WriteError(w, http.StatusForbidden, "provider request is outside the immutable profile")
+			return
+		}
 		reject(http.StatusForbidden, "provider request is outside the immutable profile")
 		return
 	}
 	originalBody := body
 	body, err = normalizeProviderRequestBody(p.providerKind, p.model, suffix, p.modelOutputLimit, body)
 	if err != nil {
+		slog.Warn(
+			"ACP provider proxy rejected request during body normalization",
+			"promptID", authorization.promptID,
+			"provider", p.providerKind,
+			"method", r.Method,
+			"path", suffix,
+			"pinnedModel", p.model,
+			"reason", err.Error(),
+		)
 		reject(http.StatusForbidden, "provider request is outside the immutable profile")
 		return
 	}
@@ -1561,6 +1592,8 @@ func providerRequestRoute(providerKind, requestPath, method string) (allowed, re
 	return allowed, requiresModel, class
 }
 
+var errProviderModelMismatch = errors.New("provider model does not match immutable profile")
+
 func validateProviderRequest(providerKind, model, requestPath, method string, body []byte) (providerRequestClass, error) {
 	allowed, requiresModel, class := providerRequestRoute(providerKind, requestPath, method)
 	if !allowed {
@@ -1572,8 +1605,11 @@ func validateProviderRequest(providerKind, model, requestPath, method string, bo
 	var envelope struct {
 		Model string `json:"model"`
 	}
-	if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) != model {
-		return providerRequestMetadata, fmt.Errorf("provider model does not match immutable profile")
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return providerRequestMetadata, fmt.Errorf("provider request body is invalid JSON")
+	}
+	if strings.TrimSpace(envelope.Model) != model {
+		return providerRequestMetadata, fmt.Errorf("%w: requested %q", errProviderModelMismatch, strings.TrimSpace(envelope.Model))
 	}
 	return class, nil
 }
