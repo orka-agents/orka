@@ -569,6 +569,34 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 			t.Fatalf("expected %s revalidation without PoC to preserve prior PoC, got %#v", status, nonValidated.PoC)
 		}
 	}
+
+	pytestScan := scan.DeepCopy()
+	pytestScan.Spec.PatchVerification = nil
+	pytestScan.Spec.PoCExecution.AllowedHarnesses = []string{security.PoCHarnessPytest}
+	pytestValJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-pytest",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:        security.PoCHarnessPytest,
+			Command:        "pytest -q tests/test_poc.py",
+			ControlCommand: "pytest -q tests/test_ok.py",
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessPytest,
+			CommitSHA:    strings.Repeat("a", 40),
+			PolicyDigest: pocExecutionPolicyDigest(pytestScan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pytestPlans, pytestProblem := effectivePatchVerificationPlans(pytestScan, &store.Finding{ID: "fnd-pytest", ValidationJSON: string(pytestValJSON)})
+	if pytestProblem != "" || len(pytestPlans) != 1 || pytestPlans[0].expectedBaseExitCode != 1 {
+		t.Fatalf("expected omitted pytest expected_exit_code to normalize to 1 for patch replay, got plans=%#v problem=%q", pytestPlans, pytestProblem)
+	}
 }
 
 func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
