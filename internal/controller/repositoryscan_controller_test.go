@@ -7887,6 +7887,71 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 	}
 }
 
+func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool", Namespace: defaultNS}}
+	pool.Status.Capacity.MaxRunningPrompts = 1
+	agentRef := corev1alpha1.AgentReference{Name: "scout"}
+	queued := func(name, runID string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: defaultNS, Labels: map[string]string{
+				labels.LabelSecurityStage: security.StageReview, labels.LabelSecurityScanID: runID,
+			}},
+			Spec: corev1alpha1.TaskSpec{
+				AgentRef: &agentRef,
+			},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name},
+			},
+		}
+	}
+	existing := []*corev1alpha1.Task{
+		queued("scan1-00", "scan_1"),
+		queued("scan1-01", "scan_1"),
+		queued("scan2-00", "scan_2"),
+	}
+	objs := []client.Object{pool}
+	for _, task := range existing {
+		objs = append(objs, task)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+
+	snap1, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[0], *existing[1]}, "scan_1")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(1) error = %v", err)
+	}
+	avail1, pool1 := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail1 != 1 || pool1.Name != pool.Name {
+		t.Fatalf("first snapshot budgetForAgent() = (%d, %v), want (1, %s)", avail1, pool1, pool.Name)
+	}
+
+	newTaskKey := types.NamespacedName{Namespace: defaultNS, Name: "scan1-02"}
+	reconciler.reviewTaskLedger().record(newTaskKey, pool1, time.Now())
+	snap1.recordCreated(newTaskKey, defaultNS, agentRef, pool1)
+
+	availAfter, _ := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfter != 0 {
+		t.Fatalf("first snapshot budgetForAgent after recordCreated = %d, want 0", availAfter)
+	}
+
+	snap2, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[2]}, "scan_2")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(2) error = %v", err)
+	}
+	avail2, _ := snap2.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail2 != 0 {
+		t.Fatalf("second scan snapshot before cache observation = %d, want 0 (shared ledger entry must not be prematurely settled)", avail2)
+	}
+}
+
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {

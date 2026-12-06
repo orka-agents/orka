@@ -569,6 +569,86 @@ func TestCreateAndUpdateRepositoryScan_ContextTokenDeniesValidatorModelMismatch(
 	require.Equal(t, http.StatusForbidden, updateResp.StatusCode)
 }
 
+func TestRepositoryScanScoutAgentRefAuthorization(t *testing.T) {
+	provider := newTestOIDCProvider(t)
+	ctxTokenConfig := testContextTokenConfig(t, provider, "")
+	repoURL := securityTestRepoURL
+	existing := securityAuthzTestRepositoryScan("scan-existing", repoURL)
+	analysisAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "analysis", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	restrictedScout := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "scout-restricted", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-5-restricted"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	allowedScout := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "scout-allowed", Namespace: "demo"},
+		Spec: corev1alpha1.AgentSpec{
+			Model:   &corev1alpha1.ModelConfig{Name: "gpt-4o-mini"},
+			Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
+		},
+	}
+	app, handlers := setupSecurityHandlersWithAuthzFixture(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce, existing, analysisAgent, restrictedScout, allowedScout)
+	token := issueTestContextToken(t, provider, nil, map[string]any{
+		"scope": ContextTokenScopeSecurityWrite,
+		"tctx": map[string]any{
+			"namespace": "demo",
+			"repo":      repoURL,
+			"branch":    "main",
+			"model":     "gpt-4o-mini",
+		},
+	})
+
+	createDeniedBody := fmt.Sprintf(`{"name":"scan-denied","namespace":"demo","spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-restricted"}}}`, repoURL)
+	createDeniedReq := httptest.NewRequest(http.MethodPost, "/security/repositories", strings.NewReader(createDeniedBody))
+	createDeniedReq.Header.Set("Content-Type", "application/json")
+	createDeniedReq.Header.Set(TransactionTokenHeaderName, token)
+	createDeniedResp, err := app.Test(createDeniedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, createDeniedResp.StatusCode)
+	err = handlers.client.Get(context.Background(), client.ObjectKey{Namespace: "demo", Name: "scan-denied"}, &corev1alpha1.RepositoryScan{})
+	require.True(t, apierrors.IsNotFound(err), "denied scout create must not persist scan")
+
+	updateDeniedBody := fmt.Sprintf(`{"spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-restricted"}}}`, repoURL)
+	updateDeniedReq := httptest.NewRequest(http.MethodPut, "/security/repositories/scan-existing?namespace=demo", strings.NewReader(updateDeniedBody))
+	updateDeniedReq.Header.Set("Content-Type", "application/json")
+	updateDeniedReq.Header.Set(TransactionTokenHeaderName, token)
+	updateDeniedResp, err := app.Test(updateDeniedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, updateDeniedResp.StatusCode)
+	var afterDeniedUpdate corev1alpha1.RepositoryScan
+	require.NoError(t, handlers.client.Get(context.Background(), client.ObjectKey{Namespace: "demo", Name: "scan-existing"}, &afterDeniedUpdate))
+	require.Nil(t, afterDeniedUpdate.Spec.ScoutAgentRef, "denied scout update must leave scan unchanged")
+
+	createAllowedBody := fmt.Sprintf(`{"name":"scan-allowed","namespace":"demo","spec":{"repoURL":%q,"branch":"main","validationMode":"off","analysisAgentRef":{"name":"analysis"},"scoutAgentRef":{"name":"scout-allowed"}}}`, repoURL)
+	createAllowedReq := httptest.NewRequest(http.MethodPost, "/security/repositories", strings.NewReader(createAllowedBody))
+	createAllowedReq.Header.Set("Content-Type", "application/json")
+	createAllowedReq.Header.Set(TransactionTokenHeaderName, token)
+	createAllowedResp, err := app.Test(createAllowedReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createAllowedResp.StatusCode)
+
+	existing.Spec.ValidationMode = "off"
+	existing.Spec.ScoutAgentRef = &corev1alpha1.AgentReference{Name: "scout-restricted"}
+	require.NoError(t, handlers.client.Update(context.Background(), existing))
+	manualReq := httptest.NewRequest(http.MethodPost, "/security/repositories/scan-existing/scans?namespace=demo", strings.NewReader(`{}`))
+	manualReq.Header.Set("Content-Type", "application/json")
+	manualReq.Header.Set(TransactionTokenHeaderName, token)
+	manualResp, err := app.Test(manualReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, manualResp.StatusCode)
+	runs, _, err := handlers.securityStore.ListScanRuns(context.Background(), "demo", "scan-existing", 10, "")
+	require.NoError(t, err)
+	require.Empty(t, runs, "denied manual scan must not create a scan run")
+}
+
 func TestCreateManualSecurityScan_ContextTokenAllowsRefOnlyWorkspaceWithBranchAndRef(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")

@@ -1515,6 +1515,7 @@ type reviewTaskBudgetSnapshot struct {
 	sharedActive          int
 	settled               map[types.NamespacedName]bool
 	activeOnPool          map[types.NamespacedName]int
+	pendingOnPool         map[types.NamespacedName]int
 	agentPools            map[types.NamespacedName]reviewPoolBudgetInfo
 	agentOutstandingInRun map[types.NamespacedName]int
 	poolCreated           map[types.NamespacedName]int
@@ -1560,7 +1561,7 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 			activeOnPool[types.NamespacedName{Namespace: task.Namespace, Name: poolName}]++
 		}
 	}
-	unlisted, _ := r.reviewTaskLedger().pending(settled, types.NamespacedName{}, now)
+	unlisted, pendingByPool := r.reviewTaskLedger().snapshotPending(settled, now)
 	shared += unlisted
 	dispatch := r.ACPDispatchMaxConcurrentTasks
 	if dispatch <= 0 {
@@ -1587,6 +1588,7 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 		sharedActive:          shared,
 		settled:               settled,
 		activeOnPool:          activeOnPool,
+		pendingOnPool:         pendingByPool,
 		agentPools:            make(map[types.NamespacedName]reviewPoolBudgetInfo),
 		agentOutstandingInRun: agentOutstanding,
 		poolCreated:           make(map[types.NamespacedName]int),
@@ -1611,18 +1613,16 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 	available := max(window-s.agentOutstandingInRun[key], 0)
 	available = min(available, max(s.perPlace*s.dispatch-(s.sharedActive+s.sharedCreated), 0))
 	if info.prompts > 0 {
-		_, unqueuedOnPool := r.reviewTaskLedger().pending(s.settled, info.pool, s.now)
-		onPool := s.activeOnPool[info.pool] + unqueuedOnPool + s.poolCreated[info.pool]
+		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.poolCreated[info.pool]
 		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
 	}
 	return available, info.pool
 }
 
-func (s *reviewTaskBudgetSnapshot) recordCreated(taskKey types.NamespacedName, defaultNamespace string, agentRef corev1alpha1.AgentReference, pool types.NamespacedName) {
+func (s *reviewTaskBudgetSnapshot) recordCreated(_ types.NamespacedName, defaultNamespace string, agentRef corev1alpha1.AgentReference, pool types.NamespacedName) {
 	key := agentRefKey(defaultNamespace, agentRef)
 	s.agentOutstandingInRun[key]++
 	s.sharedCreated++
-	s.settled[taskKey] = true
 	if pool.Name != "" {
 		s.poolCreated[pool]++
 	}
@@ -1727,9 +1727,18 @@ func (c *createdTasks) record(key, pool types.NamespacedName, now time.Time) {
 }
 
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
+	unlisted, byPool := c.snapshotPending(settled, now)
+	if pool.Name == "" {
+		return unlisted, 0
+	}
+	return unlisted, byPool[pool]
+}
+
+func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) (int, map[types.NamespacedName]int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	unlisted, onPool := 0, 0
+	unlisted := 0
+	byPool := make(map[types.NamespacedName]int)
 	for key, task := range c.created {
 		done, listed := settled[key]
 		if done || now.Sub(task.at) > createdTaskCacheGrace {
@@ -1739,11 +1748,11 @@ func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types
 		if !listed {
 			unlisted++
 		}
-		if pool.Name != "" && task.pool == pool {
-			onPool++
+		if task.pool.Name != "" {
+			byPool[task.pool]++
 		}
 	}
-	return unlisted, onPool
+	return unlisted, byPool
 }
 
 func outstandingReviewTasks(tasks []corev1alpha1.Task, runID string) int {

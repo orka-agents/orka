@@ -281,7 +281,16 @@ func readGoModulePath(fullPath string) string {
 }
 
 func annotateGoSliceBlastRadius(root string, files []repoFile, reviewSlices []store.ReviewSlice) {
-	lines := referenceLineCounts(root, files)
+	goFiles := make([]repoFile, 0, len(files))
+	for _, file := range files {
+		if path.Ext(file.Path) == ".go" && !strings.HasSuffix(file.Path, "_test.go") {
+			goFiles = append(goFiles, file)
+		}
+	}
+	if len(goFiles) == 0 {
+		return
+	}
+	lines := referenceLineCounts(root, goFiles)
 	graph := newGoImportGraph(root, files, lines)
 	for i := range reviewSlices {
 		slice := &reviewSlices[i]
