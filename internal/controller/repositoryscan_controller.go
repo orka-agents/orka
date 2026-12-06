@@ -1464,6 +1464,9 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 	agentRef corev1alpha1.AgentReference,
 	matchRunID bool,
 ) (types.NamespacedName, int) {
+	var fallbackKey types.NamespacedName
+	var fallbackCreatedAt metav1.Time
+	fallbackPrompts := 0
 	for i := range tasks {
 		task := &tasks[i]
 		stage := taskSecurityStage(task)
@@ -1491,15 +1494,32 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 			}
 			return types.NamespacedName{}, 0
 		}
-		if pool.Status.Capacity.MaxRunningPrompts > 0 {
-			return key, int(pool.Status.Capacity.MaxRunningPrompts)
+		if !pool.DeletionTimestamp.IsZero() {
+			continue
 		}
-		if pool.Spec.Capacity != nil && pool.Spec.Capacity.MaxRunningPrompts > 0 {
-			return key, int(pool.Spec.Capacity.MaxRunningPrompts)
+		if pool.Status.Lifecycle != "" && pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
+			continue
 		}
-		return types.NamespacedName{}, 0
+		if pool.Status.AdmissionState != "" && pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting {
+			continue
+		}
+		prompts := int(pool.Status.Capacity.MaxRunningPrompts)
+		if prompts <= 0 && pool.Spec.Capacity != nil {
+			prompts = int(pool.Spec.Capacity.MaxRunningPrompts)
+		}
+		if prompts <= 0 {
+			continue
+		}
+		if task.Status.Phase == "" || isActiveTaskPhase(task.Status.Phase) {
+			return key, prompts
+		}
+		if fallbackPrompts == 0 || task.CreationTimestamp.After(fallbackCreatedAt.Time) {
+			fallbackKey = key
+			fallbackPrompts = prompts
+			fallbackCreatedAt = task.CreationTimestamp
+		}
 	}
-	return types.NamespacedName{}, 0
+	return fallbackKey, fallbackPrompts
 }
 
 func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {

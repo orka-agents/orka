@@ -7984,6 +7984,29 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	if availAfterDeleted != 0 || poolAfterDeleted.Name != pool.Name {
 		t.Fatalf("fresh scan after deleted historical pool = (%d, %v), want (0, %s)", availAfterDeleted, poolAfterDeleted, pool.Name)
 	}
+
+	oldPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool-old", Namespace: defaultNS}}
+	oldPool.Status.Capacity.MaxRunningPrompts = 1
+	oldPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	if err := reconciler.Create(ctx, oldPool); err != nil {
+		t.Fatalf("Create(oldPool) error = %v", err)
+	}
+	oldCompletedTask := queued("scan0-completed-old-pool", "scan_0")
+	oldCompletedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	oldCompletedTask.Status.Execution.RuntimePoolName = oldPool.Name
+	snapWithBothPools := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_3",
+		allReviewTasks: []corev1alpha1.Task{*oldCompletedTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availWithBoth, poolWithBoth := snapWithBothPools.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availWithBoth != 0 || poolWithBoth.Name != pool.Name {
+		t.Fatalf("fresh scan with both old completed pool and active current pool = (%d, %v), want (0, %s)", availWithBoth, poolWithBoth, pool.Name)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
