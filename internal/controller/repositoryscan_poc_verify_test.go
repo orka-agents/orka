@@ -602,6 +602,32 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 			t.Fatalf("expected valid go test command %q to be allowed", cmd)
 		}
 	}
+	for _, cmd := range []string{
+		"pytest --definitely-not-a-pytest-option",
+		"python3 -m pytest --rootdir=/tmp tests/",
+		"pytest --maxfail=0 tests/test_poc.py",
+	} {
+		if pocCommandMatchesHarness(security.PoCHarnessPytest, cmd) {
+			t.Fatalf("expected pytest harness to reject invalid/unrecognized option %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"pytest -q tests/test_poc.py",
+		"python3 -m pytest -k test_traversal --maxfail=1 tests/",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessPytest, cmd) {
+			t.Fatalf("expected valid pytest command %q to be allowed", cmd)
+		}
+	}
+	pytestUsageTask := &corev1alpha1.Task{
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 4 (reason=Error)",
+		},
+	}
+	if pocCommandTriggered(pytestUsageTask, security.PoCHarnessPytest, 0) {
+		t.Fatal("expected pytest usage-error exit code 4 to be rejected")
+	}
 }
 
 func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *testing.T) {
