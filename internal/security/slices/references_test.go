@@ -1,6 +1,7 @@
 package slices
 
 import (
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,6 +130,21 @@ func TestMapRepositoryAnnotatesGoSliceBlastRadiusTags(t *testing.T) {
 	}
 	if !sort.StringsAreSorted(hot.Tags) {
 		t.Fatalf("hot tags not sorted: %v", hot.Tags)
+	}
+
+	subRoot := t.TempDir()
+	writeFile(t, subRoot, "go.mod", "module example.com/subblast\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/core/core.go", "package core\nfunc Core() {}\n")
+	for i := 1; i <= 5; i++ {
+		writeFile(t, subRoot, "pkg/svc"+strconv.Itoa(i)+"/svc.go", "package svc\nimport \"example.com/subblast/pkg/core\"\nfunc Run() { core.Core() }\n")
+	}
+	subSlices, err := MapRepository(filepath.Join(subRoot, "pkg"), MapperOptions{RepositoryScan: "subblast"})
+	if err != nil {
+		t.Fatalf("MapRepository(subPath) error = %v", err)
+	}
+	subCore := sliceByTitle(t, subSlices, "Go package core")
+	if !containsString(subCore.Tags, "importers:5") || !containsString(subCore.Tags, "high-fan-in") {
+		t.Fatalf("subPath core tags = %v, want importers:5 and high-fan-in when go.mod lives at checkout root", subCore.Tags)
 	}
 }
 

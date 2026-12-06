@@ -1646,21 +1646,22 @@ type reviewAgentScopeKey struct {
 }
 
 type reviewTaskBudgetSnapshot struct {
-	runID                   string
-	runTasks                []corev1alpha1.Task
-	allReviewTasks          []corev1alpha1.Task
-	dispatch                int
-	perPlace                int
-	sharedActive            int
-	settled                 map[types.NamespacedName]bool
-	activeOnPool            map[types.NamespacedName]int
-	pendingOnPool           map[types.NamespacedName]int
-	unassignedActiveByAgent map[reviewAgentScopeKey]int
-	agentPools              map[types.NamespacedName]reviewPoolBudgetInfo
-	agentOutstandingInRun   map[types.NamespacedName]int
-	poolCreated             map[types.NamespacedName]int
-	sharedCreated           int
-	now                     time.Time
+	runID                    string
+	runTasks                 []corev1alpha1.Task
+	allReviewTasks           []corev1alpha1.Task
+	dispatch                 int
+	perPlace                 int
+	sharedActive             int
+	settled                  map[types.NamespacedName]bool
+	activeOnPool             map[types.NamespacedName]int
+	pendingOnPool            map[types.NamespacedName]int
+	unassignedActiveByAgent  map[reviewAgentScopeKey]int
+	unassignedCreatedByAgent map[reviewAgentScopeKey]int
+	agentPools               map[types.NamespacedName]reviewPoolBudgetInfo
+	agentOutstandingInRun    map[types.NamespacedName]int
+	poolCreated              map[types.NamespacedName]int
+	sharedCreated            int
+	now                      time.Time
 }
 
 func agentRefKey(defaultNamespace string, ref corev1alpha1.AgentReference) types.NamespacedName {
@@ -1762,10 +1763,13 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 	window := r.reviewTaskWindowForPool(info.prompts)
 	available := max(window-s.agentOutstandingInRun[key], 0)
 	available = min(available, max(s.perPlace*s.dispatch-(s.sharedActive+s.sharedCreated), 0))
+	scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
 	if info.prompts > 0 {
-		scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
 		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + s.poolCreated[info.pool]
 		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
+	} else {
+		unassigned := s.unassignedActiveByAgent[scope] + s.unassignedCreatedByAgent[scope]
+		available = min(available, max(window-unassigned, 0))
 	}
 	return available, info.pool
 }
@@ -1776,6 +1780,12 @@ func (s *reviewTaskBudgetSnapshot) recordCreated(_ types.NamespacedName, default
 	s.sharedCreated++
 	if pool.Name != "" {
 		s.poolCreated[pool]++
+	} else {
+		scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
+		if s.unassignedCreatedByAgent == nil {
+			s.unassignedCreatedByAgent = make(map[reviewAgentScopeKey]int)
+		}
+		s.unassignedCreatedByAgent[scope]++
 	}
 }
 
