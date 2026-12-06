@@ -311,12 +311,14 @@ func goTestArgsAllowed(args []string) bool {
 	return true
 }
 
-func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
+func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, repoURL, subPath, commitSHA, image, command string, timeout time.Duration) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		scanName,
 		findingID,
 		validationTaskName,
 		phase,
+		strings.TrimSpace(repoURL),
+		strings.TrimSpace(subPath),
 		strings.TrimSpace(commitSHA),
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
@@ -355,7 +357,19 @@ func pocTaskCommandExitCode(task *corev1alpha1.Task) (int, bool) {
 	return code, true
 }
 
-func pocWorkerContainerMatchesTask(containers []corev1.Container, task *corev1alpha1.Task) bool {
+func containerEnvValue(env []corev1.EnvVar, name string) (string, bool) {
+	for i := range env {
+		if env[i].Name == name {
+			if env[i].ValueFrom != nil {
+				return "", false
+			}
+			return env[i].Value, true
+		}
+	}
+	return "", false
+}
+
+func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
 		return false
 	}
@@ -364,19 +378,67 @@ func pocWorkerContainerMatchesTask(containers []corev1.Container, task *corev1al
 	wantArgs = append(wantArgs, repositoryMonitorValidationSandboxWorkerMode)
 	wantArgs = append(wantArgs, task.Spec.Command...)
 	wantArgs = append(wantArgs, task.Spec.Args...)
-	for i := range containers {
-		c := &containers[i]
+	wantWorkingDir := workspaceWorkingDir(task)
+
+	workerMatched := false
+	for i := range spec.Containers {
+		c := &spec.Containers[i]
 		if c.Name != workerContainerName {
 			continue
 		}
-		return c.Image == task.Spec.Image &&
-			slices.Equal(c.Command, wantCommand) &&
-			slices.Equal(c.Args, wantArgs)
+		if c.Image != task.Spec.Image ||
+			!slices.Equal(c.Command, wantCommand) ||
+			!slices.Equal(c.Args, wantArgs) ||
+			c.WorkingDir != wantWorkingDir {
+			return false
+		}
+		for _, envVar := range c.Env {
+			if envVar.Name == "PATH" {
+				return false
+			}
+		}
+		workerMatched = true
+		break
+	}
+	if !workerMatched {
+		return false
+	}
+	ws := effectiveWorkspace(task)
+	if ws == nil {
+		return false
+	}
+	for i := range spec.InitContainers {
+		ic := &spec.InitContainers[i]
+		if ic.Name != workspacePreparationInitContainerName {
+			continue
+		}
+		repo, okRepo := containerEnvValue(ic.Env, workerenv.GitRepo)
+		ref, okRef := containerEnvValue(ic.Env, workerenv.GitRef)
+		subPath, hasSubPath := containerEnvValue(ic.Env, workerenv.WorkspaceSubpath)
+		if !okRepo || repo != ws.GitRepo || !okRef || ref != ws.Ref {
+			return false
+		}
+		if ws.SubPath != "" {
+			if !hasSubPath || subPath != ws.SubPath {
+				return false
+			}
+		} else if hasSubPath && subPath != "" {
+			return false
+		}
+		return true
 	}
 	return false
 }
 
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	expectedCode, hasExpectedCode := pocTaskCommandExitCode(task)
+	if !hasExpectedCode {
+		return false, nil
+	}
+	return r.pocTaskWorkerPodExecutedWithExitCode(ctx, task, expectedCode)
+}
+
+func (r *RepositoryScanReconciler) pocTaskWorkerPodExecutedWithExitCode(ctx context.Context, task *corev1alpha1.Task, expectedCode int) (bool, error) {
 	reader := client.Reader(r.Client)
 	if r.APIReader != nil {
 		reader = r.APIReader
@@ -387,7 +449,6 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 	if strings.TrimSpace(task.Status.JobName) == "" {
 		return false, nil
 	}
-	expectedCode, hasExpectedCode := pocTaskCommandExitCode(task)
 	job := &batchv1.Job{}
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -401,7 +462,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 	if strings.TrimSpace(task.Status.JobUID) != "" && string(job.UID) != strings.TrimSpace(task.Status.JobUID) {
 		return false, nil
 	}
-	if !pocWorkerContainerMatchesTask(job.Spec.Template.Spec.Containers, task) {
+	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
 		return false, nil
 	}
 	var pods corev1.PodList
@@ -421,7 +482,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 		if repositoryMonitorValidationPodDisrupted(pod) {
 			return false, nil
 		}
-		if !pocWorkerContainerMatchesTask(pod.Spec.Containers, task) {
+		if !pocPodSpecMatchesTask(pod.Spec, task) {
 			return false, nil
 		}
 		for j := range pod.Status.ContainerStatuses {
@@ -432,7 +493,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
 				return false, nil
 			}
-			if hasExpectedCode && int(status.State.Terminated.ExitCode) != expectedCode {
+			if int(status.State.Terminated.ExitCode) != expectedCode {
 				return false, nil
 			}
 			return true, nil
@@ -452,6 +513,25 @@ func pocCommandTriggered(task *corev1alpha1.Task, expectedExitCode int) bool {
 	return true
 }
 
+func pocVerifyWorkspace(scan *corev1alpha1.RepositoryScan, validationTask *corev1alpha1.Task, commitSHA string) *corev1alpha1.WorkspaceConfig {
+	workspace := repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, commitSHA)
+	if workspace == nil {
+		return nil
+	}
+	if validationTask != nil {
+		if frozen := effectiveWorkspace(validationTask); frozen != nil {
+			if repo := strings.TrimSpace(frozen.GitRepo); repo != "" {
+				workspace.GitRepo = repo
+			}
+			if branch := strings.TrimSpace(frozen.Branch); branch != "" {
+				workspace.Branch = branch
+			}
+			workspace.SubPath = frozen.SubPath
+		}
+	}
+	return workspace
+}
+
 func buildDesiredPoCVerifyTask(
 	scan *corev1alpha1.RepositoryScan,
 	validationTask *corev1alpha1.Task,
@@ -462,8 +542,13 @@ func buildDesiredPoCVerifyTask(
 	command string,
 ) *corev1alpha1.Task {
 	timeoutDur := effectivePoCVerificationTimeout(scan.Spec.PoCExecution)
-	taskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, phase, commitSHA, image, command, timeoutDur)
-	workspace := repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, commitSHA)
+	workspace := pocVerifyWorkspace(scan, validationTask, commitSHA)
+	repoURL, subPath := "", ""
+	if workspace != nil {
+		repoURL = workspace.GitRepo
+		subPath = workspace.SubPath
+	}
+	taskName := pocVerifyTaskName(scan.Name, finding.ID, validationTask.Name, phase, repoURL, subPath, commitSHA, image, command, timeoutDur)
 	timeout := metav1.Duration{Duration: timeoutDur}
 	priority := int32(730)
 	return &corev1alpha1.Task{
@@ -675,6 +760,13 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		}
 		result.ControlTaskName = controlTask.Name
 		controlPassed := controlTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded
+		if controlPassed {
+			executed, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, controlTask, 0)
+			if err != nil {
+				return false, nil, err
+			}
+			controlPassed = executed
+		}
 		result.ControlPassed = &controlPassed
 		if !controlPassed {
 			result.Status = pocVerifyStatusFailed
