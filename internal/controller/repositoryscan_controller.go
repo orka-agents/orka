@@ -5232,18 +5232,77 @@ type failedSliceCoverage struct {
 	files map[string]struct{}
 }
 
-func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Context, namespace, scanName string) (failedSliceCoverage, error) {
+type reviewedFileCoverage struct {
+	runOrder   int
+	reviewedAt time.Time
+}
+
+func (r *RepositoryScanReconciler) scanRunLineageOrder(ctx context.Context, scan *corev1alpha1.RepositoryScan) (map[string]int, error) {
+	var matchingIDs []string
+	cursor := ""
+	for {
+		runs, next, err := r.SecurityStore.ListScanRuns(ctx, scan.Namespace, scan.Name, 200, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for i := range runs {
+			if security.ScanRunMatchesRepositoryScan(&runs[i], scan) {
+				matchingIDs = append(matchingIDs, runs[i].ID)
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	order := make(map[string]int, len(matchingIDs))
+	total := len(matchingIDs)
+	for i, id := range matchingIDs {
+		order[id] = total - i
+	}
+	return order, nil
+}
+
+func sliceReviewedTimestamp(slice store.ReviewSlice) time.Time {
+	if slice.LastReviewedAt != nil && !slice.LastReviewedAt.IsZero() {
+		return *slice.LastReviewedAt
+	}
+	return slice.UpdatedAt
+}
+
+func reviewedSliceSupersedesUnresolved(reviewed reviewedFileCoverage, unresolved store.ReviewSlice, lineageOrder map[string]int) bool {
+	if reviewed.runOrder > 0 {
+		if unresolved.LastScanRunID == "" {
+			return !reviewed.reviewedAt.Before(unresolved.UpdatedAt)
+		}
+		unresolvedOrder, ok := lineageOrder[unresolved.LastScanRunID]
+		if !ok {
+			return true
+		}
+		return reviewed.runOrder > unresolvedOrder
+	}
+	if unresolved.LastScanRunID != "" {
+		return false
+	}
+	return reviewed.reviewedAt.After(unresolved.UpdatedAt)
+}
+
+func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Context, scan *corev1alpha1.RepositoryScan) (failedSliceCoverage, error) {
 	result := failedSliceCoverage{
 		ids:   make(map[string]struct{}),
 		files: make(map[string]struct{}),
 	}
-	reviewedFiles := make(map[string]struct{})
+	lineageOrder, err := r.scanRunLineageOrder(ctx, scan)
+	if err != nil {
+		return failedSliceCoverage{}, err
+	}
+	reviewedFiles := make(map[string]reviewedFileCoverage)
 	var unresolved []store.ReviewSlice
 	cursor := ""
 	for {
 		page, next, err := r.SecurityStore.ListReviewSlices(ctx, store.ReviewSliceFilter{
-			Namespace:      namespace,
-			RepositoryScan: scanName,
+			Namespace:      scan.Namespace,
+			RepositoryScan: scan.Name,
 			Limit:          200,
 			Cursor:         cursor,
 		})
@@ -5254,12 +5313,34 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 			slice := page[i]
 			switch slice.Status {
 			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
+				runOrder := 0
+				if slice.LastScanRunID != "" {
+					var ok bool
+					runOrder, ok = lineageOrder[slice.LastScanRunID]
+					if !ok {
+						continue
+					}
+				}
+				cov := reviewedFileCoverage{
+					runOrder:   runOrder,
+					reviewedAt: sliceReviewedTimestamp(slice),
+				}
 				for _, f := range slice.OwnedFiles {
-					if normalized := normalizeRepoPath(f.Path); normalized != "" {
-						reviewedFiles[normalized] = struct{}{}
+					normalized := normalizeRepoPath(f.Path)
+					if normalized == "" {
+						continue
+					}
+					prev, exists := reviewedFiles[normalized]
+					if !exists || cov.runOrder > prev.runOrder || (cov.runOrder == prev.runOrder && cov.reviewedAt.After(prev.reviewedAt)) {
+						reviewedFiles[normalized] = cov
 					}
 				}
 			case reviewSliceStatusFailed, reviewSliceStatusPending:
+				if slice.LastScanRunID != "" {
+					if _, ok := lineageOrder[slice.LastScanRunID]; !ok {
+						continue
+					}
+				}
 				unresolved = append(unresolved, slice)
 			}
 		}
@@ -5276,7 +5357,7 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 			if normalized == "" {
 				continue
 			}
-			if _, covered := reviewedFiles[normalized]; covered {
+			if reviewed, covered := reviewedFiles[normalized]; covered && reviewedSliceSupersedesUnresolved(reviewed, slice, lineageOrder) {
 				continue
 			}
 			result.files[normalized] = struct{}{}
@@ -5297,7 +5378,7 @@ func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
 	if !incrementalSelection {
 		return failedSliceCoverage{}, nil
 	}
-	return r.listFailedReviewSliceCoverage(ctx, scan.Namespace, scan.Name)
+	return r.listFailedReviewSliceCoverage(ctx, scan)
 }
 
 func sliceRequiresRecovery(slice store.ReviewSlice, failedSlices failedSliceCoverage) bool {

@@ -1540,12 +1540,59 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "kaset",
+			Namespace:  defaultNS,
+			UID:        types.UID("kaset-uid"),
+			Generation: 2,
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, run := range []*storepkg.ScanRun{
+		{
+			ID:                       "run-1-old",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime,
+		},
+		{
+			ID:                       "run-2-new",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(time.Minute),
+		},
+		{
+			ID:                       "run-3-other-lineage",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        "other-uid",
+			RepositoryScanGeneration: 1,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(2 * time.Minute),
+		},
+	} {
+		if err := store.CreateScanRun(ctx, run); err != nil {
+			t.Fatalf("CreateScanRun(%s) error = %v", run.ID, err)
+		}
+	}
 
 	for _, slice := range []*storepkg.ReviewSlice{
 		{
 			ID:             "slice_interrupted_pending",
 			Namespace:      defaultNS,
 			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
 			Status:         reviewSliceStatusPending,
 			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/interrupted.go"}},
 		},
@@ -1553,6 +1600,7 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 			ID:             "slice_old_partition_failed",
 			Namespace:      defaultNS,
 			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
 			Status:         reviewSliceStatusFailed,
 			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
 		},
@@ -1560,15 +1608,41 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 			ID:             "slice_new_partition_reviewed",
 			Namespace:      defaultNS,
 			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
 			Status:         reviewSliceStatusReviewed,
 			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
 		},
 		{
-			ID:             "slice_still_failed",
+			ID:             "slice_old_reviewed_before_newer_failure",
 			Namespace:      defaultNS,
 			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_newer_failure_after_old_review",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
 			Status:         reviewSliceStatusFailed,
-			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/uncovered.go"}},
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_other_lineage_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-3-other-lineage",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
+		},
+		{
+			ID:             "slice_current_lineage_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
 		},
 	} {
 		if err := store.UpsertReviewSlice(ctx, slice); err != nil {
@@ -1576,7 +1650,7 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 		}
 	}
 
-	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, defaultNS, "kaset")
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, scan)
 	if err != nil {
 		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
 	}
@@ -1586,17 +1660,23 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 	if _, ok := cov.files["pkg/interrupted.go"]; !ok {
 		t.Fatalf("expected interrupted pending file in coverage files: %+v", cov.files)
 	}
-	if _, ok := cov.ids["slice_still_failed"]; !ok {
-		t.Fatalf("expected uncovered failed slice in coverage IDs: %+v", cov.ids)
-	}
-	if _, ok := cov.files["pkg/uncovered.go"]; !ok {
-		t.Fatalf("expected uncovered failed file in coverage files: %+v", cov.files)
-	}
 	if _, ok := cov.ids["slice_old_partition_failed"]; ok {
-		t.Fatalf("expected retired failed partition slice to be excluded once files are reviewed: %+v", cov.ids)
+		t.Fatalf("expected retired failed partition slice to be excluded once files are reviewed in a later run: %+v", cov.ids)
 	}
 	if _, ok := cov.files["pkg/repartitioned.go"]; ok {
 		t.Fatalf("expected reviewed replacement file to be excluded from failed coverage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_newer_failure_after_old_review"]; !ok {
+		t.Fatalf("expected newer failed slice not to be suppressed by older reviewed partition: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/regressed.go"]; !ok {
+		t.Fatalf("expected regressed file not to be suppressed by older reviewed partition: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_current_lineage_failed"]; !ok {
+		t.Fatalf("expected current-lineage failed slice not to be suppressed by another target lineage: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/lineage.go"]; !ok {
+		t.Fatalf("expected current-lineage failed file not to be suppressed by another target lineage: %+v", cov.files)
 	}
 }
 
