@@ -287,4 +287,58 @@ func TestDistillFindingRule(t *testing.T) {
 	if javaRule.SinkSymbol != "java.nio.file.Files.write" || !strings.Contains(javaRule.SemgrepYAML, "languages: [java]") || !strings.Contains(javaRule.SemgrepYAML, "java.nio.file.Files.write(...)") {
 		t.Fatalf("expected deeply qualified Java sink to emit java Semgrep rule, got %#v", javaRule)
 	}
+
+	assertJSSinkSymbolDistillation(t)
+}
+
+func assertJSSinkSymbolDistillation(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct {
+		path string
+		lang string
+		sym  string
+	}{
+		{path: "web/app.js", lang: "javascript", sym: "$.globalEval"},
+		{path: "web/view.ts", lang: "typescript", sym: "$element.html"},
+	} {
+		finding := &store.Finding{
+			ID:        "fnd_js_dollar_" + tc.lang,
+			Title:     "DOM XSS via dollar sink",
+			Category:  "xss",
+			Severity:  "high",
+			RootCause: "Untrusted HTML passed to " + tc.sym,
+			FilePath:  tc.path,
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: tc.path, StartLine: 10, EndLine: 12, Role: "sink", Symbol: tc.sym},
+			},
+		}
+		rule, err := DistillFindingRule(finding)
+		if err != nil {
+			t.Fatalf("DistillFindingRule(%s) error = %v", tc.sym, err)
+		}
+		if rule.SinkSymbol != tc.sym || !strings.Contains(rule.SemgrepYAML, "languages: ["+tc.lang+"]") || !strings.Contains(rule.SemgrepYAML, tc.sym+"(...)") {
+			t.Fatalf("expected JS/TS dollar sink %q to emit %s Semgrep rule, got %#v", tc.sym, tc.lang, rule)
+		}
+	}
+
+	for _, meta := range []string{"$X.eval", "$FOO_BAR.html", "window.$SINK"} {
+		finding := &store.Finding{
+			ID:        "fnd_js_meta",
+			Title:     "Metavar sink rejection",
+			Category:  "xss",
+			Severity:  "high",
+			RootCause: "Metavariable should not be emitted as a literal sink",
+			FilePath:  "web/app.js",
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: "web/app.js", StartLine: 10, EndLine: 12, Role: "sink", Symbol: meta},
+			},
+		}
+		rule, err := DistillFindingRule(finding)
+		if err != nil {
+			t.Fatalf("DistillFindingRule(%s) error = %v", meta, err)
+		}
+		if rule.SinkSymbol != "" || rule.SemgrepYAML != "" {
+			t.Fatalf("expected Semgrep metavariable-shaped symbol %q to be rejected, got %#v", meta, rule)
+		}
+	}
 }

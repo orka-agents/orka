@@ -21,6 +21,8 @@ type DistilledRule struct {
 var (
 	safeSemgrepSymbolPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 	safeRustSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*((::|\.)[A-Za-z_][A-Za-z0-9_]*)*$`)
+	safeJSSemgrepSymbolPattern   = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$`)
+	semgrepMetavarSegmentPattern = regexp.MustCompile(`^\$[A-Z_][A-Z0-9_]*$`)
 )
 
 const (
@@ -217,10 +219,22 @@ func safeSinkSymbolForLanguage(sym, lang string) bool {
 	if sym == "" || len(sym) > maxDistilledSinkSymbolBytes {
 		return false
 	}
-	if lang == "rust" {
+	switch lang {
+	case "rust":
 		return safeRustSemgrepSymbolPattern.MatchString(sym)
+	case "javascript", "typescript":
+		if !safeJSSemgrepSymbolPattern.MatchString(sym) {
+			return false
+		}
+		for seg := range strings.SplitSeq(sym, ".") {
+			if semgrepMetavarSegmentPattern.MatchString(seg) {
+				return false
+			}
+		}
+		return true
+	default:
+		return safeSemgrepSymbolPattern.MatchString(sym)
 	}
-	return safeSemgrepSymbolPattern.MatchString(sym)
 }
 
 func semgrepLanguageForPath(filePath string) string {
