@@ -440,9 +440,12 @@ func TestHandlers_RepositoryScanSandboxWorkspaceClassUseAuthorization(t *testing
 			app.Use(func(c fiber.Ctx) error {
 				c.Locals(UserInfoContextKey, &UserInfo{
 					Username: "kontxt-user",
+					Issuer:   "https://issuer.orka.test",
+					Subject:  "kontxt-user",
 					Groups:   []string{"security-team"},
 					AuthType: AuthTypeContextToken,
 					ContextToken: &ContextToken{
+						Issuer:  "https://issuer.orka.test",
 						Subject: "kontxt-user",
 					},
 				})
@@ -456,8 +459,8 @@ func TestHandlers_RepositoryScanSandboxWorkspaceClassUseAuthorization(t *testing
 			require.NoError(t, resp.Body.Close())
 
 			require.NotNil(t, sarObserved)
-			require.Equal(t, "kontxt-user", sarObserved.User)
-			require.Equal(t, []string{"security-team"}, sarObserved.Groups)
+			require.Equal(t, "https://issuer.orka.test#kontxt-user", sarObserved.User)
+			require.Equal(t, []string{"https://issuer.orka.test#security-team"}, sarObserved.Groups)
 			require.NotNil(t, sarObserved.ResourceAttributes)
 			require.Equal(t, scanNS, sarObserved.ResourceAttributes.Namespace)
 			require.Equal(t, "use", sarObserved.ResourceAttributes.Verb)
@@ -480,4 +483,46 @@ func TestHandlers_RepositoryScanSandboxWorkspaceClassUseAuthorization(t *testing
 			}
 		})
 	}
+
+	t.Run("oidc issuer-qualified grant and collision resistance", func(t *testing.T) {
+		scan := &corev1alpha1.RepositoryScan{
+			ObjectMeta: metav1.ObjectMeta{Name: scanName, Namespace: scanNS},
+			Spec: corev1alpha1.RepositoryScanSpec{
+				PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+					Image:                    pocImage,
+					SandboxWorkspaceClassRef: &corev1alpha1.WorkspaceClassReference{Name: className},
+				},
+			},
+		}
+		var observed *authorizationv1.SubjectAccessReviewSpec
+		kubeClient := kubefake.NewSimpleClientset()
+		kubeClient.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			sar := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview)
+			observed = sar.Spec.DeepCopy()
+			sar.Status.Allowed = sar.Spec.User == "https://idp.example.com#sub-123" &&
+				len(sar.Spec.Groups) == 1 && sar.Spec.Groups[0] == "https://idp.example.com#system:masters"
+			return true, sar, nil
+		})
+
+		err := authorizeRepositoryScanSandboxWorkspaceClassUse(context.Background(), kubeClient, &UserInfo{
+			AuthType: AuthTypeOIDC,
+			Username: "cluster-admin",
+			Issuer:   "https://idp.example.com",
+			Subject:  "sub-123",
+			Groups:   []string{"system:masters"},
+		}, scan)
+		require.NoError(t, err)
+		require.NotNil(t, observed)
+		require.Equal(t, "https://idp.example.com#sub-123", observed.User)
+		require.Equal(t, []string{"https://idp.example.com#system:masters"}, observed.Groups)
+
+		observed = nil
+		err = authorizeRepositoryScanSandboxWorkspaceClassUse(context.Background(), kubeClient, &UserInfo{
+			AuthType: AuthTypeOIDC,
+			Username: "cluster-admin",
+			Groups:   []string{"system:masters"},
+		}, scan)
+		require.Error(t, err)
+		require.Nil(t, observed)
+	})
 }
