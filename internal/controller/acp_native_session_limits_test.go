@@ -8,7 +8,6 @@ import (
 )
 
 func TestExternalNativeSessionCapabilityNegotiatedAndFrozen(t *testing.T) {
-	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	client, err := harnessv2.NewClient(fixture.runtime.Spec.Deployment.Endpoint)
 	require.NoError(t, err)

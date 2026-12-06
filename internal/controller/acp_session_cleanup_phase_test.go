@@ -22,7 +22,6 @@ import (
 )
 
 func TestSessionCleanupPoolRejectsTakeoverDuringStatus(t *testing.T) {
-	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	owner, err := fixture.epochs.CurrentFence(fixture.ctx)
 	if err != nil {

@@ -174,7 +174,6 @@ func parkedTestTask(kind corev1alpha1.TaskWaitKind, phase corev1alpha1.TaskPhase
 }
 
 func TestTaskWaitDoesNotArmBeforeTheTurnReachesItsIdleBoundary(t *testing.T) {
-	t.Parallel()
 	h := newTaskWaitHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseRunning))
 	result := h.reconcile("parked")
 	if result.RequeueAfter <= 0 {
@@ -189,7 +188,6 @@ func TestTaskWaitDoesNotArmBeforeTheTurnReachesItsIdleBoundary(t *testing.T) {
 }
 
 func TestTaskWaitAbandonsWhenTheTurnDidNotProveSuccess(t *testing.T) {
-	t.Parallel()
 	h := newTaskWaitHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseFailed))
 	h.settle("parked")
 	parked := h.task("parked")
@@ -209,7 +207,6 @@ func TestTaskWaitAbandonsWhenTheTurnDidNotProveSuccess(t *testing.T) {
 }
 
 func TestTaskWaitAbandonsASupersededAttempt(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseRunning)
 	task.Status.Execution.Attempt, task.Status.Execution.PromptID = 2, "prompt-uid-parked-2"
 	h := newTaskWaitHarness(t, task)
@@ -220,7 +217,6 @@ func TestTaskWaitAbandonsASupersededAttempt(t *testing.T) {
 }
 
 func TestTaskWaitResumesOnApprovalWithANewPromptAndExactlyOneContinuation(t *testing.T) {
-	t.Parallel()
 	before := metrics.CounterVecValue(metrics.TaskWaitTransitionsTotal, "Approval", "Resumed")
 	h := newTaskWaitHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded))
 	h.settle("parked")
@@ -302,7 +298,6 @@ func assertTaskWaitContinuation(t *testing.T, continuation *corev1alpha1.Task) {
 }
 
 func TestTaskWaitAdoptsAContinuationCreatedBeforeARestart(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -319,7 +314,6 @@ func TestTaskWaitAdoptsAContinuationCreatedBeforeARestart(t *testing.T) {
 }
 
 func TestTaskWaitRefusesAContinuationNameHeldByAnotherTask(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -332,7 +326,6 @@ func TestTaskWaitRefusesAContinuationNameHeldByAnotherTask(t *testing.T) {
 }
 
 func TestTaskWaitResumesWhenChildTasksSettleThroughTheirChains(t *testing.T) {
-	t.Parallel()
 	child := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "child", Namespace: taskWaitTestNamespace, UID: "uid-child",
@@ -391,7 +384,6 @@ func TestTaskWaitResumesWhenChildTasksSettleThroughTheirChains(t *testing.T) {
 }
 
 func TestTaskWaitCancellationWhileWaiting(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	h := newTaskWaitHarness(t, task)
 	h.settle("parked")
@@ -425,7 +417,6 @@ func TestTaskWaitCancellationWhileWaiting(t *testing.T) {
 }
 
 func TestTaskWaitDeletionCancelsAContinuationBeingCreated(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Finalizers = []string{labels.TaskFinalizer}
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
@@ -447,7 +438,6 @@ func TestTaskWaitDeletionCancelsAContinuationBeingCreated(t *testing.T) {
 }
 
 func TestTaskWaitExpiresAtTheChainDeadline(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Spec.Timeout = &metav1.Duration{Duration: 10*time.Minute + 30*time.Second}
 	h := newTaskWaitHarness(t, task)
@@ -471,7 +461,6 @@ func TestTaskWaitExpiresAtTheChainDeadline(t *testing.T) {
 }
 
 func TestTaskWaitTimeoutResumesWhenTheChainHasTimeLeft(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.Deadline = metav1.NewTime(taskWaitTestNow.Add(5 * time.Minute))
 	h := newTaskWaitHarness(t, task)
@@ -491,7 +480,6 @@ func TestTaskWaitTimeoutResumesWhenTheChainHasTimeLeft(t *testing.T) {
 }
 
 func TestTaskWaitDecisionBeforeTimeoutWins(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.Deadline = metav1.NewTime(taskWaitTestNow.Add(5 * time.Minute))
 	h := newTaskWaitHarness(t, task)
@@ -506,7 +494,6 @@ func TestTaskWaitDecisionBeforeTimeoutWins(t *testing.T) {
 }
 
 func TestTaskWaitTimerResumesAtItsTime(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	resumeAt := metav1.NewTime(taskWaitTestNow.Add(10 * time.Minute))
 	task.Status.Wait.ResumeAt = &resumeAt
@@ -524,7 +511,6 @@ func TestTaskWaitTimerResumesAtItsTime(t *testing.T) {
 }
 
 func TestTaskWaitRequestsMapChildrenAndContinuationsToTheParkedTask(t *testing.T) {
-	t.Parallel()
 	child := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "c", Namespace: "ns", Annotations: map[string]string{
 			labels.AnnotationParentTaskName: "parent", labels.AnnotationContinuationOfName: "parked",
@@ -537,7 +523,6 @@ func TestTaskWaitRequestsMapChildrenAndContinuationsToTheParkedTask(t *testing.T
 }
 
 func TestTaskWaitCancellationFindsAContinuationTheCacheHasNotSeen(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Annotations[labels.AnnotationCancelWait] = "stop"
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
@@ -565,7 +550,6 @@ func TestTaskWaitCancellationFindsAContinuationTheCacheHasNotSeen(t *testing.T) 
 }
 
 func TestTaskWaitCancellationNeverDeletesAnUnprovenContinuation(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Annotations[labels.AnnotationCancelWait] = "stop"
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
@@ -584,7 +568,6 @@ func TestTaskWaitCancellationNeverDeletesAnUnprovenContinuation(t *testing.T) {
 }
 
 func TestHistoryLimitsKeepPredecessorsOfRunningContinuations(t *testing.T) {
-	t.Parallel()
 	scheduled := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: taskWaitTestNamespace, UID: "uid-nightly"},
 		Spec: corev1alpha1.TaskSpec{Schedule: "@daily", SuccessfulRunsHistoryLimit: new(int32(0))}}
 	run := func(name string, age time.Duration) *corev1alpha1.Task {
@@ -627,7 +610,6 @@ func TestHistoryLimitsKeepPredecessorsOfRunningContinuations(t *testing.T) {
 }
 
 func TestTaskWaitContinuationWaitsOnItsPredecessorsChild(t *testing.T) {
-	t.Parallel()
 	predecessor := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	predecessor.Name, predecessor.UID = "first", "uid-first"
 	predecessor.Status.Wait.State = corev1alpha1.TaskWaitStateResumed
@@ -660,7 +642,6 @@ func TestTaskWaitContinuationWaitsOnItsPredecessorsChild(t *testing.T) {
 }
 
 func TestTaskWaitAdoptsAContinuationDeletedBeforeItWasLinked(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -690,7 +671,6 @@ func TestTaskWaitAdoptsAContinuationDeletedBeforeItWasLinked(t *testing.T) {
 }
 
 func TestTaskWaitReleasesTheLinkOnceResumed(t *testing.T) {
-	t.Parallel()
 	h := newTaskWaitHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded))
 	h.settle("parked")
 	wait := h.task("parked").Status.Wait
@@ -703,7 +683,6 @@ func TestTaskWaitReleasesTheLinkOnceResumed(t *testing.T) {
 }
 
 func TestTaskWaitRefusesToAdoptWithoutProvenanceAdmission(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -722,7 +701,6 @@ func TestTaskWaitRefusesToAdoptWithoutProvenanceAdmission(t *testing.T) {
 }
 
 func TestTaskWaitIgnoresASameNamedReplacementChild(t *testing.T) {
-	t.Parallel()
 	replacement := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "child", Namespace: taskWaitTestNamespace, UID: "uid-replacement",
@@ -753,7 +731,6 @@ func requesterParkedTestTask(t *testing.T) *corev1alpha1.Task {
 }
 
 func TestTaskWaitContinuationWaitsForItsRequesterSeal(t *testing.T) {
-	t.Parallel()
 	h := newTaskWaitHarness(t, requesterParkedTestTask(t))
 	h.r.Client = interceptor.NewClient(h.client.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
@@ -777,7 +754,6 @@ func TestTaskWaitContinuationWaitsForItsRequesterSeal(t *testing.T) {
 }
 
 func TestTaskWaitSealsTheRequesterOfAnAdoptedContinuation(t *testing.T) {
-	t.Parallel()
 	task := requesterParkedTestTask(t)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -794,7 +770,6 @@ func TestTaskWaitSealsTheRequesterOfAnAdoptedContinuation(t *testing.T) {
 }
 
 func TestContinuationDeadlineDoesNotDriftWithCreationTime(t *testing.T) {
-	t.Parallel()
 	parked := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	chainDeadline := taskwait.Deadline(parked)
 	remaining := chainDeadline.Sub(taskWaitTestNow)
@@ -809,7 +784,6 @@ func TestContinuationDeadlineDoesNotDriftWithCreationTime(t *testing.T) {
 }
 
 func TestContinuationKeepsItsChatSessionIncarnation(t *testing.T) {
-	t.Parallel()
 	parked := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	if parked.Labels == nil {
 		parked.Labels = map[string]string{}
@@ -826,7 +800,6 @@ func TestContinuationKeepsItsChatSessionIncarnation(t *testing.T) {
 }
 
 func TestHistoryLimitsPruneAContinuationChainAsOneRun(t *testing.T) {
-	t.Parallel()
 	scheduled := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: taskWaitTestNamespace, UID: "uid-nightly"},
 		Spec: corev1alpha1.TaskSpec{Schedule: "@daily", SuccessfulRunsHistoryLimit: new(int32(1)), FailedRunsHistoryLimit: new(int32(0))}}
 	run := func(name string, age time.Duration, phase corev1alpha1.TaskPhase) *corev1alpha1.Task {
@@ -881,7 +854,6 @@ func TestHistoryLimitsPruneAContinuationChainAsOneRun(t *testing.T) {
 }
 
 func TestContinuationOfAPublishedWriteTurnUsesTheSessionBaseline(t *testing.T) {
-	t.Parallel()
 	const preparedSHA, publishedSHA = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
 	parked := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	parked.Spec.Workspace = &corev1alpha1.WorkspaceConfig{
@@ -916,7 +888,6 @@ func TestContinuationOfAPublishedWriteTurnUsesTheSessionBaseline(t *testing.T) {
 }
 
 func TestTaskWaitLinksTheContinuationItCreatedDespiteAStatusConflict(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -954,7 +925,6 @@ func TestTaskWaitLinksTheContinuationItCreatedDespiteAStatusConflict(t *testing.
 }
 
 func TestTaskWaitCancelsTheContinuationItCreatedWhenCancelledDuringALostLink(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -999,7 +969,6 @@ func TestTaskWaitCancelsTheContinuationItCreatedWhenCancelledDuringALostLink(t *
 }
 
 func TestTaskWaitLinksItsContinuationAfterExhaustingLinkRetries(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -1052,7 +1021,6 @@ func TestTaskWaitLinksItsContinuationAfterExhaustingLinkRetries(t *testing.T) {
 }
 
 func TestTaskWaitConfirmsAMissingChildAuthoritativelyBeforeResuming(t *testing.T) {
-	t.Parallel()
 	child := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "child", Namespace: taskWaitTestNamespace, UID: "uid-child",
@@ -1080,7 +1048,6 @@ func TestTaskWaitConfirmsAMissingChildAuthoritativelyBeforeResuming(t *testing.T
 }
 
 func TestContinuationExecutionWaitsForItsPredecessorsLink(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -1120,7 +1087,6 @@ func TestContinuationExecutionWaitsForItsPredecessorsLink(t *testing.T) {
 }
 
 func TestLinkedContinuationIsNotHeld(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResumed
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -1139,7 +1105,6 @@ func TestLinkedContinuationIsNotHeld(t *testing.T) {
 }
 
 func TestDeletingAParkedTaskErasesHistoryOnlyAfterItsWaitEnds(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Finalizers = []string{labels.TaskFinalizer}
 	h := newTaskWaitHarness(t, task)
@@ -1169,7 +1134,6 @@ func TestDeletingAParkedTaskErasesHistoryOnlyAfterItsWaitEnds(t *testing.T) {
 }
 
 func TestContinuationLinkedBetweenReadsIsNeverOrphaned(t *testing.T) {
-	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Status.Wait.State = corev1alpha1.TaskWaitStateResuming
 	task.Status.Wait.ContinuationTaskName = taskwait.ContinuationTaskName(task)
@@ -1205,7 +1169,6 @@ func TestContinuationLinkedBetweenReadsIsNeverOrphaned(t *testing.T) {
 }
 
 func TestForbidConcurrencyCountsAResumedRunUntilItsContinuationSettles(t *testing.T) {
-	t.Parallel()
 	run := func(name string) *corev1alpha1.Task {
 		return &corev1alpha1.Task{
 			ObjectMeta: metav1.ObjectMeta{

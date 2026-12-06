@@ -15,7 +15,6 @@ import (
 )
 
 func TestSessionCleanupReceiptUsesOriginalFence(t *testing.T) {
-	t.Parallel()
 	for _, takeover := range []bool{false, true} {
 		name := "current owner"
 		if takeover {

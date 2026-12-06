@@ -8,7 +8,6 @@ import (
 )
 
 func TestValidateExternalRuntimeCapabilitiesRequiresBrokeredApprovalSupport(t *testing.T) {
-	t.Parallel()
 	fixture := newExternalACPDispatchFixture(t)
 	runtimeClient, err := harnessv2.NewClient(fixture.runtime.Spec.Deployment.Endpoint)
 	if err != nil {

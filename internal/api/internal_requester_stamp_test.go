@@ -27,7 +27,6 @@ import (
 )
 
 func TestSealChildRequesterStampAuthenticatesTheLink(t *testing.T) {
-	t.Parallel()
 	key := []byte("0123456789abcdef0123456789abcdef")
 	SetRequesterStampKey(key)
 	t.Cleanup(func() { SetRequesterStampKey(nil) })

@@ -18,7 +18,6 @@ import (
 )
 
 func TestEnsureAgentExecutionBindingClassifiesExternalConformanceFailures(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name             string
 		intent           corev1alpha1.WorkspaceIntent

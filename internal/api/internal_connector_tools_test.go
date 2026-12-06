@@ -296,7 +296,6 @@ func postConnectorTool(t *testing.T, app *fiber.App, tool, body string) (int, st
 }
 
 func TestExecuteConnectorToolGates(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app := newConnectorToolApp(t, resolver, true)
 
@@ -328,7 +327,6 @@ func TestExecuteConnectorToolGates(t *testing.T) {
 }
 
 func TestExecuteConnectorToolDisabledAndWrongCaller(t *testing.T) {
-	t.Parallel()
 	app := newConnectorToolApp(t, &stubOutboundResolver{}, false)
 	if status, _ := postConnectorTool(t, app, "gh_search", `{}`); status != http.StatusNotImplemented {
 		t.Fatalf("disabled = %d", status)
@@ -346,7 +344,6 @@ func TestExecuteConnectorToolDisabledAndWrongCaller(t *testing.T) {
 }
 
 func TestExecuteConnectorToolEnforcesApprovalAtTheController(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	app, eventStore, c := h.app, h.events, h.client
@@ -407,7 +404,6 @@ func TestExecuteConnectorToolEnforcesApprovalAtTheController(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRejectsClassDriftAfterDispatch(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: nil})
 	seedApproval(t, eventStore, "ap-1", `{"q":"x"}`, true)
@@ -417,7 +413,6 @@ func TestExecuteConnectorToolRejectsClassDriftAfterDispatch(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRequiresDispatchedToolList(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, _, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readOnly", tools: []string{"plain"}})
 	if status, body := postConnectorTool(t, app, "gh_search", `{"arguments":{"q":"x"}}`); status != http.StatusForbidden || !strings.Contains(body, "dispatched with the task's job") {
@@ -426,7 +421,6 @@ func TestExecuteConnectorToolRequiresDispatchedToolList(t *testing.T) {
 }
 
 func TestExecuteConnectorToolReleasesClaimWithoutProviderRequest(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	seedApproval(t, eventStore, "ap-1", `{"q":"x"}`, true)
@@ -445,7 +439,6 @@ func TestExecuteConnectorToolReleasesClaimWithoutProviderRequest(t *testing.T) {
 }
 
 func TestExecuteConnectorToolValidatesArgumentsAgainstSchema(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, _, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{
 		mode: "readOnly", parameters: `{"type":"object","required":["q"],"properties":{"q":{"type":"string"},"limit":{"type":"integer","maximum":10}},"additionalProperties":false}`,
@@ -470,7 +463,6 @@ func TestExecuteConnectorToolValidatesArgumentsAgainstSchema(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRefusesToolChangedSinceDispatch(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, c := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	live := &corev1alpha1.Tool{}
@@ -505,7 +497,6 @@ func TestExecuteConnectorToolRefusesToolChangedSinceDispatch(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRequiresJobBindingsToMatchTaskStatus(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	other := `[{"policyName":"github-conn","provider":"github","connectionName":"github-abc","uid":"other-uid","generation":2,"grantSequence":1,"mode":"readOnly"}]`
 	app, _, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readOnly", bindingsEnv: &other})
@@ -523,7 +514,6 @@ func TestExecuteConnectorToolRequiresJobBindingsToMatchTaskStatus(t *testing.T) 
 }
 
 func TestExecuteConnectorToolBindsApprovalToFrozenConnection(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	approvedTool := connectorTestTool("gh_write", corev1alpha1.AgentRuntimeBrokeredToolClassWrite, "github-conn")
@@ -548,7 +538,6 @@ func TestExecuteConnectorToolBindsApprovalToFrozenConnection(t *testing.T) {
 }
 
 func TestExecuteConnectorToolReleasesClaimWhenAuthorityBindingFails(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{
 		mode: "readWrite", approvalRequired: []string{"gh_write"}, transactionSecret: "missing-tx-secret",
@@ -569,7 +558,6 @@ func TestExecuteConnectorToolReleasesClaimWhenAuthorityBindingFails(t *testing.T
 }
 
 func TestExecuteConnectorToolRecordsApprovedCallsInEffectLedger(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	seedApproval(t, h.events, "ap-1", `{"q":"x"}`, true)
@@ -660,7 +648,6 @@ func TestExecuteConnectorToolRecordsApprovedCallsInEffectLedger(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRefusesApprovedCallsWithoutLedger(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}, noLedger: true})
 	seedApproval(t, eventStore, "ap-1", `{"q":"x"}`, true)
@@ -673,7 +660,6 @@ func TestExecuteConnectorToolRefusesApprovedCallsWithoutLedger(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRefusesPolicyChangedSinceDispatch(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, _, c := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readOnly"})
 	live := &corev1alpha1.OutboundAccessPolicy{}
@@ -734,7 +720,6 @@ func seedConnectorEffect(t *testing.T, h *connectorToolHarness, decisionSeq int6
 }
 
 func TestExecuteConnectorToolReconcilesSpentClaimsFromTheLedger(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	seedApproval(t, h.events, "ap-1", `{"q":"x"}`, true)
@@ -793,7 +778,6 @@ func TestExecuteConnectorToolReconcilesSpentClaimsFromTheLedger(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRetainsBoundedResultsInTheLedger(t *testing.T) {
-	t.Parallel()
 	small := connectorToolOutcomeFor("ok")
 	if small.Receipt != nil || small.Result != "ok" {
 		t.Fatalf("small outcome = %+v", small)
@@ -821,7 +805,6 @@ func mustEffectID(t *testing.T, decisionSeq int64, releases int) string {
 }
 
 func TestConnectorClaimReleasesAreScopedToTheDecision(t *testing.T) {
-	t.Parallel()
 	release := func(seq int64) store.ExecutionEvent {
 		content, _ := json.Marshal(map[string]any{"approvalID": "ap-1", "reason": connectorClaimReleaseReason, "decisionSeq": seq})
 		return store.ExecutionEvent{Type: events.ExecutionEventTypeApprovalExecutionUpdated, ToolCallID: "ap-1", Content: content}
@@ -847,7 +830,6 @@ func connectorTestPolicySpec() corev1alpha1.OutboundAccessPolicySpec {
 }
 
 func TestExecuteConnectorToolApprovalBindsPolicyConfiguration(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	app, eventStore, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	approvedTool := connectorTestTool("gh_write", corev1alpha1.AgentRuntimeBrokeredToolClassWrite, "github-conn")
@@ -874,7 +856,6 @@ func TestExecuteConnectorToolApprovalBindsPolicyConfiguration(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRefusesBindingWithoutGrant(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{}
 	app, _, _ := newConnectorToolAppWithOptions(t, resolver, true, connectorToolAppOptions{mode: "readOnly", noGrant: true})
 	if status, body := postConnectorTool(t, app, "gh_search", `{"arguments":{}}`); status != http.StatusFailedDependency || !strings.Contains(body, "carries no grant") {
@@ -894,7 +875,6 @@ func TestExecuteConnectorToolRefusesBindingWithoutGrant(t *testing.T) {
 }
 
 func TestConnectorToolTimeoutClamps(t *testing.T) {
-	t.Parallel()
 	tool := &corev1alpha1.Tool{Spec: corev1alpha1.ToolSpec{HTTP: &corev1alpha1.HTTPExecution{Timeout: &metav1.Duration{Duration: 3 * time.Hour}}}}
 	if got := connectorToolTimeout(tool); got != connectorToolMaxTimeout {
 		t.Fatalf("timeout = %v, want the %v maximum", got, connectorToolMaxTimeout)
@@ -909,7 +889,6 @@ func TestConnectorToolTimeoutClamps(t *testing.T) {
 }
 
 func TestConnectorBindingDigestSeparatesGrants(t *testing.T) {
-	t.Parallel()
 	first := corev1alpha1.ConnectionBinding{PolicyName: "github-conn", UID: "conn-uid", Generation: 3, GrantSequence: 1}
 	relinked := first
 	relinked.GrantSequence = 2
@@ -935,7 +914,6 @@ func (r *revokingResolver) Resolve(ctx context.Context, _ outboundaccess.Resolve
 }
 
 func TestExecuteConnectorToolRechecksAuthorityAtTheSendBoundary(t *testing.T) {
-	t.Parallel()
 	resolver := &revokingResolver{}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	resolver.client = h.client
@@ -954,7 +932,6 @@ func TestExecuteConnectorToolRechecksAuthorityAtTheSendBoundary(t *testing.T) {
 }
 
 func TestSettlePendingConnectorEffectLeavesInFlightRecords(t *testing.T) {
-	t.Parallel()
 	h := newConnectorToolHarness(t, &stubOutboundResolver{}, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	task := connectorToolFixtures()
 	identity := func(releases int) store.ExternalEffectIdentity {
@@ -979,7 +956,6 @@ func TestSettlePendingConnectorEffectLeavesInFlightRecords(t *testing.T) {
 }
 
 func TestExecuteConnectorToolRefusesARecreatedTool(t *testing.T) {
-	t.Parallel()
 	resolver := &stubOutboundResolver{err: errors.New("the requester has no connection to this provider")}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	live := &corev1alpha1.Tool{}
@@ -1018,7 +994,6 @@ func (r *withdrawingResolver) Resolve(ctx context.Context, _ outboundaccess.Reso
 }
 
 func TestExecuteConnectorToolRechecksTheToolAtTheSendBoundary(t *testing.T) {
-	t.Parallel()
 	for _, recreate := range []bool{false, true} {
 		resolver := &withdrawingResolver{recreate: recreate}
 		h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
@@ -1049,7 +1024,6 @@ func (r *policyWithdrawingResolver) Resolve(ctx context.Context, req outboundacc
 }
 
 func TestExecuteConnectorToolRechecksThePolicyAtTheSendBoundary(t *testing.T) {
-	t.Parallel()
 	resolver := &policyWithdrawingResolver{}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	resolver.client = h.client
@@ -1072,7 +1046,6 @@ func (r *connectionDisconnectingResolver) Resolve(ctx context.Context, req outbo
 }
 
 func TestExecuteConnectorToolRechecksTheConnectionAtTheSendBoundary(t *testing.T) {
-	t.Parallel()
 	resolver := &connectionDisconnectingResolver{}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	resolver.client = h.client
@@ -1084,7 +1057,6 @@ func TestExecuteConnectorToolRechecksTheConnectionAtTheSendBoundary(t *testing.T
 }
 
 func TestExecuteConnectorToolRefusesTrailingRequestData(t *testing.T) {
-	t.Parallel()
 	h := newConnectorToolHarness(t, &stubOutboundResolver{}, true, connectorToolAppOptions{mode: "readOnly"})
 	status, body := postConnectorTool(t, h.app, "gh_search", `{"arguments":{"q":"x"}} trailing`)
 	if status != http.StatusBadRequest || !strings.Contains(body, "single JSON object") {
@@ -1100,7 +1072,6 @@ func (r *deadlineResolver) Resolve(ctx context.Context, _ outboundaccess.Resolve
 }
 
 func TestExecuteConnectorToolBoundsReadCalls(t *testing.T) {
-	t.Parallel()
 	resolver := &deadlineResolver{}
 	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readOnly"})
 	started := time.Now()
@@ -1113,7 +1084,6 @@ func TestExecuteConnectorToolBoundsReadCalls(t *testing.T) {
 }
 
 func TestExecuteConnectorToolReportsAnUnreplayableReceipt(t *testing.T) {
-	t.Parallel()
 	h := newConnectorToolHarness(t, &stubOutboundResolver{}, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
 	seedApproval(t, h.events, "ap-1", `{"q":"x"}`, true)
 	history, err := approvals.ListEvents(context.Background(), h.events, "default", "task-a")
