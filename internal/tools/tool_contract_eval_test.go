@@ -639,6 +639,21 @@ func evalSucceeds(call evalCall, args string) (bool, string) {
 	return true, ""
 }
 
+func evalChatCancelReasonBound(*testing.T) (bool, string) {
+	call := func() (Tool, context.Context) {
+		return &ChatCancelTaskTool{}, evalToolContext(evalToolClusters["seeded"]())
+	}
+	for _, character := range []string{"x", "界"} {
+		reason := func(n int) string {
+			return fmt.Sprintf(`{"name":%q,"reason":%q}`, evalPlaceholder, strings.Repeat(character, n))
+		}
+		if ok, detail := evalRejectsChange(call, reason(MaxTaskCancelReasonLength), reason(MaxTaskCancelReasonLength+1), "reason"); !ok {
+			return false, detail
+		}
+	}
+	return true, ""
+}
+
 func evalRejectsChange(call evalCall, valid, invalid, field string) (bool, string) {
 	if ok, detail := evalSucceeds(call, valid); !ok {
 		return false, detail
@@ -1176,21 +1191,7 @@ func TestToolEvalSchemaLimitsEnforced(t *testing.T) {
 		{
 			name:   "chat cancel_task reason",
 			limits: []string{"chat/cancel_task.reason maxLength=500"},
-			check: func(t *testing.T) (bool, string) {
-				call := func() (Tool, context.Context) {
-					fc := evalToolClusters["seeded"]()
-					return &ChatCancelTaskTool{}, evalToolContext(fc)
-				}
-				for _, character := range []string{"x", "界"} {
-					reason := func(n int) string {
-						return fmt.Sprintf(`{"name":%q,"reason":%q}`, evalPlaceholder, strings.Repeat(character, n))
-					}
-					if ok, detail := evalRejectsChange(call, reason(MaxTaskCancelReasonLength), reason(MaxTaskCancelReasonLength+1), "reason"); !ok {
-						return false, detail
-					}
-				}
-				return true, ""
-			},
+			check:  evalChatCancelReasonBound,
 		},
 		{
 			name:   "chat list_tasks result bound",
