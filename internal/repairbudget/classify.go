@@ -19,7 +19,7 @@ func ClassifyPreStartFailure(status corev1alpha1.TaskStatus) (reason, diagnostic
 
 func hasTaskExecutionEvidence(status corev1alpha1.TaskStatus) bool {
 	return status.StartTime != nil || status.Attempts != 0 || status.Iteration != 0 ||
-		status.JobName != "" || status.JobUID != "" || status.AgentExecutionBinding != nil ||
+		status.JobName != "" || status.JobUID != "" ||
 		status.ExecutionOutcome != nil || status.ResultRef != nil || status.ExecutionWorkspace != nil ||
 		len(status.ConnectionBindings) > 0 || len(status.ChildTasks) > 0 || status.Wait != nil
 }

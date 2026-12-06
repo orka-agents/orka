@@ -907,6 +907,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 	countedJobs := map[string]struct{}{currentJobID: {}}
 	exemptJobs := map[string]struct{}{}
 	countedCommands := map[string]struct{}{}
+	var admissionBackfills []store.RepairJob
 	cursor := ""
 	for {
 		jobs, next, err := r.Store.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: pr.Number, Limit: 200, Cursor: cursor})
@@ -917,12 +918,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 			if strings.TrimSpace(currentJobID) != "" && job.ID == currentJobID {
 				continue
 			}
+			previousError := job.LastError
 			charge, err := r.repositoryMonitorRepairJobBudget(ctx, monitor.Namespace, &job)
 			if err != nil {
 				return "", 0, 0, err
 			}
 			if charge == repairJobExempt {
 				exemptJobs[job.ID] = struct{}{}
+				if job.LastError != previousError {
+					admissionBackfills = append(admissionBackfills, job)
+				}
 			}
 			if charge != repairJobCharged {
 				continue
@@ -937,6 +942,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 			break
 		}
 		cursor = next
+	}
+	for index := range admissionBackfills {
+		if err := r.Store.UpdateRepairJob(ctx, &admissionBackfills[index]); err != nil {
+			return "", 0, 0, err
+		}
 	}
 	cursor = ""
 	for {
@@ -1034,27 +1044,61 @@ func repositoryMonitorRepairJobCanBeExempt(job *store.RepairJob) bool {
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobBudget(ctx context.Context, namespace string, job *store.RepairJob) (repairJobBudget, error) {
 	queued := strings.TrimSpace(job.Phase) == repositoryMonitorRepairPhaseQueued
 	canExempt := repositoryMonitorRepairJobCanBeExempt(job)
-	if !queued {
-		if !canExempt || job.Phase != repositoryMonitorRepairPhaseFailed {
-			return repairJobCharged, nil
-		}
-		if job.LastError == repairbudget.PreStartFailureReason {
-			return repairJobExempt, nil
-		}
+	if !queued && (!canExempt || job.Phase != repositoryMonitorRepairPhaseFailed) {
+		return repairJobCharged, nil
 	}
 	task, err := r.repositoryMonitorRepairJobTask(ctx, namespace, job)
 	if err != nil {
 		return repairJobUncharged, err
 	}
-	if canExempt && task != nil {
-		if reason, _ := repairbudget.ClassifyPreStartFailure(task.Status); reason != "" {
-			return repairJobExempt, nil
+	if canExempt && job.TaskName != "" {
+		if budget, err := r.repositoryMonitorRepairAdmissionBudget(ctx, namespace, job, task); budget != repairJobUncharged || err != nil {
+			return budget, err
 		}
 	}
 	if queued && task == nil && (r.Client != nil || strings.TrimSpace(job.TaskName) == "") {
 		return repairJobUncharged, nil
 	}
 	return repairJobCharged, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx context.Context, namespace string, job *store.RepairJob, task *corev1alpha1.Task) (repairJobBudget, error) {
+	mutation, err := r.Store.GetGitHubMutationRecord(ctx, namespace, repositoryMonitorRepairPushMutationID(job.ID))
+	if errors.Is(err, store.ErrNotFound) {
+		return repairJobUncharged, nil
+	}
+	if err != nil {
+		return repairJobUncharged, err
+	}
+	if mutation.RequestDigest == "" {
+		return repairJobUncharged, nil
+	}
+	if job.Phase == repositoryMonitorRepairPhaseFailed && job.LastError == repairbudget.PreStartFailureReason {
+		return repairJobExempt, nil
+	}
+	if !repositoryMonitorRepairTaskMatches(mutation, task) {
+		return repairJobCharged, nil
+	}
+	reason, _ := repairbudget.ClassifyPreStartFailure(task.Status)
+	if reason == "" {
+		return repairJobCharged, nil
+	}
+	if job.Phase == repositoryMonitorRepairPhaseFailed {
+		job.LastError = reason
+	}
+	return repairJobExempt, nil
+}
+
+func repositoryMonitorRepairPushMutationID(jobID string) string {
+	return "ghmut-" + repositoryMonitorShortHash(jobID+"-push")
+}
+
+func repositoryMonitorRepairTaskDigest(task *corev1alpha1.Task) string {
+	return repositoryMonitorBodyDigest("repair-task:" + string(task.UID))
+}
+
+func repositoryMonitorRepairTaskMatches(mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) bool {
+	return task != nil && task.UID != "" && mutation.RequestDigest == repositoryMonitorRepairTaskDigest(task)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorQueuedRepairJobHasTask(ctx context.Context, namespace string, job *store.RepairJob) (bool, error) {
@@ -1140,6 +1184,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 		TaskName:         taskName,
 		Branch:           pr.HeadBranch,
 	}
+	newJob := true
 	if err := r.Store.CreateRepairJob(ctx, job); err != nil {
 		if !strings.Contains(strings.ToLower(err.Error()), "constraint") {
 			return 0, ciInput, err
@@ -1149,9 +1194,10 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 			return 0, ciInput, getErr
 		}
 		job = existing
+		newJob = false
 	}
-	pushMutationID := "ghmut-" + repositoryMonitorShortHash(job.ID+"-push")
-	if _, err := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: pushMutationID, CommandEventID: command.ID, Operation: pushBranchAction, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Reason: command.Intent, GitHubURL: pr.HeadBranch}); err != nil {
+	pushMutation, err := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: repositoryMonitorRepairPushMutationID(job.ID), CommandEventID: command.ID, Operation: pushBranchAction, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Reason: command.Intent, GitHubURL: pr.HeadBranch})
+	if err != nil {
 		return 0, ciInput, err
 	}
 	priority := int32(820)
@@ -1215,28 +1261,13 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
 		return 0, ciInput, err
 	}
-	created := 1
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, monitoredRepo, repositoryMonitorPullRequestKind, pr.Number)
 	if err != nil {
 		return 0, ciInput, err
 	}
-	if err := r.Create(ctx, task); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			job.Phase = repositoryMonitorRepairPhaseQueued
-			job.LastError = repositoryMonitorRepairTaskCreateError
-			job.CompletedAt = nil
-			_ = r.Store.UpdateRepairJob(ctx, job)
-			return 0, ciInput, err
-		}
-		created = 0
-		var existing corev1alpha1.Task
-		if err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &existing); err != nil {
-			return 0, ciInput, err
-		}
-		if err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, &existing); err != nil {
-			return 0, ciInput, err
-		}
-		task = &existing
+	created, err := r.createOrRecoverRepositoryMonitorRepairTask(ctx, monitor, job, pushMutation, task, newJob)
+	if err != nil {
+		return created, ciInput, err
 	}
 	if err := r.retainMonitorUsageTask(ctx, task, usageWorkID, "repair", pr.Number); err != nil {
 		return created, ciInput, err
@@ -1258,6 +1289,38 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 	eventMetadata := map[string]any{eventTaskNameField: taskName, intentField: command.Intent}
 	maps.Copy(eventMetadata, repositoryMonitorRepairCIEvidenceMetadata(ciInput))
 	return created, ciInput, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_task_created", fmt.Sprintf("Pull request #%d %s repair task queued", pr.Number, command.Intent), eventMetadata)
+}
+
+func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task, newJob bool) (int, error) {
+	if mutation.RequestDigest == "" {
+		err := r.Create(ctx, task)
+		if err == nil {
+			if newJob && task.UID != "" {
+				mutation.RequestDigest = repositoryMonitorRepairTaskDigest(task)
+				return 1, r.Store.UpdateGitHubMutationRecord(ctx, mutation)
+			}
+			return 1, nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			job.Phase = repositoryMonitorRepairPhaseQueued
+			job.LastError = repositoryMonitorRepairTaskCreateError
+			job.CompletedAt = nil
+			_ = r.Store.UpdateRepairJob(ctx, job)
+			return 0, err
+		}
+	}
+	existing, err := r.repositoryMonitorRepairJobTask(ctx, monitor.Namespace, job)
+	if err != nil {
+		return 0, err
+	}
+	if existing == nil || (mutation.RequestDigest != "" && !repositoryMonitorRepairTaskMatches(mutation, existing)) {
+		return 0, fmt.Errorf("%w: original repair Task %s/%s is missing", store.ErrConflict, task.Namespace, task.Name)
+	}
+	if err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, existing); err != nil {
+		return 0, err
+	}
+	*task = *existing
+	return 0, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairTaskInput(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent, taskName, repo string, pr repositoryMonitorPullRequest) (*repositoryMonitorRepairCIInput, string, error) {
@@ -1654,6 +1717,13 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if !task.Status.Phase.IsTerminal() {
 			continue
 		}
+		pushMutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorRepairPushMutationID(job.ID))
+		if err != nil {
+			return ingested, err
+		}
+		if pushMutation.RequestDigest != "" && !repositoryMonitorRepairTaskMatches(pushMutation, &task) {
+			continue
+		}
 		if cancelled, cancelErr := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorRepairWorkflowActionKind(job.Intent)); cancelErr != nil {
 			return ingested, cancelErr
 		} else if cancelled {
@@ -1702,12 +1772,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			job.LastError = reason
 		}
 		commandID := task.Annotations[repositoryMonitorIssueAnnotationCommandID]
-		pushMutationID := "ghmut-" + repositoryMonitorShortHash(job.ID+"-push")
-		pushMutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, pushMutationID)
-		if err != nil {
-			return ingested, err
-		}
-		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task); err != nil {
+		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task, pushMutation); err != nil {
 			return ingested, err
 		}
 		pushMutation.CommandEventID = commandID
@@ -1761,8 +1826,8 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 	return ingested, nil
 }
 
-func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task) error {
-	if !repositoryMonitorRepairJobCanBeExempt(job) {
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, mutation *store.GitHubMutationRecord) error {
+	if !repositoryMonitorRepairJobCanBeExempt(job) || !repositoryMonitorRepairTaskMatches(mutation, task) {
 		return nil
 	}
 	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)

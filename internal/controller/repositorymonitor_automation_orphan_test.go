@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -121,7 +122,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 }
 
 func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
-	for _, evidence := range []string{"none", "repair_job", "branch_update", "pending", "started", "legacy_refusal"} {
+	for _, evidence := range []string{"none", "repair_job", "branch_update", "pending", "started", "unverified_refusal", "legacy_refusal"} {
 		t.Run(evidence, func(t *testing.T) {
 			ctx := context.Background()
 			db := setupControllerSQLiteStore(t)
@@ -149,7 +150,7 @@ func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
 				if err := db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{ID: repositoryMonitorUpdateBranchMutationID(command.ID), CommandEventID: command.ID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Operation: repositoryMonitorUpdateBranchOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: "head", Status: repositoryMonitorRunPhaseFailed}); err != nil {
 					t.Fatal(err)
 				}
-			case "pending", "started", "legacy_refusal":
+			case "pending", "started", "unverified_refusal", "legacy_refusal":
 				task := repositoryMonitorRefusedRepairTask(monitor.Namespace, command.ID)
 				phase := repositoryMonitorRepairPhaseFailed
 				switch evidence {
@@ -165,10 +166,24 @@ func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
 				scheme := runtime.NewScheme()
 				require.NoError(t, corev1alpha1.AddToScheme(scheme))
 				r.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build()
-				require.NoError(t, db.CreateRepairJob(ctx, &store.RepairJob{
+				job := &store.RepairJob{
 					ID: "repair-" + repositoryMonitorShortHash(command.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 					PRNumber: command.Number, HeadSHA: command.HeadSHA, Intent: command.Intent, Phase: phase, TaskName: task.Name,
-				}))
+				}
+				require.NoError(t, db.CreateRepairJob(ctx, job))
+				if evidence == "legacy_refusal" {
+					require.NoError(t, db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{
+						ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+						Operation: pushBranchAction, RequestDigest: repositoryMonitorRepairTaskDigest(task),
+					}))
+					pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka"}
+					_, _, _, err := r.repositoryMonitorRepairPolicy(ctx, monitor, pr.HeadRepo, pr, "", repositoryMonitorCommandIntentFixCI)
+					require.NoError(t, err)
+					persisted, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
+					require.NoError(t, err)
+					require.Equal(t, repairbudget.PreStartFailureReason, persisted.LastError)
+					require.NoError(t, r.Delete(ctx, task))
+				}
 			}
 			pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka"}
 			reason, countPR, countHead, err := r.repositoryMonitorRepairPolicy(ctx, monitor, "orka-agents/orka", pr, "", repositoryMonitorCommandIntentFixCI)
@@ -202,9 +217,9 @@ func TestRepositoryMonitorAdmissionFailureDoesNotConsumeRepairBudget(t *testing.
 			}
 			require.NoError(t, db.CreateRepairJob(ctx, job))
 			require.NoError(t, db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{
-				ID: "ghmut-" + repositoryMonitorShortHash(job.ID+"-push"), CommandEventID: command.ID, MonitorNamespace: monitor.Namespace,
+				ID: repositoryMonitorRepairPushMutationID(job.ID), CommandEventID: command.ID, MonitorNamespace: monitor.Namespace,
 				MonitorName: monitor.Name, Operation: pushBranchAction, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number,
-				TargetSHA: pr.HeadSHA, Status: repositoryMonitorRunPhaseQueued,
+				TargetSHA: pr.HeadSHA, Status: repositoryMonitorRunPhaseQueued, RequestDigest: repositoryMonitorRepairTaskDigest(task),
 			}))
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -244,7 +259,7 @@ func TestRepositoryMonitorAdmissionFailureDoesNotConsumeRepairBudget(t *testing.
 func repositoryMonitorRefusedRepairTask(namespace, commandID string) *corev1alpha1.Task {
 	return &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "refused-repair", Namespace: namespace,
+			Name: "refused-repair", Namespace: namespace, UID: "original-task",
 			Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: commandID},
 		},
 		Status: corev1alpha1.TaskStatus{
@@ -259,4 +274,107 @@ func repositoryMonitorRefusedRepairTask(namespace, commandID string) *corev1alph
 			},
 		},
 	}
+
+func TestRepositoryMonitorReplacementTaskCannotRefundRepair(t *testing.T) {
+	for _, phase := range []string{repositoryMonitorRepairPhaseFailed, repositoryMonitorRepairPhaseQueued} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := context.Background()
+			db := setupControllerSQLiteStore(t)
+			monitor, _ := repositoryMonitorInventoryTestObjects("replacement-repair")
+			monitor.Spec.Repair.Enabled = true
+			monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+			pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka"}
+			job := &store.RepairJob{ID: "repair-job", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix, Phase: phase, TaskName: "refused-repair"}
+			replacement := repositoryMonitorRefusedRepairTask(monitor.Namespace, "policy-command")
+			original := replacement.DeepCopy()
+			now := metav1.Now()
+			original.Status.StartTime = &now
+			require.NoError(t, db.CreateRepairJob(ctx, job))
+			mutation := &store.GitHubMutationRecord{
+				ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				Operation: pushBranchAction,
+			}
+			require.NoError(t, db.CreateGitHubMutationRecord(ctx, mutation))
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1alpha1.AddToScheme(scheme))
+			r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Store: db}
+			created, err := r.createOrRecoverRepositoryMonitorRepairTask(ctx, monitor, job, mutation, original, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, created)
+			assertCharged := func() {
+				t.Helper()
+				_, countPR, countHead, err := r.repositoryMonitorRepairPolicy(ctx, monitor, pr.HeadRepo, pr, "", job.Intent)
+				require.NoError(t, err)
+				require.Equal(t, 1, countPR)
+				require.Equal(t, 1, countHead)
+			}
+			assertCharged()
+			require.NoError(t, r.Delete(ctx, original))
+			assertCharged()
+			replacement.UID = "replacement-task"
+			require.NoError(t, r.Create(ctx, replacement))
+			assertCharged()
+			ingested, err := r.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor)
+			require.NoError(t, err)
+			require.False(t, ingested)
+			assertCharged()
+		})
+	}
+}
+
+func TestRepositoryMonitorAutomaticRepairRetriesAfterRepairerCorrection(t *testing.T) {
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	monitor, secret := repositoryMonitorInventoryTestObjects("retry-refused-repair")
+	monitor.Spec.Repair.Enabled = true
+	monitor.Spec.Repair.MaxRepairsPerHead = new(int32(1))
+	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "repairer", Namespace: monitor.Namespace, UID: "repairer-uid", Generation: 1}}
+	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: agent.Name}
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret, agent).Build(), Store: db}
+	r.HTTPClient = &http.Client{Transport: controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+		body := `{"total_count":0,"statuses":[]}`
+		if strings.HasSuffix(req.URL.Path, "/check-runs") {
+			body = `{"total_count":1,"check_runs":[{"id":1,"name":"tests","status":"completed","conclusion":"failure"}]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head", State: "open", HeadRepo: "orka-agents/orka"}
+	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
+	tryRepair := func(want bool) {
+		t.Helper()
+		handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item)
+		require.NoError(t, err)
+		require.Equal(t, want, handled)
+	}
+	filter := store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: repositoryMonitorCommandAccepted}
+	tryRepair(true)
+	commands, _, err := db.ListCommandEvents(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, commands, 1)
+	command := commands[0]
+	command.Status = repositoryMonitorCommandProcessed
+	require.NoError(t, db.UpdateCommandEvent(ctx, &command))
+	job := &store.RepairJob{ID: "repair-" + repositoryMonitorShortHash(command.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: command.Intent, Phase: repositoryMonitorRepairPhaseFailed,
+		TaskName: "refused-repair", LastError: repairbudget.PreStartFailureReason}
+	require.NoError(t, db.CreateRepairJob(ctx, job))
+	require.NoError(t, db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{
+		ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Operation: pushBranchAction, RequestDigest: repositoryMonitorRepairTaskDigest(repositoryMonitorRefusedRepairTask(monitor.Namespace, command.ID)),
+	}))
+	item.RepairState = repositoryMonitorRepairPhaseFailed
+	tryRepair(false)
+	agent.Generation++
+	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex}
+	require.NoError(t, r.Update(ctx, agent))
+	tryRepair(true)
+	commands, _, err = db.ListCommandEvents(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, commands, 1)
+	require.NotEqual(t, command.ID, commands[0].ID)
+}
 }
