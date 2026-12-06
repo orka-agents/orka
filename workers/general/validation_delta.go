@@ -153,16 +153,17 @@ func refreshWorkspaceGitIndex(
 		}
 		var indexInfo bytes.Buffer
 		for _, delPath := range applied.Deletions {
-			fmt.Fprintf(&indexInfo, "0 %s\t%s\n", nullOID, delPath)
+			fmt.Fprintf(&indexInfo, "0 %s\t%s\x00", nullOID, delPath)
 		}
 		for _, entry := range applied.Upserts {
 			oid, err := runDeltaGitCommand(ctx, targetRoot, entry.Content, "hash-object", "-w", "--stdin")
 			if err != nil {
 				return fmt.Errorf("git hash-object %q: %w", entry.Path, err)
 			}
-			fmt.Fprintf(&indexInfo, "%s %s\t%s\n", entry.GitMode, strings.TrimSpace(oid), entry.Path)
+			fmt.Fprintf(&indexInfo, "%s %s\t%s\x00", entry.GitMode, strings.TrimSpace(oid), entry.Path)
 		}
-		if _, err := runDeltaGitCommand(ctx, targetRoot, indexInfo.Bytes(), "update-index", "--index-info"); err != nil {
+		_, err := runDeltaGitCommand(ctx, targetRoot, indexInfo.Bytes(), "update-index", "-z", "--index-info")
+		if err != nil {
 			return fmt.Errorf("git update-index: %w", err)
 		}
 	}

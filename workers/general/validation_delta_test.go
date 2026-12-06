@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/orka-agents/orka/internal/artifactcap"
@@ -143,5 +145,24 @@ func TestRefreshWorkspaceGitIndexUsesLiteralPathspecs(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected literal subpath pkg* with no remaining tracked files to fail despite pkg-other")
+	}
+
+	quotedName := `"fix.go"`
+	if err := refreshWorkspaceGitIndex(ctx, repo, "", workspacedelta.ApplyResult{
+		Upserts: []workspacedelta.AppliedIndexEntry{{
+			Path:    quotedName,
+			GitMode: "100644",
+			Content: []byte("package fix\n"),
+		}},
+	}); err != nil {
+		t.Fatalf("refreshWorkspaceGitIndex(quoted path) error = %v", err)
+	}
+	listed, err := runDeltaGitCommand(ctx, repo, nil, "ls-files", "-z")
+	if err != nil {
+		t.Fatalf("git ls-files -z: %v", err)
+	}
+	found := slices.Contains(strings.Split(listed, "\x00"), quotedName)
+	if !found {
+		t.Fatalf("expected literal quoted path %q in git index, got %q", quotedName, listed)
 	}
 }
