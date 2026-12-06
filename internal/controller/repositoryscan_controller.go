@@ -2130,7 +2130,7 @@ func (r *RepositoryScanReconciler) collectDismissedFeedbackForRun(
 	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
 	targetKeysByRun := make(map[string]findingRunTargetKey)
 	var dismissed []store.Finding
-	for _, state := range []string{"false_positive", "wont_fix", "dismissed"} {
+	for _, state := range []string{"false_positive", "wont_fix", "dismissed", "suppressed"} {
 		cursor := ""
 		for len(dismissed) < 12 {
 			page, next, listErr := r.SecurityStore.ListFindings(ctx, store.FindingFilter{

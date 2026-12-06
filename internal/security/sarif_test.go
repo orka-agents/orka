@@ -43,8 +43,31 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 	if sarif.Version != SARIFVersion || len(sarif.Runs) != 1 || len(sarif.Runs[0].Results) != 2 {
 		t.Fatalf("unexpected SARIF log: %#v", sarif)
 	}
-	if sarif.Runs[0].Results[0].Level != "error" || sarif.Runs[0].Results[0].RuleID != "orka/path-traversal" {
+	if sarif.Runs[0].Results[0].Level != "error" || !strings.HasPrefix(sarif.Runs[0].Results[0].RuleID, "orka/path-traversal-") || !strings.HasSuffix(sarif.Runs[0].Results[0].RuleID, "/high") {
 		t.Fatalf("unexpected first SARIF result: %#v", sarif.Runs[0].Results[0])
+	}
+	if sarif.Runs[0].Results[0].Properties["category"] != "path-traversal" {
+		t.Fatalf("expected original category in result properties, got %#v", sarif.Runs[0].Results[0].Properties)
+	}
+	if got := sarif.Runs[0].Tool.Driver.Rules[0].Properties["security-severity"]; got != "8.0" {
+		t.Fatalf("expected security-severity 8.0 on high rule, got %#v", got)
+	}
+	if got := sarif.Runs[0].Tool.Driver.Rules[1].Properties["security-severity"]; got != "9.5" {
+		t.Fatalf("expected security-severity 9.5 on critical rule, got %#v", got)
+	}
+	collisionSarif := BuildSARIFLog([]store.Finding{
+		{ID: "c1", Title: "Bypass A", Category: "auth bypass", Severity: "high", State: "open"},
+		{ID: "c2", Title: "Bypass B", Category: "auth/bypass", Severity: "high", State: "open"},
+		{ID: "c3", Title: "Bypass C", Category: "auth bypass", Severity: "low", State: "open"},
+	})
+	if len(collisionSarif.Runs[0].Tool.Driver.Rules) != 3 {
+		t.Fatalf("expected 3 distinct SARIF rules for colliding categories and distinct severities, got %#v", collisionSarif.Runs[0].Tool.Driver.Rules)
+	}
+	if collisionSarif.Runs[0].Results[0].RuleID == collisionSarif.Runs[0].Results[1].RuleID {
+		t.Fatalf("expected distinct ruleIds for 'auth bypass' and 'auth/bypass', got %q", collisionSarif.Runs[0].Results[0].RuleID)
+	}
+	if collisionSarif.Runs[0].Results[0].RuleID == collisionSarif.Runs[0].Results[2].RuleID {
+		t.Fatalf("expected distinct ruleIds for different severities in same category, got %q", collisionSarif.Runs[0].Results[0].RuleID)
 	}
 	if len(sarif.Runs[0].Results[0].Locations) != 2 || sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
 		t.Fatalf("unexpected SARIF locations: %#v", sarif.Runs[0].Results[0].Locations)
@@ -68,10 +91,11 @@ func TestBuildDismissedFindingsFeedback(t *testing.T) {
 		{Title: "Open issue", Category: "auth", State: "open", FilePath: "internal/api/auth.go"},
 		{Title: "Known safe pattern", Category: "xss", State: "false_positive", FilePath: "ui/src/view.tsx"},
 		{Title: "Accepted operational risk", Category: "dos", State: "wont_fix", FilePath: "internal/api/rate.go"},
+		{Title: "Suppressed noisy pattern", Category: "logging", State: "suppressed", FilePath: "internal/api/log.go"},
 	}
 	feedback := BuildDismissedFindingsFeedback(findings)
-	if !strings.Contains(feedback, "Known safe pattern") || !strings.Contains(feedback, "Accepted operational risk") {
-		t.Fatalf("feedback missing dismissed items:\n%s", feedback)
+	if !strings.Contains(feedback, "Known safe pattern") || !strings.Contains(feedback, "Accepted operational risk") || !strings.Contains(feedback, "Suppressed noisy pattern") {
+		t.Fatalf("feedback missing dismissed/suppressed items:\n%s", feedback)
 	}
 	if strings.Contains(feedback, "Open issue") {
 		t.Fatalf("feedback must not include open findings:\n%s", feedback)
