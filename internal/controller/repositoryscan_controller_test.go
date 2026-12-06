@@ -8316,6 +8316,27 @@ func assertCapacityClosedAndPartialColdStartBudgets(
 	if availUnlisted != 0 {
 		t.Fatalf("second scan while 4 unlisted pool-less ledger reservations exist = %d, want 0", availUnlisted)
 	}
+
+	namedUnlistedReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		namedUnlistedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	namedUnlistedSnap, err := namedUnlistedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_named_unlisted")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(namedUnlisted) error = %v", err)
+	}
+	availNamedUnlisted, _ := namedUnlistedSnap.budgetForAgent(ctx, namedUnlistedReconciler, defaultNS, agentRef)
+	if availNamedUnlisted != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 unlisted named-pool reservations exist = %d, want 0", availNamedUnlisted)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {

@@ -1677,6 +1677,7 @@ type reviewTaskBudgetSnapshot struct {
 	activeOnPool             map[types.NamespacedName]int
 	pendingOnPool            map[types.NamespacedName]int
 	unassignedActiveByAgent  map[reviewAgentScopeKey]int
+	pendingNamedByAgent      map[reviewAgentScopeKey]int
 	unassignedCreatedByAgent map[reviewAgentScopeKey]int
 	agentPools               map[types.NamespacedName]reviewPoolBudgetInfo
 	agentOutstandingInRun    map[types.NamespacedName]int
@@ -1731,9 +1732,9 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 			unassignedActiveByAgent[scope]++
 		}
 	}
-	unlisted, pendingByPool, pendingUnassignedByAgent := r.reviewTaskLedger().snapshotPending(settled, now)
-	shared += unlisted
-	for scope, count := range pendingUnassignedByAgent {
+	pending := r.reviewTaskLedger().snapshotPending(settled, now)
+	shared += pending.unlisted
+	for scope, count := range pending.unassignedByAgent {
 		unassignedActiveByAgent[scope] += count
 	}
 	dispatch := r.ACPDispatchMaxConcurrentTasks
@@ -1762,8 +1763,9 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 		sharedActive:            shared,
 		settled:                 settled,
 		activeOnPool:            activeOnPool,
-		pendingOnPool:           pendingByPool,
+		pendingOnPool:           pending.byPool,
 		unassignedActiveByAgent: unassignedActiveByAgent,
+		pendingNamedByAgent:     pending.namedByAgent,
 		agentPools:              make(map[types.NamespacedName]reviewPoolBudgetInfo),
 		agentOutstandingInRun:   agentOutstanding,
 		poolCreated:             make(map[types.NamespacedName]int),
@@ -1792,7 +1794,7 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + s.poolCreated[info.pool]
 		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
 	} else {
-		unassigned := s.unassignedActiveByAgent[scope] + s.unassignedCreatedByAgent[scope]
+		unassigned := s.unassignedActiveByAgent[scope] + s.pendingNamedByAgent[scope] + s.unassignedCreatedByAgent[scope]
 		available = min(available, max(window-unassigned, 0))
 	}
 	return available, info.pool
@@ -1919,12 +1921,19 @@ func (c *createdTasks) recordForAgent(key, pool types.NamespacedName, scope revi
 	c.created[key] = createdTask{at: now, pool: pool, scope: scope}
 }
 
+type createdPendingSnapshot struct {
+	unlisted          int
+	byPool            map[types.NamespacedName]int
+	unassignedByAgent map[reviewAgentScopeKey]int
+	namedByAgent      map[reviewAgentScopeKey]int
+}
+
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
-	unlisted, byPool, _ := c.snapshotPending(settled, now)
+	snap := c.snapshotPending(settled, now)
 	if pool.Name == "" {
-		return unlisted, 0
+		return snap.unlisted, 0
 	}
-	return unlisted, byPool[pool]
+	return snap.unlisted, snap.byPool[pool]
 }
 
 func (c *createdTasks) hasPoolReservation(key types.NamespacedName, now time.Time) bool {
@@ -1937,29 +1946,36 @@ func (c *createdTasks) hasPoolReservation(key types.NamespacedName, now time.Tim
 	return task.pool.Name != ""
 }
 
-func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) (int, map[types.NamespacedName]int, map[reviewAgentScopeKey]int) {
+func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) createdPendingSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	unlisted := 0
-	byPool := make(map[types.NamespacedName]int)
-	unassignedByAgent := make(map[reviewAgentScopeKey]int)
+	snap := createdPendingSnapshot{
+		byPool:            make(map[types.NamespacedName]int),
+		unassignedByAgent: make(map[reviewAgentScopeKey]int),
+		namedByAgent:      make(map[reviewAgentScopeKey]int),
+	}
 	for key, task := range c.created {
 		done, listed := settled[key]
 		if done || now.Sub(task.at) > createdTaskCacheGrace {
 			delete(c.created, key)
 			continue
 		}
+		hasScope := task.scope.taskNamespace != "" && task.scope.agent.Name != ""
 		if !listed {
-			unlisted++
-			if task.pool.Name == "" && task.scope.taskNamespace != "" && task.scope.agent.Name != "" {
-				unassignedByAgent[task.scope]++
+			snap.unlisted++
+			if hasScope {
+				if task.pool.Name == "" {
+					snap.unassignedByAgent[task.scope]++
+				} else {
+					snap.namedByAgent[task.scope]++
+				}
 			}
 		}
 		if task.pool.Name != "" {
-			byPool[task.pool]++
+			snap.byPool[task.pool]++
 		}
 	}
-	return unlisted, byPool, unassignedByAgent
+	return snap
 }
 
 func outstandingReviewTasks(tasks []corev1alpha1.Task, runID string) int {
