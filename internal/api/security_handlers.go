@@ -1330,6 +1330,17 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		if listErr != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
 		}
+		targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.EffectiveBranch(scan), scan.Spec.SubPath)
+		if targetKey != "" {
+			filtered := make([]store.Finding, 0, len(gateFindings))
+			for i := range gateFindings {
+				tk := strings.TrimSpace(gateFindings[i].TargetKey)
+				if tk == "" || tk == targetKey {
+					filtered = append(filtered, gateFindings[i])
+				}
+			}
+			gateFindings = filtered
+		}
 		resp["gate"] = security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx)
 	}
 	return c.JSON(resp)

@@ -288,8 +288,8 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	}
 	shellScan := scan.DeepCopy()
 	shellScan.Spec.PoCExecution.AllowedHarnesses = nil
-	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, shellScan, validationTask, finding, shellWithoutControl); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
-		t.Fatalf("shell without control = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
+	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, shellScan, validationTask, finding, shellWithoutControl); e != nil || p || v == nil || v.Status != pocVerifyStatusSkipped {
+		t.Fatalf("shell without control = (pending=%v, verification=%#v, err=%v), want skipped", p, v, e)
 	}
 	subPathChanged := scan.DeepCopy()
 	subPathChanged.Spec.SubPath = "services/other"
@@ -312,8 +312,48 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: pocTaskName}, pocTask); err != nil {
 		t.Fatal(err)
 	}
+	pocTask.UID = types.UID("poc-zero-exit-uid")
 	pocTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	pocTask.Status.JobName = "poc-zero-exit-job"
+	pocTask.Status.JobUID = "poc-zero-exit-job-uid"
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, allowed)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("unverified succeeded PoC without pod evidence = (pending=%v, verification=%#v, err=%v), want skipped", pending, verification, err)
+	}
+	zeroPodSpec := testPoCVerifyPodSpec(pocTask)
+	zeroJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocTask.Status.JobName,
+			Namespace:       pocTask.Namespace,
+			UID:             types.UID(pocTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: zeroPodSpec}},
+	}
+	zeroPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-zero-exit-pod",
+			Namespace:       pocTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: zeroJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(zeroJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: zeroPodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, zeroJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Create(ctx, zeroPod); err != nil {
 		t.Fatal(err)
 	}
 	pending, verification, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, allowed)

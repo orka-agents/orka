@@ -933,7 +933,7 @@ func preflightControllerPoCVerification(
 	}
 	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessShell) && strings.TrimSpace(poc.ControlCommand) == "" {
 		return &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       "shell PoC verification requires control_command so the finding-specific oracle is distinguished from generic non-zero exits",
@@ -1015,7 +1015,11 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	triggered := false
 	executed := false
 	if pocTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		executed = true
+		ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, pocTask, 0)
+		if err != nil {
+			return false, nil, err
+		}
+		executed = ran
 	} else if pocTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(pocTask) {
 		exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
 		if err != nil {
