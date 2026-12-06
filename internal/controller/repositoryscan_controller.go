@@ -5410,6 +5410,28 @@ func applyIncrementalSliceSelection(
 	return true, false
 }
 
+func prepareMapperReviewSliceSelection(
+	slice *store.ReviewSlice,
+	artifact *security.ReviewSlicesArtifact,
+	changedFiles map[string]struct{},
+	failedSlices failedSliceCoverage,
+	incrementalSelection bool,
+	annotateChangedMetadata bool,
+) (skipped bool, recovery bool) {
+	if annotateChangedMetadata {
+		attachChangedMetadataToReviewSlice(slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
+	}
+	if incrementalSelection {
+		return applyIncrementalSliceSelection(slice, changedFiles, failedSlices)
+	}
+	if annotateChangedMetadata && sliceRequiresRecovery(*slice, failedSlices) {
+		slice.ChangedFiles = nil
+		slice.ChangedLineRanges = nil
+		return false, true
+	}
+	return false, false
+}
+
 func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, run *store.ScanRun) error {
 	if terminalScanRunPhase(run.Phase) {
 		return nil
@@ -5438,7 +5460,7 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 	annotateChangedMetadata := artifact.ChangedFilesComputed && (run.Mode == scanModeIncremental || run.Mode == scanModeManual)
 	skippedSlices := 0
 	preparedSlices := make([]store.ReviewSlice, 0, len(artifact.Slices))
-	failedSlices, err := r.loadFailedSlicesForIncremental(ctx, scan, incrementalSelection)
+	failedSlices, err := r.loadFailedSlicesForIncremental(ctx, scan, incrementalSelection || annotateChangedMetadata)
 	if err != nil {
 		return err
 	}
@@ -5451,16 +5473,16 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 		slice.Namespace = scan.Namespace
 		slice.RepositoryScan = scan.Name
 		slice.LastScanRunID = run.ID
-		if annotateChangedMetadata {
-			attachChangedMetadataToReviewSlice(&slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
-		}
-		recoverySlice := false
-		if incrementalSelection {
-			var skipped bool
-			skipped, recoverySlice = applyIncrementalSliceSelection(&slice, changedFiles, failedSlices)
-			if skipped {
-				skippedSlices++
-			}
+		skipped, recoverySlice := prepareMapperReviewSliceSelection(
+			&slice,
+			artifact,
+			changedFiles,
+			failedSlices,
+			incrementalSelection,
+			annotateChangedMetadata,
+		)
+		if skipped {
+			skippedSlices++
 		}
 		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback, recoverySlice)
 		if err != nil {
