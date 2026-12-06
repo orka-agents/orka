@@ -651,7 +651,7 @@ providerProxy:
   rolloutNonce: ""
   # Retry an upstream HTTP 429, or a request the proxy could not send, before
   # any response byte reaches the runtime. At most three sends, honouring
-  # Retry-After within 75 seconds. Off by default: enable it only when
+  # Retry-After within 60 seconds. Off by default: enable it only when
   # upstreamBaseURL is the model provider itself (for example Azure OpenAI).
   # A gateway can turn a stream that already failed into a 429, and clients
   # that keep their own retries would multiply sends. Requests larger than

@@ -63,13 +63,15 @@ func TestProviderAuthProxyForwards429WithoutRetry(t *testing.T) {
 
 func TestProviderAuthProxyDoesNotReplayAmbiguousPOST(t *testing.T) {
 	for _, tc := range []struct {
-		name, key string
-		qualified bool
+		name, key        string
+		qualified, retry bool
 	}{
-		{"ordinary/idempotency", "Idempotency-Key", false},
-		{"ordinary/x-idempotency", "X-Idempotency-Key", false},
-		{"qualified/idempotency", "Idempotency-Key", true},
-		{"qualified/x-idempotency", "X-Idempotency-Key", true},
+		{"ordinary/idempotency", "Idempotency-Key", false, false},
+		{"ordinary/x-idempotency", "X-Idempotency-Key", false, false},
+		{"qualified/idempotency", "Idempotency-Key", true, false},
+		{"qualified/x-idempotency", "X-Idempotency-Key", true, false},
+		{"upstream-retry/ordinary", "Idempotency-Key", false, true},
+		{"upstream-retry/qualified", "Idempotency-Key", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var warmAddr atomic.Value
@@ -93,6 +95,7 @@ func TestProviderAuthProxyDoesNotReplayAmbiguousPOST(t *testing.T) {
 			if tc.qualified {
 				cfg = proxyConfig{UpstreamBaseURL: fixtureEgress, Codex429RetryBaseURL: fixtureEgress, Codex429RetryModel: fixtureModel}
 			}
+			cfg.UpstreamRetry = tc.retry
 			proxy := newQualificationProxy(t, cfg, upstream.Listener.Addr().String())
 			send := func(method, path, body string) int {
 				r := httptest.NewRequest(method, path, strings.NewReader(body))

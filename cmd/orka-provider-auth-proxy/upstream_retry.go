@@ -27,7 +27,7 @@ import (
 
 const (
 	upstreamRetryMaxSends           = 3
-	upstreamRetryBudget             = 75 * time.Second
+	upstreamRetryBudget             = 60 * time.Second
 	upstreamRetryBaseDelay          = 500 * time.Millisecond
 	upstreamRetryMaxBodyBytes       = 4 << 20
 	upstreamRetryDiscardBytes       = 4 << 10

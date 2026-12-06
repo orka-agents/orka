@@ -115,7 +115,7 @@ func TestUpstreamRetryStopsAfterThreeSends(t *testing.T) {
 
 func TestUpstreamRetryKeeps429WhenRetryAfterExceedsBudget(t *testing.T) {
 	for name, header := range map[string][2]string{
-		"seconds":  {"Retry-After", "75"},
+		"seconds":  {"Retry-After", "60"},
 		"date":     {"Retry-After", time.Now().Add(10 * time.Minute).UTC().Format(http.TimeFormat)},
 		"ms":       {"Retry-After-Ms", "90000"},
 		"overflow": {"Retry-After", "99999999999999999999999"},

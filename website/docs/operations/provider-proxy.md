@@ -220,9 +220,12 @@ It never resends:
 
 Each request gets at most three sends. The proxy waits for the longest
 `Retry-After`, `Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint, or a jittered
-backoff from 500 ms when there is none. Retries stop 75 seconds after the
+backoff from 500 ms when there is none. Retries stop 60 seconds after the
 first send. If a hint would wait past that, the proxy relays the 429 at once
-with its original headers and body. It logs one line per retry with the
+with its original headers and body. That leaves the last send at least a
+minute of the runtime's two-minute response-header timeout. A request whose
+headers come only after a long non-streaming generation may still time out
+downstream after a late retry. It logs one line per retry with the
 attempt, status and delay, and never the request.
 
 To resend a request, the proxy keeps its body in memory until the response
