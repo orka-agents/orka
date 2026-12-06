@@ -334,6 +334,19 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar) bool {
 	}
 }
 
+func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
+	for _, m := range mounts {
+		cleaned := path.Clean(m.MountPath)
+		if cleaned == workspaceRootPath {
+			continue
+		}
+		if strings.HasPrefix(cleaned, workspaceRootPath+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
 		return false
@@ -355,7 +368,8 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			!slices.Equal(c.Command, wantCommand) ||
 			!slices.Equal(c.Args, wantArgs) ||
 			c.WorkingDir != wantWorkingDir ||
-			len(c.EnvFrom) > 0 {
+			len(c.EnvFrom) > 0 ||
+			!pocWorkerMountsAllowed(c.VolumeMounts) {
 			return false
 		}
 		for _, envVar := range c.Env {

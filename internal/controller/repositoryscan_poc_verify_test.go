@@ -350,6 +350,14 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
 		t.Fatalf("rendered Job PodSpec must satisfy pocPodSpecMatchesTask; worker env=%#v", worker.Env)
 	}
+	overlaySpec := job.Spec.Template.Spec.DeepCopy()
+	overlaySpec.Containers[0].VolumeMounts = append(overlaySpec.Containers[0].VolumeMounts, corev1.VolumeMount{
+		Name:      "skill-injected",
+		MountPath: "/workspace/.skills/injected",
+	})
+	if pocPodSpecMatchesTask(*overlaySpec, task) {
+		t.Fatal("expected workspace overlay mount under /workspace/ to be rejected by pocPodSpecMatchesTask")
+	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
