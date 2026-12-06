@@ -56,7 +56,9 @@ request succeeds through it before connecting Orka.
 proxy can resend a direct, streaming Codex inference POST to the exact `/v1/responses`
 endpoint if the auth proxy confirms **HTTP 429** from that route before
 anything is relayed to Codex. Unqualified requests still report the failure;
-they are not replayed or subject to the retry timeout. The original send
+the session proxy does not replay them or apply the retry timeout. With
+[auth proxy retries](#retrying-in-the-auth-proxy-for-a-pass-through-upstream)
+enabled, the auth proxy may resend them instead. The original send
 counts toward a maximum of three. Once a qualified 429 is observed, backoff,
 retry response headers, and reading the final HTTP error body share a
 30-second budget from the first send. If a retry returns 503 and its body
@@ -84,7 +86,8 @@ settles the prompt before Codex acknowledges cancellation, the result is
 compaction, query-bearing requests and tools) and other runtimes do not use
 this policy. No Task, ACP prompt or tool is retried.
 
-The session proxy is the only retry owner in this Orka path. The Codex
+Unless auth proxy retries are enabled, the session proxy is the only retry
+owner in this Orka path. The Codex
 profile disables native HTTP retries, stream reconnects and unbounded
 connection retries; the ACP adapter submits the turn to Codex, and the Orka
 auth proxy forwards the nonempty inference POST without a rewindable body.
@@ -188,13 +191,13 @@ capacity remains. Preventing a burst requires bounded, cancellable admission
 before each physical model send, against the same operator-allocated deployment
 budget across callers and replicas. This is not a feature of Vekil v0.14.14.
 
-### Retrying in the auth proxy for a direct provider upstream
+### Retrying in the auth proxy for a pass-through upstream
 
-When `providerProxy.upstreamBaseURL` is the model provider itself, such as an
-Azure OpenAI resource's `/openai` endpoint, the auth proxy is the only hop that
-sees the provider's response status. A qualified Codex route needs a
-gateway hop, so it doesn't fit this setup. Instead, the auth proxy can retry on
-its own:
+Some upstreams relay the provider's own response status unchanged: the
+provider endpoint itself, or a credential proxy that neither retries nor
+rewrites streams. For these, the auth proxy sees the provider's status as the
+provider sent it, so it can retry on its own instead of through a qualified
+Codex route:
 
 ```yaml
 providerProxy:
