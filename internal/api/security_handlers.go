@@ -1359,10 +1359,6 @@ func (h *Handlers) scanRunChainHasCapDiagnostics(
 			if !security.ScanRunMatchesRepositoryScan(run, scan) {
 				return false, nil
 			}
-			phase := strings.ToLower(strings.TrimSpace(run.Phase))
-			if phase != "succeeded" {
-				continue
-			}
 			droppedCap, _, err := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
 				Namespace:      namespace,
 				RepositoryScan: scan.Name,
@@ -1376,7 +1372,7 @@ func (h *Handlers) scanRunChainHasCapDiagnostics(
 			if len(droppedCap) > 0 {
 				return true, nil
 			}
-			if run.SkippedSliceCount == 0 && (run.SliceCount == 0 || run.ReviewedSliceCount >= run.SliceCount) {
+			if scanRunClearsInheritedCapDiagnostics(run) {
 				return false, nil
 			}
 		}
@@ -1390,6 +1386,20 @@ func (h *Handlers) scanRunChainHasCapDiagnostics(
 		page = nextPage
 		cursor = nextCursor
 	}
+}
+
+func scanRunClearsInheritedCapDiagnostics(run *store.ScanRun) bool {
+	if run == nil || !strings.EqualFold(strings.TrimSpace(run.Phase), "succeeded") {
+		return false
+	}
+	if run.SkippedSliceCount != 0 || (run.SliceCount > 0 && run.ReviewedSliceCount < run.SliceCount) {
+		return false
+	}
+	mode := strings.ToLower(strings.TrimSpace(run.Mode))
+	if mode == "incremental" || (mode == "manual" && strings.TrimSpace(run.BaseCommit) != "") {
+		return false
+	}
+	return true
 }
 
 func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {

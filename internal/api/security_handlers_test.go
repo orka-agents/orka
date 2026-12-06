@@ -1899,11 +1899,31 @@ func TestListSecurityFindingsGateRunTargetCommitAndCapHistory(t *testing.T) {
 	require.Equal(t, 0, gate.MatchedCount, "other-branch finding must be filtered out for target main")
 
 	require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
+		ID:                       "run-incremental-all-slices",
+		Namespace:                "demo",
+		RepositoryScan:           "scan-1",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "incremental",
+		Phase:                    "succeeded",
+		BaseCommit:               strings.Repeat("b", 40),
+		HeadCommit:               strings.Repeat("e", 40),
+		SliceCount:               4,
+		ReviewedSliceCount:       4,
+		SkippedSliceCount:        0,
+		StartedAt:                baseTime.Add(90 * time.Minute),
+	}))
+	gate = fetchGate("namespace=demo&failOn=high&commit=" + strings.Repeat("e", 40))
+	require.False(t, gate.Passed)
+	require.Equal(t, security.GateStateIncomplete, gate.State, "incremental run reviewing all slices must not clear older cap diagnostics")
+
+	require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
 		ID:                       "run-full-rescan",
 		Namespace:                "demo",
 		RepositoryScan:           "scan-1",
 		RepositoryScanUID:        string(scan.UID),
 		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "initial",
 		Phase:                    "succeeded",
 		HeadCommit:               strings.Repeat("c", 40),
 		SliceCount:               4,
@@ -1920,6 +1940,49 @@ func TestListSecurityFindingsGateRunTargetCommitAndCapHistory(t *testing.T) {
 	require.True(t, gate.Passed)
 	require.Equal(t, security.GateStateClean, gate.State, "uncapped full rescan must clear inherited cap incompleteness")
 	require.Equal(t, 0, gate.MatchedCount)
+
+	require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
+		ID:                       "run-failed-with-cap",
+		Namespace:                "demo",
+		RepositoryScan:           "scan-1",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "incremental",
+		Phase:                    "failed",
+		BaseCommit:               strings.Repeat("c", 40),
+		HeadCommit:               strings.Repeat("f", 40),
+		SliceCount:               4,
+		ReviewedSliceCount:       2,
+		SkippedSliceCount:        0,
+		StartedAt:                baseTime.Add(3 * time.Hour),
+	}))
+	require.NoError(t, handlers.securityStore.CreateDroppedFinding(ctx, &store.DroppedFinding{
+		ID:             "drop-cap-failed-run",
+		Namespace:      "demo",
+		RepositoryScan: "scan-1",
+		ScanRunID:      "run-failed-with-cap",
+		TaskName:       "scan-1-review-failed",
+		Layer:          "cap",
+		Reason:         "max_findings_per_run",
+	}))
+	require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
+		ID:                       "run-incremental-after-failed-cap",
+		Namespace:                "demo",
+		RepositoryScan:           "scan-1",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "incremental",
+		Phase:                    "succeeded",
+		BaseCommit:               strings.Repeat("c", 40),
+		HeadCommit:               strings.Repeat("f", 40),
+		SliceCount:               4,
+		ReviewedSliceCount:       2,
+		SkippedSliceCount:        2,
+		StartedAt:                baseTime.Add(4 * time.Hour),
+	}))
+	gate = fetchGate("namespace=demo&failOn=high&commit=" + strings.Repeat("f", 40))
+	require.False(t, gate.Passed)
+	require.Equal(t, security.GateStateIncomplete, gate.State, "cap diagnostic on a failed run must keep subsequent incremental recovery incomplete")
 }
 
 func TestGetSecurityFindingFormatRuleContract(t *testing.T) {
