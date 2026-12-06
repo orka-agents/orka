@@ -248,7 +248,7 @@ func TestDistillFindingRule(t *testing.T) {
 		t.Fatalf("expected supported Python sink to be preferred over unsupported shell sink, got %#v", mixedSinkRule)
 	}
 
-	for _, sym := range []string{"std::fs::write", "std::process::Command::new"} {
+	for _, sym := range []string{"std::fs::write", "std::process::Command::new", "std::os::unix::net::UnixStream::connect"} {
 		rustFinding := &store.Finding{
 			ID:        "fnd_rust_" + sanitizeName(sym),
 			Title:     "Rust unsafe sink",
@@ -267,5 +267,24 @@ func TestDistillFindingRule(t *testing.T) {
 		if rustRule.SinkSymbol != sym || !strings.Contains(rustRule.SemgrepYAML, "languages: [rust]") || !strings.Contains(rustRule.SemgrepYAML, sym+"(...)") {
 			t.Fatalf("expected qualified Rust sink %q to emit rust Semgrep rule, got %#v", sym, rustRule)
 		}
+	}
+
+	javaFinding := &store.Finding{
+		ID:        "fnd_java_deep",
+		Title:     "Arbitrary file write",
+		Category:  "path-traversal",
+		Severity:  "high",
+		RootCause: "Untrusted path passed to Files.write",
+		FilePath:  "src/Main.java",
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "src/Main.java", StartLine: 20, EndLine: 24, Role: "sink", Symbol: "java.nio.file.Files.write"},
+		},
+	}
+	javaRule, err := DistillFindingRule(javaFinding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(java) error = %v", err)
+	}
+	if javaRule.SinkSymbol != "java.nio.file.Files.write" || !strings.Contains(javaRule.SemgrepYAML, "languages: [java]") || !strings.Contains(javaRule.SemgrepYAML, "java.nio.file.Files.write(...)") {
+		t.Fatalf("expected deeply qualified Java sink to emit java Semgrep rule, got %#v", javaRule)
 	}
 }

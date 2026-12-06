@@ -19,8 +19,8 @@ type DistilledRule struct {
 }
 
 var (
-	safeSemgrepSymbolPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,3}$`)
-	safeRustSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*((::|\.)[A-Za-z_][A-Za-z0-9_]*){0,4}$`)
+	safeSemgrepSymbolPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+	safeRustSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*((::|\.)[A-Za-z_][A-Za-z0-9_]*)*$`)
 )
 
 const (
@@ -211,7 +211,12 @@ func distilledSinkSymbol(finding *store.Finding) (string, string) {
 	return fallbackSym, fallbackPath
 }
 
+const maxDistilledSinkSymbolBytes = 128
+
 func safeSinkSymbolForLanguage(sym, lang string) bool {
+	if sym == "" || len(sym) > maxDistilledSinkSymbolBytes {
+		return false
+	}
 	if lang == "rust" {
 		return safeRustSemgrepSymbolPattern.MatchString(sym)
 	}
