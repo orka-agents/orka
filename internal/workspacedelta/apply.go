@@ -25,40 +25,69 @@ type ApplyOptions struct {
 	MaxBytes       int64
 }
 
+type AppliedIndexEntry struct {
+	Path    string
+	GitMode string
+	Content []byte
+}
+
+type ApplyResult struct {
+	Deletions []string
+	Upserts   []AppliedIndexEntry
+}
+
 func ApplyToDirectory(targetRoot string, artifact []byte, opts ApplyOptions) error {
+	_, err := ApplyToDirectoryWithResult(targetRoot, artifact, opts)
+	return err
+}
+
+func ApplyToDirectoryWithResult(targetRoot string, artifact []byte, opts ApplyOptions) (ApplyResult, error) {
 	maxBytes := opts.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxArtifactBytes
 	}
 	if int64(len(artifact)) > maxBytes {
-		return fmt.Errorf("%w: workspace delta exceeds %d bytes", ErrLimitExceeded, maxBytes)
+		return ApplyResult{}, fmt.Errorf("%w: workspace delta exceeds %d bytes", ErrLimitExceeded, maxBytes)
 	}
 	expectedDigest := strings.TrimSpace(opts.ExpectedDigest)
 	if expectedDigest == "" || !strings.HasPrefix(expectedDigest, DigestPrefix) {
-		return fmt.Errorf("%w: expected workspace delta digest is required", ErrInvalidBaseline)
+		return ApplyResult{}, fmt.Errorf("%w: expected workspace delta digest is required", ErrInvalidBaseline)
 	}
 	if digestBytes(artifact) != expectedDigest {
-		return fmt.Errorf("%w: workspace delta digest mismatch", ErrInvalidBaseline)
+		return ApplyResult{}, fmt.Errorf("%w: workspace delta digest mismatch", ErrInvalidBaseline)
 	}
 
 	applyRoot, err := openApplyRoot(targetRoot, opts.RelativeRoot)
 	if err != nil {
-		return err
+		return ApplyResult{}, err
 	}
 	defer func() { _ = applyRoot.Close() }()
 
 	parsed, err := parseDeltaArchive(artifact, maxBytes)
 	if err != nil {
-		return err
+		return ApplyResult{}, err
 	}
 
+	relPrefix := strings.Trim(strings.TrimSpace(opts.RelativeRoot), "/")
+	if relPrefix == "." {
+		relPrefix = ""
+	}
+	repoPath := func(p string) string {
+		if relPrefix == "" {
+			return p
+		}
+		return relPrefix + "/" + p
+	}
+
+	result := ApplyResult{}
 	for _, deletion := range parsed.deletions {
 		if deletion.Kind == EntryDirectory {
 			continue
 		}
 		if err := applyDeletion(applyRoot, deletion.Path); err != nil {
-			return err
+			return ApplyResult{}, err
 		}
+		result.Deletions = append(result.Deletions, repoPath(deletion.Path))
 	}
 
 	hasSymlinkChange := false
@@ -67,15 +96,33 @@ func ApplyToDirectory(targetRoot string, artifact []byte, opts ApplyOptions) err
 			hasSymlinkChange = true
 		}
 		if err := applyEntry(applyRoot, change, parsed.files); err != nil {
-			return err
+			return ApplyResult{}, err
+		}
+		switch change.Kind {
+		case EntryFile:
+			gitMode := "100644"
+			if change.Mode&0o111 != 0 {
+				gitMode = "100755"
+			}
+			result.Upserts = append(result.Upserts, AppliedIndexEntry{
+				Path:    repoPath(change.Path),
+				GitMode: gitMode,
+				Content: parsed.files[change.Path],
+			})
+		case EntrySymlink:
+			result.Upserts = append(result.Upserts, AppliedIndexEntry{
+				Path:    repoPath(change.Path),
+				GitMode: "120000",
+				Content: []byte(change.Target),
+			})
 		}
 	}
 	if hasSymlinkChange {
 		if err := verifyAllSymlinksInsideRoot(applyRoot); err != nil {
-			return err
+			return ApplyResult{}, err
 		}
 	}
-	return nil
+	return result, nil
 }
 
 func verifyAllSymlinksInsideRoot(root *os.Root) error {

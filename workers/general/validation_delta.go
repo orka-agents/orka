@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -117,47 +118,69 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 			contentLength,
 		)
 	}
-	if err := workspacedelta.ApplyToDirectory(targetRoot, data, workspacedelta.ApplyOptions{
+	applied, err := workspacedelta.ApplyToDirectoryWithResult(targetRoot, data, workspacedelta.ApplyOptions{
 		ExpectedDigest: objectDigest,
 		RelativeRoot:   relativeRoot,
 		MaxBytes:       maxBytes,
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("%w: apply workspace delta: %w", errValidationDeltaUnavailable, err)
 	}
-	if err := refreshWorkspaceGitIndex(ctx, targetRoot); err != nil {
+	if err := refreshWorkspaceGitIndex(ctx, targetRoot, applied); err != nil {
 		return fmt.Errorf("%w: refresh workspace git index: %w", errValidationDeltaUnavailable, err)
 	}
 	return nil
 }
 
-func refreshWorkspaceGitIndex(ctx context.Context, targetRoot string) error {
+func refreshWorkspaceGitIndex(ctx context.Context, targetRoot string, applied workspacedelta.ApplyResult) error {
+	if len(applied.Deletions) == 0 && len(applied.Upserts) == 0 {
+		return nil
+	}
 	if _, err := os.Stat(filepath.Join(targetRoot, ".git")); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	cmd := exec.CommandContext(
-		ctx,
-		"git",
+	var indexInfo bytes.Buffer
+	for _, delPath := range applied.Deletions {
+		fmt.Fprintf(&indexInfo, "0 %s\t%s\n", strings.Repeat("0", 40), delPath)
+	}
+	for _, entry := range applied.Upserts {
+		oid, err := runDeltaGitCommand(ctx, targetRoot, entry.Content, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return fmt.Errorf("git hash-object %q: %w", entry.Path, err)
+		}
+		fmt.Fprintf(&indexInfo, "%s %s\t%s\n", entry.GitMode, strings.TrimSpace(oid), entry.Path)
+	}
+	if _, err := runDeltaGitCommand(ctx, targetRoot, indexInfo.Bytes(), "update-index", "--index-info"); err != nil {
+		return fmt.Errorf("git update-index: %w", err)
+	}
+	return nil
+}
+
+func runDeltaGitCommand(ctx context.Context, targetRoot string, stdin []byte, args ...string) (string, error) {
+	cmdArgs := make([]string, 0, 8+len(args))
+	cmdArgs = append(cmdArgs,
 		"-c", "core.hooksPath=/dev/null",
 		"-c", "core.fsmonitor=false",
-		"-c", "core.autocrlf=false",
-		"-c", "filter.lfs.process=",
-		"-c", "filter.lfs.clean=",
-		"-c", "filter.lfs.smudge=",
 		"-c", "safe.directory="+targetRoot,
 		"-C", targetRoot,
-		"add", "--all", "--force", "--", ".",
 	)
+	cmdArgs = append(cmdArgs, args...)
+	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0",
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(string(out)))
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	return nil
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
