@@ -188,13 +188,60 @@ func pocCommandMatchesHarness(harness, command string) bool {
 			return false
 		}
 		fields := strings.Fields(trimmed)
-		return (len(fields) >= 1 && fields[0] == "pytest") ||
-			(len(fields) >= 3 && (fields[0] == "python" || fields[0] == "python3") && fields[1] == "-m" && fields[2] == "pytest")
+		if len(fields) >= 1 && fields[0] == "pytest" {
+			return pytestArgsAllowed(fields[1:])
+		}
+		if len(fields) >= 3 && (fields[0] == "python" || fields[0] == "python3") && fields[1] == "-m" && fields[2] == "pytest" {
+			return pytestArgsAllowed(fields[3:])
+		}
+		return false
 	case security.PoCHarnessShell:
 		return true
 	default:
 		return false
 	}
+}
+
+func pytestArgsAllowed(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if arg == "-" || arg == "--" {
+			return false
+		}
+		switch arg {
+		case "-q", "-v", "-vv", "-x", "-s", "--exitfirst", "--quiet", "--verbose":
+			continue
+		case "-k", "-m":
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+			if strings.TrimSpace(args[i]) == "" || strings.HasPrefix(args[i], "-") {
+				return false
+			}
+		default:
+			if strings.HasPrefix(arg, "-k=") || strings.HasPrefix(arg, "-m=") {
+				_, val, _ := strings.Cut(arg, "=")
+				if strings.TrimSpace(val) == "" || strings.HasPrefix(val, "-") {
+					return false
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "--maxfail=") {
+				_, val, _ := strings.Cut(arg, "=")
+				n, err := strconv.Atoi(strings.TrimSpace(val))
+				if err != nil || n < 1 {
+					return false
+				}
+				continue
+			}
+			return false
+		}
+	}
+	return true
 }
 
 func goTestArgsAllowed(args []string) bool {
@@ -482,9 +529,12 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecutedWithExitCode(ctx cont
 	return false, nil
 }
 
-func pocCommandTriggered(task *corev1alpha1.Task, expectedExitCode int) bool {
+func pocCommandTriggered(task *corev1alpha1.Task, harness string, expectedExitCode int) bool {
 	code, ok := pocTaskCommandExitCode(task)
 	if !ok {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(harness), security.PoCHarnessPytest) && code != 1 {
 		return false
 	}
 	if expectedExitCode > 0 {
@@ -654,6 +704,14 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			Reason:       fmt.Sprintf("PoC command does not match declared harness %q", poc.Harness),
 		}, nil
 	}
+	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessPytest) && poc.ExpectedExitCode > 1 {
+		return false, &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusFailed,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
+		}, nil
+	}
 	if poc.ExpectedExitCode <= 0 && strings.TrimSpace(poc.ControlCommand) == "" {
 		return false, &security.ValidationPoCVerification{
 			Status:       pocVerifyStatusFailed,
@@ -699,7 +757,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			Reason:       "controller PoC verification task was cancelled",
 		}, nil
 	}
-	triggered := pocCommandTriggered(pocTask, poc.ExpectedExitCode)
+	triggered := pocCommandTriggered(pocTask, poc.Harness, poc.ExpectedExitCode)
 	if triggered {
 		executed, err := r.pocTaskWorkerPodExecuted(ctx, pocTask)
 		if err != nil {
