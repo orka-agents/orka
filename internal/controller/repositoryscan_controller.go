@@ -1560,7 +1560,8 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 	activeOnly bool,
 ) (types.NamespacedName, int) {
 	var bestKey types.NamespacedName
-	var bestCreatedAt metav1.Time
+	var bestPoolCreatedAt metav1.Time
+	var bestTaskCreatedAt metav1.Time
 	bestPrompts := 0
 	for i := range tasks {
 		task := &tasks[i]
@@ -1611,13 +1612,13 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 		if prompts <= 0 {
 			continue
 		}
-		if activeOnly {
-			return key, prompts
-		}
-		if bestPrompts == 0 || task.CreationTimestamp.After(bestCreatedAt.Time) {
+		poolNewer := pool.CreationTimestamp.After(bestPoolCreatedAt.Time)
+		poolSame := pool.CreationTimestamp.Equal(&bestPoolCreatedAt)
+		if bestPrompts == 0 || poolNewer || (poolSame && task.CreationTimestamp.After(bestTaskCreatedAt.Time)) {
 			bestKey = key
 			bestPrompts = prompts
-			bestCreatedAt = task.CreationTimestamp
+			bestPoolCreatedAt = pool.CreationTimestamp
+			bestTaskCreatedAt = task.CreationTimestamp
 		}
 	}
 	return bestKey, bestPrompts
