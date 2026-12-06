@@ -8418,6 +8418,35 @@ func assertListedNamedReservationAndPoolMemoization(
 	if availErr, _ := errSnap.budgetForAgent(ctx, errReconciler, defaultNS, agentRef); availErr != 0 {
 		t.Fatalf("budgetForAgent on non-NotFound RuntimePool read error = %d, want 0 (fail closed)", availErr)
 	}
+
+	newPool := pool.DeepCopy()
+	newPool.Name = "acp-scout-pool-new"
+	newPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	boundNew := unassigned("rot-res-0")
+	boundNew.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: newPool.Name}
+	rotResReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newPool, boundNew, unassigned("rot-res-1"), unassigned("rot-res-2"), unassigned("rot-res-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := 1; i <= 3; i++ {
+		rotResReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("rot-res-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	rotResSnap, err := rotResReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_pool_change")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(rotRes) error = %v", err)
+	}
+	availRotRes, poolRotRes := rotResSnap.budgetForAgent(ctx, rotResReconciler, defaultNS, agentRef)
+	if availRotRes != 0 || poolRotRes.Name != newPool.Name {
+		t.Fatalf("pool-change batch with 1 bound to new pool + 3 old-pool reservations = (%d, %v), want (0, %s)", availRotRes, poolRotRes, newPool.Name)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
