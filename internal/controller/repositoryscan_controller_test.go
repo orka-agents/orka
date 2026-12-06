@@ -8103,6 +8103,54 @@ func assertCapacityClosedAndPartialColdStartBudgets(
 	if availAllUnassigned != 0 || poolAllUnassigned.Name != "" {
 		t.Fatalf("all-unassigned 4-task cold-start batch across runs = (%d, %v), want (0, empty pool)", availAllUnassigned, poolAllUnassigned)
 	}
+
+	oldActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-old",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-10 * time.Minute)),
+		},
+	}
+	oldActivePool.Status.Capacity.MaxRunningPrompts = 1
+	oldActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	newActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-new",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Minute)),
+		},
+	}
+	newActivePool.Status.Capacity.MaxRunningPrompts = 1
+	newActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	oldActiveTask := activeTask.DeepCopy()
+	oldActiveTask.Name = "rot-old-0"
+	oldActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-9 * time.Minute))
+	oldActiveTask.Status.Execution.RuntimePoolName = oldActivePool.Name
+	newActiveTask := activeTask.DeepCopy()
+	newActiveTask.Name = "rot-new-0"
+	newActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-30 * time.Second))
+	newActiveTask.Status.Execution.RuntimePoolName = newActivePool.Name
+	rotReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(oldActivePool, newActivePool).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	rotSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_rotated",
+		allReviewTasks: []corev1alpha1.Task{*oldActiveTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRot, poolRot := rotSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availRot != 0 || poolRot.Name != newActivePool.Name {
+		t.Fatalf("both old and new pools active after rotation = (%d, %v), want (0, %s)", availRot, poolRot, newActivePool.Name)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
