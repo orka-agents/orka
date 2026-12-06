@@ -5216,6 +5216,54 @@ func (r *RepositoryScanReconciler) reviewSliceForTaskRun(
 	return reviewSlice, false, nil
 }
 
+func (r *RepositoryScanReconciler) listFailedReviewSliceIDs(ctx context.Context, namespace, scanName string) (map[string]struct{}, error) {
+	result := make(map[string]struct{})
+	cursor := ""
+	for {
+		page, next, err := r.SecurityStore.ListReviewSlices(ctx, store.ReviewSliceFilter{
+			Namespace:      namespace,
+			RepositoryScan: scanName,
+			Status:         reviewSliceStatusFailed,
+			Limit:          200,
+			Cursor:         cursor,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range page {
+			result[page[i].ID] = struct{}{}
+		}
+		if next == "" {
+			return result, nil
+		}
+		cursor = next
+	}
+}
+
+func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	incrementalSelection bool,
+) (map[string]struct{}, error) {
+	if !incrementalSelection {
+		return nil, nil
+	}
+	return r.listFailedReviewSliceIDs(ctx, scan.Namespace, scan.Name)
+}
+
+func applyIncrementalSliceSelection(
+	slice *store.ReviewSlice,
+	changedFiles map[string]struct{},
+	failedSlices map[string]struct{},
+) bool {
+	if _, previouslyFailed := failedSlices[slice.ID]; previouslyFailed || reviewSliceMatchesChangedFiles(*slice, changedFiles) {
+		slice.Status = reviewSliceStatusPending
+		return false
+	}
+	slice.Status = reviewSliceStatusSkipped
+	return true
+}
+
 func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, run *store.ScanRun) error {
 	if terminalScanRunPhase(run.Phase) {
 		return nil
@@ -5244,6 +5292,10 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 	annotateChangedMetadata := artifact.ChangedFilesComputed && (run.Mode == scanModeIncremental || run.Mode == scanModeManual)
 	skippedSlices := 0
 	preparedSlices := make([]store.ReviewSlice, 0, len(artifact.Slices))
+	failedSlices, err := r.loadFailedSlicesForIncremental(ctx, scan, incrementalSelection)
+	if err != nil {
+		return err
+	}
 	dismissedFeedback, err := r.collectDismissedFeedbackForRun(ctx, scan, run)
 	if err != nil {
 		return err
@@ -5256,13 +5308,8 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 		if annotateChangedMetadata {
 			attachChangedMetadataToReviewSlice(&slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
 		}
-		if incrementalSelection {
-			if reviewSliceMatchesChangedFiles(slice, changedFiles) {
-				slice.Status = reviewSliceStatusPending
-			} else {
-				slice.Status = reviewSliceStatusSkipped
-				skippedSlices++
-			}
+		if incrementalSelection && applyIncrementalSliceSelection(&slice, changedFiles, failedSlices) {
+			skippedSlices++
 		}
 		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback)
 		if err != nil {
