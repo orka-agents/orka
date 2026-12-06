@@ -599,3 +599,101 @@ func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patc
 		t.Fatal(err)
 	}
 }
+
+func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndAcceptsGenericBaseJobFailed(t *testing.T) {
+	staleTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "patch-old-run",
+			Namespace: "default",
+			Labels:    map[string]string{labels.LabelSecurityScanID: "run-1"},
+		},
+	}
+	proposal := &store.PatchProposal{ID: "prop-1", TaskName: staleTask.Name}
+	rescannedFinding := &store.Finding{
+		ID:              "fnd-1",
+		ScanRunID:       "run-2",
+		CommitSHA:       strings.Repeat("b", 40),
+		PatchProposalID: "prop-1",
+	}
+	if patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, rescannedFinding) {
+		t.Fatal("expected stale patch task from older ScanRunID to be rejected even when PatchProposalID is retained")
+	}
+	currentTask := staleTask.DeepCopy()
+	currentTask.Labels[labels.LabelSecurityScanID] = "run-2"
+	if !patchTaskMatchesCurrentFindingOccurrence(currentTask, proposal, rescannedFinding) {
+		t.Fatal("expected current-run patch task matching PatchProposalID to be accepted")
+	}
+
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("c", 40)
+	patchedSHA := strings.Repeat("d", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-generic-msg", Namespace: "default", UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+		},
+	}
+	finding := &store.Finding{ID: "fnd-generic", ScanRunID: "run-2", CommitSHA: baseSHA}
+	patchTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "patch-generic", Namespace: "default"},
+		Spec: corev1alpha1.TaskSpec{
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentRead,
+				GitRepo: "https://github.com/orka-agents/example.git",
+				Branch:  "main",
+				Ref:     baseSHA,
+			},
+		},
+	}
+	plan := patchVerificationStep{
+		image:                 testPatchVerificationImage,
+		command:               "go test ./pkg/auth -run TestPoC",
+		timeout:               pocVerifyDefaultTimeout,
+		requireFailBeforePass: true,
+		fromPoC:               true,
+		expectedBaseExitCode:  1,
+	}
+	baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+	baseTask.UID = types.UID("base-task-uid")
+	baseTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		Message: "job failed",
+		JobName: "base-job-generic",
+		JobUID:  "base-job-generic-uid",
+	}
+	basePodSpec := testPoCVerifyPodSpec(baseTask)
+	baseJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            baseTask.Status.JobName,
+			Namespace:       baseTask.Namespace,
+			UID:             types.UID(baseTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(baseTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: basePodSpec}},
+	}
+	basePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "base-pod-generic",
+			Namespace:       baseTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: baseJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(baseJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: basePodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask, baseJob, basePod).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	pending, _, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem != "" || !pending {
+		t.Fatalf("expected generic 'job failed' message with attested exit code 1 to advance to patched task, got pending=%v problem=%q err=%v", pending, problem, err)
+	}
+}
