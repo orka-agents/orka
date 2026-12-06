@@ -511,10 +511,10 @@ func main() {
 		"Enable fail-closed Task and Tool admission checks for ExecutionWorkspaceClass use.")
 	flag.BoolVar(&podUserNamespacesEnabled, "pod-user-namespaces-enabled",
 		envBool("ORKA_POD_USER_NAMESPACES_ENABLED"),
-		"Set spec.hostUsers=false on controller-managed RuntimePool, Task, AgentHost, and AHP workspace Pods. Requires Kubernetes 1.33+ and Linux kernel 6.3+ with idmap-capable container runtime on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+.")
+		"Set spec.hostUsers=false on controller-managed RuntimePool, Task, AgentHost, and AHP workspace Pods. Requires Kubernetes 1.33+ and Linux kernel 6.3+ with idmap-capable container runtime on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+. Native-process workspace workloads are not Pods and do not receive this setting.")
 	flag.BoolVar(&podSupplementalGroupsStrictEnabled, "pod-supplemental-groups-strict-enabled",
 		envBool("ORKA_POD_SUPPLEMENTAL_GROUPS_STRICT_ENABLED"),
-		"Set spec.securityContext.supplementalGroupsPolicy=Strict on controller-managed Pods. Requires Kubernetes 1.33+ and container runtime support (containerd 2.0+ or CRI-O 1.31+) on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+.")
+		"Set spec.securityContext.supplementalGroupsPolicy=Strict on controller-managed Pods. Requires Kubernetes 1.33+ and container runtime support (containerd 2.0+ or CRI-O 1.31+) on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+. Native-process workspace workloads are not Pods and do not receive this setting.")
 	flag.StringVar(&agentIdentityEntraTenantID, "agent-identity-entra-tenant-id",
 		os.Getenv("ORKA_AGENT_IDENTITY_ENTRA_TENANT_ID"),
 		"Entra tenant ID of the agent identity blueprint that Agent.spec.identity.entra identities belong to.")
