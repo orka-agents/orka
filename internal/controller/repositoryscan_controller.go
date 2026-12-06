@@ -1486,6 +1486,9 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
 		pool := &corev1alpha1.RuntimePool{}
 		if err := r.Get(ctx, key, pool); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
 			return types.NamespacedName{}, 0
 		}
 		if pool.Status.Capacity.MaxRunningPrompts > 0 {
@@ -1656,6 +1659,9 @@ func (r *RepositoryScanReconciler) reviewRuntimePool(ctx context.Context, tasks 
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
 		pool := &corev1alpha1.RuntimePool{}
 		if err := r.Get(ctx, key, pool); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
 			return types.NamespacedName{}, 0
 		}
 		if pool.Status.Capacity.MaxRunningPrompts > 0 {

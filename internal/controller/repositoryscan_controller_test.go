@@ -7968,6 +7968,22 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	if otherNSAvail == 0 || otherNSPool.Name != "" {
 		t.Fatalf("fresh scan in another namespace with same-named scout = (%d, %v), want non-zero budget and no cross-namespace pool match", otherNSAvail, otherNSPool)
 	}
+
+	deletedPoolTask := queued("scan0-old", "scan_0")
+	deletedPoolTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	deletedPoolTask.Status.Execution.RuntimePoolName = "acp-scout-deleted"
+	snapWithDeleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_2",
+		allReviewTasks: []corev1alpha1.Task{*deletedPoolTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availAfterDeleted, poolAfterDeleted := snapWithDeleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfterDeleted != 0 || poolAfterDeleted.Name != pool.Name {
+		t.Fatalf("fresh scan after deleted historical pool = (%d, %v), want (0, %s)", availAfterDeleted, poolAfterDeleted, pool.Name)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
