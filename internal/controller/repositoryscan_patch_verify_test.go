@@ -559,31 +559,11 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
 	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
-	pocCtrl := &corev1alpha1.Task{}
-	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocCtrlName}, pocCtrl); err != nil {
-		t.Fatalf("expected PoC control verify task %s: %v", pocCtrlName, err)
-	}
-	pocCtrl.Status.Phase = corev1alpha1.TaskPhaseSucceeded
-	if err := fixture.reconciler.Update(ctx, pocCtrl); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
-		t.Fatal(err)
-	}
+	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocCtrlName)
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
 	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
-	pocPatched := &corev1alpha1.Task{}
-	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocPatchedName}, pocPatched); err != nil {
-		t.Fatalf("expected PoC patched verify task %s: %v", pocPatchedName, err)
-	}
-	pocPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
-	if err := fixture.reconciler.Update(ctx, pocPatched); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
-		t.Fatal(err)
-	}
+	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocPatchedName)
 	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
 
 	data, _, err := fixture.store.GetArtifact(ctx, store.ArtifactKey{
@@ -602,5 +582,20 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	}
 	if verification.Steps[0].RequireFailBeforePass || !verification.Steps[1].RequireFailBeforePass {
 		t.Fatalf("expected separate per-step fail->pass metadata, got %#v", verification.Steps)
+	}
+}
+
+func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patchIngestFixture, patchTask *corev1alpha1.Task, verifyTaskName string) {
+	t.Helper()
+	verifyTask := &corev1alpha1.Task{}
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: verifyTaskName}, verifyTask); err != nil {
+		t.Fatalf("expected verify task %s: %v", verifyTaskName, err)
+	}
+	verifyTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := fixture.reconciler.Update(ctx, verifyTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTask); err != nil {
+		t.Fatal(err)
 	}
 }
