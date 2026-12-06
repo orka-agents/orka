@@ -1728,8 +1728,8 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 	if err != nil {
 		t.Fatalf("listFailedReviewSliceCoverage(after skip) error = %v", err)
 	}
-	if _, ok := cov.ids["slice_old_partition_failed_skipped_later"]; ok {
-		t.Fatalf("expected skipped slice with newer LastReviewedAt to preserve coverage: %+v", cov.ids)
+	if _, ok := cov.ids["slice_old_partition_failed_skipped_later"]; !ok {
+		t.Fatalf("expected skipped slice without full-review provenance not to retire older failed partition: %+v", cov.ids)
 	}
 }
 

@@ -5292,9 +5292,6 @@ func recordReviewedSliceCoverage(
 	slice store.ReviewSlice,
 	lineageOrder map[string]int,
 ) {
-	if slice.Status == reviewSliceStatusSkipped && (slice.LastReviewedAt == nil || slice.LastReviewedAt.IsZero()) {
-		return
-	}
 	if len(slice.ChangedFiles) > 0 || len(slice.ChangedLineRanges) > 0 {
 		return
 	}
@@ -5304,9 +5301,6 @@ func recordReviewedSliceCoverage(
 		runOrder, ok = lineageOrder[slice.LastScanRunID]
 		if !ok {
 			return
-		}
-		if slice.Status == reviewSliceStatusSkipped {
-			runOrder = 0
 		}
 	}
 	cov := reviewedFileCoverage{
@@ -5350,7 +5344,7 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 		for i := range page {
 			slice := page[i]
 			switch slice.Status {
-			case reviewSliceStatusReviewed, reviewSliceStatusCompleted, reviewSliceStatusSkipped:
+			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
 				recordReviewedSliceCoverage(reviewedFiles, slice, lineageOrder)
 			case reviewSliceStatusFailed, reviewSliceStatusPending:
 				if slice.LastScanRunID != "" {
