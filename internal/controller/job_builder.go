@@ -550,13 +550,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		delete(transactionTokenTask.Annotations, labels.AnnotationTransactionTokenSecret)
 	}
 	b.addTransactionTokenSecret(job, transactionTokenTask)
-	if confinedTask {
-		for i := range job.Spec.Template.Spec.Containers {
-			container := &job.Spec.Template.Spec.Containers[i]
-			container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
-			container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
-		}
-	}
+	stripConfinedTaskOutboundEnv(job, confinedTask)
 
 	if taskNeedsWorkspace(task) {
 		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
@@ -589,6 +583,17 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	return job, nil
+}
+
+func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
+	if !confinedTask || job == nil {
+		return
+	}
+	for i := range job.Spec.Template.Spec.Containers {
+		container := &job.Spec.Template.Spec.Containers[i]
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+	}
 }
 
 func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, task *corev1alpha1.Task, validationTask, patchVerifyTask bool) error {

@@ -40,16 +40,28 @@ func testPoCVerifyPodSpec(task *corev1alpha1.Task) corev1.PodSpec {
 		}
 	}
 	return corev1.PodSpec{
-		InitContainers: []corev1.Container{{
-			Name: workspacePreparationInitContainerName,
-			Env:  initEnv,
-		}},
+		InitContainers: []corev1.Container{
+			{
+				Name: workspacePreparationInitContainerName,
+				Env:  initEnv,
+			},
+			{
+				Name: repositoryMonitorValidationNetworkProbeContainer,
+			},
+			{
+				Name: repositoryMonitorValidationNetworkGateContainer,
+			},
+		},
 		Containers: []corev1.Container{{
 			Name:       workerContainerName,
 			Image:      task.Spec.Image,
 			WorkingDir: workspaceWorkingDir(task),
 			Command:    []string{repositoryMonitorValidationNetworkSandboxMount + "/" + repositoryMonitorValidationNetworkSandboxBinary},
 			Args:       append(append([]string{repositoryMonitorValidationSandboxWorkerMode}, task.Spec.Command...), task.Spec.Args...),
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "workspace", MountPath: workspaceRootPath, ReadOnly: true},
+				{Name: repositoryMonitorValidationNetworkSandboxVolume, MountPath: repositoryMonitorValidationNetworkSandboxMount, ReadOnly: true},
+			},
 		}},
 	}
 }
@@ -384,6 +396,20 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	})
 	if pocPodSpecMatchesTask(*injectedSubpathSpec, task) {
 		t.Fatal("expected injected ORKA_WORKSPACE_SUBPATH without matching workspace subpath to be rejected")
+	}
+	writableWorkspaceSpec := job.Spec.Template.Spec.DeepCopy()
+	for i := range writableWorkspaceSpec.Containers[0].VolumeMounts {
+		if writableWorkspaceSpec.Containers[0].VolumeMounts[i].MountPath == workspaceRootPath {
+			writableWorkspaceSpec.Containers[0].VolumeMounts[i].ReadOnly = false
+		}
+	}
+	if pocPodSpecMatchesTask(*writableWorkspaceSpec, task) {
+		t.Fatal("expected writable /workspace mount to be rejected by pocPodSpecMatchesTask")
+	}
+	missingNetworkGateSpec := job.Spec.Template.Spec.DeepCopy()
+	missingNetworkGateSpec.InitContainers = missingNetworkGateSpec.InitContainers[:1]
+	if pocPodSpecMatchesTask(*missingNetworkGateSpec, task) {
+		t.Fatal("expected PodSpec without network probe / sandbox init containers to be rejected")
 	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{

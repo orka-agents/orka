@@ -364,7 +364,13 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 	if envVar.ValueFrom != nil || task == nil {
 		return false
 	}
-	ws := effectiveWorkspace(task)
+	if pocWorkerTaskMetaEnvAllowed(envVar, task) {
+		return true
+	}
+	return pocWorkerWorkspaceOrGitEnvAllowed(envVar, task)
+}
+
+func pocWorkerTaskMetaEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 	switch envVar.Name {
 	case workerenv.TaskName:
 		return envVar.Value == task.Name
@@ -382,17 +388,21 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 	case workerenv.ControllerURL:
 		return envVar.Value != ""
 	case workerenv.TraceParent:
-		want := ""
-		if task.Annotations != nil {
-			want = task.Annotations[labels.AnnotationTraceParent]
-		}
-		return want != "" && envVar.Value == want
+		return task.Annotations != nil && task.Annotations[labels.AnnotationTraceParent] != "" &&
+			envVar.Value == task.Annotations[labels.AnnotationTraceParent]
 	case workerenv.TraceState:
-		want := ""
-		if task.Annotations != nil {
-			want = task.Annotations[labels.AnnotationTraceState]
-		}
-		return want != "" && envVar.Value == want
+		return task.Annotations != nil && task.Annotations[labels.AnnotationTraceState] != "" &&
+			envVar.Value == task.Annotations[labels.AnnotationTraceState]
+	case workerenv.TransactionCredentialAuthorizationEnforced:
+		return envVar.Value == "false" || (task.Spec.Transaction != nil && envVar.Value == repositoryMonitorValidationNetworkGateReady)
+	default:
+		return false
+	}
+}
+
+func pocWorkerWorkspaceOrGitEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
+	ws := effectiveWorkspace(task)
+	switch envVar.Name {
 	case workerenv.GitRepo:
 		return ws != nil && ws.GitRepo != "" && envVar.Value == ws.GitRepo
 	case workerenv.GitBranch:
@@ -401,8 +411,6 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 		return ws != nil && ws.Ref != "" && envVar.Value == ws.Ref
 	case workerenv.WorkspaceSubpath:
 		return ws != nil && ws.SubPath != "" && envVar.Value == ws.SubPath
-	case workerenv.TransactionCredentialAuthorizationEnforced:
-		return envVar.Value == "false" || (task.Spec.Transaction != nil && envVar.Value == repositoryMonitorValidationNetworkGateReady)
 	case "HOME":
 		return envVar.Value == workerHomePath
 	case workerenv.GitConfigCount:
@@ -417,16 +425,42 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
 }
 
 func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
+	hasReadOnlyWorkspace := false
+	hasReadOnlySandbox := false
 	for _, m := range mounts {
 		cleaned := path.Clean(m.MountPath)
-		if cleaned == workspaceRootPath {
-			continue
-		}
-		if strings.HasPrefix(cleaned, workspaceRootPath+"/") {
-			return false
+		switch cleaned {
+		case workspaceRootPath:
+			if !m.ReadOnly {
+				return false
+			}
+			hasReadOnlyWorkspace = true
+		case repositoryMonitorValidationNetworkSandboxMount:
+			if !m.ReadOnly {
+				return false
+			}
+			hasReadOnlySandbox = true
+		default:
+			if strings.HasPrefix(cleaned, workspaceRootPath+"/") {
+				return false
+			}
 		}
 	}
-	return true
+	return hasReadOnlyWorkspace && hasReadOnlySandbox
+}
+
+func pocPodSpecConfinementInitPresent(spec corev1.PodSpec) bool {
+	hasProbe := false
+	hasGate := false
+	for i := range spec.InitContainers {
+		switch spec.InitContainers[i].Name {
+		case repositoryMonitorValidationNetworkProbeContainer:
+			hasProbe = true
+		case repositoryMonitorValidationNetworkGateContainer:
+			hasGate = true
+		}
+	}
+	return hasProbe && hasGate
 }
 
 func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
@@ -462,7 +496,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 		workerMatched = true
 		break
 	}
-	if !workerMatched {
+	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) {
 		return false
 	}
 	ws := effectiveWorkspace(task)
@@ -736,6 +770,65 @@ func (r *RepositoryScanReconciler) ensurePoCVerifyTask(
 	return desired, "", nil
 }
 
+func preflightControllerPoCVerification(
+	scan *corev1alpha1.RepositoryScan,
+	finding *store.Finding,
+	poc *security.ValidationPoC,
+	policyDigest string,
+) *security.ValidationPoCVerification {
+	if problem := validateRepositoryScanPoCExecutionSpec(scan); problem != "" {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusSkipped,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       problem,
+		}
+	}
+	if !pocHarnessAllowed(scan.Spec.PoCExecution, poc.Harness) {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusSkipped,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       fmt.Sprintf("PoC harness %q is not permitted by spec.pocExecution.allowedHarnesses", poc.Harness),
+		}
+	}
+	if !pocCommandMatchesHarness(poc.Harness, poc.Command) ||
+		(strings.TrimSpace(poc.ControlCommand) != "" && !pocCommandMatchesHarness(poc.Harness, poc.ControlCommand)) {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusFailed,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       fmt.Sprintf("PoC command does not match declared harness %q", poc.Harness),
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessPytest) && poc.ExpectedExitCode > 1 {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusFailed,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
+		}
+	}
+	if poc.ExpectedExitCode <= 0 && strings.TrimSpace(poc.ControlCommand) == "" {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusFailed,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "PoC verification requires either expected_exit_code or control_command to avoid accepting arbitrary failures",
+		}
+	}
+	commitSHA := strings.TrimSpace(finding.CommitSHA)
+	if commitSHA == "" || store.ValidateGitObjectID("finding commit", commitSHA) != nil {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusSkipped,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "controller PoC verification requires a valid finding commit SHA",
+		}
+	}
+	return nil
+}
+
 func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
@@ -751,56 +844,10 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 	poc := artifact.PoC
 	policyDigest := pocExecutionPolicyDigest(scan)
-	if problem := validateRepositoryScanPoCExecutionSpec(scan); problem != "" {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusSkipped,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       problem,
-		}, nil
-	}
-	if !pocHarnessAllowed(scan.Spec.PoCExecution, poc.Harness) {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusSkipped,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       fmt.Sprintf("PoC harness %q is not permitted by spec.pocExecution.allowedHarnesses", poc.Harness),
-		}, nil
-	}
-	if !pocCommandMatchesHarness(poc.Harness, poc.Command) ||
-		(strings.TrimSpace(poc.ControlCommand) != "" && !pocCommandMatchesHarness(poc.Harness, poc.ControlCommand)) {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       fmt.Sprintf("PoC command does not match declared harness %q", poc.Harness),
-		}, nil
-	}
-	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessPytest) && poc.ExpectedExitCode > 1 {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
-		}, nil
-	}
-	if poc.ExpectedExitCode <= 0 && strings.TrimSpace(poc.ControlCommand) == "" {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       "PoC verification requires either expected_exit_code or control_command to avoid accepting arbitrary failures",
-		}, nil
+	if rejected := preflightControllerPoCVerification(scan, finding, poc, policyDigest); rejected != nil {
+		return false, rejected, nil
 	}
 	commitSHA := strings.TrimSpace(finding.CommitSHA)
-	if commitSHA == "" || store.ValidateGitObjectID("finding commit", commitSHA) != nil {
-		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusSkipped,
-			Harness:      poc.Harness,
-			PolicyDigest: policyDigest,
-			Reason:       "controller PoC verification requires a valid finding commit SHA",
-		}, nil
-	}
 	image := effectivePoCVerificationImage(scan)
 
 	pocTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhasePoC, commitSHA, image, poc.Command)
