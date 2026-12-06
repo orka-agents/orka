@@ -309,7 +309,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		}
 		baseTriggered := patchVerifyBaseCommandExitedNonZero(baseTask)
 		if plan.fromPoC || plan.expectedBaseExitCode > 0 {
-			baseTriggered = pocCommandTriggered(baseTask, plan.expectedBaseExitCode)
+			baseTriggered = pocCommandTriggered(baseTask, "", plan.expectedBaseExitCode)
 			if baseTriggered {
 				executed, execErr := r.pocTaskWorkerPodExecuted(ctx, baseTask)
 				if execErr != nil {
