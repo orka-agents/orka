@@ -1304,14 +1304,6 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 	}
 	resp := fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}}
 	if failOn != "" {
-		gateFindings := findings
-		if next != "" || filter.Cursor != "" {
-			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
-			if listErr != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
-			}
-			gateFindings = allFindings
-		}
 		gateCtx := security.GateScanContext{
 			RequestedCommit: strings.TrimSpace(c.Query("commit")),
 		}
@@ -1322,6 +1314,21 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
 			latest := runs[0]
 			gateCtx.LatestRun = &latest
+			droppedCap, _, dropErr := h.securityStore.ListDroppedFindings(c.Context(), store.DroppedFindingFilter{
+				Namespace:      namespace,
+				RepositoryScan: scan.Name,
+				ScanRunID:      latest.ID,
+				Layer:          "cap",
+				Limit:          1,
+			})
+			if dropErr != nil {
+				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", dropErr))
+			}
+			gateCtx.CappedFindings = len(droppedCap) > 0
+		}
+		gateFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
+		if listErr != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
 		}
 		resp["gate"] = security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx)
 	}

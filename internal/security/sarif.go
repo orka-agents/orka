@@ -343,6 +343,7 @@ type GateResult struct {
 type GateScanContext struct {
 	RequestedCommit string
 	LatestRun       *store.ScanRun
+	CappedFindings  bool
 }
 
 func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateResult {
@@ -401,6 +402,12 @@ func EvaluateFindingsGateForRun(findings []store.Finding, failOnSeverity string,
 			scanCtx.LatestRun.SkippedSliceCount,
 			scanCtx.LatestRun.SliceCount,
 		)
+		return res
+	}
+	if scanCtx.CappedFindings {
+		res.Passed = false
+		res.State = GateStateIncomplete
+		res.Reason = "latest scan run discarded findings due to the per-run cap"
 		return res
 	}
 	if res.RequestedCommit != "" && !strings.EqualFold(res.EvaluatedCommit, res.RequestedCommit) {

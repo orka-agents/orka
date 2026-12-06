@@ -137,6 +137,14 @@ func assertGateRunStates(t *testing.T) {
 	if gateWrongSHAWithFindings.Passed || gateWrongSHAWithFindings.State != GateStateNotEvaluated {
 		t.Fatalf("EvaluateFindingsGateForRun(mismatch sha with findings) = %#v, want not_evaluated", gateWrongSHAWithFindings)
 	}
+	gateCapped := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111", SliceCount: 2, ReviewedSliceCount: 2},
+		CappedFindings:  true,
+	})
+	if gateCapped.Passed || gateCapped.State != GateStateIncomplete {
+		t.Fatalf("EvaluateFindingsGateForRun(capped) = %#v, want incomplete", gateCapped)
+	}
 	gateClean := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
 		RequestedCommit: "1111111111111111111111111111111111111111",
 		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111", SliceCount: 2, ReviewedSliceCount: 2},
