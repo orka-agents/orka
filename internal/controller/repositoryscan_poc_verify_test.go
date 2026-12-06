@@ -506,6 +506,27 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test ./pkg/auth -run TestPoC" {
 		t.Fatalf("expected PoC-only scan to retain fail->pass PoC plan after no-PoC revalidation, got plans=%#v problem=%q", plans, problem)
 	}
+
+	secondNoPoCArtifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Second revalidation without PoC after tightened policy skipped receipt",
+	}
+	skippedFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(reingestedJSON)}
+	preserveVerifiedPoCAcrossRevalidation(skippedFinding, secondNoPoCArtifact)
+	if secondNoPoCArtifact.PoC == nil || secondNoPoCArtifact.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected prior PoC to be preserved even across poc_skipped receipt, got %#v", secondNoPoCArtifact.PoC)
+	}
+	secondNoPoCArtifact.PoCVerification = preservedValidationPoCVerification(reingestedScan, skippedFinding, secondNoPoCArtifact)
+	secondNoPoCJSON, err := json.Marshal(secondNoPoCArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, problem = effectivePatchVerificationPlans(reingestedScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(secondNoPoCJSON)})
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected tightened policy + second no-PoC revalidation to keep failing closed, got plans=%#v problem=%q", plans, problem)
+	}
 }
 
 func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
