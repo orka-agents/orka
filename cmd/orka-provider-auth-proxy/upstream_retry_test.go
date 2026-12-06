@@ -370,6 +370,91 @@ func TestUpstreamRetryReleasesBufferWhenResponseStarts(t *testing.T) {
 	}
 }
 
+func TestUpstreamRetryWindowSpansAllAttempts(t *testing.T) {
+	var sends atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := sends.Add(1)
+		w.Header().Set("Retry-After", map[int32]string{1: "40", 2: "30"}[n])
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = fmt.Fprintf(w, "send %d", n)
+	}))
+	defer upstream.Close()
+	h := newRetryHarness(t, upstream.URL, 0)
+	var mu sync.Mutex
+	clock := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	h.proxy.upstreamRetry.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	h.proxy.upstreamRetry.sleep = func(_ context.Context, d time.Duration) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		h.delays = append(h.delays, d)
+		clock = clock.Add(d)
+		return true
+	}
+	response := h.serve(retrySecretBody)
+	if sends.Load() != 2 || response.Code != http.StatusTooManyRequests || response.Body.String() != "send 2" || len(h.delays) != 1 {
+		t.Fatalf("sends=%d HTTP=%d body=%q delays=%v, want the second 429 relayed once the window is spent", sends.Load(), response.Code, response.Body.String(), h.delays)
+	}
+}
+
+type failingBody struct{ sent bool }
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if b.sent {
+		return 0, errors.New("client went away")
+	}
+	b.sent = true
+	return copy(p, "partial"), nil
+}
+
+func TestUpstreamRetryReleasesBudgetWhenBodyReadFails(t *testing.T) {
+	for _, length := range []int64{-1, 1024} {
+		t.Run(fmt.Sprintf("length=%d", length), func(t *testing.T) {
+			var sends atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				sends.Add(1)
+			}))
+			defer upstream.Close()
+			h := newRetryHarness(t, upstream.URL, 0)
+			request := httptest.NewRequest(http.MethodPost, "/v1/responses", &failingBody{})
+			request.ContentLength = length
+			request.Header.Set(authorizationHeader, "Bearer "+testSharedProviderToken)
+			response := httptest.NewRecorder()
+			h.proxy.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || sends.Load() != 0 {
+				t.Fatalf("HTTP=%d sends=%d, want a 400 without an upstream send", response.Code, sends.Load())
+			}
+			if used := h.proxy.upstreamRetry.budget.inUse(); used != 0 {
+				t.Fatalf("aborted upload leaked %d buffered bytes", used)
+			}
+		})
+	}
+}
+
+func TestUpstreamRetryCountsOversizedChunkedPrefixUntilClosed(t *testing.T) {
+	h := newRetryHarness(t, "http://upstream.test", 0)
+	request := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(make([]byte, upstreamRetryMaxBodyBytes+10)))
+	request.ContentLength = -1
+	body, retry, err := h.proxy.upstreamRetry.buffer(request, request.Body)
+	if err != nil || retry != nil || body == nil {
+		t.Fatalf("oversized chunked body must stream without retry: err=%v", err)
+	}
+	if used := h.proxy.upstreamRetry.budget.inUse(); used != upstreamRetryMaxBodyBytes {
+		t.Fatalf("buffered prefix counted as %d bytes, want %d until the body is closed", used, upstreamRetryMaxBodyBytes)
+	}
+	if n, _ := io.Copy(io.Discard, body); n != upstreamRetryMaxBodyBytes+10 {
+		t.Fatalf("streamed %d bytes", n)
+	}
+	_ = body.Close()
+	_ = body.Close()
+	if used := h.proxy.upstreamRetry.budget.inUse(); used != 0 {
+		t.Fatalf("budget in use after close: %d", used)
+	}
+}
+
 func TestUpstreamRetryAfterParsing(t *testing.T) {
 	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

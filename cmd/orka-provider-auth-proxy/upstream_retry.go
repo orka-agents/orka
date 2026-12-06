@@ -161,8 +161,7 @@ func (u *upstreamRetry) buffer(r *http.Request, body io.ReadCloser) (io.ReadClos
 		return nil, nil, err
 	}
 	if int64(len(data)) > reserve {
-		u.budget.release(reserve)
-		return &prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(data), body), Closer: body}, nil, nil
+		return &prefixedReadCloser{Reader: io.MultiReader(bytes.NewReader(data), body), body: body, release: func() { u.budget.release(reserve) }}, nil, nil
 	}
 	_ = body.Close()
 	u.budget.release(reserve - int64(len(data)))
@@ -171,7 +170,14 @@ func (u *upstreamRetry) buffer(r *http.Request, body io.ReadCloser) (io.ReadClos
 
 type prefixedReadCloser struct {
 	io.Reader
-	io.Closer
+	body    io.Closer
+	release func()
+	once    sync.Once
+}
+
+func (p *prefixedReadCloser) Close() error {
+	p.once.Do(p.release)
+	return p.body.Close()
 }
 
 func (p *providerAuthProxy) sendWithRetry(request *http.Request, body *retryableBody) (*http.Response, error) {

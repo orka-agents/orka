@@ -231,9 +231,16 @@ attempt, status and delay, and never the request.
 To resend a request, the proxy keeps its body in memory until the response
 starts. It doesn't hold a body larger than 4 MiB, and `bufferBytes` (default
 32 MiB, a quarter of the default memory limit) caps the total held across all
-in-flight requests. A request that doesn't fit streams through as before,
-without a retry. Raise `bufferBytes` together with
+in-flight requests. A chunked body found to be larger keeps its first 4 MiB
+counted until it has been sent. A request that doesn't fit streams through as
+before, without a retry. Raise `bufferBytes` together with
 `providerProxy.resources.limits.memory`.
+
+A request waiting to retry keeps its slot under `--max-concurrent-requests`
+(`ORKA_PROVIDER_AUTH_PROXY_MAX_CONCURRENT_REQUESTS`, default 32). While the
+provider is throttling, waiting requests can fill every slot, and the proxy
+then answers new requests with its own 429 without sending them. Size the
+limit for the number of concurrent sessions you expect to be throttled.
 
 Requests that carry a qualified Codex challenge are never retried here, so
 the session proxy stays their only retry owner.
