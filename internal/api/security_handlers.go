@@ -1323,14 +1323,14 @@ func (h *Handlers) evaluateSecurityFindingsGate(
 	gateCtx := security.GateScanContext{
 		RequestedCommit: requestedCommit,
 	}
-	runs, _, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, "")
+	runs, nextCursor, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, "")
 	if runErr != nil {
 		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
 	}
 	if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
 		latest := runs[0]
 		gateCtx.LatestRun = &latest
-		capped, capErr := h.scanRunChainHasCapDiagnostics(ctx, namespace, scan, runs)
+		capped, capErr := h.scanRunChainHasCapDiagnostics(ctx, namespace, scan, runs, nextCursor)
 		if capErr != nil {
 			return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", capErr))
 		}
@@ -1348,31 +1348,48 @@ func (h *Handlers) scanRunChainHasCapDiagnostics(
 	ctx context.Context,
 	namespace string,
 	scan *corev1alpha1.RepositoryScan,
-	runs []store.ScanRun,
+	initialPage []store.ScanRun,
+	initialCursor string,
 ) (bool, error) {
-	for i := range runs {
-		run := &runs[i]
-		if !security.ScanRunMatchesRepositoryScan(run, scan) {
-			break
+	page := initialPage
+	cursor := initialCursor
+	for {
+		for i := range page {
+			run := &page[i]
+			if !security.ScanRunMatchesRepositoryScan(run, scan) {
+				return false, nil
+			}
+			phase := strings.ToLower(strings.TrimSpace(run.Phase))
+			if phase != "succeeded" {
+				continue
+			}
+			droppedCap, _, err := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
+				Namespace:      namespace,
+				RepositoryScan: scan.Name,
+				ScanRunID:      run.ID,
+				Layer:          "cap",
+				Limit:          1,
+			})
+			if err != nil {
+				return false, err
+			}
+			if len(droppedCap) > 0 {
+				return true, nil
+			}
+			if run.SkippedSliceCount == 0 && (run.SliceCount == 0 || run.ReviewedSliceCount >= run.SliceCount) {
+				return false, nil
+			}
 		}
-		droppedCap, _, err := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
-			Namespace:      namespace,
-			RepositoryScan: scan.Name,
-			ScanRunID:      run.ID,
-			Layer:          "cap",
-			Limit:          1,
-		})
+		if cursor == "" {
+			return false, nil
+		}
+		nextPage, nextCursor, err := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, cursor)
 		if err != nil {
 			return false, err
 		}
-		if len(droppedCap) > 0 {
-			return true, nil
-		}
-		if run.SkippedSliceCount == 0 {
-			return false, nil
-		}
+		page = nextPage
+		cursor = nextCursor
 	}
-	return false, nil
 }
 
 func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {
