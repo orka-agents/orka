@@ -1701,6 +1701,36 @@ func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartiti
 	if _, ok := cov.files["pkg/manual_partial.go"]; !ok {
 		t.Fatalf("expected file covered only by changed-only review to remain unresolved: %+v", cov.files)
 	}
+
+	laterReview := time.Now().UTC().Add(time.Hour)
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_old_partition_failed_skipped_later",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-1-old",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(failed) error = %v", err)
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_replacement_then_skipped",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-2-new",
+		Status:         reviewSliceStatusSkipped,
+		LastReviewedAt: &laterReview,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(skipped) error = %v", err)
+	}
+	cov, err = reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage(after skip) error = %v", err)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed_skipped_later"]; ok {
+		t.Fatalf("expected skipped slice with newer LastReviewedAt to preserve coverage: %+v", cov.ids)
+	}
 }
 
 func TestIngestMapperTaskRecoverySliceClearsChangedOnlyGuidance(t *testing.T) {

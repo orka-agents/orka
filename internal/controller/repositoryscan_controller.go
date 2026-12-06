@@ -5281,10 +5281,48 @@ func reviewedSliceSupersedesUnresolved(reviewed reviewedFileCoverage, unresolved
 		}
 		return reviewed.runOrder > unresolvedOrder
 	}
-	if unresolved.LastScanRunID != "" {
-		return false
+	if !reviewed.reviewedAt.IsZero() && reviewed.reviewedAt.After(unresolved.UpdatedAt) {
+		return true
 	}
-	return reviewed.reviewedAt.After(unresolved.UpdatedAt)
+	return false
+}
+
+func recordReviewedSliceCoverage(
+	reviewedFiles map[string]reviewedFileCoverage,
+	slice store.ReviewSlice,
+	lineageOrder map[string]int,
+) {
+	if slice.Status == reviewSliceStatusSkipped && (slice.LastReviewedAt == nil || slice.LastReviewedAt.IsZero()) {
+		return
+	}
+	if len(slice.ChangedFiles) > 0 || len(slice.ChangedLineRanges) > 0 {
+		return
+	}
+	runOrder := 0
+	if slice.LastScanRunID != "" {
+		var ok bool
+		runOrder, ok = lineageOrder[slice.LastScanRunID]
+		if !ok {
+			return
+		}
+		if slice.Status == reviewSliceStatusSkipped {
+			runOrder = 0
+		}
+	}
+	cov := reviewedFileCoverage{
+		runOrder:   runOrder,
+		reviewedAt: sliceReviewedTimestamp(slice),
+	}
+	for _, f := range slice.OwnedFiles {
+		normalized := normalizeRepoPath(f.Path)
+		if normalized == "" {
+			continue
+		}
+		prev, exists := reviewedFiles[normalized]
+		if !exists || cov.runOrder > prev.runOrder || (cov.runOrder == prev.runOrder && cov.reviewedAt.After(prev.reviewedAt)) {
+			reviewedFiles[normalized] = cov
+		}
+	}
 }
 
 func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Context, scan *corev1alpha1.RepositoryScan) (failedSliceCoverage, error) {
@@ -5312,32 +5350,8 @@ func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Con
 		for i := range page {
 			slice := page[i]
 			switch slice.Status {
-			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
-				if len(slice.ChangedFiles) > 0 || len(slice.ChangedLineRanges) > 0 {
-					continue
-				}
-				runOrder := 0
-				if slice.LastScanRunID != "" {
-					var ok bool
-					runOrder, ok = lineageOrder[slice.LastScanRunID]
-					if !ok {
-						continue
-					}
-				}
-				cov := reviewedFileCoverage{
-					runOrder:   runOrder,
-					reviewedAt: sliceReviewedTimestamp(slice),
-				}
-				for _, f := range slice.OwnedFiles {
-					normalized := normalizeRepoPath(f.Path)
-					if normalized == "" {
-						continue
-					}
-					prev, exists := reviewedFiles[normalized]
-					if !exists || cov.runOrder > prev.runOrder || (cov.runOrder == prev.runOrder && cov.reviewedAt.After(prev.reviewedAt)) {
-						reviewedFiles[normalized] = cov
-					}
-				}
+			case reviewSliceStatusReviewed, reviewSliceStatusCompleted, reviewSliceStatusSkipped:
+				recordReviewedSliceCoverage(reviewedFiles, slice, lineageOrder)
 			case reviewSliceStatusFailed, reviewSliceStatusPending:
 				if slice.LastScanRunID != "" {
 					if _, ok := lineageOrder[slice.LastScanRunID]; !ok {
