@@ -97,7 +97,11 @@ func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *stor
 			return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
 		}
 	}
-	return cmd, controlCmd, artifact.PoC.ExpectedExitCode, "", true
+	expectedExitCode = artifact.PoC.ExpectedExitCode
+	if strings.EqualFold(strings.TrimSpace(artifact.PoC.Harness), security.PoCHarnessPytest) && expectedExitCode <= 0 {
+		expectedExitCode = 1
+	}
+	return cmd, controlCmd, expectedExitCode, "", true
 }
 
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
