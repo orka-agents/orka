@@ -20,6 +20,12 @@ type DistilledRule struct {
 
 var safeSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,3}$`)
 
+const (
+	maxVariantTitleBytes    = 160
+	maxVariantCategoryBytes = 120
+	maxVariantRootBytes     = 1000
+)
+
 func BuildVariantInvestigation(finding *store.Finding) (SecurityInvestigation, bool) {
 	if finding == nil {
 		return SecurityInvestigation{}, false
@@ -33,13 +39,16 @@ func BuildVariantInvestigation(finding *store.Finding) (SecurityInvestigation, b
 	if LooksLikeSecret(title) || LooksLikeSecret(category) || LooksLikeSecret(rootCause) || LooksLikeSecret(finding.FilePath) {
 		return SecurityInvestigation{}, false
 	}
+	shortTitle := truncateUTF8(title, maxVariantTitleBytes)
+	shortCategory := truncateUTF8(category, maxVariantCategoryBytes)
+	shortRootCause := truncateUTF8(rootCause, maxVariantRootBytes)
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Hunt for sibling variants of confirmed finding %q (%s).", title, finding.ID))
-	if category != "" {
-		parts = append(parts, fmt.Sprintf("Vulnerability class: %s.", category))
+	parts = append(parts, fmt.Sprintf("Hunt for sibling variants of confirmed finding %q (%s).", shortTitle, finding.ID))
+	if shortCategory != "" {
+		parts = append(parts, fmt.Sprintf("Vulnerability class: %s.", shortCategory))
 	}
-	if rootCause != "" {
-		parts = append(parts, fmt.Sprintf("Root cause pattern: %s.", rootCause))
+	if shortRootCause != "" {
+		parts = append(parts, fmt.Sprintf("Root cause pattern: %s.", shortRootCause))
 	}
 	if finding.FilePath != "" {
 		parts = append(parts, fmt.Sprintf("Original instance: %s:%d. Search all sibling handlers, controllers, and call sites across the repository for the same missing control or unsafe sink.", finding.FilePath, finding.Line))

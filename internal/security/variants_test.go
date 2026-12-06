@@ -44,6 +44,25 @@ func TestBuildVariantInvestigation(t *testing.T) {
 	if _, ok := BuildVariantInvestigation(secretFinding); ok {
 		t.Fatal("expected BuildVariantInvestigation to reject credential-shaped text")
 	}
+
+	longFinding := &store.Finding{
+		ID:        "fnd_long",
+		Title:     strings.Repeat("A", 3000),
+		Category:  strings.Repeat("B", 3000),
+		RootCause: "UNIQUE_ROOT_CAUSE_MISSING_AUTHZ_CHECK",
+		FilePath:  "internal/api/handler.go",
+		Line:      42,
+	}
+	longInv, ok := BuildVariantInvestigation(longFinding)
+	if !ok {
+		t.Fatal("expected BuildVariantInvestigation to succeed for long title/category")
+	}
+	if !strings.Contains(longInv.Question, "UNIQUE_ROOT_CAUSE_MISSING_AUTHZ_CHECK") {
+		t.Fatalf("expected root cause pattern to survive long title/category, got: %q", longInv.Question)
+	}
+	if !strings.Contains(longInv.Question, "internal/api/handler.go:42") {
+		t.Fatalf("expected original instance location to survive long title/category, got: %q", longInv.Question)
+	}
 }
 
 func TestDistillFindingRule(t *testing.T) {
