@@ -289,7 +289,7 @@ func pocCommandMatchesHarness(harness, command string) bool {
 	}
 	switch strings.ToLower(strings.TrimSpace(harness)) {
 	case security.PoCHarnessGoTest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~#\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
@@ -298,7 +298,7 @@ func pocCommandMatchesHarness(harness, command string) bool {
 		}
 		return goTestArgsAllowed(fields[2:])
 	case security.PoCHarnessPytest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~#\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
