@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +123,41 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 		MaxBytes:       maxBytes,
 	}); err != nil {
 		return fmt.Errorf("%w: apply workspace delta: %w", errValidationDeltaUnavailable, err)
+	}
+	if err := refreshWorkspaceGitIndex(ctx, targetRoot); err != nil {
+		return fmt.Errorf("%w: refresh workspace git index: %w", errValidationDeltaUnavailable, err)
+	}
+	return nil
+}
+
+func refreshWorkspaceGitIndex(ctx context.Context, targetRoot string) error {
+	if _, err := os.Stat(filepath.Join(targetRoot, ".git")); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	cmd := exec.CommandContext(
+		ctx,
+		"git",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.fsmonitor=false",
+		"-c", "core.autocrlf=false",
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.clean=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "safe.directory="+targetRoot,
+		"-C", targetRoot,
+		"add", "--all", "--force", "--", ".",
+	)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_TERMINAL_PROMPT=0",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

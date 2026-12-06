@@ -73,6 +73,14 @@ var (
 		labels.LabelAHPTurn,
 	}
 
+	controllerManagedSecurityLabelKeys = []string{
+		labels.LabelSecurityMode,
+		labels.LabelSecurityStage,
+		labels.LabelSecurityTarget,
+		labels.LabelSecurityScanID,
+		labels.LabelSecurityFindingID,
+	}
+
 	controllerManagedTaskAnnotationKeys = []string{
 		labels.AnnotationCancelRequested,
 		labels.AnnotationParentTaskUID,
@@ -83,6 +91,11 @@ var (
 		labels.AnnotationContinuationOfUID,
 		labels.AnnotationContinuationIndex,
 		labels.AnnotationContinuationChainDeadline,
+		labels.AnnotationValidationDeltaDigest,
+		labels.AnnotationValidationDeltaSize,
+		labels.AnnotationValidationDeltaRelativeRoot,
+		labels.AnnotationValidationDeltaRequestDigest,
+		labels.AnnotationValidationDeltaCapabilitySecret,
 	}
 )
 
@@ -270,6 +283,7 @@ func presentTaskProvenanceFields(task *corev1alpha1.Task, workerTrusted bool) []
 		fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, managedTransactionLabelKeys)...)
 		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, managedTransactionAnnotationKeys)...)
 	}
+	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedSecurityLabelKeys)...)
 	fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataLabels, task.Labels)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataAnnotations, task.Annotations)...)
@@ -291,6 +305,7 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	}
 	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedTaskLabelKeys)...)
+	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedSecurityLabelKeys)...)
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels)...)
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations)...)
 	return fields
