@@ -14,6 +14,11 @@ func TestMapRepositoryCoversLanguagesAndOperationalSurfaces(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "internal/api/handler.go", "package api\n")
 	writeFile(t, root, "internal/api/handler_test.go", "package api\n")
+	writeFile(t, root, "crates/hyperlight-host/Cargo.toml", "[package]\nname = \"hyperlight-host\"\n")
+	writeFile(t, root, "crates/hyperlight-host/src/lib.rs", "pub fn boot() {}\n")
+	writeFile(t, root, "crates/hyperlight-host/src/mem/layout.rs", "pub fn map() {}\n")
+	writeFile(t, root, "crates/hyperlight-host/tests/isolation.rs", "#[test] fn t() {}\n")
+	writeFile(t, root, "cguest/entry.c", "int main(void) { return 0; }\n")
 	writeFile(t, root, "ui/package.json", `{"scripts":{"test":"vitest","lint":"eslint .","build":"vite build"}}`)
 	writeFile(t, root, "ui/src/app.tsx", "export function App() { return null }\n")
 	writeFile(t, root, "service/pyproject.toml", "[project]\nname='svc'\n")
@@ -36,15 +41,38 @@ func TestMapRepositoryCoversLanguagesAndOperationalSurfaces(t *testing.T) {
 	}
 	for _, want := range []string{
 		"deterministic-go-package",
+		"deterministic-rust-crate",
 		"deterministic-node-package",
 		"deterministic-python-package",
 		"deterministic-workflows",
 		"deterministic-scripts",
 		"deterministic-config",
+		"deterministic-generic-directory",
 	} {
 		if !sources[want] {
 			t.Fatalf("sources = %#v, want %s", sources, want)
 		}
+	}
+	var rustSliceFound, cSliceFound, rbSliceFound bool
+	for _, slice := range got {
+		if slice.Source == "deterministic-rust-crate" && slice.Title == "Rust crate crates/hyperlight-host" {
+			rustSliceFound = true
+			if len(slice.OwnedFiles) != 2 || len(slice.Tests) != 1 {
+				t.Fatalf("unexpected rust crate slice: owned=%#v tests=%#v", slice.OwnedFiles, slice.Tests)
+			}
+			if !slices.Contains(slice.Tags, "language:rust") {
+				t.Fatalf("rust crate slice missing language:rust tag: %#v", slice.Tags)
+			}
+		}
+		if slice.Source == "deterministic-generic-directory" && slice.Title == "Source group cguest" {
+			cSliceFound = true
+		}
+		if slice.Source == "deterministic-generic-directory" && slice.Title == "Source group misc" {
+			rbSliceFound = true
+		}
+	}
+	if !rustSliceFound || !cSliceFound || !rbSliceFound {
+		t.Fatalf("expected rust=%v c=%v rb=%v slices to be discovered; slices=%#v", rustSliceFound, cSliceFound, rbSliceFound, got)
 	}
 }
 

@@ -32,6 +32,25 @@ type MapperOptions struct {
 
 const (
 	extGo               = ".go"
+	extRust             = ".rs"
+	extC                = ".c"
+	extHeader           = ".h"
+	extCPP              = ".cpp"
+	extCC               = ".cc"
+	extCXX              = ".cxx"
+	extHPP              = ".hpp"
+	extHH               = ".hh"
+	extHXX              = ".hxx"
+	extASM              = ".s"
+	extWIT              = ".wit"
+	extCSharp           = ".cs"
+	extJava             = ".java"
+	extKotlin           = ".kt"
+	extRuby             = ".rb"
+	extPHP              = ".php"
+	extSwift            = ".swift"
+	extScala            = ".scala"
+	extZig              = ".zig"
 	extTS               = ".ts"
 	extTSX              = ".tsx"
 	extJS               = ".js"
@@ -47,6 +66,7 @@ const (
 	extJSON             = ".json"
 	packageJSONFile     = "package.json"
 	goModFile           = "go.mod"
+	cargoTomlFile       = "Cargo.toml"
 	pyprojectFile       = "pyproject.toml"
 	requirementsTxtFile = "requirements.txt"
 
@@ -64,6 +84,7 @@ func MapRepository(root string, opts MapperOptions) ([]store.ReviewSlice, error)
 
 	builder := newSliceBuilder(opts.RepositoryScan)
 	addGoSlices(builder, files)
+	addRustSlices(builder, files)
 	addNodeSlices(builder, root, files)
 	addPythonSlices(builder, files)
 	addWorkflowAndScriptSlices(builder, files)
@@ -177,7 +198,9 @@ func likelySecretDirName(name string) bool {
 
 func isSourceCodePath(rel string) bool {
 	switch strings.ToLower(path.Ext(rel)) {
-	case extGo, extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh:
+	case extGo, extRust, extC, extHeader, extCPP, extCC, extCXX, extHPP, extHH, extHXX,
+		extASM, extWIT, extCSharp, extJava, extKotlin, extRuby, extPHP, extSwift, extScala, extZig,
+		extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh:
 		return true
 	default:
 		return false
@@ -186,17 +209,19 @@ func isSourceCodePath(rel string) bool {
 
 func isReviewableFile(rel string) bool {
 	name := path.Base(rel)
-	if name == "package-lock.json" || name == "yarn.lock" || name == "pnpm-lock.yaml" || name == "bun.lock" {
+	if name == "package-lock.json" || name == "yarn.lock" || name == "pnpm-lock.yaml" || name == "bun.lock" || name == "Cargo.lock" {
 		return false
 	}
+	if isSourceCodePath(rel) {
+		return true
+	}
 	switch strings.ToLower(path.Ext(rel)) {
-	case extGo, extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh,
-		extYAML, extYML, extJSON, ".toml", ".cfg":
+	case extYAML, extYML, extJSON, ".toml", ".cfg":
 		return true
 	}
 	switch name {
 	case "Dockerfile", "Containerfile", "Makefile", "Taskfile.yml", "Taskfile.yaml", goModFile, "go.sum",
-		packageJSONFile, pyprojectFile, "setup.py", "setup.cfg", requirementsTxtFile:
+		cargoTomlFile, packageJSONFile, pyprojectFile, "setup.py", "setup.cfg", requirementsTxtFile:
 		return true
 	default:
 		return false
@@ -337,6 +362,133 @@ func fileRef(file repoFile, reason string) store.ReviewSliceFile {
 
 func testRef(file repoFile, command string) store.ReviewSliceTest {
 	return store.ReviewSliceTest{Path: file.Path, Command: command}
+}
+
+func addRustSlices(builder *sliceBuilder, files []repoFile) {
+	crateRoots := rustCrateRoots(files)
+	byCrate := map[string][]repoFile{}
+	for _, file := range files {
+		if file.Ext != extRust {
+			continue
+		}
+		crateDir := nearestParentDir(file.Dir, crateRoots)
+		if crateDir == "" {
+			crateDir = file.Dir
+		}
+		byCrate[crateDir] = append(byCrate[crateDir], file)
+	}
+	for crateDir, crateFiles := range byCrate {
+		addRustCrateSlice(builder, crateDir, crateFiles, files)
+	}
+}
+
+func rustCrateRoots(files []repoFile) map[string]struct{} {
+	roots := map[string]struct{}{}
+	for _, file := range files {
+		if file.Name == cargoTomlFile {
+			roots[file.Dir] = struct{}{}
+		}
+	}
+	return roots
+}
+
+func nearestParentDir(dir string, candidates map[string]struct{}) string {
+	cur := dir
+	for {
+		if _, ok := candidates[cur]; ok {
+			return cur
+		}
+		if cur == "." || cur == "/" || cur == "" {
+			return ""
+		}
+		parent := path.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
+}
+
+func isRustTestFile(crateDir string, file repoFile) bool {
+	rel := file.Path
+	if crateDir != "." {
+		rel = strings.TrimPrefix(file.Path, crateDir+"/")
+	}
+	if strings.HasPrefix(rel, "tests/") || strings.HasPrefix(rel, "benches/") || strings.HasPrefix(rel, "examples/") {
+		return true
+	}
+	return strings.HasSuffix(file.Name, "_test.rs") || strings.HasSuffix(file.Name, "_tests.rs")
+}
+
+func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFiles []repoFile) {
+	owned := []store.ReviewSliceFile{}
+	entrypoints := []store.ReviewSliceFile{}
+	contextFiles := []store.ReviewSliceFile{}
+	tests := []store.ReviewSliceTest{}
+	testCmd := "cargo test"
+	if crateDir != "." {
+		testCmd = "cargo test --manifest-path " + path.Join(crateDir, cargoTomlFile)
+	}
+	for _, file := range crateFiles {
+		if isRustTestFile(crateDir, file) {
+			contextFiles = append(contextFiles, fileRef(file, "crate test"))
+			tests = append(tests, testRef(file, testCmd))
+			continue
+		}
+		ref := fileRef(file, "rust crate source")
+		owned = append(owned, ref)
+		if file.Name == "lib.rs" || file.Name == "main.rs" || file.Name == "build.rs" {
+			entrypoints = append(entrypoints, ref)
+		}
+	}
+	if len(owned) == 0 {
+		return
+	}
+	for _, file := range allFiles {
+		if file.Dir == crateDir && file.Name == cargoTomlFile {
+			contextFiles = append(contextFiles, fileRef(file, "crate manifest"))
+		}
+	}
+	if len(entrypoints) == 0 {
+		entrypoints = []store.ReviewSliceFile{owned[0]}
+	}
+	titleDir := crateDir
+	if titleDir == "." {
+		titleDir = "root"
+	}
+	builder.add(store.ReviewSlice{
+		Source:          "deterministic-rust-crate",
+		Title:           "Rust crate " + titleDir,
+		Summary:         "Rust crate source, entrypoints, and tests.",
+		Kind:            "package",
+		Entrypoints:     entrypoints,
+		OwnedFiles:      owned,
+		ContextFiles:    contextFiles,
+		Tests:           dedupeTests(tests),
+		Tags:            []string{"language:rust", "project-root:" + crateDir},
+		TrustBoundaries: rustTrustBoundaries(crateFiles),
+		Confidence:      "high",
+	})
+}
+
+func rustTrustBoundaries(files []repoFile) []string {
+	boundaries := map[string]struct{}{}
+	for _, file := range files {
+		lower := strings.ToLower(file.Path)
+		switch {
+		case strings.Contains(lower, "hypervisor"), strings.Contains(lower, "sandbox"), strings.Contains(lower, "guest"), strings.Contains(lower, "vm"):
+			boundaries["isolation"] = struct{}{}
+		case strings.Contains(lower, "ffi"), strings.Contains(lower, "unsafe"), strings.Contains(lower, "mem"), strings.Contains(lower, "snapshot"):
+			boundaries["memory-safety"] = struct{}{}
+		case strings.Contains(lower, "api"), strings.Contains(lower, "http"), strings.Contains(lower, "net"):
+			boundaries["network"] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(boundaries))
+	for boundary := range boundaries {
+		out = append(out, boundary)
+	}
+	return out
 }
 
 func addGoSlices(builder *sliceBuilder, files []repoFile) {
@@ -626,7 +778,7 @@ func addConfigSlices(builder *sliceBuilder, files []repoFile) {
 	owned := []store.ReviewSliceFile{}
 	for _, file := range files {
 		switch file.Name {
-		case "Dockerfile", "Containerfile", "Makefile", "go.mod", packageJSONFile, pyprojectFile, requirementsTxtFile:
+		case "Dockerfile", "Containerfile", "Makefile", "go.mod", cargoTomlFile, packageJSONFile, pyprojectFile, requirementsTxtFile:
 			owned = append(owned, fileRef(file, "security-relevant config"))
 		}
 	}
@@ -680,7 +832,9 @@ func addGenericFallbackSlices(builder *sliceBuilder, files []repoFile) {
 
 func genericSourceExtension(ext string) bool {
 	switch ext {
-	case extGo, extTS, extTSX, extJS, extJSX, extPython, extShell, extYAML, extYML:
+	case extGo, extRust, extC, extHeader, extCPP, extCC, extCXX, extHPP, extHH, extHXX,
+		extASM, extWIT, extCSharp, extJava, extKotlin, extRuby, extPHP, extSwift, extScala, extZig,
+		extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh, extYAML, extYML:
 		return true
 	default:
 		return false
