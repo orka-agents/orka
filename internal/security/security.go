@@ -792,6 +792,9 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("Use status=skipped when the environment or safety constraints prevent meaningful validation.\n")
 	if scan != nil && scan.Spec.PoCExecution != nil {
 		prompt.WriteString("When status=validated and a deterministic command can reproduce the issue on the pinned commit, include validation.poc with harness (go-test, pytest, or sh), command (must exit non-zero on the vulnerable commit), and at least one of control_command (must exit 0 for a benign control) or expected_exit_code (1-124; pytest requires expected_exit_code=1 if set). Orka will replay it independently in an egress-denied container.\n")
+		if scan.Spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name) != "" {
+			prompt.WriteString("An isolated sandbox execution workspace is attached; inspect the read-only checkout and return a minimal reproducer in validation.poc for clean controller replay.\n")
+		}
 	}
 	prompt.WriteString("If you create additional evidence or transcript artifacts, reference them in the evidence array.\n")
 	return prompt.String()
@@ -994,7 +997,17 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 			default:
 				section("**Verification status:**", "Controller verification pending; fix behavior is not yet verified.")
 			}
-			if cmd := strings.TrimSpace(summary.ControllerVerification.Command); cmd != "" {
+			if len(summary.ControllerVerification.Steps) > 0 {
+				var steps strings.Builder
+				for _, step := range summary.ControllerVerification.Steps {
+					mode := "patched-only"
+					if step.RequireFailBeforePass {
+						mode = "fail->pass"
+					}
+					fmt.Fprintf(&steps, "- `%s` (%s, %s)\n", strings.TrimSpace(step.Command), mode, strings.TrimSpace(step.Status))
+				}
+				section("**Controller verification steps:**", steps.String())
+			} else if cmd := strings.TrimSpace(summary.ControllerVerification.Command); cmd != "" {
 				section("**Controller verification command:**", "`"+cmd+"`")
 			}
 		} else if len(summary.TestsRun) > 0 {

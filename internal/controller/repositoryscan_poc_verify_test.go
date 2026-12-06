@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -436,6 +437,248 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 		t.Fatal("expected nonempty expected_signal to be rejected until supported")
 	}
 	_ = corev1.Pod{}
+}
+
+func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "poc-handoff", Namespace: "default", UID: types.UID("poc-handoff-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image: testPatchVerificationImage,
+				SandboxWorkspaceClassRef: &corev1alpha1.WorkspaceClassReference{
+					Name: "gvisor-sandbox",
+				},
+			},
+		},
+	}
+	execSpec := repositoryScanValidationExecution(scan)
+	if execSpec == nil || execSpec.Workspace == nil || execSpec.Workspace.ClassRef == nil || execSpec.Workspace.ClassRef.Name != "gvisor-sandbox" {
+		t.Fatalf("repositoryScanValidationExecution() = %#v, want gvisor-sandbox classRef", execSpec)
+	}
+
+	valJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessGoTest,
+			Command:          "go test ./pkg/auth -run TestPoC",
+			ExpectedExitCode: 42,
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessGoTest,
+			CommitSHA:    strings.Repeat("a", 40),
+			PolicyDigest: pocExecutionPolicyDigest(scan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := &store.Finding{ID: "fnd-1", ValidationJSON: string(valJSON)}
+	plans, problem := effectivePatchVerificationPlans(scan, finding)
+	if problem != "" || len(plans) != 1 || !plans[0].requireFailBeforePass || !plans[0].fromPoC || plans[0].image != testPatchVerificationImage || plans[0].command != "go test ./pkg/auth -run TestPoC" || plans[0].expectedBaseExitCode != 42 {
+		t.Fatalf("effectivePatchVerificationPlans() = (%#v, problem=%q), want single PoC plan with expected exit 42", plans, problem)
+	}
+
+	scan.Spec.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Image:                 testPatchVerificationImage,
+		Command:               "go test ./...",
+		RequireFailBeforePass: false,
+	}
+	plans, problem = effectivePatchVerificationPlans(scan, finding)
+	if problem != "" || len(plans) != 2 {
+		t.Fatalf("effectivePatchVerificationPlans(both) = (%#v, problem=%q), want both operator patchVerification and PoC plans", plans, problem)
+	}
+	if plans[0].command != "go test ./..." || plans[1].command != "go test ./pkg/auth -run TestPoC" || plans[1].expectedBaseExitCode != 42 {
+		t.Fatalf("unexpected combined plans: %#v", plans)
+	}
+
+	tightened := scan.DeepCopy()
+	tightened.Spec.PoCExecution.AllowedHarnesses = []string{security.PoCHarnessPytest}
+	plans, problem = effectivePatchVerificationPlans(tightened, finding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected tightened allowedHarnesses to fail closed with a policy error, got plans=%#v problem=%q", plans, problem)
+	}
+
+	timeoutChanged := scan.DeepCopy()
+	timeoutChanged.Spec.PatchVerification = nil
+	timeoutChanged.Spec.PoCExecution.Timeout = &metav1.Duration{Duration: 6 * time.Minute}
+	plans, problem = effectivePatchVerificationPlans(timeoutChanged, finding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected stale PoC policy digest to fail closed instead of silently dropping gate, got plans=%#v problem=%q", plans, problem)
+	}
+
+	assertPoCRevalidationPreservesGate(t, scan, tightened, valJSON)
+
+	whitespaceScan := scan.DeepCopy()
+	whitespaceScan.Spec.PoCExecution.SandboxWorkspaceClassRef = &corev1alpha1.WorkspaceClassReference{Name: "   "}
+	wsExec := repositoryScanValidationExecution(whitespaceScan)
+	if wsExec == nil || wsExec.Workspace == nil || wsExec.Workspace.ClassRef == nil || wsExec.Workspace.ClassRef.Name != "" {
+		t.Fatalf("expected whitespace sandboxWorkspaceClassRef to remain explicit so admission rejects it, got %#v", wsExec)
+	}
+
+	extScheme := repositoryMonitorValidationRuntimeScheme(t)
+	extAgent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ext-validator", Namespace: scan.Namespace},
+		Spec: corev1alpha1.AgentSpec{
+			Runtime: &corev1alpha1.AgentCLIRuntime{
+				RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "ext-runtime"},
+			},
+		},
+	}
+	extClient := fake.NewClientBuilder().WithScheme(extScheme).WithObjects(extAgent).Build()
+	extReconciler := &RepositoryScanReconciler{Client: extClient, APIReader: extClient, Scheme: extScheme}
+	if err := extReconciler.validateSandboxWorkspaceValidationAgent(context.Background(), scan.Namespace, corev1alpha1.AgentReference{Name: extAgent.Name}); err == nil {
+		t.Fatal("expected controller validation to reject external runtimeRef with sandboxWorkspaceClassRef")
+	}
+}
+
+func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alpha1.RepositoryScan, valJSON []byte) {
+	t.Helper()
+	reingestedScan := tightened.DeepCopy()
+	reingestedScan.Spec.PatchVerification = nil
+	var reingestedArtifact security.ValidationArtifact
+	if err := json.Unmarshal(valJSON, &reingestedArtifact); err != nil {
+		t.Fatal(err)
+	}
+	reingestedArtifact.PoCVerification = nil
+	reconciler := &RepositoryScanReconciler{}
+	pending, verification, err := reconciler.evaluateControllerPoCVerification(
+		context.Background(),
+		reingestedScan,
+		&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "val-reingest", Namespace: reingestedScan.Namespace}},
+		&store.Finding{ID: "fnd-1", ScanRunID: "run-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)},
+		&reingestedArtifact,
+	)
+	if err != nil || pending || verification == nil || verification.Status != pocVerifyStatusSkipped {
+		t.Fatalf("expected re-ingested validation under tightened allowedHarnesses to produce poc_skipped, got pending=%v verification=%#v err=%v", pending, verification, err)
+	}
+	reingestedArtifact.PoCVerification = verification
+	reingestedJSON, err := json.Marshal(reingestedArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reingestedFinding := &store.Finding{ID: "fnd-1", ValidationJSON: string(reingestedJSON)}
+	plans, problem := effectivePatchVerificationPlans(reingestedScan, reingestedFinding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected poc_skipped receipt after validation re-ingestion to fail closed instead of dropping PoC gate, got plans=%#v problem=%q", plans, problem)
+	}
+
+	noPoCArtifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Re-validated without repeating PoC",
+	}
+	priorVerifiedFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)}
+	preserveVerifiedPoCAcrossRevalidation(priorVerifiedFinding, noPoCArtifact)
+	if noPoCArtifact.PoC == nil || noPoCArtifact.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected controller-verified PoC to be preserved across no-PoC revalidation, got %#v", noPoCArtifact.PoC)
+	}
+	preservedReceipt := preservedValidationPoCVerification(scan, priorVerifiedFinding, noPoCArtifact)
+	if preservedReceipt == nil || preservedReceipt.Status != pocVerifyStatusVerified {
+		t.Fatalf("expected preserved PoC verification receipt across no-PoC revalidation, got %#v", preservedReceipt)
+	}
+	noPoCArtifact.PoCVerification = preservedReceipt
+	noPoCJSON, err := json.Marshal(noPoCArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pocOnlyScan := scan.DeepCopy()
+	pocOnlyScan.Spec.PatchVerification = nil
+	plans, problem = effectivePatchVerificationPlans(pocOnlyScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(noPoCJSON)})
+	if problem != "" || len(plans) != 1 || !plans[0].fromPoC || plans[0].command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected PoC-only scan to retain fail->pass PoC plan after no-PoC revalidation, got plans=%#v problem=%q", plans, problem)
+	}
+
+	secondNoPoCArtifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Second revalidation without PoC after tightened policy skipped receipt",
+	}
+	skippedFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(reingestedJSON)}
+	preserveVerifiedPoCAcrossRevalidation(skippedFinding, secondNoPoCArtifact)
+	if secondNoPoCArtifact.PoC == nil || secondNoPoCArtifact.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected prior PoC to be preserved even across poc_skipped receipt, got %#v", secondNoPoCArtifact.PoC)
+	}
+	secondNoPoCArtifact.PoCVerification = preservedValidationPoCVerification(reingestedScan, skippedFinding, secondNoPoCArtifact)
+	secondNoPoCJSON, err := json.Marshal(secondNoPoCArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, problem = effectivePatchVerificationPlans(reingestedScan, &store.Finding{ID: "fnd-1", ValidationJSON: string(secondNoPoCJSON)})
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected tightened policy + second no-PoC revalidation to keep failing closed, got plans=%#v problem=%q", plans, problem)
+	}
+
+	assertPoCRevalidationAliasAndNonValidatedPreserveGate(t, scan, valJSON)
+}
+
+func assertPoCRevalidationAliasAndNonValidatedPreserveGate(t *testing.T, scan *corev1alpha1.RepositoryScan, valJSON []byte) {
+	t.Helper()
+	aliasNoPoC := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-dup-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Duplicate validated without PoC",
+	}
+	canonicalFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)}
+	dupFinding := &store.Finding{ID: "fnd-dup-1", DuplicateOf: "fnd-1", CommitSHA: strings.Repeat("a", 40)}
+	preserveVerifiedPoCAcrossRevalidation(dupFinding, aliasNoPoC)
+	preserveVerifiedPoCAcrossRevalidation(canonicalFinding, aliasNoPoC)
+	if aliasNoPoC.PoC == nil || aliasNoPoC.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC, got %#v", aliasNoPoC.PoC)
+	}
+	aliasReceipt := preservedValidationPoCVerification(scan, canonicalFinding, aliasNoPoC)
+	if aliasReceipt == nil || aliasReceipt.Status != pocVerifyStatusVerified {
+		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC receipt, got %#v", aliasReceipt)
+	}
+
+	for _, status := range []string{findingValidationStatusSkipped, findingValidationStatusFailed} {
+		nonValidated := &security.ValidationArtifact{
+			Version:   1,
+			FindingID: "fnd-1",
+			Status:    status,
+			Summary:   "Revalidation returned " + status + " without PoC",
+		}
+		preserveVerifiedPoCAcrossRevalidation(canonicalFinding, nonValidated)
+		if nonValidated.PoC == nil || nonValidated.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+			t.Fatalf("expected %s revalidation without PoC to preserve prior PoC, got %#v", status, nonValidated.PoC)
+		}
+	}
+
+	pytestScan := scan.DeepCopy()
+	pytestScan.Spec.PatchVerification = nil
+	pytestScan.Spec.PoCExecution.AllowedHarnesses = []string{security.PoCHarnessPytest}
+	pytestValJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-pytest",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:        security.PoCHarnessPytest,
+			Command:        "pytest -q tests/test_poc.py",
+			ControlCommand: "pytest -q tests/test_ok.py",
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessPytest,
+			CommitSHA:    strings.Repeat("a", 40),
+			PolicyDigest: pocExecutionPolicyDigest(pytestScan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pytestPlans, pytestProblem := effectivePatchVerificationPlans(pytestScan, &store.Finding{ID: "fnd-pytest", ValidationJSON: string(pytestValJSON)})
+	if pytestProblem != "" || len(pytestPlans) != 1 || pytestPlans[0].expectedBaseExitCode != 1 {
+		t.Fatalf("expected omitted pytest expected_exit_code to normalize to 1 for patch replay, got plans=%#v problem=%q", pytestPlans, pytestProblem)
+	}
 }
 
 func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {

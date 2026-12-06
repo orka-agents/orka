@@ -44,6 +44,67 @@ const (
 	pocVerifyMaxTaskNameSize = 63
 )
 
+func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev1alpha1.ExecutionSpec {
+	if scan == nil || scan.Spec.PoCExecution == nil || scan.Spec.PoCExecution.SandboxWorkspaceClassRef == nil {
+		return nil
+	}
+	return &corev1alpha1.ExecutionSpec{
+		Workspace: &corev1alpha1.ExecutionWorkspaceSpec{
+			ClassRef: &corev1alpha1.WorkspaceClassReference{
+				Name: strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name),
+			},
+		},
+	}
+}
+
+func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (command, controlCommand string, expectedExitCode int, problem string, ok bool) {
+	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
+		return "", "", 0, "", false
+	}
+	var artifact security.ValidationArtifact
+	if err := json.Unmarshal([]byte(finding.ValidationJSON), &artifact); err != nil {
+		return "", "", 0, "", false
+	}
+	if artifact.PoC == nil {
+		return "", "", 0, "", false
+	}
+	if artifact.PoCVerification == nil {
+		if scan != nil && scan.Spec.PoCExecution != nil {
+			return "", "", 0, "finding PoC has not been controller-verified under spec.pocExecution; re-validate finding before patching", false
+		}
+		return "", "", 0, "", false
+	}
+	if status := strings.TrimSpace(artifact.PoCVerification.Status); status != pocVerifyStatusVerified {
+		if scan != nil && scan.Spec.PoCExecution != nil {
+			return "", "", 0, fmt.Sprintf("finding PoC verification status is %q (requires %q under spec.pocExecution); re-validate finding before patching", status, pocVerifyStatusVerified), false
+		}
+		return "", "", 0, "", false
+	}
+	cmd := strings.TrimSpace(artifact.PoC.Command)
+	if cmd == "" {
+		return "", "", 0, "", false
+	}
+	controlCmd := strings.TrimSpace(artifact.PoC.ControlCommand)
+	if scan == nil || scan.Spec.PoCExecution == nil {
+		return "", "", 0, "", false
+	}
+	if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
+		return "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
+	}
+	if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
+		return "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
+	}
+	currentDigest := pocExecutionPolicyDigest(scan)
+	if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
+		return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
+	}
+	expectedExitCode = artifact.PoC.ExpectedExitCode
+	if strings.EqualFold(strings.TrimSpace(artifact.PoC.Harness), security.PoCHarnessPytest) && expectedExitCode <= 0 {
+		expectedExitCode = 1
+	}
+	return cmd, controlCmd, expectedExitCode, "", true
+}
+
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 	if scan == nil || scan.Spec.PoCExecution == nil {
 		return ""
@@ -63,22 +124,75 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 	return "sha256:" + hex.EncodeToString(sum[:8])
 }
 
-func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, finding *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
-	if finding == nil || artifact == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
+func preserveVerifiedPoCAcrossRevalidation(source *store.Finding, artifact *security.ValidationArtifact) {
+	if source == nil || artifact == nil || artifact.PoC != nil || strings.TrimSpace(source.ValidationJSON) == "" {
+		return
+	}
+	var prior security.ValidationArtifact
+	if err := json.Unmarshal([]byte(source.ValidationJSON), &prior); err != nil {
+		return
+	}
+	if prior.PoC == nil {
+		return
+	}
+	if prior.PoCVerification != nil && strings.TrimSpace(prior.PoCVerification.CommitSHA) != "" &&
+		strings.TrimSpace(source.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(source.CommitSHA) {
+		return
+	}
+	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(source.ID) &&
+		strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
+		return
+	}
+	copied := *prior.PoC
+	artifact.PoC = &copied
+}
+
+func (r *RepositoryScanReconciler) reconcileValidationPoC(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	task *corev1alpha1.Task,
+	finding *store.Finding,
+	canonical *store.Finding,
+	artifact *security.ValidationArtifact,
+) (bool, error) {
+	preserveVerifiedPoCAcrossRevalidation(finding, artifact)
+	if canonical != nil && canonical != finding {
+		preserveVerifiedPoCAcrossRevalidation(canonical, artifact)
+	}
+	existing := preservedValidationPoCVerification(scan, finding, artifact)
+	if existing == nil && canonical != nil && canonical != finding {
+		existing = preservedValidationPoCVerification(scan, canonical, artifact)
+	}
+	if existing != nil {
+		artifact.PoCVerification = existing
+		return false, nil
+	}
+	pendingPoC, pocVerification, pocErr := r.evaluateControllerPoCVerification(ctx, scan, task, finding, artifact)
+	if pocErr != nil || pendingPoC {
+		return pendingPoC, pocErr
+	}
+	artifact.PoCVerification = pocVerification
+	return false, nil
+}
+
+func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, source *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
+	if source == nil || artifact == nil || strings.TrimSpace(source.ValidationJSON) == "" {
 		return nil
 	}
 	var prior security.ValidationArtifact
-	if err := json.Unmarshal([]byte(finding.ValidationJSON), &prior); err != nil {
+	if err := json.Unmarshal([]byte(source.ValidationJSON), &prior); err != nil {
 		return nil
 	}
 	if prior.PoCVerification == nil || strings.TrimSpace(prior.PoCVerification.Status) == "" {
 		return nil
 	}
-	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
+	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(source.ID) &&
+		strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
 		return nil
 	}
-	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(finding.CommitSHA) != "" &&
-		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
+	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(source.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(source.CommitSHA) {
 		return nil
 	}
 	if !reflect.DeepEqual(prior.PoC, artifact.PoC) {

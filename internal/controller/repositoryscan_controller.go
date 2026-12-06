@@ -2512,6 +2512,15 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
 		validationAgentRef = *scan.Spec.ValidationAgentRef
 	}
+	validationExecution := repositoryScanValidationExecution(scan)
+	if validationExecution != nil {
+		if err := r.validateSandboxWorkspaceValidationAgent(ctx, scan.Namespace, validationAgentRef); err != nil {
+			if run != nil && activeScanRunPhase(run.Phase) {
+				return r.recordTerminalScanRunError(ctx, scan, run, err)
+			}
+			return err
+		}
+	}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -2533,6 +2542,7 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, pinnedCommit),
+			Execution: validationExecution,
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -2560,6 +2570,28 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 
 	finding.ValidationStatus = findingValidationStatusPending
 	return r.SecurityStore.UpsertFinding(ctx, finding)
+}
+
+func (r *RepositoryScanReconciler) validateSandboxWorkspaceValidationAgent(
+	ctx context.Context,
+	defaultNamespace string,
+	ref corev1alpha1.AgentReference,
+) error {
+	agentNS := strings.TrimSpace(ref.Namespace)
+	if agentNS == "" {
+		agentNS = defaultNamespace
+	}
+	agent := &corev1alpha1.Agent{}
+	if err := r.agentRuntimePolicyReader().Get(ctx, types.NamespacedName{Namespace: agentNS, Name: strings.TrimSpace(ref.Name)}, agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef != nil && strings.TrimSpace(agent.Spec.Runtime.RuntimeRef.Name) != "" {
+		return fmt.Errorf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on validation agent %q", agent.Name)
+	}
+	return nil
 }
 
 func (r *RepositoryScanReconciler) ensureActiveScanRunPolicyCurrent(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun) error {
@@ -4830,17 +4862,12 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
-			if existing := preservedValidationPoCVerification(scan, finding, artifact); existing != nil {
-				artifact.PoCVerification = existing
-			} else {
-				pendingPoC, pocVerification, pocErr := r.evaluateControllerPoCVerification(ctx, scan, task, finding, artifact)
-				if pocErr != nil {
-					return pocErr
-				}
-				if pendingPoC {
-					return nil
-				}
-				artifact.PoCVerification = pocVerification
+			pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
+			if pocErr != nil {
+				return pocErr
+			}
+			if pendingPoC {
+				return nil
 			}
 			finding.ValidationStatus = strings.TrimSpace(artifact.Status)
 			validationMetricStatus = finding.ValidationStatus
@@ -5461,10 +5488,13 @@ func patchTaskMatchesCurrentFindingOccurrence(task *corev1alpha1.Task, proposal 
 	if task == nil || proposal == nil || finding == nil {
 		return false
 	}
+	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
+	if findingScanRunID := strings.TrimSpace(finding.ScanRunID); findingScanRunID != "" && taskScanRunID != findingScanRunID {
+		return false
+	}
 	if currentProposalID := strings.TrimSpace(finding.PatchProposalID); currentProposalID != "" {
 		return currentProposalID == proposal.ID
 	}
-	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 	return taskScanRunID != "" && taskScanRunID == strings.TrimSpace(finding.ScanRunID)
 }
 

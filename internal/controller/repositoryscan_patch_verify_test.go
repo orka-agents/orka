@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,6 +68,7 @@ func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 		sourceBaselineSHA,
 		fixture.scan.Spec.PatchVerification.Image,
 		fixture.scan.Spec.PatchVerification.Command,
+		patchVerifyTimeout,
 	)
 	baseTask := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: baseTaskName}, baseTask); err != nil {
@@ -100,6 +102,7 @@ func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 		strings.Repeat("b", 40),
 		fixture.scan.Spec.PatchVerification.Image,
 		fixture.scan.Spec.PatchVerification.Command,
+		patchVerifyTimeout,
 	)
 	patchedTask := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: patchedTaskName}, patchedTask); err != nil {
@@ -112,7 +115,7 @@ func TestIngestPatchTaskControllerVerificationFailBeforePass(t *testing.T) {
 		t.Fatalf("patched verification readCredentialRef = %#v, want %q", patchedTask.Spec.Workspace.ReadCredentialRef, fixture.scan.Spec.PublicationReadCredentialRef.Name)
 	}
 	patchedTask.Spec = taskSpecWithServerDefaults(patchedTask.Spec)
-	desiredPatched := buildDesiredPatchVerifyTask(fixture.scan, task, fixture.finding, patchVerifyPhasePatched, strings.Repeat("b", 40), true)
+	desiredPatched := buildDesiredPatchVerifyTask(fixture.scan, task, fixture.finding, patchVerifyPhasePatched, strings.Repeat("b", 40), fixture.scan.Spec.PatchVerification.Image, fixture.scan.Spec.PatchVerification.Command, patchVerifyTimeout, true)
 	if !patchVerifyTaskMatchesDesired(fixture.scan, patchedTask, desiredPatched) {
 		t.Fatal("expected patchVerifyTaskMatchesDesired to accept server-defaulted task spec")
 	}
@@ -189,6 +192,7 @@ func TestIngestPatchTaskControllerVerificationRejectsBasePass(t *testing.T) {
 		strings.Repeat("1", 40),
 		fixture.scan.Spec.PatchVerification.Image,
 		fixture.scan.Spec.PatchVerification.Command,
+		patchVerifyTimeout,
 	)
 	baseTask := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: baseTaskName}, baseTask); err != nil {
@@ -242,6 +246,7 @@ func TestIngestPatchTaskControllerVerificationRejectsBaseOrchestrationFailure(t 
 		strings.Repeat("1", 40),
 		fixture.scan.Spec.PatchVerification.Image,
 		fixture.scan.Spec.PatchVerification.Command,
+		patchVerifyTimeout,
 	)
 	baseTask := &corev1alpha1.Task{}
 	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: baseTaskName}, baseTask); err != nil {
@@ -306,7 +311,7 @@ func TestRepositoryScanPatchVerifyJobAndConfinementLifecycle(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "patch-task-1", Namespace: "default"},
 	}
 	finding := &store.Finding{ID: "fnd-1", ScanRunID: "scan-run-1"}
-	task := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhasePatched, strings.Repeat("a", 40), true)
+	task := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhasePatched, strings.Repeat("a", 40), scan.Spec.PatchVerification.Image, scan.Spec.PatchVerification.Command, patchVerifyTimeout, true)
 	task.UID = types.UID("patch-verify-task-uid")
 	task.Annotations[labels.AnnotationTransactionTokenSecret] = "injected-token-secret"
 
@@ -403,5 +408,292 @@ func TestRepositoryScanPatchVerifyJobAndConfinementLifecycle(t *testing.T) {
 	}
 	if patchVerifyBaseCommandExitedNonZero(baseUnavailable) {
 		t.Fatal("expected reserved sandbox exit code 125 to be rejected as a base fail->pass signal")
+	}
+}
+
+func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T) {
+	ctx := context.Background()
+	var seenToken string
+	file := repositoryScanCommitFileResponse{
+		Filename:  "app.py",
+		Status:    "modified",
+		Additions: 1,
+		Deletions: 1,
+		Patch:     "@@ -1 +1 @@\n-unsafe()\n+safe()",
+	}
+	server, pr := newPatchCommitServerWithPullRequest(t, []repositoryScanCommitFileResponse{file}, &seenToken)
+	pr.commitDiff = testPatchFullDiff
+	fixture := patchFixtureWithForgeSecret(t, "verify-combined-poc", server, true)
+	fixture.scan.Spec.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Image:                 testPatchVerificationImage,
+		Command:               "go test ./...",
+		RequireFailBeforePass: false,
+	}
+	fixture.scan.Spec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:            testPatchVerificationImage,
+		AllowedHarnesses: []string{security.PoCHarnessGoTest},
+	}
+	valJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: fixture.finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:        security.PoCHarnessGoTest,
+			Command:        "go test ./pkg/auth -run TestPoC",
+			ControlCommand: "go test ./pkg/auth -run TestControl",
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessGoTest,
+			CommitSHA:    fixture.finding.CommitSHA,
+			PolicyDigest: pocExecutionPolicyDigest(fixture.scan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.finding.ValidationJSON = string(valJSON)
+	if err := fixture.store.UpsertFinding(ctx, fixture.finding); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.store.SaveResult(ctx, fixture.proposal.Namespace, fixture.proposal.TaskName, repositoryScanPatchResultEnvelope(fixture, []string{"app.py"})); err != nil {
+		t.Fatal(err)
+	}
+	task := patchTaskForFixture(fixture, true)
+
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+		t.Fatal(err)
+	}
+	sourceBaselineSHA := strings.Repeat("1", 40)
+	patchedCommitSHA := strings.Repeat("b", 40)
+	opPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./...", patchVerifyTimeout)
+	opPatched := &corev1alpha1.Task{}
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: opPatchedName}, opPatched); err != nil {
+		t.Fatalf("expected operator patched verify task %s: %v", opPatchedName, err)
+	}
+	opPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := fixture.reconciler.Update(ctx, opPatched); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+		t.Fatal(err)
+	}
+	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
+
+	_, summaryName := patchArtifactNames(fixture.finding.ID)
+	if _, _, err := fixture.store.GetArtifact(ctx, store.ArtifactKey{
+		Owner:    store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)},
+		Filename: controllerVerificationArtifactName(summaryName),
+	}); err == nil {
+		t.Fatal("expected controller verification receipt not to be saved while PoC plan is still pending")
+	}
+
+	pocBaseName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhaseBase, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	pocBase := &corev1alpha1.Task{}
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocBaseName}, pocBase); err != nil {
+		t.Fatalf("expected PoC base verify task %s: %v", pocBaseName, err)
+	}
+	pocBase.UID = types.UID("poc-base-uid-1")
+	pocBase.Status.Phase = corev1alpha1.TaskPhaseFailed
+	pocBase.Status.Message = "job failed: container exited with code 1 (reason=StartError)"
+	pocBase.Status.JobName = "poc-base-job-1"
+	pocBase.Status.JobUID = "poc-base-job-uid-1"
+	if err := fixture.reconciler.Update(ctx, pocBase); err != nil {
+		t.Fatal(err)
+	}
+	pocBasePodSpec := testPoCVerifyPodSpec(pocBase)
+	pocBaseJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocBase.Status.JobName,
+			Namespace:       pocBase.Namespace,
+			UID:             types.UID(pocBase.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBase, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: pocBasePodSpec,
+			},
+		},
+	}
+	pocBasePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-base-pod-1",
+			Namespace:       pocBase.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: pocBaseJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocBaseJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: pocBasePodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := fixture.reconciler.Create(ctx, pocBaseJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.Create(ctx, pocBasePod); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+		t.Fatal(err)
+	}
+	assertPatchIngestState(t, fixture, scanRunPhaseFailed, findingStateOpen)
+
+	fixture.proposal.Status = scanRunPhasePending
+	if err := fixture.store.UpdatePatchProposal(ctx, fixture.proposal); err != nil {
+		t.Fatal(err)
+	}
+	pocBase.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+	if err := fixture.reconciler.Update(ctx, pocBase); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+		t.Fatal(err)
+	}
+	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
+
+	pocCtrlName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, pocVerifyPhaseControl, sourceBaselineSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestControl", pocVerifyDefaultTimeout)
+	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocCtrlName)
+	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
+
+	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
+	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocPatchedName)
+	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
+
+	data, _, err := fixture.store.GetArtifact(ctx, store.ArtifactKey{
+		Owner:    store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)},
+		Filename: controllerVerificationArtifactName(summaryName),
+	})
+	if err != nil {
+		t.Fatalf("expected controller verification receipt after all plans passed: %v", err)
+	}
+	var verification security.PatchControllerVerification
+	if err := json.Unmarshal(data, &verification); err != nil {
+		t.Fatal(err)
+	}
+	if verification.Status != patchVerifyStatusVerify || !verification.RequireFailBeforePass || len(verification.Steps) != 2 || verification.Command != "" {
+		t.Fatalf("unexpected combined controller verification receipt: %#v", verification)
+	}
+	if verification.Steps[0].RequireFailBeforePass || !verification.Steps[1].RequireFailBeforePass {
+		t.Fatalf("expected separate per-step fail->pass metadata, got %#v", verification.Steps)
+	}
+}
+
+func completeVerifyTaskAndIngest(t *testing.T, ctx context.Context, fixture patchIngestFixture, patchTask *corev1alpha1.Task, verifyTaskName string) {
+	t.Helper()
+	verifyTask := &corev1alpha1.Task{}
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: verifyTaskName}, verifyTask); err != nil {
+		t.Fatalf("expected verify task %s: %v", verifyTaskName, err)
+	}
+	verifyTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := fixture.reconciler.Update(ctx, verifyTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTask); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndAcceptsGenericBaseJobFailed(t *testing.T) {
+	staleTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "patch-old-run",
+			Namespace: "default",
+			Labels:    map[string]string{labels.LabelSecurityScanID: "run-1"},
+		},
+	}
+	proposal := &store.PatchProposal{ID: "prop-1", TaskName: staleTask.Name}
+	rescannedFinding := &store.Finding{
+		ID:              "fnd-1",
+		ScanRunID:       "run-2",
+		CommitSHA:       strings.Repeat("b", 40),
+		PatchProposalID: "prop-1",
+	}
+	if patchTaskMatchesCurrentFindingOccurrence(staleTask, proposal, rescannedFinding) {
+		t.Fatal("expected stale patch task from older ScanRunID to be rejected even when PatchProposalID is retained")
+	}
+	currentTask := staleTask.DeepCopy()
+	currentTask.Labels[labels.LabelSecurityScanID] = "run-2"
+	if !patchTaskMatchesCurrentFindingOccurrence(currentTask, proposal, rescannedFinding) {
+		t.Fatal("expected current-run patch task matching PatchProposalID to be accepted")
+	}
+
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("c", 40)
+	patchedSHA := strings.Repeat("d", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-generic-msg", Namespace: "default", UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+		},
+	}
+	finding := &store.Finding{ID: "fnd-generic", ScanRunID: "run-2", CommitSHA: baseSHA}
+	patchTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "patch-generic", Namespace: "default"},
+		Spec: corev1alpha1.TaskSpec{
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentRead,
+				GitRepo: "https://github.com/orka-agents/example.git",
+				Branch:  "main",
+				Ref:     baseSHA,
+			},
+		},
+	}
+	plan := patchVerificationStep{
+		image:                 testPatchVerificationImage,
+		command:               "go test ./pkg/auth -run TestPoC",
+		timeout:               pocVerifyDefaultTimeout,
+		requireFailBeforePass: true,
+		fromPoC:               true,
+		expectedBaseExitCode:  1,
+	}
+	baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+	baseTask.UID = types.UID("base-task-uid")
+	baseTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		Message: "job failed",
+		JobName: "base-job-generic",
+		JobUID:  "base-job-generic-uid",
+	}
+	basePodSpec := testPoCVerifyPodSpec(baseTask)
+	baseJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            baseTask.Status.JobName,
+			Namespace:       baseTask.Namespace,
+			UID:             types.UID(baseTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(baseTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: basePodSpec}},
+	}
+	basePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "base-pod-generic",
+			Namespace:       baseTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: baseJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(baseJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: basePodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask, baseJob, basePod).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	pending, _, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem != "" || !pending {
+		t.Fatalf("expected generic 'job failed' message with attested exit code 1 to advance to patched task, got pending=%v problem=%q err=%v", pending, problem, err)
 	}
 }
