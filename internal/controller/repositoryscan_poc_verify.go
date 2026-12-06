@@ -123,9 +123,6 @@ func preserveVerifiedPoCAcrossRevalidation(source *store.Finding, artifact *secu
 	if source == nil || artifact == nil || artifact.PoC != nil || strings.TrimSpace(source.ValidationJSON) == "" {
 		return
 	}
-	if strings.TrimSpace(artifact.Status) != findingValidationStatusValidated {
-		return
-	}
 	var prior security.ValidationArtifact
 	if err := json.Unmarshal([]byte(source.ValidationJSON), &prior); err != nil {
 		return
@@ -144,6 +141,34 @@ func preserveVerifiedPoCAcrossRevalidation(source *store.Finding, artifact *secu
 	}
 	copied := *prior.PoC
 	artifact.PoC = &copied
+}
+
+func (r *RepositoryScanReconciler) reconcileValidationPoC(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	task *corev1alpha1.Task,
+	finding *store.Finding,
+	canonical *store.Finding,
+	artifact *security.ValidationArtifact,
+) (bool, error) {
+	preserveVerifiedPoCAcrossRevalidation(finding, artifact)
+	if canonical != nil && canonical != finding {
+		preserveVerifiedPoCAcrossRevalidation(canonical, artifact)
+	}
+	existing := preservedValidationPoCVerification(scan, finding, artifact)
+	if existing == nil && canonical != nil && canonical != finding {
+		existing = preservedValidationPoCVerification(scan, canonical, artifact)
+	}
+	if existing != nil {
+		artifact.PoCVerification = existing
+		return false, nil
+	}
+	pendingPoC, pocVerification, pocErr := r.evaluateControllerPoCVerification(ctx, scan, task, finding, artifact)
+	if pocErr != nil || pendingPoC {
+		return pendingPoC, pocErr
+	}
+	artifact.PoCVerification = pocVerification
+	return false, nil
 }
 
 func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, source *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
@@ -418,6 +443,19 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar) bool {
 	}
 }
 
+func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
+	for _, m := range mounts {
+		cleaned := path.Clean(m.MountPath)
+		if cleaned == workspaceRootPath {
+			continue
+		}
+		if strings.HasPrefix(cleaned, workspaceRootPath+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
 		return false
@@ -439,7 +477,8 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			!slices.Equal(c.Command, wantCommand) ||
 			!slices.Equal(c.Args, wantArgs) ||
 			c.WorkingDir != wantWorkingDir ||
-			len(c.EnvFrom) > 0 {
+			len(c.EnvFrom) > 0 ||
+			!pocWorkerMountsAllowed(c.VolumeMounts) {
 			return false
 		}
 		for _, envVar := range c.Env {
