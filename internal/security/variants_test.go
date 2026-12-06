@@ -184,4 +184,47 @@ func TestDistillFindingRule(t *testing.T) {
 	if !strings.Contains(identRule.ScanPolicyHint, "authorizeKubernetesTaskCreate") || !strings.Contains(identRule.SemgrepYAML, "authorizeKubernetesTaskCreate") {
 		t.Fatalf("expected long code identifier to be preserved without redaction, got hint=%q yaml=%s", identRule.ScanPolicyHint, identRule.SemgrepYAML)
 	}
+
+	shellFinding := &store.Finding{
+		ID:        "fnd_shell_eval",
+		Title:     "Shell command injection",
+		Category:  "command-injection",
+		Severity:  "high",
+		RootCause: "Untrusted input passed to shell eval",
+		FilePath:  "scripts/deploy.sh",
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "scripts/deploy.sh", StartLine: 12, EndLine: 14, Role: "sink", Symbol: "eval"},
+		},
+	}
+	shellRule, err := DistillFindingRule(shellFinding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(shell) error = %v", err)
+	}
+	if shellRule.SemgrepYAML != "" || shellRule.CandidateOnly {
+		t.Fatalf("expected shell sink to omit broken generic eval(...) Semgrep YAML while keeping policy hint, got %#v", shellRule)
+	}
+	if !strings.Contains(shellRule.ScanPolicyHint, "Untrusted input passed to shell eval") {
+		t.Fatalf("expected shell policy hint to be retained, got %q", shellRule.ScanPolicyHint)
+	}
+
+	for _, ext := range []string{".mjs", ".cjs"} {
+		jsFinding := &store.Finding{
+			ID:        "fnd_js_" + ext[1:],
+			Title:     "Unsafe dynamic execution",
+			Category:  "code-injection",
+			Severity:  "high",
+			RootCause: "Untrusted expression evaluated",
+			FilePath:  "web/worker" + ext,
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: "web/worker" + ext, StartLine: 5, EndLine: 8, Role: "sink", Symbol: "vm.runInNewContext"},
+			},
+		}
+		jsRule, err := DistillFindingRule(jsFinding)
+		if err != nil {
+			t.Fatalf("DistillFindingRule(%s) error = %v", ext, err)
+		}
+		if !strings.Contains(jsRule.SemgrepYAML, "languages: [javascript]") {
+			t.Fatalf("expected %s sink to use javascript Semgrep language, got:\n%s", ext, jsRule.SemgrepYAML)
+		}
+	}
 }

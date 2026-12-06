@@ -147,7 +147,7 @@ func DistillFindingRule(finding *store.Finding) (DistilledRule, error) {
 	lang := semgrepLanguageForPath(sinkPath)
 	var semgrepYAML string
 	candidateOnly := false
-	if sinkSymbol != "" {
+	if sinkSymbol != "" && lang != "" {
 		candidateOnly = true
 		var yamlOut strings.Builder
 		yamlOut.WriteString("rules:\n")
@@ -207,14 +207,14 @@ func semgrepLanguageForPath(filePath string) string {
 		return "python"
 	case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"):
 		return "typescript"
-	case strings.HasSuffix(lower, ".js"), strings.HasSuffix(lower, ".jsx"):
+	case strings.HasSuffix(lower, ".js"), strings.HasSuffix(lower, ".jsx"), strings.HasSuffix(lower, ".mjs"), strings.HasSuffix(lower, ".cjs"):
 		return "javascript"
 	case strings.HasSuffix(lower, ".rs"):
 		return "rust"
 	case strings.HasSuffix(lower, ".java"):
 		return "java"
 	default:
-		return "generic"
+		return ""
 	}
 }
 
