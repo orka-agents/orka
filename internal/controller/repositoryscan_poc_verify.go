@@ -119,48 +119,50 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 	return "sha256:" + hex.EncodeToString(sum[:8])
 }
 
-func preserveVerifiedPoCAcrossRevalidation(finding *store.Finding, artifact *security.ValidationArtifact) {
-	if finding == nil || artifact == nil || artifact.PoC != nil || strings.TrimSpace(finding.ValidationJSON) == "" {
+func preserveVerifiedPoCAcrossRevalidation(source *store.Finding, artifact *security.ValidationArtifact) {
+	if source == nil || artifact == nil || artifact.PoC != nil || strings.TrimSpace(source.ValidationJSON) == "" {
 		return
 	}
 	if strings.TrimSpace(artifact.Status) != findingValidationStatusValidated {
 		return
 	}
 	var prior security.ValidationArtifact
-	if err := json.Unmarshal([]byte(finding.ValidationJSON), &prior); err != nil {
+	if err := json.Unmarshal([]byte(source.ValidationJSON), &prior); err != nil {
 		return
 	}
 	if prior.PoC == nil {
 		return
 	}
 	if prior.PoCVerification != nil && strings.TrimSpace(prior.PoCVerification.CommitSHA) != "" &&
-		strings.TrimSpace(finding.CommitSHA) != "" &&
-		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
+		strings.TrimSpace(source.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(source.CommitSHA) {
 		return
 	}
-	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
+	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(source.ID) &&
+		strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
 		return
 	}
 	copied := *prior.PoC
 	artifact.PoC = &copied
 }
 
-func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, finding *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
-	if finding == nil || artifact == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
+func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, source *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
+	if source == nil || artifact == nil || strings.TrimSpace(source.ValidationJSON) == "" {
 		return nil
 	}
 	var prior security.ValidationArtifact
-	if err := json.Unmarshal([]byte(finding.ValidationJSON), &prior); err != nil {
+	if err := json.Unmarshal([]byte(source.ValidationJSON), &prior); err != nil {
 		return nil
 	}
 	if prior.PoCVerification == nil || strings.TrimSpace(prior.PoCVerification.Status) == "" {
 		return nil
 	}
-	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
+	if strings.TrimSpace(prior.FindingID) != strings.TrimSpace(source.ID) &&
+		strings.TrimSpace(prior.FindingID) != strings.TrimSpace(artifact.FindingID) {
 		return nil
 	}
-	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(finding.CommitSHA) != "" &&
-		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(finding.CommitSHA) {
+	if prior.PoCVerification.CommitSHA != "" && strings.TrimSpace(source.CommitSHA) != "" &&
+		strings.TrimSpace(prior.PoCVerification.CommitSHA) != strings.TrimSpace(source.CommitSHA) {
 		return nil
 	}
 	if !reflect.DeepEqual(prior.PoC, artifact.PoC) {

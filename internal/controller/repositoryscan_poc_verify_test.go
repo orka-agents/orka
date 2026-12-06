@@ -530,6 +530,24 @@ func assertPoCRevalidationPreservesGate(t *testing.T, scan, tightened *corev1alp
 	if problem == "" || len(plans) != 0 {
 		t.Fatalf("expected tightened policy + second no-PoC revalidation to keep failing closed, got plans=%#v problem=%q", plans, problem)
 	}
+
+	aliasNoPoC := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-dup-1",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Duplicate validated without PoC",
+	}
+	canonicalFinding := &store.Finding{ID: "fnd-1", CommitSHA: strings.Repeat("a", 40), ValidationJSON: string(valJSON)}
+	dupFinding := &store.Finding{ID: "fnd-dup-1", DuplicateOf: "fnd-1", CommitSHA: strings.Repeat("a", 40)}
+	preserveVerifiedPoCAcrossRevalidation(dupFinding, aliasNoPoC)
+	preserveVerifiedPoCAcrossRevalidation(canonicalFinding, aliasNoPoC)
+	if aliasNoPoC.PoC == nil || aliasNoPoC.PoC.Command != "go test ./pkg/auth -run TestPoC" {
+		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC, got %#v", aliasNoPoC.PoC)
+	}
+	aliasReceipt := preservedValidationPoCVerification(scan, canonicalFinding, aliasNoPoC)
+	if aliasReceipt == nil || aliasReceipt.Status != pocVerifyStatusVerified {
+		t.Fatalf("expected duplicate alias revalidation to preserve canonical PoC receipt, got %#v", aliasReceipt)
+	}
 }
 
 func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
