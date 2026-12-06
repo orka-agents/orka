@@ -10,7 +10,7 @@ import (
 const debianBookwormSlimImage = `docker\.io/library/debian:bookworm-slim@sha256:[0-9a-f]{64}`
 
 var (
-	goBuilderImage  = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
+	goBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
 		`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
 	gitBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$TARGETPLATFORM ` +
 		debianBookwormSlimImage + ` AS git-builder$`)
