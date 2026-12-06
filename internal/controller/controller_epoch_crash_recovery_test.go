@@ -19,6 +19,7 @@ import (
 
 //nolint:gocyclo // Keep crash, lease-expiry, and fencing assertions in one ordered scenario.
 func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		authority, kubeClient := newKubernetesControllerEpochAuthority(t)
 		previous := advanceKubernetesControllerEpoch(t, t.Context(), authority, 1)
@@ -147,6 +148,7 @@ func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
 }
 
 func TestControllerEpochManagerAcquisitionIsBounded(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		blockAt     string
@@ -210,6 +212,7 @@ func TestControllerEpochManagerAcquisitionIsBounded(t *testing.T) {
 }
 
 func TestControllerEpochManagerAcquisitionRejectsNonConflictsImmediately(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []error{store.ErrValidation, errors.New("definitive admission failure")} {
 		t.Run(failure.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

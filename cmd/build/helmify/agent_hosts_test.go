@@ -22,6 +22,7 @@ import (
 const agentHostTestNamespace = "orka-agent-hosts"
 
 func TestStaticChartAgentHostsAreOffByDefault(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 	for _, unwanted := range []string{
 		"--enable-agent-hosts",
@@ -41,6 +42,7 @@ func agentHostsEnabled() []string {
 }
 
 func TestStaticChartAgentHostControllerFlags(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/deployment.yaml")...)
 	var deployment appsv1.Deployment
 	if err := yaml.Unmarshal([]byte(rendered), &deployment); err != nil {
@@ -63,6 +65,7 @@ func TestStaticChartAgentHostControllerFlags(t *testing.T) {
 }
 
 func TestStaticChartAgentHostExplicitAgentImage(t *testing.T) {
+	t.Parallel()
 	image := "registry.example.com/orka@sha256:" + strings.Repeat("a", 64)
 	rendered := requireHelmRender(t, append(agentHostsEnabled(),
 		"--set-string", "controller.agentHosts.agentImage="+image,
@@ -73,6 +76,7 @@ func TestStaticChartAgentHostExplicitAgentImage(t *testing.T) {
 }
 
 func TestStaticChartAgentHostNamespaceIsRestricted(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/agent-host-namespace.yaml")...)
 	var namespace corev1.Namespace
 	if err := yaml.Unmarshal([]byte(rendered), &namespace); err != nil {
@@ -92,6 +96,7 @@ func TestStaticChartAgentHostNamespaceIsRestricted(t *testing.T) {
 }
 
 func TestStaticChartAgentHostRoleMatchesKustomize(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/rbac.yaml")...)
 	var role, binding *workerRBACDocument
 	docs := decodeWorkerRBACDocuments(t, rendered)
@@ -138,6 +143,7 @@ func TestStaticChartAgentHostRoleMatchesKustomize(t *testing.T) {
 }
 
 func TestStaticChartAgentHostWebhookIsReleaseLocal(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(),
 		"--show-only", "templates/controller-validating-webhook.yaml")...)
 	var configuration admissionregistrationv1.ValidatingWebhookConfiguration
@@ -171,6 +177,7 @@ func TestStaticChartAgentHostWebhookIsReleaseLocal(t *testing.T) {
 }
 
 func TestStaticChartRejectsInvalidAgentHostValues(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -223,6 +230,7 @@ func TestStaticChartRejectsInvalidAgentHostValues(t *testing.T) {
 }
 
 func TestStaticChartAgentHostPolicyMatchesSharedAdmission(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "policy", "workspace_class_use_policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +284,7 @@ func agentHostGitHubValues(extra ...string) []string {
 }
 
 func TestStaticChartAgentHostGitHubOutlivesAnUninstall(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.value=not-a-real-secret"),
 		"--show-only", "templates/agent-host-github.yaml")...)
@@ -291,6 +300,7 @@ func TestStaticChartAgentHostGitHubOutlivesAnUninstall(t *testing.T) {
 }
 
 func TestStaticChartAgentHostGitHubQuotesItsNames(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.providerName=123",
 		"--set", "controller.agentHosts.template.name=456",
@@ -334,6 +344,7 @@ func TestStaticChartAgentHostGitHubQuotesItsNames(t *testing.T) {
 }
 
 func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.value=not-a-real-secret"),
 		"--show-only", "templates/agent-host-github.yaml")...)
@@ -403,6 +414,7 @@ func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
 }
 
 func TestStaticChartAgentHostTemplateImagesMatchRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	args := append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.existingSecret=github-app"),
 		"--show-only", "templates/agent-host-github.yaml")
@@ -474,6 +486,7 @@ func TestStaticChartAgentHostTemplateImagesMatchRuntimePolicy(t *testing.T) {
 }
 
 func TestStaticChartAgentHostTemplateImagesIgnoredWhenDisabled(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []string{"false", "true"} {
 		t.Run("agent hosts enabled="+enabled, func(t *testing.T) {
 			rendered := requireHelmRender(t,
@@ -488,6 +501,7 @@ func TestStaticChartAgentHostTemplateImagesIgnoredWhenDisabled(t *testing.T) {
 }
 
 func TestStaticChartAgentHostGitHubRefusesIncompleteSettings(t *testing.T) {
+	t.Parallel()
 	for name, args := range map[string][]string{
 		"no client secret": agentHostGitHubValues(),
 		"both client secrets": agentHostGitHubValues(
@@ -518,6 +532,7 @@ func TestStaticChartAgentHostGitHubRefusesIncompleteSettings(t *testing.T) {
 }
 
 func TestStaticChartIngressForTailscale(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--set", "ingress.enabled=true", "--set", "ingress.className=tailscale",
 		"--set", "ingress.tls[0].hosts[0]=orka", "--show-only", "templates/ingress.yaml")
 	var ingress networkingv1.Ingress
@@ -547,6 +562,7 @@ func TestStaticChartIngressForTailscale(t *testing.T) {
 }
 
 func TestStaticChartAgentHostGitHubRendersFromReusedValues(t *testing.T) {
+	t.Parallel()
 	if _, err := helmTemplateStaticChart(t, "--set", "ingress=null"); err != nil {
 		t.Fatalf("a release without an ingress map must render: %v", err)
 	}
@@ -588,6 +604,7 @@ func TestStaticChartAgentHostGitHubRendersFromReusedValues(t *testing.T) {
 }
 
 func TestStaticChartGitHubSignIn(t *testing.T) {
+	t.Parallel()
 	signIn := agentHostGitHubValues("--set", "controller.agentHosts.github.clientSecret.value=x",
 		"--set", "controller.githubSignIn.enabled=true",
 		"--set", "controller.githubSignIn.allowedOrgs[0]=acme",

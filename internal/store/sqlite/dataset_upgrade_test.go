@@ -13,6 +13,7 @@ import (
 )
 
 func TestDatasetEverySupportedUpgradePreservesRecords(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []string{"0e567418", "1f18614c", "57583975", "abd2c040", "fdb64ecd"} {
 		t.Run(revision, func(t *testing.T) {
 			path, db := historicalSchemaDB(t, revision)
@@ -82,6 +83,7 @@ func TestDatasetEverySupportedUpgradePreservesRecords(t *testing.T) {
 }
 
 func TestDatasetMetadataInsertionFailureRollsBackUpgrade(t *testing.T) {
+	t.Parallel()
 	path, db := historicalSchemaDB(t, "abd2c040")
 	seedMigrationRecords(t, db, path)
 	before := applicationRows(t, db)
@@ -112,6 +114,7 @@ func TestDatasetMetadataInsertionFailureRollsBackUpgrade(t *testing.T) {
 }
 
 func TestDatasetFreshCreationFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	db, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -134,6 +137,7 @@ func TestDatasetFreshCreationFailureRollsBack(t *testing.T) {
 }
 
 func TestDatasetHistoricalVersionMarkerIsNotAdopted(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []string{"0e567418", "1f18614c", "57583975", "abd2c040", "fdb64ecd"} {
 		for marker := 1; marker <= SchemaVersion+1; marker++ {
 			t.Run(fmt.Sprintf("%s/version-%d", revision, marker), func(t *testing.T) {

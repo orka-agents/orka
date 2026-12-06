@@ -17,6 +17,7 @@ import (
 
 //nolint:gocyclo // Cover refresh, inventory retirement, retained audit, and shared peers in the same status lifecycle.
 func TestRepositoryMonitorReadinessRevokesOutOfScopeHead(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"refresh", "inventory", "retained_retirement", "shared_peer", "refresh_shared_peer", "refresh_shared_blocked_peer", "refresh_shared_dirty_peer", "shared_head_dirty_peer"} {
 		t.Run(mode, func(t *testing.T) {
 			shared := strings.Contains(mode, "shared")

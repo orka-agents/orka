@@ -61,6 +61,7 @@ func externalACPSessionLifecycleFixture(t *testing.T) (*TaskReconciler, *corev1a
 }
 
 func TestExternalACPSessionColdResume(t *testing.T) {
+	t.Parallel()
 	for _, state := range []workspacev1alpha1.ExecutionWorkspaceState{
 		workspacev1alpha1.ExecutionWorkspaceStateSuspended, workspacev1alpha1.ExecutionWorkspaceStateSuspending,
 	} {
@@ -113,6 +114,7 @@ func TestExternalACPSessionColdResume(t *testing.T) {
 }
 
 func TestExternalACPSessionResumeRejectsBindingDrift(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(*workspacev1alpha1.ExecutionWorkspace, *ACPRuntimeWorkspaceBinding){
 		"controller route": func(w *workspacev1alpha1.ExecutionWorkspace, _ *ACPRuntimeWorkspaceBinding) {
 			w.Labels[workspacev1alpha1.ProviderControllerLabel] = "other.workspace.orka.ai"
@@ -168,6 +170,7 @@ func TestExternalACPSessionResumeRejectsBindingDrift(t *testing.T) {
 }
 
 func TestProviderRoutedGenericTaskFinalizationKeepsGenericTimeout(t *testing.T) {
+	t.Parallel()
 	for _, attached := range []metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse} {
 		t.Run(string(attached), func(t *testing.T) {
 			ctx := context.Background()
@@ -218,6 +221,7 @@ func externalACPFinalizationReconciler(task *corev1alpha1.Task, objects ...clien
 }
 
 func TestExternalACPTaskFinalizationBlocksSessionContinuation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, task, plan, workspace := externalACPSessionLifecycleFixture(t)
 	finalizingExternalACPTask(task, workspace, metav1.ConditionTrue)
@@ -265,6 +269,7 @@ func TestExternalACPTaskFinalizationBlocksSessionContinuation(t *testing.T) {
 }
 
 func TestExternalACPTaskFinalizationUsesFrozenDetachTimeout(t *testing.T) {
+	t.Parallel()
 	for _, attached := range []metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse} {
 		for _, short := range []bool{true, false} {
 			t.Run(fmt.Sprintf("attached-%s/short-%v", attached, short), func(t *testing.T) {
@@ -320,6 +325,7 @@ func TestExternalACPTaskFinalizationUsesFrozenDetachTimeout(t *testing.T) {
 }
 
 func TestExternalACPTaskFinalizationRejectsWorkspaceReplacement(t *testing.T) {
+	t.Parallel()
 	for _, attached := range []metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse} {
 		t.Run(string(attached), func(t *testing.T) {
 			ctx := context.Background()

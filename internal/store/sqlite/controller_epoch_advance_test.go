@@ -9,6 +9,7 @@ import (
 )
 
 func TestAcknowledgedEpochGapSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := t.Context()
 	dataset := advanceTestEpoch(t, s, store.ControllerEpochFence{

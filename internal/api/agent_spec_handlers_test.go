@@ -39,6 +39,7 @@ func agentSpecRequest(t *testing.T, app *fiber.App, path, body string) (int, []b
 }
 
 func TestAgentSpecConditionalUpdate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body string
 		status     int
@@ -91,6 +92,7 @@ func TestAgentSpecConditionalUpdate(t *testing.T) {
 }
 
 func TestAgentSpecNotFoundAndNamespaceBeforeBody(t *testing.T) {
+	t.Parallel()
 	h, app := setupTestHandlers()
 	app.Put("/agents/:name/spec", h.UpdateAgentSpec)
 	status, _ := agentSpecRequest(t, app, "/agents/missing/spec", conditionalAgentBody)
@@ -102,6 +104,7 @@ func TestAgentSpecNotFoundAndNamespaceBeforeBody(t *testing.T) {
 }
 
 func TestAgentSpecLegacyRequestStillUnconditional(t *testing.T) {
+	t.Parallel()
 	h, app := setupTestHandlersWithObjects(conditionalAgentFixture())
 	app.Put("/agents/:name", h.UpdateAgent)
 	status, data := agentSpecRequest(t, app, "/agents/test-agent", `{"expectedUID":"wrong","expectedGeneration":1,"spec":{"model":{"provider":"openai","name":"legacy"}}}`)
@@ -112,6 +115,7 @@ func TestAgentSpecLegacyRequestStillUnconditional(t *testing.T) {
 }
 
 func TestAgentSpecContextTokenCannotChangeToDisallowedModel(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "")
 	app := setupTestHandlersWithAuthz(t, cfg, ContextTokenAuthorizationModeEnforce, conditionalAgentFixture())

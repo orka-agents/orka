@@ -36,6 +36,7 @@ import (
 )
 
 func TestAHPWorkspaceIdle(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))}}
 	require.True(t, ahpWorkspaceIdle(now, time.Time{}, pod, 4*time.Hour))
@@ -48,6 +49,7 @@ func TestAHPWorkspaceIdle(t *testing.T) {
 }
 
 func TestAHPWorkspaceCollectorKeepsWorkspacesInUse(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	backend := env.backend
 	backend.cfg.WorkspaceIdleTimeout = time.Hour
@@ -74,6 +76,7 @@ func TestAHPWorkspaceCollectorKeepsWorkspacesInUse(t *testing.T) {
 }
 
 func TestAHPWorkspaceDisposalKeepsAWorkspaceItCannotCheck(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	w := &ahpWorkspaces{b: env.backend, clientset: kubefake.NewClientset(), rest: &rest.Config{}, namespace: "orka-ahp-workspaces", image: "example.com/git@sha256:" + ahpHash("x")}
 	env.backend.workspaces = w
@@ -97,6 +100,7 @@ func TestAHPWorkspaceDisposalKeepsAWorkspaceItCannotCheck(t *testing.T) {
 }
 
 func TestAHPBranchForkScript(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -130,6 +134,7 @@ func TestAHPBranchForkScript(t *testing.T) {
 }
 
 func TestAHPCloneAndWorktreeScripts(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -223,6 +228,7 @@ func TestAHPCloneAndWorktreeScripts(t *testing.T) {
 }
 
 func TestAHPHoldsWorkScript(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -331,6 +337,7 @@ func TestAHPHoldsWorkScript(t *testing.T) {
 }
 
 func TestAHPWorkspaceRestoreIsMarkedOnlyWhenComplete(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	ctx := ahpCtx(t)
 	alice := ahphost.Principal{Issuer: "https://issuer.example", Subject: "alice", Namespace: ahpTestNamespace,
@@ -354,6 +361,7 @@ func TestAHPWorkspaceRestoreIsMarkedOnlyWhenComplete(t *testing.T) {
 }
 
 func TestAHPWorkspacePrepareReportsAFailedSetup(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	ctx := ahpCtx(t)
 	alice := ahphost.Principal{Issuer: "https://issuer.example", Subject: "alice", Namespace: ahpTestNamespace,
@@ -371,6 +379,7 @@ func TestAHPWorkspacePrepareReportsAFailedSetup(t *testing.T) {
 }
 
 func TestAHPTerminalDisposalFailsUntilTheShellIsStopped(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	unreachable := &rest.Config{Host: "http://127.0.0.1:1"}
 	clientset, err := kubernetes.NewForConfig(unreachable)
@@ -406,6 +415,7 @@ func TestAHPTerminalDisposalFailsUntilTheShellIsStopped(t *testing.T) {
 }
 
 func TestAHPTerminalNameIsBoundedAsTitlesAre(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	unreachable := &rest.Config{Host: "http://127.0.0.1:1"}
 	clientset, err := kubernetes.NewForConfig(unreachable)
@@ -422,6 +432,7 @@ func TestAHPTerminalNameIsBoundedAsTitlesAre(t *testing.T) {
 }
 
 func TestAHPWatchPatternsAreBounded(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	unreachable := &rest.Config{Host: "http://127.0.0.1:1"}
 	clientset, err := kubernetes.NewForConfig(unreachable)
@@ -451,6 +462,7 @@ func TestAHPWatchPatternsAreBounded(t *testing.T) {
 }
 
 func TestAHPWorkspaceDisposalKeepsAWorkspaceItCannotRead(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	w := &ahpWorkspaces{b: env.backend, clientset: kubefake.NewClientset(), rest: &rest.Config{}, namespace: "orka-ahp-workspaces", image: "example.com/git@sha256:" + ahpHash("x")}
 	env.backend.workspaces = w
@@ -475,6 +487,7 @@ func TestAHPWorkspaceDisposalKeepsAWorkspaceItCannotRead(t *testing.T) {
 }
 
 func TestAHPWorkspaceUseWaitsOutACollection(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	w := &ahpWorkspaces{b: env.backend}
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
@@ -497,6 +510,7 @@ func TestAHPWorkspaceUseWaitsOutACollection(t *testing.T) {
 }
 
 func TestAHPWorkspaceKeepAliveNeedsItsCommands(t *testing.T) {
+	t.Parallel()
 	with := func(commands ...string) string {
 		dir := t.TempDir()
 		for _, command := range commands {
@@ -527,6 +541,7 @@ func TestAHPWorkspaceKeepAliveNeedsItsCommands(t *testing.T) {
 }
 
 func TestAHPWorkspaceGoesWithTheLastShellWhenNoIdleTimeoutIsSet(t *testing.T) {
+	t.Parallel()
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	for name, tc := range map[string]struct {
 		idle     time.Duration
@@ -569,6 +584,7 @@ func TestAHPWorkspaceGoesWithTheLastShellWhenNoIdleTimeoutIsSet(t *testing.T) {
 }
 
 func TestAHPDisposingTheLastTerminalConsidersTheWorkspace(t *testing.T) {
+	t.Parallel()
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	reads := func(idle time.Duration) int32 {
 		env := newAHPTestEnv(t)
@@ -599,6 +615,7 @@ func TestAHPDisposingTheLastTerminalConsidersTheWorkspace(t *testing.T) {
 }
 
 func TestAHPReapingTerminalsConsidersTheWorkspace(t *testing.T) {
+	t.Parallel()
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	reads := func(idle time.Duration) int32 {
 		env := newAHPTestEnv(t)
@@ -630,6 +647,7 @@ func TestAHPReapingTerminalsConsidersTheWorkspace(t *testing.T) {
 }
 
 func TestAHPWorkspaceWatchCountsAsUse(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	backend := env.backend
 	backend.cfg.WorkspaceIdleTimeout = time.Hour
@@ -669,6 +687,7 @@ func TestAHPWorkspaceWatchCountsAsUse(t *testing.T) {
 }
 
 func TestAHPAgentsWarmNoWorkspaceForSomeoneWithoutASession(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	backend := env.backend
 	backend.cfg.WorkspaceIdleTimeout = 0

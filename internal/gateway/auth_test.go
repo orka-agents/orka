@@ -16,6 +16,7 @@ import (
 )
 
 func TestReadBearerSecretSupportsLongGatewayNames(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	name := strings.Repeat("gateway-", 12) + "edge"

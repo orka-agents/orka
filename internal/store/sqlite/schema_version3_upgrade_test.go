@@ -29,6 +29,7 @@ func seedVersion3WorkAction(t *testing.T, db *sql.DB, id, monitor, dedupe, statu
 }
 
 func TestSchemaVersion3UpgradeMakesRetryPendingOwnItsDedupeKey(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion3StoreDB(t)
 	older := time.Date(2026, time.November, 1, 1, 0, 0, 0, time.UTC)
 	newer := older.Add(time.Hour)
