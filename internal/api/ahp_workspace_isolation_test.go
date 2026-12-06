@@ -14,10 +14,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/orka-agents/orka/internal/ahphost"
 	"github.com/orka-agents/orka/internal/k8scaps"
@@ -106,7 +108,7 @@ func TestAHPWorkspaceReplacesAnOutOfPolicyPodWithoutWork(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := w.ensure(ctx, principal, time.Millisecond)
+	_, err := w.ensure(ctx, principal, 1500*time.Millisecond)
 	require.Error(t, err, "the replacement is still starting")
 	require.Zero(t, credentials.Load())
 	replacement := &corev1.Pod{}
@@ -133,4 +135,29 @@ func TestAHPWorkspaceStillStopsSessionsInAnOutOfPolicyPod(t *testing.T) {
 	require.NotNil(t, pod, "cleanup still reaches processes in an out-of-policy workspace")
 	require.Error(t, env.backend.stopSession(context.Background(), principal, ahpTerminalPIDFile(principal.UserKey, "ahp-terminal:/a")),
 		"stopping a session execs into the out-of-policy workspace instead of skipping it")
+}
+
+func TestAHPWorkspaceFailsWhenTheAPIServerDropsIsolationSettings(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+	var creates atomic.Int32
+	env.backend.h.client = interceptor.NewClient(env.kube.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if pod, ok := obj.(*corev1.Pod); ok {
+				creates.Add(1)
+				pod.Spec.HostUsers = nil
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+
+	_, err := w.ensure(context.Background(), principal, 5*time.Second)
+	require.ErrorContains(t, err, "did not keep the requested Pod isolation settings")
+	require.Equal(t, int32(1), creates.Load(), "the workspace is not recreated in a loop")
+	require.Zero(t, credentials.Load())
+	err = env.kube.Get(context.Background(), client.ObjectKey{Namespace: w.namespace, Name: ahpWorkspacePodName(principal.UserKey)}, &corev1.Pod{})
+	require.True(t, apierrors.IsNotFound(err), "the out-of-policy Pod is removed")
 }

@@ -188,8 +188,13 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		err := w.reader().Get(ctx, types.NamespacedName{Namespace: w.namespace, Name: name}, pod)
 		switch {
 		case apierrors.IsNotFound(err):
-			if err := w.b.h.client.Create(ctx, w.podSpec(principal)); err != nil && !apierrors.IsAlreadyExists(err) {
+			desired := w.podSpec(principal)
+			if err := w.b.h.client.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
 				return nil, fmt.Errorf("create the workspace: %w", err)
+			} else if err == nil && !w.meetsIsolationPolicy(desired) {
+				_ = w.b.h.client.Delete(ctx, desired, client.Preconditions{UID: &desired.UID})
+				return nil, errors.New("the API server did not keep the requested Pod isolation settings on the workspace Pod; " +
+					"check that the UserNamespacesSupport and SupplementalGroupsPolicy feature gates are enabled")
 			}
 			created = true
 		case err != nil:
