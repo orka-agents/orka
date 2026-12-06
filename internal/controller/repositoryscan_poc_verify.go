@@ -56,7 +56,7 @@ func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev
 	}
 }
 
-func validatedFindingPoCCommand(finding *store.Finding) (command, controlCommand string, expectedExitCode int, ok bool) {
+func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (command, controlCommand string, expectedExitCode int, ok bool) {
 	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
 		return "", "", 0, false
 	}
@@ -74,7 +74,20 @@ func validatedFindingPoCCommand(finding *store.Finding) (command, controlCommand
 	if cmd == "" {
 		return "", "", 0, false
 	}
-	return cmd, strings.TrimSpace(artifact.PoC.ControlCommand), artifact.PoC.ExpectedExitCode, true
+	controlCmd := strings.TrimSpace(artifact.PoC.ControlCommand)
+	if scan != nil && scan.Spec.PoCExecution != nil {
+		if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
+			return "", "", 0, false
+		}
+		if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
+			return "", "", 0, false
+		}
+		currentDigest := pocExecutionPolicyDigest(scan)
+		if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
+			return "", "", 0, false
+		}
+	}
+	return cmd, controlCmd, artifact.PoC.ExpectedExitCode, true
 }
 
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
@@ -212,7 +225,10 @@ func pocCommandMatchesHarness(harness, command string) bool {
 			return false
 		}
 		fields := strings.Fields(trimmed)
-		return len(fields) >= 2 && fields[0] == "go" && fields[1] == "test"
+		if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" {
+			return false
+		}
+		return !goTestHasExecutionOverrideFlag(fields[2:])
 	case security.PoCHarnessPytest:
 		if strings.ContainsAny(trimmed, ";|&`$()<>\r\n") {
 			return false
@@ -225,6 +241,24 @@ func pocCommandMatchesHarness(harness, command string) bool {
 	default:
 		return false
 	}
+}
+
+func goTestHasExecutionOverrideFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		flag := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		name, _, _ := strings.Cut(flag, "=")
+		switch name {
+		case "exec", "toolexec", "overlay", "modfile":
+			return true
+		}
+	}
+	return false
 }
 
 func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
@@ -271,22 +305,34 @@ func pocTaskCommandExitCode(task *corev1alpha1.Task) (int, bool) {
 	return code, true
 }
 
-func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) bool {
+func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
 	if task == nil || r.Client == nil {
-		return false
+		return false, nil
 	}
 	if strings.TrimSpace(task.Status.JobName) == "" {
-		return true
+		return true, nil
 	}
 	job := &batchv1.Job{}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
-		return false
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !metav1.IsControlledBy(job, task) {
+		return false, nil
+	}
+	if strings.TrimSpace(task.Status.JobUID) != "" && string(job.UID) != strings.TrimSpace(task.Status.JobUID) {
+		return false, nil
 	}
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
 		batchv1.JobNameLabel: job.Name,
-	}); err != nil || len(pods.Items) == 0 {
-		return false
+	}); err != nil {
+		return false, err
+	}
+	if len(pods.Items) == 0 {
+		return false, nil
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
@@ -294,16 +340,16 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 			continue
 		}
 		if repositoryMonitorValidationPodDisrupted(pod) {
-			return false
+			return false, nil
 		}
 		for j := range pod.Status.ContainerStatuses {
 			status := &pod.Status.ContainerStatuses[j]
 			if status.State.Terminated != nil {
-				return repositoryMonitorValidationTerminationExecuted(status.State.Terminated)
+				return repositoryMonitorValidationTerminationExecuted(status.State.Terminated), nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func pocCommandTriggered(task *corev1alpha1.Task, expectedExitCode int) bool {
@@ -499,7 +545,14 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			Reason:       "controller PoC verification task was cancelled",
 		}, nil
 	}
-	triggered := pocCommandTriggered(pocTask, poc.ExpectedExitCode) && r.pocTaskWorkerPodExecuted(ctx, pocTask)
+	triggered := pocCommandTriggered(pocTask, poc.ExpectedExitCode)
+	if triggered {
+		executed, err := r.pocTaskWorkerPodExecuted(ctx, pocTask)
+		if err != nil {
+			return false, nil, err
+		}
+		triggered = executed
+	}
 	result := &security.ValidationPoCVerification{
 		Status:       pocVerifyStatusVerified,
 		Harness:      poc.Harness,
