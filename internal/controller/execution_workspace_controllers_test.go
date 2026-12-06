@@ -225,6 +225,7 @@ func TestExecutionWorkspaceProviderDeletionBlockedByReferences(t *testing.T) {
 }
 
 func TestExecutionWorkspaceProviderDeletionWaitsForIndependentCheckpoint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	provider := testGenericProvider("retained-provider")
 	checkpoint := &workspacev1alpha1.ExecutionWorkspaceCheckpoint{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "retained-data", Labels: map[string]string{workspaceCheckpointProviderNameLabel: provider.Name}}}

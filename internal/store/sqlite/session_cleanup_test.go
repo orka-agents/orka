@@ -10,6 +10,7 @@ import (
 )
 
 func TestTranscriptSessionCleanupCompletionIsIdempotentUntilNameReuse(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -60,6 +61,7 @@ func TestTranscriptSessionCleanupCompletionIsIdempotentUntilNameReuse(t *testing
 }
 
 func TestSessionCleanupIntentBlocksTranscriptAppend(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -84,6 +86,7 @@ func TestSessionCleanupIntentBlocksTranscriptAppend(t *testing.T) {
 }
 
 func TestExpiredTransientSessionLockDoesNotWedgeDeletion(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -103,6 +106,7 @@ func TestExpiredTransientSessionLockDoesNotWedgeDeletion(t *testing.T) {
 }
 
 func TestExpiredTransientSessionOwnerCannotWriteAfterTakeover(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

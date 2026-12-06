@@ -8,6 +8,7 @@ import (
 )
 
 func TestRepositoryMonitorRepairLabelsAPI(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"spec.repair.includeLabels", "spec.repair.ciOnlyLabels"} {
 		spec := corev1alpha1.RepositoryMonitorSpec{RepoURL: "https://github.com/orka-agents/orka"}
 		if field == "spec.repair.includeLabels" {
@@ -49,6 +50,7 @@ func TestRepositoryMonitorRepairLabelsAPI(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewTriggerAndBlockingPriorityAPI(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		review corev1alpha1.RepositoryMonitorReviewSpec
 		want   string

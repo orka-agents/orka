@@ -44,6 +44,7 @@ const (
 var testNow = time.Date(2026, time.July, 25, 6, 0, 0, 0, time.UTC)
 
 func TestSamePublicationSpecUsesInstantEqualityForCommitTimestamp(t *testing.T) {
+	t.Parallel()
 	value := controlstore.Publication{ID: "publication-time", CommitTimestamp: testNow}
 	object := &corev1alpha1.Publication{Spec: publicationSpecToAPI(value)}
 	object.Spec.CommitTimestamp = metav1.NewTime(testNow.In(time.FixedZone("fixture-local", -7*60*60)))
@@ -57,6 +58,7 @@ func TestSamePublicationSpecUsesInstantEqualityForCommitTimestamp(t *testing.T) 
 }
 
 func TestControllerEpochLeaseCAS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient := newTestStore(t)
 
@@ -151,6 +153,7 @@ func TestControllerEpochLeaseCAS(t *testing.T) {
 }
 
 func TestControllerEpochFenceReadToleratesLeaseMutationResourceVersionChurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, want := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -187,6 +190,7 @@ func TestControllerEpochFenceReadToleratesLeaseMutationResourceVersionChurn(t *t
 }
 
 func TestControllerEpochFenceReadRejectsConcurrentAuthorityChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, _ := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -227,6 +231,7 @@ func TestControllerEpochFenceReadRejectsConcurrentAuthorityChange(t *testing.T) 
 }
 
 func TestControllerEpochAuthorityRejectsRecreatedLeaseIncarnation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -311,6 +316,7 @@ func TestControllerEpochAuthorityRejectsRecreatedLeaseIncarnation(t *testing.T) 
 }
 
 func TestControllerEpochAuthorityRejectsRecreatedLeaseWhenMirrorBindingIsMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -362,6 +368,7 @@ func TestControllerEpochAuthorityRejectsRecreatedLeaseWhenMirrorBindingIsMissing
 }
 
 func TestControllerEpochAuthorityRejectsMissingLeaseUIDBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -406,6 +413,7 @@ func TestControllerEpochAuthorityRejectsMissingLeaseUIDBinding(t *testing.T) {
 }
 
 func TestControllerEpochAuthorityRejectsLegacyUIDBackfillDuringActiveMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -441,6 +449,7 @@ func TestControllerEpochAuthorityRejectsLegacyUIDBackfillDuringActiveMutation(t 
 }
 
 func TestControllerEpochAuthorityRejectsWrongLeaseUIDBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -474,6 +483,7 @@ func TestControllerEpochAuthorityRejectsWrongLeaseUIDBinding(t *testing.T) {
 }
 
 func TestControllerEpochStatusSyncExactMirrorIsWriteFree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -532,6 +542,7 @@ func TestControllerEpochStatusSyncExactMirrorIsWriteFree(t *testing.T) {
 }
 
 func TestControllerEpochStatusSyncRejectsChangedLeaseSnapshotWithoutWriting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -597,6 +608,7 @@ func TestControllerEpochStatusSyncRejectsChangedLeaseSnapshotWithoutWriting(t *t
 }
 
 func TestGetControllerEpochRetriesConcurrentMutationOnlyLeaseChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -640,6 +652,7 @@ func TestGetControllerEpochRetriesConcurrentMutationOnlyLeaseChange(t *testing.T
 }
 
 func TestControllerEpochStatusSyncRejectsNonPredecessorMirrorWithoutWriting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -703,6 +716,7 @@ func TestControllerEpochStatusSyncRejectsNonPredecessorMirrorWithoutWriting(t *t
 }
 
 func TestControllerEpochDelayedEpochOneStatusRetryCannotRollbackEpochTwo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -796,6 +810,7 @@ func TestControllerEpochDelayedEpochOneStatusRetryCannotRollbackEpochTwo(t *test
 }
 
 func TestControllerEpochLeaseCASRepairsAuthenticatedPostCASTailOnRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rawClient, change := leaveAuthenticatedControllerEpochPostCASTail(t)
 	restartedStore, err := New(rawClient, testControlNamespace)
@@ -834,6 +849,7 @@ func TestControllerEpochLeaseCASRepairsAuthenticatedPostCASTailOnRestart(t *test
 }
 
 func TestControllerEpochLeaseCASRejectsConcurrentPredecessorMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, _ := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -895,6 +911,7 @@ func TestControllerEpochLeaseCASRejectsConcurrentPredecessorMutation(t *testing.
 }
 
 func TestControllerEpochAuthorityRejectsCorruptPredecessorTimestampsWithoutPanic(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*corev1alpha1.ControllerEpochStatus)
@@ -977,6 +994,7 @@ func leaveAuthenticatedControllerEpochPostCASTail(t *testing.T) (client.Client, 
 }
 
 func TestControllerEpochLeaseCASRejectsMissingLeaseWithBlankObject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient := newTestStore(t)
 	name := controlstore.DefaultControllerEpochName
@@ -1005,6 +1023,7 @@ func TestControllerEpochLeaseCASRejectsMissingLeaseWithBlankObject(t *testing.T)
 }
 
 func TestControllerEpochLeaseCASRejectsRestoreWinningFreshObjectCreation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1065,6 +1084,7 @@ func TestControllerEpochLeaseCASRejectsRestoreWinningFreshObjectCreation(t *test
 }
 
 func TestControllerEpochLeaseCASCrashTailAfterFreshObjectCreationFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1107,6 +1127,7 @@ func TestControllerEpochLeaseCASCrashTailAfterFreshObjectCreationFailsClosed(t *
 }
 
 func TestControllerEpochLeaseCASRepairsMarkedEpochOneCrashTailBeforeAdvance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1168,6 +1189,7 @@ func TestControllerEpochLeaseCASRepairsMarkedEpochOneCrashTailBeforeAdvance(t *t
 }
 
 func TestControllerEpochLeaseCASConsumesInitializationMarkerAfterSuccessfulMirror(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient := newTestStore(t)
 	name := controlstore.DefaultControllerEpochName
@@ -1208,6 +1230,7 @@ func TestControllerEpochLeaseCASConsumesInitializationMarkerAfterSuccessfulMirro
 }
 
 func TestControllerEpochLeaseCASRepairsInitializationMarkerCleanupCrashTail(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1273,6 +1296,7 @@ func TestControllerEpochLeaseCASRepairsInitializationMarkerCleanupCrashTail(t *t
 }
 
 func TestControllerEpochAuthorityRejectsBlankMirrorAfterAdvance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -1310,6 +1334,7 @@ func TestControllerEpochAuthorityRejectsBlankMirrorAfterAdvance(t *testing.T) {
 }
 
 func TestControllerEpochAuthorityRejectsForgedPredecessorAfterAdvance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
 	name := controlstore.DefaultControllerEpochName
@@ -1352,6 +1377,7 @@ func TestControllerEpochAuthorityRejectsForgedPredecessorAfterAdvance(t *testing
 }
 
 func TestControllerEpochAuthorityRejectsCorruptBlankMirrorInitializationMarker(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(map[string]string)
@@ -1409,6 +1435,7 @@ func TestControllerEpochAuthorityRejectsCorruptBlankMirrorInitializationMarker(t
 }
 
 func TestControllerEpochLeaseCASRejectsMissingLeaseWithRestoredStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient := newTestStore(t)
 	name := controlstore.DefaultControllerEpochName
@@ -1466,6 +1493,7 @@ func TestControllerEpochLeaseCASRejectsMissingLeaseWithRestoredStatus(t *testing
 }
 
 func TestControllerEpochAuthorityRejectsCorruptRestore(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*testing.T, context.Context, client.Client, *coordinationv1.Lease, *corev1alpha1.ControllerEpoch)
@@ -1582,6 +1610,7 @@ func TestControllerEpochAuthorityRejectsCorruptRestore(t *testing.T) {
 }
 
 func TestControllerEpochMutationReleaseUsesAcquiredLeaseVersion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1646,6 +1675,7 @@ func TestControllerEpochMutationReleaseUsesAcquiredLeaseVersion(t *testing.T) {
 }
 
 func TestControllerEpochMutationWaitsForShortContention(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
@@ -1677,6 +1707,7 @@ func TestControllerEpochMutationWaitsForShortContention(t *testing.T) {
 }
 
 func TestExternalEffectLifecyclesQueueThirtyConcurrentControllerEpochMutations(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
@@ -1756,6 +1787,7 @@ func TestExternalEffectLifecyclesQueueThirtyConcurrentControllerEpochMutations(t
 }
 
 func TestGetExternalEffectByIdentityUsesExactObjectGet(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	identity := controlstore.ExternalEffectIdentity{
@@ -1795,6 +1827,7 @@ func TestGetExternalEffectByIdentityUsesExactObjectGet(t *testing.T) {
 }
 
 func TestControllerEpochMutationQueueRespectsCallerDeadline(t *testing.T) {
+	t.Parallel()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	_, snapshot, err := kubeStore.requireControllerEpoch(context.Background(), fence)
 	if err != nil {
@@ -1810,6 +1843,7 @@ func TestControllerEpochMutationQueueRespectsCallerDeadline(t *testing.T) {
 }
 
 func TestControllerEpochMutationReleasePreservesConcurrentLeaseUpdate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	_, snapshot, err := kubeStore.requireControllerEpoch(ctx, fence)
@@ -1844,6 +1878,7 @@ func TestControllerEpochMutationReleasePreservesConcurrentLeaseUpdate(t *testing
 }
 
 func TestGetPromptAttemptUsesConfiguredAPIReader(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-reader", Attempt: 1, PromptID: "prompt-reader"}
@@ -1898,6 +1933,7 @@ func TestGetPromptAttemptUsesConfiguredAPIReader(t *testing.T) {
 }
 
 func TestNamespacedControlRecordLookupsUseWatchNamespace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, rawClient := newTestStore(t)
 	withWatch, ok := rawClient.(client.WithWatch)
@@ -1967,6 +2003,7 @@ func TestNamespacedControlRecordLookupsUseWatchNamespace(t *testing.T) {
 }
 
 func TestGetPromptAttemptReadsLegacySpecWithoutBindingDigests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _ := newTestStoreWithEpoch(t)
 	key := controlstore.PromptAttemptKey{
@@ -1998,6 +2035,7 @@ func TestGetPromptAttemptReadsLegacySpecWithoutBindingDigests(t *testing.T) {
 }
 
 func TestPromptAttemptStatusCASAndIdempotency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-uid", Attempt: 1, PromptID: "prompt-1"}
@@ -2085,6 +2123,7 @@ func TestPromptAttemptStatusCASAndIdempotency(t *testing.T) {
 }
 
 func TestStatusUpdateConflictMapsToStoreConflict(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-conflict", Attempt: 1, PromptID: "prompt"}
@@ -2118,6 +2157,7 @@ func TestStatusUpdateConflictMapsToStoreConflict(t *testing.T) {
 
 //nolint:gocyclo // The integration test intentionally exercises the complete lease/reconciliation state machine.
 func TestSessionMutationLeaseAndReconciliation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 
@@ -2225,6 +2265,7 @@ func TestSessionMutationLeaseAndReconciliation(t *testing.T) {
 }
 
 func TestSessionRuntimeGenerationCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	control, err := kubeStore.CreateSessionControl(ctx, &controlstore.SessionControl{
@@ -2279,6 +2320,7 @@ func TestSessionRuntimeGenerationCommit(t *testing.T) {
 }
 
 func TestSessionLineageStatusCASRecoversAfterLeaseWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	control, err := kubeStore.CreateSessionControl(ctx, &controlstore.SessionControl{
@@ -2352,6 +2394,7 @@ func TestSessionLineageStatusCASRecoversAfterLeaseWrite(t *testing.T) {
 }
 
 func TestSessionReconciliationResumesAfterBranchOnlyCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	oldSHA := strings.Repeat("1", 40)
@@ -2428,6 +2471,7 @@ func TestSessionReconciliationResumesAfterBranchOnlyCommit(t *testing.T) {
 }
 
 func TestBranchPublicationAndExternalEffectStores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	branch, err := kubeStore.CreateBranchClaim(ctx, &controlstore.BranchClaim{
@@ -2545,6 +2589,7 @@ func TestBranchPublicationAndExternalEffectStores(t *testing.T) {
 }
 
 func TestSessionTurnDelegationIsExplicit(t *testing.T) {
+	t.Parallel()
 	kubeStore, _ := newTestStore(t)
 	if _, err := kubeStore.GetSessionTurn(context.Background(), "turn"); !errors.Is(err, ErrSessionTurnStoreNotConfigured) {
 		t.Fatalf("GetSessionTurn error = %v", err)
@@ -2562,6 +2607,7 @@ func TestSessionTurnDelegationIsExplicit(t *testing.T) {
 
 //nolint:gocyclo // The restart boundary assertions intentionally stay in one end-to-end scenario.
 func TestCrossStoreSessionTurnFinalizationResumesAfterSQLiteCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, rawClient, fence := newTestStoreWithEpoch(t)
 	dbPath := filepath.Join(t.TempDir(), "turns.db")
@@ -2882,6 +2928,7 @@ func TestCrossStoreSessionTurnFinalizationResumesAfterSQLiteCommit(t *testing.T)
 
 //nolint:gocyclo // The cross-store finalization and publication-baseline assertions form one scenario.
 func TestCrossStoreSessionTurnFinalizationDerivesPublicationBaseline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, rawClient, fence := newTestStoreWithEpoch(t)
 	db, err := sqlitestore.NewDB(filepath.Join(t.TempDir(), "publication-turn.db"))
@@ -3380,6 +3427,7 @@ func testBytesDigest(value []byte) string {
 }
 
 func TestPromptAttemptFreezesRoleSeparatedCredentialBindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-credential", Attempt: 1, PromptID: "prompt-credential"}
@@ -3407,6 +3455,7 @@ func TestPromptAttemptFreezesRoleSeparatedCredentialBindings(t *testing.T) {
 }
 
 func TestSessionReconciliationRetryClearsLeaseAfterStatusCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	oldSHA, newSHA := strings.Repeat("8", 40), strings.Repeat("9", 40)
@@ -3464,6 +3513,7 @@ func TestSessionReconciliationRetryClearsLeaseAfterStatusCommit(t *testing.T) {
 
 //nolint:gocyclo // The crash-tail fencing assertions intentionally stay in one end-to-end scenario.
 func TestPrePromptLeaseReleaseResumesAfterStatusCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	control, err := kubeStore.CreateSessionControl(ctx, &controlstore.SessionControl{
@@ -3579,6 +3629,7 @@ func TestPrePromptLeaseReleaseResumesAfterStatusCommit(t *testing.T) {
 }
 
 func TestControlRecordsDoNotInstallUnmanagedFinalizers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	control, err := kubeStore.CreateSessionControl(ctx, &controlstore.SessionControl{

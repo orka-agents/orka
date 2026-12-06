@@ -17,6 +17,7 @@ import (
 )
 
 func TestUsageRequestContextFreezesNamespaceBeforeFirstObservation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"complete", "stream"} {
 		t.Run(mode, func(t *testing.T) {
 			backend := newInternalExecutionEventStore(t)
@@ -59,6 +60,7 @@ func TestUsageRequestContextFreezesNamespaceBeforeFirstObservation(t *testing.T)
 }
 
 func TestUsageRequestContextRetainsNamespaceLookupFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"complete", "stream"} {
 		t.Run(mode, func(t *testing.T) {
 			backend := newInternalExecutionEventStore(t)
