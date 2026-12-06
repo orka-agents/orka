@@ -3,6 +3,7 @@ package security
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -123,5 +124,20 @@ func TestDistillFindingRule(t *testing.T) {
 	}
 	if _, err := DistillFindingRule(secretCatFinding); err == nil {
 		t.Fatal("expected DistillFindingRule to reject credential-shaped category")
+	}
+
+	utf8Finding := &store.Finding{
+		ID:        "fnd_utf8",
+		Title:     strings.Repeat("界", 60),
+		Category:  strings.Repeat("類", 60),
+		Severity:  "high",
+		RootCause: strings.Repeat("因", 60),
+	}
+	utf8Rule, err := DistillFindingRule(utf8Finding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(utf8) error = %v", err)
+	}
+	if !utf8.ValidString(utf8Rule.ScanPolicyHint) || !utf8.ValidString(utf8Rule.Category) {
+		t.Fatalf("expected valid UTF-8 in distilled rule, got %#v", utf8Rule)
 	}
 }
