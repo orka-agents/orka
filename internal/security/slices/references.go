@@ -210,12 +210,19 @@ func newGoImportGraph(root string, files []repoFile, lines map[string]int) *goIm
 			graph.goDirsSet[file.Dir] = struct{}{}
 		}
 	}
-	sort.Slice(graph.modules, func(i, j int) bool { return len(graph.modules[i].path) > len(graph.modules[j].path) })
-	if len(graph.modules) == 0 {
+	hasRootModule := false
+	for _, mod := range graph.modules {
+		if mod.dir == "." {
+			hasRootModule = true
+			break
+		}
+	}
+	if !hasRootModule {
 		if enclosing := findEnclosingGoModule(root); enclosing.path != "" {
 			graph.modules = append(graph.modules, enclosing)
 		}
 	}
+	sort.Slice(graph.modules, func(i, j int) bool { return len(graph.modules[i].path) > len(graph.modules[j].path) })
 	if len(graph.modules) == 0 {
 		return graph
 	}

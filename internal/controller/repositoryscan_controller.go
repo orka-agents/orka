@@ -1162,7 +1162,10 @@ func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *
 		if err := r.createOrValidateScanStageTask(ctx, scan, run, task); err != nil {
 			return err
 		}
-		r.reviewTaskLedger().record(client.ObjectKeyFromObject(task), pool, time.Now())
+		r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(task), pool, reviewAgentScopeKey{
+			taskNamespace: task.Namespace,
+			agent:         agentRefKey(scan.Namespace, agentRef),
+		}, time.Now())
 		if budgetSnapshot != nil {
 			budgetSnapshot.recordCreated(client.ObjectKeyFromObject(task), scan.Namespace, agentRef, pool)
 		}
@@ -1439,6 +1442,29 @@ func (r *RepositoryScanReconciler) reviewTaskWindow(ctx context.Context, tasks [
 	return maxOutstandingReviewTasks / DefaultACPDispatchWorkers * min(dispatch, prompts)
 }
 
+type reviewPoolCandidate struct {
+	key           types.NamespacedName
+	prompts       int
+	poolCreatedAt metav1.Time
+	taskCreatedAt metav1.Time
+}
+
+func newerReviewPoolCandidate(a, b reviewPoolCandidate) reviewPoolCandidate {
+	if b.prompts <= 0 {
+		return a
+	}
+	if a.prompts <= 0 {
+		return b
+	}
+	if b.poolCreatedAt.After(a.poolCreatedAt.Time) {
+		return b
+	}
+	if b.poolCreatedAt.Equal(&a.poolCreatedAt) && b.taskCreatedAt.After(a.taskCreatedAt.Time) {
+		return b
+	}
+	return a
+}
+
 func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	ctx context.Context,
 	tasks []corev1alpha1.Task,
@@ -1450,16 +1476,15 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	if r.Client == nil {
 		return types.NamespacedName{}, 0
 	}
-	if key, prompts := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, true); prompts > 0 {
-		return key, prompts
+	activeRun := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, true)
+	activeAll := r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, true)
+	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
+		return bestActive.key, bestActive.prompts
 	}
-	if key, prompts := r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, true); prompts > 0 {
-		return key, prompts
-	}
-	if key, prompts := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, false); prompts > 0 {
-		return key, prompts
-	}
-	return r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	doneRun := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, false)
+	doneAll := r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	bestDone := newerReviewPoolCandidate(doneRun, doneAll)
+	return bestDone.key, bestDone.prompts
 }
 
 func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
@@ -1470,11 +1495,8 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 	agentRef corev1alpha1.AgentReference,
 	matchRunID bool,
 	activeOnly bool,
-) (types.NamespacedName, int) {
-	var bestKey types.NamespacedName
-	var bestPoolCreatedAt metav1.Time
-	var bestTaskCreatedAt metav1.Time
-	bestPrompts := 0
+) reviewPoolCandidate {
+	var best reviewPoolCandidate
 	for i := range tasks {
 		task := &tasks[i]
 		stage := taskSecurityStage(task)
@@ -1504,7 +1526,7 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return types.NamespacedName{}, 0
+			return reviewPoolCandidate{}
 		}
 		if !pool.DeletionTimestamp.IsZero() {
 			continue
@@ -1524,16 +1546,14 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 		if prompts <= 0 {
 			continue
 		}
-		poolNewer := pool.CreationTimestamp.After(bestPoolCreatedAt.Time)
-		poolSame := pool.CreationTimestamp.Equal(&bestPoolCreatedAt)
-		if bestPrompts == 0 || poolNewer || (poolSame && task.CreationTimestamp.After(bestTaskCreatedAt.Time)) {
-			bestKey = key
-			bestPrompts = prompts
-			bestPoolCreatedAt = pool.CreationTimestamp
-			bestTaskCreatedAt = task.CreationTimestamp
-		}
+		best = newerReviewPoolCandidate(best, reviewPoolCandidate{
+			key:           key,
+			prompts:       prompts,
+			poolCreatedAt: pool.CreationTimestamp,
+			taskCreatedAt: task.CreationTimestamp,
+		})
 	}
-	return bestKey, bestPrompts
+	return best
 }
 
 func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {
@@ -1623,8 +1643,11 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 			unassignedActiveByAgent[scope]++
 		}
 	}
-	unlisted, pendingByPool := r.reviewTaskLedger().snapshotPending(settled, now)
+	unlisted, pendingByPool, pendingUnassignedByAgent := r.reviewTaskLedger().snapshotPending(settled, now)
 	shared += unlisted
+	for scope, count := range pendingUnassignedByAgent {
+		unassignedActiveByAgent[scope] += count
+	}
 	dispatch := r.ACPDispatchMaxConcurrentTasks
 	if dispatch <= 0 {
 		dispatch = DefaultACPDispatchWorkers
@@ -1790,21 +1813,26 @@ type createdTasks struct {
 }
 
 type createdTask struct {
-	at   time.Time
-	pool types.NamespacedName
+	at    time.Time
+	pool  types.NamespacedName
+	scope reviewAgentScopeKey
 }
 
 func (c *createdTasks) record(key, pool types.NamespacedName, now time.Time) {
+	c.recordForAgent(key, pool, reviewAgentScopeKey{}, now)
+}
+
+func (c *createdTasks) recordForAgent(key, pool types.NamespacedName, scope reviewAgentScopeKey, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.created == nil {
 		c.created = map[types.NamespacedName]createdTask{}
 	}
-	c.created[key] = createdTask{at: now, pool: pool}
+	c.created[key] = createdTask{at: now, pool: pool, scope: scope}
 }
 
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
-	unlisted, byPool := c.snapshotPending(settled, now)
+	unlisted, byPool, _ := c.snapshotPending(settled, now)
 	if pool.Name == "" {
 		return unlisted, 0
 	}
@@ -1821,11 +1849,12 @@ func (c *createdTasks) hasPoolReservation(key types.NamespacedName, now time.Tim
 	return task.pool.Name != ""
 }
 
-func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) (int, map[types.NamespacedName]int) {
+func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) (int, map[types.NamespacedName]int, map[reviewAgentScopeKey]int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	unlisted := 0
 	byPool := make(map[types.NamespacedName]int)
+	unassignedByAgent := make(map[reviewAgentScopeKey]int)
 	for key, task := range c.created {
 		done, listed := settled[key]
 		if done || now.Sub(task.at) > createdTaskCacheGrace {
@@ -1834,12 +1863,15 @@ func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, no
 		}
 		if !listed {
 			unlisted++
+			if task.pool.Name == "" && task.scope.taskNamespace != "" && task.scope.agent.Name != "" {
+				unassignedByAgent[task.scope]++
+			}
 		}
 		if task.pool.Name != "" {
 			byPool[task.pool]++
 		}
 	}
-	return unlisted, byPool
+	return unlisted, byPool, unassignedByAgent
 }
 
 func outstandingReviewTasks(tasks []corev1alpha1.Task, runID string) int {
@@ -4569,7 +4601,14 @@ func (r *RepositoryScanReconciler) ensureReviewResultRetry(
 	if sourceTask.Status.Execution != nil {
 		retryPool = types.NamespacedName{Namespace: sourceTask.Namespace, Name: strings.TrimSpace(sourceTask.Status.Execution.RuntimePoolName)}
 	}
-	r.reviewTaskLedger().record(client.ObjectKeyFromObject(desired), retryPool, time.Now())
+	var retryScope reviewAgentScopeKey
+	if desired.Spec.AgentRef != nil {
+		retryScope = reviewAgentScopeKey{
+			taskNamespace: desired.Namespace,
+			agent:         agentRefKey(desired.Namespace, *desired.Spec.AgentRef),
+		}
+	}
+	r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(desired), retryPool, retryScope, time.Now())
 	if err := r.Create(ctx, desired); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return false, err

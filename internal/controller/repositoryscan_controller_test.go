@@ -8151,6 +8151,47 @@ func assertCapacityClosedAndPartialColdStartBudgets(
 	if availRot != 0 || poolRot.Name != newActivePool.Name {
 		t.Fatalf("both old and new pools active after rotation = (%d, %v), want (0, %s)", availRot, poolRot, newActivePool.Name)
 	}
+
+	rotCurrentRunTask := oldActiveTask.DeepCopy()
+	rotCurrentRunTask.Labels[labels.LabelSecurityScanID] = "scan_topup_rotated"
+	rotTopUpSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_topup_rotated",
+		runTasks:       []corev1alpha1.Task{*rotCurrentRunTask},
+		allReviewTasks: []corev1alpha1.Task{*rotCurrentRunTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availTopUp, poolTopUp := rotTopUpSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availTopUp != 0 || poolTopUp.Name != newActivePool.Name {
+		t.Fatalf("top-up with old current-run pool and newer pool in allReviewTasks = (%d, %v), want (0, %s)", availTopUp, poolTopUp, newActivePool.Name)
+	}
+
+	unlistedLedgerReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	for i := range 4 {
+		unlistedLedgerReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-cold-%d", i)},
+			types.NamespacedName{},
+			scope,
+			time.Now(),
+		)
+	}
+	unlistedSnap, err := unlistedLedgerReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_second_cold")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(unlistedLedger) error = %v", err)
+	}
+	availUnlisted, _ := unlistedSnap.budgetForAgent(ctx, unlistedLedgerReconciler, defaultNS, agentRef)
+	if availUnlisted != 0 {
+		t.Fatalf("second scan while 4 unlisted pool-less ledger reservations exist = %d, want 0", availUnlisted)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
