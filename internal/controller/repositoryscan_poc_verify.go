@@ -326,7 +326,7 @@ func goTestArgsAllowed(args []string) bool {
 				value = args[i]
 			}
 			d, err := time.ParseDuration(strings.TrimSpace(value))
-			if err != nil || d <= 0 {
+			if err != nil || d < time.Second {
 				return false
 			}
 		default:
@@ -394,6 +394,16 @@ func containerEnvValue(env []corev1.EnvVar, name string) (string, bool) {
 	return "", false
 }
 
+func pocWorkerEnvAllowed(envVar corev1.EnvVar) bool {
+	if envVar.ValueFrom != nil {
+		return false
+	}
+	if strings.HasPrefix(envVar.Name, "ORKA_") || strings.HasPrefix(envVar.Name, "OTEL_") {
+		return true
+	}
+	return envVar.Name == "HOME"
+}
+
 func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if task == nil || len(task.Spec.Command) == 0 || len(task.Spec.Args) == 0 || strings.TrimSpace(task.Spec.Image) == "" {
 		return false
@@ -414,11 +424,12 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 		if c.Image != task.Spec.Image ||
 			!slices.Equal(c.Command, wantCommand) ||
 			!slices.Equal(c.Args, wantArgs) ||
-			c.WorkingDir != wantWorkingDir {
+			c.WorkingDir != wantWorkingDir ||
+			len(c.EnvFrom) > 0 {
 			return false
 		}
 		for _, envVar := range c.Env {
-			if envVar.Name == "PATH" {
+			if !pocWorkerEnvAllowed(envVar) {
 				return false
 			}
 		}
