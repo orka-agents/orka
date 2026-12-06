@@ -30,7 +30,6 @@ const (
 	upstreamRetryBudget             = 60 * time.Second
 	upstreamRetryBaseDelay          = 500 * time.Millisecond
 	upstreamRetryMaxBodyBytes       = 4 << 20
-	upstreamRetryDiscardBytes       = 4 << 10
 	defaultUpstreamRetryBufferBytes = 32 << 20
 )
 
@@ -186,10 +185,8 @@ func (p *providerAuthProxy) sendWithRetry(request *http.Request, body *retryable
 	deadline := u.now().Add(u.window)
 	for attempt := 1; ; attempt++ {
 		var written atomic.Bool
-		trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				written.Store(true)
-			}
+		trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) {
+			written.Store(true)
 		}}
 		send := request.Clone(httptrace.WithClientTrace(ctx, trace))
 		send.Body = body.reader()
@@ -220,12 +217,15 @@ func (p *providerAuthProxy) sendWithRetry(request *http.Request, body *retryable
 		if delay >= deadline.Sub(u.now()) {
 			return response, err
 		}
+		u.logf("provider upstream request retry: attempt=%d status=%d delay=%s", attempt+1, status, delay)
+		slept := u.sleep(ctx, delay)
+		if slept && !u.now().Before(deadline) {
+			return response, err
+		}
 		if response != nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, upstreamRetryDiscardBytes))
 			_ = response.Body.Close()
 		}
-		u.logf("provider upstream request retry: attempt=%d status=%d delay=%s", attempt+1, status, delay)
-		if !u.sleep(ctx, delay) {
+		if !slept {
 			return nil, ctx.Err()
 		}
 	}

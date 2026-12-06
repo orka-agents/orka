@@ -210,13 +210,14 @@ With it enabled, the auth proxy resends a request in two cases, both before it
 has relayed any response header or byte to the runtime:
 
 - The upstream answered with HTTP **429**.
-- The connection failed before the whole request was written, for example
-  when the dial or TLS handshake failed or the connection reset early. The
-  provider can't have started work on an incomplete request.
+- The connection failed before the proxy finished trying to write the
+  request, for example when the dial or TLS handshake failed. The provider
+  can't have received it.
 
 It never resends:
 
-- after the request was fully written, even if no response arrived;
+- once writing the request has ended, even if it failed partway or no
+  response arrived;
 - after a 200 response has started streaming, including a stream that later
   reports a rate limit;
 - for any other status.
@@ -225,7 +226,8 @@ Each request gets at most three sends. The proxy waits for the longest
 `Retry-After`, `Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint, or a jittered
 backoff from 500 ms when there is none. Retries stop 60 seconds after the
 first send. If a hint would wait past that, the proxy relays the 429 at once
-with its original headers and body. That leaves the last send at least a
+with its original headers and body, and if a wait ends past it, the proxy
+relays the last 429 instead of sending again. That leaves the last send at least a
 minute of the runtime's two-minute response-header timeout. A request whose
 headers come only after a long non-streaming generation may still time out
 downstream after a late retry. It logs one line per retry with the

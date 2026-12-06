@@ -207,11 +207,13 @@ func TestUpstreamRetryTransportFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		written   bool
+		writeErr  error
 		wantCode  int
 		wantCalls int
 	}{
-		{"unsent_is_retried", false, http.StatusOK, 2},
-		{"sent_is_not_retried", true, http.StatusBadGateway, 1},
+		{"unsent_is_retried", false, nil, http.StatusOK, 2},
+		{"sent_is_not_retried", true, nil, http.StatusBadGateway, 1},
+		{"partly_sent_is_not_retried", true, errors.New("write: connection reset by peer"), http.StatusBadGateway, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sends atomic.Int32
@@ -232,7 +234,7 @@ func TestUpstreamRetryTransportFailures(t *testing.T) {
 				if tc.written {
 					_, _ = io.Copy(io.Discard, req.Body)
 					if trace := httptrace.ContextClientTrace(req.Context()); trace != nil && trace.WroteRequest != nil {
-						trace.WroteRequest(httptrace.WroteRequestInfo{})
+						trace.WroteRequest(httptrace.WroteRequestInfo{Err: tc.writeErr})
 					}
 				}
 				return errDial
@@ -452,6 +454,63 @@ func TestUpstreamRetryCountsOversizedChunkedPrefixUntilClosed(t *testing.T) {
 	_ = body.Close()
 	if used := h.proxy.upstreamRetry.budget.inUse(); used != 0 {
 		t.Fatalf("budget in use after close: %d", used)
+	}
+}
+
+func TestUpstreamRetryDoesNotWaitForStalled429Body(t *testing.T) {
+	var sends atomic.Int32
+	stall := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if sends.Add(1) == 1 {
+			w.Header().Set("Retry-After-Ms", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.(http.Flusher).Flush()
+			<-stall
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	defer close(stall)
+	h := newRetryHarness(t, upstream.URL, 0)
+	done := make(chan int, 1)
+	go func() { done <- h.serve(retrySecretBody).Code }()
+	select {
+	case code := <-done:
+		if code != http.StatusOK || sends.Load() != 2 {
+			t.Fatalf("HTTP=%d sends=%d, want the retry served", code, sends.Load())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry waited on a stalled 429 body")
+	}
+}
+
+func TestUpstreamRetryRelaysOriginal429WhenSleepOverrunsWindow(t *testing.T) {
+	var sends atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sends.Add(1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, "original")
+	}))
+	defer upstream.Close()
+	h := newRetryHarness(t, upstream.URL, 0)
+	var mu sync.Mutex
+	clock := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	h.proxy.upstreamRetry.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	h.proxy.upstreamRetry.sleep = func(context.Context, time.Duration) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(upstreamRetryBudget)
+		return true
+	}
+	response := h.serve(retrySecretBody)
+	if sends.Load() != 1 || response.Code != http.StatusTooManyRequests || response.Body.String() != "original" {
+		t.Fatalf("sends=%d HTTP=%d body=%q, want the original 429 once the window closed", sends.Load(), response.Code, response.Body.String())
 	}
 }
 

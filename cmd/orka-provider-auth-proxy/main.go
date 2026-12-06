@@ -59,7 +59,9 @@ func main() {
 		ResponseHeaderTimeout: *responseHeaderTimeout,
 		MaxConcurrentRequests: *maxConcurrentRequests,
 	}
-	applyUpstreamRetry(&config)
+	if err := applyUpstreamRetry(&config); err != nil {
+		log.Fatalf("invalid provider auth proxy configuration: %v", err)
+	}
 	proxy, err := newProviderAuthProxyWithTokenStore(config, tokens)
 	if err != nil {
 		log.Fatalf("invalid provider auth proxy configuration: %v", err)
@@ -94,15 +96,29 @@ func main() {
 	}
 }
 
-func registerUpstreamRetryFlags(flags *flag.FlagSet) func(*proxyConfig) {
+func registerUpstreamRetryFlags(flags *flag.FlagSet) func(*proxyConfig) error {
 	enabled := flags.Bool("upstream-retry", mustBool("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY"),
 		"Retry an upstream 429 or an unsent request before anything is relayed; only for upstreams that relay the provider status unchanged")
-	bufferBytes := flags.Int64("upstream-retry-buffer-bytes",
-		envutil.MustInt64("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", defaultUpstreamRetryBufferBytes),
+	envBuffer, envErr := envutil.Int64("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", defaultUpstreamRetryBufferBytes)
+	if envErr != nil {
+		envBuffer = defaultUpstreamRetryBufferBytes
+	}
+	bufferBytes := flags.Int64("upstream-retry-buffer-bytes", envBuffer,
 		"Total request bytes held across all requests for upstream retries")
-	return func(config *proxyConfig) {
+	return func(config *proxyConfig) error {
 		config.UpstreamRetry = *enabled
 		config.UpstreamRetryBuffer = *bufferBytes
+		if !*enabled || envErr == nil {
+			return nil
+		}
+		bufferFlagSet := false
+		flags.Visit(func(f *flag.Flag) {
+			bufferFlagSet = bufferFlagSet || f.Name == "upstream-retry-buffer-bytes"
+		})
+		if bufferFlagSet {
+			return nil
+		}
+		return envErr
 	}
 }
 
