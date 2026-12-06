@@ -1004,7 +1004,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 	if pocTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
 		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			CommitSHA:    commitSHA,
 			PolicyDigest: policyDigest,
@@ -1013,12 +1013,16 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		}, nil
 	}
 	triggered := false
-	if pocTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(pocTask) {
-		exitCode, executed, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
+	executed := false
+	if pocTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+		executed = true
+	} else if pocTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(pocTask) {
+		exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
 		if err != nil {
 			return false, nil, err
 		}
-		triggered = executed && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
+		executed = ran
+		triggered = ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
 	}
 	result := &security.ValidationPoCVerification{
 		Status:       pocVerifyStatusVerified,
@@ -1027,6 +1031,11 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		PolicyDigest: policyDigest,
 		PoCTaskName:  pocTask.Name,
 		PoCTriggered: &triggered,
+	}
+	if !executed {
+		result.Status = pocVerifyStatusSkipped
+		result.Reason = "controller PoC verification pod did not execute cleanly"
+		return false, result, nil
 	}
 	if !triggered {
 		result.Status = pocVerifyStatusFailed
@@ -1052,13 +1061,31 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			return true, nil, nil
 		}
 		result.ControlTaskName = controlTask.Name
-		controlPassed := controlTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded
-		if controlPassed {
-			executed, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, controlTask, 0)
+		if controlTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+			result.Status = pocVerifyStatusSkipped
+			result.Reason = "PoC benign control verification task was cancelled"
+			return false, result, nil
+		}
+		controlPassed := false
+		controlExecuted := false
+		if controlTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+			ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, controlTask, 0)
 			if err != nil {
 				return false, nil, err
 			}
-			controlPassed = executed
+			controlExecuted = ran
+			controlPassed = ran
+		} else if controlTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(controlTask) {
+			_, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
+			if err != nil {
+				return false, nil, err
+			}
+			controlExecuted = ran
+		}
+		if !controlExecuted {
+			result.Status = pocVerifyStatusSkipped
+			result.Reason = "PoC benign control verification pod did not execute cleanly"
+			return false, result, nil
 		}
 		result.ControlPassed = &controlPassed
 		if !controlPassed {
