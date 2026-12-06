@@ -316,6 +316,39 @@ exec %s "$@"
 	}
 }
 
+func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
+	repository := newRepositoryFixture(t, false)
+	if err := os.WriteFile(filepath.Join(repository.seed, ".gitmodules"), []byte("[submodule \"third_party/sub\"]\n\tpath = third_party/sub\n\turl = https://example.com/sub.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", ".gitmodules")
+	runGit(t, repository.seed, "update-index", "--add", "--cacheinfo", "160000,"+repository.baselineOID+",third_party/sub")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add submodule and gitmodules")
+	repository.baselineOID = strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	fixture := newServiceFixture(t)
+	request := WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-submodule-skip", TaskID: "task-submodule-skip"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: repository.baselineOID,
+	}
+	response, err := fixture.client.PrepareWorkspace(context.Background(), request)
+	if err != nil {
+		t.Fatalf("PrepareWorkspace(submodule repo) error = %v", err)
+	}
+	archive := fixture.artifact.download(t, artifactcap.Identity{Namespace: testNamespace, TaskID: "task-submodule-skip"}, response.Artifact)
+	files := readWorkspaceTar(t, archive)
+	if _, ok := files[".gitmodules"]; ok {
+		t.Fatal("expected .gitmodules to be omitted from prepared workspace archive")
+	}
+	if _, ok := files["third_party/sub"]; ok {
+		t.Fatal("expected submodule gitlink to be omitted from prepared workspace archive")
+	}
+	if len(files) == 0 {
+		t.Fatal("expected non-submodule repository files to remain in prepared workspace archive")
+	}
+}
+
 func syntheticGitBlobBatch(
 	ctx context.Context,
 	input io.WriteCloser,
