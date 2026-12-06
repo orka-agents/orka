@@ -597,6 +597,19 @@ func EffectiveWorkspaceBranch(scan *corev1alpha1.RepositoryScan) string {
 	return EffectiveBranch(scan)
 }
 
+func LogicalTargetBranch(scan *corev1alpha1.RepositoryScan) string {
+	if scan == nil {
+		return ""
+	}
+	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
+		return branch
+	}
+	if ref := EffectiveRef(scan); ref != "" {
+		return "ref:" + ref
+	}
+	return EffectiveBranch(scan)
+}
+
 func ValidateRepositoryScanSource(spec corev1alpha1.RepositoryScanSpec) error {
 	if provider := strings.TrimSpace(spec.Provider); provider != "" && provider != "github" {
 		return fmt.Errorf("spec.provider %q is not supported; use github", spec.Provider)

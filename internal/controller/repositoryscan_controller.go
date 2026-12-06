@@ -1170,11 +1170,11 @@ func frozenScanTargetFromTasks(scan *corev1alpha1.RepositoryScan, run *store.Sca
 }
 
 func trustedFindingsBranch(scan *corev1alpha1.RepositoryScan) string {
-	if ref := security.EffectiveRef(scan); ref != "" {
-		return "ref:" + ref
-	}
 	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
 		return branch
+	}
+	if ref := security.EffectiveRef(scan); ref != "" {
+		return "ref:" + ref
 	}
 	return security.EffectiveBranch(scan)
 }

@@ -552,12 +552,10 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		}
 	}
 	if pinnedCommit != "" && strings.TrimSpace(finding.TargetKey) != "" {
-		logicalBranch := security.EffectiveBranch(scan)
-		if ref := security.EffectiveRef(scan); ref != "" {
-			logicalBranch = "ref:" + ref
-		}
+		logicalBranch := security.LogicalTargetBranch(scan)
 		currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, logicalBranch, scan.Spec.SubPath)
-		if strings.TrimSpace(finding.TargetKey) != currentTargetKey {
+		pinnedTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "ref:"+pinnedCommit, scan.Spec.SubPath)
+		if strings.TrimSpace(finding.TargetKey) != currentTargetKey && strings.TrimSpace(finding.TargetKey) != pinnedTargetKey {
 			return fiber.NewError(fiber.StatusConflict, "finding belongs to a different scan target than the current RepositoryScan")
 		}
 	}
@@ -1352,11 +1350,7 @@ func (h *Handlers) evaluateSecurityFindingsGate(
 }
 
 func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {
-	targetBranch := security.EffectiveBranch(scan)
-	if ref := security.EffectiveRef(scan); ref != "" {
-		targetBranch = "ref:" + ref
-	}
-	targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, targetBranch, scan.Spec.SubPath)
+	targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.LogicalTargetBranch(scan), scan.Spec.SubPath)
 	pinnedTargetKey := ""
 	if latestRun != nil && strings.TrimSpace(latestRun.HeadCommit) != "" {
 		pinnedTargetKey = security.FindingV2TargetKey(scan.Spec.RepoURL, "ref:"+strings.TrimSpace(latestRun.HeadCommit), scan.Spec.SubPath)
