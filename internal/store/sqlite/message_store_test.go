@@ -9,6 +9,7 @@ import (
 )
 
 func TestGetMessagesEmpty(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -22,6 +23,7 @@ func TestGetMessagesEmpty(t *testing.T) {
 }
 
 func TestGetMessagesMarkReadEmpty(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -35,6 +37,7 @@ func TestGetMessagesMarkReadEmpty(t *testing.T) {
 }
 
 func TestDeleteTaskMessagesNonexistent(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -44,6 +47,7 @@ func TestDeleteTaskMessagesNonexistent(t *testing.T) {
 }
 
 func TestDeleteParentMessagesNonexistent(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -53,6 +57,7 @@ func TestDeleteParentMessagesNonexistent(t *testing.T) {
 }
 
 func TestGetMessagesNamespaceIsolation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -77,6 +82,7 @@ func TestGetMessagesNamespaceIsolation(t *testing.T) {
 }
 
 func TestGetMessagesScopesDirectDeliveryAndMarkReadByParent(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	const (
@@ -121,6 +127,7 @@ func TestGetMessagesScopesDirectDeliveryAndMarkReadByParent(t *testing.T) {
 }
 
 func TestGetMessagesMultipleMarkRead(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -155,6 +162,7 @@ func TestGetMessagesMultipleMarkRead(t *testing.T) {
 }
 
 func TestGetMessagesMarkReadLargeInbox(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	const (
@@ -196,7 +204,8 @@ func TestGetMessagesMarkReadLargeInbox(t *testing.T) {
 	}
 }
 
-func TestMessageStore(t *testing.T) { //nolint:gocyclo
+func TestMessageStore(t *testing.T) {
+	t.Parallel() //nolint:gocyclo
 	s := setupTestStore(t)
 	ctx := context.Background()
 
