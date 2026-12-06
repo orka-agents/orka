@@ -1308,6 +1308,8 @@ func TestPrepareCodexHomeDisablesResponsesWebSockets(t *testing.T) {
 		"features.unbounded_connection_retries": "false",
 		"features.plugins":                      "false",
 		"features.apps":                         "false",
+		"features.guardian_approval":            "false",
+		"features.memories":                     "false",
 		"otel.exporter":                         `"none"`,
 		"otel.trace_exporter":                   `"none"`,
 		"otel.metrics_exporter":                 `"none"`,

@@ -17,6 +17,7 @@ import (
 )
 
 func TestAgentExecutionSnapshotRetentionRequiresTwoReferenceFreeWindows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("task-uid", "snapshot", now.Add(-2*time.Hour))
@@ -39,6 +40,7 @@ func TestAgentExecutionSnapshotRetentionRequiresTwoReferenceFreeWindows(t *testi
 }
 
 func TestAgentExecutionSnapshotRetentionHonorsKubernetesReferences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	taskItem := snapshotRetentionMetadata("task-reference", "task", now.Add(-3*time.Hour))
@@ -67,6 +69,7 @@ func TestAgentExecutionSnapshotRetentionHonorsKubernetesReferences(t *testing.T)
 }
 
 func TestAgentExecutionSnapshotRetentionScopesKubernetesReferencesToNamespace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	ownedItem := snapshotRetentionMetadata("owned-task", "owned", now.Add(-3*time.Hour))
@@ -100,6 +103,7 @@ func TestAgentExecutionSnapshotRetentionScopesKubernetesReferencesToNamespace(t 
 }
 
 func TestAgentExecutionSnapshotRetentionRequiresNamespace(t *testing.T) {
+	t.Parallel()
 	manager := &AgentExecutionSnapshotRetentionManager{
 		APIReader: emptySnapshotRetentionClient(t),
 		Store:     newSnapshotRetentionLifecycleStore(),
@@ -110,6 +114,7 @@ func TestAgentExecutionSnapshotRetentionRequiresNamespace(t *testing.T) {
 }
 
 func TestAgentExecutionSnapshotRetentionDoesNotTreatLineageConfigAsSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("lineage-task", "snapshot", now.Add(-3*time.Hour))
@@ -135,6 +140,7 @@ func TestAgentExecutionSnapshotRetentionDoesNotTreatLineageConfigAsSnapshot(t *t
 }
 
 func TestAgentExecutionSnapshotRetentionDurableReferenceResetsClock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("task-uid", "durable", now.Add(-3*time.Hour))

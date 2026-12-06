@@ -21,6 +21,7 @@ import (
 )
 
 func TestACPDispatcherSessionTerminalMessagePrecedesLifecycleEvent(t *testing.T) {
+	t.Parallel()
 	const runtimeDetail = "fixture-runtime-diagnostic-must-stay-in-journal"
 	for _, test := range []struct {
 		name      string

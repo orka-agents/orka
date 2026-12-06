@@ -18,6 +18,7 @@ import (
 
 //nolint:gocyclo // Keep both retired intents and their persisted action states in one lifecycle fixture.
 func TestRepositoryMonitorRetiresAcceptedCommands(t *testing.T) {
+	t.Parallel()
 	for _, retired := range []struct {
 		intent string
 		kind   string
@@ -114,6 +115,7 @@ func TestRepositoryMonitorRetiresAcceptedCommands(t *testing.T) {
 }
 
 func TestRepositoryMonitorRetiresQueuedAutomergeRunWithoutClearingStop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("retired-stopped-automerge")
@@ -150,6 +152,7 @@ func TestRepositoryMonitorRetiresQueuedAutomergeRunWithoutClearingStop(t *testin
 }
 
 func TestRepositoryMonitorRetiresQueuedApprovePlanRunWithoutChangingIssue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		stopped bool
@@ -196,6 +199,7 @@ func TestRepositoryMonitorRetiresQueuedApprovePlanRunWithoutChangingIssue(t *tes
 }
 
 func TestRepositoryMonitorInventoryRetiresCommandsBeforeTargetPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		intent       string

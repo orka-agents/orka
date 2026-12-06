@@ -32,6 +32,7 @@ func setupDiskStore(t *testing.T) *Store {
 }
 
 func TestIntegration_DiskPersistence(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -103,6 +104,7 @@ func TestIntegration_DiskPersistence(t *testing.T) {
 }
 
 func TestIntegration_MonitorAndSecurityRecordsPersistAcrossReopen(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	for cycle := range 3 {
@@ -172,6 +174,7 @@ func TestIntegration_MonitorAndSecurityRecordsPersistAcrossReopen(t *testing.T) 
 }
 
 func TestIntegration_LargeResult(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 
@@ -194,6 +197,7 @@ func TestIntegration_LargeResult(t *testing.T) {
 }
 
 func TestIntegration_LargeSessionTranscript(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -264,6 +268,7 @@ func TestIntegration_LargeSessionTranscript(t *testing.T) {
 }
 
 func TestIntegration_ConcurrentReadWrite(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -341,6 +346,7 @@ func TestIntegration_ConcurrentReadWrite(t *testing.T) {
 }
 
 func TestIntegration_ConcurrentLocking(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -380,6 +386,7 @@ func TestIntegration_ConcurrentLocking(t *testing.T) {
 }
 
 func TestIntegration_FullTaskLifecycle(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -477,6 +484,7 @@ func TestIntegration_FullTaskLifecycle(t *testing.T) {
 }
 
 func TestIntegration_MultiNamespaceIsolation(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -543,6 +551,7 @@ func TestIntegration_MultiNamespaceIsolation(t *testing.T) {
 }
 
 func TestIntegration_BinaryData(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 
@@ -585,6 +594,7 @@ func TestIntegration_BinaryData(t *testing.T) {
 }
 
 func TestIntegration_SessionTokenTracking(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -622,6 +632,7 @@ func TestIntegration_SessionTokenTracking(t *testing.T) {
 }
 
 func TestIntegration_GracefulShutdown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "shutdown.db")
 
@@ -666,6 +677,7 @@ func TestIntegration_GracefulShutdown(t *testing.T) {
 }
 
 func TestIntegration_ShutdownDoesNotWritePlannerStatistics(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "shutdown-no-write.db")
 
@@ -731,6 +743,7 @@ func TestIntegration_ShutdownDoesNotWritePlannerStatistics(t *testing.T) {
 }
 
 func TestIntegration_HealthCheckOnDisk(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 
@@ -740,6 +753,7 @@ func TestIntegration_HealthCheckOnDisk(t *testing.T) {
 }
 
 func TestIntegration_DBSizeMetric(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "metrics.db")
 
@@ -769,6 +783,7 @@ func TestIntegration_DBSizeMetric(t *testing.T) {
 }
 
 func TestIntegration_DuplicateSessionCreate(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -787,6 +802,7 @@ func TestIntegration_DuplicateSessionCreate(t *testing.T) {
 }
 
 func TestIntegration_AppendMessagesEmptyList(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -811,6 +827,7 @@ func TestIntegration_AppendMessagesEmptyList(t *testing.T) {
 }
 
 func TestIntegration_ReleaseLockWrongTask(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -839,6 +856,7 @@ func TestIntegration_ReleaseLockWrongTask(t *testing.T) {
 }
 
 func TestIntegration_ReopenPatchProposalPublicationEvidence(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "patch-publication.db")
 	initial, bound := testPatchProposalPublication("reopen")
 	db, err := NewDB(dbPath)
@@ -883,6 +901,7 @@ func TestIntegration_ReopenPatchProposalPublicationEvidence(t *testing.T) {
 }
 
 func TestIntegration_WALModeEnabled(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "wal.db")
 
@@ -902,6 +921,7 @@ func TestIntegration_WALModeEnabled(t *testing.T) {
 }
 
 func TestIntegration_ForeignKeysEnabled(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "fk.db")
 

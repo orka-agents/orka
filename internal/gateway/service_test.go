@@ -46,6 +46,7 @@ import (
 const replacementGatewayUID = "replacement-gateway-uid"
 
 func TestGatewayServiceRequiresLeaderElection(t *testing.T) {
+	t.Parallel()
 	if !(&Service{}).NeedLeaderElection() {
 		t.Fatal("gateway service must run under controller leader election")
 	}
@@ -227,6 +228,7 @@ func attachDeliveredExpiryDelivery(
 }
 
 func TestServiceEndToEndAndDuplicateSafety(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	response, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "event-1", "user-1"))
@@ -301,6 +303,7 @@ func setGatewayAgentNativeAI(t *testing.T, service *Service, native bool) {
 }
 
 func TestGatewayNativeAIAdmissionFIFOAndTerminalDelivery(t *testing.T) {
+	t.Parallel()
 	service, ss, adapter := newGatewayServiceFixture(t)
 	setGatewayAgentNativeAI(t, service, true)
 	ctx := context.Background()
@@ -414,6 +417,7 @@ func TestGatewayDispatchSelectsKindAtCreationAndPreservesItOnRecovery(t *testing
 }
 
 func TestGatewayNativeAICannotDropFrozenRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	service, ss, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "frozen-runtime-policy", "user-1"))
@@ -436,6 +440,7 @@ func TestGatewayNativeAICannotDropFrozenRuntimePolicy(t *testing.T) {
 }
 
 func TestGatewayNativeAIRejectsRuntimeOnlyDefaultsAtDispatch(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	binding := &gatewayv1alpha1.GatewayBinding{}
@@ -453,6 +458,7 @@ func TestGatewayNativeAIRejectsRuntimeOnlyDefaultsAtDispatch(t *testing.T) {
 }
 
 func TestGatewayDispatchMaterializesExternalRuntimeAllowedTools(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		allowedTools []string
@@ -554,6 +560,7 @@ func TestGatewayDispatchRecoveryMatchesMaterializedExternalRuntimePolicy(t *test
 }
 
 func TestFailedGatewayTaskProjectsSafeActionableError(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	response, err := service.AdmitEvent(
@@ -604,6 +611,7 @@ func TestFailedGatewayTaskProjectsSafeActionableError(t *testing.T) {
 }
 
 func TestTerminalErrorTextUsesSafeFailureCategories(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		phase   corev1alpha1.TaskPhase
@@ -800,6 +808,7 @@ func traceIDFromCarrier(t *testing.T, traceParent, traceState string) trace.Trac
 }
 
 func TestBoundedTextPreservesUTF8WhenAddingSuffix(t *testing.T) {
+	t.Parallel()
 	value := strings.Repeat("界", protocol.MaxTextBytes/3+100)
 	got := boundedText(value)
 	if !utf8.ValidString(got) {
@@ -814,6 +823,7 @@ func TestBoundedTextPreservesUTF8WhenAddingSuffix(t *testing.T) {
 }
 
 func TestServiceQueuesBusySessionFIFO(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	first, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "event-1", "user-1"))
@@ -849,6 +859,7 @@ func TestServiceQueuesBusySessionFIFO(t *testing.T) {
 }
 
 func TestServiceRejectsUnauthorizedSenderDurably(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	response, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "unauthorized", "intruder"))
@@ -862,6 +873,7 @@ func TestServiceRejectsUnauthorizedSenderDurably(t *testing.T) {
 }
 
 func TestRejectedEventFallsBackToContextForDenialDelivery(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	var envelope map[string]any
@@ -886,6 +898,7 @@ func TestRejectedEventFallsBackToContextForDenialDelivery(t *testing.T) {
 }
 
 func TestServiceRejectsBadInboundAuthentication(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	_, err := service.AdmitEvent(context.Background(), "default", "chat", "Bearer wrong", gatewayEventBody(t, "bad-auth", "user-1"))
 	var httpErr *HTTPError
@@ -895,6 +908,7 @@ func TestServiceRejectsBadInboundAuthentication(t *testing.T) {
 }
 
 func TestDuplicateAcceptedEventDoesNotCreateDenialDelivery(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	body := gatewayEventBody(t, "duplicate-no-denial", "user-1")
@@ -924,6 +938,7 @@ func TestDuplicateAcceptedEventDoesNotCreateDenialDelivery(t *testing.T) {
 }
 
 func TestTombstoneDuplicateAcknowledgementPrecedesReadinessChecks(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	body := gatewayEventBody(t, "tombstone-duplicate", "user-1")
@@ -955,6 +970,7 @@ func TestTombstoneDuplicateAcknowledgementPrecedesReadinessChecks(t *testing.T) 
 }
 
 func TestDuplicateAcknowledgementPrecedesMutableReadinessChecks(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	body := gatewayEnvelopeBody(t, protocol.EventEnvelope{
@@ -996,6 +1012,7 @@ func TestDuplicateAcknowledgementPrecedesMutableReadinessChecks(t *testing.T) {
 }
 
 func TestDuplicateExternalEventIDRejectsDifferentEnvelope(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	body := gatewayEventBody(t, "payload-conflict", "user-1")
@@ -1021,6 +1038,7 @@ func TestDuplicateExternalEventIDRejectsDifferentEnvelope(t *testing.T) {
 }
 
 func TestRetryDeliveryRejectsWhenProcessingDisabled(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	service.Config.Enabled = false
 	_, err := service.RetryDelivery(context.Background(), "default", "delivery-id")
@@ -1031,6 +1049,7 @@ func TestRetryDeliveryRejectsWhenProcessingDisabled(t *testing.T) {
 }
 
 func TestMissingLinkedTaskTerminalizesWithoutReexecution(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "missing-task", "user-1"))
@@ -1076,6 +1095,7 @@ func TestMissingLinkedTaskTerminalizesWithoutReexecution(t *testing.T) {
 }
 
 func TestNamespaceTaskCapacityAvailableCountsFinalizingButNotTerminalTasks(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		phase         corev1alpha1.TaskPhase
 		wantAvailable bool
@@ -1124,6 +1144,7 @@ func TestNamespaceTaskCapacityAvailableCountsFinalizingButNotTerminalTasks(t *te
 }
 
 func TestProjectTerminalsLeavesFinalizingTaskOwnedByGateway(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(
@@ -1188,6 +1209,7 @@ func TestProjectTerminalsLeavesFinalizingTaskOwnedByGateway(t *testing.T) {
 }
 
 func TestDispatchOnceCountsFinalizingTaskTowardNamespaceLimitAcrossSessions(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Config.MaxTasksPerNamespace = 1
 	ctx := context.Background()
@@ -1260,6 +1282,7 @@ func TestDispatchOnceCountsFinalizingTaskTowardNamespaceLimitAcrossSessions(t *t
 }
 
 func TestDeliveryWaitsForCurrentGatewayReadiness(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -1294,6 +1317,7 @@ func TestDeliveryWaitsForCurrentGatewayReadiness(t *testing.T) {
 }
 
 func TestGatewayDeliveryIDIncludesAdmissionIncarnation(t *testing.T) {
+	t.Parallel()
 	base := &store.GatewayEvent{ID: "gev-stable", TaskName: "gw-first", CreatedAt: time.Unix(100, 1)}
 	first := gatewayDeliveryID(base, protocol.DeliveryKindFinal)
 	secondEvent := *base
@@ -1308,6 +1332,7 @@ func TestGatewayDeliveryIDIncludesAdmissionIncarnation(t *testing.T) {
 }
 
 func TestGatewayTaskNameChangesAcrossAdmissionWindows(t *testing.T) {
+	t.Parallel()
 	first := gatewayTaskName("gateway-uid", "external-id", time.Unix(100, 1))
 	second := gatewayTaskName("gateway-uid", "external-id", time.Unix(100, 2))
 	if first == second {
@@ -1319,6 +1344,7 @@ func TestGatewayTaskNameChangesAcrossAdmissionWindows(t *testing.T) {
 }
 
 func TestCleanupRetainedGatewayTasksDeletesOnlyOrphansPastCutoff(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1393,6 +1419,7 @@ func TestCleanupRetainedGatewayTasksDeletesOnlyOrphansPastCutoff(t *testing.T) {
 }
 
 func TestGatewayTaskUsesSafeLabelsAndBoundedDefaultTimeout(t *testing.T) {
+	t.Parallel()
 	longGateway := strings.Repeat("g", 120)
 	longBinding := strings.Repeat("b", 120)
 	event := &store.GatewayEvent{
@@ -1416,6 +1443,7 @@ func TestGatewayTaskUsesSafeLabelsAndBoundedDefaultTimeout(t *testing.T) {
 }
 
 func TestDeterministicTaskCollisionRequiresFullExpectedTask(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "squatted-task", "user-1"))
@@ -1450,6 +1478,7 @@ func TestDeterministicTaskCollisionRequiresFullExpectedTask(t *testing.T) {
 }
 
 func TestQueuedEventDoesNotCrossBindingGeneration(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "binding-change", "user-1"))
@@ -1491,6 +1520,7 @@ func TestQueuedEventDoesNotCrossBindingGeneration(t *testing.T) {
 }
 
 func TestQueuedEventDoesNotCrossAgentUID(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "agent-recreate", "user-1"))
@@ -1524,6 +1554,7 @@ func TestQueuedEventDoesNotCrossAgentUID(t *testing.T) {
 }
 
 func TestQueuedEventDoesNotCrossGatewayUID(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "gateway-recreate", "user-1"))
@@ -1560,6 +1591,7 @@ func TestQueuedEventDoesNotCrossGatewayUID(t *testing.T) {
 }
 
 func TestDeliveryDoesNotCrossGatewayUID(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -1600,6 +1632,7 @@ func TestDeliveryDoesNotCrossGatewayUID(t *testing.T) {
 }
 
 func TestDeliveryDoesNotCrossGatewayGeneration(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -1639,6 +1672,7 @@ func TestDeliveryDoesNotCrossGatewayGeneration(t *testing.T) {
 }
 
 func TestExpiredLinkedTaskReleasesSessionWithVisibleError(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "task-expiry", "user-1"))
@@ -1680,6 +1714,7 @@ func TestExpiredLinkedTaskReleasesSessionWithVisibleError(t *testing.T) {
 }
 
 func TestDeleteUnlinkedGatewayTaskStopsWaitingAfterCleanupGrace(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "stuck-unlinked-task", "user-1"))
@@ -1725,6 +1760,7 @@ func (c *staleDeletingTaskClient) Get(
 }
 
 func TestGatewayTaskTimeoutUsesRemainingEventLifetime(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	event := &store.GatewayEvent{ReceivedAt: now.Add(-time.Hour), ExpiresAt: now.Add(5 * time.Minute)}
 	timeout := gatewayTaskTimeout(event, nil, now)
@@ -1749,6 +1785,7 @@ func (s *failOnceDeliveryStore) CreateGatewayDelivery(
 }
 
 func TestRejectedEventRetryRepairsMissingDenialDelivery(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	flaky := &failOnceDeliveryStore{GatewayDeliveryStore: sqliteStore}
 	service.DeliveryStore = flaky
@@ -2029,6 +2066,7 @@ func TestTerminalResultIsProjectedAfterEventDeadline(t *testing.T) {
 }
 
 func TestSucceededTaskWithoutResultDoesNotBlockSession(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	first, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "missing-result-first", "user-1"))
@@ -2075,6 +2113,7 @@ func TestSucceededTaskWithoutResultDoesNotBlockSession(t *testing.T) {
 }
 
 func TestSucceededTaskWithoutResultRefUsesPersistedResult(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "result-without-ref", "user-1"))
@@ -2147,6 +2186,7 @@ func TestExpiredQueuedEventsDeliverInAdmissionOrder(t *testing.T) {
 }
 
 func TestRepairExpiredEventsCreatesVisibleDelivery(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "repair-expired", "user-1"))
@@ -2283,6 +2323,7 @@ func TestSucceededTaskResultGraceSurvivesEventDeadline(t *testing.T) {
 }
 
 func TestMatchingUnreadyBindingIsRetryableNotDurablyRejected(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	binding := &gatewayv1alpha1.GatewayBinding{}
@@ -2318,6 +2359,7 @@ func TestMatchingUnreadyBindingIsRetryableNotDurablyRejected(t *testing.T) {
 }
 
 func TestReadyBindingWinsOverHigherPriorityUnreadyBinding(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	unready := &gatewayv1alpha1.GatewayBinding{
@@ -2343,6 +2385,7 @@ func TestReadyBindingWinsOverHigherPriorityUnreadyBinding(t *testing.T) {
 }
 
 func TestProcessDeliveryBatchHandlesIndependentSessionsConcurrently(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.Config.BatchSize = 2
 	ctx := context.Background()
@@ -2367,6 +2410,7 @@ func TestProcessDeliveryBatchHandlesIndependentSessionsConcurrently(t *testing.T
 }
 
 func TestTerminalProjectionRejectsReplacementTaskUID(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "task-replacement", "user-1"))
@@ -2459,6 +2503,7 @@ func TestReplacementTaskIsNotDeletedWhenEventExpires(t *testing.T) {
 }
 
 func TestIngressRejectsStaleGatewayClassStatus(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	class := &gatewayv1alpha1.GatewayClass{}
@@ -2533,6 +2578,7 @@ func (r *secretOverrideReader) Get(
 }
 
 func TestIngressUsesFreshRotatedBearerSecret(t *testing.T) {
+	t.Parallel()
 	service, _, _ := newGatewayServiceFixture(t)
 	service.APIReader = &secretOverrideReader{
 		Reader: service.Client,
@@ -2551,6 +2597,7 @@ func TestIngressUsesFreshRotatedBearerSecret(t *testing.T) {
 }
 
 func TestDeliveryUsesFreshRotatedBearerSecret(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.APIReader = &secretOverrideReader{
 		Reader: service.Client,
@@ -2589,6 +2636,7 @@ func TestDeliveryUsesFreshRotatedBearerSecret(t *testing.T) {
 }
 
 func TestDeliveryWaitsForCurrentOutboundSecretProbe(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.APIReader = &secretOverrideReader{
 		Reader:   service.Client,
@@ -2779,6 +2827,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
 func TestDefinitiveTaskCreateFailureExpiresEventAndUnblocksSession(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, adapter := newGatewayServiceFixture(t)
 	service.APIReader = service.Client
 	service.Client = &invalidTaskCreateOnceClient{Client: service.Client}
@@ -2819,6 +2868,7 @@ func TestDefinitiveTaskCreateFailureExpiresEventAndUnblocksSession(t *testing.T)
 }
 
 func TestDeleteGatewayTaskWithUIDUsesPrecondition(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -2837,6 +2887,7 @@ func TestDeleteGatewayTaskWithUIDUsesPrecondition(t *testing.T) {
 }
 
 func TestLinkGatewayTaskLeavesTaskAfterClaimLoss(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.EventStore = conflictMarkGatewayEventStore{GatewayEventStore: sqliteStore}
 	ctx := context.Background()
@@ -2856,6 +2907,7 @@ func TestLinkGatewayTaskLeavesTaskAfterClaimLoss(t *testing.T) {
 }
 
 func TestAmbiguousTaskCreateLinksCommittedTask(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	freshReader := service.Client
 	service.APIReader = freshReader
@@ -2875,6 +2927,7 @@ func TestAmbiguousTaskCreateLinksCommittedTask(t *testing.T) {
 }
 
 func TestAmbiguousTaskCreateKeepsDispatchClaim(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.APIReader = service.Client
 	service.Client = &failTaskCreateClient{Client: service.Client}
@@ -2893,6 +2946,7 @@ func TestAmbiguousTaskCreateKeepsDispatchClaim(t *testing.T) {
 }
 
 func TestDeliveredResultDoesNotPatchMissingOrReplacementTask(t *testing.T) {
+	t.Parallel()
 	for _, testCase := range []struct {
 		name              string
 		createReplacement bool
@@ -2969,6 +3023,7 @@ func TestDeliveredResultDoesNotPatchMissingOrReplacementTask(t *testing.T) {
 }
 
 func TestDeliveredResultCommitsWhenTaskDisappearsDuringCorrelationPatch(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "delivery-task-patch-race", "user-1"))
@@ -3020,6 +3075,7 @@ func TestDeliveredResultCommitsWhenTaskDisappearsDuringCorrelationPatch(t *testi
 }
 
 func TestDeliveredResultCommitsWhenTaskIsReplacedDuringCorrelationPatch(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "delivery-task-patch-conflict", "user-1"))
@@ -3118,6 +3174,7 @@ func TestHTTP408DeliveryIsRetried(t *testing.T) {
 }
 
 func TestTerminalProjectionUsesUncachedTaskReader(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	accepted, err := service.AdmitEvent(ctx, "default", "chat", "Bearer inbound-token", gatewayEventBody(t, "fresh-task-read", "user-1"))
@@ -3140,6 +3197,7 @@ func TestTerminalProjectionUsesUncachedTaskReader(t *testing.T) {
 }
 
 func TestBindingLookupFailureIsRetryableAndNotPersisted(t *testing.T) {
+	t.Parallel()
 	service, sqliteStore, _ := newGatewayServiceFixture(t)
 	service.Client = &failingGatewayBindingListClient{Client: service.Client}
 	ctx := context.Background()

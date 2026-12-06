@@ -17,6 +17,7 @@ import (
 )
 
 func TestJobBuilder_AIModelSettingsEnv(t *testing.T) {
+	t.Parallel()
 	const temperatureKey = "ORKA_AI_TEMPERATURE"
 	const maxTokensKey = "ORKA_AI_MAX_TOKENS"
 

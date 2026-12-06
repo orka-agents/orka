@@ -23,6 +23,7 @@ import (
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/tools"
 )
 
 const (
@@ -92,6 +93,34 @@ func validateRepositoryScanSpecValues(spec corev1alpha1.RepositoryScanSpec) erro
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.schedule is invalid: %v", err))
 		}
 	}
+	if spec.PatchVerification != nil {
+		if !tools.ValidRepositoryValidationImage(spec.PatchVerification.Image) {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.image must be a digest-pinned OCI image reference with sha256")
+		}
+		if strings.TrimSpace(spec.PatchVerification.Command) == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.command is required")
+		}
+	}
+	if spec.PoCExecution != nil {
+		image := strings.TrimSpace(spec.PoCExecution.Image)
+		if image == "" && spec.PatchVerification != nil {
+			image = strings.TrimSpace(spec.PatchVerification.Image)
+		}
+		if !tools.ValidRepositoryValidationImage(image) {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.pocExecution.image (or spec.patchVerification.image) must be a digest-pinned OCI image reference with sha256")
+		}
+		for _, harness := range spec.PoCExecution.AllowedHarnesses {
+			if !security.ValidPoCHarness(harness) {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.pocExecution.allowedHarnesses contains unsupported harness %q", harness))
+			}
+		}
+		if spec.PoCExecution.Timeout != nil && spec.PoCExecution.Timeout.Duration < time.Second {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.pocExecution.timeout must be at least 1s")
+		}
+		if spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(spec.PoCExecution.SandboxWorkspaceClassRef.Name) == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.pocExecution.sandboxWorkspaceClassRef.name is required")
+		}
+	}
 	return nil
 }
 
@@ -101,25 +130,42 @@ func (h *Handlers) validateRepositoryScanAgentRuntimes(ctx context.Context, name
 		ref   *corev1alpha1.AgentReference
 	}{
 		{field: "spec.analysisAgentRef", ref: &spec.AnalysisAgentRef},
+		{field: "spec.scoutAgentRef", ref: spec.ScoutAgentRef},
+		{field: "spec.validationAgentRef", ref: spec.ValidationAgentRef},
 		{field: "spec.patchAgentRef", ref: spec.PatchAgentRef},
 	}
 	for _, candidate := range refs {
 		if candidate.ref == nil || strings.TrimSpace(candidate.ref.Name) == "" {
 			continue
 		}
-		if agentNamespace := strings.TrimSpace(candidate.ref.Namespace); agentNamespace != "" && agentNamespace != namespace {
+		isEffectiveValidationAgent := candidate.field == "spec.validationAgentRef" ||
+			(candidate.field == "spec.analysisAgentRef" && (spec.ValidationAgentRef == nil || strings.TrimSpace(spec.ValidationAgentRef.Name) == ""))
+		hasSandboxWorkspace := spec.PoCExecution != nil && spec.PoCExecution.SandboxWorkspaceClassRef != nil
+		agentNamespace := strings.TrimSpace(candidate.ref.Namespace)
+		crossNamespace := agentNamespace != "" && agentNamespace != namespace
+		if crossNamespace && (!hasSandboxWorkspace || !isEffectiveValidationAgent) {
 			continue
 		}
+		lookupNS := namespace
+		if agentNamespace != "" {
+			lookupNS = agentNamespace
+		}
 		var agent corev1alpha1.Agent
-		if err := h.client.Get(ctx, types.NamespacedName{Name: candidate.ref.Name, Namespace: namespace}, &agent); err != nil {
+		if err := h.client.Get(ctx, types.NamespacedName{Name: candidate.ref.Name, Namespace: lookupNS}, &agent); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get agent %q: %v", candidate.ref.Name, err))
 		}
 		agentRuntime := agent.Spec.Runtime
-		if agentRuntime == nil || (strings.TrimSpace(string(agentRuntime.Type)) == "" && (agentRuntime.RuntimeRef == nil || strings.TrimSpace(agentRuntime.RuntimeRef.Name) == "")) {
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s agent %q has no runtime configured; repository scans run type: agent tasks, so the Agent must set spec.runtime.type or spec.runtime.runtimeRef", candidate.field, candidate.ref.Name))
+		if !crossNamespace {
+			if agentRuntime == nil || (strings.TrimSpace(string(agentRuntime.Type)) == "" && (agentRuntime.RuntimeRef == nil || strings.TrimSpace(agentRuntime.RuntimeRef.Name) == "")) {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s agent %q has no runtime configured; repository scans run type: agent tasks, so the Agent must set spec.runtime.type or spec.runtime.runtimeRef", candidate.field, candidate.ref.Name))
+			}
+		}
+		if hasSandboxWorkspace && isEffectiveValidationAgent &&
+			agentRuntime != nil && agentRuntime.RuntimeRef != nil && strings.TrimSpace(agentRuntime.RuntimeRef.Name) != "" {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on %s agent %q", candidate.field, candidate.ref.Name))
 		}
 	}
 	return nil
@@ -130,6 +176,19 @@ func (h *Handlers) ensureSecurityStore() error {
 		return fiber.NewError(fiber.StatusNotImplemented, "security store not configured")
 	}
 	return nil
+}
+
+func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev1alpha1.ExecutionSpec {
+	if scan == nil || scan.Spec.PoCExecution == nil || scan.Spec.PoCExecution.SandboxWorkspaceClassRef == nil {
+		return nil
+	}
+	return &corev1alpha1.ExecutionSpec{
+		Workspace: &corev1alpha1.ExecutionWorkspaceSpec{
+			ClassRef: &corev1alpha1.WorkspaceClassReference{
+				Name: strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name),
+			},
+		},
+	}
 }
 
 func (h *Handlers) fetchRepositoryScan(ctx context.Context, namespace, name string) (*corev1alpha1.RepositoryScan, error) {
@@ -164,7 +223,7 @@ func (h *Handlers) hasActiveSecurityScanPipelineTask(ctx context.Context, scan *
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
 		stage := strings.TrimSpace(task.Labels[labels.LabelSecurityStage])
-		if stage == security.StagePatch || stage == security.StageValidation {
+		if stage == security.StagePatch || stage == security.StagePatchVerify || stage == security.StageValidation || stage == security.StagePoCVerify {
 			continue
 		}
 		switch task.Status.Phase {
@@ -479,6 +538,7 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 	if err != nil {
 		return err
 	}
+	pinnedCommit := strings.TrimSpace(finding.CommitSHA)
 	if h.securityStore != nil && strings.TrimSpace(finding.ScanRunID) != "" {
 		run, err := h.securityStore.GetScanRun(ctx, scan.Namespace, finding.ScanRunID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -486,6 +546,19 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		}
 		if run != nil && (run.Phase == securityScanRunPhasePending || run.Phase == securityScanRunPhaseRunning) && run.PolicyDigest != "" && policy.Digest != "" && run.PolicyDigest != policy.Digest {
 			return fiber.NewError(fiber.StatusConflict, "scanner policy changed during active scan run")
+		}
+		if run != nil && strings.TrimSpace(run.HeadCommit) != "" {
+			pinnedCommit = strings.TrimSpace(run.HeadCommit)
+		}
+	}
+	if pinnedCommit != "" && strings.TrimSpace(finding.TargetKey) != "" {
+		logicalBranch := security.EffectiveBranch(scan)
+		if ref := security.EffectiveRef(scan); ref != "" {
+			logicalBranch = "ref:" + ref
+		}
+		currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, logicalBranch, scan.Spec.SubPath)
+		if strings.TrimSpace(finding.TargetKey) != currentTargetKey {
+			return fiber.NewError(fiber.StatusConflict, "finding belongs to a different scan target than the current RepositoryScan")
 		}
 	}
 	timeout := metav1.Duration{Duration: 90 * time.Minute}
@@ -501,6 +574,7 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		PolicyDigest:   policy.Digest,
 	}
 
+	validationAgentRef := securityValidationAgentRef(scan)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -518,11 +592,12 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &scan.Spec.AnalysisAgentRef,
+			AgentRef:  &validationAgentRef,
 			Prompt:    security.BuildValidationResultPrompt(scan, finding, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Execution: repositoryScanValidationExecution(scan),
 		},
 	}
 	if err := agentruntimepolicy.ResolveAndMaterializeTaskRuntimeRefAllowedTools(ctx, h.uncachedReader(), task); err != nil {
@@ -540,6 +615,7 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 	if err := authorizeAndStampTaskContext(ctx, h.uncachedReader(), h.clientset, contextTokenFromUserInfo(ui), h.contextTokenAuthorization, "createSecurityValidationTask", ui, task); err != nil {
 		return err
 	}
+	task.Spec.Workspace = repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, pinnedCommit)
 	createErr := h.client.Create(ctx, task)
 	if createErr == nil {
 		sealRequesterStamp(ctx, h.client, task)
@@ -552,6 +628,14 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update finding: %v", err))
 	}
 	return nil
+}
+
+func securityValidationAgentRef(scan *corev1alpha1.RepositoryScan) corev1alpha1.AgentReference {
+	agentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
+		agentRef = *scan.Spec.ValidationAgentRef
+	}
+	return agentRef
 }
 
 func securityPatchAgentRef(scan *corev1alpha1.RepositoryScan) corev1alpha1.AgentReference {
@@ -774,6 +858,16 @@ func (h *Handlers) CreateRepositoryScan(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenSecurityScanTask(c, "createRepositoryScan", scan, scan.Spec.AnalysisAgentRef); err != nil {
 		return err
 	}
+	if scan.Spec.ScoutAgentRef != nil && strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) != "" {
+		if err := h.authorizeContextTokenSecurityScanTask(c, "createRepositoryScan", scan, *scan.Spec.ScoutAgentRef); err != nil {
+			return err
+		}
+	}
+	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
+		if err := h.authorizeContextTokenSecurityScanTask(c, "createRepositoryScan", scan, *scan.Spec.ValidationAgentRef); err != nil {
+			return err
+		}
+	}
 	if err := authorizeAgentRefsUse(c.Context(), h.clientset, GetUserInfo(c), namespace, "repositoryscan", name,
 		repositoryScanSpecAgentRefs(scan.Spec), nil); err != nil {
 		return err
@@ -787,6 +881,15 @@ func (h *Handlers) CreateRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.validateRepositoryScanAgentRuntimes(c.Context(), namespace, scan.Spec); err != nil {
+		return err
+	}
+	if err := h.authorizeRepositoryScanValidationAgent(c, "createRepositoryScanValidation", scan, false); err != nil {
+		return err
+	}
+	if err := h.authorizeRepositoryScanScoutAgent(c, "createRepositoryScanScout", scan, false); err != nil {
+		return err
+	}
+	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), scan); err != nil {
 		return err
 	}
 	if err := h.client.Create(c.Context(), scan); err != nil {
@@ -850,6 +953,16 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenSecurityScanTask(c, "updateRepositoryScan", updated, updated.Spec.AnalysisAgentRef); err != nil {
 		return err
 	}
+	if updated.Spec.ScoutAgentRef != nil && strings.TrimSpace(updated.Spec.ScoutAgentRef.Name) != "" {
+		if err := h.authorizeContextTokenSecurityScanTask(c, "updateRepositoryScan", updated, *updated.Spec.ScoutAgentRef); err != nil {
+			return err
+		}
+	}
+	if updated.Spec.ValidationAgentRef != nil && strings.TrimSpace(updated.Spec.ValidationAgentRef.Name) != "" {
+		if err := h.authorizeContextTokenSecurityScanTask(c, "updateRepositoryScan", updated, *updated.Spec.ValidationAgentRef); err != nil {
+			return err
+		}
+	}
 	if err := authorizeAgentRefsUse(c.Context(), h.clientset, GetUserInfo(c), namespace, "repositoryscan", scan.Name,
 		repositoryScanSpecAgentRefs(updated.Spec), repositoryScanSpecAgentRefs(scan.Spec)); err != nil {
 		return err
@@ -863,6 +976,15 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.validateRepositoryScanAgentRuntimes(c.Context(), namespace, updated.Spec); err != nil {
+		return err
+	}
+	if err := h.authorizeRepositoryScanValidationAgent(c, "updateRepositoryScanValidation", updated, false); err != nil {
+		return err
+	}
+	if err := h.authorizeRepositoryScanScoutAgent(c, "updateRepositoryScanScout", updated, false); err != nil {
+		return err
+	}
+	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), updated); err != nil {
 		return err
 	}
 	if err := h.client.Update(c.Context(), updated); err != nil {
@@ -1080,6 +1202,15 @@ func (h *Handlers) CreateManualSecurityScan(c fiber.Ctx) error {
 	if err := h.authorizeContextTokenSecurityScanTask(c, "createManualSecurityScan", scan, scan.Spec.AnalysisAgentRef); err != nil {
 		return err
 	}
+	if err := h.authorizeRepositoryScanValidationAgent(c, "createManualSecurityScanValidation", scan, true); err != nil {
+		return err
+	}
+	if err := h.authorizeRepositoryScanScoutAgent(c, "createManualSecurityScanScout", scan, true); err != nil {
+		return err
+	}
+	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), scan); err != nil {
+		return err
+	}
 	if err := security.ValidateRepositoryScanSource(scan.Spec); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
@@ -1120,7 +1251,7 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid limit")
 	}
-	findings, next, err := h.securityStore.ListFindings(c.Context(), store.FindingFilter{
+	filter := store.FindingFilter{
 		Namespace:        namespace,
 		RepositoryScan:   c.Params("name"),
 		SliceID:          c.Query("sliceID"),
@@ -1131,7 +1262,8 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		Recommended:      c.Query("recommended") == queryTrue,
 		Limit:            limit,
 		Cursor:           c.Query("cursor"),
-	})
+	}
+	findings, next, err := h.securityStore.ListFindings(c.Context(), filter)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list findings: %v", err))
 	}
@@ -1148,7 +1280,61 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		}
 	}
 
-	return c.JSON(fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
+	failOn := strings.TrimSpace(c.Query("failOn"))
+	if failOn != "" {
+		switch strings.ToLower(failOn) {
+		case "critical", "high", "medium", "low":
+		default:
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid failOn severity %q: must be one of critical, high, medium, low", failOn))
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Query("format")), "sarif") {
+		if failOn != "" {
+			return fiber.NewError(fiber.StatusBadRequest, "failOn cannot be combined with format=sarif; omit format=sarif to evaluate the findings gate")
+		}
+		sarifFindings := findings
+		if next != "" || filter.Cursor != "" {
+			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
+			if listErr != nil {
+				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to export SARIF findings: %v", listErr))
+			}
+			sarifFindings = allFindings
+		}
+		return c.JSON(security.BuildSARIFLog(sarifFindings), "application/sarif+json")
+	}
+	resp := fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}}
+	if failOn != "" {
+		gateFindings := findings
+		if next != "" || filter.Cursor != "" {
+			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
+			if listErr != nil {
+				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
+			}
+			gateFindings = allFindings
+		}
+		resp["gate"] = security.EvaluateFindingsGate(gateFindings, failOn)
+	}
+	return c.JSON(resp)
+}
+
+func (h *Handlers) listAllMatchingSecurityFindings(ctx context.Context, base store.FindingFilter) ([]store.Finding, error) {
+	filter := base
+	filter.Cursor = ""
+	if filter.Limit <= 0 || filter.Limit < 200 {
+		filter.Limit = 200
+	}
+	var all []store.Finding
+	for {
+		page, next, err := h.securityStore.ListFindings(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if next == "" {
+			return all, nil
+		}
+		filter.Cursor = next
+	}
 }
 
 func (h *Handlers) ListSecurityReviewSlices(c fiber.Ctx) error {
@@ -1295,6 +1481,13 @@ func (h *Handlers) GetSecurityFinding(c fiber.Ctx) error {
 			finding.ScanTaskName = run.TaskName
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(c.Query("format")), "rule") {
+		rule, ruleErr := security.DistillFindingRule(finding)
+		if ruleErr != nil {
+			return fiber.NewError(fiber.StatusBadRequest, ruleErr.Error())
+		}
+		return c.JSON(rule)
+	}
 	return c.JSON(finding)
 }
 
@@ -1400,7 +1593,7 @@ func (h *Handlers) ValidateSecurityFinding(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := h.authorizeContextTokenSecurityScanTask(c, "validateSecurityFinding", scan, scan.Spec.AnalysisAgentRef); err != nil {
+	if err := h.authorizeContextTokenSecurityScanTask(c, "validateSecurityFinding", scan, securityValidationAgentRef(scan)); err != nil {
 		return err
 	}
 
@@ -1537,6 +1730,77 @@ func (h *Handlers) contextTokenSecurityScanAllowed(c fiber.Ctx, scan *corev1alph
 	}
 	_ = h.handleContextTokenAuthorizationFailures(ui.ContextToken, "listRepositoryScans", failures)
 	return true
+}
+
+func (h *Handlers) authorizeRepositoryScanScoutAgent(
+	c fiber.Ctx,
+	action string,
+	scan *corev1alpha1.RepositoryScan,
+	enforceTaskCreate bool,
+) error {
+	if scan == nil || scan.Spec.ScoutAgentRef == nil || strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) == "" {
+		return nil
+	}
+	scoutAgentRef := *scan.Spec.ScoutAgentRef
+	return h.authorizeRepositoryScanAgentProbe(c, action, "scout", scan, scoutAgentRef, enforceTaskCreate)
+}
+
+func (h *Handlers) authorizeRepositoryScanValidationAgent(
+	c fiber.Ctx,
+	action string,
+	scan *corev1alpha1.RepositoryScan,
+	enforceTaskCreate bool,
+) error {
+	if scan == nil || security.EffectiveValidationMode(scan) == "off" ||
+		scan.Spec.ValidationAgentRef == nil || strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) == "" {
+		return nil
+	}
+	validationAgentRef := securityValidationAgentRef(scan)
+	return h.authorizeRepositoryScanAgentProbe(c, action, "validation", scan, validationAgentRef, enforceTaskCreate)
+}
+
+func (h *Handlers) authorizeRepositoryScanAgentProbe(
+	c fiber.Ctx,
+	action string,
+	role string,
+	scan *corev1alpha1.RepositoryScan,
+	agentRef corev1alpha1.AgentReference,
+	enforceTaskCreate bool,
+) error {
+	if enforceTaskCreate {
+		if err := h.authorizeContextTokenSecurityScanTask(c, "createManualSecurityScan", scan, agentRef); err != nil {
+			return err
+		}
+	}
+	probeTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: scan.Namespace,
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:      corev1alpha1.TaskTypeAgent,
+			AgentRef:  &agentRef,
+			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Execution: repositoryScanValidationExecution(scan),
+		},
+	}
+	ui := GetUserInfo(c)
+	if err := refuseWorkerRootTaskForIdentityAgent(c.Context(), h.uncachedReader(), ui, probeTask); err != nil {
+		return err
+	}
+	if enforceTaskCreate {
+		if err := authorizeKubernetesTaskCreate(c.Context(), h.uncachedReader(), h.clientset, ui, probeTask); err != nil {
+			return err
+		}
+	}
+	if token := contextTokenFromUserInfo(ui); h.contextTokenAuthorization.Enabled() && token != nil {
+		if err := agentruntimepolicy.ResolveAndMaterializeTaskRuntimeRefAllowedTools(c.Context(), h.uncachedReader(), probeTask); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid %s AgentRuntime policy: %v", role, err))
+		}
+		if err := authorizeContextTokenTaskContextObject(c.Context(), h.uncachedReader(), token, h.contextTokenAuthorization, action, probeTask); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (h *Handlers) authorizeContextTokenSecurityScanTask(c fiber.Ctx, action string, scan *corev1alpha1.RepositoryScan, agentRef corev1alpha1.AgentReference) error {

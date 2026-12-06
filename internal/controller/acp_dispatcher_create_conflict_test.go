@@ -50,6 +50,7 @@ func TestRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	digest := harnessv2.ProfileDigest("sha256:" + strings.Repeat("d", 64))
 	const sessionUID = harnessv2.RuntimeSessionUID("session-adopt")
 	sessionID := harnessv2.RuntimeSessionID(runtimeSessionID(harnessv2.Fence{RuntimeSessionUID: sessionUID, RuntimeSessionGeneration: 2}))
@@ -331,6 +332,7 @@ func digestConflictErrorResponse() *harnessv2.ErrorResponse {
 }
 
 func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var createCalls, deleteCalls atomic.Int32
@@ -379,6 +381,7 @@ func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t 
 }
 
 func TestACPDispatcherReadmittedTaskScopedAttemptAdvancesPromptAttemptGeneration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	recorder := &readmissionRuntimeRecorder{t: t, ctx: ctx}
