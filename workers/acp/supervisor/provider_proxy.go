@@ -146,6 +146,7 @@ type providerProxySession struct {
 	firstInferenceResponseStartedAt time.Time
 	lastSuccessSeq                  uint64
 	lastFailureSeq                  uint64
+	lastModelMismatchSeq            uint64
 	lastCodexRejectionSeq           uint64
 	lastUpstreamStatus              int
 	lastUpstreamDetail              string
@@ -377,6 +378,7 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.firstInferenceResponseStartedAt = time.Time{}
 	s.lastSuccessSeq = 0
 	s.lastFailureSeq = 0
+	s.lastModelMismatchSeq = 0
 	s.lastCodexRejectionSeq = 0
 	s.lastUpstreamStatus = 0
 	s.lastUpstreamDetail = ""
@@ -738,13 +740,23 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
-func (s *providerProxySession) hasSuccessfulInference(promptID string) bool {
-	if s == nil {
-		return false
+func (s *providerProxySession) recordModelMismatchRejection(promptID string, class providerRequestClass, seq uint64) {
+	if s == nil || class != providerRequestInference {
+		return
 	}
+	promptID = strings.TrimSpace(promptID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.turnPromptID == strings.TrimSpace(promptID) && s.inferenceSuccesses > 0
+	if promptID == "" || s.turnPromptID != promptID {
+		return
+	}
+	if seq == 0 {
+		s.issuedInference++
+		seq = s.issuedInference
+	}
+	if seq > s.lastModelMismatchSeq {
+		s.lastModelMismatchSeq = seq
+	}
 }
 
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
@@ -753,10 +765,16 @@ func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq == 0 || s.lastFailureSeq < s.lastSuccessSeq {
+	if s.turnPromptID != strings.TrimSpace(promptID) {
 		return false, 0, ""
 	}
-	return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	if s.lastFailureSeq != 0 && s.lastFailureSeq >= s.lastSuccessSeq {
+		return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	}
+	if s.inferenceSuccesses == 0 && s.lastModelMismatchSeq != 0 {
+		return true, http.StatusForbidden, "provider request is outside the immutable profile"
+	}
+	return false, 0, ""
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
@@ -957,7 +975,8 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"pinnedModel", p.model,
 			"reason", err.Error(),
 		)
-		if errors.Is(err, errProviderModelMismatch) && session.hasSuccessfulInference(authorization.promptID) {
+		if errors.Is(err, errProviderModelMismatch) {
+			session.recordModelMismatchRejection(authorization.promptID, routeClass, authorization.inferenceSeq)
 			providerproxy.WriteError(w, http.StatusForbidden, "provider request is outside the immutable profile")
 			return
 		}
@@ -1609,7 +1628,7 @@ func validateProviderRequest(providerKind, model, requestPath, method string, bo
 		return providerRequestMetadata, fmt.Errorf("provider request body is invalid JSON")
 	}
 	if strings.TrimSpace(envelope.Model) != model {
-		return providerRequestMetadata, fmt.Errorf("%w: requested %q", errProviderModelMismatch, strings.TrimSpace(envelope.Model))
+		return providerRequestMetadata, errProviderModelMismatch
 	}
 	return class, nil
 }
