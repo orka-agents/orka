@@ -1188,6 +1188,9 @@ func (h *Handlers) CreateManualSecurityScan(c fiber.Ctx) error {
 	if err := h.authorizeRepositoryScanValidationAgent(c, "createManualSecurityScanValidation", scan, true); err != nil {
 		return err
 	}
+	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), scan); err != nil {
+		return err
+	}
 	if err := security.ValidateRepositoryScanSource(scan.Spec); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
@@ -1671,6 +1674,7 @@ func (h *Handlers) authorizeRepositoryScanValidationAgent(
 			Type:      corev1alpha1.TaskTypeAgent,
 			AgentRef:  &validationAgentRef,
 			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Execution: repositoryScanValidationExecution(scan),
 		},
 	}
 	ui := GetUserInfo(c)
