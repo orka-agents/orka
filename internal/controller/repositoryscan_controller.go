@@ -2503,6 +2503,10 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 	if run != nil && strings.TrimSpace(run.HeadCommit) != "" {
 		pinnedCommit = strings.TrimSpace(run.HeadCommit)
 	}
+	validationAgentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
+		validationAgentRef = *scan.Spec.ValidationAgentRef
+	}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -2519,7 +2523,7 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &scan.Spec.AnalysisAgentRef,
+			AgentRef:  &validationAgentRef,
 			Prompt:    security.BuildValidationResultPrompt(scan, finding, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
@@ -4487,8 +4491,14 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 			if candidate == nil || candidate.ID == finding.ID || candidate.DuplicateOf != "" {
 				continue
 			}
-			if role == "sink" && len(findingEvidenceWithRole(candidate, "root_control")) > 0 {
-				continue
+			if role == "sink" {
+				if len(findingEvidenceWithRole(candidate, "root_control")) > 0 {
+					continue
+				}
+				if strings.TrimSpace(finding.Category) != "" && strings.TrimSpace(candidate.Category) != "" &&
+					!findingSharedSinkCategoryMatches(finding.Category, candidate.Category) {
+					continue
+				}
 			}
 			for _, left := range anchors {
 				for _, right := range findingEvidenceWithRole(candidate, role) {
@@ -4501,6 +4511,24 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 		return nil
 	}
 	return nil
+}
+
+func findingSharedSinkCategoryMatches(left, right string) bool {
+	leftTokens, rightTokens := findingIdentityTokens(left), findingIdentityTokens(right)
+	if len(leftTokens) == 0 || len(rightTokens) == 0 {
+		return false
+	}
+	leftCWEs, rightCWEs := findingCategoryCWEIDs(leftTokens), findingCategoryCWEIDs(rightTokens)
+	if len(leftCWEs) > 0 && len(rightCWEs) > 0 {
+		for cwe := range leftCWEs {
+			if _, ok := rightCWEs[cwe]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	leftTerms, rightTerms := findingCategoryTerms(leftTokens), findingCategoryTerms(rightTokens)
+	return len(leftTerms) > 0 && slices.Equal(leftTerms, rightTerms)
 }
 
 func findingEvidenceWithRole(finding *store.Finding, role string) []store.FindingEvidenceRef {
