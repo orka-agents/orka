@@ -246,7 +246,8 @@ func TestReplayedRenewalIssuedEarlierIsAccepted(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(proof)
 	}))
 	renew := newFoundryRenewalTestRequest(t, prompt)
-	time.Sleep(1500 * time.Millisecond)
+	renew.Lease.IssuedAt = time.Now().Add(-1500 * time.Millisecond).UTC()
+	sealRequest(t, &renew.Metadata.RequestDigest, renew)
 	response := performMutation(t, server.Handler(), http.MethodPut, foundryRenewalTestPath, renew, cfg)
 	if response.Code != http.StatusOK {
 		t.Fatalf("replayed renewal status = %d", response.Code)
