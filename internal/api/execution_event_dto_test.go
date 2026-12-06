@@ -36,6 +36,7 @@ const (
 )
 
 func TestExecutionEventResponseDTOJSONFieldNames(t *testing.T) {
+	t.Parallel()
 	createdAt := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
 	contextUsed, contextSize := 50, 200
 	response := ExecutionEventResponse{
@@ -82,6 +83,7 @@ func TestExecutionEventResponseDTOJSONFieldNames(t *testing.T) {
 }
 
 func TestExecutionEventResponsePromotesModelTelemetryFields(t *testing.T) {
+	t.Parallel()
 	storeEvent := store.ExecutionEvent{
 		ID:         executionEventTestID,
 		Namespace:  defaultNamespace,
@@ -125,6 +127,7 @@ func TestExecutionEventResponsePromotesModelTelemetryFields(t *testing.T) {
 }
 
 func TestExecutionEventResponsePromotesGenAISemConvTerminalFields(t *testing.T) {
+	t.Parallel()
 	content := mustRawJSON(t, map[string]any{
 		"gen_ai.provider.name":           acpPublicConsumerProvider,
 		"gen_ai.request.model":           "requested-model",
@@ -155,6 +158,7 @@ func TestExecutionEventResponsePromotesGenAISemConvTerminalFields(t *testing.T) 
 }
 
 func TestExecutionEventResponseClampsUint64UsageToPlatformInt(t *testing.T) {
+	t.Parallel()
 	response := NewExecutionEventResponse(store.ExecutionEvent{
 		Type:    events.ExecutionEventTypeModelUsageUpdated,
 		Content: json.RawMessage(`{"inputTokens":18446744073709551615,"outputTokens":2,"cachedInputTokens":1}`),
@@ -165,6 +169,7 @@ func TestExecutionEventResponseClampsUint64UsageToPlatformInt(t *testing.T) {
 }
 
 func TestBoundedJSONNumberIntAcceptsNativeIntBoundary(t *testing.T) {
+	t.Parallel()
 	want := math.MaxInt - 1
 	if got := boundedJSONNumberInt(json.Number(strconv.Itoa(want))); got != want {
 		t.Fatalf("native int boundary = %d, want %d", got, want)
@@ -172,6 +177,7 @@ func TestBoundedJSONNumberIntAcceptsNativeIntBoundary(t *testing.T) {
 }
 
 func TestExecutionEventResponseAcceptsIntegralJSONNumberEncodings(t *testing.T) {
+	t.Parallel()
 	response := NewExecutionEventResponse(store.ExecutionEvent{
 		Type: events.ExecutionEventTypeModelUsageUpdated,
 		Content: json.RawMessage(`{
@@ -192,6 +198,7 @@ func TestExecutionEventResponseAcceptsIntegralJSONNumberEncodings(t *testing.T) 
 }
 
 func TestExecutionEventResponseBoundsExtremeJSONExponents(t *testing.T) {
+	t.Parallel()
 	response := NewExecutionEventResponse(store.ExecutionEvent{
 		Type: events.ExecutionEventTypeModelUsageUpdated,
 		Content: json.RawMessage(`{
@@ -206,6 +213,7 @@ func TestExecutionEventResponseBoundsExtremeJSONExponents(t *testing.T) {
 }
 
 func TestExecutionEventResponsePromotesContextWindowWithoutTokenAccounting(t *testing.T) {
+	t.Parallel()
 	response := NewExecutionEventResponse(store.ExecutionEvent{
 		Type: events.ExecutionEventTypeModelContextUpdated,
 		Content: mustRawJSON(t, map[string]any{
@@ -224,6 +232,7 @@ func TestExecutionEventResponsePromotesContextWindowWithoutTokenAccounting(t *te
 }
 
 func TestExecutionEventResponsePreservesZeroContextOccupancy(t *testing.T) {
+	t.Parallel()
 	response := NewExecutionEventResponse(store.ExecutionEvent{
 		Type:    events.ExecutionEventTypeModelContextUpdated,
 		Content: json.RawMessage(`{"contextWindowUsed":0,"contextWindowSize":200000}`),
@@ -246,6 +255,7 @@ func TestExecutionEventResponsePreservesZeroContextOccupancy(t *testing.T) {
 }
 
 func TestSubmitExecutionEventRequestJSONFieldNames(t *testing.T) {
+	t.Parallel()
 	request := SubmitExecutionEventRequest{
 		Type:        events.ExecutionEventTypeToolCallStarted,
 		Severity:    events.ExecutionEventSeverityDebug,
@@ -275,6 +285,7 @@ func TestSubmitExecutionEventRequestJSONFieldNames(t *testing.T) {
 }
 
 func TestExecutionEventDTOConversionExcludesInternalOnlyFields(t *testing.T) {
+	t.Parallel()
 	storeEvent := store.ExecutionEvent{
 		ID:         executionEventTestID,
 		Namespace:  defaultNamespace,
@@ -305,6 +316,7 @@ func TestExecutionEventDTOConversionExcludesInternalOnlyFields(t *testing.T) {
 }
 
 func TestSubmitExecutionEventRequestJSONIgnoresUnknownFields(t *testing.T) {
+	t.Parallel()
 	data := []byte(`{"type":"TaskCreated","severity":"warning","unknown":"ignored"}`)
 	var request SubmitExecutionEventRequest
 	if err := json.Unmarshal(data, &request); err != nil {
@@ -316,6 +328,7 @@ func TestSubmitExecutionEventRequestJSONIgnoresUnknownFields(t *testing.T) {
 }
 
 func TestSubmitExecutionEventRequestToStoreEventSanitizesPayload(t *testing.T) {
+	t.Parallel()
 	bearerValue := fakeDashToken("bearer")
 	apiKey := fakeOpenAIKey()
 	request := SubmitExecutionEventRequest{
@@ -346,6 +359,7 @@ func TestSubmitExecutionEventRequestToStoreEventSanitizesPayload(t *testing.T) {
 }
 
 func TestExecutionEventFixturesValidate(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "testdata", "execution-events", "*.json"))
 	if err != nil {
 		t.Fatalf("Glob fixtures: %v", err)

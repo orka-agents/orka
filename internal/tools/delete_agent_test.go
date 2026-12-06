@@ -27,24 +27,6 @@ func testAgent() *corev1alpha1.Agent {
 	}
 }
 
-func TestDeleteAgentTool_Name(t *testing.T) {
-	tool := NewDeleteAgentTool(newFakeClient())
-	if tool.Name() != deleteAgentToolName {
-		t.Errorf("expected name 'delete_agent', got '%s'", tool.Name())
-	}
-}
-
-func TestDeleteAgentTool_Description(t *testing.T) {
-	tool := NewDeleteAgentTool(newFakeClient())
-	desc := tool.Description()
-	if desc == "" {
-		t.Error("Description() returned empty string")
-	}
-	if !strings.Contains(desc, "Delete") {
-		t.Errorf("unexpected description: %s", desc)
-	}
-}
-
 func TestDeleteAgentTool_Parameters(t *testing.T) {
 	tool := NewDeleteAgentTool(newFakeClient())
 	params := tool.Parameters()

@@ -68,6 +68,7 @@ const sidebars = {
             'operations/agent-host-protocol',
             'guides/mcp-server',
             'guides/gateways',
+            'guides/rex',
           ],
         },
         {
@@ -78,6 +79,7 @@ const sidebars = {
             'guides/human-approval-v2',
             'guides/connectors',
             'guides/agent-identities',
+            'guides/keyless-azure-openai',
             'concepts/outbound-access',
             'concepts/transaction-tokens',
           ],

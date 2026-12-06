@@ -18,6 +18,7 @@ type endpointRecordingSupervisor struct {
 }
 
 func TestExternalRuntimePoolNativeEndpointRequiresExactCoreBinding(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
 	w, worker := f.materialize(t)
@@ -67,6 +68,7 @@ func (s *endpointRecordingSupervisor) Probe(ctx context.Context, endpoint, token
 }
 
 func TestRuntimePoolPodAnnotationCannotRedirectAuthenticatedProbe(t *testing.T) {
+	t.Parallel()
 	for _, external := range []bool{false, true} {
 		name := "Deployment"
 		if external {

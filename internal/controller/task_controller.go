@@ -56,6 +56,7 @@ import (
 	execevents "github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/executionmode"
 	gatewayruntime "github.com/orka-agents/orka/internal/gateway"
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/outboundaccess"
 	"github.com/orka-agents/orka/internal/store"
@@ -1392,6 +1393,9 @@ func (r *TaskReconciler) resolveProvider(ctx context.Context, task *corev1alpha1
 				strings.Join(names, ", "), agent.Namespace, agent.Name, task.Namespace)
 		}
 	}
+	if err := r.refuseKeylessFallbackProviders(ctx, task, agent); err != nil {
+		return nil, err
+	}
 	providerRef := r.resolveProviderRef(task, agent)
 	if providerRef == nil {
 		return nil, nil
@@ -1415,7 +1419,34 @@ func (r *TaskReconciler) resolveProvider(ctx context.Context, task *corev1alpha1
 	if !provider.Status.Ready {
 		return nil, fmt.Errorf("provider %s is not ready: %s", providerRef.Name, provider.Status.Message)
 	}
+	if provider.UsesKeylessAuth() && (task.Spec.Type != corev1alpha1.TaskTypeAI || taskRequestsReadOnlyAgent(task)) {
+		return nil, keylessProviderTaskError(provider.Name)
+	}
 	return provider, nil
+}
+
+func keylessProviderTaskError(name string) error {
+	return fmt.Errorf("provider %s uses spec.auth, which only type: ai Tasks that are not read-only support; use a Provider with a secretRef", name)
+}
+
+func (r *TaskReconciler) refuseKeylessFallbackProviders(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent) error {
+	if task.Spec.Type == corev1alpha1.TaskTypeAgent || !agentHasFallbackProviders(agent) {
+		return nil
+	}
+	allowKeyless := task.Spec.Type == corev1alpha1.TaskTypeAI && !taskRequestsReadOnlyAgent(task)
+	for _, fallback := range agent.Spec.Model.Fallbacks {
+		provider := &corev1alpha1.Provider{}
+		if err := r.Get(ctx, types.NamespacedName{Name: fallback.ProviderRef, Namespace: task.Namespace}, provider); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return fmt.Errorf("failed to get fallback provider: %v", err)
+		}
+		if !allowKeyless && provider.UsesKeylessAuth() {
+			return keylessProviderTaskError(provider.Name)
+		}
+	}
+	return nil
 }
 
 func isMemoryConsolidationTask(task *corev1alpha1.Task) bool {
@@ -3596,7 +3627,7 @@ func (r *TaskReconciler) readPodLogsWithOptions(ctx context.Context, task *corev
 		return "", fmt.Errorf("no pods found for job %s", task.Status.JobName)
 	}
 
-	pod := podList.Items[len(podList.Items)-1]
+	pod, _ := k8scaps.SelectJobPod(podList.Items)
 	req := r.KubeClient.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &opts)
 	stream, err := req.Stream(ctx)
 	if err != nil {

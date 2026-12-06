@@ -26,6 +26,7 @@ import (
 )
 
 func TestReclaimPromptAttemptsDefersWhileReferencesRemain(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		block func(t *testing.T, ctx context.Context, kubeStore *Store, kubeClient client.Client, fence controlstore.ControllerEpochFence, attempt *controlstore.PromptAttempt)
@@ -122,6 +123,7 @@ func TestReclaimPromptAttemptsDefersWhileReferencesRemain(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsDeletesTerminalTaskRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	oldAttempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim", 1, "prompt-old")
@@ -163,6 +165,7 @@ func TestReclaimPromptAttemptsDeletesTerminalTaskRecords(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsDeletesRestoredSourceRecordsIdempotently(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		execution controlstore.PromptExecutionState
@@ -215,6 +218,7 @@ func TestReclaimPromptAttemptsDeletesRestoredSourceRecordsIdempotently(t *testin
 }
 
 func TestPreparePromptAttemptReclamationRejectsUnvalidatedRestoredSourceIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		mutateTask    func(task *corev1alpha1.Task)
@@ -286,6 +290,7 @@ func TestPreparePromptAttemptReclamationRejectsUnvalidatedRestoredSourceIdentity
 }
 
 func TestPreparePromptAttemptReclamationRejectsIncompleteTerminalProjectionPayload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createTerminalPromptAttempt(t, ctx, kubeStore, fence, "task-restored-incomplete-projection", 1, "prompt-final",
@@ -312,6 +317,7 @@ func TestPreparePromptAttemptReclamationRejectsIncompleteTerminalProjectionPaylo
 }
 
 func TestReclaimPromptAttemptsRecoversMarkerCleanupCrash(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                 string
 		persistMarkerDelete  bool
@@ -383,6 +389,7 @@ func TestReclaimPromptAttemptsRecoversMarkerCleanupCrash(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsRecordsCompletionOnlyAfterDeletionIsObserved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim-finalized-delete", 1, "prompt-final")
@@ -425,6 +432,7 @@ func TestReclaimPromptAttemptsRecordsCompletionOnlyAfterDeletionIsObserved(t *te
 }
 
 func TestReclaimPromptAttemptsCleansNoAttemptMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-no-attempt"
@@ -449,6 +457,7 @@ func TestReclaimPromptAttemptsCleansNoAttemptMarker(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsCompletionAllowsUnboundContinuityProjectionRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim-unbound-continuity", 1, "prompt-final")
@@ -474,6 +483,7 @@ func TestReclaimPromptAttemptsCompletionAllowsUnboundContinuityProjectionRetry(t
 }
 
 func TestReclaimPromptAttemptsAcceptsPinnedLegacySessionProjectionAfterPreparedDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, true)
@@ -690,6 +700,7 @@ func seedFinalizedSessionReclaimTurn(
 }
 
 func TestPreparePromptAttemptReclamationRejectsUnprovenEmptyProjectedState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-missing-attempt"
@@ -707,6 +718,7 @@ func TestPreparePromptAttemptReclamationRejectsUnprovenEmptyProjectedState(t *te
 }
 
 func TestCreatePromptAttemptRejectsDeletingOrMissingTaskOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-late-create"

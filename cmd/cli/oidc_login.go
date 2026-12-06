@@ -19,8 +19,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -99,12 +102,14 @@ type oidcLoginTargets struct {
 	issuer   string
 	audience string
 	clientID string
+	scope    string
 }
 
 func resolveOIDCLoginTargets(ctx context.Context, server, issuer, clientID string) (oidcLoginTargets, error) {
 	issuer = strings.TrimSpace(issuer)
 	clientID = strings.TrimSpace(clientID)
 	audience := ""
+	scope := ""
 
 	var options authConfigView
 	if err := plainJSON(ctx, http.MethodGet, server+"/api/v1/auth/config", "", nil, &options); err != nil {
@@ -117,8 +122,9 @@ func resolveOIDCLoginTargets(ctx context.Context, server, issuer, clientID strin
 		}
 		if options.OIDCConfig != nil {
 			audience = strings.TrimSpace(options.OIDCConfig.Audience)
-			if issuer == "" {
-				issuer = strings.TrimSpace(options.OIDCConfig.Issuer)
+			if advertised := strings.TrimSpace(options.OIDCConfig.Issuer); issuer == "" || issuer == advertised {
+				issuer = advertised
+				scope = strings.TrimSpace(strings.Join(options.OIDCConfig.Scopes, " "))
 			}
 			if clientID == "" {
 				clientID = audience
@@ -137,7 +143,7 @@ func resolveOIDCLoginTargets(ctx context.Context, server, issuer, clientID strin
 	if err := oidcEndpointAllowed(issuer); err != nil {
 		return oidcLoginTargets{}, err
 	}
-	return oidcLoginTargets{issuer: issuer, audience: audience, clientID: clientID}, nil
+	return oidcLoginTargets{issuer: issuer, audience: audience, clientID: clientID, scope: scope}, nil
 }
 
 func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
@@ -145,7 +151,9 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, opts.timeout)
 	defer cancel()
 
 	targets, err := resolveOIDCLoginTargets(ctx, server, opts.issuer, opts.clientID)
@@ -171,6 +179,9 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 	}
 
 	scope := strings.TrimSpace(opts.scope)
+	if scope == "" {
+		scope = targets.scope
+	}
 	if scope == "" {
 		scope = defaultOIDCLoginScope(targets.issuer, targets.audience)
 	}
@@ -201,17 +212,32 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 		}
 	}
 
+	const oscOIDCLoginTitle = "OIDC login"
+	osc := newTerminalOSC(cmd.ErrOrStderr())
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateBlocked,
+		Kind:  oscBlockedAuth,
+		Title: oscOIDCLoginTitle,
+		Msg:   "Complete sign-in in browser",
+	})
 	tokens, err := pollOIDCDeviceFlow(ctx, discovery.TokenEndpoint, targets.clientID, deviceAuth)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: oscOIDCLoginTitle})
+		} else {
+			osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
+		}
 		return err
 	}
 	token, expiresAt, err := selectOIDCBearerToken(tokens, targets.issuer, targets.audience)
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return err
 	}
 
 	loginID, err := newOIDCLoginID()
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return fmt.Errorf("generate login ID: %w", err)
 	}
 	if err := updateConfig(func(cfg *orkaConfig) error {
@@ -233,9 +259,11 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 		cfg.OIDCScope = strings.TrimSpace(tokens.Scope)
 		return nil
 	}); err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return fmt.Errorf("save OIDC token: %w", err)
 	}
 
+	osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: oscOIDCLoginTitle, Msg: "Signed in to " + server})
 	fmt.Fprintf(out, "Signed in to %s with OIDC.\n", server) //nolint:errcheck
 	if tokens.RefreshToken != "" {
 		fmt.Fprintln(out, "Refresh token saved; Orka CLI will refresh access tokens automatically.") //nolint:errcheck
@@ -499,23 +527,28 @@ func pollOIDCDeviceFlow(ctx context.Context, tokenEndpoint, clientID string, dev
 }
 
 func configuredOIDCToken(cmd *cobra.Command, server string, cfg orkaConfig) string {
+	token, _ := configuredOIDCTokenWithExpiry(cmd, server, cfg)
+	return token
+}
+
+func configuredOIDCTokenWithExpiry(cmd *cobra.Command, server string, cfg orkaConfig) (string, *time.Time) {
 	if server == "" {
 		server = cfg.Server
 	}
 	if cfg.Token == "" || strings.TrimRight(server, "/") != cfg.SessionServer || sessionServerAllowed(cfg.SessionServer) != nil {
-		return ""
+		return "", nil
 	}
 	if !oidcTokenNeedsRefresh(cfg) {
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 	if cfg.OIDCRefreshToken == "" || cfg.OIDCTokenEndpoint == "" || cfg.OIDCClientID == "" {
 		if cfg.TokenExpiresAt != nil && time.Until(*cfg.TokenExpiresAt) <= 0 {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Your OIDC token expired; run 'orka auth login'.") //nolint:errcheck
 		}
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 	if err := oidcEndpointAllowed(cfg.OIDCTokenEndpoint); err != nil {
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), sessionRenewTimeout)
@@ -523,17 +556,17 @@ func configuredOIDCToken(cmd *cobra.Command, server string, cfg orkaConfig) stri
 	unlock, err := lockConfig(ctx)
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Could not refresh your OIDC token (%v).\n", err) //nolint:errcheck
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 	defer unlock()
 
 	saved := loadConfig()
 	if !holdsOIDCSession(saved, cfg) {
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 	cfg = saved
 	if !oidcTokenNeedsRefresh(cfg) {
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 
 	form := url.Values{
@@ -552,7 +585,7 @@ func configuredOIDCToken(cmd *cobra.Command, server string, cfg orkaConfig) stri
 			_ = saveConfig(cfg)
 		}
 		fmt.Fprintln(cmd.ErrOrStderr(), "Could not refresh your OIDC token; run 'orka auth login'.") //nolint:errcheck
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 
 	audience := cfg.OIDCAudience
@@ -566,7 +599,7 @@ func configuredOIDCToken(cmd *cobra.Command, server string, cfg orkaConfig) stri
 			_ = saveConfig(cfg)
 		}
 		fmt.Fprintln(cmd.ErrOrStderr(), "Could not refresh your OIDC token; run 'orka auth login'.") //nolint:errcheck
-		return cfg.Token
+		return cfg.Token, cfg.TokenExpiresAt
 	}
 
 	cfg.Token = newToken
@@ -582,7 +615,7 @@ func configuredOIDCToken(cmd *cobra.Command, server string, cfg orkaConfig) stri
 	if err := saveConfig(cfg); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Could not save the refreshed OIDC token: %v\n", err) //nolint:errcheck
 	}
-	return newToken
+	return newToken, cfg.TokenExpiresAt
 }
 
 func oidcTokenNeedsRefresh(cfg orkaConfig) bool {

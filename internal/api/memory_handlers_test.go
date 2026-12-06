@@ -88,6 +88,7 @@ func createMemoryProposalRequest(t *testing.T, app *fiber.App, body string) (int
 }
 
 func TestReviewMemoryProposalRecordsSignedInIdentity(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"status":"accepted","reviewNote":"Matches the operations note."}`,
 		`{"status":"accepted","reviewNote":"Matches the operations note.","reviewer":""}`,
@@ -118,6 +119,7 @@ func TestReviewMemoryProposalRecordsSignedInIdentity(t *testing.T) {
 }
 
 func TestApplyMemoryProposalRecordsSignedInIdentity(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{``, `{}`, `{"appliedBy":""}`, `{"appliedBy":null}`} {
 		t.Run(body, func(t *testing.T) {
 			app, ss := setupMemoryProposalApp(t, &UserInfo{Username: memoryProposalTestUser})
@@ -135,6 +137,7 @@ func TestApplyMemoryProposalRecordsSignedInIdentity(t *testing.T) {
 }
 
 func TestMemoryProposalActorFallsBackToSubject(t *testing.T) {
+	t.Parallel()
 	app, ss := setupMemoryProposalApp(t, &UserInfo{AuthType: AuthTypeOIDC, Subject: "oidc-subject-1"})
 	proposal := createTestMemoryProposal(t, ss, "")
 
@@ -147,6 +150,7 @@ func TestMemoryProposalActorFallsBackToSubject(t *testing.T) {
 }
 
 func TestMemoryProposalRejectsClientRecordedIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		action string
@@ -187,6 +191,7 @@ func TestMemoryProposalRejectsClientRecordedIdentity(t *testing.T) {
 }
 
 func TestMemoryProposalRequiresIdentity(t *testing.T) {
+	t.Parallel()
 	for _, ui := range []*UserInfo{nil, {Username: " "}} {
 		app, ss := setupMemoryProposalApp(t, ui)
 		pending := createTestMemoryProposal(t, ss, "")
@@ -207,6 +212,7 @@ func TestMemoryProposalRequiresIdentity(t *testing.T) {
 }
 
 func TestCreateMemoryProposalRejectsClientDecision(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		body  string
@@ -240,6 +246,7 @@ func TestCreateMemoryProposalRejectsClientDecision(t *testing.T) {
 }
 
 func TestCreateMemoryProposalStartsPending(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"namespace":"default","type":"memory","title":"Dock 4 returns"}`,
 		`{"namespace":"default","type":"memory","title":"Dock 4 returns","status":"pending","reviewer":"","appliedBy":"","appliedMemoryId":""}`,

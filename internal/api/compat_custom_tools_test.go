@@ -32,6 +32,7 @@ import (
 )
 
 func TestCompatCoordinatorToolsExcludeKubernetesTools(t *testing.T) {
+	t.Parallel()
 	for _, api := range []string{"openai", "anthropic", "responses"} {
 		t.Run(api, func(t *testing.T) {
 			file, err := os.CreateTemp("/tmp", "orka-compat-tool-*")
@@ -119,6 +120,7 @@ func TestCompatCoordinatorToolsExcludeKubernetesTools(t *testing.T) {
 }
 
 func TestCompatToolsDisabledPreservesClientDefinitions(t *testing.T) {
+	t.Parallel()
 	for _, api := range []string{"openai", "anthropic"} {
 		t.Run(api, func(t *testing.T) {
 			clientTools := []AnthropicTool{
@@ -191,7 +193,7 @@ func setupCompatCustomToolsApp(t *testing.T, api, modelURL, toolURL string) (*fi
 			ObjectMeta: metav1.ObjectMeta{Name: "anthropic", Namespace: "default"},
 			Spec: corev1alpha1.ProviderSpec{
 				Type: corev1alpha1.ProviderTypeAnthropic, DefaultModel: "test-model", BaseURL: modelURL,
-				SecretRef: corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
+				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
 			},
 		},
 		&corev1.Secret{
