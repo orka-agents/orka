@@ -168,7 +168,7 @@ func refreshWorkspaceGitIndex(
 	}
 	rel := strings.Trim(strings.TrimSpace(relativeRoot), "/")
 	if rel != "" && rel != "." {
-		tracked, err := runDeltaGitCommand(ctx, targetRoot, nil, "ls-files", "--", rel)
+		tracked, err := runDeltaGitCommand(ctx, targetRoot, nil, "--literal-pathspecs", "ls-files", "--", rel)
 		if err != nil {
 			return fmt.Errorf("git ls-files %q: %w", rel, err)
 		}

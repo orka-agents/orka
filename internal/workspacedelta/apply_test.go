@@ -201,3 +201,36 @@ func TestApplyToDirectoryRejectsSymlinkChainEscapeAndPrunesEmptyDirs(t *testing.
 		t.Fatalf("ApplyToDirectory(symlink chain escape) err = %v, want ErrUnsafeSymlink", err)
 	}
 }
+
+func TestApplyToDirectoryRejectsFileAdditionActivatingSymlinkEscape(t *testing.T) {
+	ctx := context.Background()
+	activateSrc := t.TempDir()
+	activateBefore, err := CaptureContext(ctx, activateSrc, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(activateSrc, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(activateSrc, "d", "new.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resActivate, err := Build(activateBefore, activateSrc, IntentWrite)
+	if err != nil {
+		t.Fatalf("Build(activate): %v", err)
+	}
+	activateDst := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(activateDst, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../d", filepath.Join(activateDst, "a", "b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a/b/../../outside.txt", filepath.Join(activateDst, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	err = ApplyToDirectory(activateDst, resActivate.Artifact, ApplyOptions{ExpectedDigest: resActivate.ArtifactDigest})
+	if !errors.Is(err, ErrUnsafeSymlink) {
+		t.Fatalf("ApplyToDirectory(file addition activating symlink escape) err = %v, want ErrUnsafeSymlink", err)
+	}
+}

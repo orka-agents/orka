@@ -116,3 +116,32 @@ func TestApplyWorkspaceDeltaInitFailsUnavailableOnDigestMismatch(t *testing.T) {
 		t.Fatalf("generalWorkerExitCode() = %d, want 125", code)
 	}
 }
+
+func TestRefreshWorkspaceGitIndexUsesLiteralPathspecs(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	if _, err := runDeltaGitCommand(ctx, repo, nil, "init"); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "pkg*"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "pkg-other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pkg*", "only.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pkg-other", "keep.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDeltaGitCommand(ctx, repo, nil, "add", "."); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	err := refreshWorkspaceGitIndex(ctx, repo, "pkg*", workspacedelta.ApplyResult{
+		Deletions: []string{"pkg*/only.txt"},
+	})
+	if err == nil {
+		t.Fatal("expected literal subpath pkg* with no remaining tracked files to fail despite pkg-other")
+	}
+}

@@ -90,11 +90,7 @@ func ApplyToDirectoryWithResult(targetRoot string, artifact []byte, opts ApplyOp
 		result.Deletions = append(result.Deletions, repoPath(deletion.Path))
 	}
 
-	hasSymlinkChange := false
 	for _, change := range parsed.manifest.Entries {
-		if change.Kind == EntrySymlink {
-			hasSymlinkChange = true
-		}
 		if err := applyEntry(applyRoot, change, parsed.files); err != nil {
 			return ApplyResult{}, err
 		}
@@ -117,7 +113,7 @@ func ApplyToDirectoryWithResult(targetRoot string, artifact []byte, opts ApplyOp
 			})
 		}
 	}
-	if hasSymlinkChange {
+	if len(parsed.deletions) > 0 || len(parsed.manifest.Entries) > 0 {
 		if err := verifyAllSymlinksInsideRoot(applyRoot); err != nil {
 			return ApplyResult{}, err
 		}
