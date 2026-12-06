@@ -159,7 +159,9 @@ func DistillFindingRule(finding *store.Finding) (DistilledRule, error) {
 		semgrepYAML = yamlOut.String()
 	}
 
-	hint := fmt.Sprintf("Check for variants of %q (category: %s): %s", title, category, message)
+	hintTitle := truncateUTF8(title, 80)
+	hintCategory := truncateUTF8(category, 60)
+	hint := fmt.Sprintf("Check for variants of %q (category: %s): %s", hintTitle, hintCategory, message)
 	return DistilledRule{
 		RuleID:         ruleID,
 		Category:       category,

@@ -150,4 +150,19 @@ func TestDistillFindingRule(t *testing.T) {
 	if !utf8.ValidString(utf8Rule.ScanPolicyHint) || !utf8.ValidString(utf8Rule.Category) {
 		t.Fatalf("expected valid UTF-8 in distilled rule, got %#v", utf8Rule)
 	}
+
+	quotedLongFinding := &store.Finding{
+		ID:        "fnd_quoted_long",
+		Title:     strings.Repeat(`\"`, 80),
+		Category:  strings.Repeat("category-", 20),
+		Severity:  "high",
+		RootCause: "UNIQUE_DISTILLED_ROOT_CAUSE_PATTERN",
+	}
+	quotedLongRule, err := DistillFindingRule(quotedLongFinding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(quotedLong) error = %v", err)
+	}
+	if !strings.Contains(quotedLongRule.ScanPolicyHint, "UNIQUE_DISTILLED_ROOT_CAUSE_PATTERN") {
+		t.Fatalf("expected root-cause pattern to survive long quoted title and category in ScanPolicyHint, got %q", quotedLongRule.ScanPolicyHint)
+	}
 }
