@@ -1100,18 +1100,6 @@ func reviewSliceAgentRef(scan *corev1alpha1.RepositoryScan, reviewSlice store.Re
 	return reviewAgentRef
 }
 
-func sameAgentReference(defaultNamespace string, a, b corev1alpha1.AgentReference) bool {
-	nsA := strings.TrimSpace(a.Namespace)
-	if nsA == "" {
-		nsA = defaultNamespace
-	}
-	nsB := strings.TrimSpace(b.Namespace)
-	if nsB == "" {
-		nsB = defaultNamespace
-	}
-	return nsA == nsB && strings.TrimSpace(a.Name) == strings.TrimSpace(b.Name)
-}
-
 func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, threatModel string, reviewSlices []store.ReviewSlice) error {
 	if !security.ScanRunMatchesRepositoryScan(run, scan) {
 		return store.ErrConflict
@@ -1485,7 +1473,10 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 		if (stage != security.StageReview && stage != security.StageThreatModel) || task.Status.Execution == nil {
 			continue
 		}
-		if task.Spec.AgentRef == nil || !sameAgentReference(defaultNamespace, *task.Spec.AgentRef, agentRef) {
+		if task.Namespace != defaultNamespace {
+			continue
+		}
+		if task.Spec.AgentRef == nil || agentRefKey(task.Namespace, *task.Spec.AgentRef) != agentRefKey(defaultNamespace, agentRef) {
 			continue
 		}
 		name := strings.TrimSpace(task.Status.Execution.RuntimePoolName)
