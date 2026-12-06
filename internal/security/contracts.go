@@ -319,15 +319,16 @@ type PatchSummaryArtifact struct {
 }
 
 type PatchControllerVerification struct {
-	Status                string `json:"status"`
-	Command               string `json:"command,omitempty"`
-	RequireFailBeforePass bool   `json:"requireFailBeforePass,omitempty"`
-	BaseCommit            string `json:"baseCommit,omitempty"`
-	PatchedCommit         string `json:"patchedCommit,omitempty"`
-	BaseTaskName          string `json:"baseTaskName,omitempty"`
-	PatchedTaskName       string `json:"patchedTaskName,omitempty"`
-	BasePassed            *bool  `json:"basePassed,omitempty"`
-	PatchedPassed         *bool  `json:"patchedPassed,omitempty"`
+	Status                string                        `json:"status"`
+	Command               string                        `json:"command,omitempty"`
+	RequireFailBeforePass bool                          `json:"requireFailBeforePass,omitempty"`
+	BaseCommit            string                        `json:"baseCommit,omitempty"`
+	PatchedCommit         string                        `json:"patchedCommit,omitempty"`
+	BaseTaskName          string                        `json:"baseTaskName,omitempty"`
+	PatchedTaskName       string                        `json:"patchedTaskName,omitempty"`
+	BasePassed            *bool                         `json:"basePassed,omitempty"`
+	PatchedPassed         *bool                         `json:"patchedPassed,omitempty"`
+	Steps                 []PatchControllerVerification `json:"steps,omitempty"`
 }
 
 type PatchTestRun struct {

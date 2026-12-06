@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -318,8 +319,16 @@ func TestPhase5cSandboxWorkspaceAndPoCHandoffToPatchVerify(t *testing.T) {
 	tightened := scan.DeepCopy()
 	tightened.Spec.PoCExecution.AllowedHarnesses = []string{security.PoCHarnessPytest}
 	plans, problem = effectivePatchVerificationPlans(tightened, finding)
-	if problem != "" || len(plans) != 1 || plans[0].command != "go test ./..." {
-		t.Fatalf("expected tightened allowedHarnesses to drop disallowed PoC handoff, got plans=%#v problem=%q", plans, problem)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected tightened allowedHarnesses to fail closed with a policy error, got plans=%#v problem=%q", plans, problem)
+	}
+
+	timeoutChanged := scan.DeepCopy()
+	timeoutChanged.Spec.PatchVerification = nil
+	timeoutChanged.Spec.PoCExecution.Timeout = &metav1.Duration{Duration: 6 * time.Minute}
+	plans, problem = effectivePatchVerificationPlans(timeoutChanged, finding)
+	if problem == "" || len(plans) != 0 {
+		t.Fatalf("expected stale PoC policy digest to fail closed instead of silently dropping gate, got plans=%#v problem=%q", plans, problem)
 	}
 
 	whitespaceScan := scan.DeepCopy()
@@ -335,6 +344,10 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 		"go test -exec=/bin/false ./...",
 		"go test -exec /bin/false ./...",
 		"go test --exec=/bin/false ./...",
+		"go test '-exec=/bin/false' ./...",
+		"go test \"-exec=/bin/false\" ./...",
+		"go test -parallel=0 ./...",
+		"go test -parallel 0 ./...",
 		"go test -toolexec=/bin/false ./...",
 		"go test -overlay=/tmp/o.json ./...",
 		"go test -modfile=/tmp/go.mod ./...",
@@ -420,6 +433,28 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 
 	ownedJob := unownedJob.DeepCopy()
 	ownedJob.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))}
+	sidecarOnlyPod := unownedPod.DeepCopy()
+	sidecarOnlyPod.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{
+			Name: "istio-proxy",
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+			},
+		},
+		{
+			Name: workerContainerName,
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+			},
+		},
+	}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, sidecarOnlyPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected sidecar failure with worker exit 0 to be rejected, got executed=%v err=%v", executed, err)
+	}
+
 	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, unownedPod).Build()
 	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
