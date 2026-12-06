@@ -52,5 +52,4 @@ updates:
       golang-images:
         group-by: dependency-name
         patterns:
-          - "golang"
           - "library/golang"

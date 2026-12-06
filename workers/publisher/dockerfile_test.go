@@ -14,8 +14,14 @@ var (
 		`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
 	gitBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$TARGETPLATFORM ` +
 		debianBookwormSlimImage + ` AS git-builder$`)
-	runtimeImage    = regexp.MustCompile(`(?m)^FROM ` + debianBookwormSlimImage + `$`)
+	fromInstruction = regexp.MustCompile(`(?im)^[\t ]*FROM[\t ]+[^\r\n]*`)
+	runtimeImage    = regexp.MustCompile(`(?i:^FROM)[\t ]+` + debianBookwormSlimImage + `$`)
 )
+
+func hasPinnedRuntimeStage(contents string) bool {
+	stages := fromInstruction.FindAllString(contents, -1)
+	return len(stages) > 0 && runtimeImage.MatchString(strings.TrimSpace(stages[len(stages)-1]))
+}
 
 func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	t.Parallel()
@@ -30,8 +36,8 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	if !gitBuilderImage.MatchString(contents) {
 		t.Error("Dockerfile has no digest-pinned Debian bookworm-slim git-builder stage for $TARGETPLATFORM")
 	}
-	if !runtimeImage.MatchString(contents) {
-		t.Error("Dockerfile has no digest-pinned Debian bookworm-slim runtime stage without a platform override")
+	if !hasPinnedRuntimeStage(contents) {
+		t.Error("Dockerfile final stage must use digest-pinned Debian bookworm-slim without a platform override")
 	}
 	required := []string{
 		"GIT_VERSION=2.55.0",
@@ -60,10 +66,23 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 			t.Errorf("Dockerfile contains forbidden mutable/provider surface %q", value)
 		}
 	}
-	for line := range strings.SplitSeq(contents, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "FROM ") && !strings.Contains(trimmed, "@sha256:") {
+	for _, line := range fromInstruction.FindAllString(contents, -1) {
+		if !strings.Contains(line, "@sha256:") {
 			t.Errorf("un-pinned base image: %s", line)
+		}
+	}
+}
+
+func TestPinnedRuntimeStageRequiresFinalFrom(t *testing.T) {
+	t.Parallel()
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	base := "docker.io/library/debian:bookworm-slim" + digest
+	for _, finalFrom := range []string{
+		"FROM docker.io/library/debian:trixie-slim" + digest,
+		"  from --platform=$BUILDPLATFORM " + base,
+	} {
+		if hasPinnedRuntimeStage("FROM " + base + "\n" + finalFrom + "\n") {
+			t.Errorf("accepted noncompliant final stage %q", finalFrom)
 		}
 	}
 }

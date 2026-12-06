@@ -1,7 +1,7 @@
 package gopins
 
 import (
-	"bufio"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"unicode"
 )
 
 var (
@@ -18,8 +17,7 @@ var (
 	sha256Digest  = regexp.MustCompile(`^@sha256:[0-9a-f]{64}$`)
 	goVersionKey  = regexp.MustCompile(`^\s*go-version:\s*["']?([^"'\s#]+)`)
 	tagVersion    = regexp.MustCompile(`^(\d+\.\d+(?:\.\d+)?)(?:-[\w.]+)?$`)
-	docsToolchain = regexp.MustCompile(`toolchain go(\d+\.\d+\.\d+)`)
-	docsDownloads = regexp.MustCompile(`Go downloads (\d+\.\d+\.\d+)`)
+	goBuilderRow  = regexp.MustCompile("^\\|\\s*Go builder\\s*\\|\\s*`([^`]+)`\\s*\\|")
 )
 
 var skippedDirs = map[string]bool{
@@ -58,24 +56,28 @@ func TestGoVersionPinsAgree(t *testing.T) {
 	}
 	c.toolchain(filepath.Join("pkg", "storage", "go.mod"))
 	c.dockerfiles()
-	c.images(filepath.Join("scripts", "security-scan-e2e.sh"), "heredoc Dockerfile")
-	c.images(filepath.Join(".devcontainer", "devcontainer.json"), "devcontainer image")
+	c.images(filepath.Join("scripts", "security-scan-e2e.sh"), "heredoc Dockerfile", heredocImage())
+	c.devcontainer(filepath.Join(".devcontainer", "devcontainer.json"))
 	c.workflows()
-	c.docs(filepath.Join("website", "docs", "development", "development.md"), docsToolchain, docsDownloads)
-	c.images(filepath.Join("workers", "acp", "images", "README.md"), "documented Go builder")
+	c.docs(filepath.Join("website", "docs", "development", "development.md"))
+	c.images(filepath.Join("workers", "acp", "images", "README.md"), "documented Go builder", documentedImage)
 
-	for _, p := range c.pins {
-		if p.version == c.expected {
-			continue
-		}
-		if p.minorOnly && p.version == majorMinor(c.expected) {
-			continue
-		}
-		c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s is %q, want %q (go.mod toolchain)",
-			p.file, p.line, p.source, p.version, c.expected))
-	}
+	c.checkVersions()
 	if len(c.problems) > 0 {
 		t.Errorf("Go version pins disagree; update every pin together:\n  %s", strings.Join(c.problems, "\n  "))
+	}
+}
+
+func (c *checker) checkVersions() {
+	for _, p := range c.pins {
+		expected := c.expected
+		if p.minorOnly {
+			expected = majorMinor(expected)
+		}
+		if p.version != expected {
+			c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s is %q, want %q (go.mod toolchain)",
+				p.file, p.line, p.source, p.version, expected))
+		}
 	}
 }
 
@@ -93,13 +95,7 @@ func (c *checker) lines(rel string) []string {
 		c.problems = append(c.problems, fmt.Sprintf("%s: %v", filepath.ToSlash(rel), err))
 		return nil
 	}
-	var out []string
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		out = append(out, scanner.Text())
-	}
-	return out
+	return strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 }
 
 func (c *checker) missing(rel, what string) {
@@ -121,49 +117,118 @@ func (c *checker) toolchain(rel string) string {
 	return found
 }
 
-func (c *checker) images(rel, source string) {
-	if c.scanImages(rel, source) == 0 {
+func (c *checker) images(rel, source string, reference func(string) string) {
+	if c.scanImages(rel, source, reference) == 0 {
 		c.missing(rel, "golang image")
 	}
 }
 
-func (c *checker) scanImages(rel, source string) int {
+func (c *checker) scanImages(rel, source string, reference func(string) string) int {
 	count := 0
-	file := filepath.ToSlash(rel)
 	for i, line := range c.lines(rel) {
-		for ref := range strings.FieldsFuncSeq(line, imageTokenSeparator) {
-			match := golangImage.FindStringSubmatch(ref)
-			if match == nil {
-				continue
-			}
+		if c.recordImage(rel, i+1, source, reference(line)) {
 			count++
-			tag, digest := match[1], match[2]
-			if !sha256Digest.MatchString(digest) {
-				c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s %q is not pinned by @sha256 digest",
-					file, i+1, source, ref))
-			}
-			version := tag
-			if v := tagVersion.FindStringSubmatch(tag); v != nil {
-				version = v[1]
-			}
-			c.pins = append(c.pins, pin{file: file, line: i + 1, source: source + " " + ref, version: version})
 		}
 	}
 	return count
 }
 
-func imageTokenSeparator(char rune) bool {
-	return unicode.IsSpace(char) || strings.ContainsRune("=\"'`|,()<>", char)
+func (c *checker) recordImage(rel string, line int, source, ref string) bool {
+	match := golangImage.FindStringSubmatch(ref)
+	if match == nil {
+		return false
+	}
+	file := filepath.ToSlash(rel)
+	tag, digest := match[1], match[2]
+	if !sha256Digest.MatchString(digest) {
+		c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s %q is not pinned by @sha256 digest",
+			file, line, source, ref))
+	}
+	version := tag
+	if v := tagVersion.FindStringSubmatch(tag); v != nil {
+		version = v[1]
+	}
+	c.pins = append(c.pins, pin{file: file, line: line, source: source + " " + ref, version: version})
+	return true
 }
 
-func TestScanImagesRecognizesTaglessGoImages(t *testing.T) {
+func dockerImage() func(string) string {
+	stages := make(map[string]bool)
+	return func(line string) string {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+			return ""
+		}
+		operands := fields[1:]
+		for len(operands) > 0 && strings.HasPrefix(operands[0], "--") {
+			operands = operands[1:]
+		}
+		if len(operands) == 0 {
+			return ""
+		}
+		ref := operands[0]
+		isStage := stages[strings.ToLower(ref)]
+		if len(operands) == 3 && strings.EqualFold(operands[1], "AS") {
+			stages[strings.ToLower(operands[2])] = true
+		}
+		if isStage {
+			return ""
+		}
+		return ref
+	}
+}
+
+func heredocImage() func(string) string {
+	inside := false
+	reference := dockerImage()
+	return func(line string) string {
+		switch strings.TrimSpace(line) {
+		case `cat >"${dockerfile}" <<'DOCKERFILE'`:
+			inside = true
+		case "DOCKERFILE":
+			inside = false
+		default:
+			if inside {
+				return reference(line)
+			}
+		}
+		return ""
+	}
+}
+
+func documentedImage(line string) string {
+	if match := goBuilderRow.FindStringSubmatch(line); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+func (c *checker) devcontainer(rel string) {
+	var config struct {
+		Image string `json:"image"`
+	}
+	if err := json.Unmarshal([]byte(strings.Join(c.lines(rel), "\n")), &config); err != nil {
+		c.problems = append(c.problems, fmt.Sprintf("%s: %v", filepath.ToSlash(rel), err))
+		return
+	}
+	if !c.recordImage(rel, 1, "devcontainer image", config.Image) {
+		c.missing(rel, "golang image")
+	}
+}
+
+func TestScanDockerImages(t *testing.T) {
+	pinned := "golang:1.27.4@sha256:" + strings.Repeat("a", 64)
+	withAlias := "# Use golang\nFROM --platform=$BUILDPLATFORM " + pinned +
+		" AS golang\nFROM golang\nCOPY --from=golang /a /b"
 	for _, test := range []struct {
 		name         string
 		line         string
+		wantVersion  string
 		wantProblems int
 	}{
 		{name: "without digest", line: "FROM golang AS builder", wantProblems: 1},
 		{name: "with digest", line: "FROM docker.io/library/golang@sha256:" + strings.Repeat("a", 64)},
+		{name: "only the base image is a pin", line: withAlias, wantVersion: "1.27.4"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -171,14 +236,53 @@ func TestScanImagesRecognizesTaglessGoImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			if got := check.scanImages("Dockerfile", "golang image"); got != 1 {
+			if got := check.scanImages("Dockerfile", "golang image", dockerImage()); got != 1 {
 				t.Fatalf("found %d Go images, want 1", got)
 			}
-			if len(check.pins) != 1 || check.pins[0].version != "" {
-				t.Fatalf("got pins %v, want one pin with a missing version", check.pins)
+			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion {
+				t.Fatalf("got pins %v, want one pin with version %q", check.pins, test.wantVersion)
 			}
 			if len(check.problems) != test.wantProblems {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
+			}
+		})
+	}
+}
+
+func TestDocumentedVersions(t *testing.T) {
+	const versions = "toolchain go1.27.4. Go downloads 1.27.4. CI builds on 1.27."
+	staleMinor := strings.ReplaceAll(versions, "CI builds on 1.27", "CI builds on 1.26")
+	for _, test := range []struct {
+		name        string
+		contents    string
+		wantProblem string
+	}{
+		{name: "matching versions", contents: versions},
+		{
+			name:        "stale minor after long line",
+			contents:    strings.Repeat("x", 1024*1024) + "\n" + staleMinor,
+			wantProblem: `documented CI Go version is "1.26", want "1.27"`,
+		},
+		{
+			name:        "missing download version",
+			contents:    strings.ReplaceAll(versions, "Go downloads", "Go fetches"),
+			wantProblem: "no documented Go download version found",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const rel = "development.md"
+			check := &checker{root: t.TempDir(), expected: "1.27.4"}
+			if err := os.WriteFile(filepath.Join(check.root, rel), []byte(test.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check.docs(rel)
+			check.checkVersions()
+			if test.wantProblem == "" {
+				if len(check.problems) != 0 {
+					t.Errorf("unexpected problems: %v", check.problems)
+				}
+			} else if len(check.problems) != 1 || !strings.Contains(check.problems[0], test.wantProblem) {
+				t.Errorf("got problems %v, want %q", check.problems, test.wantProblem)
 			}
 		})
 	}
@@ -220,7 +324,7 @@ func (c *checker) dockerfiles() {
 	}
 	images := 0
 	for _, rel := range found {
-		images += c.scanImages(rel, "golang image")
+		images += c.scanImages(rel, "golang image", dockerImage())
 	}
 	if images == 0 {
 		c.missing(".", "golang image in any Dockerfile")
@@ -243,26 +347,41 @@ func (c *checker) workflows() {
 		for i, line := range c.lines(rel) {
 			if m := goVersionKey.FindStringSubmatch(line); m != nil {
 				c.pins = append(c.pins, pin{file: filepath.ToSlash(rel), line: i + 1, source: "go-version",
-					version: m[1], minorOnly: true})
+					version: m[1], minorOnly: m[1] == majorMinor(m[1])})
 			}
 		}
 	}
 }
 
-func (c *checker) docs(rel string, patterns ...*regexp.Regexp) {
-	count := 0
-	for i, line := range c.lines(rel) {
-		for _, re := range patterns {
-			for _, m := range re.FindAllStringSubmatch(line, -1) {
-				count++
-				c.pins = append(c.pins, pin{file: filepath.ToSlash(rel), line: i + 1, source: "documented Go version",
-					version: m[1]})
+func (c *checker) docs(rel string) {
+	lines := c.lines(rel)
+	for _, field := range documentedVersions {
+		found := false
+		for i, line := range lines {
+			for _, m := range field.pattern.FindAllStringSubmatch(line, -1) {
+				found = true
+				c.pins = append(c.pins, pin{file: filepath.ToSlash(rel), line: i + 1, source: field.name,
+					version: m[1], minorOnly: field.minorOnly})
 			}
 		}
+		if !found {
+			c.missing(rel, field.name)
+		}
 	}
-	if count == 0 {
-		c.missing(rel, "documented Go toolchain version")
-	}
+}
+
+var documentedVersions = []struct {
+	name      string
+	pattern   *regexp.Regexp
+	minorOnly bool
+}{
+	{name: "documented Go toolchain version", pattern: regexp.MustCompile(`toolchain go(\d+\.\d+\.\d+)\b`)},
+	{name: "documented Go download version", pattern: regexp.MustCompile(`Go downloads (\d+\.\d+\.\d+)\b`)},
+	{
+		name:      "documented CI Go version",
+		pattern:   regexp.MustCompile(`CI builds on (\d+\.\d+(?:\.\d+)?)\b`),
+		minorOnly: true,
+	},
 }
 
 func majorMinor(version string) string {
