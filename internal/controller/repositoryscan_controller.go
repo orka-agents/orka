@@ -1465,6 +1465,54 @@ func newerReviewPoolCandidate(a, b reviewPoolCandidate) reviewPoolCandidate {
 	return a
 }
 
+type reviewPoolLookupResult struct {
+	prompts   int
+	createdAt metav1.Time
+	valid     bool
+	err       bool
+}
+
+func (r *RepositoryScanReconciler) lookupReviewRuntimePool(
+	ctx context.Context,
+	cache map[types.NamespacedName]reviewPoolLookupResult,
+	key types.NamespacedName,
+) reviewPoolLookupResult {
+	if cached, ok := cache[key]; ok {
+		return cached
+	}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := r.Get(ctx, key, pool); err != nil {
+		res := reviewPoolLookupResult{err: !apierrors.IsNotFound(err)}
+		cache[key] = res
+		return res
+	}
+	if !pool.DeletionTimestamp.IsZero() {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.Lifecycle != "" && pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.AdmissionState != "" &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	prompts := int(pool.Status.Capacity.MaxRunningPrompts)
+	if prompts <= 0 && pool.Spec.Capacity != nil {
+		prompts = int(pool.Spec.Capacity.MaxRunningPrompts)
+	}
+	if prompts <= 0 {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	res := reviewPoolLookupResult{prompts: prompts, createdAt: pool.CreationTimestamp, valid: true}
+	cache[key] = res
+	return res
+}
+
 func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	ctx context.Context,
 	tasks []corev1alpha1.Task,
@@ -1476,19 +1524,21 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	if r.Client == nil {
 		return types.NamespacedName{}, 0
 	}
-	activeRun := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, true)
-	activeAll := r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, true)
+	poolCache := make(map[types.NamespacedName]reviewPoolLookupResult)
+	activeRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, true)
+	activeAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, true)
 	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
 		return bestActive.key, bestActive.prompts
 	}
-	doneRun := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true, false)
-	doneAll := r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	doneRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, false)
+	doneAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, false)
 	bestDone := newerReviewPoolCandidate(doneRun, doneAll)
 	return bestDone.key, bestDone.prompts
 }
 
 func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 	ctx context.Context,
+	poolCache map[types.NamespacedName]reviewPoolLookupResult,
 	tasks []corev1alpha1.Task,
 	runID string,
 	defaultNamespace string,
@@ -1521,35 +1571,17 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 			continue
 		}
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
-		pool := &corev1alpha1.RuntimePool{}
-		if err := r.Get(ctx, key, pool); err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
+		looked := r.lookupReviewRuntimePool(ctx, poolCache, key)
+		if looked.err {
 			return reviewPoolCandidate{}
 		}
-		if !pool.DeletionTimestamp.IsZero() {
-			continue
-		}
-		if pool.Status.Lifecycle != "" && pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
-			continue
-		}
-		if pool.Status.AdmissionState != "" &&
-			pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting &&
-			pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed {
-			continue
-		}
-		prompts := int(pool.Status.Capacity.MaxRunningPrompts)
-		if prompts <= 0 && pool.Spec.Capacity != nil {
-			prompts = int(pool.Spec.Capacity.MaxRunningPrompts)
-		}
-		if prompts <= 0 {
+		if !looked.valid {
 			continue
 		}
 		best = newerReviewPoolCandidate(best, reviewPoolCandidate{
 			key:           key,
-			prompts:       prompts,
-			poolCreatedAt: pool.CreationTimestamp,
+			prompts:       looked.prompts,
+			poolCreatedAt: looked.createdAt,
 			taskCreatedAt: task.CreationTimestamp,
 		})
 	}
@@ -1875,16 +1907,15 @@ func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, no
 		hasScope := task.scope.taskNamespace != "" && task.scope.agent.Name != ""
 		if !listed {
 			snap.unlisted++
-			if hasScope {
-				if task.pool.Name == "" {
-					snap.unassignedByAgent[task.scope]++
-				} else {
-					snap.namedByAgent[task.scope]++
-				}
+			if hasScope && task.pool.Name == "" {
+				snap.unassignedByAgent[task.scope]++
 			}
 		}
 		if task.pool.Name != "" {
 			snap.byPool[task.pool]++
+			if hasScope {
+				snap.namedByAgent[task.scope]++
+			}
 		}
 	}
 	return snap
