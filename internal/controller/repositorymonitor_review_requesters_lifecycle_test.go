@@ -159,6 +159,7 @@ func TestRepositoryMonitorReviewRequestersTheLabelBehindAReviewIsUsed(t *testing
 func TestRepositoryMonitorReviewRequestersConditionFollowsFullRuns(t *testing.T) {
 	github := (&repositoryMonitorRequestersGitHub{contentsDeny: true, codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", time.Now().Add(-time.Hour))
 	h := newRepositoryMonitorRequestersHarness(t, "condition", github, nil)
+	h.seedReviewedHead(time.Now().Add(-30 * time.Minute))
 	set := func(mutate func(*repositoryMonitorRequestersGitHub)) {
 		github.mu.Lock()
 		defer github.mu.Unlock()

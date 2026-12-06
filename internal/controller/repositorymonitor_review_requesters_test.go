@@ -88,91 +88,11 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 		w.WriteHeader(http.StatusBadGateway)
 		return true
 	case path == "/repos/orka-agents/orka/issues/7/events":
-		g.gateRequests++
-		if g.fullHistory {
-			page := make([]map[string]any, repositoryMonitorGitHubPerPage)
-			for i := range page {
-				page[i] = map[string]any{"event": "commented", "actor": map[string]any{"login": "someone"}}
-			}
-			pageNumber, _ := strconv.Atoi(req.URL.Query().Get("page"))
-			if pageNumber == 1 {
-				copy(page, g.events)
-			}
-			if !g.exactHistory || pageNumber < repositoryMonitorIssueEventPageLimit {
-				w.Header().Set("Link", fmt.Sprintf(`<%s?page=%d>; rel="next"`, path, pageNumber+1))
-			}
-			_ = json.NewEncoder(w).Encode(page)
-			return true
-		}
-		if req.URL.Query().Get("page") != "1" {
-			_, _ = w.Write([]byte(`[]`))
-			return true
-		}
-		_ = json.NewEncoder(w).Encode(g.events)
-		return true
+		return g.serveEvents(w, req)
 	case strings.HasPrefix(path, "/repos/orka-agents/orka/contents/"):
-		g.gateRequests++
-		g.contentsRefs = append(g.contentsRefs, req.URL.Query().Get("ref"))
-		if g.rateLimitBody != "" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(g.rateLimitBody))
-			return true
-		}
-		if g.contentsDeny {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
-			return true
-		}
-		if g.contentsCode != 0 {
-			w.WriteHeader(g.contentsCode)
-			_, _ = w.Write([]byte(`{"message":"server error"}`))
-			return true
-		}
-		file := strings.TrimPrefix(path, "/repos/orka-agents/orka/contents/")
-		key := req.URL.Query().Get("ref") + ":" + file
-		if req.Header.Get("Accept") == "application/vnd.github.raw+json" {
-			if content, ok := g.rawContents[key]; ok && req.Header.Get("Authorization") == repositoryMonitorTestBearerHeader() {
-				_, _ = w.Write([]byte(content))
-			} else {
-				http.NotFound(w, req)
-			}
-			return true
-		}
-		if raw, ok := g.contentsBody[key]; ok {
-			_ = json.NewEncoder(w).Encode(raw)
-			return true
-		}
-		content, ok := g.codeOwners[key]
-		if !ok {
-			http.NotFound(w, req)
-			return true
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content))})
-		return true
+		return g.serveContents(w, req)
 	case strings.HasPrefix(path, "/orgs/"):
-		g.gateRequests++
-		parts := strings.Split(strings.TrimPrefix(path, "/orgs/"), "/")
-		if len(parts) < 3 || parts[1] != "teams" {
-			http.NotFound(w, req)
-			return true
-		}
-		team := parts[0] + "/" + parts[2]
-		members, ok := g.teams[team]
-		if !ok || g.hiddenTeams[team] {
-			http.NotFound(w, req)
-			return true
-		}
-		if len(parts) == 3 {
-			_ = json.NewEncoder(w).Encode(map[string]any{"slug": parts[2]})
-			return true
-		}
-		state, ok := members[parts[4]]
-		if !ok {
-			http.NotFound(w, req)
-			return true
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "role": "member"})
-		return true
+		return g.serveTeams(w, req)
 	case strings.HasPrefix(path, "/repos/orka-agents/orka/collaborators/"):
 		g.roleReads++
 		login := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/orka-agents/orka/collaborators/"), "/permission")
@@ -185,6 +105,101 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 		return true
 	}
 	return false
+}
+
+func (g *repositoryMonitorRequestersGitHub) serveEvents(w http.ResponseWriter, req *http.Request) bool {
+	path := req.URL.Path
+	g.gateRequests++
+	if g.fullHistory {
+		page := make([]map[string]any, repositoryMonitorGitHubPerPage)
+		for i := range page {
+			page[i] = map[string]any{"event": "commented", "actor": map[string]any{"login": "someone"}}
+		}
+		pageNumber, _ := strconv.Atoi(req.URL.Query().Get("page"))
+		if pageNumber == 1 {
+			copy(page, g.events)
+		}
+		if !g.exactHistory || pageNumber < repositoryMonitorIssueEventPageLimit {
+			w.Header().Set("Link", fmt.Sprintf(`<%s?page=%d>; rel="next"`, path, pageNumber+1))
+		}
+		_ = json.NewEncoder(w).Encode(page)
+		return true
+	}
+	if req.URL.Query().Get("page") != "1" {
+		_, _ = w.Write([]byte(`[]`))
+		return true
+	}
+	_ = json.NewEncoder(w).Encode(g.events)
+	return true
+}
+
+func (g *repositoryMonitorRequestersGitHub) serveContents(w http.ResponseWriter, req *http.Request) bool {
+	path := req.URL.Path
+	g.gateRequests++
+	g.contentsRefs = append(g.contentsRefs, req.URL.Query().Get("ref"))
+	if g.rateLimitBody != "" {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(g.rateLimitBody))
+		return true
+	}
+	if g.contentsDeny {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+		return true
+	}
+	if g.contentsCode != 0 {
+		w.WriteHeader(g.contentsCode)
+		_, _ = w.Write([]byte(`{"message":"server error"}`))
+		return true
+	}
+	file := strings.TrimPrefix(path, "/repos/orka-agents/orka/contents/")
+	key := req.URL.Query().Get("ref") + ":" + file
+	if req.Header.Get("Accept") == "application/vnd.github.raw+json" {
+		if content, ok := g.rawContents[key]; ok && req.Header.Get("Authorization") == repositoryMonitorTestBearerHeader() {
+			_, _ = w.Write([]byte(content))
+		} else {
+			http.NotFound(w, req)
+		}
+		return true
+	}
+	if raw, ok := g.contentsBody[key]; ok {
+		_ = json.NewEncoder(w).Encode(raw)
+		return true
+	}
+	content, ok := g.codeOwners[key]
+	if !ok {
+		http.NotFound(w, req)
+		return true
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content))})
+	return true
+}
+
+func (g *repositoryMonitorRequestersGitHub) serveTeams(w http.ResponseWriter, req *http.Request) bool {
+	path := req.URL.Path
+	g.gateRequests++
+	parts := strings.Split(strings.TrimPrefix(path, "/orgs/"), "/")
+	if len(parts) < 3 || parts[1] != "teams" {
+		http.NotFound(w, req)
+		return true
+	}
+	team := parts[0] + "/" + parts[2]
+	members, ok := g.teams[team]
+	if !ok || g.hiddenTeams[team] {
+		http.NotFound(w, req)
+		return true
+	}
+	if len(parts) == 3 {
+		_ = json.NewEncoder(w).Encode(map[string]any{"slug": parts[2]})
+		return true
+	}
+	state, ok := members[parts[4]]
+	if !ok {
+		http.NotFound(w, req)
+		return true
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "role": "member"})
+	return true
 }
 
 type repositoryMonitorRequestersHarness struct {

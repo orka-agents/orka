@@ -233,7 +233,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			}
 		}
 		if selected < maxPerRun && (!requestDecision.gated || requestDecision.admitted) {
-			if handled, err := r.tryRepositoryMonitorAutomaticRepairAfterReviewSelection(ctx, monitor, run, owner, repository, pr, item, requestFresh); err != nil {
+			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, owner, repository, pr, item, requestFresh); err != nil {
 				return selected, createdTasks, skipped, err
 			} else if handled {
 				if !repairWasQueued && item.RepairState == repositoryMonitorRepairPhaseQueued {

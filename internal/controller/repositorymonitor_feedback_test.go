@@ -107,7 +107,7 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 		}
 		if i == 0 {
 			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "head", RepairState: state}
-			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || !handled {
+			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 				t.Fatalf("bounded retry handled=%v err=%v", handled, err)
 			}
 			commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})

@@ -58,7 +58,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 			item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 			var previousID string
 			for attempt := range 2 {
-				if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || !handled {
+				if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 					t.Fatalf("attempt %d not queued: handled=%v err=%v", attempt, handled, err)
 				}
 				commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: repositoryMonitorCommandAccepted})
@@ -72,7 +72,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 					t.Fatal(err)
 				}
 				item.RepairState = ""
-				if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || !handled {
+				if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 					t.Fatalf("accepted command recovery: handled=%v err=%v", handled, err)
 				}
 				all, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})
@@ -106,7 +106,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 					t.Fatalf("exhausted pre-Task failure was lost: state=%q err=%v", item.RepairState, err)
 				}
 			}
-			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || handled || item.SkipReason != wantReason {
+			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false); err != nil || handled || item.SkipReason != wantReason {
 				t.Fatalf("attempt bound not enforced: handled=%v reason=%q err=%v", handled, item.SkipReason, err)
 			}
 			commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})
