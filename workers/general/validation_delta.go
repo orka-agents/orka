@@ -142,9 +142,16 @@ func refreshWorkspaceGitIndex(ctx context.Context, targetRoot string, applied wo
 		}
 		return err
 	}
+	nullOID := strings.Repeat("0", 40)
+	if len(applied.Deletions) > 0 {
+		if formatOut, err := runDeltaGitCommand(ctx, targetRoot, nil, "rev-parse", "--show-object-format"); err == nil &&
+			strings.EqualFold(strings.TrimSpace(formatOut), "sha256") {
+			nullOID = strings.Repeat("0", 64)
+		}
+	}
 	var indexInfo bytes.Buffer
 	for _, delPath := range applied.Deletions {
-		fmt.Fprintf(&indexInfo, "0 %s\t%s\n", strings.Repeat("0", 40), delPath)
+		fmt.Fprintf(&indexInfo, "0 %s\t%s\n", nullOID, delPath)
 	}
 	for _, entry := range applied.Upserts {
 		oid, err := runDeltaGitCommand(ctx, targetRoot, entry.Content, "hash-object", "-w", "--stdin")
