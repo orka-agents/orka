@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Repository security scanning design | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/security-scanning-design"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Repository security scanning design | Orka"><meta data-rh="true" name="description" content="How repository security scanning is built: review slices, findings, and the scan lifecycle."><meta data-rh="true" property="og:description" content="How repository security scanning is built: review slices, findings, and the scan lifecycle."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/security-scanning-design"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/security-scanning-design" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/security-scanning-design" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Repository security scanning design","item":"https://orka-agents.github.io/orka/docs/security-scanning-design"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.c9faa91e.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.2eb52fb0.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -254,15 +254,13 @@ title/body from the finding title and remediation summary, opens the PR against
 <code>RepositoryScan.spec.prBaseBranch</code> (or the scan branch), and updates the patch proposal and
 finding rows.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="metrics">Metrics<a href="#metrics" class="hash-link" aria-label="Direct link to Metrics" title="Direct link to Metrics" translate="no">​</a></h2>
-<p>The following repository-security Prometheus metrics are <strong>planned but not yet registered</strong>.
-They do not exist in <code>internal/metrics/</code> today; treat them as a design target, not a series
-you can scrape. (For metrics Orka actually exposes, see
-<a class="" href="/orka/docs/configuration#prometheus-metrics">Configuration → Prometheus Metrics</a>.)</p>
+<p>The repository-security Prometheus metrics are registered in <code>internal/metrics/metrics.go</code> with low-cardinality labels (no repository URLs, scan IDs, or finding titles):</p>
 <ul>
 <li class=""><code>orka_security_scan_runs_total{mode,status}</code></li>
-<li class=""><code>orka_security_review_slices_total{status}</code></li>
-<li class=""><code>orka_security_findings_ingested_total{schema_version,result}</code></li>
-<li class=""><code>orka_security_findings_dropped_total{reason}</code></li>
+<li class=""><code>orka_security_review_slices_total{status}</code> (<code>reviewed</code>, <code>inconclusive</code>, <code>failed</code>, <code>skipped</code>)</li>
+<li class=""><code>orka_security_findings_ingested_total{schema_version,result}</code> (<code>accepted</code>, <code>duplicate</code>, <code>dropped</code>)</li>
+<li class=""><code>orka_security_findings_dropped_total{layer,reason}</code></li>
+<li class=""><code>orka_security_validation_outcomes_total{status}</code> (<code>validated</code>, <code>failed</code>, <code>skipped</code>, <code>error</code>)</li>
 <li class=""><code>orka_security_review_context_bytes</code></li>
 <li class=""><code>orka_security_patch_verification_total{result,reason}</code></li>
 <li class=""><code>orka_security_threat_model_updates_total{source}</code></li>
