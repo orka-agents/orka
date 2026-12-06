@@ -1,6 +1,7 @@
 package security
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -74,14 +75,18 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 			ID:       "s1",
 			Title:    "Leaked token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
 			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 in logs",
-			Category: "secret-leak",
+			Category: "secret-leak ghp_abcdef0123456789abcdef0123456789abcd",
 			Severity: "high",
 			State:    "open",
 		},
 	})
-	secretMsg := secretSarif.Runs[0].Results[0].Message.Text
-	if strings.Contains(secretMsg, "ghp_1234567890") || strings.Contains(secretMsg, "sk-proj-abcdef") {
-		t.Fatalf("expected SARIF message to redact credentials, got %q", secretMsg)
+	rawSecretSARIF, err := json.Marshal(secretSarif)
+	if err != nil {
+		t.Fatalf("json.Marshal(secretSarif) error = %v", err)
+	}
+	serialized := string(rawSecretSARIF)
+	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") {
+		t.Fatalf("expected serialized SARIF log to redact credentials across title, summary, and category, got %s", serialized)
 	}
 	if len(sarif.Runs[0].Results[0].Locations) != 2 || sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
 		t.Fatalf("unexpected SARIF locations: %#v", sarif.Runs[0].Results[0].Locations)
