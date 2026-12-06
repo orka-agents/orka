@@ -1520,20 +1520,26 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	runID string,
 	defaultNamespace string,
 	agentRef corev1alpha1.AgentReference,
-) (types.NamespacedName, int) {
+) (types.NamespacedName, int, bool) {
 	if r.Client == nil {
-		return types.NamespacedName{}, 0
+		return types.NamespacedName{}, 0, false
 	}
 	poolCache := make(map[types.NamespacedName]reviewPoolLookupResult)
-	activeRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, true)
-	activeAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, true)
-	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
-		return bestActive.key, bestActive.prompts
+	activeRun, errRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, true)
+	activeAll, errAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, true)
+	if errRun || errAll {
+		return types.NamespacedName{}, 0, true
 	}
-	doneRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, false)
-	doneAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
+		return bestActive.key, bestActive.prompts, false
+	}
+	doneRun, errDoneRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, false)
+	doneAll, errDoneAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	if errDoneRun || errDoneAll {
+		return types.NamespacedName{}, 0, true
+	}
 	bestDone := newerReviewPoolCandidate(doneRun, doneAll)
-	return bestDone.key, bestDone.prompts
+	return bestDone.key, bestDone.prompts, false
 }
 
 func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
@@ -1545,7 +1551,7 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 	agentRef corev1alpha1.AgentReference,
 	matchRunID bool,
 	activeOnly bool,
-) reviewPoolCandidate {
+) (reviewPoolCandidate, bool) {
 	var best reviewPoolCandidate
 	for i := range tasks {
 		task := &tasks[i]
@@ -1573,7 +1579,7 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
 		looked := r.lookupReviewRuntimePool(ctx, poolCache, key)
 		if looked.err {
-			return reviewPoolCandidate{}
+			return reviewPoolCandidate{}, true
 		}
 		if !looked.valid {
 			continue
@@ -1585,7 +1591,7 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
 			taskCreatedAt: task.CreationTimestamp,
 		})
 	}
-	return best
+	return best, false
 }
 
 func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {
@@ -1601,8 +1607,9 @@ func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {
 }
 
 type reviewPoolBudgetInfo struct {
-	pool    types.NamespacedName
-	prompts int
+	pool      types.NamespacedName
+	prompts   int
+	lookupErr bool
 }
 
 type reviewAgentScopeKey struct {
@@ -1726,9 +1733,12 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 	key := agentRefKey(defaultNamespace, agentRef)
 	info, ok := s.agentPools[key]
 	if !ok {
-		pool, prompts := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.allReviewTasks, s.runID, defaultNamespace, agentRef)
-		info = reviewPoolBudgetInfo{pool: pool, prompts: prompts}
+		pool, prompts, lookupErr := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.allReviewTasks, s.runID, defaultNamespace, agentRef)
+		info = reviewPoolBudgetInfo{pool: pool, prompts: prompts, lookupErr: lookupErr}
 		s.agentPools[key] = info
+	}
+	if info.lookupErr {
+		return 0, types.NamespacedName{}
 	}
 	window := r.reviewTaskWindowForPool(info.prompts)
 	available := max(window-s.agentOutstandingInRun[key], 0)

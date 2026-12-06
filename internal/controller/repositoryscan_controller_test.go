@@ -8271,6 +8271,29 @@ func assertListedNamedReservationAndPoolMemoization(
 	if poolGets != 1 {
 		t.Fatalf("RuntimePool Get calls across repeated historical tasks = %d, want 1", poolGets)
 	}
+
+	errPoolClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				return errors.New("apiserver timeout")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	errReconciler := &RepositoryScanReconciler{Client: errPoolClient, ACPDispatchMaxConcurrentTasks: 8}
+	activeOnErrPool := unassigned("active-err-pool-0")
+	activeOnErrPool.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+	errSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_err",
+		allReviewTasks: []corev1alpha1.Task{*activeOnErrPool},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	if availErr, _ := errSnap.budgetForAgent(ctx, errReconciler, defaultNS, agentRef); availErr != 0 {
+		t.Fatalf("budgetForAgent on non-NotFound RuntimePool read error = %d, want 0 (fail closed)", availErr)
+	}
 }
 
 func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
