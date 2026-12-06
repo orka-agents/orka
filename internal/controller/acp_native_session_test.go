@@ -28,6 +28,7 @@ import (
 )
 
 func TestNativeRestoreRequiresExactResumeAndRebindsCurrentPolicy(t *testing.T) {
+	t.Parallel()
 	snapshot := storetest.NativeSessionSnapshot(t, "existing private context")
 	session := &acpTaskSession{NativeSession: &store.NativeSessionRecord{Snapshot: snapshot}, Bootstrap: &ACPBootstrapTranscript{}}
 	request := harnessv2.CreateRuntimeSessionRequest{Profile: harnessv2.RuntimeProfile{ProviderKind: "codex"}, Metadata: harnessv2.MutationMetadata{Fence: harnessv2.Fence{
@@ -67,6 +68,7 @@ func (s *nativeFinalizationFailureStore) FinalizeSessionTurn(ctx context.Context
 }
 
 func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
+	t.Parallel()
 	for _, failSave := range []bool{false, true} {
 		name := "saved"
 		if failSave {
@@ -212,6 +214,7 @@ func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
 }
 
 func TestACPDispatcherUnsupportedNativeCapturePreservesContinuityPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ imported, failWarning bool }{{}, {failWarning: true}, {imported: true}} {
 		imported := tc.imported
 		name := "canonical-session"
@@ -313,6 +316,7 @@ func TestACPDispatcherUnsupportedNativeCapturePreservesContinuityPolicy(t *testi
 }
 
 func TestACPDispatcherUnknownNativeInstallRetainsExactGenerationAndLease(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "native import awaiting install receipt")
@@ -401,6 +405,7 @@ func (s *nativeWarningFailureStore) AppendExecutionEventIfAbsent(ctx context.Con
 }
 
 func TestLegacyTaskRejectsNativeSessionBeforeLockAndAppend(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "native-legacy.db"))
 	require.NoError(t, err)

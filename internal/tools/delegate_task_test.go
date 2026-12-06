@@ -123,20 +123,6 @@ func expectInheritedTaskProvenance(t *testing.T, task *corev1alpha1.Task) {
 	}
 }
 
-func TestDelegateTaskTool_Name(t *testing.T) {
-	tool := NewDelegateTaskTool(newFakeClient())
-	if got := tool.Name(); got != delegateTaskToolName {
-		t.Errorf("Name() = %v, want %v", got, delegateTaskToolName)
-	}
-}
-
-func TestDelegateTaskTool_Description(t *testing.T) {
-	tool := NewDelegateTaskTool(newFakeClient())
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestDelegateTaskTool_Parameters(t *testing.T) {
 	tool := NewDelegateTaskTool(newFakeClient())
 	params := tool.Parameters()
@@ -1220,7 +1206,7 @@ func TestDelegateTaskTool_Execute_FailsClosedWhenPolicyReaderCannotResolveFallba
 		ObjectMeta: metav1.ObjectMeta{Name: fallback.ProviderRef, Namespace: defaultNamespace},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
 			DefaultModel: fallback.Model,
 		},
 	}

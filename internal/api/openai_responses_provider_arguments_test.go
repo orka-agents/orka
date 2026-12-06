@@ -15,6 +15,7 @@ import (
 )
 
 func TestResponsesRejectsObjectProviderArguments(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"snapshot", "item-added", "item-done"} {
 		for _, object := range []bool{true, false} {
 			for _, coordinator := range []bool{false, true} {

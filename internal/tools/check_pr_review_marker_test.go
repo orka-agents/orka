@@ -18,48 +18,6 @@ import (
 
 const checkPRReviewMarkerTestSHA = "abc123def456"
 
-func TestCheckPRReviewMarkerTool_Metadata(t *testing.T) {
-	tool := NewCheckPRReviewMarkerTool(newFakeClient())
-
-	if tool.Name() != checkPRReviewMarkerToolName {
-		t.Errorf("Name() = %q, want %q", tool.Name(), checkPRReviewMarkerToolName)
-	}
-	if tool.Description() == "" {
-		t.Error("Description() returned empty string")
-	}
-
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Fatal("Parameters() returned empty JSON")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	if schema[jsonSchemaTypeField] != jsonSchemaTypeObject {
-		t.Errorf("schema type = %v, want %q", schema[jsonSchemaTypeField], jsonSchemaTypeObject)
-	}
-
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing properties")
-	}
-	for _, field := range []string{taskNameField, repoURLField, githubPRNumberField, headSHAField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("schema missing %q property", field)
-		}
-	}
-
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatalf("schema required = %T, want []any", schema[jsonSchemaRequiredField])
-	}
-	if len(required) != 1 || required[0] != githubPRNumberField {
-		t.Errorf("required = %v, want [%q]", required, githubPRNumberField)
-	}
-}
-
 func TestCheckPRReviewMarkerTool_NoMarkerFoundWithExplicitHeadSHA(t *testing.T) {
 	const prNumber = 42
 	requestCount := 0

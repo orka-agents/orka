@@ -6,6 +6,7 @@ import (
 )
 
 func TestStaticChartExternalWorkspaceDispatchAndMCPFlags(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		args          []string
@@ -43,6 +44,7 @@ func TestStaticChartExternalWorkspaceDispatchAndMCPFlags(t *testing.T) {
 }
 
 func TestStaticChartDoesNotGrantNativeProviderAuthority(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/rbac.yaml")
 	for _, group := range []string{
 		"agents.x-k8s.io", "extensions.agents.x-k8s.io", "acp.workspace.orka.ai", "fake.workspace.orka.ai",

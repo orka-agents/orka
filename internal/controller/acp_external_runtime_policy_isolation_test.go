@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -304,7 +305,7 @@ func holdExternalPolicyPrompt(t *testing.T, f *externalACPDispatchFixture) *held
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || !strings.Contains(r.URL.Path, "/prompts/") {
+		if r.Method != http.MethodPut || path.Base(path.Dir(r.URL.Path)) != "prompts" {
 			proxy.ServeHTTP(w, r)
 			return
 		}
@@ -426,17 +427,23 @@ func receiveAcceptedPolicyPrompt(t *testing.T, f *externalACPDispatchFixture, ta
 		if err != nil {
 			t.Fatal(err)
 		}
+		live := &corev1alpha1.Task{}
+		if err := f.client.Get(f.ctx, client.ObjectKeyFromObject(task), live); err != nil {
+			t.Fatal(err)
+		}
 		if attempt.ExecutionState == store.PromptExecutionAccepted || attempt.ExecutionState == store.PromptExecutionRunning {
 			if attempt.Key.TaskUID != string(prompt.Metadata.TaskUID) || attempt.SessionUID != string(prompt.Metadata.Fence.RuntimeSessionUID) ||
 				attempt.Key.PromptID != string(prompt.Metadata.PromptID) {
 				t.Fatal("accepted prompt does not match durable original Task/Session")
 			}
-			return prompt
+			if live.Status.Phase == corev1alpha1.TaskPhaseRunning {
+				return prompt
+			}
 		}
 		select {
 		case <-time.After(time.Millisecond):
 		case <-f.ctx.Done():
-			t.Fatalf("prompt acceptance was not persisted: %s", attempt.ExecutionState)
+			t.Fatalf("prompt acceptance was not persisted: attempt %s, Task phase %s", attempt.ExecutionState, live.Status.Phase)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 )
 
 func TestAISoulPendingSpecChangeRetriesWithoutTerminalizing(t *testing.T) {
+	t.Parallel()
 	for _, directPrepare := range []bool{false, true} {
 		name := "Job preflight"
 		if directPrepare {
@@ -61,6 +62,7 @@ func TestAISoulPendingSpecChangeRetriesWithoutTerminalizing(t *testing.T) {
 }
 
 func TestAISoulJobPreparationUsesFreshBindingStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid", Generation: 1},
@@ -94,6 +96,7 @@ func TestAISoulJobPreparationUsesFreshBindingStatus(t *testing.T) {
 }
 
 func TestAISoulJobPreparationUsesFreshAttemptStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid", Generation: 1},
@@ -128,6 +131,7 @@ func TestAISoulJobPreparationUsesFreshAttemptStatus(t *testing.T) {
 }
 
 func TestAISoulPendingAgentRefChangeDoesNotUsePreviousAgent(t *testing.T) {
+	t.Parallel()
 	oldAgent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: "default", UID: "old-uid", Generation: 1}}
 	newAgent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "new", Namespace: "default", UID: "new-uid", Generation: 1}, Spec: corev1alpha1.AgentSpec{Soul: &corev1alpha1.SoulSource{Inline: "persona"}}}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid", Generation: 1}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AgentRef: &corev1alpha1.AgentReference{Name: oldAgent.Name}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending}}
@@ -152,6 +156,7 @@ func TestAISoulPendingAgentRefChangeDoesNotUsePreviousAgent(t *testing.T) {
 }
 
 func TestAISoulFirstBindingRechecksCachedAgentRevision(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	stored := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 2},

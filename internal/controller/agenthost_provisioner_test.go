@@ -77,6 +77,7 @@ func hostsIn(t *testing.T, c client.Client) []corev1alpha1.AgentHost {
 }
 
 func TestProvisionerGivesALinkItsHostOnce(t *testing.T) {
+	t.Parallel()
 	connection := linkedConnection("github")
 	p, c := newProvisioner(t, connection, hostProvider("github"))
 	provision(t, p, connection)
@@ -99,6 +100,7 @@ func TestProvisionerGivesALinkItsHostOnce(t *testing.T) {
 }
 
 func TestProvisionerBackfillsExistingHostProvider(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"linked", "unlinked", "declined", "provider gone", "create race", "noncanonical"} {
 		t.Run(state, func(t *testing.T) {
 			provider := hostProvider("github-enterprise-cloud-agent-hosts-for-the-platform-team")
@@ -159,6 +161,7 @@ func TestProvisionerBackfillsExistingHostProvider(t *testing.T) {
 }
 
 func TestProvisionerBackfillRetriesConcurrentChanges(t *testing.T) {
+	t.Parallel()
 	connection := linkedConnection("github")
 	host := testHost()
 	host.Spec.GitHubTokenSecretRef = nil
@@ -191,6 +194,7 @@ func TestProvisionerBackfillRetriesConcurrentChanges(t *testing.T) {
 }
 
 func TestProvisionerCreatesNoHost(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]func(*corev1alpha1.Connection) []client.Object{
 		"the provider serves no hosts": func(*corev1alpha1.Connection) []client.Object {
 			provider := hostProvider("github")
@@ -230,6 +234,7 @@ func TestProvisionerCreatesNoHost(t *testing.T) {
 }
 
 func TestProvisionerRecreatesADeletedHost(t *testing.T) {
+	t.Parallel()
 	connection := linkedConnection("github")
 	p, c := newProvisioner(t, connection, hostProvider("github"))
 	provision(t, p, connection)
@@ -250,6 +255,7 @@ func TestProvisionerRecreatesADeletedHost(t *testing.T) {
 }
 
 func TestProvisionerRetriesBlockedLinks(t *testing.T) {
+	t.Parallel()
 	connection := linkedConnection("github")
 	taken := testHost()
 	taken.Name = "gh-alice"
@@ -274,6 +280,7 @@ func TestProvisionerRetriesBlockedLinks(t *testing.T) {
 }
 
 func TestProvisionerNamesHostsForEveryLogin(t *testing.T) {
+	t.Parallel()
 	for login, want := range map[string]string{
 		"Alice":      "gh-alice",
 		"alice-acme": "gh-alice-acme",

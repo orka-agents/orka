@@ -111,6 +111,7 @@ func (r securityRuntimePolicySkewReader) Get(ctx context.Context, key client.Obj
 }
 
 func TestSecurityRepositoryActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -231,6 +232,7 @@ func setupSecurityHandlersWithAuthzFixture(t *testing.T, ctxTokenConfig ContextT
 }
 
 func TestGenerateSecurityPatch_ContextTokenTransactionContextAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	repoURL := securityTestRepoURL
@@ -358,6 +360,7 @@ func TestGenerateSecurityPatch_ContextTokenTransactionContextAuthorization(t *te
 }
 
 func TestCreateManualSecurityScan_ContextTokenTransactionContextAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	repoURL := securityTestRepoURL
@@ -650,6 +653,7 @@ func TestRepositoryScanScoutAgentRefAuthorization(t *testing.T) {
 }
 
 func TestCreateManualSecurityScan_ContextTokenAllowsRefOnlyWorkspaceWithBranchAndRef(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scheme := runtime.NewScheme()
@@ -701,6 +705,7 @@ func TestCreateManualSecurityScan_ContextTokenAllowsRefOnlyWorkspaceWithBranchAn
 }
 
 func TestRepositoryScanMutations_ContextTokenTransactionContextAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	repoURL := securityTestRepoURL
@@ -782,6 +787,7 @@ func TestRepositoryScanMutations_ContextTokenTransactionContextAuthorizationDeni
 }
 
 func TestCreateRepositoryScanPolicyRefs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
@@ -814,6 +820,7 @@ func TestCreateRepositoryScanPolicyRefs(t *testing.T) {
 }
 
 func TestCreateRepositoryScanPolicyRefRequiresConfigMapReadScope(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "scan-policy", Namespace: "demo", Labels: map[string]string{security.PolicyConfigMapAllowedLabel: "true"}}, Data: map[string]string{"policy": "policy"}}
@@ -837,6 +844,7 @@ func TestCreateRepositoryScanPolicyRefRequiresConfigMapReadScope(t *testing.T) {
 }
 
 func TestCreateRepositoryScanPolicyRefMissingKeyFails(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "scan-policy", Namespace: "demo", Labels: map[string]string{security.PolicyConfigMapAllowedLabel: "true"}}, Data: map[string]string{"other": "policy"}}
@@ -860,6 +868,7 @@ func TestCreateRepositoryScanPolicyRefMissingKeyFails(t *testing.T) {
 }
 
 func TestCreateRepositoryScanPolicyRefOversizedFails(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "scan-policy", Namespace: "demo", Labels: map[string]string{security.PolicyConfigMapAllowedLabel: "true"}}, Data: map[string]string{"policy": strings.Repeat("a", security.MaxCustomPolicyBytes+1)}}
@@ -883,6 +892,7 @@ func TestCreateRepositoryScanPolicyRefOversizedFails(t *testing.T) {
 }
 
 func TestCreateRepositoryScanPolicyRefOtherNamespaceFails(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "scan-policy", Namespace: "other", Labels: map[string]string{security.PolicyConfigMapAllowedLabel: "true"}}, Data: map[string]string{"policy": "policy"}}
@@ -906,6 +916,7 @@ func TestCreateRepositoryScanPolicyRefOtherNamespaceFails(t *testing.T) {
 }
 
 func TestRepositoryScanMutations_ContextTokenRefAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	repoURL := securityTestRepoURL
@@ -983,6 +994,7 @@ func TestRepositoryScanMutations_ContextTokenRefAuthorizationDenials(t *testing.
 }
 
 func TestRepositoryScanMutations_ContextTokenBranchOnlyDeniesRef(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	repoURL := securityTestRepoURL
@@ -1081,6 +1093,7 @@ func securityAuthzTestTctx(repoURL string) map[string]any {
 }
 
 func TestUpdateRepositoryScan_ContextTokenAuthorizesExistingScanBeforeRequestBody(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	existing := securityAuthzTestRepositoryScan("scan-1", "https://github.com/sozercan/other")
@@ -1112,6 +1125,7 @@ func TestUpdateRepositoryScan_ContextTokenAuthorizesExistingScanBeforeRequestBod
 }
 
 func TestUpdateRepositoryScanRejectsRepositoryChange(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	existing := securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL)
@@ -1139,6 +1153,7 @@ func TestUpdateRepositoryScanRejectsRepositoryChange(t *testing.T) {
 }
 
 func TestRepositoryScanMutationsRejectUnclonableRepositoryURL(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
@@ -1199,6 +1214,7 @@ func TestRepositoryScanMutationsRejectUnclonableRepositoryURL(t *testing.T) {
 }
 
 func TestRepositoryScanMutationsRejectInvalidValues(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
@@ -1246,6 +1262,7 @@ func TestRepositoryScanMutationsRejectInvalidValues(t *testing.T) {
 }
 
 func TestCreateRepositoryScanAcceptsStandardSchedules(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
@@ -1262,6 +1279,7 @@ func TestCreateRepositoryScanAcceptsStandardSchedules(t *testing.T) {
 }
 
 func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityWrite})
@@ -1329,6 +1347,7 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 }
 
 func TestListRepositoryScans_ContextTokenFiltersMismatchedScansInEnforceMode(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app := setupSecurityHandlersWithAuthz(
@@ -1360,6 +1379,7 @@ func TestListRepositoryScans_ContextTokenFiltersMismatchedScansInEnforceMode(t *
 }
 
 func TestRepositoryScanReadDelete_ContextTokenObjectAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1406,6 +1426,7 @@ func TestRepositoryScanReadDelete_ContextTokenObjectAuthorizationDenials(t *test
 }
 
 func TestThreatModelRedactsEditedContent(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, _ := setupSecurityHandlersWithAuthzFixture(
@@ -1441,6 +1462,7 @@ func TestThreatModelRedactsEditedContent(t *testing.T) {
 }
 
 func TestThreatModelRejectsBlankSanitizedEdit(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, handlers := setupSecurityHandlersWithAuthzFixture(
@@ -1482,6 +1504,7 @@ func TestThreatModelRejectsBlankSanitizedEdit(t *testing.T) {
 }
 
 func TestThreatModelExpectedVersionRejectsLostUpdate(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, handlers := setupSecurityHandlersWithAuthzFixture(
@@ -1543,6 +1566,7 @@ func TestThreatModelExpectedVersionRejectsLostUpdate(t *testing.T) {
 }
 
 func TestThreatModel_ContextTokenRepositoryScanAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1606,6 +1630,7 @@ func TestThreatModel_ContextTokenRepositoryScanAuthorizationDenials(t *testing.T
 }
 
 func TestSecurityScanRunAndFindingLists_ContextTokenRepositoryScanAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -1672,6 +1697,7 @@ func TestSecurityScanRunAndFindingLists_ContextTokenRepositoryScanAuthorizationD
 }
 
 func TestListSecurityFindingsReturnsEmptyItemsArray(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, _ := setupSecurityHandlersWithAuthzFixture(
@@ -1878,6 +1904,7 @@ func TestGetSecurityFindingFormatRuleContract(t *testing.T) {
 }
 
 func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, handlers := setupSecurityHandlersWithAuthzFixture(
@@ -1911,6 +1938,7 @@ func TestGetSecurityFinding_ContextTokenAuthorizesFindingRepositoryScan(t *testi
 }
 
 func TestListSecurityPatchProposals_ContextTokenUsesPatchAgentAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scan := securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL)
@@ -1949,6 +1977,7 @@ func TestListSecurityPatchProposals_ContextTokenUsesPatchAgentAuthorization(t *t
 }
 
 func TestSecurityFindingMutations_ContextTokenTransactionContextAuthorizationDenials(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scan := &corev1alpha1.RepositoryScan{
@@ -2028,6 +2057,7 @@ func TestSecurityFindingMutations_ContextTokenTransactionContextAuthorizationDen
 }
 
 func TestSecurityFindingMutationsResolveCanonicalAlias(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, canonicalState, aliasState string) (*fiber.App, *Handlers) {
 		t.Helper()
 
@@ -2177,6 +2207,7 @@ func TestSecurityFindingMutationsResolveCanonicalAlias(t *testing.T) {
 }
 
 func TestCreateSecurityPullRequest_ContextTokenTransactionContextAuthorizationDenied(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scan := &corev1alpha1.RepositoryScan{
@@ -2227,6 +2258,7 @@ func TestCreateSecurityPullRequest_ContextTokenTransactionContextAuthorizationDe
 }
 
 func TestCreateManualSecurityScan_ContextTokenStampsTaskRequesterAndTransaction(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 
@@ -2274,6 +2306,7 @@ func TestCreateManualSecurityScan_ContextTokenStampsTaskRequesterAndTransaction(
 }
 
 func TestCreateManualSecurityScanConcurrentRequestsReturnCreatedAndConflict(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scan := &corev1alpha1.RepositoryScan{
@@ -2340,6 +2373,7 @@ func TestCreateManualSecurityScanConcurrentRequestsReturnCreatedAndConflict(t *t
 }
 
 func TestCreateManualSecurityScanReleasesAdmissionWhenTaskCreationFails(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	scan := &corev1alpha1.RepositoryScan{
@@ -2400,6 +2434,7 @@ func TestCreateManualSecurityScanReleasesAdmissionWhenTaskCreationFails(t *testi
 }
 
 func TestCreateSecurityPullRequestReturnsGovernedReceiptWithoutGitHubMutation(t *testing.T) {
+	t.Parallel()
 	githubCalled := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		githubCalled = true
@@ -2546,6 +2581,7 @@ func TestCreateSecurityPullRequestReturnsGovernedReceiptWithoutGitHubMutation(t 
 }
 
 func TestCreateSecurityPatchTaskRequestsGovernedPublication(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -2640,6 +2676,7 @@ func TestCreateSecurityPatchTaskRequestsGovernedPublication(t *testing.T) {
 }
 
 func TestCreateSecurityValidationTaskMaterializesRuntimeRefAllowedTools(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	scan := &corev1alpha1.RepositoryScan{
@@ -2673,6 +2710,7 @@ func TestCreateSecurityValidationTaskMaterializesRuntimeRefAllowedTools(t *testi
 }
 
 func TestCreateSecurityPatchTaskRejectsLegacyCredentialReuse(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	scan := &corev1alpha1.RepositoryScan{
