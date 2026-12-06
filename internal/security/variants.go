@@ -103,7 +103,14 @@ func BuildVariantInvestigation(finding *store.Finding) (SecurityInvestigation, b
 	return sanitized[0], true
 }
 
-const defaultDistilledRuleCategory = "security"
+const (
+	defaultDistilledRuleCategory = "security"
+	maxDistilledFieldBytes       = 160
+)
+
+func normalizeDistilledText(value string) string {
+	return truncateUTF8(singleLine(value), maxDistilledFieldBytes)
+}
 
 func DistillFindingRule(finding *store.Finding) (DistilledRule, error) {
 	if finding == nil {
@@ -112,19 +119,19 @@ func DistillFindingRule(finding *store.Finding) (DistilledRule, error) {
 	if LooksLikeSecret(finding.Title) || LooksLikeSecret(finding.Category) || LooksLikeSecret(finding.RootCause) || LooksLikeSecret(finding.Summary) {
 		return DistilledRule{}, fmt.Errorf("finding contains credential-shaped text and cannot be distilled")
 	}
-	title := sanitizeDroppedSampleValue(finding.Title)
+	title := normalizeDistilledText(finding.Title)
 	if title == "" {
 		return DistilledRule{}, fmt.Errorf("finding title is required")
 	}
-	category := sanitizeDroppedSampleValue(finding.Category)
+	category := normalizeDistilledText(finding.Category)
 	if category == "" {
 		category = defaultDistilledRuleCategory
 	}
 	ruleID := "orka-" + sanitizeName(category) + "-" + sanitizeName(finding.ID)
 	sev := semgrepSeverity(finding.Severity)
-	message := sanitizeDroppedSampleValue(finding.RootCause)
+	message := normalizeDistilledText(finding.RootCause)
 	if message == "" {
-		message = sanitizeDroppedSampleValue(finding.Summary)
+		message = normalizeDistilledText(finding.Summary)
 	}
 	if message == "" {
 		message = title

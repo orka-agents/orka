@@ -165,4 +165,23 @@ func TestDistillFindingRule(t *testing.T) {
 	if !strings.Contains(quotedLongRule.ScanPolicyHint, "UNIQUE_DISTILLED_ROOT_CAUSE_PATTERN") {
 		t.Fatalf("expected root-cause pattern to survive long quoted title and category in ScanPolicyHint, got %q", quotedLongRule.ScanPolicyHint)
 	}
+
+	identFinding := &store.Finding{
+		ID:        "fnd_ident",
+		Title:     "Missing authorizeKubernetesTaskCreate before creating a child Task",
+		Category:  "authorization-bypass",
+		Severity:  "high",
+		RootCause: "Handler skips authorizeKubernetesTaskCreate when creating child Task",
+		FilePath:  "internal/api/tasks.go",
+		Evidence: []store.FindingEvidenceRef{
+			{Kind: "file", Path: "internal/api/tasks.go", StartLine: 50, EndLine: 60, Role: "sink", Symbol: "client.Create"},
+		},
+	}
+	identRule, err := DistillFindingRule(identFinding)
+	if err != nil {
+		t.Fatalf("DistillFindingRule(ident) error = %v", err)
+	}
+	if !strings.Contains(identRule.ScanPolicyHint, "authorizeKubernetesTaskCreate") || !strings.Contains(identRule.SemgrepYAML, "authorizeKubernetesTaskCreate") {
+		t.Fatalf("expected long code identifier to be preserved without redaction, got hint=%q yaml=%s", identRule.ScanPolicyHint, identRule.SemgrepYAML)
+	}
 }
