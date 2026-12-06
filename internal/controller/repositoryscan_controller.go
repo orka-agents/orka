@@ -1103,7 +1103,11 @@ func repositoryScanWithFrozenWorkspaceTarget(scan *corev1alpha1.RepositoryScan, 
 	}
 	frozen := scan.DeepCopy()
 	frozen.Spec.Branch = branch
-	frozen.Spec.Ref = ref
+	if branch != "" && ref != "" && security.EffectiveRef(scan) == "" && store.ValidateGitObjectID("pinned scan commit", ref) == nil {
+		frozen.Spec.Ref = ""
+	} else {
+		frozen.Spec.Ref = ref
+	}
 	frozen.Spec.SubPath = strings.Trim(strings.TrimSpace(workspace.SubPath), "/")
 	return frozen, nil
 }
@@ -1170,13 +1174,7 @@ func frozenScanTargetFromTasks(scan *corev1alpha1.RepositoryScan, run *store.Sca
 }
 
 func trustedFindingsBranch(scan *corev1alpha1.RepositoryScan) string {
-	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
-		return branch
-	}
-	if ref := security.EffectiveRef(scan); ref != "" {
-		return "ref:" + ref
-	}
-	return security.EffectiveBranch(scan)
+	return security.LogicalTargetBranch(scan)
 }
 
 func reviewSliceAgentRef(scan *corev1alpha1.RepositoryScan, reviewSlice store.ReviewSlice) corev1alpha1.AgentReference {

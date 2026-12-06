@@ -601,11 +601,11 @@ func LogicalTargetBranch(scan *corev1alpha1.RepositoryScan) string {
 	if scan == nil {
 		return ""
 	}
-	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
-		return branch
-	}
 	if ref := EffectiveRef(scan); ref != "" {
 		return "ref:" + ref
+	}
+	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
+		return branch
 	}
 	return EffectiveBranch(scan)
 }
