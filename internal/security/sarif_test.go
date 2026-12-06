@@ -69,6 +69,20 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 	if collisionSarif.Runs[0].Results[0].RuleID == collisionSarif.Runs[0].Results[2].RuleID {
 		t.Fatalf("expected distinct ruleIds for different severities in same category, got %q", collisionSarif.Runs[0].Results[0].RuleID)
 	}
+	secretSarif := BuildSARIFLog([]store.Finding{
+		{
+			ID:       "s1",
+			Title:    "Leaked token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 in logs",
+			Category: "secret-leak",
+			Severity: "high",
+			State:    "open",
+		},
+	})
+	secretMsg := secretSarif.Runs[0].Results[0].Message.Text
+	if strings.Contains(secretMsg, "ghp_1234567890") || strings.Contains(secretMsg, "sk-proj-abcdef") {
+		t.Fatalf("expected SARIF message to redact credentials, got %q", secretMsg)
+	}
 	if len(sarif.Runs[0].Results[0].Locations) != 2 || sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
 		t.Fatalf("unexpected SARIF locations: %#v", sarif.Runs[0].Results[0].Locations)
 	}

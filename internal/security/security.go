@@ -997,7 +997,17 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 			default:
 				section("**Verification status:**", "Controller verification pending; fix behavior is not yet verified.")
 			}
-			if cmd := strings.TrimSpace(summary.ControllerVerification.Command); cmd != "" {
+			if len(summary.ControllerVerification.Steps) > 0 {
+				var steps strings.Builder
+				for _, step := range summary.ControllerVerification.Steps {
+					mode := "patched-only"
+					if step.RequireFailBeforePass {
+						mode = "fail->pass"
+					}
+					fmt.Fprintf(&steps, "- `%s` (%s, %s)\n", strings.TrimSpace(step.Command), mode, strings.TrimSpace(step.Status))
+				}
+				section("**Controller verification steps:**", steps.String())
+			} else if cmd := strings.TrimSpace(summary.ControllerVerification.Command); cmd != "" {
 				section("**Controller verification command:**", "`"+cmd+"`")
 			}
 		} else if len(summary.TestsRun) > 0 {
