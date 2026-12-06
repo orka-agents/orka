@@ -47,7 +47,6 @@ func TestDecodeCRD(t *testing.T) {
 }
 
 func TestObjectSetWritesOnlyCRDs(t *testing.T) {
-	t.Parallel()
 	destination := t.TempDir()
 	oldOutput := *outputDir
 	*outputDir = destination
@@ -82,7 +81,6 @@ metadata:
 }
 
 func TestObjectSetRejectsDuplicateCRDFilenames(t *testing.T) {
-	t.Parallel()
 	destination := t.TempDir()
 	oldOutput := *outputDir
 	*outputDir = destination
