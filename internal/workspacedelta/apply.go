@@ -52,6 +52,9 @@ func ApplyToDirectory(targetRoot string, artifact []byte, opts ApplyOptions) err
 	}
 
 	for _, deletion := range parsed.deletions {
+		if deletion.Kind == EntryDirectory {
+			continue
+		}
 		if err := applyDeletion(applyRoot, deletion.Path); err != nil {
 			return err
 		}
@@ -59,6 +62,14 @@ func ApplyToDirectory(targetRoot string, artifact []byte, opts ApplyOptions) err
 
 	for _, change := range parsed.manifest.Entries {
 		if err := applyEntry(applyRoot, change, parsed.files); err != nil {
+			return err
+		}
+	}
+	for _, change := range parsed.manifest.Entries {
+		if change.Kind != EntrySymlink {
+			continue
+		}
+		if err := verifySymlinkResolvesInsideRoot(applyRoot, change.Path); err != nil {
 			return err
 		}
 	}
@@ -75,7 +86,21 @@ func applyDeletion(root *os.Root, relPath string) error {
 	if err := root.RemoveAll(relPath); err != nil {
 		return fmt.Errorf("apply deletion %q: %w", relPath, err)
 	}
+	pruneEmptyParentDirs(root, path.Dir(relPath))
 	return nil
+}
+
+func pruneEmptyParentDirs(root *os.Root, dir string) {
+	for dir != "" && dir != "." {
+		info, err := root.Lstat(dir)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return
+		}
+		if err := root.Remove(dir); err != nil {
+			return
+		}
+		dir = path.Dir(dir)
+	}
 }
 
 func applyEntry(root *os.Root, change Change, files map[string][]byte) error {
@@ -87,7 +112,7 @@ func applyEntry(root *os.Root, change Change, files map[string][]byte) error {
 	}
 	switch change.Kind {
 	case EntryDirectory:
-		return ensureDirectoryPath(root, change.Path)
+		return nil
 	case EntryFile:
 		data, ok := files[change.Path]
 		if !ok || int64(len(data)) != change.Size || digestBytes(data) != change.Digest {
@@ -368,4 +393,58 @@ func validateApplySymlinkTarget(linkPath, target string) error {
 		return pathError("apply symlink", linkPath, ErrUnsafeSymlink)
 	}
 	return validateApplyPath(resolved)
+}
+
+func verifySymlinkResolvesInsideRoot(root *os.Root, linkPath string) error {
+	resolved, err := resolvePathInsideRoot(root, linkPath, 0)
+	if err != nil {
+		return err
+	}
+	return validateApplyPath(resolved)
+}
+
+func resolvePathInsideRoot(root *os.Root, relPath string, depth int) (string, error) {
+	if depth > 40 {
+		return "", pathError("apply symlink", relPath, ErrUnsafeSymlink)
+	}
+	var resolved []string
+	parts := strings.Split(relPath, "/")
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if len(resolved) == 0 {
+				return "", pathError("apply symlink", relPath, ErrUnsafeSymlink)
+			}
+			resolved = resolved[:len(resolved)-1]
+			continue
+		}
+		resolved = append(resolved, part)
+		current := strings.Join(resolved, "/")
+		info, err := root.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", pathError("apply symlink", current, ErrUnsafeSymlink)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := root.Readlink(current)
+		if err != nil || target == "" || path.IsAbs(target) || filepath.IsAbs(target) || strings.Contains(target, "\\") || hasControl(target) {
+			return "", pathError("apply symlink", current, ErrUnsafeSymlink)
+		}
+		parentParts := resolved[:len(resolved)-1]
+		remaining := make([]string, 0, len(parentParts)+len(strings.Split(target, "/"))+len(parts)-i-1)
+		remaining = append(remaining, parentParts...)
+		remaining = append(remaining, strings.Split(target, "/")...)
+		remaining = append(remaining, parts[i+1:]...)
+		return resolvePathInsideRoot(root, strings.Join(remaining, "/"), depth+1)
+	}
+	if len(resolved) == 0 {
+		return "", pathError("apply symlink", relPath, ErrUnsafeSymlink)
+	}
+	return strings.Join(resolved, "/"), nil
 }

@@ -148,14 +148,14 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
 		return err
 	}
-	defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan.Namespace, capabilitySecretName)
+	defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
 
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, verifyTask)
 	if err != nil {
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan.Namespace, ensured.Name, ensured.UID)
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID)
 }
 
 func isRepositoryScanOwnedWriteTask(task *corev1alpha1.Task) bool {
@@ -243,6 +243,19 @@ func prePushValidationTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, exis
 		return false
 	}
 	for _, key := range []string{
+		labels.LabelManaged,
+		labels.LabelCreatedBy,
+		labels.LabelSecurityTarget,
+		labels.LabelSecurityScanID,
+		labels.LabelSecurityMode,
+		labels.LabelSecurityStage,
+		labels.LabelSecurityFindingID,
+	} {
+		if existing.Labels[key] != desired.Labels[key] {
+			return false
+		}
+	}
+	for _, key := range []string{
 		labels.AnnotationWorkspaceInitContainer,
 		labels.AnnotationValidationDeltaDigest,
 		labels.AnnotationValidationDeltaSize,
@@ -321,22 +334,46 @@ func (d *ACPDispatcher) ensurePrePushDeltaCapabilitySecret(
 		},
 	}
 	if err := d.Client.Create(ctx, secret); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			return nil
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create pre-push delta capability secret: %w", err)
 		}
-		return fmt.Errorf("create pre-push delta capability secret: %w", err)
+		existing := &corev1.Secret{}
+		if getErr := d.Client.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: name}, existing); getErr != nil {
+			return fmt.Errorf("read existing pre-push delta capability secret: %w", getErr)
+		}
+		if !metav1.IsControlledBy(existing, scan) {
+			return &acpDeliveryError{
+				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+				reason:  "PrePushPatchValidationConflict",
+				message: fmt.Sprintf("existing secret %s is not owned by RepositoryScan %s", name, scan.Name),
+			}
+		}
+		return nil
 	}
 	return nil
 }
 
-func (d *ACPDispatcher) cleanupPrePushDeltaCapabilitySecret(ctx context.Context, namespace, name string) {
-	if d.Client == nil || name == "" {
+func (d *ACPDispatcher) cleanupPrePushDeltaCapabilitySecret(ctx context.Context, scan *corev1alpha1.RepositoryScan, name string) {
+	if d.Client == nil || scan == nil || name == "" {
 		return
 	}
-	_ = d.Client.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}})
+	existing := &corev1.Secret{}
+	if err := d.Client.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: name}, existing); err != nil {
+		return
+	}
+	if !metav1.IsControlledBy(existing, scan) {
+		return
+	}
+	_ = d.Client.Delete(ctx, existing)
 }
 
-func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, namespace, taskName string, expectedUID types.UID) error {
+func (d *ACPDispatcher) waitForPrePushDeltaValidation(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	desired *corev1alpha1.Task,
+	expectedUID types.UID,
+) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
 	defer cancel()
 	reader := d.APIReader
@@ -348,15 +385,15 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(ctx context.Context, names
 
 	for {
 		current := &corev1alpha1.Task{}
-		if err := reader.Get(waitCtx, types.NamespacedName{Namespace: namespace, Name: taskName}, current); err != nil {
-			return fmt.Errorf("poll pre-push patch validation task %s: %w", taskName, err)
+		if err := reader.Get(waitCtx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, current); err != nil {
+			return fmt.Errorf("poll pre-push patch validation task %s: %w", desired.Name, err)
 		}
-		if expectedUID != "" && current.UID != expectedUID {
+		if (expectedUID != "" && current.UID != expectedUID) || !prePushValidationTaskMatchesDesired(scan, current, desired) {
 			return &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 				outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 				reason:  "PrePushPatchValidationConflict",
-				message: fmt.Sprintf("pre-push patch validation task %s UID changed while waiting for completion", taskName),
+				message: fmt.Sprintf("pre-push patch validation task %s was modified or replaced while waiting for completion", desired.Name),
 			}
 		}
 		if current.Status.Phase.IsTerminal() {

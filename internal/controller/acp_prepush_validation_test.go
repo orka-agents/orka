@@ -103,6 +103,15 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 					Namespace:       "default",
 					UID:             types.UID("verify-task-uid"),
 					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+					Labels: map[string]string{
+						labels.LabelManaged:           scheduledRunLabelValue,
+						labels.LabelCreatedBy:         repositorySecurityTaskCreator,
+						labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+						labels.LabelSecurityScanID:    "run-1",
+						labels.LabelSecurityMode:      "prepush",
+						labels.LabelSecurityStage:     security.StagePatchVerify,
+						labels.LabelSecurityFindingID: "fnd-1",
+					},
 					Annotations: map[string]string{
 						labels.AnnotationWorkspaceInitContainer:          scheduledRunLabelValue,
 						labels.AnnotationValidationDeltaDigest:           deltaDigest,

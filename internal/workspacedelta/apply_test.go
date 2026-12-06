@@ -121,3 +121,83 @@ func TestApplyToDirectoryRejectsSymlinkedAncestorAndRelativeRoot(t *testing.T) {
 		t.Fatalf("ApplyToDirectory(RelativeRoot=sub) err = %v, want ErrUnsafeSymlink", err)
 	}
 }
+
+func TestApplyToDirectoryRejectsSymlinkChainEscapeAndPrunesEmptyDirs(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "empty-after-del"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "empty-after-del", "last.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := CaptureContext(ctx, src, Options{})
+	if err != nil {
+		t.Fatalf("CaptureContext(before): %v", err)
+	}
+	if err := os.Remove(filepath.Join(src, "empty-after-del", "last.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "brand-new-empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resEmpty, err := Build(before, src, IntentWrite)
+	if err != nil {
+		t.Fatalf("Build(empty): %v", err)
+	}
+	dst := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dst, "empty-after-del"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "empty-after-del", "last.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyToDirectory(dst, resEmpty.Artifact, ApplyOptions{ExpectedDigest: resEmpty.ArtifactDigest}); err != nil {
+		t.Fatalf("ApplyToDirectory(empty): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "brand-new-empty")); !os.IsNotExist(err) {
+		t.Fatalf("expected brand-new-empty not to be created, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "empty-after-del")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty-after-del to be pruned after deleting last file, stat err=%v", err)
+	}
+
+	chainSrc := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(chainSrc, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(chainSrc, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chainBefore, err := CaptureContext(ctx, chainSrc, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a/b/../../outside.txt", filepath.Join(chainSrc, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	resChain, err := Build(chainBefore, chainSrc, IntentWrite)
+	if err != nil {
+		t.Fatalf("Build(chain): %v", err)
+	}
+	chainDst := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(chainDst, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(chainDst, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../d", filepath.Join(chainDst, "a", "b")); err != nil {
+		t.Fatal(err)
+	}
+	err = ApplyToDirectory(chainDst, resChain.Artifact, ApplyOptions{ExpectedDigest: resChain.ArtifactDigest})
+	if !errors.Is(err, ErrUnsafeSymlink) {
+		t.Fatalf("ApplyToDirectory(symlink chain escape) err = %v, want ErrUnsafeSymlink", err)
+	}
+}
