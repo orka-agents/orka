@@ -1542,6 +1542,7 @@ func (r *RepositoryScanReconciler) reviewTaskWindow(ctx context.Context, tasks [
 func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	ctx context.Context,
 	tasks []corev1alpha1.Task,
+	allReviewTasks []corev1alpha1.Task,
 	runID string,
 	defaultNamespace string,
 	agentRef corev1alpha1.AgentReference,
@@ -1549,10 +1550,27 @@ func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
 	if r.Client == nil {
 		return types.NamespacedName{}, 0
 	}
+	if key, prompts := r.reviewRuntimePoolFromTasks(ctx, tasks, runID, defaultNamespace, agentRef, true); prompts > 0 {
+		return key, prompts
+	}
+	return r.reviewRuntimePoolFromTasks(ctx, allReviewTasks, "", defaultNamespace, agentRef, false)
+}
+
+func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
+	ctx context.Context,
+	tasks []corev1alpha1.Task,
+	runID string,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+	matchRunID bool,
+) (types.NamespacedName, int) {
 	for i := range tasks {
 		task := &tasks[i]
 		stage := taskSecurityStage(task)
-		if scanTaskRunID(task) != runID || (stage != security.StageReview && stage != security.StageThreatModel) || task.Status.Execution == nil {
+		if matchRunID && scanTaskRunID(task) != runID {
+			continue
+		}
+		if (stage != security.StageReview && stage != security.StageThreatModel) || task.Status.Execution == nil {
 			continue
 		}
 		if task.Spec.AgentRef == nil || !sameAgentReference(defaultNamespace, *task.Spec.AgentRef, agentRef) {
@@ -1598,6 +1616,7 @@ type reviewPoolBudgetInfo struct {
 type reviewTaskBudgetSnapshot struct {
 	runID                 string
 	runTasks              []corev1alpha1.Task
+	allReviewTasks        []corev1alpha1.Task
 	dispatch              int
 	perPlace              int
 	sharedActive          int
@@ -1671,6 +1690,7 @@ func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
 	return &reviewTaskBudgetSnapshot{
 		runID:                 runID,
 		runTasks:              runTasks,
+		allReviewTasks:        all.Items,
 		dispatch:              dispatch,
 		perPlace:              maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
 		sharedActive:          shared,
@@ -1693,7 +1713,7 @@ func (s *reviewTaskBudgetSnapshot) budgetForAgent(
 	key := agentRefKey(defaultNamespace, agentRef)
 	info, ok := s.agentPools[key]
 	if !ok {
-		pool, prompts := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.runID, defaultNamespace, agentRef)
+		pool, prompts := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.allReviewTasks, s.runID, defaultNamespace, agentRef)
 		info = reviewPoolBudgetInfo{pool: pool, prompts: prompts}
 		s.agentPools[key] = info
 	}

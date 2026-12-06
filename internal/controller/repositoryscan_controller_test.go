@@ -8074,6 +8074,15 @@ func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *t
 	if avail2 != 0 {
 		t.Fatalf("second scan snapshot before cache observation = %d, want 0 (shared ledger entry must not be prematurely settled)", avail2)
 	}
+
+	freshSnap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(fresh) error = %v", err)
+	}
+	availFresh, poolFresh := freshSnap.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availFresh != 0 || poolFresh.Name != pool.Name {
+		t.Fatalf("fresh scan targeting full scout pool = (%d, %v), want (0, %s)", availFresh, poolFresh, pool.Name)
+	}
 }
 
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
