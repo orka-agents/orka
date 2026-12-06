@@ -74,7 +74,7 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 		{
 			ID:       "s1",
 			Title:    "Leaked token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 in logs",
+			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 and -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial1234567890\n-----END RSA PRIVATE KEY----- in logs",
 			Category: "secret-leak ghp_abcdef0123456789abcdef0123456789abcd",
 			Severity: "high",
 			State:    "open",
@@ -89,7 +89,7 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 		t.Fatalf("json.Marshal(secretSarif) error = %v", err)
 	}
 	serialized := string(rawSecretSARIF)
-	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") || strings.Contains(serialized, "ghp_9999999999") || strings.Contains(serialized, "ghp_8888888888") {
+	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") || strings.Contains(serialized, "ghp_9999999999") || strings.Contains(serialized, "ghp_8888888888") || strings.Contains(serialized, "MIIEowIBAAKCAQEAsecretkeymaterial") || strings.Contains(serialized, "BEGIN RSA PRIVATE KEY") {
 		t.Fatalf("expected serialized SARIF log to redact or omit credentials across title, summary, category, and paths, got %s", serialized)
 	}
 	if len(sarif.Runs[0].Results[0].Locations) != 1 ||
