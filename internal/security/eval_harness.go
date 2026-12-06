@@ -123,8 +123,15 @@ func ValidateEvalCommitPair(pair EvalCommitPair) error {
 	if strings.TrimSpace(pair.ExpectedFilePath) == "" || !SafeRepoPath(pair.ExpectedFilePath) {
 		return fmt.Errorf("eval case %q expectedFilePath %q is invalid", pair.ID, pair.ExpectedFilePath)
 	}
-	if len(pair.ExpectedCategories) == 0 {
-		return fmt.Errorf("eval case %q expectedCategories must not be empty", pair.ID)
+	hasCategory := false
+	for _, cat := range pair.ExpectedCategories {
+		if strings.TrimSpace(cat) != "" {
+			hasCategory = true
+			break
+		}
+	}
+	if !hasCategory {
+		return fmt.Errorf("eval case %q expectedCategories must contain at least one non-empty category", pair.ID)
 	}
 	if trimmedMin := strings.TrimSpace(pair.MinSeverity); trimmedMin != "" && severityRank(trimmedMin) == 0 {
 		return fmt.Errorf("eval case %q minSeverity %q is unsupported", pair.ID, pair.MinSeverity)

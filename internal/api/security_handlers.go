@@ -1340,8 +1340,36 @@ func (h *Handlers) evaluateSecurityFindingsGate(
 	if listErr != nil {
 		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
 	}
+	recheckRuns, _, recheckErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 1, "")
+	if recheckErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to verify scan run snapshot for findings gate: %v", recheckErr))
+	}
+	var currentLatest *store.ScanRun
+	if len(recheckRuns) > 0 && security.ScanRunMatchesRepositoryScan(&recheckRuns[0], scan) {
+		latest := recheckRuns[0]
+		currentLatest = &latest
+	}
+	if !scanRunSnapshotUnchanged(gateCtx.LatestRun, currentLatest) {
+		res := security.EvaluateFindingsGateForRun(nil, failOn, gateCtx)
+		res.Passed = false
+		res.State = security.GateStateIncomplete
+		res.Reason = "latest scan run changed while evaluating findings gate"
+		return res, nil
+	}
 	gateFindings = filterGateFindingsForTarget(scan, gateCtx.LatestRun, gateFindings)
 	return security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx), nil
+}
+
+func scanRunSnapshotUnchanged(before, after *store.ScanRun) bool {
+	if before == nil || after == nil {
+		return before == nil && after == nil
+	}
+	return before.ID == after.ID &&
+		before.Phase == after.Phase &&
+		before.HeadCommit == after.HeadCommit &&
+		before.SliceCount == after.SliceCount &&
+		before.ReviewedSliceCount == after.ReviewedSliceCount &&
+		before.SkippedSliceCount == after.SkippedSliceCount
 }
 
 func (h *Handlers) scanRunChainHasCapDiagnostics(

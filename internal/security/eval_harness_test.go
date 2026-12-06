@@ -161,6 +161,16 @@ func TestEvaluateCommitPairCorpusRejectsInvalidPairAndConvertsFindings(t *testin
 	}}, nil); err == nil {
 		t.Fatal("expected unsupported minSeverity to be rejected")
 	}
+	if _, err := EvaluateCommitPairCorpus([]EvalCommitPair{{
+		ID:                 "blank-category",
+		Repository:         "https://github.com/orka-agents/example",
+		VulnerableCommit:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		FixedCommit:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		ExpectedFilePath:   "a.go",
+		ExpectedCategories: []string{"   "},
+	}}, nil); err == nil {
+		t.Fatal("expected blank expectedCategories to be rejected")
+	}
 
 	obs := ObservationsFromFindings([]store.Finding{{
 		ID:               "f1",
