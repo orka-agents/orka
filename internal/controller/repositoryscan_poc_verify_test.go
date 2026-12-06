@@ -87,9 +87,42 @@ func TestEvaluateControllerPoCVerificationLifecycle(t *testing.T) {
 		t.Fatal("expected PoC task to be classified as confined verification task")
 	}
 
+	pocTask.UID = types.UID("poc-task-uid-1")
 	pocTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	pocTask.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+	pocTask.Status.JobName = "poc-job-1"
+	pocTask.Status.JobUID = "poc-job-uid-1"
 	if err := k8sClient.Update(ctx, pocTask); err != nil {
+		t.Fatal(err)
+	}
+	pocJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocTask.Status.JobName,
+			Namespace:       pocTask.Namespace,
+			UID:             types.UID(pocTask.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocTask, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+	}
+	pocPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-pod-1",
+			Namespace:       pocTask.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: pocJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := k8sClient.Create(ctx, pocJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Create(ctx, pocPod); err != nil {
 		t.Fatal(err)
 	}
 
@@ -346,6 +379,8 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 		"go test --exec=/bin/false ./...",
 		"go test '-exec=/bin/false' ./...",
 		"go test \"-exec=/bin/false\" ./...",
+		"go test [-]exec=/bin/false ./...",
+		"go test ./internal/security -args -bogus",
 		"go test -parallel=0 ./...",
 		"go test -parallel 0 ./...",
 		"go test -toolexec=/bin/false ./...",
@@ -460,6 +495,13 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
 	if err != nil || !executed {
 		t.Fatalf("expected matching owned Job+Pod to pass, got executed=%v err=%v", executed, err)
+	}
+
+	noJobTask := task.DeepCopy()
+	noJobTask.Status.JobName = ""
+	noJobTask.Status.JobUID = ""
+	if executed, err := reconciler.pocTaskWorkerPodExecuted(ctx, noJobTask); err != nil || executed {
+		t.Fatalf("expected missing JobName to fail closed, got executed=%v err=%v", executed, err)
 	}
 
 	transientErr := errors.New("transient apiserver timeout")
