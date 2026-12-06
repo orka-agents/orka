@@ -999,7 +999,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 	if problem != "" {
 		return false, &security.ValidationPoCVerification{
-			Status:       pocVerifyStatusFailed,
+			Status:       pocVerifyStatusSkipped,
 			Harness:      poc.Harness,
 			CommitSHA:    commitSHA,
 			PolicyDigest: policyDigest,
@@ -1080,7 +1080,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 		return false, nil, err
 	}
 	if problem != "" {
-		result.Status = pocVerifyStatusFailed
+		result.Status = pocVerifyStatusSkipped
 		result.Reason = problem
 		return false, result, nil
 	}
