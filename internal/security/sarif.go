@@ -98,12 +98,13 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 			continue
 		}
 		severity := strings.ToLower(strings.TrimSpace(finding.Severity))
-		ruleID := sarifRuleID(finding.Category, severity)
+		category := strings.TrimSpace(redact.SensitiveText(finding.Category))
+		ruleID := sarifRuleID(category, severity)
 		if _, ok := ruleSeen[ruleID]; !ok {
 			ruleSeen[ruleID] = struct{}{}
 			rules = append(rules, SARIFRule{
 				ID:               ruleID,
-				ShortDescription: SARIFMessageText{Text: strings.TrimSpace(finding.Category)},
+				ShortDescription: SARIFMessageText{Text: category},
 				Properties: map[string]any{
 					"tags":              []string{sarifTagSecurity},
 					"security-severity": sarifSecuritySeverity(severity),
@@ -122,7 +123,7 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 			Message: SARIFMessageText{Text: msg},
 			Properties: map[string]any{
 				"findingId":        finding.ID,
-				sarifPropCategory:  strings.TrimSpace(finding.Category),
+				sarifPropCategory:  category,
 				sarifPropSeverity:  finding.Severity,
 				sarifPropConf:      finding.Confidence,
 				"state":            finding.State,
