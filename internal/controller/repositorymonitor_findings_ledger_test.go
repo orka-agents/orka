@@ -25,6 +25,7 @@ func ledgerFinding(id, priority, file string, line int64, title string) reposito
 }
 
 func TestRepositoryMonitorMergeFindingLedger(t *testing.T) {
+	t.Parallel()
 	base := &store.ReviewRecord{ID: "review-old", HeadSHA: "old"}
 	previous := []repositoryMonitorReviewFinding{
 		ledgerFinding("f-fixed", "P1", "a.go", 10, "Nil dereference"),
@@ -97,6 +98,7 @@ func TestRepositoryMonitorMergeFindingLedger(t *testing.T) {
 }
 
 func TestRepositoryMonitorDerivedReviewVerdict(t *testing.T) {
+	t.Parallel()
 	open := func(priority string, outside bool) repositoryMonitorReviewFinding {
 		return repositoryMonitorReviewFinding{Priority: priority, Status: repositoryMonitorFindingStatusOpen, OutsideChanges: outside}
 	}
@@ -127,6 +129,7 @@ func TestRepositoryMonitorDerivedReviewVerdict(t *testing.T) {
 }
 
 func TestRepositoryMonitorChangedLinesFromFiles(t *testing.T) {
+	t.Parallel()
 	changed := repositoryMonitorChangedLinesFromFiles([]repositoryMonitorPullRequestFileResponse{
 		{Filename: "a.go", Patch: "@@ -1,3 +1,4 @@\n line\n+added\n@@ -40 +41 @@\n-old\n+new\n@@ -60,2 +62,0 @@\n-gone\n-gone"},
 		{Filename: "image.png"},
@@ -146,6 +149,7 @@ func TestRepositoryMonitorChangedLinesFromFiles(t *testing.T) {
 }
 
 func TestRepositoryMonitorPlanReview(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("plan")
@@ -243,6 +247,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 }
 
 func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	reviewContext := newRepositoryMonitorReviewContext("orka-agents", "orka", pr)
@@ -281,6 +286,7 @@ func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
 }
 
 func TestRepositoryMonitorIngestsIncrementalReview(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -338,6 +344,7 @@ func TestRepositoryMonitorIngestsIncrementalReview(t *testing.T) {
 }
 
 func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
 	record := &store.ReviewRecord{ID: "review-new", HeadSHA: "new1234567", Verdict: repositoryMonitorReviewVerdictNeedsChanges}
 	findings := []repositoryMonitorReviewFinding{
@@ -369,6 +376,7 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 }
 
 func TestRepositoryMonitorOpenTriggerReviewsOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		repairable bool
@@ -418,6 +426,7 @@ func TestRepositoryMonitorOpenTriggerReviewsOnce(t *testing.T) {
 }
 
 func TestRepositoryMonitorExhaustiveReviewPasses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -519,6 +528,7 @@ func TestRepositoryMonitorExhaustiveReviewPasses(t *testing.T) {
 }
 
 func TestRepositoryMonitorExhaustiveReviewSkipsFollowUps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -544,6 +554,7 @@ func TestRepositoryMonitorExhaustiveReviewSkipsFollowUps(t *testing.T) {
 }
 
 func TestRepositoryMonitorFindingRepeats(t *testing.T) {
+	t.Parallel()
 	open := []repositoryMonitorReviewFinding{{Priority: "P2", File: "a.go", Line: 10, Title: "Error ignored"}}
 	for _, tc := range []struct {
 		name    string
@@ -564,6 +575,7 @@ func TestRepositoryMonitorFindingRepeats(t *testing.T) {
 }
 
 func TestRepositoryMonitorLegacyFindingsGetIDs(t *testing.T) {
+	t.Parallel()
 	legacy := &store.ReviewRecord{ID: "review-legacy", HeadSHA: "old", FindingsJSON: `[{"priority":"P1","file":"a.go","line":1,"title":"One"},{"priority":"P1","file":"b.go","line":2,"title":"Two"}]`}
 	ledger, err := repositoryMonitorLedgerFromRecord(legacy)
 	if err != nil {
@@ -581,6 +593,7 @@ func TestRepositoryMonitorLegacyFindingsGetIDs(t *testing.T) {
 }
 
 func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -628,6 +641,7 @@ func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewShownSensitiveFindingStaysUnpublished(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -668,6 +682,7 @@ func TestRepositoryMonitorReviewShownSensitiveFindingStaysUnpublished(t *testing
 }
 
 func TestRepositoryMonitorSensitiveReviewRestrictsCarriedFindings(t *testing.T) {
+	t.Parallel()
 	base := &store.ReviewRecord{ID: "review-old", HeadSHA: "old"}
 	carried := []repositoryMonitorReviewFinding{ledgerFinding("f-carried", "P2", "a.go", 3, "Leaky log line")}
 	review := &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictSecuritySensitive}
@@ -686,6 +701,7 @@ func TestRepositoryMonitorSensitiveReviewRestrictsCarriedFindings(t *testing.T) 
 }
 
 func TestRepositoryMonitorSensitiveReviewRestrictsFindingsItFixes(t *testing.T) {
+	t.Parallel()
 	base := &store.ReviewRecord{ID: "review-old", HeadSHA: "old"}
 	carried := []repositoryMonitorReviewFinding{ledgerFinding("f-carried", "P2", "a.go", 3, "Leaky log line")}
 	review := &repositoryMonitorReviewResult{
@@ -712,6 +728,7 @@ func TestRepositoryMonitorSensitiveReviewRestrictsFindingsItFixes(t *testing.T) 
 }
 
 func TestRepositoryMonitorFollowUpReviewPromptBoundsFindingsAndContext(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	const credential = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
@@ -758,6 +775,7 @@ func assertRepositoryMonitorExhaustivePassAwaited(t *testing.T, r *RepositoryMon
 }
 
 func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T) {
+	t.Parallel()
 	ledger := make([]repositoryMonitorReviewFinding, 0, 100)
 	for i := range 100 {
 		finding := ledgerFinding(fmt.Sprintf("f-%04x", i), "P1", "a.go", int64(i+1), fmt.Sprintf("Bug %d", i))
@@ -784,6 +802,7 @@ func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T)
 }
 
 func TestRepositoryMonitorFollowUpGateRequiresACompleteDelta(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	reviewContext := newRepositoryMonitorReviewContext("orka-agents", "orka", pr)
@@ -797,6 +816,7 @@ func TestRepositoryMonitorFollowUpGateRequiresACompleteDelta(t *testing.T) {
 }
 
 func TestRepositoryMonitorExhaustivePassDoesNotWaitForGreenCIAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -857,6 +877,7 @@ func TestRepositoryMonitorExhaustivePassDoesNotWaitForGreenCIAgain(t *testing.T)
 }
 
 func TestRepositoryMonitorReviewBodyFitsManyFindings(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
 	record := &store.ReviewRecord{ID: "review-many", HeadSHA: "head1", Verdict: repositoryMonitorReviewVerdictNeedsChanges, Summary: "Many findings."}
 	findings := make([]repositoryMonitorReviewFinding, 0, 60)
@@ -877,6 +898,7 @@ func TestRepositoryMonitorReviewBodyFitsManyFindings(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepeatInsideChangesBringsAFindingIntoThem(t *testing.T) {
+	t.Parallel()
 	outside := ledgerFinding("f-outside", "P2", "a.go", 40, "Missing error check")
 	outside.OutsideChanges = true
 	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "review-old", HeadSHA: "old"}, Ledger: []repositoryMonitorReviewFinding{outside}}

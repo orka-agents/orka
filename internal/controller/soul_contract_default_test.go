@@ -33,6 +33,7 @@ func soulOmittedContractFixture(t *testing.T, kind corev1alpha1.AgentRuntimeType
 }
 
 func TestSoulCandidateDefaultsContractBeforeConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 		t.Run(string(kind), func(t *testing.T) {
 			r, task, agent := soulOmittedContractFixture(t, kind)
@@ -57,6 +58,7 @@ func TestSoulCandidateDefaultsContractBeforeConfiguration(t *testing.T) {
 }
 
 func TestPendingSoulAgentDoesNotRaceContractPersistence(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 		t.Run(string(kind), func(t *testing.T) {
 			r, task, agent := soulOmittedContractFixture(t, kind)
@@ -84,6 +86,7 @@ func TestPendingSoulAgentDoesNotRaceContractPersistence(t *testing.T) {
 }
 
 func TestSoulDefaultContractDoesNotEnableWrongMode(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []executionmode.Mode{"", executionmode.Mode("harness-v1")} {
 		t.Run(string(mode), func(t *testing.T) {
 			r, task, agent := soulOmittedContractFixture(t, corev1alpha1.AgentRuntimeCodex)

@@ -221,6 +221,7 @@ func newNativeRecoveryContinuation(t *testing.T, ctx context.Context, fixture *t
 }
 
 func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "completed native conversation with a lost capture response")
@@ -348,6 +349,7 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 }
 
 func TestACPDispatcherNativeRecoveryCommittedCheckpointBeforeDelete(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "checkpoint committed before dispatcher receives its receipt")
@@ -410,6 +412,7 @@ func TestACPDispatcherNativeRecoveryCommittedCheckpointBeforeDelete(t *testing.T
 }
 
 func TestACPDispatcherNativeRecoveryCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "native checkpoint from the first successful Task")
