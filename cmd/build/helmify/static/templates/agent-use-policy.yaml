@@ -76,6 +76,7 @@ spec:
     reason: Forbidden
   - expression: >-
       !has(object.spec.validationAgentRef) ||
+      object.spec.validationAgentRef.?name.orValue('').trim() == '' ||
       ((object.spec.validationAgentRef.?namespace.orValue('') == '' ? request.namespace : object.spec.validationAgentRef.namespace) + '/' + object.spec.validationAgentRef.name) in variables.previousAgents ||
       authorizer.group('core.orka.ai').resource('agents').namespace((object.spec.validationAgentRef.?namespace.orValue('') == '' ? request.namespace : object.spec.validationAgentRef.namespace)).name(object.spec.validationAgentRef.name).check('use').allowed()
     message: caller is not authorized to use the validation Agent
