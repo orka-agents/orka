@@ -55,6 +55,7 @@ func updateMessageGateway(t *testing.T, s *Service, update func(*gatewayv1alpha1
 }
 
 func TestGatewayTaskMessageReceiptDoesNotProjectTerminal(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed} {
 		t.Run(string(phase), func(t *testing.T) {
 			s, db, adapter, event, task := newGatewayMessageFixture(t)
@@ -114,6 +115,7 @@ func TestGatewayTaskMessageReceiptDoesNotProjectTerminal(t *testing.T) {
 }
 
 func TestGatewayTaskMessageRejectsIneligibleLiveIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*testing.T, *Service, *corev1alpha1.Task)
@@ -196,6 +198,7 @@ func TestGatewayTaskMessageRejectsIneligibleLiveIdentity(t *testing.T) {
 }
 
 func TestGatewayTaskMessageReceiptRejectsChangedLiveIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		change func(*testing.T, *Service, *corev1alpha1.Task)
@@ -257,6 +260,7 @@ func TestGatewayTaskMessageReceiptRejectsChangedLiveIdentity(t *testing.T) {
 }
 
 func TestGatewayTaskMessageReceiptRejectsIdentityReadFailure(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"Task", "Namespace", "Gateway"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, _, _, task := newGatewayMessageFixture(t)
@@ -278,6 +282,7 @@ func TestGatewayTaskMessageReceiptRejectsIdentityReadFailure(t *testing.T) {
 }
 
 func TestGatewayTaskMessageContentAndControllerLimit(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, content string
 		valid         bool
@@ -333,6 +338,7 @@ func TestGatewayTaskMessageContentAndControllerLimit(t *testing.T) {
 }
 
 func TestGatewayTaskMessageIdempotencyUsesSanitizedContent(t *testing.T) {
+	t.Parallel()
 	s, db, adapter, _, task := newGatewayMessageFixture(t)
 	s.Config.InterimMessagesPerTask = 2
 	receipt, err := s.EnqueueTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "  update\x00  ")
@@ -382,6 +388,7 @@ func gatewayMessageCounterValue(t *testing.T, counter prometheus.Counter) float6
 }
 
 func TestGatewayTaskMessagePermanentAbandonmentImmediatelyBeforePOST(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		change func(*testing.T, *Service, *corev1alpha1.Task)
@@ -423,6 +430,7 @@ func TestGatewayTaskMessagePermanentAbandonmentImmediatelyBeforePOST(t *testing.
 }
 
 func TestGatewayTaskMessageTimingAfterRevalidation(t *testing.T) {
+	t.Parallel()
 	const requestTimeout = 250 * time.Millisecond
 	for _, tt := range []struct {
 		name      string
@@ -462,6 +470,7 @@ func TestGatewayTaskMessageTimingAfterRevalidation(t *testing.T) {
 }
 
 func TestGatewayTaskMessageRetriesReadinessLossImmediatelyBeforePOST(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		change func(*gatewayv1alpha1.Gateway)
@@ -538,6 +547,7 @@ func TestGatewayTaskMessageRetriesReadinessLossImmediatelyBeforePOST(t *testing.
 }
 
 func TestGatewayTaskMessageReceiptSurvivesAdmissionGate(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		change      func(*gatewayv1alpha1.Gateway)
@@ -597,6 +607,7 @@ func TestGatewayTaskMessageReceiptSurvivesAdmissionGate(t *testing.T) {
 }
 
 func TestGatewayTaskMessagePreparedAdmissionSerializesTerminalCutoff(t *testing.T) {
+	t.Parallel()
 	s, db, _, event, task := newGatewayMessageFixture(t)
 	prepared, err := s.PrepareTaskMessage(t.Context(), task.Namespace, task.Name, string(task.UID), "request", "update")
 	require.NoError(t, err)
