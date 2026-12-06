@@ -151,6 +151,14 @@ func (h *Handlers) validateRepositoryScanAgentRuntimes(ctx context.Context, name
 		if agentRuntime == nil || (strings.TrimSpace(string(agentRuntime.Type)) == "" && (agentRuntime.RuntimeRef == nil || strings.TrimSpace(agentRuntime.RuntimeRef.Name) == "")) {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s agent %q has no runtime configured; repository scans run type: agent tasks, so the Agent must set spec.runtime.type or spec.runtime.runtimeRef", candidate.field, candidate.ref.Name))
 		}
+		if spec.PoCExecution != nil && spec.PoCExecution.SandboxWorkspaceClassRef != nil &&
+			agentRuntime.RuntimeRef != nil && strings.TrimSpace(agentRuntime.RuntimeRef.Name) != "" {
+			isEffectiveValidationAgent := candidate.field == "spec.validationAgentRef" ||
+				(candidate.field == "spec.analysisAgentRef" && (spec.ValidationAgentRef == nil || strings.TrimSpace(spec.ValidationAgentRef.Name) == ""))
+			if isEffectiveValidationAgent {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on %s agent %q", candidate.field, candidate.ref.Name))
+			}
+		}
 	}
 	return nil
 }

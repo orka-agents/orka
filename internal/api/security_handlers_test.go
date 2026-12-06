@@ -1205,6 +1205,8 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 		{name: "external runtime agent", refs: `"analysisAgentRef":{"name":"external"},"patchAgentRef":{"name":"claude"}`},
 		{name: "missing agent", refs: `"analysisAgentRef":{"name":"not-created-yet"},"patchAgentRef":{"name":"also-missing"}`},
 		{name: "agent in another namespace", refs: `"analysisAgentRef":{"name":"assistant","namespace":"other"}`},
+		{name: "sandbox workspace rejects external validation agent", refs: `"analysisAgentRef":{"name":"claude"},"validationAgentRef":{"name":"external"},"pocExecution":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sandboxWorkspaceClassRef":{"name":"gvisor-sandbox"}}`, want: `spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on spec.validationAgentRef agent "external"`},
+		{name: "sandbox workspace rejects external fallback analysis agent", refs: `"analysisAgentRef":{"name":"external"},"pocExecution":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sandboxWorkspaceClassRef":{"name":"gvisor-sandbox"}}`, want: `spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on spec.analysisAgentRef agent "external"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1230,7 +1232,6 @@ func TestRepositoryScanMutationsRequireAgentRuntime(t *testing.T) {
 				}
 				require.Equal(t, http.StatusBadRequest, resp.StatusCode, req.method)
 				require.Contains(t, message, tt.want)
-				require.Contains(t, message, "spec.runtime.type or spec.runtime.runtimeRef")
 			}
 			if tt.want == "" {
 				return
