@@ -5781,7 +5781,7 @@ func mergeFindingValidationState(target, source *store.Finding) {
 		return
 	}
 	if findingValidationStatusRank(source.ValidationStatus) < findingValidationStatusRank(target.ValidationStatus) &&
-		!isPoCFailedValidationJSON(source.ValidationJSON) {
+		!sourcePoCFailedDemotesTarget(target, source) {
 		return
 	}
 	target.ValidationStatus = source.ValidationStatus
@@ -5789,15 +5789,31 @@ func mergeFindingValidationState(target, source *store.Finding) {
 	applyValidatedRatings(target)
 }
 
-func isPoCFailedValidationJSON(raw string) bool {
-	if strings.TrimSpace(raw) == "" {
+func sourcePoCFailedDemotesTarget(target, source *store.Finding) bool {
+	if target == nil || source == nil || strings.TrimSpace(source.ValidationJSON) == "" {
+		return false
+	}
+	targetRun := strings.TrimSpace(target.ScanRunID)
+	sourceRun := strings.TrimSpace(source.ScanRunID)
+	if targetRun == "" || sourceRun == "" || targetRun != sourceRun {
+		return false
+	}
+	targetCommit := strings.TrimSpace(target.CommitSHA)
+	if targetCommit == "" {
 		return false
 	}
 	var artifact security.ValidationArtifact
-	if json.Unmarshal([]byte(raw), &artifact) != nil {
+	if json.Unmarshal([]byte(source.ValidationJSON), &artifact) != nil {
 		return false
 	}
-	return security.DeriveValidationVerificationClass(&artifact) == security.VerificationClassPoCFailed
+	if security.DeriveValidationVerificationClass(&artifact) != security.VerificationClassPoCFailed {
+		return false
+	}
+	if artifact.PoCVerification == nil {
+		return false
+	}
+	receiptCommit := strings.TrimSpace(artifact.PoCVerification.CommitSHA)
+	return receiptCommit != "" && strings.EqualFold(receiptCommit, targetCommit)
 }
 
 func applyValidatedRatings(finding *store.Finding) {

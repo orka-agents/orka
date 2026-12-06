@@ -6087,6 +6087,72 @@ func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
 	}
 }
 
+func TestMergeFindingValidationStatePoCFailedDemotionRequiresSameRunAndCommit(t *testing.T) {
+	t.Parallel()
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+	validatedJSON := `{"version":1,"finding_id":"fnd","status":"validated","verification_class":"source_validated"}`
+	pocFailedCommitA := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitA + `"}}`
+	pocFailedCommitB := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitB + `"}}`
+	pocFailedNoCommit := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed"}}`
+
+	baseTarget := storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusValidated,
+		ValidationJSON:   validatedJSON,
+	}
+
+	differentRun := baseTarget
+	mergeFindingValidationState(&differentRun, &storepkg.Finding{
+		ID:               "fnd-old",
+		ScanRunID:        "run-1",
+		CommitSHA:        commitA,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if differentRun.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("historical PoC failure must not demote newer validated finding: %+v", differentRun)
+	}
+
+	mismatchedCommit := baseTarget
+	mergeFindingValidationState(&mismatchedCommit, &storepkg.Finding{
+		ID:               "fnd-mismatch",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if mismatchedCommit.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt for commit A must not demote commit B finding: %+v", mismatchedCommit)
+	}
+
+	missingIdentity := baseTarget
+	mergeFindingValidationState(&missingIdentity, &storepkg.Finding{
+		ID:               "fnd-missing",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedNoCommit,
+	})
+	if missingIdentity.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt missing commit must not demote validated finding: %+v", missingIdentity)
+	}
+
+	matching := baseTarget
+	mergeFindingValidationState(&matching, &storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitB,
+	})
+	if matching.ValidationStatus != findingValidationStatusFailed {
+		t.Fatalf("same-run, same-commit PoC failure should demote validated finding: %+v", matching)
+	}
+}
+
 func TestFindingCategoryMatchesRequiresSpecificSharedIdentity(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
