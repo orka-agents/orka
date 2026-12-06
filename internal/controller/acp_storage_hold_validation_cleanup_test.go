@@ -110,6 +110,7 @@ func (s *residentValidatingSupervisor) ServeHTTP(w http.ResponseWriter, r *http.
 }
 
 func TestRecoveredValidationConflictCleansUpAResidentValidatingRuntime(t *testing.T) {
+	t.Parallel()
 	for _, takeover := range []bool{false, true} {
 		name := "same epoch"
 		if takeover {
@@ -168,6 +169,7 @@ func testRecoveredValidationConflictCleanup(t *testing.T, takeover bool) {
 }
 
 func TestAbandonedValidationAcceptsOnlyTheRecoveredValidationConflict(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"other conflict reason", "succeeded attempt", "failed attempt", "attempt still validating", "Task without the conflict"} {
 		t.Run(change, func(t *testing.T) {
 			d, task, control, fence := validationRecoveryFixture(t, false)

@@ -33,6 +33,7 @@ const (
 
 //nolint:gocyclo // The public consumer contract intentionally exercises events, trace, plan, and fork together.
 func TestACPJournalEventsFeedPublicTaskConsumers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "acp-public-consumers.db")
 	db, err := sqlite.NewDB(dbPath)

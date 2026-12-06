@@ -13,6 +13,7 @@ import (
 )
 
 func TestChatTurnRejectsHistoricalSchemaWithoutChangingSession(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "legacy-sessions.db")
 	legacyDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -79,6 +80,7 @@ func TestChatTurnRejectsHistoricalSchemaWithoutChangingSession(t *testing.T) {
 }
 
 func TestAcquireChatTurnFencesConcurrentAndRecoveredTurns(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -164,6 +166,7 @@ func TestAcquireChatTurnFencesConcurrentAndRecoveredTurns(t *testing.T) {
 }
 
 func TestCommitSessionTurnRejectsActiveTaskFence(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -200,6 +203,7 @@ func TestCommitSessionTurnRejectsActiveTaskFence(t *testing.T) {
 }
 
 func TestReleaseChatTurnDeletesOnlyCreatedEmptySession(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -280,6 +284,7 @@ func TestReleaseChatTurnDeletesOnlyCreatedEmptySession(t *testing.T) {
 }
 
 func TestCommitSessionTurnPreservesStableMessageOrderingAndUsage(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -339,6 +344,7 @@ func TestCommitSessionTurnPreservesStableMessageOrderingAndUsage(t *testing.T) {
 }
 
 func TestCommitSessionTurnRollsBackMessagesAndUsageTogether(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -369,6 +375,7 @@ func TestCommitSessionTurnRollsBackMessagesAndUsageTogether(t *testing.T) {
 }
 
 func TestCommitSessionTurnRejectsInterleavedTranscriptRevision(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

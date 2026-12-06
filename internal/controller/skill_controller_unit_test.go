@@ -38,6 +38,7 @@ func setupSkillReconciler(objs ...runtime.Object) *SkillReconciler {
 }
 
 func TestSkillReconcilerReconcileReady(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	skill := &corev1alpha1.Skill{
 		ObjectMeta: metav1.ObjectMeta{
@@ -84,6 +85,7 @@ func TestSkillReconcilerReconcileReady(t *testing.T) {
 }
 
 func TestSkillReconcilerReconcileLargeContentWarning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	large := strings.Repeat("a", skillContentSizeWarning+1)
 	skill := &corev1alpha1.Skill{
@@ -119,6 +121,7 @@ func TestSkillReconcilerReconcileLargeContentWarning(t *testing.T) {
 }
 
 func TestSkillReconcilerReconcileInvalidFilePath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	skill := &corev1alpha1.Skill{
 		ObjectMeta: metav1.ObjectMeta{
@@ -159,6 +162,7 @@ func TestSkillReconcilerReconcileInvalidFilePath(t *testing.T) {
 }
 
 func TestSkillContentHashDeterministic(t *testing.T) {
+	t.Parallel()
 	r := setupSkillReconciler()
 	s1 := &corev1alpha1.Skill{
 		Spec: corev1alpha1.SkillSpec{
@@ -191,6 +195,7 @@ func TestSkillContentHashDeterministic(t *testing.T) {
 }
 
 func TestSkillContentHashFieldBoundaries(t *testing.T) {
+	t.Parallel()
 	r := setupSkillReconciler()
 	skillWith := func(inline string, files map[string]string) *corev1alpha1.Skill {
 		return &corev1alpha1.Skill{

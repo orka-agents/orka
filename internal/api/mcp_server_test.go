@@ -164,6 +164,7 @@ func extensionMeta() map[string]any {
 }
 
 func TestMCPProtocolConformance(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 
 	t.Run("initialize negotiates and stays stateless", func(t *testing.T) {
@@ -329,6 +330,7 @@ func TestMCPProtocolConformance(t *testing.T) {
 }
 
 func TestMCPEndpointDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	f.config.MCP = MCPServerConfig{}
 	f.server = NewServer(f.kube, nil, f.config)
@@ -372,6 +374,7 @@ func mcpRoutePermissions(t *testing.T, route string) []authorizationv1.ResourceA
 }
 
 func TestMCPToolRouteCasesCoverEveryTool(t *testing.T) {
+	t.Parallel()
 	definitions := mcpToolDefinitions()
 	tools := make([]string, 0, len(definitions))
 	for _, tool := range definitions {
@@ -388,6 +391,7 @@ func TestMCPToolRouteCasesCoverEveryTool(t *testing.T) {
 }
 
 func TestMCPToolsDenyEachRESTPermissionBeforeEffects(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	for _, tc := range mcpToolRouteCases {
 		permissions := mcpRoutePermissions(t, tc.route)
@@ -435,6 +439,7 @@ var mcpToolRESTRequests = map[string]struct{ method, path, body string }{
 }
 
 func TestMCPToolsAskTheSameReviewsAsREST(t *testing.T) {
+	t.Parallel()
 	asked := func(f *externalAuthorizationFixture) []authorizationv1.ResourceAttributes {
 		attributes := make([]authorizationv1.ResourceAttributes, 0, len(f.reviews))
 		for _, review := range f.reviews {
@@ -468,6 +473,7 @@ func TestMCPToolsAskTheSameReviewsAsREST(t *testing.T) {
 }
 
 func TestMCPToolsEnforceNamespaceIsolation(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	for _, tc := range mcpToolRouteCases {
@@ -496,6 +502,7 @@ func TestMCPToolsEnforceNamespaceIsolation(t *testing.T) {
 }
 
 func TestMCPToolsEnforceContextTokenScopes(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	f := newMCPFixture(t)
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
@@ -573,6 +580,7 @@ func appendMCPTestApproval(t *testing.T, f *externalAuthorizationFixture, task, 
 }
 
 func TestMCPApprovalDecisionsFollowRESTRules(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "running", corev1alpha1.TaskPhaseRunning)
@@ -625,6 +633,7 @@ func TestMCPApprovalDecisionsFollowRESTRules(t *testing.T) {
 }
 
 func TestMCPTasksExtensionLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 
@@ -719,6 +728,7 @@ func TestMCPTasksExtensionLifecycle(t *testing.T) {
 }
 
 func TestMCPTasksUpdateRetryOfPartiallyAppliedUpdate(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	var decisionCalls atomic.Int32
 	f.review = func(review *authorizationv1.SubjectAccessReview) error {
@@ -793,6 +803,7 @@ func TestMCPTasksUpdateRetryOfPartiallyAppliedUpdate(t *testing.T) {
 }
 
 func TestMCPCoreTaskAugmentedCreateTask(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	created := f.mcpRPC(t, "tools/call", map[string]any{
@@ -843,6 +854,7 @@ func TestMCPCoreTaskAugmentedCreateTask(t *testing.T) {
 }
 
 func TestMCPCreateTaskInfersTypeAndMapsArguments(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	native := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "native", Namespace: "default"}}
@@ -895,6 +907,7 @@ func TestMCPCreateTaskInfersTypeAndMapsArguments(t *testing.T) {
 }
 
 func TestMCPResultsAreBoundedAndRedacted(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "output", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
@@ -961,6 +974,7 @@ func TestMCPResultsAreBoundedAndRedacted(t *testing.T) {
 }
 
 func TestMCPWaitForTaskIsBounded(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "slow", corev1alpha1.TaskPhaseRunning)
@@ -985,6 +999,7 @@ func TestMCPWaitForTaskIsBounded(t *testing.T) {
 }
 
 func TestMCPTaskResultHoldsItsWaitPermitWhileInputIsRequired(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "parked", corev1alpha1.TaskPhaseRunning)
@@ -1009,6 +1024,7 @@ func TestMCPTaskResultHoldsItsWaitPermitWhileInputIsRequired(t *testing.T) {
 }
 
 func TestMCPStalledUploadHoldsNoPermit(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{mcpEndpointPath, "/MCP/", mcpEndpointPath + "?x=1"} {
 		var header fasthttp.RequestHeader
 		header.SetMethod(fiber.MethodPost)
@@ -1074,6 +1090,7 @@ func TestMCPStalledUploadHoldsNoPermit(t *testing.T) {
 }
 
 func TestMCPReplayDropsContentEncoding(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	var compressed bytes.Buffer
@@ -1094,6 +1111,7 @@ func TestMCPReplayDropsContentEncoding(t *testing.T) {
 }
 
 func TestMCPOutputChunksAlwaysAdvance(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"é" + strings.Repeat("x", 10), "𝄞𝄞𝄞", "a\x80\x80\x80\x80\x80\x80b", "\x80\x80\x80\x80\x80\x80\x80"} {
 		limit := int64(utf8.UTFMax)
 		offset := int64(0)
@@ -1134,6 +1152,7 @@ func TestMCPOutputChunksAlwaysAdvance(t *testing.T) {
 }
 
 func TestMCPTaskResultAndCancelAreUIDFenced(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	var preconditions []*metav1.Preconditions
@@ -1193,6 +1212,7 @@ func TestMCPTaskResultAndCancelAreUIDFenced(t *testing.T) {
 }
 
 func TestMCPTaskUpdateDecisionsAreUIDFenced(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	mcp := f.server.mcpServer
@@ -1219,6 +1239,7 @@ func TestMCPTaskUpdateDecisionsAreUIDFenced(t *testing.T) {
 }
 
 func TestMCPTaskDeliveryIsRedacted(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "delivered", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
@@ -1237,6 +1258,7 @@ func TestMCPTaskDeliveryIsRedacted(t *testing.T) {
 }
 
 func TestTaskResultUIDFenceReadsLiveTask(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "replaced", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
@@ -1262,6 +1284,7 @@ func TestTaskResultUIDFenceReadsLiveTask(t *testing.T) {
 }
 
 func TestMCPAcceptsChunkedRequestThroughServer(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	chunked := func(path, body string) (int, string) {
@@ -1291,6 +1314,7 @@ func TestMCPAcceptsChunkedRequestThroughServer(t *testing.T) {
 }
 
 func TestMCPCORSPreflightAllowsMCPHeaders(t *testing.T) {
+	t.Parallel()
 	preflight := func(server *Server) http.Header {
 		request := httptest.NewRequest(http.MethodOptions, mcpEndpointPath, nil)
 		request.Header.Set("Origin", "https://ide.example.com")
@@ -1338,6 +1362,7 @@ func requireExtensionDetailedTask(t *testing.T, task map[string]any) {
 }
 
 func TestMCPExtensionTaskShapesFollowTheSchema(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "broken", corev1alpha1.TaskPhaseFailed, func(task *corev1alpha1.Task) {
@@ -1387,6 +1412,7 @@ func TestMCPExtensionTaskShapesFollowTheSchema(t *testing.T) {
 }
 
 func TestMCPWaitsNeverStarveShortRequests(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	f.config.MCP.MaxConcurrent = 1
@@ -1432,6 +1458,7 @@ func TestMCPWaitsNeverStarveShortRequests(t *testing.T) {
 }
 
 func TestMCPSessionlessHeadersAreValidated(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	meta := map[string]any{mcpMetaProtocolVersion: mcpProtocolVersionSessionless, mcpMetaClientCapabilities: map[string]any{}}
@@ -1494,6 +1521,7 @@ func TestMCPSessionlessHeadersAreValidated(t *testing.T) {
 }
 
 func TestMCPReplayForwardsOnlyAllowListedHeaders(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	mcp := f.server.mcpServer
@@ -1535,6 +1563,7 @@ func TestMCPReplayForwardsOnlyAllowListedHeaders(t *testing.T) {
 }
 
 func TestMCPTerminalResultsAreNeverSilentlyDropped(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "finished", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
@@ -1577,6 +1606,7 @@ func TestMCPTerminalResultsAreNeverSilentlyDropped(t *testing.T) {
 }
 
 func TestMCPTaskMethodsMirrorTheTaskIDInMcpName(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "routed", corev1alpha1.TaskPhaseRunning)
@@ -1648,6 +1678,7 @@ func TestMCPTaskMethodsMirrorTheTaskIDInMcpName(t *testing.T) {
 }
 
 func TestMCPTaskLastUpdatedFollowsApprovalDecisions(t *testing.T) {
+	t.Parallel()
 	created := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	requested, decided := created.Add(time.Minute), created.Add(5*time.Minute)
 	state := mcpTaskState{approvals: []approvals.Approval{
@@ -1690,6 +1721,7 @@ func laggingMCPFixture(t *testing.T, lag int64) (*externalAuthorizationFixture, 
 }
 
 func TestMCPCreateTaskReturnsOnlyAResolvableHandle(t *testing.T) {
+	t.Parallel()
 	arguments := func(name string) map[string]any {
 		return map[string]any{"agent": "protected", "prompt": "do the thing", "taskType": "agent", "name": name}
 	}
@@ -1757,6 +1789,7 @@ func TestMCPCreateTaskReturnsOnlyAResolvableHandle(t *testing.T) {
 }
 
 func TestMCPCreateTaskHandleDoesNotWaitOnARefusedRead(t *testing.T) {
+	t.Parallel()
 	f, _ := laggingMCPFixture(t, 0)
 	f.review = func(review *authorizationv1.SubjectAccessReview) error {
 		attributes := review.Spec.ResourceAttributes
@@ -1779,6 +1812,7 @@ func TestMCPCreateTaskHandleDoesNotWaitOnARefusedRead(t *testing.T) {
 }
 
 func TestMCPTaskAugmentationIsRefusedForOtherTools(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "kept", corev1alpha1.TaskPhaseRunning)
@@ -1821,6 +1855,7 @@ func TestMCPTaskAugmentationIsRefusedForOtherTools(t *testing.T) {
 }
 
 func TestMCPWaitDeadlineBoundsItsRESTReads(t *testing.T) {
+	t.Parallel()
 	const stall = 12 * time.Second
 	stalledFixture := func(t *testing.T, stallAfter time.Duration) (*externalAuthorizationFixture, func()) {
 		f := newMCPFixture(t)
@@ -1868,6 +1903,7 @@ func TestMCPWaitDeadlineBoundsItsRESTReads(t *testing.T) {
 }
 
 func TestMCPCompressedBodiesAreDecodedWithinTheRequestLimit(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	gzipped := func(data []byte) string {
@@ -1940,6 +1976,7 @@ func stallingMCPFixture(t *testing.T, stall func(client.Object) bool) *externalA
 }
 
 func TestMCPCreatedTaskWaitBoundsItsRead(t *testing.T) {
+	t.Parallel()
 	f := stallingMCPFixture(t, func(client.Object) bool { return true })
 	f.server.mcpServer.createdTaskWait = 300 * time.Millisecond
 	began := time.Now()
@@ -1957,6 +1994,7 @@ func TestMCPCreatedTaskWaitBoundsItsRead(t *testing.T) {
 }
 
 func TestMCPTaskResultReadIsBoundedByTheWait(t *testing.T) {
+	t.Parallel()
 	var readingResult atomic.Bool
 	f := stallingMCPFixture(t, func(client.Object) bool { return readingResult.Load() })
 	createMCPTestTask(t, f, "finished", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
@@ -1989,6 +2027,7 @@ func TestMCPTaskResultReadIsBoundedByTheWait(t *testing.T) {
 }
 
 func TestMCPSessionlessCreateTaskIgnoresTaskAugmentation(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	call := func(name string, capabilities, task any) map[string]any {
@@ -2020,6 +2059,7 @@ func TestMCPSessionlessCreateTaskIgnoresTaskAugmentation(t *testing.T) {
 }
 
 func TestMCPFailedTaskAugmentedCreateIsAJSONRPCError(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	createMCPTestTask(t, f, "taken", corev1alpha1.TaskPhaseRunning)
 	allowed := true
@@ -2060,6 +2100,7 @@ func TestMCPFailedTaskAugmentedCreateIsAJSONRPCError(t *testing.T) {
 }
 
 func TestMCPOversizedResultStillCompletesTheTask(t *testing.T) {
+	t.Parallel()
 	f := newMCPFixture(t)
 	f.allowAll()
 	createMCPTestTask(t, f, "large", corev1alpha1.TaskPhaseSucceeded, func(task *corev1alpha1.Task) {
