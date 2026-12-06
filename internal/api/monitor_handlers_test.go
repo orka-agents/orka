@@ -468,6 +468,11 @@ func TestRepositoryMonitorMutationsRejectInvalidValues(t *testing.T) {
 		want  string
 	}{
 		{name: "negative stale review TTL", field: `"review":{"staleReviewTTL":"-1h"}`, want: "spec.review.staleReviewTTL must not be negative"},
+		{name: "zero max failed attempts", field: `"review":{"maxFailedAttempts":0}`, want: "spec.review.maxFailedAttempts must be between 1 and 20"},
+		{name: "too many max failed attempts", field: `"review":{"maxFailedAttempts":21}`, want: "spec.review.maxFailedAttempts must be between 1 and 20"},
+		{name: "zero failed attempt backoff", field: `"review":{"failedAttemptBackoff":"0s"}`, want: "spec.review.failedAttemptBackoff must be positive"},
+		{name: "negative max failed attempt backoff", field: `"review":{"maxFailedAttemptBackoff":"-1m"}`, want: "spec.review.maxFailedAttemptBackoff must be positive"},
+		{name: "failed attempt backoff cap below base", field: `"review":{"failedAttemptBackoff":"10m","maxFailedAttemptBackoff":"1m"}`, want: "spec.review.maxFailedAttemptBackoff must not be less than spec.review.failedAttemptBackoff"},
 		{name: "not a cron expression", field: `"schedule":"every day"`, want: "spec.schedule is invalid"},
 		{name: "minute out of range", field: `"schedule":"61 * * * *"`, want: "spec.schedule is invalid"},
 		{name: "unknown time zone", field: `"schedule":"0 * * * *","timeZone":"Mars/Olympus"`, want: "spec.schedule is invalid"},
