@@ -67,9 +67,11 @@ func TestHandlers_CreateTaskWorkspaceClassUseChecksContextTokenCaller(t *testing
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
+	reviewObserved := false
 	kubeClient := denyingSubjectAccessReviewClient(t, nil, func(review *authorizationv1.SubjectAccessReview) {
-		require.Equal(t, "kontxt-user", review.Spec.User)
-		require.Equal(t, []string{"workspace-users"}, review.Spec.Groups)
+		reviewObserved = true
+		require.Equal(t, "https://issuer.orka.test#kontxt-user", review.Spec.User)
+		require.Equal(t, []string{"https://issuer.orka.test#workspace-users"}, review.Spec.Groups)
 		require.NotNil(t, review.Spec.ResourceAttributes)
 		require.Equal(t, "default", review.Spec.ResourceAttributes.Namespace)
 		require.Equal(t, "use", review.Spec.ResourceAttributes.Verb)
@@ -83,9 +85,12 @@ func TestHandlers_CreateTaskWorkspaceClassUseChecksContextTokenCaller(t *testing
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals(UserInfoContextKey, &UserInfo{
 			Username: "kontxt-user",
+			Issuer:   "https://issuer.orka.test",
+			Subject:  "kontxt-user",
 			Groups:   []string{"workspace-users"},
 			AuthType: AuthTypeContextToken,
 			ContextToken: &ContextToken{
+				Issuer:  "https://issuer.orka.test",
 				Subject: "kontxt-user",
 			},
 		})
@@ -106,6 +111,7 @@ func TestHandlers_CreateTaskWorkspaceClassUseChecksContextTokenCaller(t *testing
 		},
 	})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.True(t, reviewObserved, "workspace class authorization must submit a SubjectAccessReview")
 
 	created := &corev1alpha1.Task{}
 	err := fakeClient.Get(context.Background(), types.NamespacedName{Name: "class-task", Namespace: "default"}, created)
@@ -141,8 +147,10 @@ func TestHandlers_ToolWorkspaceClassUseChecksProxyCallerOnCreateAndUpdate(t *tes
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1alpha1.AddToScheme(scheme))
 			fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(tt.objects...).Build()
+			reviewObserved := false
 			kubeClient := denyingSubjectAccessReviewClient(t, nil, func(review *authorizationv1.SubjectAccessReview) {
-				require.Equal(t, "oidc-user", review.Spec.User)
+				reviewObserved = true
+				require.Equal(t, "https://idp.orka.test#oidc-user", review.Spec.User)
 				require.NotNil(t, review.Spec.ResourceAttributes)
 				require.Equal(t, "default", review.Spec.ResourceAttributes.Namespace)
 				require.Equal(t, "use", review.Spec.ResourceAttributes.Verb)
@@ -153,7 +161,12 @@ func TestHandlers_ToolWorkspaceClassUseChecksProxyCallerOnCreateAndUpdate(t *tes
 			handlers := NewHandlers(HandlersConfig{Client: fakeClient, KubeClient: kubeClient})
 			app := fiber.New()
 			app.Use(func(c fiber.Ctx) error {
-				c.Locals(UserInfoContextKey, &UserInfo{Username: "oidc-user", AuthType: AuthTypeOIDC})
+				c.Locals(UserInfoContextKey, &UserInfo{
+					Username: "oidc-user",
+					Issuer:   "https://idp.orka.test",
+					Subject:  "oidc-user",
+					AuthType: AuthTypeOIDC,
+				})
 				return c.Next()
 			})
 			app.Post("/tools", handlers.CreateTool)
@@ -172,6 +185,7 @@ func TestHandlers_ToolWorkspaceClassUseChecksProxyCallerOnCreateAndUpdate(t *tes
 				},
 			})
 			require.Equal(t, tt.response, resp.StatusCode)
+			require.True(t, reviewObserved, "tool workspace class authorization must submit a SubjectAccessReview")
 		})
 	}
 }
