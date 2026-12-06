@@ -554,3 +554,42 @@ func TestDeferredFinalizationStopsTheJobBeforeItsChildren(t *testing.T) {
 	require.Equal(t, corev1alpha1.TaskPhaseCancelled, current.Status.Phase)
 	require.Equal(t, []string{"job deleted", "child cancelled"}, order)
 }
+
+func TestDeferredFinalizationReplaysTheRecordedTermination(t *testing.T) {
+	t.Parallel()
+	task, job, pod, namespace := deferredFinalizationFixture()
+	r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
+	serveDeferredResultLogs(t, r, "output")
+	require.NoError(t, r.stageDeferredTaskFinalization(t.Context(), task, deferredTaskFinalization{
+		Phase: corev1alpha1.TaskPhaseFailed, OutcomePhase: corev1alpha1.TaskPhaseFailed, Message: "validation container OOMKilled (memory limit 2Gi)",
+		RecordOutcome: true, Termination: &taskWorkloadTermination{ExitCode: new(int32(137)), Reason: "OOMKilled"},
+	}))
+	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(task)})
+	require.NoError(t, err)
+	current := &corev1alpha1.Task{}
+	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(task), current))
+	require.Equal(t, corev1alpha1.TaskPhaseFailed, current.Status.Phase)
+	require.NotNil(t, current.Status.ExecutionOutcome)
+	require.Equal(t, new(int32(137)), current.Status.ExecutionOutcome.ExitCode)
+	require.Equal(t, "OOMKilled", current.Status.ExecutionOutcome.TerminationReason)
+}
+
+func TestDeferredFinalizationRejectsAnInvalidTermination(t *testing.T) {
+	t.Parallel()
+	for name, intent := range map[string]deferredTaskFinalization{
+		"exit code out of range":         {RecordOutcome: true, Termination: &taskWorkloadTermination{ExitCode: new(int32(256))}},
+		"reason with a space":            {RecordOutcome: true, Termination: &taskWorkloadTermination{Reason: "Out of memory"}},
+		"termination without an outcome": {Termination: &taskWorkloadTermination{ExitCode: new(int32(1))}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task, job, pod, namespace := deferredFinalizationFixture()
+			r := newUnitReconciler(newTestScheme(), task, job, pod, namespace)
+			intent.Phase, intent.OutcomePhase, intent.Message = corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseFailed, "failed"
+			data, err := json.Marshal(intent)
+			require.NoError(t, err)
+			require.NoError(t, r.createDeferredFinalizationSecret(t.Context(), task, deferredFinalizationName(task), "intent.json", data))
+			_, err = r.loadDeferredTaskFinalization(t.Context(), task)
+			require.ErrorContains(t, err, "intent is invalid")
+		})
+	}
+}

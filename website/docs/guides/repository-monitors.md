@@ -275,6 +275,20 @@ The image is repository-specific, not language-specific. It must contain `/bin/s
 
 Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
+An executed validation command that exits non-zero ends in one of two states:
+
+- `failed`: the change broke validation. A `passed` review becomes `needs_changes`, and repair can address it.
+- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes. Readiness reports `Validation environment failed; the validation image needs attention.`
+
+```yaml
+spec:
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    unavailableExitCodes: [3, 4]
+```
+
+Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. Never use 125: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`. The validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
+
 ## Review results
 
 Review tasks must return a JSON object with schema version `orka.prReview.v1`. The controller validates the repository, PR number, and exact head SHA before accepting the result. When validation is configured, the controller also verifies the child validation Task independently of the reviewer's reported test status. Accepted results are stored as immutable review records and copied onto the current monitor item.

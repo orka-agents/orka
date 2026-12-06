@@ -156,7 +156,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationAttemptCo
 			record := &records[i]
 			if record.CreatedAt.Before(*job.CompletedAt) ||
 				strings.TrimSpace(record.ValidationImage) != strings.TrimSpace(monitor.Spec.Validation.Image) ||
-				strings.TrimSpace(record.ValidationStatus) == "" {
+				strings.TrimSpace(record.ValidationStatus) == "" ||
+				strings.TrimSpace(record.ValidationStatus) == repositoryMonitorValidationStatusEnvFailed {
 				continue
 			}
 			attempts++
