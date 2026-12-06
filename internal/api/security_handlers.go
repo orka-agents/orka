@@ -138,27 +138,34 @@ func (h *Handlers) validateRepositoryScanAgentRuntimes(ctx context.Context, name
 		if candidate.ref == nil || strings.TrimSpace(candidate.ref.Name) == "" {
 			continue
 		}
-		if agentNamespace := strings.TrimSpace(candidate.ref.Namespace); agentNamespace != "" && agentNamespace != namespace {
+		isEffectiveValidationAgent := candidate.field == "spec.validationAgentRef" ||
+			(candidate.field == "spec.analysisAgentRef" && (spec.ValidationAgentRef == nil || strings.TrimSpace(spec.ValidationAgentRef.Name) == ""))
+		hasSandboxWorkspace := spec.PoCExecution != nil && spec.PoCExecution.SandboxWorkspaceClassRef != nil
+		agentNamespace := strings.TrimSpace(candidate.ref.Namespace)
+		crossNamespace := agentNamespace != "" && agentNamespace != namespace
+		if crossNamespace && !(hasSandboxWorkspace && isEffectiveValidationAgent) {
 			continue
 		}
+		lookupNS := namespace
+		if agentNamespace != "" {
+			lookupNS = agentNamespace
+		}
 		var agent corev1alpha1.Agent
-		if err := h.client.Get(ctx, types.NamespacedName{Name: candidate.ref.Name, Namespace: namespace}, &agent); err != nil {
+		if err := h.client.Get(ctx, types.NamespacedName{Name: candidate.ref.Name, Namespace: lookupNS}, &agent); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get agent %q: %v", candidate.ref.Name, err))
 		}
 		agentRuntime := agent.Spec.Runtime
-		if agentRuntime == nil || (strings.TrimSpace(string(agentRuntime.Type)) == "" && (agentRuntime.RuntimeRef == nil || strings.TrimSpace(agentRuntime.RuntimeRef.Name) == "")) {
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s agent %q has no runtime configured; repository scans run type: agent tasks, so the Agent must set spec.runtime.type or spec.runtime.runtimeRef", candidate.field, candidate.ref.Name))
-		}
-		if spec.PoCExecution != nil && spec.PoCExecution.SandboxWorkspaceClassRef != nil &&
-			agentRuntime.RuntimeRef != nil && strings.TrimSpace(agentRuntime.RuntimeRef.Name) != "" {
-			isEffectiveValidationAgent := candidate.field == "spec.validationAgentRef" ||
-				(candidate.field == "spec.analysisAgentRef" && (spec.ValidationAgentRef == nil || strings.TrimSpace(spec.ValidationAgentRef.Name) == ""))
-			if isEffectiveValidationAgent {
-				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on %s agent %q", candidate.field, candidate.ref.Name))
+		if !crossNamespace {
+			if agentRuntime == nil || (strings.TrimSpace(string(agentRuntime.Type)) == "" && (agentRuntime.RuntimeRef == nil || strings.TrimSpace(agentRuntime.RuntimeRef.Name) == "")) {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s agent %q has no runtime configured; repository scans run type: agent tasks, so the Agent must set spec.runtime.type or spec.runtime.runtimeRef", candidate.field, candidate.ref.Name))
 			}
+		}
+		if hasSandboxWorkspace && isEffectiveValidationAgent &&
+			agentRuntime != nil && agentRuntime.RuntimeRef != nil && strings.TrimSpace(agentRuntime.RuntimeRef.Name) != "" {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on %s agent %q", candidate.field, candidate.ref.Name))
 		}
 	}
 	return nil
