@@ -262,6 +262,10 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 		"go test -exec=/bin/false ./...",
 		"go test -exec /bin/false ./...",
 		"go test --exec=/bin/false ./...",
+		"go test '-exec=/bin/false' ./...",
+		"go test \"-exec=/bin/false\" ./...",
+		"go test -parallel=0 ./...",
+		"go test -parallel 0 ./...",
 		"go test -toolexec=/bin/false ./...",
 		"go test -overlay=/tmp/o.json ./...",
 		"go test -modfile=/tmp/go.mod ./...",
@@ -347,6 +351,28 @@ func TestPoCTaskWorkerPodExecutedChecksJobOwnershipUIDAndPropagatesErrors(t *tes
 
 	ownedJob := unownedJob.DeepCopy()
 	ownedJob.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task"))}
+	sidecarOnlyPod := unownedPod.DeepCopy()
+	sidecarOnlyPod.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{
+			Name: "istio-proxy",
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Now()},
+			},
+		},
+		{
+			Name: workerContainerName,
+			State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+			},
+		},
+	}
+	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, sidecarOnlyPod).Build()
+	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)
+	if err != nil || executed {
+		t.Fatalf("expected sidecar failure with worker exit 0 to be rejected, got executed=%v err=%v", executed, err)
+	}
+
 	k8sClient = fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, ownedJob, unownedPod).Build()
 	reconciler = &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
 	executed, err = reconciler.pocTaskWorkerPodExecuted(ctx, task)

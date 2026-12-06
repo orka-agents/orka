@@ -174,7 +174,7 @@ func pocCommandMatchesHarness(harness, command string) bool {
 	}
 	switch strings.ToLower(strings.TrimSpace(harness)) {
 	case security.PoCHarnessGoTest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
@@ -183,7 +183,7 @@ func pocCommandMatchesHarness(harness, command string) bool {
 		}
 		return !goTestHasExecutionOverrideFlag(fields[2:])
 	case security.PoCHarnessPytest:
-		if strings.ContainsAny(trimmed, ";|&`$()<>\r\n") {
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?\r\n") {
 			return false
 		}
 		fields := strings.Fields(trimmed)
@@ -197,7 +197,8 @@ func pocCommandMatchesHarness(harness, command string) bool {
 }
 
 func goTestHasExecutionOverrideFlag(args []string) bool {
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
 		}
@@ -205,10 +206,19 @@ func goTestHasExecutionOverrideFlag(args []string) bool {
 			continue
 		}
 		flag := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
-		name, _, _ := strings.Cut(flag, "=")
+		name, value, hasEq := strings.Cut(flag, "=")
 		switch name {
 		case "exec", "toolexec", "overlay", "modfile":
 			return true
+		case "parallel", "test.parallel":
+			if !hasEq && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil || n < 1 {
+				return true
+			}
 		}
 	}
 	return false
@@ -259,14 +269,19 @@ func pocTaskCommandExitCode(task *corev1alpha1.Task) (int, bool) {
 }
 
 func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
-	if task == nil || r.Client == nil {
+	reader := client.Reader(r.Client)
+	if r.APIReader != nil {
+		reader = r.APIReader
+	}
+	if task == nil || reader == nil {
 		return false, nil
 	}
 	if strings.TrimSpace(task.Status.JobName) == "" {
 		return true, nil
 	}
+	expectedCode, hasExpectedCode := pocTaskCommandExitCode(task)
 	job := &batchv1.Job{}
-	if err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Status.JobName}, job); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
@@ -279,7 +294,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 		return false, nil
 	}
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
+	if err := reader.List(ctx, &pods, client.InNamespace(task.Namespace), client.MatchingLabels{
 		batchv1.JobNameLabel: job.Name,
 	}); err != nil {
 		return false, err
@@ -297,9 +312,16 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExecuted(ctx context.Context,
 		}
 		for j := range pod.Status.ContainerStatuses {
 			status := &pod.Status.ContainerStatuses[j]
-			if status.State.Terminated != nil {
-				return repositoryMonitorValidationTerminationExecuted(status.State.Terminated), nil
+			if status.Name != workerContainerName || status.State.Terminated == nil {
+				continue
 			}
+			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
+				return false, nil
+			}
+			if hasExpectedCode && int(status.State.Terminated.ExitCode) != expectedCode {
+				return false, nil
+			}
+			return true, nil
 		}
 	}
 	return false, nil
