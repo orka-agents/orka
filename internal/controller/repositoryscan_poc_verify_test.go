@@ -347,6 +347,9 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	if len(worker.Command) != 1 || !strings.HasSuffix(worker.Command[0], "/"+repositoryMonitorValidationNetworkSandboxBinary) {
 		t.Fatalf("worker command = %#v, want network sandbox binary", worker.Command)
 	}
+	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, task) {
+		t.Fatalf("rendered Job PodSpec must satisfy pocPodSpecMatchesTask; worker env=%#v", worker.Env)
+	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,

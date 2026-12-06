@@ -320,7 +320,18 @@ func pocWorkerEnvAllowed(envVar corev1.EnvVar) bool {
 	if strings.HasPrefix(envVar.Name, "ORKA_") || strings.HasPrefix(envVar.Name, "OTEL_") {
 		return true
 	}
-	return envVar.Name == "HOME"
+	switch envVar.Name {
+	case "HOME":
+		return envVar.Value == workerHomePath
+	case workerenv.GitConfigCount:
+		return envVar.Value == "1"
+	case workerenv.GitConfigKey0:
+		return envVar.Value == "safe.directory"
+	case workerenv.GitConfigValue0:
+		return envVar.Value == workspaceRootPath
+	default:
+		return false
+	}
 }
 
 func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
