@@ -2461,6 +2461,7 @@ func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	task *corev1alpha1.Task,
 	sliceID string,
 	dismissedFeedback string,
+	fullSliceRecovery bool,
 ) (string, string, string, error) {
 	if r.ArtifactStore == nil {
 		return "", "", repositoryScanArtifactStoreNotConfigured, nil
@@ -2480,6 +2481,9 @@ func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	}
 	if strings.TrimSpace(manifest.SliceID) != strings.TrimSpace(sliceID) {
 		return "", "", fmt.Sprintf("%s sliceId does not match mapper slice", artifactName), nil
+	}
+	if fullSliceRecovery {
+		security.StripReviewContextChangedCodeFocus(manifest)
 	}
 	manifest.DismissedFeedback = dismissedFeedback
 	canonical, err := security.MarshalReviewContext(*manifest)
@@ -5296,19 +5300,30 @@ func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
 	return r.listFailedReviewSliceCoverage(ctx, scan.Namespace, scan.Name)
 }
 
+func sliceRequiresRecovery(slice store.ReviewSlice, failedSlices failedSliceCoverage) bool {
+	if _, previouslyFailed := failedSlices.ids[slice.ID]; previouslyFailed {
+		return true
+	}
+	return reviewSliceMatchesChangedFiles(slice, failedSlices.files)
+}
+
 func applyIncrementalSliceSelection(
 	slice *store.ReviewSlice,
 	changedFiles map[string]struct{},
 	failedSlices failedSliceCoverage,
-) bool {
-	if _, previouslyFailed := failedSlices.ids[slice.ID]; previouslyFailed ||
-		reviewSliceMatchesChangedFiles(*slice, changedFiles) ||
-		reviewSliceMatchesChangedFiles(*slice, failedSlices.files) {
+) (skipped bool, recovery bool) {
+	if sliceRequiresRecovery(*slice, failedSlices) {
 		slice.Status = reviewSliceStatusPending
-		return false
+		slice.ChangedFiles = nil
+		slice.ChangedLineRanges = nil
+		return false, true
+	}
+	if reviewSliceMatchesChangedFiles(*slice, changedFiles) {
+		slice.Status = reviewSliceStatusPending
+		return false, false
 	}
 	slice.Status = reviewSliceStatusSkipped
-	return true
+	return true, false
 }
 
 func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, run *store.ScanRun) error {
@@ -5355,10 +5370,15 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 		if annotateChangedMetadata {
 			attachChangedMetadataToReviewSlice(&slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
 		}
-		if incrementalSelection && applyIncrementalSliceSelection(&slice, changedFiles, failedSlices) {
-			skippedSlices++
+		recoverySlice := false
+		if incrementalSelection {
+			var skipped bool
+			skipped, recoverySlice = applyIncrementalSliceSelection(&slice, changedFiles, failedSlices)
+			if skipped {
+				skippedSlices++
+			}
 		}
-		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback)
+		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback, recoverySlice)
 		if err != nil {
 			return err
 		}
