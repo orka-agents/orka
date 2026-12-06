@@ -124,7 +124,7 @@ func collectFiles(root string) ([]repoFile, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if shouldSkipDir(rel, entry) {
+			if shouldSkipDir(filePath, rel, entry) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -150,7 +150,7 @@ func collectFiles(root string) ([]repoFile, error) {
 	return files, nil
 }
 
-func shouldSkipDir(rel string, entry fs.DirEntry) bool {
+func shouldSkipDir(fullPath, rel string, entry fs.DirEntry) bool {
 	if entry.Type()&os.ModeSymlink != 0 {
 		return true
 	}
@@ -159,7 +159,13 @@ func shouldSkipDir(rel string, entry fs.DirEntry) bool {
 	case ".git", ".hg", ".svn", "node_modules", "vendor", "third_party", ".cache", ".turbo", ".venv", "venv",
 		"__pycache__", ".pytest_cache", "dist", "coverage", ".next":
 		return true
-	case "build", "target", "bin":
+	case "target":
+		if !strings.Contains(rel, "/") {
+			return true
+		}
+		_, err := os.Stat(filepath.Join(filepath.Dir(fullPath), cargoTomlFile))
+		return err == nil
+	case "build", "bin":
 		return !strings.Contains(rel, "/")
 	default:
 		return false
@@ -261,14 +267,14 @@ func (b *sliceBuilder) add(slice store.ReviewSlice) {
 		slice.Status = "pending"
 	}
 	normalizeSliceFiles(&slice)
-	for _, test := range slice.Tests {
-		b.claimed[test.Path] = struct{}{}
-	}
 	for _, bounded := range boundedReviewSlices(slice) {
 		if bounded.ID == "" {
 			bounded.ID = sliceID(b.repositoryScan, bounded.Source, bounded.Title)
 		}
 		b.byID[bounded.ID] = bounded
+		for _, test := range bounded.Tests {
+			b.claimed[test.Path] = struct{}{}
+		}
 		for _, file := range bounded.OwnedFiles {
 			b.claimed[file.Path] = struct{}{}
 		}
@@ -454,13 +460,9 @@ func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFi
 	if len(entrypoints) == 0 {
 		entrypoints = []store.ReviewSliceFile{owned[0]}
 	}
-	titleDir := crateDir
-	if titleDir == "." {
-		titleDir = titleDirRoot
-	}
 	builder.add(store.ReviewSlice{
 		Source:          "deterministic-rust-crate",
-		Title:           "Rust crate " + titleDir,
+		Title:           "Rust crate " + crateDir,
 		Summary:         "Rust crate source, entrypoints, and tests.",
 		Kind:            "package",
 		Entrypoints:     entrypoints,
