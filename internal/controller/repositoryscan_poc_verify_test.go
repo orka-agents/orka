@@ -359,6 +359,14 @@ func TestRepositoryScanPoCVerifyJobUsesSharedConfinement(t *testing.T) {
 	if pocPodSpecMatchesTask(*overlaySpec, task) {
 		t.Fatal("expected workspace overlay mount under /workspace/ to be rejected by pocPodSpecMatchesTask")
 	}
+	injectedOrkaEnvSpec := job.Spec.Template.Spec.DeepCopy()
+	injectedOrkaEnvSpec.Containers[0].Env = append(injectedOrkaEnvSpec.Containers[0].Env, corev1.EnvVar{
+		Name:  "ORKA_POC_EXIT",
+		Value: "1",
+	})
+	if pocPodSpecMatchesTask(*injectedOrkaEnvSpec, task) {
+		t.Fatal("expected arbitrary ORKA_* env var injection to be rejected by pocPodSpecMatchesTask")
+	}
 	if _, ok := pocTaskCommandExitCode(&corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
