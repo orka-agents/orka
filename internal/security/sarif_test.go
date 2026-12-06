@@ -70,28 +70,7 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 	if collisionSarif.Runs[0].Results[0].RuleID == collisionSarif.Runs[0].Results[2].RuleID {
 		t.Fatalf("expected distinct ruleIds for different severities in same category, got %q", collisionSarif.Runs[0].Results[0].RuleID)
 	}
-	secretSarif := BuildSARIFLog([]store.Finding{
-		{
-			ID:       "s1",
-			Title:    "Leaked token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 and -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial1234567890\n-----END RSA PRIVATE KEY----- in logs",
-			Category: "secret-leak ghp_abcdef0123456789abcdef0123456789abcd",
-			Severity: "high",
-			State:    "open",
-			FilePath: "secrets/ghp_9999999999abcdefghijklmnopqrstuvwxyz.txt",
-			Evidence: []store.FindingEvidenceRef{
-				{Kind: "file", Path: "fixtures/ghp_8888888888abcdefghijklmnopqrstuvwxyz.json", StartLine: 1, EndLine: 2},
-			},
-		},
-	})
-	rawSecretSARIF, err := json.Marshal(secretSarif)
-	if err != nil {
-		t.Fatalf("json.Marshal(secretSarif) error = %v", err)
-	}
-	serialized := string(rawSecretSARIF)
-	if strings.Contains(serialized, "ghp_1234567890") || strings.Contains(serialized, "sk-proj-abcdef") || strings.Contains(serialized, "ghp_abcdef012345") || strings.Contains(serialized, "ghp_9999999999") || strings.Contains(serialized, "ghp_8888888888") || strings.Contains(serialized, "MIIEowIBAAKCAQEAsecretkeymaterial") || strings.Contains(serialized, "BEGIN RSA PRIVATE KEY") {
-		t.Fatalf("expected serialized SARIF log to redact or omit credentials across title, summary, category, and paths, got %s", serialized)
-	}
+	assertSARIFSecretRedaction(t)
 	if len(sarif.Runs[0].Results[0].Locations) != 1 ||
 		sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.ArtifactLocation.URI != "internal/archive/extract.go" ||
 		sarif.Runs[0].Results[0].Locations[0].PhysicalLocation.Region.StartLine != 40 {
@@ -110,6 +89,45 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 	gateCritical := EvaluateFindingsGate(findings, "critical")
 	if !gateCritical.Passed || gateCritical.MatchedCount != 0 {
 		t.Fatalf("EvaluateFindingsGate(critical) = %#v, want pass (dismissed critical excluded)", gateCritical)
+	}
+}
+
+func assertSARIFSecretRedaction(t *testing.T) {
+	t.Helper()
+	secretSarif := BuildSARIFLog([]store.Finding{
+		{
+			ID:       "s1",
+			Title:    "Leaked token ghp_1234567890abcdefghijklmnopqrstuvwxyz and -----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBGpgpsecretunclosed9876543210",
+			Summary:  "Found Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 and -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial1234567890\n-----END RSA PRIVATE KEY----- and -----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBGpgpsecretclosed1234567890\n-----END PGP PRIVATE KEY BLOCK----- in logs",
+			Category: "secret-leak ghp_abcdef0123456789abcdef0123456789abcd",
+			Severity: "high",
+			State:    "open",
+			FilePath: "secrets/ghp_9999999999abcdefghijklmnopqrstuvwxyz.txt",
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: "fixtures/ghp_8888888888abcdefghijklmnopqrstuvwxyz.json", StartLine: 1, EndLine: 2},
+			},
+		},
+	})
+	rawSecretSARIF, err := json.Marshal(secretSarif)
+	if err != nil {
+		t.Fatalf("json.Marshal(secretSarif) error = %v", err)
+	}
+	serialized := string(rawSecretSARIF)
+	for _, forbidden := range []string{
+		"ghp_1234567890",
+		"sk-proj-abcdef",
+		"ghp_abcdef012345",
+		"ghp_9999999999",
+		"ghp_8888888888",
+		"MIIEowIBAAKCAQEAsecretkeymaterial",
+		"BEGIN RSA PRIVATE KEY",
+		"BEGIN PGP PRIVATE KEY BLOCK",
+		"lQOYBGpgpsecretclosed1234567890",
+		"lQOYBGpgpsecretunclosed9876543210",
+	} {
+		if strings.Contains(serialized, forbidden) {
+			t.Fatalf("expected serialized SARIF log to redact or omit %q, got %s", forbidden, serialized)
+		}
 	}
 }
 
