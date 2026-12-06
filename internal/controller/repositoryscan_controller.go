@@ -4501,7 +4501,7 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 					continue
 				}
 				if strings.TrimSpace(finding.Category) != "" && strings.TrimSpace(candidate.Category) != "" &&
-					!findingCategoryMatches(finding.Category, candidate.Category) {
+					!findingSharedSinkCategoryMatches(finding.Category, candidate.Category) {
 					continue
 				}
 			}
@@ -4516,6 +4516,24 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 		return nil
 	}
 	return nil
+}
+
+func findingSharedSinkCategoryMatches(left, right string) bool {
+	leftTokens, rightTokens := findingIdentityTokens(left), findingIdentityTokens(right)
+	if len(leftTokens) == 0 || len(rightTokens) == 0 {
+		return false
+	}
+	leftCWEs, rightCWEs := findingCategoryCWEIDs(leftTokens), findingCategoryCWEIDs(rightTokens)
+	if len(leftCWEs) > 0 && len(rightCWEs) > 0 {
+		for cwe := range leftCWEs {
+			if _, ok := rightCWEs[cwe]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	leftTerms, rightTerms := findingCategoryTerms(leftTokens), findingCategoryTerms(rightTokens)
+	return len(leftTerms) > 0 && slices.Equal(leftTerms, rightTerms)
 }
 
 func findingEvidenceWithRole(finding *store.Finding, role string) []store.FindingEvidenceRef {
@@ -4828,8 +4846,12 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
 			return err
 		}
-		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, finding) {
-			metrics.RecordSecurityValidationOutcome(validationMetricStatus)
+		persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+		if err != nil {
+			return err
+		}
+		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
 		}
 		return nil
 	}
@@ -4837,8 +4859,12 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
 		return err
 	}
-	if validationStatusChanged(previousValidationStatus, previousValidationJSON, finding) {
-		metrics.RecordSecurityValidationOutcome(findingValidationStatusError)
+	persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+	if err != nil {
+		return err
+	}
+	if validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
 	}
 	return nil
 }
@@ -5249,7 +5275,7 @@ func (r *RepositoryScanReconciler) verifiedSecurityPatchPublication(
 	}, "", nil
 }
 
-func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding, proposal *store.PatchProposal) error {
+func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding, proposal *store.PatchProposal, previousStatus, previousReason string) error {
 	findingID := finding.ID
 	requestedBranch := ""
 	if task.Spec.Workspace != nil {
@@ -5260,7 +5286,7 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 		return err
 	}
 	if reason != "" {
-		r.failPatchProposal(ctx, task, proposal, reason)
+		r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 		return nil
 	}
 	var verified patchVerificationResult
@@ -5271,14 +5297,14 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 			return err
 		}
 		if reason != "" {
-			r.failPatchProposal(ctx, task, proposal, reason)
+			r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 			return nil
 		}
 	}
 	if pending, reason, err := r.evaluateControllerPatchVerification(ctx, scan, task, finding, publication, verified); err != nil {
 		return err
 	} else if reason != "" {
-		r.failPatchProposal(ctx, task, proposal, reason)
+		r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 		return nil
 	} else if pending {
 		proposal.Status = scanRunPhasePending
@@ -5296,15 +5322,19 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 	proposal.PRURL = publication.prURL
 	proposal.PublicationEvidence = publication.publication
 	proposal.Status = patchProposalStatusPROpened
-	metrics.RecordSecurityPatchVerification("verified", "ok")
+	if previousStatus != patchProposalStatusPROpened {
+		metrics.RecordSecurityPatchVerification("verified", "ok")
+	}
 	r.decorateSecurityPatchPullRequest(ctx, scan, task, findingID, publication.prNumber, publication.publication.PRIntent.PublicationGeneration, verified.summaryArtifact)
 	return nil
 }
 
-func (r *RepositoryScanReconciler) failPatchProposal(ctx context.Context, task *corev1alpha1.Task, proposal *store.PatchProposal, reason string) {
+func (r *RepositoryScanReconciler) failPatchProposal(ctx context.Context, task *corev1alpha1.Task, proposal *store.PatchProposal, reason, previousStatus, previousReason string) {
 	proposal.Status = scanRunPhaseFailed
 	proposal.Reason = boundACPStatusMessage(repositoryMonitorReviewContextSanitize(reason))
-	metrics.RecordSecurityPatchVerification("failed", securityPatchFailureReasonBucket(reason))
+	if previousStatus != scanRunPhaseFailed || previousReason != proposal.Reason {
+		metrics.RecordSecurityPatchVerification("failed", securityPatchFailureReasonBucket(reason))
+	}
 	log.FromContext(ctx).Info("security patch proposal failed verification",
 		"namespace", task.Namespace, "task", task.Name, "finding", proposal.FindingID, "proposal", proposal.ID, "reason", proposal.Reason)
 }
@@ -5357,6 +5387,8 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 		return r.SecurityStore.UpsertFinding(ctx, finding)
 	}
 
+	previousStatus := proposal.Status
+	previousReason := proposal.Reason
 	proposal.Status = taskPhaseToSecurityPhase(task.Status.Phase)
 	requestedBranch := ""
 	if task.Spec.Workspace != nil {
@@ -5367,7 +5399,7 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 	}
 
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		if err := r.updatePatchProposalFromSucceededTask(ctx, scan, task, finding, proposal); err != nil {
+		if err := r.updatePatchProposalFromSucceededTask(ctx, scan, task, finding, proposal, previousStatus, previousReason); err != nil {
 			return err
 		}
 	}
