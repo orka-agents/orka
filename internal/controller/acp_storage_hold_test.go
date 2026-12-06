@@ -110,6 +110,7 @@ func requireTaskStorageCondition(t *testing.T, fixture *recoveryFixture, task *c
 }
 
 func TestACPDispatcherHoldsSettlingTaskWhoseResultReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		acknowledge func(id string) string
@@ -161,6 +162,7 @@ func testHoldsSettlingTaskWhoseResultReceiptIsMissing(t *testing.T, acknowledge 
 }
 
 func TestACPDispatcherReleasesTaskHoldWhenResultReceiptIsRestored(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, receipt, digest := settlingTaskWithReceipt(t, fixture)
@@ -191,6 +193,7 @@ func TestACPDispatcherReleasesTaskHoldWhenResultReceiptIsRestored(t *testing.T) 
 }
 
 func TestACPDispatcherHoldsSettlingTaskWhoseResultReceiptConflicts(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, receipt, digest := settlingTaskWithReceipt(t, fixture)
@@ -217,6 +220,7 @@ func TestACPDispatcherHoldsSettlingTaskWhoseResultReceiptConflicts(t *testing.T)
 }
 
 func TestACPDispatcherHoldsSettlingTaskWhoseReceiptNamesAnotherTask(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		rebind func(*store.PromptResultReceipt)
@@ -244,6 +248,7 @@ func TestACPDispatcherHoldsSettlingTaskWhoseReceiptNamesAnotherTask(t *testing.T
 }
 
 func TestACPDispatcherHoldsJournaledCompletionWhoseResultReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, digest := settlingTaskWithReceipt(t, fixture)
@@ -291,6 +296,7 @@ func TestACPDispatcherHoldsJournaledCompletionWhoseResultReceiptIsMissing(t *tes
 }
 
 func TestACPDispatcherHoldsRestoredTaskWhoseResultReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, digest := settlingTaskWithReceipt(t, fixture)
@@ -326,6 +332,7 @@ func TestACPDispatcherHoldsRestoredTaskWhoseResultReceiptIsMissing(t *testing.T)
 }
 
 func TestACPDispatcherDoesNotHoldSettlingAttemptWithoutReceiptTransition(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionSettling)
 	defer fixture.close(t)
 	task := configureRecoveryJournalIdentity(t, fixture)
@@ -350,6 +357,7 @@ func TestACPDispatcherDoesNotHoldSettlingAttemptWithoutReceiptTransition(t *test
 }
 
 func TestTaskStorageRecordHoldIDIsStableAndSpecific(t *testing.T) {
+	t.Parallel()
 	hold := taskStorageRecordHold{
 		reason: corev1alpha1.StorageRecoveryMissingRecordReason, record: promptResultReceiptRecord,
 		key: "attempt-1", expected: "sha256:" + strings.Repeat("a", 64),

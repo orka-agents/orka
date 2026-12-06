@@ -45,6 +45,7 @@ func (c *delayedAgentRuntimeCleanupClient) Delete(_ context.Context, object clie
 }
 
 func TestAgentRuntimeCleanupDelayedWritePreservesReplacementOwner(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"runtime-finalizer", "secret-finalizer", "secret-delete"} {
 		t.Run(operation, func(t *testing.T) {
 			scheme := runtime.NewScheme()

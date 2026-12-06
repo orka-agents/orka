@@ -94,6 +94,7 @@ func (h *connectorTestHarness) inviteOutcome(id string) InviteResponse {
 }
 
 func TestInviteLinksTheInvitedPerson(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	status, invite := h.invite("Alice")
 	if status != http.StatusCreated || invite.UserCode != "ABCD-1234" || invite.State != InvitePending || !invite.AgentHost {
@@ -122,6 +123,7 @@ func TestInviteLinksTheInvitedPerson(t *testing.T) {
 }
 
 func TestInviteRefusesSomeoneElseOrAnOutsider(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		login    string
 		approved map[string]any
@@ -157,6 +159,7 @@ func TestInviteRefusesSomeoneElseOrAnOutsider(t *testing.T) {
 }
 
 func TestInviteRefusesAProviderChangedWhilePending(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	gh.onApprove = func() {
 		provider := &corev1alpha1.ConnectorProvider{}
@@ -179,6 +182,7 @@ func TestInviteRefusesAProviderChangedWhilePending(t *testing.T) {
 }
 
 func TestInviteRefusesAScopeChangeWhilePending(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	gh.onApprove = func() {
 		provider := &corev1alpha1.ConnectorProvider{}
@@ -209,6 +213,7 @@ func TestInviteRefusesAScopeChangeWhilePending(t *testing.T) {
 }
 
 func TestInviteRevokesWhenTheAppSecretIsGone(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	gh.onApprove = func() {
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "github-oauth", Namespace: connectorTestNamespace}}
@@ -226,6 +231,7 @@ func TestInviteRevokesWhenTheAppSecretIsGone(t *testing.T) {
 }
 
 func TestInvitesNeedHostCreation(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, nil)
 	h.handlers.githubSignIn.CreateHosts = false
 	if status, _ := h.invite("alice"); status != http.StatusNotImplemented {
@@ -237,6 +243,7 @@ func TestInvitesNeedHostCreation(t *testing.T) {
 }
 
 func TestInviteRevokesWhenLinkingStoresNothing(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	name := connectors.ConnectionName("github", githubauth.Issuer, signInTestUserID)
 	leaving := &corev1alpha1.Connection{
@@ -264,6 +271,7 @@ func TestInviteRevokesWhenLinkingStoresNothing(t *testing.T) {
 }
 
 func TestInviteRefusesAnAccountRenamedDuringItsChecks(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice_renamed", "expires_in": 28800})
 	_, invite := h.invite("alice")
 	if outcome := h.inviteOutcome(invite.ID); outcome.State != InviteRefused || outcome.Connection != "" {
@@ -275,6 +283,7 @@ func TestInviteRefusesAnAccountRenamedDuringItsChecks(t *testing.T) {
 }
 
 func TestInviteRefusesATokenWithoutAnExpiry(t *testing.T) {
+	t.Parallel()
 	for name, response := range map[string]map[string]any{
 		"no expiry":        {"access_token": "ghu_alice"},
 		"no refresh token": {"access_token": "ghu_alice", "expires_in": 28800},
@@ -300,6 +309,7 @@ func TestInviteRefusesATokenWithoutAnExpiry(t *testing.T) {
 }
 
 func TestInviteReportsARevocationThatFailed(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice"})
 	gh.revoked.mu.Lock()
 	gh.revoked.fail = true
@@ -312,6 +322,7 @@ func TestInviteReportsARevocationThatFailed(t *testing.T) {
 }
 
 func TestInviteRevokesWithTheIssuingAppAfterAnAppChange(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice"})
 	gh.onApprove = func() {
 		secret := &corev1.Secret{}
@@ -372,6 +383,7 @@ func inviteRevocationAPI(t *testing.T, wantSecret string, attempts *atomic.Int32
 }
 
 func TestInviteRevokesWithRotatedSecretAfterProviderChange(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{
 		"scopes", "host template", "secret reference", "secret reference with missing original",
 		"secret reference before provider readiness", "another app's secret reference",
@@ -466,6 +478,7 @@ func TestInviteRevokesWithRotatedSecretAfterProviderChange(t *testing.T) {
 }
 
 func TestInviteRevokesWithTheCreationSecretAfterASecretChange(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	gh.onApprove = func() {
 		secret := &corev1.Secret{}
@@ -488,6 +501,7 @@ func TestInviteRevokesWithTheCreationSecretAfterASecretChange(t *testing.T) {
 }
 
 func TestInviteForAWorkingLinkRevokesTheUnusedToken(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	_, first := h.invite("alice")
 	if outcome := h.inviteOutcome(first.ID); outcome.State != InviteAccepted {
@@ -510,6 +524,7 @@ func TestInviteForAWorkingLinkRevokesTheUnusedToken(t *testing.T) {
 }
 
 func TestInvitesReserveCapacityBeforeStartingTheDeviceFlow(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, nil)
 	for i := range maxPendingInvites {
 		if err := h.handlers.invites.add(&InviteResponse{ID: fmt.Sprint(i), State: InvitePending, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
@@ -525,6 +540,7 @@ func TestInvitesReserveCapacityBeforeStartingTheDeviceFlow(t *testing.T) {
 }
 
 func TestInviteAcceptsALinkCommittedButNotYetRecorded(t *testing.T) {
+	t.Parallel()
 	h, gh := newInviteHarness(t, map[string]any{"access_token": "ghu_alice", "refresh_token": "ghr_alice", "expires_in": 28800})
 	wantName := connectors.ConnectionName("github", githubauth.Issuer, signInTestUserID)
 	declined := &corev1alpha1.Connection{
@@ -561,6 +577,7 @@ func TestInviteAcceptsALinkCommittedButNotYetRecorded(t *testing.T) {
 }
 
 func TestInvitesNeedKubernetesCredentials(t *testing.T) {
+	t.Parallel()
 	h, _ := newInviteHarness(t, nil)
 	for _, identity := range []*UserInfo{
 		{AuthType: AuthTypeOIDC, Issuer: connectorTestIssuer, Subject: "alice", Namespace: connectorTestNamespace},

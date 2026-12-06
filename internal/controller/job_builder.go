@@ -39,6 +39,7 @@ import (
 	"github.com/orka-agents/orka/internal/aitools"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/executionmode"
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/taskmeta"
@@ -123,6 +124,7 @@ type JobBuilder struct {
 	OutboundAccessTrustedGatewayServices       string
 	OutboundAccessTrustedTokenEndpointServices string
 	EnableTelemetry                            bool
+	ClusterCapabilities                        k8scaps.Capabilities
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -501,7 +503,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 			},
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit: new(int32(0)),
+			BackoffLimit:     new(int32(0)),
+			PodFailurePolicy: taskPodFailurePolicy(validationTask),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: map[string]string{
@@ -513,6 +516,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           b.workerServiceAccountForTask(task),
 					AutomountServiceAccountToken: workerAutomountServiceAccountToken(task),
+					HostUsers:                    b.podHostUsers(validationTask),
 					SecurityContext:              b.buildPodSecurityContext(),
 					Containers: []corev1.Container{
 						container,
@@ -608,8 +612,45 @@ func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, tas
 	return nil
 }
 
+func taskPodFailurePolicy(validationTask bool) *batchv1.PodFailurePolicy {
+	if validationTask {
+		return nil
+	}
+	return defaultDisruptionIgnoringPodFailurePolicy()
+}
+
+func defaultDisruptionIgnoringPodFailurePolicy() *batchv1.PodFailurePolicy {
+	return &batchv1.PodFailurePolicy{
+		Rules: []batchv1.PodFailurePolicyRule{
+			{
+				Action: batchv1.PodFailurePolicyActionIgnore,
+				OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{
+					{
+						Type:   corev1.DisruptionTarget,
+						Status: corev1.ConditionTrue,
+					},
+				},
+			},
+			{
+				Action: batchv1.PodFailurePolicyActionFailJob,
+				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+					Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn,
+					Values:   []int32{0},
+				},
+			},
+		},
+	}
+}
+
+func (b *JobBuilder) podHostUsers(validationTask bool) *bool {
+	if validationTask || !b.ClusterCapabilities.PodUserNamespaces {
+		return nil
+	}
+	return new(false)
+}
+
 func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
-	return &corev1.PodSecurityContext{
+	sc := &corev1.PodSecurityContext{
 		RunAsNonRoot: new(true),
 		RunAsUser:    new(int64(1000)),
 		RunAsGroup:   new(int64(1000)),
@@ -618,6 +659,10 @@ func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
 			Type: corev1.SeccompProfileTypeRuntimeDefault,
 		},
 	}
+	if b.ClusterCapabilities.SupplementalGroupsStrict {
+		sc.SupplementalGroupsPolicy = new(corev1.SupplementalGroupsPolicyStrict)
+	}
+	return sc
 }
 
 func (b *JobBuilder) buildContainerSecurityContext() *corev1.SecurityContext {
@@ -863,6 +908,12 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 		if opts.AISoul != nil {
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
+		}
+		if b.ClusterCapabilities.SupplementalGroupsStrict {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
+		}
+		if b.ClusterCapabilities.PodUserNamespaces {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesHostUsers, "false")
 		}
 	}
 
@@ -1284,6 +1335,10 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 		envVars = append(envVars, corev1.EnvVar{Name: workerenv.CoordinationEnabled, Value: scheduledRunLabelValue})
 	}
 
+	relay := map[string]workerenv.ProviderRelayTarget{}
+	if providerCRD != nil && providerCRD.UsesKeylessAuth() {
+		relay[workerenv.ProviderRelayPrimary] = providerRelayTarget(providerCRD)
+	}
 	if agent != nil && agent.Spec.Model != nil && len(agent.Spec.Model.Fallbacks) > 0 {
 		envVars = append(envVars, corev1.EnvVar{
 			Name:  workerenv.AIFallbackCount,
@@ -1310,10 +1365,35 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 			}
 			envVars = append(envVars, fallbackEnv.EnvVars(i)...)
 			envVars = setControllerEnvValue(envVars, deploymentKey, fallbackEnv.AzureDeploymentName)
+			if fbProvider.UsesKeylessAuth() {
+				relay[workerenv.ProviderRelayFallback(i)] = providerRelayTarget(fbProvider)
+			}
 		}
 	}
+	relayValue, err := workerenv.EncodeProviderRelay(relay)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode the provider relay: %w", err)
+	}
+	envVars = setControllerEnvValue(envVars, workerenv.AIProviderRelay, relayValue)
 
 	return envVars, nil
+}
+
+func providerRelayTarget(provider *corev1alpha1.Provider) workerenv.ProviderRelayTarget {
+	return workerenv.ProviderRelayTarget{Namespace: provider.Namespace, Name: provider.Name, UID: string(provider.UID)}
+}
+
+func jobProviderRelaySlots(job *batchv1.Job) map[string]workerenv.ProviderRelayTarget {
+	if job == nil || len(job.Spec.Template.Spec.Containers) == 0 {
+		return nil
+	}
+	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == workerenv.AIProviderRelay {
+			slots, _ := workerenv.ParseProviderRelay(env.Value)
+			return slots
+		}
+	}
+	return nil
 }
 
 func (b *JobBuilder) addTransactionTokenSecret(job *batchv1.Job, task *corev1alpha1.Task) {
@@ -1418,7 +1498,7 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 	allowDirectSecretMounts := b.directSecretMountsAllowed(task)
 	allowTaskSecretMount := b.taskSecretMountsAllowed(task, secretUseGranted)
 
-	if allowDirectProviderSecrets && provider != nil {
+	if allowDirectProviderSecrets && provider != nil && provider.Spec.SecretRef != nil {
 		secretName := provider.Spec.SecretRef.Name
 		secretKey := provider.Spec.SecretRef.Key
 		if secretKey == "" {
@@ -1458,12 +1538,16 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 	}
 
 	if allowDirectProviderSecrets && agentHasFallbackProviders(agent) {
+		relayed := jobProviderRelaySlots(job)
 		for i, fb := range agent.Spec.Model.Fallbacks {
+			if _, ok := relayed[workerenv.ProviderRelayFallback(i)]; ok {
+				continue
+			}
 			fbProvider := &corev1alpha1.Provider{}
 			if err := b.Get(ctx, client.ObjectKey{
 				Namespace: task.Namespace,
 				Name:      fb.ProviderRef,
-			}, fbProvider); err != nil {
+			}, fbProvider); err != nil || fbProvider.Spec.SecretRef == nil {
 				continue
 			}
 			secretName := fbProvider.Spec.SecretRef.Name

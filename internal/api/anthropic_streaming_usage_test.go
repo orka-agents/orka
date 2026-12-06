@@ -25,6 +25,7 @@ import (
 )
 
 func TestAnthropicStreamingProxyReportsInputUsage(t *testing.T) {
+	t.Parallel()
 	count := func(value int64) *int64 { return &value }
 	tests := []struct {
 		name   string
@@ -109,6 +110,7 @@ func TestAnthropicStreamingProxyReportsInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingFallbackReportsInputUsage(t *testing.T) {
+	t.Parallel()
 	zero := int64(0)
 	tests := []struct {
 		name     string
@@ -143,6 +145,7 @@ func TestAnthropicStreamingFallbackReportsInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingToolLoopReportsCumulativeInputUsage(t *testing.T) {
+	t.Parallel()
 	count := func(value int64) *int64 { return &value }
 	tests := []struct {
 		name          string
@@ -274,6 +277,7 @@ func TestAnthropicStreamingToolLoopReportsCumulativeInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingToolLoopRejectsOutOfRangeTotals(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"input", "output", "cache read", "cache write"} {
 		for _, fallback := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fallback=%t", field, fallback), func(t *testing.T) {

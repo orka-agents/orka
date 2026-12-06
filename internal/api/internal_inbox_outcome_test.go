@@ -68,6 +68,7 @@ func requireInboxContents(t *testing.T, body string, want ...string) {
 }
 
 func TestInternalConsumingInboxAnswersUnknownOutcomeWithoutRetryHint(t *testing.T) {
+	t.Parallel()
 	app, injector := inboxOutcomeApp(t, 10*time.Second)
 	consume := storagefault.Match{Methods: []string{"ConsumeMessages"}}
 	refused := injector.Inject(storagefault.Fault{
@@ -89,6 +90,7 @@ func TestInternalConsumingInboxAnswersUnknownOutcomeWithoutRetryHint(t *testing.
 }
 
 func TestInternalConsumingInboxAnswersUnavailableWithRetryHint(t *testing.T) {
+	t.Parallel()
 	app, injector := inboxOutcomeApp(t, time.Second)
 	unavailable := injector.Inject(storagefault.Fault{
 		Match:  storagefault.Match{Methods: []string{"ConsumeMessages"}},

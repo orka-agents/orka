@@ -12,6 +12,7 @@ import (
 )
 
 func TestExecutionEventProviderModelPublicCopies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, provider, model string
 		benign                bool
@@ -65,6 +66,7 @@ func TestExecutionEventProviderModelPublicCopies(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryAfterReopen(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	journal, state := newProviderHistoryJournal(t, fragment, "")
 	appendModelHistoryAccepted(t, state, true)
@@ -86,6 +88,7 @@ func TestExecutionEventProviderHistoryAfterReopen(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryAcrossRecords(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{"usage", "completed", "stream-failure", "terminal-usage", "settlement-cancelled"} {
 		t.Run(kind, func(t *testing.T) {

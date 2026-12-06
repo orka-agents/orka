@@ -1094,7 +1094,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 		Branch:           pr.HeadBranch,
 	}
 	if err := r.Store.CreateRepairJob(ctx, job); err != nil {
-		if !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if !store.IsDuplicateCreate(err) {
 			return 0, ciInput, err
 		}
 		existing, getErr := r.Store.GetRepairJob(ctx, monitor.Namespace, job.ID)
