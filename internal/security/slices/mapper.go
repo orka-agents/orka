@@ -18,6 +18,8 @@ import (
 
 const (
 	riskLevelMedium        = "medium"
+	confidenceHigh         = "high"
+	titleDirRoot           = "root"
 	familyProcessExecution = "process-execution"
 	familyService          = "service"
 	familySupplyChain      = "supply-chain"
@@ -373,7 +375,7 @@ func addRustSlices(builder *sliceBuilder, files []repoFile) {
 		}
 		crateDir := nearestParentDir(file.Dir, crateRoots)
 		if crateDir == "" {
-			crateDir = file.Dir
+			continue
 		}
 		byCrate[crateDir] = append(byCrate[crateDir], file)
 	}
@@ -427,7 +429,7 @@ func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFi
 	tests := []store.ReviewSliceTest{}
 	testCmd := "cargo test"
 	if crateDir != "." {
-		testCmd = "cargo test --manifest-path " + path.Join(crateDir, cargoTomlFile)
+		testCmd = "cargo test --manifest-path " + shellSingleQuote(path.Join(crateDir, cargoTomlFile))
 	}
 	for _, file := range crateFiles {
 		if isRustTestFile(crateDir, file) {
@@ -454,7 +456,7 @@ func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFi
 	}
 	titleDir := crateDir
 	if titleDir == "." {
-		titleDir = "root"
+		titleDir = titleDirRoot
 	}
 	builder.add(store.ReviewSlice{
 		Source:          "deterministic-rust-crate",
@@ -467,20 +469,28 @@ func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFi
 		Tests:           dedupeTests(tests),
 		Tags:            []string{"language:rust", "project-root:" + crateDir},
 		TrustBoundaries: rustTrustBoundaries(crateFiles),
-		Confidence:      "high",
+		Confidence:      confidenceHigh,
 	})
+}
+
+func shellSingleQuote(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r'\"\\$`!&|;()<>*?[]{}~#") {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func rustTrustBoundaries(files []repoFile) []string {
 	boundaries := map[string]struct{}{}
 	for _, file := range files {
 		lower := strings.ToLower(file.Path)
-		switch {
-		case strings.Contains(lower, "hypervisor"), strings.Contains(lower, "sandbox"), strings.Contains(lower, "guest"), strings.Contains(lower, "vm"):
+		if strings.Contains(lower, "hypervisor") || strings.Contains(lower, "sandbox") || strings.Contains(lower, "guest") || strings.Contains(lower, "vm") {
 			boundaries["isolation"] = struct{}{}
-		case strings.Contains(lower, "ffi"), strings.Contains(lower, "unsafe"), strings.Contains(lower, "mem"), strings.Contains(lower, "snapshot"):
+		}
+		if strings.Contains(lower, "ffi") || strings.Contains(lower, "unsafe") || strings.Contains(lower, "mem") || strings.Contains(lower, "snapshot") {
 			boundaries["memory-safety"] = struct{}{}
-		case strings.Contains(lower, "api"), strings.Contains(lower, "http"), strings.Contains(lower, "net"):
+		}
+		if strings.Contains(lower, "api") || strings.Contains(lower, "http") || strings.Contains(lower, "net") {
 			boundaries["network"] = struct{}{}
 		}
 	}
@@ -488,6 +498,7 @@ func rustTrustBoundaries(files []repoFile) []string {
 	for boundary := range boundaries {
 		out = append(out, boundary)
 	}
+	sort.Strings(out)
 	return out
 }
 
@@ -516,7 +527,7 @@ func addGoSlices(builder *sliceBuilder, files []repoFile) {
 		}
 		titleDir := dir
 		if titleDir == "." {
-			titleDir = "root"
+			titleDir = titleDirRoot
 		}
 		builder.add(store.ReviewSlice{
 			Source:          "deterministic-go-package",
@@ -529,7 +540,7 @@ func addGoSlices(builder *sliceBuilder, files []repoFile) {
 			Tests:           dedupeTests(tests),
 			Tags:            []string{"language:go", "project-root:."},
 			TrustBoundaries: goTrustBoundaries(dirFiles),
-			Confidence:      "high",
+			Confidence:      confidenceHigh,
 		})
 	}
 }
@@ -599,7 +610,7 @@ func addNodeSlices(builder *sliceBuilder, root string, files []repoFile) {
 		}
 		titleDir := file.Dir
 		if titleDir == "." {
-			titleDir = "root"
+			titleDir = titleDirRoot
 		}
 		builder.add(store.ReviewSlice{
 			Source:          "deterministic-node-package",
@@ -756,7 +767,7 @@ func addWorkflowAndScriptSlices(builder *sliceBuilder, files []repoFile) {
 			OwnedFiles:      workflows,
 			Tags:            []string{"workflow", "ci-cd"},
 			TrustBoundaries: []string{familyProcessExecution, familySupplyChain},
-			Confidence:      "high",
+			Confidence:      confidenceHigh,
 		})
 	}
 	if len(scripts) > 0 {

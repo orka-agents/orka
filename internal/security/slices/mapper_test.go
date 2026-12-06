@@ -176,6 +176,44 @@ func TestMapRepositoryBoundsLargeReviewSlices(t *testing.T) {
 	}
 }
 
+func TestMapRepositoryRustCrateEdgeCases(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "orphan/lib.rs", "pub fn orphan() {}\n")
+	writeFile(t, root, "crates/my sandbox/Cargo.toml", "[package]\nname = \"my-sandbox\"\n")
+	writeFile(t, root, "crates/my sandbox/src/mem/http.rs", "pub fn serve() {}\n")
+	writeFile(t, root, "crates/my sandbox/tests/integration.rs", "#[test] fn ok() {}\n")
+
+	got, err := MapRepository(root, MapperOptions{RepositoryScan: "repo"})
+	if err != nil {
+		t.Fatalf("MapRepository() error = %v", err)
+	}
+
+	var foundSpaceCrate bool
+	for _, reviewSlice := range got {
+		if reviewSlice.Source == "deterministic-rust-crate" {
+			for _, f := range reviewSlice.OwnedFiles {
+				if f.Path == "orphan/lib.rs" {
+					t.Fatalf("orphan/lib.rs without Cargo.toml should not produce deterministic-rust-crate slice")
+				}
+			}
+		}
+		if reviewSlice.Source == "deterministic-rust-crate" && reviewSlice.Title == "Rust crate crates/my sandbox" {
+			foundSpaceCrate = true
+			if len(reviewSlice.Tests) != 1 || reviewSlice.Tests[0].Command != "cargo test --manifest-path 'crates/my sandbox/Cargo.toml'" {
+				t.Fatalf("tests = %#v, want shell-quoted manifest path", reviewSlice.Tests)
+			}
+			for _, want := range []string{"isolation", "memory-safety", "network"} {
+				if !slices.Contains(reviewSlice.TrustBoundaries, want) {
+					t.Fatalf("TrustBoundaries = %#v, missing %q", reviewSlice.TrustBoundaries, want)
+				}
+			}
+		}
+	}
+	if !foundSpaceCrate {
+		t.Fatalf("expected Rust crate slice for crates/my sandbox in %#v", got)
+	}
+}
+
 func writeFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	fullPath := filepath.Join(root, filepath.FromSlash(rel))
