@@ -75,6 +75,12 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
 		return acpPublicationResult{}, fmt.Errorf("non-empty workspace publication requires intent=write")
 	}
+	capabilityCtx, cancelCapability := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
+	prPresentation, err := d.pullRequestPresentationCapability(capabilityCtx, task)
+	cancelCapability()
+	if err != nil {
+		return acpPublicationResult{}, err
+	}
 	if delta.Artifact == nil || !delta.PublicationSafe || !delta.NoFollowVerified {
 		return acpPublicationResult{}, fmt.Errorf("workspace delta is not publication-safe")
 	}
@@ -88,10 +94,6 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	deliveryCtx, cancelDelivery := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
 	defer cancelDelivery()
 	ctx = deliveryCtx
-	prPresentation, err := d.pullRequestPresentationCapability(ctx, task)
-	if err != nil {
-		return acpPublicationResult{}, err
-	}
 	if workspace.PublicationCredentialRef == nil || strings.TrimSpace(workspace.PublicationCredentialRef.Name) == "" {
 		return acpPublicationResult{}, &acpDeliveryError{
 			state: corev1alpha1.TaskDeliveryStateCredentialBlocked, outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
