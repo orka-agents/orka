@@ -63,12 +63,15 @@ type SARIFResult struct {
 	Level               string             `json:"level"`
 	Message             SARIFMessageText   `json:"message"`
 	Locations           []SARIFLocation    `json:"locations,omitempty"`
+	RelatedLocations    []SARIFLocation    `json:"relatedLocations,omitempty"`
 	Suppressions        []SARIFSuppression `json:"suppressions,omitempty"`
 	PartialFingerprints map[string]string  `json:"partialFingerprints,omitempty"`
 	Properties          map[string]any     `json:"properties,omitempty"`
 }
 
 type SARIFLocation struct {
+	ID               int                   `json:"id,omitempty"`
+	Message          *SARIFMessageText     `json:"message,omitempty"`
 	PhysicalLocation SARIFPhysicalLocation `json:"physicalLocation"`
 }
 
@@ -140,8 +143,12 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 		if fp := strings.TrimSpace(finding.Fingerprint); fp != "" {
 			result.PartialFingerprints = map[string]string{"orkaFingerprint": fp}
 		}
-		if locs := sarifLocations(finding); len(locs) > 0 {
-			result.Locations = locs
+		primaryLocs, relatedLocs := sarifLocations(finding)
+		if len(primaryLocs) > 0 {
+			result.Locations = primaryLocs
+		}
+		if len(relatedLocs) > 0 {
+			result.RelatedLocations = relatedLocs
 		}
 		results = append(results, result)
 	}
@@ -214,23 +221,51 @@ func sarifLevel(severity string) string {
 	}
 }
 
-func sarifRelativeURI(repoPath string) string {
-	parts := strings.Split(strings.TrimSpace(repoPath), "/")
+func sarifSafeRelativeURI(repoPath string) (string, bool) {
+	trimmed := strings.TrimSpace(repoPath)
+	if trimmed == "" || LooksLikeSecret(trimmed) || redact.SensitiveText(trimmed) != trimmed {
+		return "", false
+	}
+	parts := strings.Split(trimmed, "/")
 	for i := range parts {
 		parts[i] = strings.ReplaceAll(url.PathEscape(parts[i]), ":", "%3A")
 	}
-	return strings.Join(parts, "/")
+	return strings.Join(parts, "/"), true
 }
 
-func sarifLocations(finding store.Finding) []SARIFLocation {
-	locs := make([]SARIFLocation, 0, max(1, len(finding.Evidence)))
+func sarifLocationPriority(ref store.FindingEvidenceRef, finding store.Finding) int {
+	switch strings.ToLower(strings.TrimSpace(ref.Role)) {
+	case "root_control":
+		return 0
+	case "sink":
+		return 1
+	}
+	if strings.TrimSpace(finding.FilePath) != "" &&
+		strings.TrimSpace(ref.Path) == strings.TrimSpace(finding.FilePath) &&
+		(finding.Line <= 0 || ref.StartLine == finding.Line) {
+		return 2
+	}
+	return 3
+}
+
+func sarifLocations(finding store.Finding) ([]SARIFLocation, []SARIFLocation) {
+	type candidate struct {
+		loc      SARIFLocation
+		role     string
+		priority int
+	}
+	candidates := make([]candidate, 0, len(finding.Evidence))
 	for _, ref := range finding.Evidence {
-		if ref.Kind != "file" || strings.TrimSpace(ref.Path) == "" {
+		if ref.Kind != "file" {
+			continue
+		}
+		uri, ok := sarifSafeRelativeURI(ref.Path)
+		if !ok {
 			continue
 		}
 		loc := SARIFLocation{
 			PhysicalLocation: SARIFPhysicalLocation{
-				ArtifactLocation: SARIFArtifactLocation{URI: sarifRelativeURI(ref.Path)},
+				ArtifactLocation: SARIFArtifactLocation{URI: uri},
 			},
 		}
 		if ref.StartLine > 0 {
@@ -240,20 +275,51 @@ func sarifLocations(finding store.Finding) []SARIFLocation {
 			}
 			loc.PhysicalLocation.Region = region
 		}
-		locs = append(locs, loc)
+		candidates = append(candidates, candidate{
+			loc:      loc,
+			role:     strings.TrimSpace(ref.Role),
+			priority: sarifLocationPriority(ref, finding),
+		})
 	}
-	if len(locs) == 0 && strings.TrimSpace(finding.FilePath) != "" {
-		loc := SARIFLocation{
-			PhysicalLocation: SARIFPhysicalLocation{
-				ArtifactLocation: SARIFArtifactLocation{URI: sarifRelativeURI(finding.FilePath)},
-			},
+	if len(candidates) == 0 {
+		if uri, ok := sarifSafeRelativeURI(finding.FilePath); ok {
+			loc := SARIFLocation{
+				PhysicalLocation: SARIFPhysicalLocation{
+					ArtifactLocation: SARIFArtifactLocation{URI: uri},
+				},
+			}
+			if finding.Line > 0 {
+				loc.PhysicalLocation.Region = &SARIFRegion{StartLine: finding.Line}
+			}
+			return []SARIFLocation{loc}, nil
 		}
-		if finding.Line > 0 {
-			loc.PhysicalLocation.Region = &SARIFRegion{StartLine: finding.Line}
-		}
-		locs = append(locs, loc)
+		return nil, nil
 	}
-	return locs
+	primaryIdx := 0
+	for i := 1; i < len(candidates); i++ {
+		if candidates[i].priority < candidates[primaryIdx].priority {
+			primaryIdx = i
+		}
+	}
+	primary := []SARIFLocation{candidates[primaryIdx].loc}
+	if len(candidates) == 1 {
+		return primary, nil
+	}
+	related := make([]SARIFLocation, 0, len(candidates)-1)
+	nextID := 1
+	for i, cand := range candidates {
+		if i == primaryIdx {
+			continue
+		}
+		loc := cand.loc
+		loc.ID = nextID
+		nextID++
+		if cand.role != "" {
+			loc.Message = &SARIFMessageText{Text: redact.SensitiveText(cand.role)}
+		}
+		related = append(related, loc)
+	}
+	return primary, related
 }
 
 type GateResult struct {
