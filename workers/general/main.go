@@ -45,7 +45,7 @@ func main() {
 }
 
 func generalWorkerExitCode(err error) int {
-	if errors.Is(err, errValidationCommandUnavailable) {
+	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
 	}
 	return 1
@@ -61,6 +61,9 @@ func run() (err error) {
 
 	if len(os.Args) > 1 && os.Args[1] == "--prepare-workspace-only" {
 		return prepareWorkspace(ctx)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--apply-workspace-delta" {
+		return applyWorkspaceDeltaInit(ctx, os.Args[2:])
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--materialize-validation-command" {
 		return materializeValidationCommand(os.Args[2:])

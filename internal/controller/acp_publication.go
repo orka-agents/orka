@@ -85,6 +85,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if delta.Artifact == nil || !delta.PublicationSafe || !delta.NoFollowVerified {
 		return acpPublicationResult{}, fmt.Errorf("workspace delta is not publication-safe")
 	}
+	if err := d.validateSecurityPatchDeltaBeforePublication(ctx, task, baseline, delta); err != nil {
+		return acpPublicationResult{}, err
+	}
 	relativeRoot := strings.TrimSpace(workspace.SubPath)
 	if delta.RelativeRoot != relativeRoot {
 		return acpPublicationResult{}, fmt.Errorf("workspace delta relative root does not match the Task workspace subpath")

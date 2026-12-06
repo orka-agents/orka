@@ -35,13 +35,17 @@ const (
 	repositoryMonitorValidationNetworkSandboxVolume   = "validation-network-sandbox"
 	repositoryMonitorValidationCommandSourceVolume    = "validation-command-source"
 	repositoryMonitorValidationCommandVolume          = "validation-command"
+	repositoryMonitorValidationDeltaCapabilityVolume  = "validation-delta-capability"
 	repositoryMonitorValidationNetworkProbeContainer  = "probe-validation-network-access"
 	repositoryMonitorValidationCommandContainer       = "materialize-validation-command"
+	repositoryMonitorValidationDeltaApplyContainer    = "apply-workspace-delta"
 	repositoryMonitorValidationNetworkGateContainer   = "await-validation-network-policy"
 	repositoryMonitorValidationNetworkGateMount       = "/var/run/orka/validation-network"
 	repositoryMonitorValidationNetworkSandboxMount    = "/var/run/orka/validation-sandbox"
 	repositoryMonitorValidationCommandSourceMount     = "/var/run/orka/validation-command-source"
 	repositoryMonitorValidationCommandMount           = "/var/run/orka/validation-command"
+	repositoryMonitorValidationDeltaCapabilityMount   = "/var/run/orka/validation-delta-capability"
+	repositoryMonitorValidationDeltaCapabilityKey     = "capability"
 	repositoryMonitorValidationNetworkSandboxBinary   = "worker"
 	repositoryMonitorValidationCommandFile            = "command"
 	repositoryMonitorValidationNetworkGateKey         = "ready"
@@ -49,6 +53,7 @@ const (
 	repositoryMonitorValidationNetworkGateReady       = "true"
 	repositoryMonitorValidationNetworkProbeWorkerMode = "--wait-for-validation-network-access"
 	repositoryMonitorValidationCommandWorkerMode      = "--materialize-validation-command"
+	repositoryMonitorValidationDeltaApplyWorkerMode   = "--apply-workspace-delta"
 	repositoryMonitorValidationNetworkGateWorkerMode  = "--wait-for-validation-network-policy"
 	repositoryMonitorValidationSandboxWorkerMode      = "--run-validation-network-sandbox"
 	repositoryMonitorValidationWorkerContainer        = "worker"
@@ -701,6 +706,7 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 	}
 	foundWorkspace := false
 	foundCommand := false
+	foundDelta := false
 	foundProbe := false
 	for i := range pod.Spec.InitContainers {
 		switch pod.Spec.InitContainers[i].Name {
@@ -708,6 +714,8 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 			foundWorkspace = true
 		case repositoryMonitorValidationCommandContainer:
 			foundCommand = true
+		case repositoryMonitorValidationDeltaApplyContainer:
+			foundDelta = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			foundProbe = true
 		}
@@ -724,6 +732,7 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 
 	workspacePrepared := false
 	commandMaterialized := !requireCommandMaterializer
+	deltaApplied := !foundDelta
 	networkBaselineEstablished := false
 	for i := range pod.Status.InitContainerStatuses {
 		status := &pod.Status.InitContainerStatuses[i]
@@ -735,9 +744,11 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 			workspacePrepared = true
 		case repositoryMonitorValidationCommandContainer:
 			commandMaterialized = true
+		case repositoryMonitorValidationDeltaApplyContainer:
+			deltaApplied = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			networkBaselineEstablished = true
 		}
 	}
-	return workspacePrepared && commandMaterialized && networkBaselineEstablished, nil
+	return workspacePrepared && commandMaterialized && deltaApplied && networkBaselineEstablished, nil
 }

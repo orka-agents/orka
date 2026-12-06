@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/orka-agents/orka/internal/artifactcap"
+	"github.com/orka-agents/orka/internal/workspacedelta"
+)
+
+func TestApplyWorkspaceDeltaInitDownloadsVerifiesAndApplies(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "app.go"), []byte("package app\nconst ok = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := workspacedelta.CaptureContext(ctx, src, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "app.go"), []byte("package app\nconst ok = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	built, err := workspacedelta.BuildWithLimitsContext(
+		ctx,
+		before,
+		src,
+		workspacedelta.IntentWrite,
+		workspacedelta.BuildLimits{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantPath, err := artifactcap.ObjectPath(built.ArtifactDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantCapability = "cap-token-123"
+	const wantReqDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != wantPath {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get(artifactcap.CapabilityHeader) != wantCapability ||
+			r.Header.Get(artifactcap.RequestDigestHeader) != wantReqDigest ||
+			r.Header.Get(artifactcap.MediaTypeHeader) != artifactcap.MediaTypeWorkspaceDelta {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", artifactcap.MediaTypeWorkspaceDelta)
+		w.Header().Set("Content-Length", strconv.Itoa(len(built.Artifact)))
+		w.Header().Set(artifactcap.ObjectDigestHeader, built.ArtifactDigest)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(built.Artifact)
+	}))
+	defer server.Close()
+
+	capFile := filepath.Join(t.TempDir(), "cap")
+	if err := os.WriteFile(capFile, []byte(wantCapability), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(applyDeltaArtifactAPIURLEnv, server.URL)
+	t.Setenv(applyDeltaObjectDigestEnv, built.ArtifactDigest)
+	t.Setenv(applyDeltaRequestDigestEnv, wantReqDigest)
+	t.Setenv(applyDeltaContentLengthEnv, strconv.Itoa(len(built.Artifact)))
+	t.Setenv(applyDeltaCapabilityFileEnv, capFile)
+	t.Setenv(applyDeltaRelativeRootEnv, "")
+
+	dst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dst, "app.go"), []byte("package app\nconst ok = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyWorkspaceDeltaInit(ctx, []string{dst}); err != nil {
+		t.Fatalf("applyWorkspaceDeltaInit() error = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "package app\nconst ok = true\n" {
+		t.Fatalf("app.go = %q, want updated content", string(got))
+	}
+}
+
+func TestApplyWorkspaceDeltaInitFailsUnavailableOnDigestMismatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", artifactcap.MediaTypeWorkspaceDelta)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("corrupt"))
+	}))
+	defer server.Close()
+
+	capFile := filepath.Join(t.TempDir(), "cap")
+	if err := os.WriteFile(capFile, []byte("cap"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(applyDeltaArtifactAPIURLEnv, server.URL)
+	t.Setenv(applyDeltaObjectDigestEnv, "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+	t.Setenv(applyDeltaRequestDigestEnv, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	t.Setenv(applyDeltaContentLengthEnv, "7")
+	t.Setenv(applyDeltaCapabilityFileEnv, capFile)
+
+	err := applyWorkspaceDeltaInit(context.Background(), []string{t.TempDir()})
+	if err == nil {
+		t.Fatal("expected error on digest mismatch")
+	}
+	if code := generalWorkerExitCode(err); code != 125 {
+		t.Fatalf("generalWorkerExitCode() = %d, want 125", code)
+	}
+}
