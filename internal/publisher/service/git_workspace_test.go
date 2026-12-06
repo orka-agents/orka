@@ -367,6 +367,26 @@ func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "invalid_request") {
 		t.Fatalf("PrepareWorkspace(nested .gitmodules) error = %v, want invalid_request error", err)
 	}
+
+	if err := os.Remove(filepath.Join(nestedDir, ".gitmodules")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "rm", "-q", "vendor/.gitmodules")
+	if err := os.WriteFile(filepath.Join(repository.seed, ".GITMODULES"), []byte("upper"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", ".GITMODULES")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add uppercase gitmodules")
+	upperOID := strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	_, err = fixture.client.PrepareWorkspace(context.Background(), WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-upper-gitmodules", TaskID: "task-upper-gitmodules"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: upperOID,
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("PrepareWorkspace(.GITMODULES) error = %v, want invalid_request error", err)
+	}
 }
 
 func syntheticGitBlobBatch(

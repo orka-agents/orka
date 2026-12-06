@@ -213,7 +213,7 @@ func validateObjectID(value string) error {
 }
 
 func isRootGitmodulesPath(value string) bool {
-	return strings.EqualFold(value, ".gitmodules")
+	return value == ".gitmodules"
 }
 
 func validateWorkspacePath(value string, maxBytes int) error {
