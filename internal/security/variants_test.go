@@ -46,6 +46,16 @@ func TestBuildVariantInvestigation(t *testing.T) {
 		t.Fatal("expected BuildVariantInvestigation to reject credential-shaped text")
 	}
 
+	multilineSecretFinding := &store.Finding{
+		ID:        "fnd_multiline_secret",
+		Title:     "Config exposure",
+		RootCause: "prose header\napiKey: |\n  super-secret-multiline-key-value-1234567890",
+		FilePath:  "internal/api/config.go",
+	}
+	if _, ok := BuildVariantInvestigation(multilineSecretFinding); ok {
+		t.Fatal("expected BuildVariantInvestigation to reject multiline YAML secret block before singleLine folding")
+	}
+
 	longFinding := &store.Finding{
 		ID:        "fnd_long",
 		Title:     strings.Repeat("A", 3000),

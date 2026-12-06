@@ -36,7 +36,8 @@ func BuildVariantInvestigation(finding *store.Finding) (SecurityInvestigation, b
 	}
 	category := singleLine(finding.Category)
 	rootCause := singleLine(finding.RootCause)
-	if LooksLikeSecret(title) || LooksLikeSecret(category) || LooksLikeSecret(rootCause) || LooksLikeSecret(finding.FilePath) {
+	if LooksLikeSecret(finding.Title) || LooksLikeSecret(finding.Category) || LooksLikeSecret(finding.RootCause) ||
+		LooksLikeSecret(title) || LooksLikeSecret(category) || LooksLikeSecret(rootCause) || LooksLikeSecret(finding.FilePath) {
 		return SecurityInvestigation{}, false
 	}
 	shortTitle := truncateUTF8(title, maxVariantTitleBytes)
