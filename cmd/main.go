@@ -2614,6 +2614,7 @@ func main() {
 		AgentExecutionSnapshots: agentExecutionSnapshotStore,
 		ExecutionEvents:         appStorage,
 		PromptLeases:            acpPromptLeases,
+		ValidationRefusals:      appStorage,
 		KubeClient:              kubeClient, Registry: acpMCPRegistry,
 		OutboundAccess: outboundAccessResolver, TransactionExchange: brokeredTransactionExchange,
 		Connections:                      outboundAccessResolver.Connections,

@@ -55,6 +55,7 @@ const (
 	repositoryMonitorValidationStatusPassed      = "passed"
 	repositoryMonitorValidationStatusFailed      = "failed"
 	repositoryMonitorValidationStatusUnavailable = "unavailable"
+	repositoryMonitorValidationStatusRefused     = "refused"
 	repositoryMonitorValidationEvidenceLimit     = 8192
 	repositoryMonitorValidationPurpose           = "repository-validation"
 	repositoryMonitorTaskCreatedBy               = "repository-monitor"
@@ -400,7 +401,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Evidence = "The validation task could not be created after its command was durably bound."
 			return result, false, nil
 		}
+		refusal, refusalErr := tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
+		if refusalErr != nil {
+			return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
+		}
 		result.TaskName = ""
+		if refusal != nil {
+			result.Status = repositoryMonitorValidationStatusRefused
+			result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
+			return result, false, nil
+		}
 		result.Evidence = "The reviewer did not run required validation."
 		return result, false, nil
 	} else if err != nil {
@@ -730,6 +740,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx co
 		parts = append(parts, fmt.Sprintf("Validation task ended in phase %s.", task.Status.Phase))
 	}
 	return boundRepositoryMonitorValidationEvidence(strings.Join(parts, "\n"))
+}
+
+func repositoryMonitorValidationRefusalEvidence(refusal *tools.RepositoryValidationRefusal) string {
+	evidence := fmt.Sprintf("run_validation was refused before a validation task was created (%s).", refusal.Code)
+	if refusal.Reason != "" {
+		evidence += " " + refusal.Reason
+	}
+	return boundRepositoryMonitorValidationEvidence(evidence)
 }
 
 func boundRepositoryMonitorValidationEvidence(value string) string {
