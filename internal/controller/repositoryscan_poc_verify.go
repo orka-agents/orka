@@ -474,25 +474,48 @@ func containerEnvValue(env []corev1.EnvVar, name string) (string, bool) {
 }
 
 func pocWorkerEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
-	if envVar.ValueFrom != nil {
+	if envVar.ValueFrom != nil || task == nil {
 		return false
 	}
+	ws := effectiveWorkspace(task)
 	switch envVar.Name {
 	case workerenv.TaskName:
-		return task != nil && envVar.Value == task.Name
+		return envVar.Value == task.Name
 	case workerenv.TaskNamespace:
-		return task != nil && envVar.Value == task.Namespace
+		return envVar.Value == task.Namespace
 	case workerenv.TaskUID:
-		return task != nil && envVar.Value == string(task.UID)
+		return envVar.Value == string(task.UID)
 	case workerenv.AITools, workerenv.GatewayReplyEnabled, workerenv.CoordinationEnabled,
 		workerenv.AutonomousMode, workerenv.ResolvedApprovals, workerenv.ApprovalRequiredTools,
 		workerenv.ConnectionBindings:
 		return envVar.Value == ""
-	case workerenv.ResultEndpoint, workerenv.ControllerURL,
-		workerenv.TraceParent, workerenv.TraceState,
-		workerenv.GitRepo, workerenv.GitBranch, workerenv.GitRef, workerenv.WorkspaceSubpath,
-		workerenv.TransactionCredentialAuthorizationEnforced, workerenv.TransactionCredentialReadScopes:
-		return true
+	case workerenv.ResultEndpoint:
+		suffix := fmt.Sprintf("/internal/v1/results/%s/%s", task.Namespace, task.Name)
+		return strings.HasSuffix(envVar.Value, suffix)
+	case workerenv.ControllerURL:
+		return envVar.Value != ""
+	case workerenv.TraceParent:
+		want := ""
+		if task.Annotations != nil {
+			want = task.Annotations[labels.AnnotationTraceParent]
+		}
+		return want != "" && envVar.Value == want
+	case workerenv.TraceState:
+		want := ""
+		if task.Annotations != nil {
+			want = task.Annotations[labels.AnnotationTraceState]
+		}
+		return want != "" && envVar.Value == want
+	case workerenv.GitRepo:
+		return ws != nil && ws.GitRepo != "" && envVar.Value == ws.GitRepo
+	case workerenv.GitBranch:
+		return ws != nil && ws.Branch != "" && envVar.Value == ws.Branch
+	case workerenv.GitRef:
+		return ws != nil && ws.Ref != "" && envVar.Value == ws.Ref
+	case workerenv.WorkspaceSubpath:
+		return ws != nil && ws.SubPath != "" && envVar.Value == ws.SubPath
+	case workerenv.TransactionCredentialAuthorizationEnforced:
+		return envVar.Value == "false" || (task.Spec.Transaction != nil && envVar.Value == repositoryMonitorValidationNetworkGateReady)
 	case "HOME":
 		return envVar.Value == workerHomePath
 	case workerenv.GitConfigCount:
@@ -651,6 +674,9 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context,
 		pod := &pods.Items[i]
 		if !metav1.IsControlledBy(pod, job) {
 			continue
+		}
+		if err := validateRepositoryMonitorValidationPodAgainstJob(pod, job); err != nil {
+			return 0, false, nil
 		}
 		if repositoryMonitorValidationPodDisrupted(pod) {
 			return 0, false, nil
