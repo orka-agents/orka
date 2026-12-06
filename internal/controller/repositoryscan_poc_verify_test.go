@@ -282,6 +282,20 @@ func TestEvaluateControllerPoCVerificationRejectsZeroExitAndDisallowedHarness(t 
 	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, missingOracle); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
 		t.Fatalf("missing oracle = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
 	}
+	shellWithoutControl := &security.ValidationArtifact{
+		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
+		PoC: &security.ValidationPoC{Harness: security.PoCHarnessShell, Command: "false", ExpectedExitCode: 1},
+	}
+	shellScan := scan.DeepCopy()
+	shellScan.Spec.PoCExecution.AllowedHarnesses = nil
+	if p, v, e := reconciler.evaluateControllerPoCVerification(ctx, shellScan, validationTask, finding, shellWithoutControl); e != nil || p || v == nil || v.Status != pocVerifyStatusFailed {
+		t.Fatalf("shell without control = (pending=%v, verification=%#v, err=%v), want failed", p, v, e)
+	}
+	subPathChanged := scan.DeepCopy()
+	subPathChanged.Spec.SubPath = "services/other"
+	if pocExecutionPolicyDigest(scan) == pocExecutionPolicyDigest(subPathChanged) {
+		t.Fatal("expected pocExecutionPolicyDigest to change when spec.subPath changes")
+	}
 	spoofedHarness := &security.ValidationArtifact{
 		Version: 1, FindingID: finding.ID, Status: findingValidationStatusValidated, Summary: "Confirmed",
 		PoC: &security.ValidationPoC{Harness: security.PoCHarnessGoTest, Command: "sh -c 'exit 1'", ExpectedExitCode: 1},

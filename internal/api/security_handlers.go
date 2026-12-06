@@ -451,7 +451,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 			Prompt:    security.BuildThreatModelResultPrompt(scan, mode, baseCommit, headCommit, threatModel, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, headCommit),
 		},
 	}
 	if err := agentruntimepolicy.ResolveAndMaterializeTaskRuntimeRefAllowedTools(ctx, h.uncachedReader(), task); err != nil {
@@ -1312,7 +1312,14 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 			}
 			gateFindings = allFindings
 		}
-		resp["gate"] = security.EvaluateFindingsGate(gateFindings, failOn)
+		gateCtx := security.GateScanContext{
+			RequestedCommit: strings.TrimSpace(c.Query("commit")),
+		}
+		if runs, _, runErr := h.securityStore.ListScanRuns(c.Context(), namespace, scan.Name, 1, ""); runErr == nil && len(runs) > 0 {
+			latest := runs[0]
+			gateCtx.LatestRun = &latest
+		}
+		resp["gate"] = security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx)
 	}
 	return c.JSON(resp)
 }

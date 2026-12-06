@@ -517,7 +517,7 @@ func (r *RepositoryScanReconciler) createScanRun(ctx context.Context, scan *core
 			Prompt:    security.BuildThreatModelResultPrompt(scan, mode, baseCommit, headCommit, threatModel, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, headCommit),
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -782,7 +782,7 @@ func (r *RepositoryScanReconciler) createMapperTask(ctx context.Context, scan *c
 				{Name: security.EnvScanBaseCommit, Value: run.BaseCommit},
 				{Name: security.EnvScanHeadCommit, Value: run.HeadCommit},
 			}, crossComponentEnv...),
-			Workspace: repositoryScanTaskWorkspace(targetScan, ""),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(targetScan, "", run.HeadCommit),
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -5453,18 +5453,10 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			if pendingPoC {
 				return nil
 			}
-			finding.ValidationStatus = strings.TrimSpace(artifact.Status)
-			validationMetricStatus = finding.ValidationStatus
-			data, err := json.Marshal(artifact)
-			if err != nil {
+			if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
 				return err
 			}
-			finding.ValidationJSON = string(data)
-			applyValidatedRatings(finding)
-			for _, ref := range artifact.Evidence {
-				ref.TaskName = task.Name
-				finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
-			}
+			validationMetricStatus = finding.ValidationStatus
 		}
 		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
 			return err
@@ -5488,6 +5480,25 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	}
 	if validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
 		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+	}
+	return nil
+}
+
+func applyValidationArtifactOutcome(finding *store.Finding, taskName string, artifact *security.ValidationArtifact) error {
+	artifact.VerificationClass = security.DeriveValidationVerificationClass(artifact)
+	finding.ValidationStatus = strings.TrimSpace(artifact.Status)
+	if artifact.VerificationClass == security.VerificationClassPoCFailed && finding.ValidationStatus == findingValidationStatusValidated {
+		finding.ValidationStatus = findingValidationStatusFailed
+	}
+	data, err := json.Marshal(artifact)
+	if err != nil {
+		return err
+	}
+	finding.ValidationJSON = string(data)
+	applyValidatedRatings(finding)
+	for _, ref := range artifact.Evidence {
+		ref.TaskName = taskName
+		finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
 	}
 	return nil
 }

@@ -1234,6 +1234,8 @@ func TestRepositoryScanMutationsRejectInvalidValues(t *testing.T) {
 		{name: "one second every interval", spec: `"schedule":"@every 1s"`, want: "@every interval must be at least 1 minute"},
 		{name: "sub-minute every interval", spec: `"schedule":"@every 30s"`, want: "@every interval must be at least 1 minute"},
 		{name: "malformed every interval", spec: `"schedule":"@every soon"`, want: "spec.schedule is invalid"},
+		{name: "patchVerification missing digest", spec: `"patchVerification":{"image":"ghcr.io/orka-agents/val:latest","command":"go test ./..."}`, want: "spec.patchVerification.image must be a digest-pinned OCI image reference with sha256"},
+		{name: "patchVerification empty command", spec: `"patchVerification":{"image":"ghcr.io/orka-agents/val@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","command":"   "}`, want: "spec.patchVerification.command is required"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()

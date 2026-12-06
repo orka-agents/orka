@@ -322,21 +322,43 @@ func sarifLocations(finding store.Finding) ([]SARIFLocation, []SARIFLocation) {
 	return primary, related
 }
 
+const (
+	GateStateClean        = "clean"
+	GateStateFailed       = "failed"
+	GateStateIncomplete   = "incomplete"
+	GateStateNotEvaluated = "not_evaluated"
+)
+
 type GateResult struct {
-	Passed       bool   `json:"passed"`
-	FailOn       string `json:"failOn"`
-	MatchedCount int    `json:"matchedCount"`
-	TotalOpen    int    `json:"totalOpen"`
+	Passed          bool   `json:"passed"`
+	State           string `json:"state"`
+	FailOn          string `json:"failOn"`
+	MatchedCount    int    `json:"matchedCount"`
+	TotalOpen       int    `json:"totalOpen"`
+	EvaluatedCommit string `json:"evaluatedCommit,omitempty"`
+	RequestedCommit string `json:"requestedCommit,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+type GateScanContext struct {
+	RequestedCommit string
+	LatestRun       *store.ScanRun
 }
 
 func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateResult {
+	return EvaluateFindingsGateForRun(findings, failOnSeverity, GateScanContext{})
+}
+
+func EvaluateFindingsGateForRun(findings []store.Finding, failOnSeverity string, scanCtx GateScanContext) GateResult {
 	threshold := strings.ToLower(strings.TrimSpace(failOnSeverity))
 	if threshold == "" {
 		threshold = findingLevelHigh
 	}
 	res := GateResult{
-		Passed: true,
-		FailOn: threshold,
+		Passed:          true,
+		State:           GateStateClean,
+		FailOn:          threshold,
+		RequestedCommit: strings.TrimSpace(scanCtx.RequestedCommit),
 	}
 	for i := range findings {
 		f := findings[i]
@@ -348,7 +370,35 @@ func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateR
 			res.MatchedCount++
 		}
 	}
-	res.Passed = res.MatchedCount == 0
+	if scanCtx.LatestRun != nil {
+		res.EvaluatedCommit = strings.TrimSpace(scanCtx.LatestRun.HeadCommit)
+	}
+	if res.MatchedCount > 0 {
+		res.Passed = false
+		res.State = GateStateFailed
+		return res
+	}
+	if scanCtx.LatestRun == nil && res.RequestedCommit != "" {
+		res.Passed = false
+		res.State = GateStateNotEvaluated
+		res.Reason = "no completed scan run recorded for requested commit"
+		return res
+	}
+	if scanCtx.LatestRun != nil {
+		phase := strings.ToLower(strings.TrimSpace(scanCtx.LatestRun.Phase))
+		if phase != "succeeded" {
+			res.Passed = false
+			res.State = GateStateIncomplete
+			res.Reason = fmt.Sprintf("latest scan run is in phase %q rather than succeeded", phase)
+			return res
+		}
+		if res.RequestedCommit != "" && !strings.EqualFold(res.EvaluatedCommit, res.RequestedCommit) {
+			res.Passed = false
+			res.State = GateStateNotEvaluated
+			res.Reason = fmt.Sprintf("latest succeeded scan evaluated commit %q, not requested commit %q", res.EvaluatedCommit, res.RequestedCommit)
+			return res
+		}
+	}
 	return res
 }
 

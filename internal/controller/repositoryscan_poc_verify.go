@@ -120,6 +120,7 @@ func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
 		effectivePoCVerificationImage(scan),
 		effectivePoCVerificationTimeout(scan.Spec.PoCExecution).String(),
 		strings.Join(allowed, ","),
+		strings.Trim(strings.TrimSpace(scan.Spec.SubPath), "/"),
 	}, "\n")))
 	return "sha256:" + hex.EncodeToString(sum[:8])
 }
@@ -921,6 +922,14 @@ func preflightControllerPoCVerification(
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessShell) && strings.TrimSpace(poc.ControlCommand) == "" {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusFailed,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "shell PoC verification requires control_command so the finding-specific oracle is distinguished from generic non-zero exits",
 		}
 	}
 	if poc.ExpectedExitCode <= 0 && strings.TrimSpace(poc.ControlCommand) == "" {
