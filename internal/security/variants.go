@@ -18,7 +18,10 @@ type DistilledRule struct {
 	ScanPolicyHint string `json:"scanPolicyHint"`
 }
 
-var safeSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,3}$`)
+var (
+	safeSemgrepSymbolPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,3}$`)
+	safeRustSemgrepSymbolPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*((::|\.)[A-Za-z_][A-Za-z0-9_]*){0,4}$`)
+)
 
 const (
 	maxVariantTitleBytes    = 160
@@ -190,14 +193,15 @@ func distilledSinkSymbol(finding *store.Finding) (string, string) {
 			continue
 		}
 		sym := strings.TrimSpace(ref.Symbol)
-		if !safeSemgrepSymbolPattern.MatchString(sym) {
-			continue
-		}
 		path := strings.TrimSpace(ref.Path)
 		if path == "" {
 			path = finding.FilePath
 		}
-		if semgrepLanguageForPath(path) != "" {
+		lang := semgrepLanguageForPath(path)
+		if !safeSinkSymbolForLanguage(sym, lang) {
+			continue
+		}
+		if lang != "" {
 			return sym, path
 		}
 		if fallbackSym == "" {
@@ -205,6 +209,13 @@ func distilledSinkSymbol(finding *store.Finding) (string, string) {
 		}
 	}
 	return fallbackSym, fallbackPath
+}
+
+func safeSinkSymbolForLanguage(sym, lang string) bool {
+	if lang == "rust" {
+		return safeRustSemgrepSymbolPattern.MatchString(sym)
+	}
+	return safeSemgrepSymbolPattern.MatchString(sym)
 }
 
 func semgrepLanguageForPath(filePath string) string {

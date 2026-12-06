@@ -247,4 +247,25 @@ func TestDistillFindingRule(t *testing.T) {
 	if mixedSinkRule.SinkSymbol != "subprocess.run" || !strings.Contains(mixedSinkRule.SemgrepYAML, "languages: [python]") {
 		t.Fatalf("expected supported Python sink to be preferred over unsupported shell sink, got %#v", mixedSinkRule)
 	}
+
+	for _, sym := range []string{"std::fs::write", "std::process::Command::new"} {
+		rustFinding := &store.Finding{
+			ID:        "fnd_rust_" + sanitizeName(sym),
+			Title:     "Rust unsafe sink",
+			Category:  "command-injection",
+			Severity:  "high",
+			RootCause: "Untrusted argument passed to Rust sink",
+			FilePath:  "src/main.rs",
+			Evidence: []store.FindingEvidenceRef{
+				{Kind: "file", Path: "src/main.rs", StartLine: 10, EndLine: 15, Role: "sink", Symbol: sym},
+			},
+		}
+		rustRule, err := DistillFindingRule(rustFinding)
+		if err != nil {
+			t.Fatalf("DistillFindingRule(%s) error = %v", sym, err)
+		}
+		if rustRule.SinkSymbol != sym || !strings.Contains(rustRule.SemgrepYAML, "languages: [rust]") || !strings.Contains(rustRule.SemgrepYAML, sym+"(...)") {
+			t.Fatalf("expected qualified Rust sink %q to emit rust Semgrep rule, got %#v", sym, rustRule)
+		}
+	}
 }
