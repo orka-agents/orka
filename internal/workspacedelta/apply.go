@@ -285,7 +285,7 @@ func openApplyRoot(targetRoot, relativeRoot string) (*os.Root, error) {
 		return nil, fmt.Errorf("open apply root: %w", err)
 	}
 	rel := strings.Trim(strings.TrimSpace(relativeRoot), "/")
-	if rel == "" {
+	if rel == "" || rel == "." {
 		return baseRoot, nil
 	}
 	if err := validateApplyPath(rel); err != nil {

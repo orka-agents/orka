@@ -52,9 +52,10 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: workspace delta download parameters are incomplete", errValidationDeltaUnavailable)
 	}
 	contentLength, err := strconv.ParseInt(lengthText, 10, 64)
-	if err != nil || contentLength < 0 || contentLength > artifactcap.DefaultWorkspaceArtifactMaxBytes {
+	if err != nil || contentLength < 0 {
 		return fmt.Errorf("%w: workspace delta content length %q is invalid", errValidationDeltaUnavailable, lengthText)
 	}
+	maxBytes := max(artifactcap.DefaultWorkspaceArtifactMaxBytes, contentLength)
 	capabilityBytes, err := os.ReadFile(capabilityFile)
 	if err != nil {
 		return fmt.Errorf("%w: read delta capability: %w", errValidationDeltaUnavailable, err)
@@ -117,7 +118,7 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	if err := workspacedelta.ApplyToDirectory(targetRoot, data, workspacedelta.ApplyOptions{
 		ExpectedDigest: objectDigest,
 		RelativeRoot:   relativeRoot,
-		MaxBytes:       artifactcap.DefaultWorkspaceArtifactMaxBytes,
+		MaxBytes:       maxBytes,
 	}); err != nil {
 		return fmt.Errorf("%w: apply workspace delta: %w", errValidationDeltaUnavailable, err)
 	}
