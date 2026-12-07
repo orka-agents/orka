@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -67,6 +68,28 @@ func TestValidateACPProviderSystemPromptCountsToolOutputTokenLimit(t *testing.T)
 		}
 	}
 	t.Fatal("limit key never counted against the size budget")
+}
+
+func TestValidateAgentRejectsToolOutputTokenLimitOutsideBuiltInRuntimes(t *testing.T) {
+	t.Parallel()
+	limit := int32(2048)
+	for name, configure := range map[string]func(*corev1alpha1.Agent){
+		"native provider loop": func(agent *corev1alpha1.Agent) { agent.Spec.Runtime = nil },
+		"runtimeRef": func(agent *corev1alpha1.Agent) {
+			agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "custom"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			agent := baseAgent("limit")
+			agent.Spec.Model.ToolOutputTokenLimit = &limit
+			configure(agent)
+			err := setupAgentReconciler().validateAgent(context.Background(), agent)
+			if err == nil || !strings.Contains(err.Error(), "toolOutputTokenLimit") {
+				t.Fatalf("validateAgent() error = %v, want toolOutputTokenLimit rejection", err)
+			}
+		})
+	}
 }
 
 func TestBuildACPAgentSessionConfigurationToolOutputTokenLimit(t *testing.T) {
