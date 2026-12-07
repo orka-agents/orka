@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	pathpkg "path"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -338,6 +337,13 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	} else if reason != "" {
 		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, reason)
 	}
+	planned, err := r.repositoryMonitorIssueEditPolicyRecords(ctx, monitor, item)
+	if err != nil {
+		return 0, err
+	}
+	if policy := repositoryMonitorIssueImplementationEditPolicy(monitor, item, planned); policy.noEditableTarget() {
+		return 0, r.refuseRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, policy)
+	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer)
 	if err != nil {
 		return 0, err
@@ -412,6 +418,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 	priorActions, _, err := r.Store.ListActionRecords(ctx, store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, Limit: 10})
 	if err != nil {
 		return "", false, err
+	}
+	var planned []store.ActionRecord
+	if actionKind == repositoryMonitorIssueActionImplementation {
+		if planned, err = r.repositoryMonitorIssueEditPolicyRecords(ctx, monitor, item); err != nil {
+			return "", false, err
+		}
 	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := int32(750)
@@ -489,7 +501,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		Spec: corev1alpha1.TaskSpec{
 			Type:         corev1alpha1.TaskTypeAgent,
 			AgentRef:     &agentRef,
-			Prompt:       buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions),
+			Prompt:       buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, planned),
 			Timeout:      &timeout,
 			Priority:     &priority,
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: allowedTools},
@@ -609,7 +621,7 @@ func repositoryMonitorIssueImplementationBranch(monitor *corev1alpha1.Repository
 	return fmt.Sprintf("%s-%d-%s", strings.TrimRight(prefix, "-"), item.Number, repositoryMonitorShortHash(command.ID))
 }
 
-func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord) string {
+func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions, planned []store.ActionRecord) string {
 	payload := map[string]any{
 		schemaVersionField:                  "orka.issueAction.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
@@ -624,6 +636,12 @@ func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMon
 		"phase":                             phase,
 		"priorActions":                      repositoryMonitorIssuePromptPriorActions(priorActions),
 	}
+	switch actionKind {
+	case repositoryMonitorIssueActionPlan:
+		payload[repositoryMonitorEditPolicyField] = newRepositoryMonitorEditPolicy(monitor, nil)
+	case repositoryMonitorIssueActionImplementation:
+		payload[repositoryMonitorEditPolicyField] = repositoryMonitorIssueImplementationEditPolicy(monitor, item, planned)
+	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
 	instruction := ""
 	schema := ""
@@ -635,10 +653,10 @@ func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMon
 		instruction = "Research the codebase for this issue. Do not edit files, post comments, push, or mutate GitHub."
 		schema = `{"schemaVersion":"orka.issueResearch.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","confidence":"low|medium|high","problemStatement":"...","evidence":[],"affectedFiles":[],"recommendedTests":[],"needsHuman":false}`
 	case repositoryMonitorIssueActionPlan:
-		instruction = "Create an implementation plan from the issue text and existing prior action context. Do not edit files, post comments, push, or mutate GitHub. Avoid tool use unless absolutely necessary; do not perform an exhaustive repository review. Keep the plan concise and actionable so implementation can inspect the actual code later. Current Orka patch artifacts are text-only: do not plan binary artifacts (for example .ico, screenshots, archives, compiled outputs, or vendored blobs). If a binary asset would be useful, leave it out of allowedFiles and document a follow-up/manual asset step instead."
+		instruction = "Create an implementation plan from the issue text and existing prior action context. Do not edit files, post comments, push, or mutate GitHub. Avoid tool use unless absolutely necessary; do not perform an exhaustive repository review. Keep the plan concise and actionable so implementation can inspect the actual code later. Current Orka patch artifacts are text-only: do not plan binary artifacts (for example .ico, screenshots, archives, compiled outputs, or vendored blobs). If a binary asset would be useful, leave it out of allowedFiles and document a follow-up/manual asset step instead." + repositoryMonitorPlanEditPolicyInstruction
 		schema = `{"schemaVersion":"orka.issuePlan.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"ready|blocked|needs_human","summary":"...","acceptanceCriteria":[],"steps":[],"validationCommands":[],"allowedFiles":["text source/docs and generated text files; no binary artifacts"],"risk":"low|medium|high","categories":["security|database-migration|other"]}`
 	case repositoryMonitorIssueActionImplementation:
-		instruction = "Implement the ready plan for this issue as a tracer-bullet vertical slice. Keep scope tight and prefer the smallest reviewable source/docs patch that proves the intended route. Make the planned code/documentation changes first; do not run tests before making changes. If the ready plan is too broad for one bounded agent turn, do not keep iterating indefinitely: return a blocked or needs_human JSON result that says the issue should be decomposed using the monitor decompose API/CLI operation. Run repository generators for required generated text; never hand-edit generated files. Current Orka patch artifacts are text-only: do not create or modify binary artifacts (for example .ico, screenshots, archives, compiled outputs, or vendored blobs), even if they appear in the plan; use text/source/docs changes and mention any omitted binary asset as a follow-up. After edits, run focused validation only for the files/packages you changed; avoid long full-repository test suites inside this task because CI/Orka repair will run broad validation after the PR is opened. Set proposedPullRequestTitle to a concise title describing the implemented change without an issue number. Leave final changes for Orka to commit and push through the configured push branch. Do not open a pull request yourself. Never write realistic secret values (API keys, tokens, passwords) into any file, including docs, examples, and tests; use placeholders such as ${env:VAR} or <your-api-key>, because a workspace delta containing secret-like content is rejected before publication."
+		instruction = "Implement the ready plan for this issue as a tracer-bullet vertical slice. Keep scope tight and prefer the smallest reviewable source/docs patch that proves the intended route. Make the planned code/documentation changes first; do not run tests before making changes. If the ready plan is too broad for one bounded agent turn, do not keep iterating indefinitely: return a blocked or needs_human JSON result that says the issue should be decomposed using the monitor decompose API/CLI operation. Run repository generators for required generated text; never hand-edit generated files. Current Orka patch artifacts are text-only: do not create or modify binary artifacts (for example .ico, screenshots, archives, compiled outputs, or vendored blobs), even if they appear in the plan; use text/source/docs changes and mention any omitted binary asset as a follow-up. After edits, run focused validation only for the files/packages you changed; avoid long full-repository test suites inside this task because CI/Orka repair will run broad validation after the PR is opened. Set proposedPullRequestTitle to a concise title describing the implemented change without an issue number. Leave final changes for Orka to commit and push through the configured push branch. Do not open a pull request yourself. Never write realistic secret values (API keys, tokens, passwords) into any file, including docs, examples, and tests; use placeholders such as ${env:VAR} or <your-api-key>, because a workspace delta containing secret-like content is rejected before publication." + repositoryMonitorEditPolicyInstruction
 		schema = `{"schemaVersion":"orka.issueImplementation.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"patch_ready|blocked|needs_human","summary":"...","proposedPullRequestTitle":"feat(scope): describe the implemented change","validation":[]}`
 	case repositoryMonitorIssueActionDecompose:
 		instruction = "Decompose this issue into small, independently implementable child issue drafts. Do not create issues or mutate GitHub; return drafts only."
@@ -1508,30 +1526,10 @@ func repositoryMonitorWorkspacePathRejectionReason(task *corev1alpha1.Task) stri
 }
 
 func repositoryMonitorImplementationPathAllowed(monitor *corev1alpha1.RepositoryMonitor, path string) bool {
-	if monitor == nil || len(monitor.Spec.IssueWorkflow.Implementation.AllowedPaths) == 0 {
+	if monitor == nil {
 		return true
 	}
-	for _, pattern := range monitor.Spec.IssueWorkflow.Implementation.AllowedPaths {
-		if repositoryMonitorPathPatternMatches(strings.TrimSpace(pattern), path) {
-			return true
-		}
-	}
-	return false
-}
-
-func repositoryMonitorPathPatternMatches(pattern, path string) bool {
-	if pattern == "" {
-		return false
-	}
-	pattern = strings.TrimPrefix(strings.ReplaceAll(pattern, "\\", "/"), "./")
-	path = strings.TrimPrefix(strings.ReplaceAll(path, "\\", "/"), "./")
-	if strings.HasSuffix(pattern, "/**") {
-		return strings.HasPrefix(path, strings.TrimSuffix(pattern, "**"))
-	}
-	if matched, err := filepath.Match(pattern, path); err == nil && matched {
-		return true
-	}
-	return strings.TrimSuffix(pattern, "/") == strings.TrimSuffix(path, "/")
+	return harnessv2.WorkspaceDeltaPathAllowed(path, monitor.Spec.IssueWorkflow.Implementation.AllowedPaths)
 }
 
 func repositoryMonitorACPDeliveryReceipt(task *corev1alpha1.Task) (branch, headSHA string, ok bool) {
@@ -2141,8 +2139,7 @@ func (r *RepositoryMonitorReconciler) validateAndSaveIssuePatchArtifacts(ctx con
 		return "patch_changed_file_limit_exceeded", nil
 	}
 	for _, path := range paths {
-		lower := strings.ToLower(path)
-		if strings.HasPrefix(lower, ".github/workflows/") || strings.HasPrefix(lower, "config/rbac/") || (strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret")) {
+		if harnessv2.WorkspaceDeltaRepositoryControlPath(path) {
 			return repositoryMonitorPatchPathDenied, nil
 		}
 		if !repositoryMonitorImplementationPathAllowed(monitor, path) {
@@ -2594,7 +2591,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		item.StatusCommentID = mutation.ExternalID
 		item.StatusCommentURL = mutation.GitHubURL
-		return r.Store.UpsertMonitorItem(ctx, item)
+		return r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -2625,7 +2622,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 		if method == http.MethodPatch && resp.StatusCode == http.StatusNotFound {
 			item.StatusCommentID = ""
 			item.StatusCommentURL = ""
-			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+			if err := r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item); err != nil {
 				return err
 			}
 			return r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record)
@@ -2652,10 +2649,20 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
 		return err
 	}
-	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+	return r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item)
+}
+
+func (r *RepositoryMonitorReconciler) saveRepositoryMonitorIssueStatusCommentReceipt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) error {
+	stored, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, strconv.FormatInt(item.Number, 10))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return nil
+	stored.StatusCommentID = item.StatusCommentID
+	stored.StatusCommentURL = item.StatusCommentURL
+	return r.Store.UpsertMonitorItem(ctx, stored)
 }
 
 func renderRepositoryMonitorIssueStatusComment(item *store.MonitorItem, record *store.ActionRecord) string {
