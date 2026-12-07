@@ -1,8 +1,10 @@
 package security
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/orka-agents/orka/internal/store"
@@ -26,9 +28,32 @@ type OperationalNote struct {
 	TargetKey string `json:"target_key,omitempty"`
 }
 
+func CanonicalizeOperationalNotes(notes []OperationalNote) []OperationalNote {
+	clean := SanitizeOperationalNotes(notes)
+	slices.SortStableFunc(clean, func(a, b OperationalNote) int {
+		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.FindingID, b.FindingID); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.FilePath, b.FilePath); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Category, b.Category); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Summary, b.Summary); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.TargetKey, b.TargetKey)
+	})
+	return clean
+}
+
 func RenderThreatModelOperationalNotes(content string, notes []OperationalNote) string {
 	content = stripThreatModelOperationalNotes(content)
-	notes = SanitizeOperationalNotes(notes)
+	notes = CanonicalizeOperationalNotes(notes)
 	if len(notes) == 0 {
 		return content
 	}
