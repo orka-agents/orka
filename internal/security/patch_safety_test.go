@@ -279,6 +279,18 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantPath: "src/run.ts",
 		},
 		{
+			name:     "node spawn with double-quoted shell property blocked",
+			diff:     "diff --git a/src/run.js b/src/run.js\n--- a/src/run.js\n+++ b/src/run.js\n@@ -1,1 +1,2 @@\n+child_process.spawn(userInput, [], {\"shell\": true})\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.js",
+		},
+		{
+			name:     "node spawn with single-quoted shell property blocked",
+			diff:     "diff --git a/src/run.js b/src/run.js\n--- a/src/run.js\n+++ b/src/run.js\n@@ -1,1 +1,2 @@\n+child_process.spawn(userInput, [], {'shell': '/bin/sh'})\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.js",
+		},
+		{
 			name: "node spawn without shell executable or shell option allowed",
 			diff: "diff --git a/src/run.ts b/src/run.ts\n--- a/src/run.ts\n+++ b/src/run.ts\n@@ -1,1 +1,2 @@\n+spawnSync('git', ['status'], { shell: false })\n",
 		},

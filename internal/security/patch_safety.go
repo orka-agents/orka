@@ -500,7 +500,7 @@ func isGoShellExecutableLiteral(expr string) bool {
 	return isShellExecutableName(decoded)
 }
 
-var nodeShellOptionTruthyPattern = regexp.MustCompile(`\bshell\s*:\s*(?:true|['"` + "`" + `][^'"` + "`" + `]+['"` + "`" + `])`)
+var nodeShellOptionTruthyPattern = regexp.MustCompile(`(?:(?:^|[{,\s])(?:shell|"shell"|'shell'))\s*:\s*(?:true|['"` + "`" + `][^'"` + "`" + `]+['"` + "`" + `])`)
 
 func findAddedNodeSpawnShellCall(text string, addedSpans []byteSpan) string {
 	for _, loc := range nodeSpawnPattern.FindAllStringIndex(text, -1) {
