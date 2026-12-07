@@ -1008,11 +1008,11 @@ func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackC
 		seenVariants[variantKey] = struct{}{}
 		outcome := strings.ToLower(strings.TrimSpace(check.Outcome))
 		switch outcome {
-		case "blocked":
+		case patchReattackOutcomeBlocked:
 			blockedCount++
-		case "control_passed":
+		case patchReattackOutcomeControlOK:
 			controlCount++
-		case "bypassed":
+		case patchReattackOutcomeBypassed:
 			return nil, fmt.Errorf("patch reattackChecks[%d] reported outcome=bypassed; patch does not close the vulnerability class", i)
 		default:
 			return nil, fmt.Errorf("patch reattackChecks[%d].outcome %q must be blocked or control_passed", i, check.Outcome)

@@ -20,17 +20,27 @@ type patchSafetyRule struct {
 	pattern *regexp.Regexp
 }
 
+const (
+	patchSafetyRuleShellExec      = "shell-exec-wrapper"
+	patchSafetyReasonShellExec    = "newly added code invokes a shell interpreter directly"
+	patchReattackOutcomeBlocked   = "blocked"
+	patchReattackOutcomeControlOK = "control_passed"
+	patchReattackOutcomeBypassed  = "bypassed"
+)
+
 var (
 	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
-	shellTrueArgPattern        = regexp.MustCompile(`\bshell\s*=\s*True\b`)
+	execCommandContextPattern  = regexp.MustCompile(`\bexec\.CommandContext\s*\(`)
+	shellKeywordArgPattern     = regexp.MustCompile(`\bshell\s*=\s*([^\s,)\]]+)`)
+	goShellLiteralPattern      = regexp.MustCompile(`^(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)$`)
 	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
 )
 
 var patchSafetyRules = []patchSafetyRule{
 	{
-		name:    "shell-exec-wrapper",
-		reason:  "newly added code invokes a shell interpreter directly",
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|exec\.Command\s*\(\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|exec\.CommandContext\s*\([^,]+,\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|child_process\.exec\s*\()`),
+		name:    patchSafetyRuleShellExec,
+		reason:  patchSafetyReasonShellExec,
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|exec\.Command\s*\(\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|child_process\.exec\s*\()`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -40,12 +50,12 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)`),
+		pattern: regexp.MustCompile(`(/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^\n;]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials))`),
 	},
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n]*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)@|-d\s*@|-F\s+[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n]*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 
@@ -78,10 +88,19 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 		}
 		if match := findAddedSubprocessShellCall(joined, addedSpans); match != "" {
 			violations = append(violations, PatchSafetyViolation{
-				Rule:   "shell-exec-wrapper",
+				Rule:   patchSafetyRuleShellExec,
 				Path:   currentPath,
 				Line:   truncateUTF8(singleLine(match), 200),
-				Reason: "newly added code invokes a shell interpreter directly",
+				Reason: patchSafetyReasonShellExec,
+			})
+			return
+		}
+		if match := findAddedExecCommandContextShellCall(joined, addedSpans); match != "" {
+			violations = append(violations, PatchSafetyViolation{
+				Rule:   patchSafetyRuleShellExec,
+				Path:   currentPath,
+				Line:   truncateUTF8(singleLine(match), 200),
+				Reason: patchSafetyReasonShellExec,
 			})
 			return
 		}
@@ -105,8 +124,8 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			currentPath = ""
 			return
 		}
-		if strings.HasPrefix(line, "+++ ") {
-			p := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
+		if rest, ok := strings.CutPrefix(line, "+++ "); ok {
+			p := strings.TrimSpace(rest)
 			p = strings.TrimPrefix(p, "b/")
 			if p == "/dev/null" {
 				currentPath = ""
@@ -127,7 +146,7 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 		}
 	}
 
-	for _, rawLine := range strings.Split(diff, "\n") {
+	for rawLine := range strings.SplitSeq(diff, "\n") {
 		line := strings.TrimSuffix(rawLine, "\r")
 		if !inHunk {
 			handleOutsideHunk(line)
@@ -136,11 +155,11 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 		if strings.HasPrefix(line, `\ No newline at end of file`) || strings.HasPrefix(line, "-") {
 			continue
 		}
-		if strings.HasPrefix(line, "+") {
-			hunkLines = append(hunkLines, hunkPostLine{text: strings.TrimPrefix(line, "+"), added: true})
+		if added, ok := strings.CutPrefix(line, "+"); ok {
+			hunkLines = append(hunkLines, hunkPostLine{text: added, added: true})
 			newHunkRemaining--
-		} else if strings.HasPrefix(line, " ") {
-			hunkLines = append(hunkLines, hunkPostLine{text: strings.TrimPrefix(line, " "), added: false})
+		} else if unchanged, ok := strings.CutPrefix(line, " "); ok {
+			hunkLines = append(hunkLines, hunkPostLine{text: unchanged, added: false})
 			newHunkRemaining--
 		} else {
 			flushHunk()
@@ -191,12 +210,12 @@ func spanOverlapsAny(start, end int, spans []byteSpan) bool {
 
 func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 	for _, loc := range subprocessCallStartPattern.FindAllStringIndex(text, -1) {
-		callEnd := scanBalancedParenCall(text, loc[1]-1)
+		callEnd := scanBalancedParenCall(text, loc[1]-1, true)
 		if callEnd <= loc[0] {
 			continue
 		}
 		callText := text[loc[0]:callEnd]
-		if !shellTrueArgPattern.MatchString(callText) {
+		if !hasTruthyPythonShellKeyword(callText) {
 			continue
 		}
 		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
@@ -206,23 +225,56 @@ func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 	return ""
 }
 
-func scanBalancedParenCall(text string, openParenIdx int) int {
-	if openParenIdx < 0 || openParenIdx >= len(text) || text[openParenIdx] != '(' {
-		return -1
+func hasTruthyPythonShellKeyword(callText string) bool {
+	matches := shellKeywordArgPattern.FindAllStringSubmatch(callText, -1)
+	for _, m := range matches {
+		val := strings.TrimSpace(m[1])
+		switch val {
+		case "False", "None", "0", `""`, "''":
+			continue
+		default:
+			return true
+		}
 	}
+	return false
+}
+
+func findAddedExecCommandContextShellCall(text string, addedSpans []byteSpan) string {
+	for _, loc := range execCommandContextPattern.FindAllStringIndex(text, -1) {
+		openIdx := loc[1] - 1
+		callEnd := scanBalancedParenCall(text, openIdx, false)
+		if callEnd <= loc[0] {
+			continue
+		}
+		secondArg := extractCallArgument(text[openIdx+1:callEnd-1], 1)
+		if !goShellLiteralPattern.MatchString(strings.TrimSpace(secondArg)) {
+			continue
+		}
+		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
+			return text[loc[0]:callEnd]
+		}
+	}
+	return ""
+}
+
+func extractCallArgument(argsText string, targetIndex int) string {
 	depth := 0
 	var quote byte
 	escaped := false
-	for i := openParenIdx; i < len(text); i++ {
-		ch := text[i]
+	argIndex := 0
+	argStart := 0
+	for i := 0; i < len(argsText); i++ {
+		ch := argsText[i]
 		if quote != 0 {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if ch == '\\' {
-				escaped = true
-				continue
+			if quote != '`' {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
 			}
 			if ch == quote {
 				quote = 0
@@ -230,7 +282,72 @@ func scanBalancedParenCall(text string, openParenIdx int) int {
 			continue
 		}
 		switch ch {
-		case '"', '\'':
+		case '"', '\'', '`':
+			quote = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if argIndex == targetIndex {
+					return argsText[argStart:i]
+				}
+				argIndex++
+				argStart = i + 1
+			}
+		}
+	}
+	if argIndex == targetIndex {
+		return argsText[argStart:]
+	}
+	return ""
+}
+
+func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool) int {
+	if openParenIdx < 0 || openParenIdx >= len(text) || text[openParenIdx] != '(' {
+		return -1
+	}
+	depth := 0
+	var quote byte
+	escaped := false
+	inLineComment := false
+	for i := openParenIdx; i < len(text); i++ {
+		ch := text[i]
+		if inLineComment {
+			if ch == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
+		if quote != 0 {
+			if quote != '`' {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if skipHashComments && ch == '#' {
+			inLineComment = true
+			continue
+		}
+		if !skipHashComments && ch == '/' && i+1 < len(text) && text[i+1] == '/' {
+			inLineComment = true
+			continue
+		}
+		switch ch {
+		case '"', '\'', '`':
 			quote = ch
 		case '(':
 			depth++
@@ -259,7 +376,7 @@ func isTestFileForPatchSafety(filePath string) bool {
 	if filePath == "" {
 		return false
 	}
-	base := strings.ToLower(path.Base(filePath))
+	base := path.Base(filePath)
 	lower := strings.ToLower(filePath)
 	return strings.HasSuffix(base, "_test.go") ||
 		(strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")) ||

