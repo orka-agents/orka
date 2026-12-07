@@ -33,6 +33,7 @@ in_tree_adapter=false
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/storage-adapter-e2e.XXXXXX")"
 cluster_created=false
+kubeconfig_scoped=false
 cluster_name=""
 declare -A port_forwards=()
 declare -a timings=()
@@ -55,7 +56,7 @@ diagnostics() {
 finish() {
   local status=$?
   trap - EXIT
-  [[ "${status}" -eq 0 ]] || [[ "${cluster_created}" != true ]] || diagnostics
+  [[ "${status}" -eq 0 ]] || [[ "${kubeconfig_scoped}" != true ]] || diagnostics
   local name
   for name in "${!port_forwards[@]}"; do stop_port_forward "${name}"; done
   if [[ "${cluster_created}" == true && "${keep_cluster}" != 1 ]]; then
@@ -236,10 +237,11 @@ go build -o "${work_dir}/e2ehelper" ./test/fixtures/storageadapter/e2ehelper
 docker build -q -t "${runtime_image}" -f cmd/orka-harness-v2-e2e-fixture/Dockerfile . >/dev/null
 
 step "creating kind cluster (kindctl tag ${kind_tag})"
-cluster_created=true
 "${kindctl}" create --tag "${kind_tag}"
+cluster_created=true
 KUBECONFIG="$("${kindctl}" path --tag "${kind_tag}")"
 export KUBECONFIG
+kubeconfig_scoped=true
 cluster_name="$(kubectl config current-context)"
 [[ "${cluster_name}" == kind-* ]] || die "scoped context is not a kind context: ${cluster_name}"
 cluster_name="${cluster_name#kind-}"

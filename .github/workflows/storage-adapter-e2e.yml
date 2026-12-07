@@ -12,6 +12,9 @@ on:
       - "cmd/**"
       - "go.mod"
       - "go.sum"
+      - "internal/api/**"
+      - "internal/controller/**"
+      - "internal/harness/**"
       - "internal/storageclient/**"
       - "internal/storageconfig/**"
       - "internal/store/**"
@@ -21,6 +24,7 @@ on:
       - "scripts/lib/e2e-common.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/storage-adapter-e2e.sh"
+      - "scripts/tests/storage-adapter-e2e-test.sh"
       - "test/fixtures/storageadapter/**"
   push:
     paths:
@@ -32,6 +36,9 @@ on:
       - "cmd/**"
       - "go.mod"
       - "go.sum"
+      - "internal/api/**"
+      - "internal/controller/**"
+      - "internal/harness/**"
       - "internal/storageclient/**"
       - "internal/storageconfig/**"
       - "internal/store/**"
@@ -41,6 +48,7 @@ on:
       - "scripts/lib/e2e-common.sh"
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "scripts/storage-adapter-e2e.sh"
+      - "scripts/tests/storage-adapter-e2e-test.sh"
       - "test/fixtures/storageadapter/**"
 
 permissions:
@@ -82,6 +90,9 @@ jobs:
           kubectl version --client=true
           helm version --short
           jq --version
+
+      - name: Test the E2E script cluster lifecycle
+        run: bash scripts/tests/storage-adapter-e2e-test.sh
 
       # Model-free and secret-free: every credential the run uses is synthetic.
       - name: Run Orka against the storage adapter fixture
