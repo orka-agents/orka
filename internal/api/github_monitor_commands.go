@@ -82,7 +82,7 @@ func (h *Handlers) handleRepositoryMonitorLabelCommand(c fiber.Ctx, body []byte,
 		}
 		result.CommandIDs = append(result.CommandIDs, command.ID)
 		if command.Status != githubCommandStatusAccepted {
-			if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command, ""); err != nil {
+			if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command); err != nil {
 				return result, true, err
 			}
 			if err := h.ensureRepositoryMonitorCommandLabelConsumed(c, monitor, command, payload, target); err != nil {
@@ -662,8 +662,8 @@ func slicesSortStringsFold(values []string) {
 
 func osGetenv(key string) string { return strings.TrimSpace(os.Getenv(key)) }
 
-func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, runID string) error {
-	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, runID, nil)
+func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
+	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, "", nil)
 }
 
 //nolint:gocyclo // Durable command/action coalescing keeps each terminal and race outcome explicit.

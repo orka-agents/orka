@@ -169,7 +169,7 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 		}
 	}
 	if command.Status != githubCommandStatusAccepted {
-		return result, h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command, "")
+		return result, h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command)
 	}
 	run, queued, err := h.queueRepositoryMonitorCommandRunWithMetadata(c, monitor, command, target, metadata)
 	if err != nil {

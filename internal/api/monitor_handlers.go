@@ -1212,7 +1212,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	}
 	metrics.RecordRepositoryMonitorCommand(event.Intent, event.Status)
 	if event.Status != githubCommandStatusAccepted {
-		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event, ""); err != nil {
+		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event); err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create monitor workflow action: %v", err))
 		}
 		return c.Status(fiber.StatusCreated).JSON(event)
