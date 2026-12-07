@@ -374,6 +374,14 @@ model IDs use literal `provider/model` form, for example `openai/gpt-6-astra`, a
 ceilings, with `contextWindow > maxTokens`. They are part of the immutable runtime
 profile; Orka does not discover or guess them from a mutable model catalog.
 
+`spec.model.toolOutputTokenLimit` (256–32768) caps the tokens of each tool result that
+enters the model context, which the runtime otherwise resends on every later model call.
+Omit it to keep the runtime default. A runtime accepts it only when its supervisor
+advertises `supportsToolOutputTokenLimit` in `/v2/capabilities`; Codex does, and it
+projects the value to its `tool_output_token_limit` setting. Admission rejects an Agent
+that sets the field for a runtime that does not, because a cap that is silently ignored
+is worse than none.
+
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,
 strict-governed registration can be selected through `runtime.runtimeRef`;
