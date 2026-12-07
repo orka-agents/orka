@@ -594,6 +594,13 @@ func TestRepositoryMonitorReviewRequestersGateRepairLabels(t *testing.T) {
 			if err != nil || !ciOnly {
 				t.Fatalf("permitted without review = %t err=%v, want the permission check alone", ciOnly, err)
 			}
+			refusal, err := h.reconciler.repositoryMonitorLabelledRepairRefusal(h.ctx, h.monitor, "orka-agents", "orka", pr, true, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wantRefusal := !tt.wantPermitted; (refusal == repositoryMonitorRepairSkipLabelActorNotPermitted) != wantRefusal {
+				t.Fatalf("labelled full repair refusal = %q, want refused = %t", refusal, wantRefusal)
+			}
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -280,42 +281,48 @@ func TestRepositoryMonitorReviewRequestersGateRepairsFromReviewLabels(t *testing
 	}{
 		{name: "an admitted labeller's pull request is repaired", actor: "maintainer", wantCommand: true},
 		{name: "a refused labeller's pull request is not repaired", actor: "triager"},
+		{name: "a writer who is not a code owner is not repaired", actor: "outsider"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			github := (&repositoryMonitorRequestersGitHub{prBody: behind, codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled(tt.actor, time.Now().Add(-time.Hour))
-			h := newRepositoryMonitorRequestersHarness(t, "review-label-repair", github, func(m *corev1alpha1.RepositoryMonitor) {
-				m.Spec.Repair.Enabled = true
-				m.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+		for _, settle := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s settle=%t", tt.name, settle), func(t *testing.T) {
+				github := (&repositoryMonitorRequestersGitHub{prBody: behind, codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled(tt.actor, time.Now().Add(-time.Hour))
+				h := newRepositoryMonitorRequestersHarness(t, "review-label-repair", github, func(m *corev1alpha1.RepositoryMonitor) {
+					m.Spec.Repair.Enabled = true
+					m.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+					if settle {
+						m.Spec.Repair.Settle = &corev1alpha1.RepositoryMonitorRepairSettleSpec{}
+					}
+				})
+				h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "review-task", LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7"})
+				if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
+					ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+					Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun, CreatedAt: time.Now(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				h.run(repositoryMonitorRequestersPollRun("poll"))
+				commands, _, err := h.store.ListCommandEvents(h.ctx, store.CommandEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Limit: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := len(commands) > 0; got != tt.wantCommand {
+					t.Fatalf("repair commands = %+v, want any = %t", commands, tt.wantCommand)
+				}
+				command := &store.CommandEvent{Source: repositoryMonitorControllerPolicySource, Intent: repositoryMonitorCommandIntentUpdateBranch}
+				pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:review"}}
+				reason, err := h.reconciler.repositoryMonitorPolicyRepairWithdrawnReason(h.ctx, h.monitor, command, "orka-agents", "orka", pr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantReason := repositoryMonitorRepairSkipLabelActorNotPermitted
+				if tt.wantCommand {
+					wantReason = ""
+				}
+				if reason != wantReason {
+					t.Fatalf("queued repair recheck reason = %q, want %q", reason, wantReason)
+				}
 			})
-			h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "review-task", LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7"})
-			if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
-				ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
-				Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun, CreatedAt: time.Now(),
-			}); err != nil {
-				t.Fatal(err)
-			}
-			h.run(repositoryMonitorRequestersPollRun("poll"))
-			commands, _, err := h.store.ListCommandEvents(h.ctx, store.CommandEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Limit: 10})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(commands) > 0; got != tt.wantCommand {
-				t.Fatalf("repair commands = %+v, want any = %t", commands, tt.wantCommand)
-			}
-			command := &store.CommandEvent{Source: repositoryMonitorControllerPolicySource, Intent: repositoryMonitorCommandIntentUpdateBranch}
-			pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:review"}}
-			reason, err := h.reconciler.repositoryMonitorPolicyRepairWithdrawnReason(h.ctx, h.monitor, command, "orka-agents", "orka", pr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantReason := repositoryMonitorRepairSkipLabelActorNotPermitted
-			if tt.wantCommand {
-				wantReason = ""
-			}
-			if reason != wantReason {
-				t.Fatalf("queued repair recheck reason = %q, want %q", reason, wantReason)
-			}
-		})
+		}
 	}
 }
 
