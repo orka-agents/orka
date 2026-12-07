@@ -115,6 +115,19 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{
+			name:     "subprocess args kwarg with shell list",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(args=[\"/bin/sh\", \"-c\", user_cmd])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name: "subprocess args kwarg with non-shell list allowed",
+			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(args=[\"git\", \"status\"])\n",
+		},
+		{
+			name: "non-invoked os.system reference in error message allowed",
+			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+raise ValueError(\"os.system is forbidden\")\n",
+		},
+		{
 			name:     "subprocess compound shell expression False or True",
 			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(cmd, shell=False or True)\n",
 			wantRule: patchSafetyRuleShellExec,

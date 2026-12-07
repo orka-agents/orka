@@ -42,7 +42,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    patchSafetyRuleShellExec,
 		reason:  patchSafetyReasonShellExec,
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec\s*\()`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec)\s*\(`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -246,13 +246,31 @@ func hasPythonShellExecutableArg(argsText string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	first := strings.TrimSpace(stripPythonComments(args[0]))
-	if pyShellLiteralPattern.MatchString(first) {
+	for i, arg := range args {
+		expr := strings.TrimSpace(stripPythonComments(arg))
+		if name, val, ok := strings.Cut(expr, "="); ok {
+			kw := strings.TrimSpace(name)
+			if kw == "args" || kw == "executable" {
+				if pythonExprTargetsShell(strings.TrimSpace(val)) {
+					return true
+				}
+			}
+			continue
+		}
+		if i == 0 && pythonExprTargetsShell(expr) {
+			return true
+		}
+	}
+	return false
+}
+
+func pythonExprTargetsShell(expr string) bool {
+	if pyShellLiteralPattern.MatchString(expr) {
 		return true
 	}
-	if (strings.HasPrefix(first, "[") && strings.HasSuffix(first, "]")) ||
-		(strings.HasPrefix(first, "(") && strings.HasSuffix(first, ")")) {
-		inner := first[1 : len(first)-1]
+	if (strings.HasPrefix(expr, "[") && strings.HasSuffix(expr, "]")) ||
+		(strings.HasPrefix(expr, "(") && strings.HasSuffix(expr, ")")) {
+		inner := expr[1 : len(expr)-1]
 		elems := splitTopLevelCallArgs(inner, true)
 		if len(elems) > 0 {
 			elem0 := strings.TrimSpace(stripPythonComments(elems[0]))
