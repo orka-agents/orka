@@ -56,7 +56,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(?:/(?:usr/)?bin/)?(?:sh|bash|dash|ash|zsh|ksh)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|-T\s+|--upload-file\b|--post-file(?:\s+|=))`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(?:/(?:usr/)?bin/)?(?:sh|bash|dash|ash|zsh|ksh)\b|--data(?:-(?:binary|ascii))?(?:\s+|=)["']?@|--data-urlencode(?:\s+|=)["']?[^=\s]*@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|-T\s+|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 

