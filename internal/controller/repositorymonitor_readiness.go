@@ -107,8 +107,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorOwnedReadinessStatuses(ct
 const repositoryMonitorReadinessCIAwaitingApproval = "Waiting for a maintainer to approve the CI workflow runs for this commit."
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
-	if repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
-		return repositoryMonitorStatusFailure, "Automation is paused or blocked by repository policy.", nil
+	if label := repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels); label != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return repositoryMonitorStatusFailure, repositoryMonitorBlockedDescription(item, label), nil
 	}
 	if pr.Draft {
 		return repositoryMonitorStatusFailure, "The pull request is a draft.", nil
@@ -119,14 +119,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 			return "", "", err
 		}
 		if len(actions) > 0 {
-			return repositoryMonitorStatusPending, "Waiting for current-head workflow actions to finish.", nil
+			return repositoryMonitorStatusPending, repositoryMonitorActiveActionDescription(actions[0]), nil
 		}
 	}
 	if item.RepairState == repositoryMonitorRepairPhaseFailed {
 		return repositoryMonitorStatusFailure, "Repair did not complete successfully.", nil
 	}
 	if repositoryMonitorAutomergeRepairStateBlocks(item.RepairState) {
-		return repositoryMonitorStatusPending, "Repair is in progress.", nil
+		return repositoryMonitorStatusPending, repositoryMonitorRepairInProgressDescription(item.RepairState), nil
 	}
 	if item.LastVerdict == repositoryMonitorReviewVerdictNeedsChanges && item.LastReviewedHeadSHA == pr.HeadSHA {
 		eligible, err := r.repositoryMonitorNeedsChangesRepairEligible(ctx, monitor, pr, item)
@@ -142,7 +142,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 	}
 	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewedHeadSHA != pr.HeadSHA {
 		if item.LastReviewedHeadSHA == pr.HeadSHA && (item.LastVerdict == repositoryMonitorReviewVerdictFailed || item.LastVerdict == repositoryMonitorReviewVerdictNeedsHuman || item.LastVerdict == repositoryMonitorReviewVerdictSecuritySensitive) {
-			return repositoryMonitorStatusFailure, "Review did not establish readiness.", nil
+			return repositoryMonitorStatusFailure, repositoryMonitorReviewOutcomeDescription(item.LastVerdict), nil
 		}
 		description, err := r.repositoryMonitorAwaitingReviewDescription(ctx, monitor, pr, item)
 		if err != nil {
@@ -230,29 +230,31 @@ func repositoryMonitorPullRequestInScope(monitor *corev1alpha1.RepositoryMonitor
 	return pr.State == repositoryMonitorItemStateOpen && pr.BaseBranch == effectiveRepositoryMonitorBranch(monitor) && repositoryMonitorPullRequestReviewed(monitor.Spec, pr)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, currentItem *store.MonitorItem, peers []repositoryMonitorPullRequest, endpoint, token string) (string, string, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, currentItem *store.MonitorItem, peers []repositoryMonitorPullRequest, endpoint, token string) (string, string, bool, error) {
 	result, resultDescription, err := r.repositoryMonitorReadyOutcome(ctx, monitor, pr, currentItem)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
+	shared := false
 	for _, peer := range peers {
 		if peer.Number == pr.Number || peer.HeadSHA != pr.HeadSHA || !repositoryMonitorPullRequestInScope(monitor, peer) {
 			continue
 		}
 		peer, err = r.refreshRepositoryMonitorReadinessPullRequest(ctx, peer, endpoint, token)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		if peer.HeadSHA != pr.HeadSHA || !repositoryMonitorPullRequestInScope(monitor, peer) {
 			continue
 		}
+		shared = true
 		item, err := r.repositoryMonitorSharedHeadItem(ctx, monitor, peer)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		state, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, peer, item)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		if (state == repositoryMonitorStatusFailure && result != repositoryMonitorStatusFailure) ||
 			(result == repositoryMonitorStatusSuccess && state != repositoryMonitorStatusSuccess) ||
@@ -260,7 +262,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx c
 			result, resultDescription = state, description
 		}
 	}
-	return result, resultDescription, nil
+	return result, resultDescription, shared, nil
 }
 
 func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorReadinessPullRequest(ctx context.Context, pr repositoryMonitorPullRequest, endpoint, token string) (repositoryMonitorPullRequest, error) {
@@ -348,11 +350,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorReadiness(ctx co
 			return err
 		}
 	}
-	state, description, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, endpoint, token)
+	state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, endpoint, token)
 	if err != nil {
 		return err
 	}
-	if err := r.publishRepositoryMonitorReadinessStatus(ctx, monitor, mutation, endpoint, token, state, description); err != nil {
+	targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, pr.HeadSHA, shared)
+	if err != nil {
+		return err
+	}
+	if err := r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL); err != nil {
 		return err
 	}
 	want := repositoryMonitorAutomergeStatePending
@@ -414,11 +420,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDepartedHeadWith
 		if err != nil {
 			return err
 		}
-		state, description, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, endpoint, token)
+		state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, endpoint, token)
 		if err != nil {
 			return err
 		}
-		return r.publishRepositoryMonitorReadinessStatus(ctx, monitor, mutation, endpoint, token, state, description)
+		targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, peer.HeadSHA, shared)
+		if err != nil {
+			return err
+		}
+		return r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL)
 	}
 	return r.revokeRepositoryMonitorReadiness(ctx, monitor, sha)
 }
@@ -488,7 +498,15 @@ func (r *RepositoryMonitorReconciler) ensureRepositoryMonitorReadinessStatus(ctx
 }
 
 func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatus(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, endpoint, token, state, description string) error {
-	digest := repositoryMonitorShortHash(state + "|" + description)
+	return r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, "")
+}
+
+func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatusWithTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, endpoint, token, state, description, targetURL string) error {
+	identity := state + "|" + description
+	if targetURL != "" {
+		identity += "|" + targetURL
+	}
+	digest := repositoryMonitorShortHash(identity)
 	if mutation.Status == repositoryMonitorRunPhaseSucceeded && mutation.RequestDigest == digest {
 		return nil
 	}
@@ -496,7 +514,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatus(ct
 	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
 		return err
 	}
-	payload := repositoryMonitorCommitStatus{Context: repositoryMonitorReadinessContext(monitor), State: state, Description: description}
+	payload := repositoryMonitorCommitStatus{Context: repositoryMonitorReadinessContext(monitor), State: state, Description: repositoryMonitorReadinessDescription(description), TargetURL: targetURL}
 	result, err := r.writeRepositoryMonitorCommitStatus(ctx, endpoint+"/statuses/"+url.PathEscape(mutation.TargetSHA), token, payload)
 	if err != nil {
 		return err
