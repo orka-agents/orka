@@ -1,6 +1,7 @@
 package security
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -183,5 +184,38 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	parsedOversized := ThreatModelOperationalNotes(renderedOversized)
 	if len(parsedOversized) != 1 || parsedOversized[0].FilePath != "" || parsedOversized[0].Summary != "Keep note even when path is oversized" {
 		t.Fatalf("ThreatModelOperationalNotes(oversized path) = %#v, want note preserved with cleared FilePath", parsedOversized)
+	}
+
+	htmlHeavy := make([]OperationalNote, 0, MaxThreatModelOperationalNotes)
+	for i := range MaxThreatModelOperationalNotes {
+		htmlHeavy = append(htmlHeavy, OperationalNote{
+			Kind:      "invariant",
+			FindingID: fmt.Sprintf("fnd_%02d", i),
+			FilePath:  strings.Repeat("a/", 120) + "f.go",
+			Summary:   strings.Repeat("<", maxOperationalNoteTextBytes),
+		})
+	}
+	renderedBudget := RenderThreatModelOperationalNotes("# Threat Model\n", htmlHeavy)
+	parsedBudget := ThreatModelOperationalNotes(renderedBudget)
+	if len(parsedBudget) == 0 || len(parsedBudget) >= MaxThreatModelOperationalNotes {
+		t.Fatalf("ThreatModelOperationalNotes(html-escaped over-budget) len = %d, want trimmed non-empty subset", len(parsedBudget))
+	}
+
+	cookieDoc := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", Summary: "Cookie: [REDACTED] header is stripped by gateway"},
+		{Kind: "dismissed_pattern", Summary: "Unrelated note remains intact"},
+	})
+	sanitizedDoc := SanitizeThreatModel(cookieDoc)
+	parsedSanitized := ThreatModelOperationalNotes(sanitizedDoc)
+	if len(parsedSanitized) != 2 {
+		t.Fatalf("ThreatModelOperationalNotes(SanitizeThreatModel(cookie)) = %#v, want 2 intact notes", parsedSanitized)
+	}
+
+	embeddedHeading := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", Summary: "See ## Operational notes for details"},
+	}) + "\n" + threatModelOperationalNotesMarker + "\n```json\n[{\"kind\":\"invariant\",\"summary\":\"Second block without heading\"}]\n```\n"
+	cleanedEmbedded := RenderThreatModelOperationalNotes(embeddedHeading, nil)
+	if strings.Contains(cleanedEmbedded, "See ## Operational notes") || strings.Contains(cleanedEmbedded, threatModelOperationalNotesMarker) {
+		t.Fatalf("RenderThreatModelOperationalNotes(embedded heading duplicate, nil) left behind note text: %q", cleanedEmbedded)
 	}
 }

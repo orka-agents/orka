@@ -266,7 +266,12 @@ func ParseThreatModelResult(data []byte, expected AgentResultBinding) (string, e
 }
 
 func SanitizeThreatModel(content string) string {
-	return redact.SensitiveText(stripUnsafeTextRunes(content))
+	notes := ThreatModelOperationalNotes(content)
+	cleaned := redact.SensitiveText(stripUnsafeTextRunes(stripThreatModelOperationalNotes(content)))
+	if len(notes) == 0 {
+		return cleaned
+	}
+	return RenderThreatModelOperationalNotes(cleaned, notes)
 }
 
 func securityResultLooksLikeToolTranscript(content string) bool {

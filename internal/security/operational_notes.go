@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -58,8 +59,19 @@ func RenderThreatModelOperationalNotes(content string, notes []OperationalNote) 
 	if len(notes) == 0 {
 		return content
 	}
-	data, err := json.MarshalIndent(notes, "", "  ")
-	if err != nil || len(data) > maxOperationalNotesSectionSize {
+	var data []byte
+	for len(notes) > 0 {
+		encoded, err := json.MarshalIndent(notes, "", "  ")
+		if err != nil {
+			return content
+		}
+		if len(encoded) <= maxOperationalNotesSectionSize {
+			data = encoded
+			break
+		}
+		notes = notes[:len(notes)-1]
+	}
+	if len(data) == 0 {
 		return content
 	}
 	var out strings.Builder
@@ -111,11 +123,11 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 		default:
 			continue
 		}
-		summary := truncateUTF8(singleLine(note.Summary), maxOperationalNoteTextBytes)
+		summary := truncateUTF8(singleLine(redact.SensitiveText(stripUnsafeTextRunes(note.Summary))), maxOperationalNoteTextBytes)
 		if summary == "" || LooksLikeSecret(note.Summary) || LooksLikeSecret(summary) {
 			continue
 		}
-		category := truncateUTF8(singleLine(note.Category), 80)
+		category := truncateUTF8(singleLine(redact.SensitiveText(stripUnsafeTextRunes(note.Category))), 80)
 		if LooksLikeSecret(note.Category) || LooksLikeSecret(category) {
 			continue
 		}
@@ -123,11 +135,11 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 		if filePath != "" && (len(filePath) > maxOperationalNotePathBytes || !SafeRepoPath(filePath) || LooksLikeSecret(filePath)) {
 			filePath = ""
 		}
-		findingID := truncateUTF8(singleLine(note.FindingID), 80)
+		findingID := truncateUTF8(singleLine(redact.SensitiveText(stripUnsafeTextRunes(note.FindingID))), 80)
 		if LooksLikeSecret(note.FindingID) || LooksLikeSecret(findingID) {
 			findingID = ""
 		}
-		targetKey := truncateUTF8(singleLine(note.TargetKey), 256)
+		targetKey := truncateUTF8(singleLine(redact.SensitiveText(stripUnsafeTextRunes(note.TargetKey))), 256)
 		if LooksLikeSecret(note.TargetKey) || LooksLikeSecret(targetKey) {
 			targetKey = ""
 		}
@@ -260,6 +272,7 @@ func threatModelOperationalNotesBlock(content string) (block string, start, end 
 		}
 		start = marker
 		if heading := strings.LastIndex(content[:marker], threatModelOperationalNotesHeading); heading >= 0 &&
+			(heading == 0 || content[heading-1] == '\n') &&
 			!strings.Contains(content[heading+len(threatModelOperationalNotesHeading):marker], "\n#") {
 			start = heading
 		}
