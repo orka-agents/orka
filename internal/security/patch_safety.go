@@ -20,11 +20,17 @@ type patchSafetyRule struct {
 	pattern *regexp.Regexp
 }
 
+var (
+	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
+	shellTrueArgPattern        = regexp.MustCompile(`\bshell\s*=\s*True\b`)
+	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
+)
+
 var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "shell-exec-wrapper",
 		reason:  "newly added code invokes a shell interpreter directly",
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|subprocess\.(Popen|run|call|check_output|check_call)\s*\([^;{}]*?\bshell\s*=\s*True|exec\.Command\s*\(\s*"(?:sh|bash|/bin/sh|/bin/bash)"|exec\.CommandContext\s*\([^,]+,\s*"(?:sh|bash|/bin/sh|/bin/bash)"|child_process\.exec\s*\()`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|exec\.Command\s*\(\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|exec\.CommandContext\s*\([^,]+,\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|child_process\.exec\s*\()`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -43,92 +49,98 @@ var patchSafetyRules = []patchSafetyRule{
 	},
 }
 
-var patchHunkHeaderPattern = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
+type hunkPostLine struct {
+	text  string
+	added bool
+}
+
+type byteSpan struct {
+	start int
+	end   int
+}
 
 func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 	var violations []PatchSafetyViolation
 	currentPath := ""
 	inHunk := false
 	newHunkRemaining := 0
-	var hunkContext []string
-	var hunkAdded []string
+	var hunkLines []hunkPostLine
 
 	flushHunk := func() {
-		if len(hunkAdded) == 0 || isTestFileForPatchSafety(currentPath) {
-			hunkContext = hunkContext[:0]
-			hunkAdded = hunkAdded[:0]
+		if len(hunkLines) == 0 || isTestFileForPatchSafety(currentPath) {
+			hunkLines = hunkLines[:0]
 			return
 		}
-		joinedAdded := strings.Join(hunkAdded, "\n")
-		joinedContext := strings.Join(hunkContext, "\n")
+		joined, addedSpans := buildHunkTextAndAddedSpans(hunkLines)
+		hunkLines = hunkLines[:0]
+		if len(addedSpans) == 0 {
+			return
+		}
+		if match := findAddedSubprocessShellCall(joined, addedSpans); match != "" {
+			violations = append(violations, PatchSafetyViolation{
+				Rule:   "shell-exec-wrapper",
+				Path:   currentPath,
+				Line:   truncateUTF8(singleLine(match), 200),
+				Reason: "newly added code invokes a shell interpreter directly",
+			})
+			return
+		}
 		for _, rule := range patchSafetyRules {
-			if match := rule.pattern.FindString(joinedAdded); match != "" {
-				violations = append(violations, PatchSafetyViolation{
-					Rule:   rule.name,
-					Path:   currentPath,
-					Line:   truncateUTF8(singleLine(match), 200),
-					Reason: rule.reason,
-				})
-				break
-			}
-			if match := rule.pattern.FindString(joinedContext); match != "" && !contextMatchWithoutAdded(rule.pattern, hunkContext, hunkAdded) {
-				violations = append(violations, PatchSafetyViolation{
-					Rule:   rule.name,
-					Path:   currentPath,
-					Line:   truncateUTF8(singleLine(match), 200),
-					Reason: rule.reason,
-				})
-				break
+			for _, loc := range rule.pattern.FindAllStringIndex(joined, -1) {
+				if spanOverlapsAny(loc[0], loc[1], addedSpans) {
+					violations = append(violations, PatchSafetyViolation{
+						Rule:   rule.name,
+						Path:   currentPath,
+						Line:   truncateUTF8(singleLine(joined[loc[0]:loc[1]]), 200),
+						Reason: rule.reason,
+					})
+					return
+				}
 			}
 		}
-		hunkContext = hunkContext[:0]
-		hunkAdded = hunkAdded[:0]
+	}
+
+	handleOutsideHunk := func(line string) {
+		if strings.HasPrefix(line, "diff --git ") {
+			currentPath = ""
+			return
+		}
+		if strings.HasPrefix(line, "+++ ") {
+			p := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
+			p = strings.TrimPrefix(p, "b/")
+			if p == "/dev/null" {
+				currentPath = ""
+			} else {
+				currentPath = p
+			}
+			return
+		}
+		if m := patchHunkHeaderPattern.FindStringSubmatch(line); m != nil {
+			inHunk = true
+			newHunkRemaining = 1
+			if m[1] != "" {
+				_, _ = fmt.Sscanf(m[1], "%d", &newHunkRemaining)
+			}
+			if newHunkRemaining == 0 {
+				inHunk = false
+			}
+		}
 	}
 
 	for _, rawLine := range strings.Split(diff, "\n") {
 		line := strings.TrimSuffix(rawLine, "\r")
 		if !inHunk {
-			if strings.HasPrefix(line, "diff --git ") {
-				currentPath = ""
-				continue
-			}
-			if strings.HasPrefix(line, "+++ ") {
-				p := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
-				p = strings.TrimPrefix(p, "b/")
-				if p == "/dev/null" {
-					currentPath = ""
-				} else {
-					currentPath = p
-				}
-				continue
-			}
-			if m := patchHunkHeaderPattern.FindStringSubmatch(line); m != nil {
-				inHunk = true
-				newHunkRemaining = 1
-				if m[1] != "" {
-					_, _ = fmt.Sscanf(m[1], "%d", &newHunkRemaining)
-				}
-				if newHunkRemaining == 0 {
-					inHunk = false
-				}
-				continue
-			}
+			handleOutsideHunk(line)
 			continue
 		}
-
-		if strings.HasPrefix(line, `\ No newline at end of file`) {
-			continue
-		}
-		if strings.HasPrefix(line, "-") {
+		if strings.HasPrefix(line, `\ No newline at end of file`) || strings.HasPrefix(line, "-") {
 			continue
 		}
 		if strings.HasPrefix(line, "+") {
-			added := strings.TrimPrefix(line, "+")
-			hunkAdded = append(hunkAdded, added)
-			hunkContext = append(hunkContext, added)
+			hunkLines = append(hunkLines, hunkPostLine{text: strings.TrimPrefix(line, "+"), added: true})
 			newHunkRemaining--
 		} else if strings.HasPrefix(line, " ") {
-			hunkContext = append(hunkContext, strings.TrimPrefix(line, " "))
+			hunkLines = append(hunkLines, hunkPostLine{text: strings.TrimPrefix(line, " "), added: false})
 			newHunkRemaining--
 		} else {
 			flushHunk()
@@ -136,26 +148,7 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			if len(violations) >= 10 {
 				return violations
 			}
-			if strings.HasPrefix(line, "diff --git ") {
-				currentPath = ""
-			} else if strings.HasPrefix(line, "+++ ") {
-				p := strings.TrimSpace(strings.TrimPrefix(line, "+++ "))
-				p = strings.TrimPrefix(p, "b/")
-				if p == "/dev/null" {
-					currentPath = ""
-				} else {
-					currentPath = p
-				}
-			} else if m := patchHunkHeaderPattern.FindStringSubmatch(line); m != nil {
-				inHunk = true
-				newHunkRemaining = 1
-				if m[1] != "" {
-					_, _ = fmt.Sscanf(m[1], "%d", &newHunkRemaining)
-				}
-				if newHunkRemaining == 0 {
-					inHunk = false
-				}
-			}
+			handleOutsideHunk(line)
 			continue
 		}
 		if newHunkRemaining <= 0 {
@@ -170,20 +163,85 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 	return violations
 }
 
-func contextMatchWithoutAdded(pattern *regexp.Regexp, contextLines, addedLines []string) bool {
-	addedSet := make(map[string]int, len(addedLines))
-	for _, a := range addedLines {
-		addedSet[a]++
+func buildHunkTextAndAddedSpans(lines []hunkPostLine) (string, []byteSpan) {
+	var b strings.Builder
+	var spans []byteSpan
+	for i, l := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		start := b.Len()
+		b.WriteString(l.text)
+		end := b.Len()
+		if l.added && end > start {
+			spans = append(spans, byteSpan{start: start, end: end})
+		}
 	}
-	var unchanged []string
-	for _, line := range contextLines {
-		if addedSet[line] > 0 {
-			addedSet[line]--
+	return b.String(), spans
+}
+
+func spanOverlapsAny(start, end int, spans []byteSpan) bool {
+	for _, s := range spans {
+		if start < s.end && end > s.start {
+			return true
+		}
+	}
+	return false
+}
+
+func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
+	for _, loc := range subprocessCallStartPattern.FindAllStringIndex(text, -1) {
+		callEnd := scanBalancedParenCall(text, loc[1]-1)
+		if callEnd <= loc[0] {
 			continue
 		}
-		unchanged = append(unchanged, line)
+		callText := text[loc[0]:callEnd]
+		if !shellTrueArgPattern.MatchString(callText) {
+			continue
+		}
+		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
+			return callText
+		}
 	}
-	return pattern.MatchString(strings.Join(unchanged, "\n"))
+	return ""
+}
+
+func scanBalancedParenCall(text string, openParenIdx int) int {
+	if openParenIdx < 0 || openParenIdx >= len(text) || text[openParenIdx] != '(' {
+		return -1
+	}
+	depth := 0
+	var quote byte
+	escaped := false
+	for i := openParenIdx; i < len(text); i++ {
+		ch := text[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(text)
 }
 
 func FormatPatchSafetyFailure(violations []PatchSafetyViolation) string {

@@ -131,6 +131,56 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 		t.Fatalf("CheckSecurityPatchDiffSafety(wget --post-file) = %#v, want network-exfil-pipe violation", got)
 	}
 
+	rawStringGoDiff := "diff --git a/internal/api/handler.go b/internal/api/handler.go\n" +
+		"--- a/internal/api/handler.go\n" +
+		"+++ b/internal/api/handler.go\n" +
+		"@@ -1,1 +1,3 @@\n" +
+		"+cmd1 := exec.Command(`sh`, \"-c\", userInput)\n" +
+		"+cmd2 := exec.CommandContext(ctx, `/bin/bash`, \"-c\", userInput)\n"
+	if got := CheckSecurityPatchDiffSafety(rawStringGoDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(Go raw string shell) = %#v, want shell-exec-wrapper violation", got)
+	}
+
+	dictArgSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,1 +1,2 @@
++subprocess.run(user_cmd, env={"PATH": "/usr/bin"}, shell=True)
+`
+	if got := CheckSecurityPatchDiffSafety(dictArgSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(dict arg subprocess) = %#v, want shell-exec-wrapper violation", got)
+	}
+
+	existingMatchDoesNotSuppressNewDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,5 +1,6 @@
+ os.system("echo startup")
+ subprocess.run(
+     user_cmd,
++    shell=True,
+ )
+`
+	if got := CheckSecurityPatchDiffSafety(existingMatchDoesNotSuppressNewDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(existing match + new shell=True) = %#v, want shell-exec-wrapper violation", got)
+	}
+
+	disjointAdditionsNotFalsePositiveDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
+--- a/internal/api/handler.go
++++ b/internal/api/handler.go
+@@ -1,5 +1,6 @@
+-cmd := makeCommand(
++cmd := exec.Command(
+     "git", "status",
+ )
+ record(
++    "sh",
+ )
+`
+	if got := CheckSecurityPatchDiffSafety(disjointAdditionsNotFalsePositiveDiff); len(got) != 0 {
+		t.Fatalf("CheckSecurityPatchDiffSafety(disjoint additions) = %#v, want 0 violations", got)
+	}
+
 	removedLineDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
 --- a/internal/api/handler.go
 +++ b/internal/api/handler.go
