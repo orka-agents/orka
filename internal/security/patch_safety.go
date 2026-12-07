@@ -33,8 +33,6 @@ var (
 	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
 	execCommandPattern         = regexp.MustCompile(`\bexec\.Command\s*\(`)
 	execCommandContextPattern  = regexp.MustCompile(`\bexec\.CommandContext\s*\(`)
-	goShellLiteralPattern      = regexp.MustCompile(`^(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)$`)
-	pyShellLiteralPattern      = regexp.MustCompile(`^(?:"(?:sh|bash|/bin/sh|/bin/bash)"|'(?:sh|bash|/bin/sh|/bin/bash)')$`)
 	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
 )
 
@@ -57,7 +55,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(?:/bin/)?(?:sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(?:/(?:usr/)?bin/)?(?:sh|bash|dash|ash|zsh|ksh)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|-T\s+|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 
@@ -285,10 +283,18 @@ func pythonExprTargetsShell(expr string) bool {
 	return false
 }
 
-func isPythonShellExecutableLiteral(expr string) bool {
-	if pyShellLiteralPattern.MatchString(expr) {
+func isShellExecutableName(name string) bool {
+	switch name {
+	case "sh", "bash", "dash", "ash", "zsh", "ksh",
+		"/bin/sh", "/bin/bash", "/bin/dash", "/bin/ash", "/bin/zsh", "/bin/ksh",
+		"/usr/bin/sh", "/usr/bin/bash", "/usr/bin/dash", "/usr/bin/ash", "/usr/bin/zsh", "/usr/bin/ksh":
 		return true
+	default:
+		return false
 	}
+}
+
+func isPythonShellExecutableLiteral(expr string) bool {
 	trimmed := strings.TrimSpace(expr)
 	if len(trimmed) < 2 {
 		return false
@@ -331,12 +337,7 @@ func isPythonShellExecutableLiteral(expr string) bool {
 		}
 		decoded = unquoted
 	}
-	switch decoded {
-	case "sh", "bash", "/bin/sh", "/bin/bash":
-		return true
-	default:
-		return false
-	}
+	return isShellExecutableName(decoded)
 }
 
 func hasTruthyPythonShellKeyword(argsText string) bool {
@@ -481,19 +482,11 @@ func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regex
 }
 
 func isGoShellExecutableLiteral(expr string) bool {
-	if goShellLiteralPattern.MatchString(expr) {
-		return true
-	}
 	decoded, err := strconv.Unquote(expr)
 	if err != nil {
 		return false
 	}
-	switch decoded {
-	case "sh", "bash", "/bin/sh", "/bin/bash":
-		return true
-	default:
-		return false
-	}
+	return isShellExecutableName(decoded)
 }
 
 func extractCallArgument(argsText string, targetIndex int) string {

