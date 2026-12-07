@@ -898,7 +898,6 @@ func isTestFileForPatchSafety(filePath string) bool {
 		return false
 	}
 	base := path.Base(filePath)
-	lower := strings.ToLower(filePath)
 	return strings.HasSuffix(base, "_test.go") ||
 		(strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")) ||
 		strings.HasSuffix(base, "_test.py") ||
@@ -908,6 +907,6 @@ func isTestFileForPatchSafety(filePath string) bool {
 		strings.HasSuffix(base, ".spec.tsx") ||
 		strings.HasSuffix(base, ".test.js") ||
 		strings.HasSuffix(base, ".spec.js") ||
-		strings.HasPrefix(lower, "testdata/") ||
-		strings.Contains(lower, "/testdata/")
+		strings.HasPrefix(filePath, "testdata/") ||
+		strings.Contains(filePath, "/testdata/")
 }

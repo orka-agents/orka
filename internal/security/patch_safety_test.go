@@ -263,6 +263,12 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantPath: "fixtures/payload.py",
 		},
 		{
+			name:     "mixed-case TestData directory is not exempted",
+			diff:     "diff --git a/pkg/TestData/runner.go b/pkg/TestData/runner.go\n--- a/pkg/TestData/runner.go\n+++ b/pkg/TestData/runner.go\n@@ -1,1 +1,2 @@\n+exec.Command(\"sh\", \"-c\", input)\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "pkg/TestData/runner.go",
+		},
+		{
 			name: "defensive denylist check against /etc/shadow allowed",
 			diff: "diff --git a/pkg/guard.py b/pkg/guard.py\n--- a/pkg/guard.py\n+++ b/pkg/guard.py\n@@ -1,1 +1,3 @@\n+if requested_path == \"/etc/shadow\":\n+    raise PermissionError(\"denied\")\n",
 		},
