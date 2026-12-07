@@ -2344,7 +2344,7 @@ func (r *RepositoryScanReconciler) persistThreatModelIfChanged(
 		if strings.TrimSpace(latest.Content) == content {
 			return false, nil
 		}
-		if latest.GeneratedByScan != scanID && !scanStartedAt.IsZero() && scanStartedAt.Before(latest.UpdatedAt) {
+		if latest.Source != "reflected" && latest.GeneratedByScan != scanID && !scanStartedAt.IsZero() && scanStartedAt.Before(latest.UpdatedAt) {
 			return false, nil
 		}
 	}
@@ -4401,6 +4401,10 @@ func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx co
 	}
 	target := trustedFindingsRepository(targetScan, run)
 	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.EffectiveBranch(scan), scan.Spec.SubPath)
+	if targetKey != currentTargetKey {
+		return nil
+	}
 	targetKeysByRun := make(map[string]findingRunTargetKey)
 
 	var distilled []security.OperationalNote
@@ -4447,6 +4451,9 @@ func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx co
 	}
 	nextModel := *saved
 	nextModel.Content = updated
+	if saved.Source != "edited" {
+		nextModel.Source = "reflected"
+	}
 	if err := r.SecurityStore.SaveThreatModelIfVersion(ctx, &nextModel, saved.Version); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return nil
