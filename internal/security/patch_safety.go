@@ -113,10 +113,11 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			})
 			return
 		}
+		isPy := strings.HasSuffix(strings.ToLower(currentPath), ".py")
 		for _, rule := range patchSafetyRules {
 			for _, loc := range rule.pattern.FindAllStringIndex(joined, -1) {
 				if (rule.name == patchSafetyRuleShellExec || rule.name == "python-dynamic-exec") &&
-					!isOutsideStringOrComment(joined, loc[0]) {
+					!isOutsideStringOrComment(joined, loc[0], isPy) {
 					continue
 				}
 				if spanOverlapsAny(loc[0], loc[1], addedSpans) {
@@ -643,7 +644,7 @@ func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool)
 	return len(text)
 }
 
-func isOutsideStringOrComment(text string, targetIdx int) bool {
+func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 	var quote byte
 	escaped := false
 	inLineComment := false
@@ -680,11 +681,11 @@ func isOutsideStringOrComment(text string, targetIdx int) bool {
 			}
 			continue
 		}
-		if ch == '#' {
+		if isPython && ch == '#' {
 			inLineComment = true
 			continue
 		}
-		if ch == '/' && i+1 < len(text) {
+		if !isPython && ch == '/' && i+1 < len(text) {
 			if text[i+1] == '/' {
 				inLineComment = true
 				i++
@@ -696,7 +697,7 @@ func isOutsideStringOrComment(text string, targetIdx int) bool {
 				continue
 			}
 		}
-		if ch == '"' || ch == '\'' || ch == '`' {
+		if ch == '"' || ch == '\'' || (!isPython && ch == '`') {
 			quote = ch
 		}
 	}
