@@ -231,6 +231,9 @@ func TestRepositoryMonitorReviewRequestersRateLimitFailsTheRun(t *testing.T) {
 			if err == nil || created != 0 {
 				t.Fatalf("created = %d err = %v, want the run to fail without a review", created, err)
 			}
+			if state := repositoryMonitorRunFailureState(err); state != "github_rate_limited" {
+				t.Fatalf("run failure state = %q, want github_rate_limited so the run is retried", state)
+			}
 		})
 	}
 }
