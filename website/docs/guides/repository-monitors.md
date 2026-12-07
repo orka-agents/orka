@@ -287,7 +287,7 @@ spec:
     unavailableExitCodes: [3, 4]
 ```
 
-Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. Never use 125: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`. The validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
+Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. Don't use 125: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. The validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
 
 ## Review results
 
