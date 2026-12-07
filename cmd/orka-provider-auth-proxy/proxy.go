@@ -184,20 +184,8 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer providerproxy.ReleaseSlot(p.requestSlots)
-	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {
-		providerproxy.WriteError(w, http.StatusMethodNotAllowed, "provider request method is not allowed")
-		return
-	}
-	if providerproxy.HasUnsafePathSegment(r.URL.Path) {
-		providerproxy.WriteError(w, http.StatusBadRequest, "provider request path is invalid")
-		return
-	}
-	if providerproxy.HasDisallowedContentEncoding(r.Header) {
-		providerproxy.WriteError(w, http.StatusUnsupportedMediaType, "compressed provider requests are forbidden")
-		return
-	}
-	if r.ContentLength > p.maxRequestBytes {
-		providerproxy.WriteError(w, http.StatusRequestEntityTooLarge, "provider request body exceeds limit")
+	if status, message := p.refusedRequest(r); status != 0 {
+		providerproxy.WriteError(w, status, message)
 		return
 	}
 
@@ -289,6 +277,22 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := providerproxy.StreamBoundedResponse(w, response.Body, p.maxResponseBytes, flusher); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (p *providerAuthProxy) refusedRequest(r *http.Request) (int, string) {
+	switch {
+	case r.Method == http.MethodConnect || r.Method == http.MethodTrace:
+		return http.StatusMethodNotAllowed, "provider request method is not allowed"
+	case providerproxy.HasUnsafePathSegment(r.URL.Path):
+		return http.StatusBadRequest, "provider request path is invalid"
+	case p.upstreamEntra != nil && !entraPermitsOperation(r.Method, r.URL.Path):
+		return http.StatusForbidden, "provider request path or method is not allowed"
+	case providerproxy.HasDisallowedContentEncoding(r.Header):
+		return http.StatusUnsupportedMediaType, "compressed provider requests are forbidden"
+	case r.ContentLength > p.maxRequestBytes:
+		return http.StatusRequestEntityTooLarge, "provider request body exceeds limit"
+	}
+	return 0, ""
 }
 
 func (p *providerAuthProxy) requestBody(r *http.Request, target *url.URL) (io.ReadCloser, string, *retryableBody, error) {

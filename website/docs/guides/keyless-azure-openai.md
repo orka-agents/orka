@@ -247,9 +247,12 @@ Before creating the federated credential:
    name, so anyone who can change its Pod template can run code with access to
    the projected token.
 
-Give the identity a data-plane role on the resource, then federate it with the
-subject read from the proxy Deployment. If the identity issuer cannot issue
-a token, the proxy answers `503` and forwards nothing.
+Give the identity the `Cognitive Services OpenAI User` role on the resource,
+then federate it with the subject read from the proxy Deployment. In Entra
+mode the proxy forwards only the Responses, chat completions and model list
+operations the runtimes use, and answers `403` to any other method or path.
+If the identity issuer cannot issue a token, the proxy answers `503` and
+forwards nothing.
 
 ```bash
 PROXY_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \

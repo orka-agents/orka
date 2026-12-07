@@ -203,6 +203,99 @@ func TestUpstreamEntraRetriesAThrottledRequestWithTheProxysIdentity(t *testing.T
 	}
 }
 
+func TestUpstreamEntraLendsItsIdentityOnlyToModelOperations(t *testing.T) {
+	fake := &fakeAzureResource{}
+	server := httptest.NewTLSServer(fake.handler(t))
+	t.Cleanup(server.Close)
+	proxy := newEntraTestProxy(t, server)
+
+	for _, operation := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/files"},
+		{http.MethodPost, "/v1/files"},
+		{http.MethodPost, "/v1/batches"},
+		{http.MethodPost, "/v1/fine_tuning/jobs"},
+		{http.MethodPost, "/v1/vector_stores"},
+		{http.MethodDelete, "/v1/responses/resp_1"},
+		{http.MethodGet, "/v1/responses/resp_1"},
+		{http.MethodGet, testRuntimePath},
+		{http.MethodPut, testRuntimePath},
+		{http.MethodPost, "/v1/responses/"},
+		{http.MethodPost, "/v1/models"},
+		{http.MethodPost, "/responses"},
+		{http.MethodPost, "/v1/v1/responses"},
+		{http.MethodPost, "/deployments/gpt/chat/completions"},
+	} {
+		request := httptest.NewRequest(operation.method, operation.path, strings.NewReader(`{"model":"gpt-6-luna"}`))
+		request.Header.Set(authorizationHeader, "Bearer "+testSharedProviderToken)
+		response := httptest.NewRecorder()
+		proxy.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s %s: status = %d, want 403", operation.method, operation.path, response.Code)
+		}
+	}
+	if forms, calls := fake.calls(); len(forms) != 0 || len(calls) != 0 {
+		t.Fatalf("token requests = %d, upstream calls = %+v; want neither for operations outside the model API", len(forms), calls)
+	}
+}
+
+func TestUpstreamEntraAuthenticatesEveryModelOperation(t *testing.T) {
+	fake := &fakeAzureResource{}
+	server := httptest.NewTLSServer(fake.handler(t))
+	t.Cleanup(server.Close)
+	proxy := newEntraTestProxy(t, server)
+
+	for _, operation := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/responses"},
+		{http.MethodPost, "/v1/responses/compact"},
+		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodGet, "/v1/models"},
+		{http.MethodGet, "/v1/models?api-version=preview"},
+	} {
+		if path, _, _ := strings.Cut(operation.path, "?"); !entraPermitsOperation(operation.method, path) {
+			t.Fatalf("%s %s is refused, want it served", operation.method, operation.path)
+		}
+		request, err := http.NewRequest(operation.method, server.URL+testUpstreamBasePath+operation.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proxy.upstreamEntra.authenticate(context.Background(), request); err != nil {
+			t.Fatalf("%s %s: authenticate() = %v", operation.method, operation.path, err)
+		}
+		if request.Header.Get(authorizationHeader) != "Bearer "+testUpstreamToken {
+			t.Fatalf("%s %s: the proxy's Entra token was not attached", operation.method, operation.path)
+		}
+	}
+}
+
+func TestUpstreamEntraWithholdsItsTokenFromUpstreamURLsOutsideTheModelAPI(t *testing.T) {
+	fake := &fakeAzureResource{}
+	server := httptest.NewTLSServer(fake.handler(t))
+	t.Cleanup(server.Close)
+	proxy := newEntraTestProxy(t, server)
+
+	for _, operation := range []struct{ method, target string }{
+		{http.MethodPost, server.URL + testUpstreamBasePath + "/v1/files"},
+		{http.MethodGet, server.URL + testUpstreamBasePath + testRuntimePath},
+		{http.MethodPost, server.URL + testRuntimePath},
+		{http.MethodPost, server.URL + "/other" + testUpstreamBasePath + testRuntimePath},
+		{http.MethodPost, server.URL + testUpstreamBasePath + "/v1%2Fresponses"},
+	} {
+		request, err := http.NewRequest(operation.method, operation.target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proxy.upstreamEntra.authenticate(context.Background(), request); !errors.Is(err, errUpstreamOperation) {
+			t.Fatalf("%s %s: authenticate() = %v, want %v", operation.method, operation.target, err, errUpstreamOperation)
+		}
+		if request.Header.Get(authorizationHeader) != "" {
+			t.Fatalf("%s %s: the upstream token was attached", operation.method, operation.target)
+		}
+	}
+	if forms, _ := fake.calls(); len(forms) != 0 {
+		t.Fatalf("token requests = %d, want none for upstream URLs outside the model API", len(forms))
+	}
+}
+
 func TestUpstreamEntraTokenFailureFailsClosedAndRecovers(t *testing.T) {
 	for name, status := range map[string]int{"refused": http.StatusUnauthorized, "unavailable": http.StatusServiceUnavailable} {
 		t.Run(name, func(t *testing.T) {

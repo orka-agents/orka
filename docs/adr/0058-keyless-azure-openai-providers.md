@@ -74,6 +74,13 @@ where an agent Task's model calls go and with which credential.
   upstream origin before it attaches the token, even though `ServeHTTP` always
   joins the request path onto the upstream base, so the token stays pinned if
   that routing changes. The token is never logged or returned to the caller.
+- In Entra mode the proxy forwards only the model operations the OpenAI-style
+  runtimes use: `POST /v1/responses`, `POST /v1/responses/compact`,
+  `POST /v1/chat/completions` and `GET /v1/models`. `ServeHTTP` answers `403`
+  to any other method or path before it reads the body or obtains a token, and
+  `upstreamEntra.authenticate` checks the final upstream URL against the same
+  list. The identity's role on the resource is therefore used only for model
+  calls.
 - When no token can be obtained (`errUpstreamToken`), the proxy answers `503`
   and forwards nothing.
 - The runtime's request body passes through unchanged, so each Agent's model or

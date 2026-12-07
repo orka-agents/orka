@@ -39,6 +39,7 @@ type upstreamEntra struct {
 	source   *provideridentity.Source
 	identity string
 	baseURL  string
+	basePath string
 	origin   string
 }
 
@@ -70,7 +71,7 @@ func newUpstreamEntra(cfg upstreamEntraConfig, upstream *url.URL) (*upstreamEntr
 	if err != nil {
 		return nil, err
 	}
-	return &upstreamEntra{source: source, identity: identity, baseURL: baseURL, origin: origin}, nil
+	return &upstreamEntra{source: source, identity: identity, baseURL: baseURL, basePath: upstream.Path, origin: origin}, nil
 }
 
 func (u *upstreamEntra) authenticate(ctx context.Context, request *http.Request) error {
@@ -78,10 +79,36 @@ func (u *upstreamEntra) authenticate(ctx context.Context, request *http.Request)
 	if err != nil || origin != u.origin {
 		return errUpstreamOrigin
 	}
+	if !u.permitsUpstream(request.Method, request.URL) {
+		return errUpstreamOperation
+	}
 	token, err := u.source.Token(ctx, u.identity, u.baseURL)
 	if err != nil || token == "" {
 		return errUpstreamToken
 	}
 	request.Header.Set(authorizationHeader, "Bearer "+token)
 	return nil
+}
+
+var errUpstreamOperation = errors.New("refusing to send the upstream token for an operation outside the model API")
+
+var entraUpstreamOperations = map[string]string{
+	"/v1/responses":         http.MethodPost,
+	"/v1/responses/compact": http.MethodPost,
+	"/v1/chat/completions":  http.MethodPost,
+	"/v1/models":            http.MethodGet,
+}
+
+func entraPermitsOperation(method, requestPath string) bool {
+	allowed, ok := entraUpstreamOperations[requestPath]
+	return ok && method == allowed
+}
+
+func (u *upstreamEntra) permitsUpstream(method string, target *url.URL) bool {
+	if target == nil || target.RawPath != "" {
+		return false
+	}
+	base := strings.TrimSuffix(u.basePath, "/")
+	requestPath, ok := strings.CutPrefix(target.Path, base)
+	return ok && entraPermitsOperation(method, requestPath)
 }
