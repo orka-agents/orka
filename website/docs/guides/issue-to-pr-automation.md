@@ -166,7 +166,9 @@ minimum is recorded as rejected and starts nothing.
   a later redelivery is rejected too, and the comment has to be posted again. GitHub does not
   redeliver failed webhooks on its own.
 - A second comment asking for the same work, with the same context, while that work is
-  active is coalesced into it. A comment with different context starts its own action.
+  active is coalesced into it. A comment with different context gets its own action, but
+  while the issue's current task in that phase is still running, that action is blocked
+  with `issue_action_already_active`; post it again once the running task finishes.
 - Comments on pull requests are ignored.
 
 Everything after the command word, including the following lines, is stored as command

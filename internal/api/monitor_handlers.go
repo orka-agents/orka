@@ -1155,10 +1155,11 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	if repositoryMonitorPullRequestCommandRequiresTargetSHA(req) && req.TargetSHA == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "targetSHA is required for head-bound pull_request commands")
 	}
-	if item != nil && !repositoryMonitorControlCommandIntent(req.Intent) && !strings.EqualFold(strings.TrimSpace(item.State), "open") {
+	inventoried := item != nil && !repositoryMonitorResumesUninventoriedItem(req, item)
+	if inventoried && !repositoryMonitorControlCommandIntent(req.Intent) && !strings.EqualFold(strings.TrimSpace(item.State), "open") {
 		return fiber.NewError(fiber.StatusBadRequest, "command target must be open")
 	}
-	if item != nil && req.Kind == repositoryMonitorTargetKindIssue && !repositoryMonitorControlCommandIntent(req.Intent) && !repositoryMonitorWebhookIssueTargetLabelsAllowed(monitor.Spec, repositoryMonitorLabelsFromItem(item)) {
+	if inventoried && req.Kind == repositoryMonitorTargetKindIssue && !repositoryMonitorControlCommandIntent(req.Intent) && !repositoryMonitorWebhookIssueTargetLabelsAllowed(monitor.Spec, repositoryMonitorLabelsFromItem(item)) {
 		return fiber.NewError(fiber.StatusBadRequest, "command target is outside issue label scope")
 	}
 	if item != nil && req.Kind == repositoryMonitorTargetKindPullRequest && req.TargetSHA != "" && req.TargetSHA != item.HeadSHA {
@@ -1222,6 +1223,10 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(event)
+}
+
+func repositoryMonitorResumesUninventoriedItem(req CreateRepositoryMonitorCommandRequest, item *store.MonitorItem) bool {
+	return item != nil && req.Kind == repositoryMonitorTargetKindIssue && strings.TrimSpace(req.Intent) == commandIntentResume && strings.TrimSpace(item.State) == ""
 }
 
 func repositoryMonitorCommandRequiresInventoriedTarget(req CreateRepositoryMonitorCommandRequest) bool {

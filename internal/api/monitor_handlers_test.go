@@ -1309,6 +1309,39 @@ func TestCreateRepositoryMonitorCommandEventRejectsIssueOutsideLabelScope(t *tes
 	require.Contains(t, readRespBody(t, resp), "outside issue label scope")
 }
 
+func TestCreateRepositoryMonitorCommandEventResumesAnUninventoriedStoppedIssue(t *testing.T) {
+	t.Parallel()
+	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true,"includeLabels":["orka"]}},"agents":{}}}`, monitorTestRepoURL)
+	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp, err := app.Test(createReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	require.NoError(t, handlers.repositoryMonitorStore.UpsertMonitorItem(t.Context(), &store.MonitorItem{
+		MonitorNamespace: "demo",
+		MonitorName:      "repo-monitor",
+		Kind:             repositoryMonitorTargetKindIssue,
+		ItemKey:          "12",
+		Number:           12,
+		WorkflowPhase:    "blocked",
+		SkipReason:       "stopped_by_command",
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"implement"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, readRespBody(t, resp), "command target must be open")
+
+	req = httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"resume"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Less(t, resp.StatusCode, http.StatusBadRequest, readRespBody(t, resp))
+}
+
 func TestCreateRepositoryMonitorCommandEventRejectsClosedTarget(t *testing.T) {
 	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
