@@ -20,6 +20,7 @@ const (
 	repositoryMonitorMaxFailedAttemptsLimit         = 20
 	repositoryMonitorDefaultFailedAttemptBackoff    = time.Minute
 	repositoryMonitorDefaultMaxFailedAttemptBackoff = time.Hour
+	repositoryMonitorFailedAttemptBackoffLimit      = 168 * time.Hour
 	repositoryMonitorFailedAttemptJitterDivisor     = 4
 	repositoryMonitorReviewResetCommandLookup       = 10
 )
@@ -41,22 +42,25 @@ func (s repositoryMonitorReviewFailureState) backingOff(now time.Time) bool {
 
 func repositoryMonitorReviewMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
 	limit := spec.Review.MaxFailedAttempts
-	if limit == nil || *limit < 1 {
+	if limit == nil || *limit < 1 || *limit > repositoryMonitorMaxFailedAttemptsLimit {
 		return repositoryMonitorDefaultMaxFailedAttempts
 	}
-	return min(int(*limit), repositoryMonitorMaxFailedAttemptsLimit)
+	return int(*limit)
 }
 
 func repositoryMonitorReviewFailedAttemptBackoffBounds(spec corev1alpha1.RepositoryMonitorSpec) (time.Duration, time.Duration) {
 	base := repositoryMonitorDefaultFailedAttemptBackoff
-	if value := spec.Review.FailedAttemptBackoff; value != nil && value.Duration > 0 {
+	if value := spec.Review.FailedAttemptBackoff; value != nil && value.Duration > 0 && value.Duration <= repositoryMonitorFailedAttemptBackoffLimit {
 		base = value.Duration
 	}
 	ceiling := repositoryMonitorDefaultMaxFailedAttemptBackoff
-	if value := spec.Review.MaxFailedAttemptBackoff; value != nil && value.Duration > 0 {
+	if value := spec.Review.MaxFailedAttemptBackoff; value != nil && value.Duration > 0 && value.Duration <= repositoryMonitorFailedAttemptBackoffLimit {
 		ceiling = value.Duration
 	}
-	return base, max(base, ceiling)
+	if ceiling < base {
+		return repositoryMonitorDefaultFailedAttemptBackoff, repositoryMonitorDefaultMaxFailedAttemptBackoff
+	}
+	return base, ceiling
 }
 
 func repositoryMonitorReviewFailedAttemptDelay(spec corev1alpha1.RepositoryMonitorSpec, failures int, seed string) time.Duration {

@@ -86,34 +86,56 @@ func TestRepositoryMonitorReviewFailureDefaults(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorReviewFailedAttemptDelayDoesNotOverflow(t *testing.T) {
+func TestRepositoryMonitorReviewFailedAttemptSettingsFallBackToDefaults(t *testing.T) {
 	t.Parallel()
-	const huge = time.Duration(1<<62) + time.Duration(1<<61)
-	spec := corev1alpha1.RepositoryMonitorSpec{Review: corev1alpha1.RepositoryMonitorReviewSpec{
-		MaxFailedAttempts:       new(int32(20)),
-		FailedAttemptBackoff:    &metav1.Duration{Duration: huge / 4 * 3},
-		MaxFailedAttemptBackoff: &metav1.Duration{Duration: huge},
-	}}
-	for failures := 1; failures <= 20; failures++ {
-		delay := repositoryMonitorReviewFailedAttemptDelay(spec, failures, "seed")
-		if delay < huge/2 || delay > huge {
-			t.Fatalf("delay after %d failures = %s, want within [%s, %s]", failures, delay, huge/2, huge)
-		}
+	for _, test := range []struct {
+		name   string
+		review corev1alpha1.RepositoryMonitorReviewSpec
+	}{
+		{name: "attempts above the limit", review: corev1alpha1.RepositoryMonitorReviewSpec{MaxFailedAttempts: new(int32(21))}},
+		{name: "attempts below one", review: corev1alpha1.RepositoryMonitorReviewSpec{MaxFailedAttempts: new(int32(0))}},
+		{name: "base above the cap", review: corev1alpha1.RepositoryMonitorReviewSpec{FailedAttemptBackoff: &metav1.Duration{Duration: 10 * time.Minute}, MaxFailedAttemptBackoff: &metav1.Duration{Duration: 2 * time.Minute}}},
+		{name: "base above the default cap", review: corev1alpha1.RepositoryMonitorReviewSpec{FailedAttemptBackoff: &metav1.Duration{Duration: 2 * time.Hour}}},
+		{name: "cap below the default base", review: corev1alpha1.RepositoryMonitorReviewSpec{MaxFailedAttemptBackoff: &metav1.Duration{Duration: 30 * time.Second}}},
+		{name: "durations beyond the limit", review: corev1alpha1.RepositoryMonitorReviewSpec{FailedAttemptBackoff: &metav1.Duration{Duration: time.Duration(math.MaxInt64) - 1}, MaxFailedAttemptBackoff: &metav1.Duration{Duration: time.Duration(math.MaxInt64)}}},
+		{name: "non-positive durations", review: corev1alpha1.RepositoryMonitorReviewSpec{FailedAttemptBackoff: &metav1.Duration{Duration: -time.Minute}, MaxFailedAttemptBackoff: &metav1.Duration{}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := corev1alpha1.RepositoryMonitorSpec{Review: test.review}
+			if test.review.MaxFailedAttempts != nil {
+				if got := repositoryMonitorReviewMaxFailedAttempts(spec); got != repositoryMonitorDefaultMaxFailedAttempts {
+					t.Fatalf("maxFailedAttempts = %d, want default %d", got, repositoryMonitorDefaultMaxFailedAttempts)
+				}
+				return
+			}
+			base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+			if base != time.Minute || ceiling != time.Hour {
+				t.Fatalf("bounds = %s..%s, want defaults 1m..1h", base, ceiling)
+			}
+			for i := range 32 {
+				for _, failures := range []int{1, 7, 20} {
+					delay := repositoryMonitorReviewFailedAttemptDelay(spec, failures, fmt.Sprintf("seed-%d", i))
+					if delay <= 0 || delay > time.Hour {
+						t.Fatalf("delay after %d failures = %s, want within (0, 1h]", failures, delay)
+					}
+				}
+			}
+		})
 	}
 }
 
-func TestRepositoryMonitorReviewFailedAttemptJitterDoesNotOverflowAtTheLimit(t *testing.T) {
+func TestRepositoryMonitorReviewFailedAttemptDelayStaysWithinTheLargestCap(t *testing.T) {
 	t.Parallel()
-	const limit = time.Duration(math.MaxInt64)
 	spec := corev1alpha1.RepositoryMonitorSpec{Review: corev1alpha1.RepositoryMonitorReviewSpec{
-		FailedAttemptBackoff:    &metav1.Duration{Duration: limit - 1},
-		MaxFailedAttemptBackoff: &metav1.Duration{Duration: limit},
+		MaxFailedAttempts:       new(int32(20)),
+		FailedAttemptBackoff:    &metav1.Duration{Duration: 100 * time.Hour},
+		MaxFailedAttemptBackoff: &metav1.Duration{Duration: 168 * time.Hour},
 	}}
-	for i := range 64 {
-		for _, failures := range []int{1, 2, 3} {
+	for i := range 32 {
+		for failures := 1; failures <= 20; failures++ {
 			delay := repositoryMonitorReviewFailedAttemptDelay(spec, failures, fmt.Sprintf("seed-%d", i))
-			if delay <= 0 || delay > limit {
-				t.Fatalf("delay after %d failures with seed-%d = %d, want within (0, %d]", failures, i, delay, limit)
+			if delay < 75*time.Hour || delay > 168*time.Hour {
+				t.Fatalf("delay after %d failures = %s, want within [75h, 168h]", failures, delay)
 			}
 		}
 	}

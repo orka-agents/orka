@@ -171,14 +171,22 @@ func validateRepositoryMonitorReviewRetry(review corev1alpha1.RepositoryMonitorR
 	if attempts := review.MaxFailedAttempts; attempts != nil && (*attempts < 1 || *attempts > 20) {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttempts must be between 1 and 20")
 	}
-	if backoff := review.FailedAttemptBackoff; backoff != nil && backoff.Duration <= 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "spec.review.failedAttemptBackoff must be positive")
+	const backoffLimit = 168 * time.Hour
+	base, ceiling := time.Minute, time.Hour
+	if backoff := review.FailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.failedAttemptBackoff must be positive and at most 168h")
+		}
+		base = backoff.Duration
 	}
-	if backoff := review.MaxFailedAttemptBackoff; backoff != nil && backoff.Duration <= 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff must be positive")
+	if backoff := review.MaxFailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff must be positive and at most 168h")
+		}
+		ceiling = backoff.Duration
 	}
-	if base, ceiling := review.FailedAttemptBackoff, review.MaxFailedAttemptBackoff; base != nil && ceiling != nil && ceiling.Duration < base.Duration {
-		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff must not be less than spec.review.failedAttemptBackoff")
+	if ceiling < base {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)")
 	}
 	return nil
 }

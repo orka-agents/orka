@@ -369,6 +369,7 @@ type RepositoryMonitorIssueImplementationSpec struct {
 }
 
 // RepositoryMonitorReviewSpec configures review behavior.
+// +kubebuilder:validation:XValidation:rule="(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff) : duration('1h')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff) : duration('1m'))",message="maxFailedAttemptBackoff (default 1h) must not be less than failedAttemptBackoff (default 1m)"
 type RepositoryMonitorReviewSpec struct {
 	// Event is the legacy/default GitHub review event value included in review task input.
 	// It does not control RepositoryMonitor GitHub publishing; use Publish.Event.
@@ -436,12 +437,16 @@ type RepositoryMonitorReviewSpec struct {
 	// FailedAttemptBackoff is the delay before Orka retries the review of a
 	// head after its first failed attempt. The delay doubles after each
 	// further failure, up to MaxFailedAttemptBackoff, with up to 25%
-	// jitter that stays within that cap. Defaults to 1m.
+	// jitter that stays within that cap. Defaults to 1m; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="failedAttemptBackoff must be positive and at most 168h"
 	// +optional
 	FailedAttemptBackoff *metav1.Duration `json:"failedAttemptBackoff,omitempty"`
 
 	// MaxFailedAttemptBackoff caps the delay between failed review attempts
-	// on one head. Defaults to 1h.
+	// on one head. It bounds when a retry becomes due; the retry itself runs
+	// on the first inventory poll or repository event after that. Defaults to
+	// 1h; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="maxFailedAttemptBackoff must be positive and at most 168h"
 	// +optional
 	MaxFailedAttemptBackoff *metav1.Duration `json:"maxFailedAttemptBackoff,omitempty"`
 
