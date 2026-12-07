@@ -86,17 +86,16 @@ func TestRepositoryMonitorLegacyRefusedRepairStaysExemptAfterIngestion(t *testin
 				job.LastError = "task ended in phase Failed"
 				require.NoError(t, db.UpdateRepairJob(ctx, job))
 			}
-			assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 0)
+			assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 1)
 			if phase == repositoryMonitorRepairPhaseQueued {
 				_, err := r.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor)
 				require.NoError(t, err)
 			}
 			persisted, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
 			require.NoError(t, err)
-			require.Equal(t, repositoryMonitorRepairPhaseFailed, persisted.Phase)
-			require.Equal(t, repairbudget.PreStartFailureReason, persisted.LastError)
+			require.NotEqual(t, repairbudget.PreStartFailureReason, persisted.LastError)
 			require.NoError(t, r.Delete(ctx, task))
-			assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 0)
+			assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 1)
 		})
 	}
 }
@@ -148,10 +147,15 @@ func TestRepositoryMonitorRepairTaskIdentityRecoversAcrossReconciles(t *testing.
 			require.NoError(t, err)
 			created := &corev1alpha1.Task{}
 			require.NoError(t, base.Get(ctx, client.ObjectKeyFromObject(task), created))
-			require.Equal(t, repositoryMonitorRepairTaskDigest(created), stored.RequestDigest)
 			refused := repositoryMonitorRefusedRepairTask(monitor.Namespace, "policy-command")
 			created.Status = refused.Status
 			require.NoError(t, base.Status().Update(ctx, created))
+			if failure == "digest_write" {
+				require.Empty(t, stored.RequestDigest)
+				assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 1)
+				return
+			}
+			require.Equal(t, repositoryMonitorRepairTaskDigest(created), stored.RequestDigest)
 			assertRepositoryMonitorRepairCharged(t, ctx, r, monitor, pr, 0)
 		})
 	}

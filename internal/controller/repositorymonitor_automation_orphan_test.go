@@ -162,8 +162,6 @@ func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
 				case "started":
 					now := metav1.Now()
 					task.Status.StartTime = &now
-				case "legacy_refusal":
-					wantCount = 0
 				}
 				scheme := runtime.NewScheme()
 				require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -178,12 +176,6 @@ func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
 						ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 						Operation: pushBranchAction,
 					}))
-					pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka"}
-					_, _, _, err := r.repositoryMonitorRepairPolicy(ctx, monitor, pr.HeadRepo, pr, "", repositoryMonitorCommandIntentFixCI)
-					require.NoError(t, err)
-					persisted, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
-					require.NoError(t, err)
-					require.Equal(t, repairbudget.PreStartFailureReason, persisted.LastError)
 					require.NoError(t, r.Delete(ctx, task))
 				}
 			}

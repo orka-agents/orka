@@ -1085,7 +1085,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx
 	if err != nil {
 		return repairJobUncharged, err
 	}
-	if !repositoryMonitorRepairTaskIsOriginal(job, mutation, task) {
+	if !repositoryMonitorRepairTaskIsOriginal(mutation, task) {
 		if task == nil && mutation.RequestDigest == "" {
 			return repairJobUncharged, nil
 		}
@@ -1109,15 +1109,8 @@ func repositoryMonitorRepairTaskDigest(task *corev1alpha1.Task) string {
 	return repositoryMonitorBodyDigest("repair-task:" + string(task.UID))
 }
 
-func repositoryMonitorRepairTaskIsOriginal(job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) bool {
-	if task == nil || task.UID == "" {
-		return false
-	}
-	if mutation != nil && mutation.RequestDigest != "" {
-		return mutation.RequestDigest == repositoryMonitorRepairTaskDigest(task)
-	}
-	commandID := task.Annotations[repositoryMonitorIssueAnnotationCommandID]
-	return commandID != "" && job.ID == "repair-"+repositoryMonitorShortHash(commandID)
+func repositoryMonitorRepairTaskIsOriginal(mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) bool {
+	return task != nil && task.UID != "" && mutation != nil && mutation.RequestDigest != "" && mutation.RequestDigest == repositoryMonitorRepairTaskDigest(task)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorQueuedRepairJobHasTask(ctx context.Context, namespace string, job *store.RepairJob) (bool, error) {
@@ -1135,7 +1128,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorQueuedRepairJobHasTask(ct
 	if err != nil {
 		return false, err
 	}
-	return mutation.RequestDigest == "" || repositoryMonitorRepairTaskIsOriginal(job, mutation, task), nil
+	return mutation.RequestDigest == "" || repositoryMonitorRepairTaskIsOriginal(mutation, task), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairTaskIsGone(ctx context.Context, namespace string, job *store.RepairJob, mutation *store.GitHubMutationRecord) (bool, error) {
@@ -1147,7 +1140,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairTaskIsGone(ctx cont
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: job.TaskName}, task); err != nil {
 		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
 	}
-	return !repositoryMonitorRepairTaskIsOriginal(job, mutation, task), nil
+	return !repositoryMonitorRepairTaskIsOriginal(mutation, task), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobTask(ctx context.Context, namespace string, job *store.RepairJob) (*corev1alpha1.Task, error) {
@@ -1349,7 +1342,7 @@ func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask
 		if err != nil {
 			return 0, err
 		}
-		if existing == nil || (mutation.RequestDigest != "" && !repositoryMonitorRepairTaskIsOriginal(job, mutation, existing)) {
+		if existing == nil || (mutation.RequestDigest != "" && !repositoryMonitorRepairTaskIsOriginal(mutation, existing)) {
 			return 0, fmt.Errorf("%w: original repair Task %s/%s is missing", store.ErrConflict, task.Namespace, task.Name)
 		}
 		if err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, existing); err != nil {
@@ -1357,7 +1350,7 @@ func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask
 		}
 		*task = *existing
 	}
-	if mutation.RequestDigest == "" && task.UID != "" {
+	if created == 1 && task.UID != "" {
 		mutation.RequestDigest = repositoryMonitorRepairTaskDigest(task)
 		if err := r.Store.UpdateGitHubMutationRecord(ctx, mutation); err != nil {
 			mutation.RequestDigest = ""
@@ -1770,7 +1763,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		switch {
 		case !found:
 			lost = pushMutation.RequestDigest != ""
-		case !repositoryMonitorRepairTaskIsOriginal(&job, pushMutation, &task) && pushMutation.RequestDigest != "":
+		case !repositoryMonitorRepairTaskIsOriginal(pushMutation, &task) && pushMutation.RequestDigest != "":
 			lost = true
 		case !task.Status.Phase.IsTerminal():
 			continue
@@ -1908,7 +1901,7 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx conte
 }
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, mutation *store.GitHubMutationRecord) error {
-	if !repositoryMonitorRepairJobCanBeExempt(job) || !repositoryMonitorRepairTaskIsOriginal(job, mutation, task) {
+	if !repositoryMonitorRepairJobCanBeExempt(job) || !repositoryMonitorRepairTaskIsOriginal(mutation, task) {
 		return nil
 	}
 	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)
