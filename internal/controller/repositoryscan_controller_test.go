@@ -1535,6 +1535,481 @@ func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) 
 	}
 }
 
+func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: store}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "kaset",
+			Namespace:  defaultNS,
+			UID:        types.UID("kaset-uid"),
+			Generation: 2,
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, run := range []*storepkg.ScanRun{
+		{
+			ID:                       "run-1-old",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime,
+		},
+		{
+			ID:                       "run-2-new",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(time.Minute),
+		},
+		{
+			ID:                       "run-3-other-lineage",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        "other-uid",
+			RepositoryScanGeneration: 1,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(2 * time.Minute),
+		},
+	} {
+		if err := store.CreateScanRun(ctx, run); err != nil {
+			t.Fatalf("CreateScanRun(%s) error = %v", run.ID, err)
+		}
+	}
+
+	for _, slice := range []*storepkg.ReviewSlice{
+		{
+			ID:             "slice_interrupted_pending",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusPending,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/interrupted.go"}},
+		},
+		{
+			ID:             "slice_old_partition_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_new_partition_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_old_reviewed_before_newer_failure",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_newer_failure_after_old_review",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_other_lineage_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-3-other-lineage",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
+		},
+		{
+			ID:             "slice_current_lineage_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
+		},
+		{
+			ID:             "slice_failed_before_changed_only_manual",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+		},
+		{
+			ID:             "slice_changed_only_manual_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+			ChangedFiles:   []string{"pkg/manual_partial.go"},
+		},
+	} {
+		if err := store.UpsertReviewSlice(ctx, slice); err != nil {
+			t.Fatalf("UpsertReviewSlice(%s) error = %v", slice.ID, err)
+		}
+	}
+
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
+	}
+	if _, ok := cov.ids["slice_interrupted_pending"]; !ok {
+		t.Fatalf("expected interrupted pending slice in coverage IDs: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/interrupted.go"]; !ok {
+		t.Fatalf("expected interrupted pending file in coverage files: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed"]; ok {
+		t.Fatalf("expected retired failed partition slice to be excluded once files are reviewed in a later run: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/repartitioned.go"]; ok {
+		t.Fatalf("expected reviewed replacement file to be excluded from failed coverage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_newer_failure_after_old_review"]; !ok {
+		t.Fatalf("expected newer failed slice not to be suppressed by older reviewed partition: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/regressed.go"]; !ok {
+		t.Fatalf("expected regressed file not to be suppressed by older reviewed partition: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_current_lineage_failed"]; !ok {
+		t.Fatalf("expected current-lineage failed slice not to be suppressed by another target lineage: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/lineage.go"]; !ok {
+		t.Fatalf("expected current-lineage failed file not to be suppressed by another target lineage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_failed_before_changed_only_manual"]; !ok {
+		t.Fatalf("expected changed-only reviewed slice not to retire older failed full-slice work: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/manual_partial.go"]; !ok {
+		t.Fatalf("expected file covered only by changed-only review to remain unresolved: %+v", cov.files)
+	}
+
+	laterReview := time.Now().UTC().Add(time.Hour)
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_old_partition_failed_skipped_later",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-1-old",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(failed) error = %v", err)
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_replacement_then_skipped",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-2-new",
+		Status:         reviewSliceStatusSkipped,
+		LastReviewedAt: &laterReview,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(skipped) error = %v", err)
+	}
+	cov, err = reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage(after skip) error = %v", err)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed_skipped_later"]; !ok {
+		t.Fatalf("expected skipped slice without full-review provenance not to retire older failed partition: %+v", cov.ids)
+	}
+}
+
+func TestIngestMapperTaskRecoverySliceClearsChangedOnlyGuidance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: store,
+		ArtifactStore: store,
+		ResultStore:   store,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_api",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice() error = %v", err)
+	}
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-mapper-recovery",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: "kaset",
+				labels.LabelSecurityScanID: "scan_recovery_mapper",
+				labels.LabelSecurityMode:   "incremental",
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion:        security.SchemaVersionReviewSlices,
+		BaseCommit:           "base123",
+		HeadCommit:           "head456",
+		ChangedFilesComputed: true,
+		ChangedFiles:         []string{"internal/api/security.go"},
+		ChangedLineRanges:    []security.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		Slices: []storepkg.ReviewSlice{
+			{
+				ID:             "slice_api",
+				RepositoryScan: "kaset",
+				Source:         "deterministic-go-package",
+				Title:          "Go package internal/api",
+				Summary:        "API handlers",
+				Kind:           "package",
+				OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+				Confidence:     "high",
+				Status:         reviewSliceStatusPending,
+			},
+		},
+	}
+	rawArtifact, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatalf("Marshal(artifact) error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name},
+		Filename:    security.ArtifactSlices,
+		ContentType: "application/json",
+		Data:        rawArtifact,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(slices) error = %v", err)
+	}
+	changedPrompt := "Review slice: Go package internal/api\nSlice ID: slice_api\nKind: package\n\nChanged-code focus for incremental/manual review:\n\n- Do not report old repository-wide issues unless changed lines introduce, expose, or materially worsen the risk.\n\nValid evidence paths for this review:\n- internal/api/security.go (owned)\n"
+	manifest := security.ReviewContextManifest{
+		SchemaVersion:     security.SchemaVersionReviewContext,
+		SliceID:           "slice_api",
+		Prompt:            changedPrompt,
+		PromptBytes:       len(changedPrompt),
+		ApproximateTokens: (len(changedPrompt) + 3) / 4,
+		ChangedFiles:      []string{"internal/api/security.go"},
+		ChangedLineRanges: []storepkg.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		IncludedFiles: []security.ReviewContextIncludedFile{{
+			Path:     "internal/api/security.go",
+			Role:     "owned",
+			Readable: true,
+		}},
+	}
+	rawManifest, err := security.MarshalReviewContext(manifest)
+	if err != nil {
+		t.Fatalf("MarshalReviewContext() error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name},
+		Filename:    security.ReviewContextArtifactName("slice_api"),
+		ContentType: "application/json",
+		Data:        rawManifest,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(context) error = %v", err)
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:             "scan_recovery_mapper",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		TaskName:       task.Name,
+		Mode:           "incremental",
+		Phase:          scanRunPhaseRunning,
+		BaseCommit:     "base123",
+		StartedAt:      time.Now(),
+	}); err != nil {
+		t.Fatalf("CreateScanRun() error = %v", err)
+	}
+
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, task); err != nil {
+		t.Fatalf("ingestScanTask() error = %v", err)
+	}
+	got, err := store.GetReviewSlice(ctx, defaultNS, "kaset", "slice_api")
+	if err != nil {
+		t.Fatalf("GetReviewSlice() error = %v", err)
+	}
+	if len(got.ChangedFiles) != 0 || len(got.ChangedLineRanges) != 0 {
+		t.Fatalf("expected recovery slice changed metadata cleared, got files=%v ranges=%v", got.ChangedFiles, got.ChangedLineRanges)
+	}
+	if strings.Contains(got.ReviewContextJSON, "Changed-code focus for incremental/manual review") {
+		t.Fatalf("expected recovery slice context prompt to omit change-only guidance, got %s", got.ReviewContextJSON)
+	}
+}
+
+func TestIngestMapperTaskManualChangedFocusPromotesFailedSliceToFullRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: store,
+		ArtifactStore: store,
+		ResultStore:   store,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS, UID: types.UID("kaset-uid"), Generation: 1},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:                       "scan_failed_initial",
+		Namespace:                defaultNS,
+		RepositoryScan:           "kaset",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "initial",
+		Phase:                    scanRunPhaseFailed,
+		StartedAt:                time.Now().Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateScanRun(initial) error = %v", err)
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_api",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "scan_failed_initial",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice() error = %v", err)
+	}
+
+	manualTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-mapper-manual",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: "kaset",
+				labels.LabelSecurityScanID: "scan_manual_changed",
+				labels.LabelSecurityMode:   scanModeManual,
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion:        security.SchemaVersionReviewSlices,
+		BaseCommit:           "base123",
+		HeadCommit:           "head456",
+		ChangedFilesComputed: true,
+		ChangedFiles:         []string{"internal/api/security.go"},
+		ChangedLineRanges:    []security.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		Slices: []storepkg.ReviewSlice{
+			{
+				ID:             "slice_api",
+				RepositoryScan: "kaset",
+				Source:         "deterministic-go-package",
+				Title:          "Go package internal/api",
+				Summary:        "API handlers",
+				Kind:           "package",
+				OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+				Confidence:     "high",
+				Status:         reviewSliceStatusPending,
+			},
+		},
+	}
+	rawArtifact, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatalf("Marshal(artifact) error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: manualTask.Namespace, TaskName: manualTask.Name},
+		Filename:    security.ArtifactSlices,
+		ContentType: "application/json",
+		Data:        rawArtifact,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(slices) error = %v", err)
+	}
+	changedPrompt := "Review slice: Go package internal/api\nSlice ID: slice_api\nKind: package\n\nChanged-code focus for incremental/manual review:\n\n- Do not report old repository-wide issues unless changed lines introduce, expose, or materially worsen the risk.\n\nValid evidence paths for this review:\n- internal/api/security.go (owned)\n"
+	manifest := security.ReviewContextManifest{
+		SchemaVersion:     security.SchemaVersionReviewContext,
+		SliceID:           "slice_api",
+		Prompt:            changedPrompt,
+		PromptBytes:       len(changedPrompt),
+		ApproximateTokens: (len(changedPrompt) + 3) / 4,
+		ChangedFiles:      []string{"internal/api/security.go"},
+		ChangedLineRanges: []storepkg.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		IncludedFiles: []security.ReviewContextIncludedFile{{
+			Path:     "internal/api/security.go",
+			Role:     "owned",
+			Readable: true,
+		}},
+	}
+	rawManifest, err := security.MarshalReviewContext(manifest)
+	if err != nil {
+		t.Fatalf("MarshalReviewContext() error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: manualTask.Namespace, TaskName: manualTask.Name},
+		Filename:    security.ReviewContextArtifactName("slice_api"),
+		ContentType: "application/json",
+		Data:        rawManifest,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(context) error = %v", err)
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:                       "scan_manual_changed",
+		Namespace:                defaultNS,
+		RepositoryScan:           "kaset",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		TaskName:                 manualTask.Name,
+		Mode:                     scanModeManual,
+		Phase:                    scanRunPhaseRunning,
+		BaseCommit:               "base123",
+		StartedAt:                time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateScanRun(manual) error = %v", err)
+	}
+
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, manualTask); err != nil {
+		t.Fatalf("ingestScanTask(manual) error = %v", err)
+	}
+	got, err := store.GetReviewSlice(ctx, defaultNS, "kaset", "slice_api")
+	if err != nil {
+		t.Fatalf("GetReviewSlice() error = %v", err)
+	}
+	if len(got.ChangedFiles) != 0 || len(got.ChangedLineRanges) != 0 {
+		t.Fatalf("expected manual run to promote failed slice to full recovery, got files=%v ranges=%v", got.ChangedFiles, got.ChangedLineRanges)
+	}
+	if strings.Contains(got.ReviewContextJSON, "Changed-code focus for incremental/manual review") {
+		t.Fatalf("expected manual recovery slice context to omit change-only guidance, got %s", got.ReviewContextJSON)
+	}
+
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
+	}
+	if _, ok := cov.ids["slice_api"]; !ok {
+		t.Fatalf("expected pending manual recovery slice to remain unresolved for subsequent incremental scan: %+v", cov.ids)
+	}
+}
+
 func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -5812,6 +6287,72 @@ func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
 	mergeFindingValidationState(&target, skipped)
 	if target.ValidationStatus != findingValidationStatusFailed || target.ValidationJSON != failed.ValidationJSON {
 		t.Fatalf("failed then skipped = %#v, want failed", target)
+	}
+}
+
+func TestMergeFindingValidationStatePoCFailedDemotionRequiresSameRunAndCommit(t *testing.T) {
+	t.Parallel()
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+	validatedJSON := `{"version":1,"finding_id":"fnd","status":"validated","verification_class":"source_validated"}`
+	pocFailedCommitA := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitA + `"}}`
+	pocFailedCommitB := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitB + `"}}`
+	pocFailedNoCommit := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed"}}`
+
+	baseTarget := storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusValidated,
+		ValidationJSON:   validatedJSON,
+	}
+
+	differentRun := baseTarget
+	mergeFindingValidationState(&differentRun, &storepkg.Finding{
+		ID:               "fnd-old",
+		ScanRunID:        "run-1",
+		CommitSHA:        commitA,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if differentRun.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("historical PoC failure must not demote newer validated finding: %+v", differentRun)
+	}
+
+	mismatchedCommit := baseTarget
+	mergeFindingValidationState(&mismatchedCommit, &storepkg.Finding{
+		ID:               "fnd-mismatch",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if mismatchedCommit.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt for commit A must not demote commit B finding: %+v", mismatchedCommit)
+	}
+
+	missingIdentity := baseTarget
+	mergeFindingValidationState(&missingIdentity, &storepkg.Finding{
+		ID:               "fnd-missing",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedNoCommit,
+	})
+	if missingIdentity.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt missing commit must not demote validated finding: %+v", missingIdentity)
+	}
+
+	matching := baseTarget
+	mergeFindingValidationState(&matching, &storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitB,
+	})
+	if matching.ValidationStatus != findingValidationStatusFailed {
+		t.Fatalf("same-run, same-commit PoC failure should demote validated finding: %+v", matching)
 	}
 }
 

@@ -274,17 +274,28 @@ func repositoryMonitorLedgerFromRecord(record *store.ReviewRecord) ([]repository
 	}
 	sensitive := strings.TrimSpace(record.Verdict) == repositoryMonitorReviewVerdictSecuritySensitive ||
 		strings.TrimSpace(record.SecurityStatus) == repositoryMonitorReviewVerdictSecuritySensitive
+	unmarked := sensitive && !repositoryMonitorFindingsMarkSensitive(findings)
 	for i := range findings {
 		if findings[i].ID == "" {
 			findings[i].ID = repositoryMonitorFindingID(record.ID, i, findings[i])
 			findings[i].FirstHead = firstNonEmptyString(findings[i].FirstHead, record.HeadSHA)
 			findings[i].FirstReview = firstNonEmptyString(findings[i].FirstReview, record.ID)
 		}
-		if sensitive && repositoryMonitorFindingRestrictedBySensitiveReview(findings[i], record.HeadSHA) {
+		resolvedHere := record.HeadSHA != "" && findings[i].ResolvedHead == record.HeadSHA
+		if (sensitive && resolvedHere) || (unmarked && repositoryMonitorFindingOpen(findings[i])) {
 			findings[i].SecuritySensitive = true
 		}
 	}
 	return findings, nil
+}
+
+func repositoryMonitorFindingsMarkSensitive(findings []repositoryMonitorReviewFinding) bool {
+	for _, finding := range findings {
+		if finding.SecuritySensitive {
+			return true
+		}
+	}
+	return false
 }
 
 func repositoryMonitorNormalizedFindingText(text string) string {

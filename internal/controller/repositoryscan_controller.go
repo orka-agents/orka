@@ -517,7 +517,7 @@ func (r *RepositoryScanReconciler) createScanRun(ctx context.Context, scan *core
 			Prompt:    security.BuildThreatModelResultPrompt(scan, mode, baseCommit, headCommit, threatModel, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, headCommit),
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -782,7 +782,7 @@ func (r *RepositoryScanReconciler) createMapperTask(ctx context.Context, scan *c
 				{Name: security.EnvScanBaseCommit, Value: run.BaseCommit},
 				{Name: security.EnvScanHeadCommit, Value: run.HeadCommit},
 			}, crossComponentEnv...),
-			Workspace: repositoryScanTaskWorkspace(targetScan, ""),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(targetScan, "", run.HeadCommit),
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -1103,7 +1103,18 @@ func repositoryScanWithFrozenWorkspaceTarget(scan *corev1alpha1.RepositoryScan, 
 	}
 	frozen := scan.DeepCopy()
 	frozen.Spec.Branch = branch
-	frozen.Spec.Ref = ref
+	declaredRef := security.EffectiveRef(scan)
+	if ref != "" && store.ValidateGitObjectID("pinned scan commit", ref) == nil {
+		if declaredRef != "" && !strings.EqualFold(declaredRef, ref) {
+			frozen.Spec.Ref = declaredRef
+		} else if declaredRef == "" && branch != "" {
+			frozen.Spec.Ref = ""
+		} else {
+			frozen.Spec.Ref = ref
+		}
+	} else {
+		frozen.Spec.Ref = ref
+	}
 	frozen.Spec.SubPath = strings.Trim(strings.TrimSpace(workspace.SubPath), "/")
 	return frozen, nil
 }
@@ -1170,13 +1181,7 @@ func frozenScanTargetFromTasks(scan *corev1alpha1.RepositoryScan, run *store.Sca
 }
 
 func trustedFindingsBranch(scan *corev1alpha1.RepositoryScan) string {
-	if ref := security.EffectiveRef(scan); ref != "" {
-		return "ref:" + ref
-	}
-	if branch := strings.TrimSpace(scan.Spec.Branch); branch != "" {
-		return branch
-	}
-	return security.EffectiveBranch(scan)
+	return security.LogicalTargetBranch(scan)
 }
 
 func reviewSliceAgentRef(scan *corev1alpha1.RepositoryScan, reviewSlice store.ReviewSlice) corev1alpha1.AgentReference {
@@ -2456,6 +2461,7 @@ func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	task *corev1alpha1.Task,
 	sliceID string,
 	dismissedFeedback string,
+	fullSliceRecovery bool,
 ) (string, string, string, error) {
 	if r.ArtifactStore == nil {
 		return "", "", repositoryScanArtifactStoreNotConfigured, nil
@@ -2475,6 +2481,9 @@ func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	}
 	if strings.TrimSpace(manifest.SliceID) != strings.TrimSpace(sliceID) {
 		return "", "", fmt.Sprintf("%s sliceId does not match mapper slice", artifactName), nil
+	}
+	if fullSliceRecovery {
+		security.StripReviewContextChangedCodeFocus(manifest)
 	}
 	manifest.DismissedFeedback = dismissedFeedback
 	canonical, err := security.MarshalReviewContext(*manifest)
@@ -5218,6 +5227,219 @@ func (r *RepositoryScanReconciler) reviewSliceForTaskRun(
 	return reviewSlice, false, nil
 }
 
+type failedSliceCoverage struct {
+	ids   map[string]struct{}
+	files map[string]struct{}
+}
+
+type reviewedFileCoverage struct {
+	runOrder   int
+	reviewedAt time.Time
+}
+
+func (r *RepositoryScanReconciler) scanRunLineageOrder(ctx context.Context, scan *corev1alpha1.RepositoryScan) (map[string]int, error) {
+	var matchingIDs []string
+	cursor := ""
+	for {
+		runs, next, err := r.SecurityStore.ListScanRuns(ctx, scan.Namespace, scan.Name, 200, cursor)
+		if err != nil {
+			return nil, err
+		}
+		for i := range runs {
+			if security.ScanRunMatchesRepositoryScan(&runs[i], scan) {
+				matchingIDs = append(matchingIDs, runs[i].ID)
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	order := make(map[string]int, len(matchingIDs))
+	total := len(matchingIDs)
+	for i, id := range matchingIDs {
+		order[id] = total - i
+	}
+	return order, nil
+}
+
+func sliceReviewedTimestamp(slice store.ReviewSlice) time.Time {
+	if slice.LastReviewedAt != nil && !slice.LastReviewedAt.IsZero() {
+		return *slice.LastReviewedAt
+	}
+	return slice.UpdatedAt
+}
+
+func reviewedSliceSupersedesUnresolved(reviewed reviewedFileCoverage, unresolved store.ReviewSlice, lineageOrder map[string]int) bool {
+	if reviewed.runOrder > 0 {
+		if unresolved.LastScanRunID == "" {
+			return !reviewed.reviewedAt.Before(unresolved.UpdatedAt)
+		}
+		unresolvedOrder, ok := lineageOrder[unresolved.LastScanRunID]
+		if !ok {
+			return true
+		}
+		return reviewed.runOrder > unresolvedOrder
+	}
+	if !reviewed.reviewedAt.IsZero() && reviewed.reviewedAt.After(unresolved.UpdatedAt) {
+		return true
+	}
+	return false
+}
+
+func recordReviewedSliceCoverage(
+	reviewedFiles map[string]reviewedFileCoverage,
+	slice store.ReviewSlice,
+	lineageOrder map[string]int,
+) {
+	if len(slice.ChangedFiles) > 0 || len(slice.ChangedLineRanges) > 0 {
+		return
+	}
+	runOrder := 0
+	if slice.LastScanRunID != "" {
+		var ok bool
+		runOrder, ok = lineageOrder[slice.LastScanRunID]
+		if !ok {
+			return
+		}
+	}
+	cov := reviewedFileCoverage{
+		runOrder:   runOrder,
+		reviewedAt: sliceReviewedTimestamp(slice),
+	}
+	for _, f := range slice.OwnedFiles {
+		normalized := normalizeRepoPath(f.Path)
+		if normalized == "" {
+			continue
+		}
+		prev, exists := reviewedFiles[normalized]
+		if !exists || cov.runOrder > prev.runOrder || (cov.runOrder == prev.runOrder && cov.reviewedAt.After(prev.reviewedAt)) {
+			reviewedFiles[normalized] = cov
+		}
+	}
+}
+
+func (r *RepositoryScanReconciler) listFailedReviewSliceCoverage(ctx context.Context, scan *corev1alpha1.RepositoryScan) (failedSliceCoverage, error) {
+	result := failedSliceCoverage{
+		ids:   make(map[string]struct{}),
+		files: make(map[string]struct{}),
+	}
+	lineageOrder, err := r.scanRunLineageOrder(ctx, scan)
+	if err != nil {
+		return failedSliceCoverage{}, err
+	}
+	reviewedFiles := make(map[string]reviewedFileCoverage)
+	var unresolved []store.ReviewSlice
+	cursor := ""
+	for {
+		page, next, err := r.SecurityStore.ListReviewSlices(ctx, store.ReviewSliceFilter{
+			Namespace:      scan.Namespace,
+			RepositoryScan: scan.Name,
+			Limit:          200,
+			Cursor:         cursor,
+		})
+		if err != nil {
+			return failedSliceCoverage{}, err
+		}
+		for i := range page {
+			slice := page[i]
+			switch slice.Status {
+			case reviewSliceStatusReviewed, reviewSliceStatusCompleted:
+				recordReviewedSliceCoverage(reviewedFiles, slice, lineageOrder)
+			case reviewSliceStatusFailed, reviewSliceStatusPending:
+				if slice.LastScanRunID != "" {
+					if _, ok := lineageOrder[slice.LastScanRunID]; !ok {
+						continue
+					}
+				}
+				unresolved = append(unresolved, slice)
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	for i := range unresolved {
+		slice := unresolved[i]
+		hasUncoveredFile := false
+		for _, f := range slice.OwnedFiles {
+			normalized := normalizeRepoPath(f.Path)
+			if normalized == "" {
+				continue
+			}
+			if reviewed, covered := reviewedFiles[normalized]; covered && reviewedSliceSupersedesUnresolved(reviewed, slice, lineageOrder) {
+				continue
+			}
+			result.files[normalized] = struct{}{}
+			hasUncoveredFile = true
+		}
+		if len(slice.OwnedFiles) == 0 || hasUncoveredFile {
+			result.ids[slice.ID] = struct{}{}
+		}
+	}
+	return result, nil
+}
+
+func (r *RepositoryScanReconciler) loadFailedSlicesForIncremental(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	incrementalSelection bool,
+) (failedSliceCoverage, error) {
+	if !incrementalSelection {
+		return failedSliceCoverage{}, nil
+	}
+	return r.listFailedReviewSliceCoverage(ctx, scan)
+}
+
+func sliceRequiresRecovery(slice store.ReviewSlice, failedSlices failedSliceCoverage) bool {
+	if _, previouslyFailed := failedSlices.ids[slice.ID]; previouslyFailed {
+		return true
+	}
+	return reviewSliceMatchesChangedFiles(slice, failedSlices.files)
+}
+
+func applyIncrementalSliceSelection(
+	slice *store.ReviewSlice,
+	changedFiles map[string]struct{},
+	failedSlices failedSliceCoverage,
+) (skipped bool, recovery bool) {
+	if sliceRequiresRecovery(*slice, failedSlices) {
+		slice.Status = reviewSliceStatusPending
+		slice.ChangedFiles = nil
+		slice.ChangedLineRanges = nil
+		return false, true
+	}
+	if reviewSliceMatchesChangedFiles(*slice, changedFiles) {
+		slice.Status = reviewSliceStatusPending
+		return false, false
+	}
+	slice.Status = reviewSliceStatusSkipped
+	return true, false
+}
+
+func prepareMapperReviewSliceSelection(
+	slice *store.ReviewSlice,
+	artifact *security.ReviewSlicesArtifact,
+	changedFiles map[string]struct{},
+	failedSlices failedSliceCoverage,
+	incrementalSelection bool,
+	annotateChangedMetadata bool,
+) (skipped bool, recovery bool) {
+	if annotateChangedMetadata {
+		attachChangedMetadataToReviewSlice(slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
+	}
+	if incrementalSelection {
+		return applyIncrementalSliceSelection(slice, changedFiles, failedSlices)
+	}
+	if annotateChangedMetadata && sliceRequiresRecovery(*slice, failedSlices) {
+		slice.ChangedFiles = nil
+		slice.ChangedLineRanges = nil
+		return false, true
+	}
+	return false, false
+}
+
 func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, run *store.ScanRun) error {
 	if terminalScanRunPhase(run.Phase) {
 		return nil
@@ -5246,6 +5468,10 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 	annotateChangedMetadata := artifact.ChangedFilesComputed && (run.Mode == scanModeIncremental || run.Mode == scanModeManual)
 	skippedSlices := 0
 	preparedSlices := make([]store.ReviewSlice, 0, len(artifact.Slices))
+	failedSlices, err := r.loadFailedSlicesForIncremental(ctx, scan, incrementalSelection || annotateChangedMetadata)
+	if err != nil {
+		return err
+	}
 	dismissedFeedback, err := r.collectDismissedFeedbackForRun(ctx, scan, run)
 	if err != nil {
 		return err
@@ -5255,18 +5481,18 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 		slice.Namespace = scan.Namespace
 		slice.RepositoryScan = scan.Name
 		slice.LastScanRunID = run.ID
-		if annotateChangedMetadata {
-			attachChangedMetadataToReviewSlice(&slice, artifact.ChangedFiles, artifact.ChangedLineRanges)
+		skipped, recoverySlice := prepareMapperReviewSliceSelection(
+			&slice,
+			artifact,
+			changedFiles,
+			failedSlices,
+			incrementalSelection,
+			annotateChangedMetadata,
+		)
+		if skipped {
+			skippedSlices++
 		}
-		if incrementalSelection {
-			if reviewSliceMatchesChangedFiles(slice, changedFiles) {
-				slice.Status = reviewSliceStatusPending
-			} else {
-				slice.Status = reviewSliceStatusSkipped
-				skippedSlices++
-			}
-		}
-		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback)
+		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback, recoverySlice)
 		if err != nil {
 			return err
 		}
@@ -5453,18 +5679,10 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			if pendingPoC {
 				return nil
 			}
-			finding.ValidationStatus = strings.TrimSpace(artifact.Status)
-			validationMetricStatus = finding.ValidationStatus
-			data, err := json.Marshal(artifact)
-			if err != nil {
+			if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
 				return err
 			}
-			finding.ValidationJSON = string(data)
-			applyValidatedRatings(finding)
-			for _, ref := range artifact.Evidence {
-				ref.TaskName = task.Name
-				finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
-			}
+			validationMetricStatus = finding.ValidationStatus
 		}
 		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
 			return err
@@ -5488,6 +5706,26 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	}
 	if validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
 		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+	}
+	return nil
+}
+
+func applyValidationArtifactOutcome(finding *store.Finding, taskName string, artifact *security.ValidationArtifact) error {
+	artifact.VerificationClass = security.DeriveValidationVerificationClass(artifact)
+	finding.ValidationStatus = strings.TrimSpace(artifact.Status)
+	if artifact.VerificationClass == security.VerificationClassPoCFailed && finding.ValidationStatus == findingValidationStatusValidated {
+		finding.ValidationStatus = findingValidationStatusFailed
+		artifact.Status = findingValidationStatusFailed
+	}
+	data, err := json.Marshal(artifact)
+	if err != nil {
+		return err
+	}
+	finding.ValidationJSON = string(data)
+	applyValidatedRatings(finding)
+	for _, ref := range artifact.Evidence {
+		ref.TaskName = taskName
+		finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
 	}
 	return nil
 }
@@ -5575,12 +5813,40 @@ func mergeFindingValidationState(target, source *store.Finding) {
 		strings.TrimSpace(source.ScanRunID) != strings.TrimSpace(target.ScanRunID) {
 		return
 	}
-	if findingValidationStatusRank(source.ValidationStatus) < findingValidationStatusRank(target.ValidationStatus) {
+	if findingValidationStatusRank(source.ValidationStatus) < findingValidationStatusRank(target.ValidationStatus) &&
+		!sourcePoCFailedDemotesTarget(target, source) {
 		return
 	}
 	target.ValidationStatus = source.ValidationStatus
 	target.ValidationJSON = validationJSONForFinding(source.ValidationJSON, target.ID)
 	applyValidatedRatings(target)
+}
+
+func sourcePoCFailedDemotesTarget(target, source *store.Finding) bool {
+	if target == nil || source == nil || strings.TrimSpace(source.ValidationJSON) == "" {
+		return false
+	}
+	targetRun := strings.TrimSpace(target.ScanRunID)
+	sourceRun := strings.TrimSpace(source.ScanRunID)
+	if targetRun == "" || sourceRun == "" || targetRun != sourceRun {
+		return false
+	}
+	targetCommit := strings.TrimSpace(target.CommitSHA)
+	if targetCommit == "" {
+		return false
+	}
+	var artifact security.ValidationArtifact
+	if json.Unmarshal([]byte(source.ValidationJSON), &artifact) != nil {
+		return false
+	}
+	if security.DeriveValidationVerificationClass(&artifact) != security.VerificationClassPoCFailed {
+		return false
+	}
+	if artifact.PoCVerification == nil {
+		return false
+	}
+	receiptCommit := strings.TrimSpace(artifact.PoCVerification.CommitSHA)
+	return receiptCommit != "" && strings.EqualFold(receiptCommit, targetCommit)
 }
 
 func applyValidatedRatings(finding *store.Finding) {
