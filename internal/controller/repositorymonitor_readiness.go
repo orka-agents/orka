@@ -110,6 +110,26 @@ const (
 	repositoryMonitorReadinessValidationEnvFailed = "Validation environment failed; the validation image needs attention."
 )
 
+func repositoryMonitorReviewVerdictBlocksReadiness(verdict string) bool {
+	switch verdict {
+	case repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorReviewVerdictSecuritySensitive:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorUnreadyReviewDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string) (string, error) {
+	envFailed, err := r.repositoryMonitorReviewValidationEnvironmentFailed(ctx, monitor, item, headSHA)
+	if err != nil {
+		return "", err
+	}
+	if envFailed {
+		return repositoryMonitorReadinessValidationEnvFailed, nil
+	}
+	return "Review did not establish readiness.", nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidationEnvironmentFailed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string) (bool, error) {
 	if r.Store == nil || item == nil || strings.TrimSpace(item.LastReviewID) == "" {
 		return false, nil
@@ -163,15 +183,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 		return repositoryMonitorStatusFailure, "Pull request has merge conflicts that require human resolution.", nil
 	}
 	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewedHeadSHA != pr.HeadSHA {
-		if item.LastReviewedHeadSHA == pr.HeadSHA && (item.LastVerdict == repositoryMonitorReviewVerdictFailed || item.LastVerdict == repositoryMonitorReviewVerdictNeedsHuman || item.LastVerdict == repositoryMonitorReviewVerdictSecuritySensitive) {
-			envFailed, err := r.repositoryMonitorReviewValidationEnvironmentFailed(ctx, monitor, item, pr.HeadSHA)
+		if item.LastReviewedHeadSHA == pr.HeadSHA && repositoryMonitorReviewVerdictBlocksReadiness(item.LastVerdict) {
+			description, err := r.repositoryMonitorUnreadyReviewDescription(ctx, monitor, item, pr.HeadSHA)
 			if err != nil {
 				return "", "", err
 			}
-			if envFailed {
-				return repositoryMonitorStatusFailure, repositoryMonitorReadinessValidationEnvFailed, nil
-			}
-			return repositoryMonitorStatusFailure, "Review did not establish readiness.", nil
+			return repositoryMonitorStatusFailure, description, nil
 		}
 		failureState, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
 		if err != nil {
