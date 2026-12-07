@@ -192,14 +192,17 @@ func BuildOperationalNotesFromFindings(findings []store.Finding, targetKey ...st
 			LooksLikeSecret(f.RootCause) || LooksLikeSecret(f.Remediation) || LooksLikeSecret(f.ID) {
 			continue
 		}
-		title := truncateUTF8(singleLine(f.Title), 140)
+		cleanTitle := redact.SensitiveText(stripUnsafeTextRunes(f.Title))
+		cleanRoot := redact.SensitiveText(stripUnsafeTextRunes(f.RootCause))
+		cleanRem := redact.SensitiveText(stripUnsafeTextRunes(f.Remediation))
+		title := truncateUTF8(singleLine(cleanTitle), 140)
 		if title == "" {
 			continue
 		}
 		summary := title
-		if root := truncateUTF8(singleLine(f.RootCause), 140); root != "" {
+		if root := truncateUTF8(singleLine(cleanRoot), 140); root != "" {
 			summary = fmt.Sprintf("%s: %s", title, root)
-		} else if rem := truncateUTF8(singleLine(f.Remediation), 140); rem != "" {
+		} else if rem := truncateUTF8(singleLine(cleanRem), 140); rem != "" {
 			summary = fmt.Sprintf("%s (%s)", title, rem)
 		}
 		notes = append(notes, OperationalNote{

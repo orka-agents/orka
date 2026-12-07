@@ -227,4 +227,19 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	if len(parsedTokenPaths) != 2 || parsedTokenPaths[0].FilePath != "" || parsedTokenPaths[1].FilePath != "" {
 		t.Fatalf("ThreatModelOperationalNotes(token file paths) = %#v, want both FilePaths cleared", parsedTokenPaths)
 	}
+
+	paddedTokenFindings := []store.Finding{
+		{
+			ID:        "fnd_padded_token",
+			Title:     strings.Repeat("x", 130) + " gho_" + strings.Repeat("z", 36),
+			Category:  "auth",
+			FilePath:  "internal/auth/token.go",
+			State:     "dismissed",
+			RootCause: strings.Repeat("y", 130) + " glpat-" + strings.Repeat("q", 20),
+		},
+	}
+	paddedNotes := BuildOperationalNotesFromFindings(paddedTokenFindings, "repo|main|")
+	if len(paddedNotes) != 1 || strings.Contains(paddedNotes[0].Summary, "gho_") || strings.Contains(paddedNotes[0].Summary, "glpat-") {
+		t.Fatalf("BuildOperationalNotesFromFindings(padded tokens) = %#v, want tokens redacted before truncation", paddedNotes)
+	}
 }
