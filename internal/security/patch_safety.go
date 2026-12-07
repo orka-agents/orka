@@ -656,8 +656,13 @@ func decodeGitDiffHeaderPath(raw string) string {
 
 type lexicalStringFrame struct {
 	quote        byte
+	triple       bool
 	interpolated bool
 	braceDepth   int
+}
+
+func isTripleQuoteAt(text string, i int, quote byte) bool {
+	return i+2 < len(text) && text[i] == quote && text[i+1] == quote && text[i+2] == quote
 }
 
 func advanceInsideStringFrame(text string, i int, isPython bool, stack *[]lexicalStringFrame, escaped *bool) int {
@@ -686,6 +691,13 @@ func advanceInsideStringFrame(text string, i int, isPython bool, stack *[]lexica
 			return i + 1
 		}
 	}
+	if top.triple {
+		if isTripleQuoteAt(text, i, top.quote) {
+			*stack = (*stack)[:len(*stack)-1]
+			return i + 2
+		}
+		return i
+	}
 	if ch == top.quote {
 		*stack = (*stack)[:len(*stack)-1]
 	}
@@ -703,12 +715,11 @@ func startsCommentAt(text string, i int, isPython bool) (lineComment, blockComme
 	return false, false
 }
 
-func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
+func scanLexicalState(text string, limit int, isPython bool) ([]lexicalStringFrame, bool, bool) {
 	var stack []lexicalStringFrame
 	escaped := false
 	inLineComment := false
 	inBlockComment := false
-	limit := min(targetIdx, len(text))
 	for i := 0; i < limit; i++ {
 		ch := text[i]
 		if inLineComment {
@@ -747,10 +758,27 @@ func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 		}
 		if ch == '"' || ch == '\'' || (!isPython && ch == '`') {
 			interpolated := (!isPython && ch == '`') || (isPython && hasPythonFStringPrefix(text, i))
-			stack = append(stack, lexicalStringFrame{quote: ch, interpolated: interpolated})
+			triple := isPython && (ch == '"' || ch == '\'') && isTripleQuoteAt(text, i, ch)
+			stack = append(stack, lexicalStringFrame{quote: ch, triple: triple, interpolated: interpolated})
+			if triple {
+				i += 2
+			}
 		}
 	}
-	return !inLineComment && !inBlockComment && (len(stack) == 0 || stack[len(stack)-1].braceDepth > 0)
+	return stack, inLineComment, inBlockComment
+}
+
+func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
+	limit := min(targetIdx, len(text))
+	stack, inLineComment, inBlockComment := scanLexicalState(text, limit, isPython)
+	if inLineComment || inBlockComment {
+		return false
+	}
+	if len(stack) == 0 || stack[len(stack)-1].braceDepth > 0 {
+		return true
+	}
+	endStack, _, _ := scanLexicalState(text, len(text), isPython)
+	return len(endStack) > 0
 }
 
 func hasPythonFStringPrefix(text string, quoteIdx int) bool {

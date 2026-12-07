@@ -181,6 +181,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{
+			name:     "Python triple-quoted string with embedded quote before os.system caught",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,3 @@\n+note = \"\"\"A \" marker\"\"\"\n+os.system(cmd)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "Hunk starting mid-docstring fails closed on subsequent os.system",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -5,2 +5,3 @@\n existing docstring end\n \"\"\"\n+os.system(user_input)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name:     "open(Path.home() / .aws / credentials).read() caught",
 			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+data = open(Path.home() / \".aws\" / \"credentials\").read()\n",
 			wantRule: "sensitive-host-path",
