@@ -21,6 +21,18 @@ const repositoryMonitorRunTriggerWorkflow = "workflow"
 
 const repositoryMonitorEventRepairRefused = "repair_refused"
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairID(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, monitoredRepo string, pr repositoryMonitorPullRequest, intent string) (string, string, error) {
+	reason, prCount, headCount, err := r.repositoryMonitorRepairPolicy(ctx, monitor, monitoredRepo, pr, "", intent)
+	if err != nil || reason != "" {
+		return reason, "", err
+	}
+	key, err := r.repositoryMonitorAutomaticRepairKey(ctx, monitor, pr, intent, prCount, headCount)
+	if err != nil {
+		return "", "", err
+	}
+	return "", "policy-" + repositoryMonitorShortHash(key), nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairKey(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, intent string, prCount, headCount int) (string, error) {
 	key := fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount)
 	if intent == repositoryMonitorCommandIntentUpdateBranch || r.Client == nil || monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "" {
@@ -74,18 +86,13 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	if held, handled, err := r.holdUnsettledRepositoryMonitorRepair(ctx, monitor, run, pr, item, intent); err != nil || held {
 		return handled, err
 	}
-	reason, prCount, headCount, err := r.repositoryMonitorRepairPolicy(ctx, monitor, owner+"/"+repo, pr, "", intent)
+	reason, id, err := r.repositoryMonitorAutomaticRepairID(ctx, monitor, owner+"/"+repo, pr, intent)
 	if err != nil {
 		return false, err
 	}
 	if reason != "" {
 		return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
 	}
-	key, err := r.repositoryMonitorAutomaticRepairKey(ctx, monitor, pr, intent, prCount, headCount)
-	if err != nil {
-		return false, err
-	}
-	id := "policy-" + repositoryMonitorShortHash(key)
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
 		if refusal, err := r.repositoryMonitorLabelledRepairRefusal(ctx, monitor, owner, repo, pr, full, labelled); err != nil {
