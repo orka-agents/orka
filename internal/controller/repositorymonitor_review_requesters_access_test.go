@@ -13,24 +13,30 @@ import (
 func TestRepositoryMonitorReviewRequestersCodeOwnersNeedWriteAccess(t *testing.T) {
 	labelledAt := time.Now().Add(-time.Hour)
 	for _, tt := range []struct {
-		name      string
-		owners    string
-		actor     string
-		role      string
-		teams     map[string]map[string]string
-		wantTasks int
+		name          string
+		owners        string
+		actor         string
+		role          string
+		teams         map[string]map[string]string
+		secretTeams   map[string]bool
+		teamRepoRoles map[string]string
+		wantTasks     int
 	}{
 		{name: "a code owner with write access is admitted", owners: "* @alice\n", actor: "alice", role: "write", wantTasks: 1},
 		{name: "a code owner reduced to triage is refused", owners: "* @alice\n", actor: "alice", role: "triage"},
 		{name: "a code owner without repository access is refused", owners: "* @alice\n", actor: "alice"},
 		{name: "an owner team member with only read access is refused", owners: "* @orka-agents/maintainers\n", actor: "bob", role: "read", teams: map[string]map[string]string{"orka-agents/maintainers": {"bob": "active"}}},
+		{name: "a writer in a visible owner team with write access is admitted", owners: "* @orka-agents/maintainers\n", actor: "bob", role: "write", teams: map[string]map[string]string{"orka-agents/maintainers": {"bob": "active"}}, wantTasks: 1},
+		{name: "a writer in a read-only owner team is refused", owners: "* @orka-agents/maintainers\n", actor: "bob", role: "write", teams: map[string]map[string]string{"orka-agents/maintainers": {"bob": "active"}}, teamRepoRoles: map[string]string{"orka-agents/maintainers": "read"}},
+		{name: "a writer in an owner team without repository access is refused", owners: "* @orka-agents/maintainers\n", actor: "bob", role: "write", teams: map[string]map[string]string{"orka-agents/maintainers": {"bob": "active"}}, teamRepoRoles: map[string]string{"orka-agents/maintainers": ""}},
+		{name: "a writer in a secret owner team is refused", owners: "* @orka-agents/maintainers\n", actor: "bob", role: "write", teams: map[string]map[string]string{"orka-agents/maintainers": {"bob": "active"}}, secretTeams: map[string]bool{"orka-agents/maintainers": true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			collaborators := map[string]string{}
 			if tt.role != "" {
 				collaborators[tt.actor] = tt.role
 			}
-			github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(tt.owners), teams: tt.teams, collaborators: collaborators}).labeled(tt.actor, labelledAt)
+			github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(tt.owners), teams: tt.teams, secretTeams: tt.secretTeams, teamRepoRoles: tt.teamRepoRoles, collaborators: collaborators}).labeled(tt.actor, labelledAt)
 			h := newRepositoryMonitorRequestersHarness(t, "owner-access", github, nil)
 			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != tt.wantTasks {
 				t.Fatalf("review tasks = %d, want %d", created, tt.wantTasks)
@@ -68,6 +74,28 @@ func TestRepositoryMonitorReviewRequestersRefusalAfterADeadReReviewRestoresTheVe
 	item := h.item()
 	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewID != "review-7" || item.SkipReason != repositoryMonitorSkipReasonRequesterNotAuthorized {
 		t.Fatalf("item = %+v, want the reviewed verdict and its record restored and the refusal recorded", item)
+	}
+	if !repositoryMonitorValidationAllowsAutomergeForTest(t, h.reconciler, h.ctx, h.monitor, item) {
+		t.Fatal("automerge validation rejected the restored review record")
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersAdmittedHeadAfterADeadReReviewRestoresTheRecord(t *testing.T) {
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", time.Now().Add(-3*time.Hour))
+	h := newRepositoryMonitorRequestersHarness(t, "dead-admitted-rereview", github, nil)
+	if err := h.store.CreateReviewRecord(h.ctx, &store.ReviewRecord{
+		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun, CreatedAt: time.Now().Add(-2 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "deleted-rereview", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewedHeadSHA: "head7"})
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
+		t.Fatalf("review tasks = %d, want 0 for a label that predates the last review", created)
+	}
+	item := h.item()
+	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewID != "review-7" {
+		t.Fatalf("item = %+v, want the reviewed verdict and its record restored", item)
 	}
 	if !repositoryMonitorValidationAllowsAutomergeForTest(t, h.reconciler, h.ctx, h.monitor, item) {
 		t.Fatal("automerge validation rejected the restored review record")
@@ -356,5 +384,52 @@ func TestRepositoryMonitorReviewRequestersRefusalLeavesCIOnlyRepair(t *testing.T
 	}
 	if len(commands) != 1 || commands[0].Intent != repositoryMonitorCommandIntentFixCI {
 		t.Fatalf("repair commands = %+v, want one fix_ci command from the writer's CI-only label", commands)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersFreshRequestLetsCIRepairUnblockAGreenCIReview(t *testing.T) {
+	reviewedAt := time.Now().Add(-time.Hour)
+	behind := strings.Replace(repositoryMonitorRequestersTestPR, `"mergeable_state":"clean"`, `"mergeable_state":"behind"`, 1)
+	github := (&repositoryMonitorRequestersGitHub{
+		prBody:     behind,
+		codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n"),
+		checks:     map[string]string{"head7": "failure", "base7": "success"},
+	}).labeled("maintainer", reviewedAt.Add(time.Minute))
+	h := newRepositoryMonitorRequestersHarness(t, "fresh-green-ci", github, func(m *corev1alpha1.RepositoryMonitor) {
+		m.Spec.Repair.Enabled = true
+		m.Spec.Review.RequireGreenCI = true
+		m.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+	})
+	h.seedReviewedHead(reviewedAt)
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
+		t.Fatalf("review tasks = %d, want none while CI is red", created)
+	}
+	commands, _, err := h.store.ListCommandEvents(h.ctx, store.CommandEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 1 || commands[0].Intent != repositoryMonitorCommandIntentFixCI {
+		t.Fatalf("repair commands = %+v, want one fix_ci command and no other repair before the requested review", commands)
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersRefusedRepairLabelLookupLeavesAnAdmittedReview(t *testing.T) {
+	labelledAt := time.Now().Add(-time.Hour)
+	body := strings.Replace(repositoryMonitorRequestersTestPR, `{"name":"orka:review"}`, `{"name":"orka:review"},{"name":"orka:fix"}`, 1)
+	github := (&repositoryMonitorRequestersGitHub{
+		prBody:           body,
+		codeOwners:       repositoryMonitorRequestersOwners("* @maintainer\n"),
+		teams:            map[string]map[string]string{"orka-agents/fixers": {"fixer": "active"}},
+		collaboratorDeny: map[string]bool{"fixer": true},
+	}).labeledWith("fixer", "orka:fix", labelledAt).labeled("maintainer", labelledAt)
+	h := newRepositoryMonitorRequestersHarness(t, "repair-label-lookup", github, func(m *corev1alpha1.RepositoryMonitor) {
+		m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
+		m.Spec.Review.Requesters.Teams = []string{"orka-agents/fixers"}
+	})
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+		t.Fatalf("review tasks = %d, want 1 from the admitted review label", created)
+	}
+	if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonPermission {
+		t.Fatalf("condition = %+v, want the refused repair-label lookup reported", condition)
 	}
 }

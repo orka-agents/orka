@@ -289,11 +289,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			case repositoryMonitorSkipReasonPending:
 				item.LastVerdict = repositoryMonitorRunPhaseQueued
 			case repositoryMonitorSkipReasonReviewed:
-				verdict, err := r.repositoryMonitorExistingReviewVerdict(ctx, monitor, existing, pr.HeadSHA)
-				if err != nil {
+				if err := r.restoreRepositoryMonitorReviewedHead(ctx, monitor, existing, item, pr.HeadSHA); err != nil {
 					return selected, createdTasks, skipped, err
 				}
-				item.LastVerdict = verdict
 				if err := r.retryRepositoryMonitorFindingThreadMarking(ctx, monitor, item); err != nil {
 					return selected, createdTasks, skipped, err
 				}
@@ -1252,6 +1250,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 		}
 	}
 	return false, nil
+}
+
+func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {
+	verdict, err := r.repositoryMonitorExistingReviewVerdict(ctx, monitor, existing, headSHA)
+	if err != nil {
+		return err
+	}
+	item.LastVerdict = verdict
+	if existing == nil || strings.TrimSpace(item.LastReviewID) != "" {
+		return nil
+	}
+	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: existing.Number, HeadSHA: headSHA, Limit: 1})
+	if err != nil {
+		return err
+	}
+	if len(records) > 0 {
+		item.LastReviewID = records[0].ID
+	}
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorExistingReviewVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, headSHA string) (string, error) {

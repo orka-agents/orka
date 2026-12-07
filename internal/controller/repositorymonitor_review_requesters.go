@@ -250,11 +250,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 			firstProblem = problem
 		}
 		if _, ordinary := reviewLabels[label]; admitted && !ordinary {
-			permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, request.actor)
+			permission, problem, err := r.repositoryMonitorRequesterRepositoryRole(ctx, baseURL, token, owner, repo, request.actor)
 			if err != nil {
 				return decision, err
 			}
-			admitted = repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission)
+			if problem != nil && firstProblem == nil {
+				firstProblem = problem
+			}
+			admitted = problem == nil && repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission)
 		}
 		if admitted && (!decision.admitted || request.at.After(decision.requestedBy.at) ||
 			(request.at.Equal(decision.requestedBy.at) && request.id > decision.requestedBy.id)) {
@@ -311,11 +314,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 	}
 	_, codeOwner := owners.users[strings.ToLower(login)]
 	if !codeOwner {
-		ownerTeams := make([]repositoryMonitorTeamRef, 0, len(owners.teams))
-		for _, team := range owners.teams {
-			if strings.EqualFold(team.org, owner) {
-				ownerTeams = append(ownerTeams, team)
-			}
+		ownerTeams, problem, err := r.repositoryMonitorEligibleCodeOwnerTeams(ctx, baseURL, token, owner, repo, owners.teams)
+		if err != nil {
+			return false, nil, err
+		}
+		if problem != nil {
+			note(problem)
 		}
 		codeOwner, problem, err = r.repositoryMonitorMemberOfAnyTeam(ctx, baseURL, token, ownerTeams, login)
 		if err != nil {
@@ -328,33 +332,126 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 	if !codeOwner {
 		return false, firstProblem, nil
 	}
-	cache := repositoryMonitorRequestersCacheFrom(ctx)
-	roleKey := strings.ToLower(owner + "/" + repo + "|" + login)
-	if problem := cache.refused("role|" + roleKey); problem != nil {
+	permission, problem, err := r.repositoryMonitorRequesterRepositoryRole(ctx, baseURL, token, owner, repo, login)
+	if err != nil {
+		return false, nil, err
+	}
+	if problem != nil {
 		note(problem)
 		return false, firstProblem, nil
-	}
-	cache.mu.Lock()
-	permission, known := cache.roles[roleKey]
-	cache.mu.Unlock()
-	if !known {
-		permission, err = r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, login)
-		if err != nil {
-			if problem := repositoryMonitorRequestersProblem(err, "read the requester's repository permission"); problem != nil {
-				note(cache.refuse("role|"+roleKey, problem))
-				return false, firstProblem, nil
-			}
-			return false, nil, err
-		}
-		cache.mu.Lock()
-		cache.roles[roleKey] = permission
-		cache.mu.Unlock()
 	}
 	switch permission {
 	case githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin:
 		return true, firstProblem, nil
 	}
 	return false, firstProblem, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterRepositoryRole(ctx context.Context, baseURL, token, owner, repo, login string) (string, *repositoryMonitorRequestersError, error) {
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	roleKey := strings.ToLower(owner + "/" + repo + "|" + login)
+	if problem := cache.refused("role|" + roleKey); problem != nil {
+		return "", problem, nil
+	}
+	cache.mu.Lock()
+	permission, known := cache.roles[roleKey]
+	cache.mu.Unlock()
+	if known {
+		return permission, nil, nil
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, login)
+	if err != nil {
+		if problem := repositoryMonitorRequestersProblem(err, "read the requester's repository permission"); problem != nil {
+			return "", cache.refuse("role|"+roleKey, problem), nil
+		}
+		return "", nil, err
+	}
+	cache.mu.Lock()
+	cache.roles[roleKey] = permission
+	cache.mu.Unlock()
+	return permission, nil, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorEligibleCodeOwnerTeams(ctx context.Context, baseURL, token, owner, repo string, teams []repositoryMonitorTeamRef) ([]repositoryMonitorTeamRef, *repositoryMonitorRequestersError, error) {
+	var eligible []repositoryMonitorTeamRef
+	var firstProblem *repositoryMonitorRequestersError
+	for _, team := range teams {
+		if !strings.EqualFold(team.org, owner) {
+			continue
+		}
+		writable, problem, err := r.repositoryMonitorCodeOwnerTeamWritable(ctx, baseURL, token, team, owner, repo)
+		if err != nil {
+			return nil, nil, err
+		}
+		if problem != nil && firstProblem == nil {
+			firstProblem = problem
+		}
+		if writable {
+			eligible = append(eligible, team)
+		}
+	}
+	return eligible, firstProblem, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnerTeamWritable(ctx context.Context, baseURL, token string, team repositoryMonitorTeamRef, owner, repo string) (bool, *repositoryMonitorRequestersError, error) {
+	cache := repositoryMonitorRequestersCacheFrom(ctx)
+	key := "ownerteam|" + team.key() + "|" + strings.ToLower(owner+"/"+repo)
+	if problem := cache.refused(key); problem != nil {
+		return false, problem, nil
+	}
+	cache.mu.Lock()
+	role, known := cache.roles[key]
+	cache.mu.Unlock()
+	if !known {
+		var err error
+		role, err = r.repositoryMonitorCodeOwnerTeamRole(ctx, baseURL, token, team, owner, repo)
+		if err != nil {
+			var apiErr *repositoryMonitorGitHubAPIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				return false, cache.refuse(key, &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonTeam, message: fmt.Sprintf("team %s/%s is not visible to the monitor credential", team.org, team.slug)}), nil
+			}
+			if problem := repositoryMonitorRequestersProblem(err, fmt.Sprintf("read the repository access of team %s/%s", team.org, team.slug)); problem != nil {
+				return false, cache.refuse(key, problem), nil
+			}
+			return false, nil, err
+		}
+		cache.mu.Lock()
+		cache.roles[key] = role
+		cache.mu.Unlock()
+	}
+	return role == githubPermissionWrite, nil, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnerTeamRole(ctx context.Context, baseURL, token string, team repositoryMonitorTeamRef, owner, repo string) (string, error) {
+	var found struct {
+		Privacy string `json:"privacy"`
+	}
+	teamEndpoint := fmt.Sprintf("%s/orgs/%s/teams/%s", baseURL, url.PathEscape(team.org), url.PathEscape(team.slug))
+	if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, teamEndpoint, token, &found); err != nil {
+		return "", err
+	}
+	if found.Privacy != "closed" {
+		return "", nil
+	}
+	var access struct {
+		Permissions struct {
+			Admin    bool `json:"admin"`
+			Maintain bool `json:"maintain"`
+			Push     bool `json:"push"`
+		} `json:"permissions"`
+	}
+	endpoint := fmt.Sprintf("%s/orgs/%s/teams/%s/repos/%s/%s", baseURL, url.PathEscape(team.org), url.PathEscape(team.slug), url.PathEscape(owner), url.PathEscape(repo))
+	if _, err := r.fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx, endpoint, token, "application/vnd.github.v3.repository+json", &access); err != nil {
+		var apiErr *repositoryMonitorGitHubAPIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return "", nil
+		}
+		return "", err
+	}
+	if access.Permissions.Admin || access.Permissions.Maintain || access.Permissions.Push {
+		return githubPermissionWrite, nil
+	}
+	return "", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorMemberOfAnyTeam(ctx context.Context, baseURL, token string, teams []repositoryMonitorTeamRef, login string) (bool, *repositoryMonitorRequestersError, error) {

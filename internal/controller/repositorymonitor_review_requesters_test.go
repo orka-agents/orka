@@ -31,25 +31,28 @@ const repositoryMonitorRequestersTestPR = `[
 ]`
 
 type repositoryMonitorRequestersGitHub struct {
-	mu            sync.Mutex
-	events        []map[string]any
-	fullHistory   bool
-	exactHistory  bool
-	otherPRReads  int
-	codeOwners    map[string]string
-	contentsDeny  bool
-	rateLimitBody string
-	teams         map[string]map[string]string
-	hiddenTeams   map[string]bool
-	contentsRefs  []string
-	gateRequests  int
-	collaborators map[string]string
-	prBody        string
-	contentsCode  int
-	contentsBody  map[string]map[string]any
-	rawContents   map[string]string
-	checks        map[string]string
-	roleReads     int
+	mu               sync.Mutex
+	events           []map[string]any
+	fullHistory      bool
+	exactHistory     bool
+	otherPRReads     int
+	codeOwners       map[string]string
+	contentsDeny     bool
+	rateLimitBody    string
+	teams            map[string]map[string]string
+	hiddenTeams      map[string]bool
+	contentsRefs     []string
+	gateRequests     int
+	collaborators    map[string]string
+	prBody           string
+	contentsCode     int
+	secretTeams      map[string]bool
+	teamRepoRoles    map[string]string
+	collaboratorDeny map[string]bool
+	contentsBody     map[string]map[string]any
+	rawContents      map[string]string
+	checks           map[string]string
+	roleReads        int
 }
 
 func (g *repositoryMonitorRequestersGitHub) labeled(actor string, at time.Time) *repositoryMonitorRequestersGitHub {
@@ -96,6 +99,11 @@ func (g *repositoryMonitorRequestersGitHub) serve(w http.ResponseWriter, req *ht
 	case strings.HasPrefix(path, "/repos/orka-agents/orka/collaborators/"):
 		g.roleReads++
 		login := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/orka-agents/orka/collaborators/"), "/permission")
+		if g.collaboratorDeny[login] {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+			return true
+		}
 		role, ok := g.collaborators[login]
 		if !ok {
 			http.NotFound(w, req)
@@ -190,7 +198,20 @@ func (g *repositoryMonitorRequestersGitHub) serveTeams(w http.ResponseWriter, re
 		return true
 	}
 	if len(parts) == 3 {
-		_ = json.NewEncoder(w).Encode(map[string]any{"slug": parts[2]})
+		privacy := "closed"
+		if g.secretTeams[team] {
+			privacy = "secret"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"slug": parts[2], "privacy": privacy})
+		return true
+	}
+	if len(parts) == 6 && parts[3] == "repos" {
+		if role, limited := g.teamRepoRoles[team]; limited && role == "" {
+			http.NotFound(w, req)
+			return true
+		}
+		push := g.teamRepoRoles[team] != "read"
+		_ = json.NewEncoder(w).Encode(map[string]any{"full_name": parts[4] + "/" + parts[5], "permissions": map[string]bool{"pull": true, "push": push}})
 		return true
 	}
 	state, ok := members[parts[4]]

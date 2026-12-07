@@ -41,7 +41,9 @@ ask for another review.
   active member of a team named on any rule line, provided the account has write,
   maintain or admin permission on the repository. GitHub ignores code owners
   without write access, and a CODEOWNERS entry can outlive the access it was
-  written for. Teams named in `teams` are admitted as configured, with no
+  written for. An owner team counts only if it is visible rather than secret and
+  has write access to the repository itself, as GitHub requires of team code
+  owners. Teams named in `teams` are admitted as configured, with no
   repository-role check. The file is read from the pull
   request's base branch, never the head, in GitHub's search order: `.github/`, the
   root, then `docs/`. Owner teams in another organization are ignored, as are email
@@ -98,10 +100,17 @@ ask for another review.
   only the skip reason records the refusal. If a queued re-review of that head
   lost its Task, the refusal restores the head's newest review record, both its
   verdict and its ID, so readiness and automerge validation can still use it.
-- The gate is evaluated only when it decides something: before automatic repair
+- The gate is evaluated only when it decides something. API commands are
+  dispatched before any requester lookup. Pull requests that cannot be reviewed
+  this run, such as drafts, blocked or over-limit pull requests and ones with a
+  review in flight, are skipped without lookups; automatic repair has its own
+  guards for each of those cases. Otherwise the gate runs before automatic repair
   when a review label puts the pull request in full repair scope, and before
-  review selection. In a run for an API command, a failed lookup before repair
-  skips automatic repair instead of failing the run, so the command still runs.
+  review selection. A refused permission lookup for a repair label is reported
+  without blocking a review that an ordinary review label admits.
+- A fresh request defers automatic repair so the requested review runs first.
+  When `review.requireGreenCI` would hold that review back, only a CI repair may
+  run, so a red head does not stall both.
 - Re-label: an admitted `labeled` event is a fresh request when it is newer than
   the start of the PR's last review and has not been consumed. The start is the
   creation time of the last review Task. The newest review record's time is used
