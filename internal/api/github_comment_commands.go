@@ -168,12 +168,12 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	if command.Status != githubCommandStatusAccepted {
 		return result, h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command, "")
 	}
-	if intent == commandIntentAsk {
+	if command.Intent == commandIntentAsk {
 		if err := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID}); err != nil {
 			return result, err
 		}
 		if !duplicate {
-			result.Queued++
+			result.AsksQueued++
 		}
 		return result, nil
 	}

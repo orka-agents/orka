@@ -660,6 +660,9 @@ func TestGitHubCommentCommand_AskRecordsQueuedActionWithoutRun(t *testing.T) {
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d response = %#v, want created", status, response)
 			}
+			if response["asksQueued"] != float64(1) || response["monitorRunsQueued"] != float64(0) {
+				t.Fatalf("response = %#v, want one queued ask and no queued monitor run", response)
+			}
 			commands := env.commands(t)
 			if len(commands) != 1 || commands[0].Intent != commandIntentAsk || commands[0].Status != githubCommandStatusAccepted {
 				t.Fatalf("commands = %#v, want one accepted ask", commands)
@@ -689,6 +692,33 @@ func TestGitHubCommentCommand_AskRecordsQueuedActionWithoutRun(t *testing.T) {
 				t.Fatalf("ask context = %q", text)
 			}
 		})
+	}
+}
+
+func TestGitHubCommentCommand_RedeliveredAskKeepsItsRecordedIntent(t *testing.T) {
+	env := newCommentTestEnv(t, func(monitor *corev1alpha1.RepositoryMonitor) {
+		withResearcher(monitor)
+		monitor.Spec.Triggers.GitHub.Comments.Commands = []corev1alpha1.RepositoryMonitorGitHubCommentCommand{{Name: "help", Intent: commandIntentAsk}}
+	})
+	payload := commentTestPayload{commentID: 901, body: "/orka help why"}
+	if status, response := env.deliver(t, "delivery-help-ask", payload); status != http.StatusCreated {
+		t.Fatalf("status = %d response = %#v, want created", status, response)
+	}
+	var monitor corev1alpha1.RepositoryMonitor
+	if err := env.client.Get(t.Context(), crclient.ObjectKeyFromObject(env.monitor), &monitor); err != nil {
+		t.Fatalf("get monitor: %v", err)
+	}
+	monitor.Spec.Triggers.GitHub.Comments.Commands = []corev1alpha1.RepositoryMonitorGitHubCommentCommand{{Name: "help", Intent: commandIntentPlan}}
+	if err := env.client.Update(t.Context(), &monitor); err != nil {
+		t.Fatalf("update monitor: %v", err)
+	}
+	env.deliver(t, "delivery-help-ask-redelivered", payload)
+	if runs := env.runs(t); len(runs) != 0 {
+		t.Fatalf("runs = %#v, want a redelivered ask to stay in the ask lane after its word is remapped", runs)
+	}
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Intent != commandIntentAsk {
+		t.Fatalf("commands = %#v, want the one recorded ask", commands)
 	}
 }
 
