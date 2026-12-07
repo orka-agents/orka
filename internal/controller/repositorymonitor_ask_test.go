@@ -555,6 +555,31 @@ func TestRepositoryMonitorAskRechecksTheTargetBeforeReplying(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorAskSettlesAnUnfinishedCommandWithItsActionReason(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status, blocked, failed, want string
+	}{
+		"failed":  {repositoryMonitorWorkActionStatusFailed, "", "reply comment failed: refused", "reply comment failed: refused"},
+		"blocked": {repositoryMonitorWorkActionStatusBlocked, "issue is not open", "", "issue is not open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			env.addAsk(t, "cmd-ask-settled", repositoryMonitorIssueKind, 77, "summarize")
+			action := env.action(t, "cmd-ask-settled")
+			action.Status = tc.status
+			action.BlockedReason = tc.blocked
+			action.Error = tc.failed
+			if err := env.store.UpdateWorkAction(context.Background(), action); err != nil {
+				t.Fatalf("UpdateWorkAction() error = %v", err)
+			}
+			env.reconcile(t)
+			if command := env.command(t, "cmd-ask-settled"); command.Status != repositoryMonitorCommandProcessed || command.Error != tc.want {
+				t.Fatalf("command = %#v, want processed with %q", command, tc.want)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorAskOnAStoppedTargetIsBlocked(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind   string

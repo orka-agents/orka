@@ -198,12 +198,19 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 				pending = true
 			}
 		default:
-			if err := r.finishRepositoryMonitorAskCommand(ctx, command, nil, "", action.BlockedReason); err != nil {
+			if err := r.finishRepositoryMonitorAskCommand(ctx, command, nil, "", repositoryMonitorAskSettledReason(action)); err != nil {
 				return pending, err
 			}
 		}
 	}
 	return pending, nil
+}
+
+func repositoryMonitorAskSettledReason(action *store.WorkAction) string {
+	if action.Status == repositoryMonitorWorkActionStatusBlocked {
+		return action.BlockedReason
+	}
+	return action.Error
 }
 
 func (r *RepositoryMonitorReconciler) finishRepositoryMonitorAskCommand(ctx context.Context, command *store.CommandEvent, action *store.WorkAction, status, reason string) error {
