@@ -91,6 +91,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 		t.Fatalf("CheckSecurityPatchDiffSafety(multiline subprocess) = %#v, want shell-exec-wrapper violation", got)
 	}
 
+	nestedCallSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,1 +1,2 @@
++subprocess.run(build_args(user_input), shell=True)
+`
+	if got := CheckSecurityPatchDiffSafety(nestedCallSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(nested subprocess call) = %#v, want shell-exec-wrapper violation", got)
+	}
+
 	cmdContextDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
 --- a/internal/api/handler.go
 +++ b/internal/api/handler.go
