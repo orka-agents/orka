@@ -2410,18 +2410,21 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 		return result
 	}
 	promptID := string(prompt.request.Metadata.PromptID)
-	failed, status, detail := state.providerProxy.upstreamFailureUnrecovered(promptID)
+	failure, failed := state.providerProxy.unrecoveredUpstreamFailure(promptID)
 	if !failed {
 		return result
 	}
 	slog.Error(
 		"ACP prompt settled as failed: the final provider inference request failed upstream",
-		"promptID", promptID, "upstreamStatus", status,
+		"promptID", promptID,
+		"inferenceSeq", failure.inferenceSeq,
+		"upstreamStatus", failure.status,
+		"failureCategory", "provider_inference_failed",
 	)
 	result.Outcome = acp.PromptOutcomeFailed
 	result.StopReason = acp.StopReasonRefusal
 	result.Accepted = true
-	result.Err = &providerUpstreamFailureError{Status: status, Detail: detail}
+	result.Err = &providerUpstreamFailureError{Status: failure.status, Detail: failure.detail}
 	return result
 }
 

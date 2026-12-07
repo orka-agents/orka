@@ -113,23 +113,28 @@ func (r codexTimedReader) Read(buf []byte) (int, error) {
 	}
 }
 
+type codexRetryBudgetCase struct {
+	name           string
+	qualify        bool
+	firstHeaders   time.Duration
+	firstBodyAt    time.Duration
+	firstDetail    string
+	firstPrefix    string
+	retryHeaders   time.Duration
+	bodyAt         time.Duration
+	retryRejects   bool
+	closeAdmission string
+	wantStatus     int
+	wantRoundTrips int
+	wantBody       string
+	wantDetail     string
+}
+
 func TestProviderProxy429RetryBudget(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		qualify        bool
-		firstHeaders   time.Duration
-		firstBodyAt    time.Duration
-		firstDetail    string
-		retryHeaders   time.Duration
-		bodyAt         time.Duration
-		retryRejects   bool
-		closeAdmission string
-		wantStatus     int
-		wantRoundTrips int
-		wantBody       string
-	}{
-		{name: "unqualified late 429 keeps error body", firstHeaders: 31 * time.Second, firstBodyAt: 32 * time.Second, wantStatus: 429, wantRoundTrips: 1, wantBody: "rate limited"},
+	for _, tc := range []codexRetryBudgetCase{
+		{name: "unqualified late 429 keeps error body", firstHeaders: 31 * time.Second, firstBodyAt: 32 * time.Second, wantStatus: 429, wantRoundTrips: 1, wantBody: "rate limited", wantDetail: "rate limited"},
 		{name: "qualified late 429 truncates only body", qualify: true, firstHeaders: 31 * time.Second, firstBodyAt: 32 * time.Second, wantStatus: 429, wantRoundTrips: 1},
+		{name: "incomplete rejection snapshot relays prefix without detail", qualify: true, firstPrefix: "partial rejection", firstBodyAt: 31 * time.Second, wantStatus: 429, wantRoundTrips: 1, wantBody: "partial rejection"},
 		{name: "accepted retry streams beyond budget", qualify: true, firstBodyAt: time.Second, retryHeaders: 29 * time.Second, bodyAt: 31 * time.Second, wantStatus: 200, wantRoundTrips: 2, wantBody: "accepted"},
 		{name: "rejection larger than relay cap is drained before retry", qualify: true, firstDetail: strings.Repeat("x", 2048), wantStatus: 200, wantRoundTrips: 2, wantBody: "accepted"},
 		{name: "confirmed retry 429 survives a body past the deadline", qualify: true, retryHeaders: 29 * time.Second, bodyAt: 31 * time.Second, retryRejects: true, wantStatus: 429, wantRoundTrips: 2, wantBody: "retry was rate limited"},
@@ -198,6 +203,9 @@ func TestProviderProxy429RetryBudget(t *testing.T) {
 							timedBody.observedEOF = &firstBodyEOF
 						}
 						var body io.Reader = timedBody
+						if roundTrips == 1 && tc.firstPrefix != "" {
+							body = io.MultiReader(strings.NewReader(tc.firstPrefix), body)
+						}
 						contentLength := int64(-1)
 						if roundTrips == 1 && tc.firstDetail != "" {
 							contentLength = int64(len(tc.firstDetail))
@@ -218,10 +226,20 @@ func TestProviderProxy429RetryBudget(t *testing.T) {
 				out := httptest.NewRecorder()
 				session.forwardProviderRequest(out, req, providerOpenAIResponsesV1Path, []byte("{}"), providerRequestInference,
 					providerProxyAuthorization{promptID: "test-prompt", gateContext: gate, inferenceSeq: 1}, func(error) {})
-				if out.Code != tc.wantStatus || roundTrips != tc.wantRoundTrips || tc.wantStatus != 502 && out.Body.String() != tc.wantBody {
-					t.Errorf("HTTP %d, %d transport calls, body %q; want HTTP %d, %d transport calls, body %q", out.Code, roundTrips, out.Body.String(), tc.wantStatus, tc.wantRoundTrips, tc.wantBody)
-				}
+				tc.check(t, out, session, roundTrips)
 			})
 		})
+	}
+}
+
+func (tc codexRetryBudgetCase) check(t *testing.T, out *httptest.ResponseRecorder, session *providerProxySession, roundTrips int) {
+	t.Helper()
+	if out.Code != tc.wantStatus || roundTrips != tc.wantRoundTrips || tc.wantStatus != http.StatusBadGateway && out.Body.String() != tc.wantBody {
+		t.Errorf("HTTP %d, %d transport calls, body %q; want HTTP %d, %d transport calls, body %q", out.Code, roundTrips, out.Body.String(), tc.wantStatus, tc.wantRoundTrips, tc.wantBody)
+	}
+	if tc.wantStatus == http.StatusTooManyRequests {
+		if failed, status, detail := session.upstreamFailureUnrecovered("test-prompt"); !failed || status != tc.wantStatus || detail != tc.wantDetail {
+			t.Errorf("upstream failure = %v/%d/%q, want true/%d/%q", failed, status, detail, tc.wantStatus, tc.wantDetail)
+		}
 	}
 }

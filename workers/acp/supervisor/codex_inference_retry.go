@@ -31,12 +31,13 @@ func (p *providerProxy) setCodex429Challenge(upstream, child *http.Request, orig
 
 type codexRetryErrorBody struct {
 	io.ReadCloser
-	ctx context.Context
+	ctx     context.Context
+	clipped bool
 }
 
-func (b codexRetryErrorBody) Read(buf []byte) (int, error) {
+func (b *codexRetryErrorBody) Read(buf []byte) (int, error) {
 	n, err := b.ReadCloser.Read(buf)
-	if err != nil && b.ctx.Err() != nil {
+	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() != nil {
 		return n, io.EOF
 	}
 	return n, err
@@ -44,8 +45,9 @@ func (b codexRetryErrorBody) Read(buf []byte) (int, error) {
 
 type codexInferenceResponse struct {
 	*http.Response
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx             context.Context
+	cancel          context.CancelFunc
+	clippedSnapshot bool
 }
 
 type codexRetryDispatch struct {
@@ -123,7 +125,9 @@ func (response *codexInferenceResponse) snapshotRejection(deadline time.Time, ma
 	_ = response.Body.Close()
 	response.cancel()
 	complete := err == nil && len(detail) <= providerproxy.Codex429RejectionDetailBytes
-	detail = detail[:min(int64(len(detail)), maxResponseBytes, providerproxy.Codex429RejectionDetailBytes)]
+	retained := min(int64(len(detail)), maxResponseBytes, providerproxy.Codex429RejectionDetailBytes)
+	response.clippedSnapshot = len(detail) > providerproxy.Codex429RejectionDetailBytes || retained < int64(len(detail))
+	detail = detail[:retained]
 	response.Header.Del("Content-Length")
 	response.ContentLength = int64(len(detail))
 	response.Body = io.NopCloser(bytes.NewReader(detail))
