@@ -88,7 +88,7 @@ type ahpWorkspaces struct {
 	writeToken  func(ctx context.Context, pod *corev1.Pod, token string) error
 	removeToken func(ctx context.Context, pod *corev1.Pod) error
 	readToken   func(ctx context.Context, pod *corev1.Pod) (string, error)
-	inspectWork func(ctx context.Context, pod *corev1.Pod) bool
+	inspectWork func(ctx context.Context, pod *corev1.Pod) (bool, error)
 	recovered   map[string]types.UID
 	collecting  map[string]chan struct{}
 	git         map[string]chan struct{}
@@ -246,7 +246,12 @@ func (w *ahpWorkspaces) replaceOutOfPolicy(ctx context.Context, label string, li
 	if pod.UID != listed.UID || !pod.DeletionTimestamp.IsZero() || w.gitBusy(label) {
 		return nil
 	}
-	if w.holdsWork(ctx, pod) {
+	holds, err := w.checkWork(ctx, pod)
+	if err != nil {
+		return fmt.Errorf("the workspace predates this host's Pod isolation settings and could not be checked for unsaved work, "+
+			"so it was kept; retry, or have an operator recover or remove the workspace Pod: %w", err)
+	}
+	if holds {
 		return errors.New("the workspace predates this host's Pod isolation settings and holds unsaved work; " +
 			"an operator must recover or remove the workspace Pod before it can be used")
 	}

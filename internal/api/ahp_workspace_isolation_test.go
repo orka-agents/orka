@@ -8,6 +8,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,10 +87,10 @@ func TestAHPWorkspaceRefusesAnOutOfPolicyPodHoldingWork(t *testing.T) {
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true, SupplementalGroupsStrict: true}
-	w.inspectWork = func(context.Context, *corev1.Pod) bool { return true }
+	w.inspectWork = func(context.Context, *corev1.Pod) (bool, error) { return true, nil }
 
 	_, err := w.ensure(context.Background(), principal, time.Second)
-	require.ErrorContains(t, err, "Pod isolation settings")
+	require.ErrorContains(t, err, "holds unsaved work")
 	require.Zero(t, credentials.Load(), "no credential reaches an out-of-policy workspace")
 	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}), "the workspace and its work stay")
 
@@ -104,7 +105,7 @@ func TestAHPWorkspaceReplacesAnOutOfPolicyPodWithoutWork(t *testing.T) {
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
-	w.inspectWork = func(context.Context, *corev1.Pod) bool { return false }
+	w.inspectWork = func(context.Context, *corev1.Pod) (bool, error) { return false, nil }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -170,9 +171,9 @@ func TestAHPWorkspaceDoesNotReplaceAnOutOfPolicyPodDuringGitWork(t *testing.T) {
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
 	var inspected atomic.Int32
-	w.inspectWork = func(context.Context, *corev1.Pod) bool {
+	w.inspectWork = func(context.Context, *corev1.Pod) (bool, error) {
 		inspected.Add(1)
-		return false
+		return false, nil
 	}
 	lock := make(chan struct{}, 1)
 	lock <- struct{}{}
@@ -187,4 +188,21 @@ func TestAHPWorkspaceDoesNotReplaceAnOutOfPolicyPodDuringGitWork(t *testing.T) {
 	kept := &corev1.Pod{}
 	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), kept))
 	require.Nil(t, kept.Spec.HostUsers, "the out-of-policy Pod is kept while git work runs")
+}
+
+func TestAHPWorkspaceReportsAnUncheckableOutOfPolicyPod(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	pod := ahpRunningWorkspacePod(t, env, w, principal)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+	w.inspectWork = func(context.Context, *corev1.Pod) (bool, error) { return false, errors.New("exec unavailable") }
+
+	_, err := w.ensure(context.Background(), principal, time.Second)
+	require.ErrorContains(t, err, "could not be checked for unsaved work")
+	require.ErrorContains(t, err, "exec unavailable")
+	require.NotContains(t, err.Error(), "holds unsaved work")
+	require.Zero(t, credentials.Load())
+	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}), "the workspace is kept")
 }
