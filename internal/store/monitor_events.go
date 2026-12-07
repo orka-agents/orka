@@ -53,6 +53,7 @@ var repositoryMonitorEventDecisions = map[string]string{
 	"review_publish_skipped":    RepositoryMonitorDecisionHeld,
 	"review_verdict_downgraded": RepositoryMonitorDecisionHeld,
 	"review_verdict_escalated":  RepositoryMonitorDecisionHeld,
+	"review_failed_repeatedly":  RepositoryMonitorDecisionHeld,
 
 	RepositoryMonitorEventCommandBlocked: RepositoryMonitorDecisionBlocked,
 	"command_target_blocked":             RepositoryMonitorDecisionBlocked,

@@ -220,6 +220,13 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 			return fmt.Sprintf("spec.targets.issues.maxPerRun=%d", repositoryMonitorMaxIssuesPerRun(spec))
 		}
 		return fmt.Sprintf("spec.targets.pullRequests.maxPerRun=%d", repositoryMonitorMaxPullRequestsPerRun(spec))
+	case repositoryMonitorSkipReasonTriggerOpen:
+		return "spec.review.trigger=open"
+	case repositoryMonitorSkipReasonReviewBackoff:
+		base, _ := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+		return fmt.Sprintf("spec.review.failedAttemptBackoff=%s", base)
+	case repositoryMonitorSkipReasonReviewFailedRepeatedly:
+		return fmt.Sprintf("spec.review.maxFailedAttempts=%d", repositoryMonitorReviewMaxFailedAttempts(spec))
 	case repositoryMonitorSkipReasonNotIncluded:
 		return "spec.targets.pullRequests.includeLabels"
 	case repositoryMonitorSkipReasonCIOnly:

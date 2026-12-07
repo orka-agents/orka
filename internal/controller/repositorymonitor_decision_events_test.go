@@ -389,6 +389,9 @@ func TestRepositoryMonitorEventPolicyNamesSpecClauses(t *testing.T) {
 		{name: "needs changes not posted", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipVerdictNotConfigured, eventVerdictField: repositoryMonitorReviewVerdictNeedsChanges}, want: "spec.review.publish.postNeedsChanges=false"},
 		{name: "needs human not posted", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipVerdictNotConfigured, eventVerdictField: repositoryMonitorReviewVerdictNeedsHuman}, want: "spec.review.publish.postNeedsHuman=false"},
 		{name: "security sensitive not posted", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipSecuritySensitiveNotPublic}, want: "spec.review.publish.postSecuritySensitive=false"},
+		{name: "review trigger open", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonTriggerOpen}, want: "spec.review.trigger=open"},
+		{name: "review backoff default", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonReviewBackoff}, want: "spec.review.failedAttemptBackoff=1m0s"},
+		{name: "review failed repeatedly default", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonReviewFailedRepeatedly}, want: "spec.review.maxFailedAttempts=3"},
 		{name: "runtime failure", metadata: map[string]any{eventReasonField: repositoryMonitorRepairTaskNotSucceededReason}},
 		{name: "no reason", metadata: map[string]any{}},
 	}

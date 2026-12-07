@@ -11,15 +11,16 @@ import (
 
 func TestRepositoryMonitorEventDecisionCoversDecisionTypesOnly(t *testing.T) {
 	tests := map[string]string{
-		"repair_task_created":    RepositoryMonitorDecisionAccepted,
-		"command_rejected":       RepositoryMonitorDecisionRefused,
-		"item_skipped":           RepositoryMonitorDecisionHeld,
-		"issue_action_blocked":   RepositoryMonitorDecisionBlocked,
-		"repair_succeeded":       RepositoryMonitorDecisionActed,
-		" run_failed ":           RepositoryMonitorDecisionFailed,
-		"run_started":            "",
-		"item_selected":          "",
-		"review_result_ingested": "",
+		"repair_task_created":      RepositoryMonitorDecisionAccepted,
+		"command_rejected":         RepositoryMonitorDecisionRefused,
+		"item_skipped":             RepositoryMonitorDecisionHeld,
+		"review_failed_repeatedly": RepositoryMonitorDecisionHeld,
+		"issue_action_blocked":     RepositoryMonitorDecisionBlocked,
+		"repair_succeeded":         RepositoryMonitorDecisionActed,
+		" run_failed ":             RepositoryMonitorDecisionFailed,
+		"run_started":              "",
+		"item_selected":            "",
+		"review_result_ingested":   "",
 	}
 	for eventType, want := range tests {
 		if got := RepositoryMonitorEventDecision(eventType); got != want {
