@@ -157,7 +157,8 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	item.LastCommandID = command.ID
 	item.LastCommandIntent = command.Intent
 	if strings.TrimSpace(command.IssueSnapshotDigest) != "" && command.IssueSnapshotDigest != item.SnapshotDigest &&
-		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop {
+		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop &&
+		(item.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || !repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 		item.SkipReason = "stale_command_snapshot"
 		item.LastVerdict = repositoryMonitorReviewVerdictStale

@@ -258,9 +258,9 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
 		t.Fatalf("UpsertMonitorItem() error = %v", err)
 	}
-	runCommand := func(id, intent string) {
+	runCommand := func(id, intent, snapshotDigest string) {
 		t.Helper()
-		command := &store.CommandEvent{ID: id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 90, CommentID: id, Command: intent, Intent: intent, Status: "accepted", CreatedAt: time.Now()}
+		command := &store.CommandEvent{ID: id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 90, CommentID: id, Command: intent, Intent: intent, IssueSnapshotDigest: snapshotDigest, Status: "accepted", CreatedAt: time.Now()}
 		if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
 			t.Fatalf("CreateCommandEvent() error = %v", err)
 		}
@@ -269,7 +269,7 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 			t.Fatalf("processIssueInventoryRun(%s) error = %v", intent, err)
 		}
 	}
-	runCommand("cmd-sticky-stop", repositoryMonitorCommandIntentStop)
+	runCommand("cmd-sticky-stop", repositoryMonitorCommandIntentStop, "")
 	excluded.Store(true)
 	scheduled("run-labelled")
 	excluded.Store(false)
@@ -279,8 +279,9 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	scheduled("run-still-closed")
 	closed.Store(false)
 	scheduled("run-reopened")
-	runCommand("cmd-sticky-resume", repositoryMonitorCommandIntentResume)
-	runCommand("cmd-sticky-plan", repositoryMonitorCommandIntentPlan)
+	runCommand("cmd-sticky-resume", repositoryMonitorCommandIntentResume, "")
+	runCommand("cmd-sticky-stale-plan", repositoryMonitorCommandIntentPlan, "sha256:edited-since")
+	runCommand("cmd-sticky-plan", repositoryMonitorCommandIntentPlan, "")
 	stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
 	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || stored.SkipReason != repositoryMonitorReviewVerdictSecuritySensitive {
 		t.Fatalf("item = %#v err = %v, want the sticky block kept through stop and resume", stored, err)

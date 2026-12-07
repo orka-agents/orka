@@ -194,7 +194,8 @@ with the rest of the prompt.
   stale Task results from mutating anything afterwards. It does not depend on label
   propagation. If the issue is already blocked for a reason that refuses commands and that
   inventory never clears, such as `security_sensitive`, stop keeps that reason. Label changes,
-  closing and reopening the issue, and a later `resume` do not lift it.
+  closing and reopening the issue, a command made stale by an issue edit, and a later
+  `resume` do not lift it.
 - **`spec.suspend`** pauses background runs for the whole monitor. Queued and manual runs can
   still finish.
 
