@@ -26,7 +26,7 @@ const (
 	repositoryMonitorCommandRecording              = "recording"
 	repositoryMonitorCommandRejected               = "rejected"
 	repositoryMonitorCommandRecordingGrace         = 2 * time.Minute
-	repositoryMonitorCommandRecordingInterrupted   = "command intake was interrupted before its context was stored"
+	RepositoryMonitorCommandRecordingInterrupted   = "command intake was interrupted before its context was stored"
 	repositoryMonitorRetiredAutomergeIntent        = "automerge"
 	repositoryMonitorRetiredApprovePlanIntent      = "approve_plan"
 	repositoryMonitorAutomergeCommandRetiredReason = "automerge_command_retired"
@@ -381,10 +381,14 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 		return true, nil
 	}
 	command = current
-	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent)))
+	desiredAction := store.RepositoryMonitorDesiredActionForIntent(command.Intent)
+	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, desiredAction))
 	if errors.Is(err, store.ErrNotFound) {
+		if settled, err := r.claimInterruptedRepositoryMonitorCommandAction(ctx, monitor, command, desiredAction); !settled || err != nil {
+			return false, err
+		}
 		command.Status = repositoryMonitorCommandRejected
-		command.Error = repositoryMonitorCommandRecordingInterrupted
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
 		return true, r.Store.UpdateCommandEvent(ctx, command)
 	}
 	if err != nil {
@@ -393,7 +397,7 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 	switch {
 	case action.CommandEventID != command.ID:
 		command.Status = repositoryMonitorCommandRejected
-		command.Error = repositoryMonitorCommandRecordingInterrupted
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
 	case action.Status == store.RepositoryMonitorWorkActionStatusRetryPending:
 		return true, nil
 	case action.Status == store.RepositoryMonitorWorkActionStatusCompleted && action.Phase == "coalesced":
@@ -401,23 +405,54 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 		command.Error = store.RepositoryMonitorCoalescedCommandError(action.DependsOnActionID)
 	case action.Status != store.RepositoryMonitorWorkActionStatusQueued:
 		command.Status = repositoryMonitorCommandRejected
-		command.Error = repositoryMonitorCommandRecordingInterrupted
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
 	default:
 		if _, contextErr := repositoryMonitorCommandContextFromMetadata(action.MetadataJSON); contextErr != nil {
 			now := time.Now()
 			action.Status = store.RepositoryMonitorWorkActionStatusFailed
 			action.Phase = repositoryMonitorCommandRejected
-			action.BlockedReason = repositoryMonitorCommandRecordingInterrupted
+			action.BlockedReason = RepositoryMonitorCommandRecordingInterrupted
 			action.CompletedAt = &now
 			if err := r.Store.UpdateWorkAction(ctx, action); err != nil {
 				return false, err
 			}
 			command.Status = repositoryMonitorCommandRejected
-			command.Error = repositoryMonitorCommandRecordingInterrupted
+			command.Error = RepositoryMonitorCommandRecordingInterrupted
 		} else {
 			command.Status = repositoryMonitorCommandAccepted
 			command.Error = ""
 		}
 	}
 	return true, r.Store.UpdateCommandEvent(ctx, command)
+}
+
+func (r *RepositoryMonitorReconciler) claimInterruptedRepositoryMonitorCommandAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, desiredAction string) (bool, error) {
+	if desiredAction == "" {
+		return true, nil
+	}
+	now := time.Now()
+	placeholder := &store.WorkAction{
+		ID:                store.RepositoryMonitorWorkActionID(command.ID, desiredAction),
+		MonitorNamespace:  monitor.Namespace,
+		MonitorName:       monitor.Name,
+		CommandEventID:    command.ID,
+		MonitorGeneration: monitor.Generation,
+		TargetKind:        command.Kind,
+		TargetNumber:      command.Number,
+		TargetSHA:         command.HeadSHA,
+		Intent:            command.Intent,
+		DesiredAction:     desiredAction,
+		Status:            store.RepositoryMonitorWorkActionStatusFailed,
+		Phase:             repositoryMonitorCommandRejected,
+		BlockedReason:     RepositoryMonitorCommandRecordingInterrupted,
+		CreatedAt:         now,
+		CompletedAt:       &now,
+	}
+	if err := r.Store.CreateWorkAction(ctx, placeholder); err != nil {
+		if store.IsDuplicateCreate(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }

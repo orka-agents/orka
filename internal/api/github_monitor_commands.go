@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/controller"
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -699,6 +700,9 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	}
 	id := store.RepositoryMonitorWorkActionID(command.ID, desiredAction)
 	if existing, err := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id); err == nil {
+		if repositoryMonitorCommandRecordingWasInterrupted(existing) {
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCompleted && existing.Phase == "coalesced" {
 			command.Status = githubCommandStatusCompleted
 			command.Error = store.RepositoryMonitorCoalescedCommandError(existing.DependsOnActionID)
@@ -776,6 +780,9 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	}); err != nil {
 		if store.IsDuplicateCreate(err) {
 			existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
+			if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
+				return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			}
 			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
 				return nil
 			}
@@ -812,6 +819,9 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	action := &store.WorkAction{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: command.ID, MonitorGeneration: monitor.Generation, TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: command.HeadSHA, TargetSnapshotDigest: command.IssueSnapshotDigest, Intent: command.Intent, DesiredAction: desiredAction, DependsOnActionID: candidate.ID, DedupeKey: dedupe, IdempotencyKey: command.IdempotencyKey, Status: store.RepositoryMonitorWorkActionStatusCompleted, Phase: "coalesced", MetadataJSON: string(metadata), CreatedAt: command.CreatedAt, CompletedAt: &now}
 	if err := h.repositoryMonitorStore.CreateWorkAction(ctx, action); err != nil {
 		existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
+		if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+		}
 		if getErr != nil || existing.DependsOnActionID != candidate.ID || existing.Status != store.RepositoryMonitorWorkActionStatusCompleted {
 			return err
 		}
@@ -819,6 +829,16 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	metrics.RecordRepositoryMonitorWorkAction(desiredAction, store.RepositoryMonitorWorkActionStatusCompleted)
 	command.Status = githubCommandStatusCompleted
 	command.Error = store.RepositoryMonitorCoalescedCommandError(candidate.ID)
+	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+}
+
+func repositoryMonitorCommandRecordingWasInterrupted(action *store.WorkAction) bool {
+	return action.Status == store.RepositoryMonitorWorkActionStatusFailed && action.BlockedReason == controller.RepositoryMonitorCommandRecordingInterrupted
+}
+
+func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, command *store.CommandEvent) error {
+	command.Status = githubCommandStatusRejected
+	command.Error = controller.RepositoryMonitorCommandRecordingInterrupted
 	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
 }
 

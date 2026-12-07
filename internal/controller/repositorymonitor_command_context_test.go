@@ -291,6 +291,74 @@ func TestValidateRepositoryMonitorCommentTriggers(t *testing.T) {
 	}
 }
 
+type staleWorkActionReadStore struct {
+	store.RepositoryMonitorStore
+	beforeRead func()
+}
+
+func (s staleWorkActionReadStore) GetWorkAction(ctx context.Context, namespace, id string) (*store.WorkAction, error) {
+	action, err := s.RepositoryMonitorStore.GetWorkAction(ctx, namespace, id)
+	s.beforeRead()
+	return action, err
+}
+
+func TestRepositoryMonitorRecoveryYieldsToIntakeThatSavesTheActionFirst(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-late-intake", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
+		Source: "github_comment", CommentID: "cmd-late-intake", Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: time.Now().Add(-repositoryMonitorCommandRecordingGrace - time.Minute)}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	saved := false
+	reconciler.Store = staleWorkActionReadStore{RepositoryMonitorStore: monitorStore, beforeRead: func() {
+		if saved {
+			return
+		}
+		saved = true
+		commandContextTestWorkAction(t, monitorStore, monitor, command, RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext("look at the parser"), "maintainer", ""))
+	}}
+	settled, err := reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command)
+	if err != nil || settled {
+		t.Fatalf("recover settled=%v err=%v, want it left for intake", settled, err)
+	}
+	current, err := monitorStore.GetCommandEvent(ctx, monitor.Namespace, command.ID)
+	if err != nil || current.Status != repositoryMonitorCommandRecording {
+		t.Fatalf("command = %#v err = %v, want it still recording", current, err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, "triage"))
+	if err != nil || action.Status != store.RepositoryMonitorWorkActionStatusQueued {
+		t.Fatalf("action = %#v err = %v, want intake's queued action kept", action, err)
+	}
+
+	reconciler.Store = monitorStore
+	settled, err = reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command)
+	if err != nil || !settled {
+		t.Fatalf("second recover settled=%v err=%v", settled, err)
+	}
+	current, err = monitorStore.GetCommandEvent(ctx, monitor.Namespace, command.ID)
+	if err != nil || current.Status != repositoryMonitorCommandAccepted {
+		t.Fatalf("command = %#v err = %v, want intake's context accepted", current, err)
+	}
+}
+
+func TestRepositoryMonitorRecoveryClaimsTheActionOfAnInterruptedCommand(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-claimed", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
+		Source: "github_comment", CommentID: "cmd-claimed", Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: time.Now().Add(-repositoryMonitorCommandRecordingGrace - time.Minute)}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	if settled, err := reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command); err != nil || !settled {
+		t.Fatalf("recover settled=%v err=%v", settled, err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, "triage"))
+	if err != nil || action.Status != store.RepositoryMonitorWorkActionStatusFailed || action.BlockedReason != RepositoryMonitorCommandRecordingInterrupted || action.CommandEventID != command.ID {
+		t.Fatalf("action = %#v err = %v, want a failed action claiming the command so late intake cannot queue it", action, err)
+	}
+}
+
 type failWorkActionReadStore struct {
 	store.RepositoryMonitorStore
 }

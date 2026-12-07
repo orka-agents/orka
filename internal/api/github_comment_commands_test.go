@@ -706,6 +706,68 @@ func TestGitHubCommentCommand_RedeliveryFinishesAnInterruptedIntake(t *testing.T
 	}
 }
 
+type claimAfterReadStore struct {
+	store.RepositoryMonitorStore
+	claim func()
+}
+
+func (s claimAfterReadStore) GetWorkAction(ctx context.Context, namespace, id string) (*store.WorkAction, error) {
+	action, err := s.RepositoryMonitorStore.GetWorkAction(ctx, namespace, id)
+	s.claim()
+	return action, err
+}
+
+func TestGitHubCommentCommand_RedeliveryAfterRecoveryClaimedTheCommandIsRejected(t *testing.T) {
+	for _, claimDuringIntake := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimDuringIntake=%v", claimDuringIntake), func(t *testing.T) {
+			var claim func()
+			claimed := false
+			env := newCommentTestEnvWithStore(t, nil, func(inner store.RepositoryMonitorStore) store.RepositoryMonitorStore {
+				return claimAfterReadStore{RepositoryMonitorStore: inner, claim: func() {
+					if claimDuringIntake && !claimed {
+						claimed = true
+						claim()
+					}
+				}}
+			})
+			commentID := "909"
+			dedupe := repositoryMonitorCommentCommandDedupeKey(env.monitor, githubWebhookRepository{FullName: "sozercan/vekil"}, commentID)
+			commandID := repositoryMonitorCommandID(dedupe)
+			created := time.Now().Add(-time.Hour)
+			if err := env.store.CreateCommandEvent(t.Context(), &store.CommandEvent{
+				ID: commandID, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Repo: "sozercan/vekil",
+				Kind: repositoryMonitorTargetKindIssue, Number: commentTestIssue, Source: githubCommandEventSourceComment, CommentID: commentID,
+				Author: commentTestAuthor, Command: commandIntentPlan, Intent: commandIntentPlan, DedupeKey: dedupe, IdempotencyKey: dedupe,
+				Status: githubCommandStatusRecording, CreatedAt: created, ProcessedAt: &created,
+			}); err != nil {
+				t.Fatalf("CreateCommandEvent() error = %v", err)
+			}
+			claim = func() {
+				now := time.Now()
+				if err := env.store.CreateWorkAction(t.Context(), &store.WorkAction{
+					ID: store.RepositoryMonitorWorkActionID(commandID, commandIntentPlan), MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
+					CommandEventID: commandID, TargetKind: repositoryMonitorTargetKindIssue, TargetNumber: commentTestIssue, Intent: commandIntentPlan, DesiredAction: commandIntentPlan,
+					Status: store.RepositoryMonitorWorkActionStatusFailed, Phase: githubCommandStatusRejected, BlockedReason: controller.RepositoryMonitorCommandRecordingInterrupted,
+					CreatedAt: now, CompletedAt: &now,
+				}); err != nil {
+					t.Fatalf("claim work action: %v", err)
+				}
+			}
+			if !claimDuringIntake {
+				claim()
+			}
+			env.deliver(t, "delivery-late", commentTestPayload{commentID: 909, body: "/orka plan keep the API stable"})
+			commands := env.commands(t)
+			if len(commands) != 1 || commands[0].Status != githubCommandStatusRejected || commands[0].Error != controller.RepositoryMonitorCommandRecordingInterrupted {
+				t.Fatalf("commands = %#v, want the claimed command rejected as interrupted", commands)
+			}
+			if runs := env.runs(t); len(runs) != 0 {
+				t.Fatalf("runs = %#v, want no run for a command recovery already rejected", runs)
+			}
+		})
+	}
+}
+
 type advanceAfterReadStore struct {
 	store.RepositoryMonitorStore
 	actionID string
@@ -827,6 +889,39 @@ type failWorkActionCreateStore struct {
 
 func (s failWorkActionCreateStore) CreateWorkAction(context.Context, *store.WorkAction) error {
 	return errors.New("injected work action create failure")
+}
+
+type wakeObservingWorkActionStore struct {
+	store.RepositoryMonitorStore
+	client     *crclient.Client
+	monitor    crclient.ObjectKey
+	wakeAtSave *string
+}
+
+func (s wakeObservingWorkActionStore) CreateWorkAction(ctx context.Context, _ *store.WorkAction) error {
+	var monitor corev1alpha1.RepositoryMonitor
+	if err := (*s.client).Get(ctx, s.monitor, &monitor); err != nil {
+		return err
+	}
+	*s.wakeAtSave = monitor.Annotations[repositoryMonitorRunRequestAnnotation]
+	return errors.New("intake stopped while saving the work action")
+}
+
+func TestGitHubCommentCommand_ControllerIsWokenBeforeTheWorkActionIsSaved(t *testing.T) {
+	var client crclient.Client
+	var wakeAtSave string
+	env := newCommentTestEnvWithStore(t, nil, func(inner store.RepositoryMonitorStore) store.RepositoryMonitorStore {
+		return wakeObservingWorkActionStore{RepositoryMonitorStore: inner, client: &client, monitor: crclient.ObjectKey{Namespace: "default", Name: commentTestMonitor}, wakeAtSave: &wakeAtSave}
+	})
+	client = env.client
+	env.deliver(t, "delivery-stopped-intake", commentTestPayload{body: "/orka plan"})
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Status != githubCommandStatusRecording {
+		t.Fatalf("commands = %#v, want one command left recording", commands)
+	}
+	if wakeAtSave != commands[0].ID {
+		t.Fatalf("run request when the work action was saved = %q, want %q so recovery runs even if intake never returns", wakeAtSave, commands[0].ID)
+	}
 }
 
 func TestGitHubCommentCommand_InterruptedIntakeStillWakesTheController(t *testing.T) {

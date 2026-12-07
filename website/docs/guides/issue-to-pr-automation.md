@@ -158,11 +158,12 @@ minimum is recorded as rejected and starts nothing.
   never turn a comment into a command or change one.
 - Comments from bots, GitHub Apps, and the account behind `forgeCredentialRef` are ignored.
 - The command ID is derived from the comment ID, so a redelivered webhook never creates a
-  second command or run. Intake stores the command context before it wakes the controller,
-  so a delivery that fails after that point is finished by the controller: it queues the
-  command's run, or reuses the run if one already exists. If a delivery stops before the
-  context is stored, redelivering it within two minutes finishes the command; after that the
-  command is rejected as interrupted, and the comment has to be posted again. GitHub does not
+  second command or run. Intake wakes the controller before it stores the command context, and
+  accepts the command only once the context is stored, so a delivery that fails after that
+  point is finished by the controller: it queues the command's run, or reuses the run if one
+  already exists. If a delivery stops before the context is stored, redelivering it within two
+  minutes finishes the command; after that the controller rejects the command as interrupted,
+  a later redelivery is rejected too, and the comment has to be posted again. GitHub does not
   redeliver failed webhooks on its own.
 - A second comment asking for the same work, with the same context, while that work is
   active is coalesced into it. A comment with different context starts its own action.
