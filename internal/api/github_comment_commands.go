@@ -160,10 +160,8 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	}
 	result.CommandIDs = append(result.CommandIDs, command.ID)
 	if command.Status == githubCommandStatusRecording {
-		if err := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID}); err != nil {
-			return result, err
-		}
 		if err := h.finishRepositoryMonitorCommandRecording(c.Context(), monitor, command, metadata); err != nil {
+			_ = h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID})
 			return result, err
 		}
 	}

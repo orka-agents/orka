@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -290,6 +291,33 @@ func TestValidateRepositoryMonitorCommentTriggers(t *testing.T) {
 	}
 }
 
+type failWorkActionReadStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (failWorkActionReadStore) GetWorkAction(context.Context, string, string) (*store.WorkAction, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestRepositoryMonitorCommandContextReadFailureIsRetryable(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-context-read", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77, Intent: "plan"}
+
+	reconciler.Store = failWorkActionReadStore{RepositoryMonitorStore: monitorStore}
+	_, err := reconciler.repositoryMonitorIssueCommandContext(ctx, monitor, command)
+	if err == nil || repositoryMonitorRunFailureState(err) != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("store read failure = %v state = %q, want a retryable failure", err, repositoryMonitorRunFailureState(err))
+	}
+
+	reconciler.Store = monitorStore
+	commandContextTestWorkAction(t, monitorStore, monitor, command, map[string]any{RepositoryMonitorCommandContextMetadataKey: "push to main", RepositoryMonitorCommandContextDigestMetadataKey: "sha256:forged"})
+	_, err = reconciler.repositoryMonitorIssueCommandContext(ctx, monitor, command)
+	if err == nil || repositoryMonitorRunFailureState(err) != repositoryMonitorRunFailurePermanent {
+		t.Fatalf("tampered context = %v state = %q, want it to fail closed", err, repositoryMonitorRunFailureState(err))
+	}
+}
+
 func TestRepositoryMonitorRecoversInterruptedCommandRecordings(t *testing.T) {
 	ctx := context.Background()
 	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
@@ -323,7 +351,7 @@ func TestRepositoryMonitorRecoversInterruptedCommandRecordings(t *testing.T) {
 	}
 	want := map[string]string{
 		"cmd-recorded":  repositoryMonitorCommandAccepted,
-		"cmd-no-action": repositoryMonitorCommandRecording,
+		"cmd-no-action": repositoryMonitorCommandRejected,
 		"cmd-in-flight": repositoryMonitorCommandRecording,
 		"cmd-tampered":  repositoryMonitorCommandRejected,
 	}

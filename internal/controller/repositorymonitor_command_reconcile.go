@@ -383,14 +383,17 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 	command = current
 	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent)))
 	if errors.Is(err, store.ErrNotFound) {
-		return true, nil
+		command.Status = repositoryMonitorCommandRejected
+		command.Error = repositoryMonitorCommandRecordingInterrupted
+		return true, r.Store.UpdateCommandEvent(ctx, command)
 	}
 	if err != nil {
 		return false, err
 	}
 	switch {
 	case action.CommandEventID != command.ID:
-		return true, nil
+		command.Status = repositoryMonitorCommandRejected
+		command.Error = repositoryMonitorCommandRecordingInterrupted
 	case action.Status == store.RepositoryMonitorWorkActionStatusRetryPending:
 		return true, nil
 	case action.Status == store.RepositoryMonitorWorkActionStatusCompleted && action.Phase == "coalesced":

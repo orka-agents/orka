@@ -136,10 +136,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorIssueCommandContext(ctx c
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errRepositoryMonitorCommandContextUnavailable, err)
 	}
 	return repositoryMonitorCommandContextFromMetadata(action.MetadataJSON)
 }
+
+var errRepositoryMonitorCommandContextUnavailable = errors.New("command context could not be read")
 
 func repositoryMonitorCommandContextFromMetadata(metadataJSON string) (*repositoryMonitorPromptCommandContext, error) {
 	if strings.TrimSpace(metadataJSON) == "" {

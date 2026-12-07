@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,5 +163,44 @@ func TestRepositoryMonitorIssueStopBeforeFirstInventoryBlocksLaterWork(t *testin
 				t.Fatalf("plan action = %#v err = %v, want it blocked until a resume", plan, err)
 			}
 		})
+	}
+}
+
+type failMonitorItemUpsertStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (failMonitorItemUpsertStore) UpsertMonitorItem(context.Context, *store.MonitorItem) error {
+	return errors.New("database is locked")
+}
+
+func TestRepositoryMonitorIssueStopIsNotRecordedBeforeTheItemIsStopped(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	monitor, secret := repositoryMonitorInventoryTestObjects("issue-stop-order")
+	monitor.Spec.Targets.Issues.Enabled = true
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: failMonitorItemUpsertStore{RepositoryMonitorStore: monitorStore}}
+	if err := monitorStore.UpsertMonitorItem(ctx, &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "79", Number: 79, State: repositoryMonitorItemStateOpen}); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	command := &store.CommandEvent{ID: "cmd-stop-order", MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 79, Intent: repositoryMonitorCommandIntentStop, Status: "accepted", CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	run := &store.MonitorRun{ID: "run-stop-order", MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 79}
+	if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, run, "orka-agents", "orka"); err == nil {
+		t.Fatal("processIssueInventoryRun() error = nil, want the failed item write reported")
+	}
+	stop, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentStop))
+	if err == nil && stop.Status == repositoryMonitorWorkActionStatusSucceeded {
+		t.Fatalf("stop action = %#v, want it not recorded as succeeded while the issue is not stopped", stop)
 	}
 }

@@ -116,6 +116,13 @@ var errRepositoryMonitorRuntimeAuthBindingInvalid = errors.New("repository monit
 
 func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
 	number := item.Number
+	item.LastCommandID = command.ID
+	item.LastCommandIntent = command.Intent
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		return err
+	}
 	if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorIssueKind, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
@@ -126,14 +133,7 @@ func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx conte
 	if err := r.cancelRepositoryMonitorImplementationJobs(ctx, monitor, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
-		return err
-	}
-	item.LastCommandID = command.ID
-	item.LastCommandIntent = command.Intent
-	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
-	return r.Store.UpsertMonitorItem(ctx, item)
+	return r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand)
 }
 
 //nolint:gocyclo // Command state transitions are intentionally explicit and auditable.

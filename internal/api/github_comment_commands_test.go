@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
@@ -797,6 +798,26 @@ func TestGitHubCommentCommand_RunLinkDoesNotRewindAnAdvancedWorkAction(t *testin
 	}
 	if runs := env.runs(t); len(runs) != 1 || action.RunID != runs[0].ID {
 		t.Fatalf("runs = %#v action run = %q, want the action linked to the one queued run", runs, action.RunID)
+	}
+}
+
+func TestGitHubCommentCommand_FailedWakeStillStoresTheCommandContext(t *testing.T) {
+	env := newCommentTestEnv(t, nil)
+	refusing := interceptor.NewClient(env.client.(crclient.WithWatch), interceptor.Funcs{
+		Patch: func(context.Context, crclient.WithWatch, crclient.Object, crclient.Patch, ...crclient.PatchOption) error {
+			return errors.New("monitor patch refused")
+		},
+	})
+	env.server = NewServer(refusing, nil, ServerConfig{RepositoryMonitorStore: env.store})
+	if status, _ := env.deliver(t, "delivery-wake-refused", commentTestPayload{body: "/orka plan keep the API stable"}); status < http.StatusInternalServerError {
+		t.Fatalf("status = %d, want the failed wake reported", status)
+	}
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Status != githubCommandStatusAccepted {
+		t.Fatalf("commands = %#v, want the command accepted before any wake can fail", commands)
+	}
+	if text := env.workActionMetadata(t, commands[0])[controller.RepositoryMonitorCommandContextMetadataKey]; text != "keep the API stable" {
+		t.Fatalf("command context = %q, want it stored before any wake can fail", text)
 	}
 }
 
