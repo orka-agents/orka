@@ -609,6 +609,40 @@ spec:
                       review, or a head that rewrote history) repeat; intermediate passes are
                       not published.
                     type: boolean
+                  failedAttemptBackoff:
+                    description: |-
+                      FailedAttemptBackoff is the delay before Orka retries the review of a
+                      head after its first failed attempt. The delay doubles after each
+                      further failure, up to MaxFailedAttemptBackoff, with up to 25%
+                      jitter that stays within that cap. Defaults to 1m; at most 168h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: failedAttemptBackoff must be positive and at most 168h
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('168h')
+                  maxFailedAttemptBackoff:
+                    description: |-
+                      MaxFailedAttemptBackoff caps the delay between failed review attempts
+                      on one head. It bounds when a retry becomes due; the retry itself runs
+                      on the first inventory poll or repository event after that. Defaults to
+                      1h; at most 168h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: maxFailedAttemptBackoff must be positive and at most
+                        168h
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('168h')
+                  maxFailedAttempts:
+                    description: |-
+                      MaxFailedAttempts bounds how many review attempts in a row may fail on
+                      one pull request head. A failed attempt is a review Task that failed,
+                      was cancelled, or produced no usable result. After this many, Orka
+                      records needs_human with reason review_failed_repeatedly, reports it in
+                      the readiness status, and stops starting reviews of that head
+                      automatically. A new head or an explicit review command starts the
+                      count again. Defaults to 3; at most 20.
+                    format: int32
+                    maximum: 20
+                    minimum: 1
+                    type: integer
                   maxRounds:
                     description: |-
                       MaxRounds bounds how many pull request heads in a row may be reviewed
@@ -722,6 +756,12 @@ spec:
                     - push
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: maxFailedAttemptBackoff (default 1h) must not be less than
+                    failedAttemptBackoff (default 1m)
+                  rule: '(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff)
+                    : duration(''1h'')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff)
+                    : duration(''1m''))'
               schedule:
                 description: Schedule is the cron expression for background monitor
                   runs.

@@ -322,11 +322,28 @@ func sarifLocations(finding store.Finding) ([]SARIFLocation, []SARIFLocation) {
 	return primary, related
 }
 
+const (
+	GateStateClean        = "clean"
+	GateStateFailed       = "failed"
+	GateStateIncomplete   = "incomplete"
+	GateStateNotEvaluated = "not_evaluated"
+)
+
 type GateResult struct {
-	Passed       bool   `json:"passed"`
-	FailOn       string `json:"failOn"`
-	MatchedCount int    `json:"matchedCount"`
-	TotalOpen    int    `json:"totalOpen"`
+	Passed          bool   `json:"passed"`
+	State           string `json:"state"`
+	FailOn          string `json:"failOn"`
+	MatchedCount    int    `json:"matchedCount"`
+	TotalOpen       int    `json:"totalOpen"`
+	EvaluatedCommit string `json:"evaluatedCommit,omitempty"`
+	RequestedCommit string `json:"requestedCommit,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+type GateScanContext struct {
+	RequestedCommit string
+	LatestRun       *store.ScanRun
+	CappedFindings  bool
 }
 
 func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateResult {
@@ -336,6 +353,7 @@ func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateR
 	}
 	res := GateResult{
 		Passed: true,
+		State:  GateStateClean,
 		FailOn: threshold,
 	}
 	for i := range findings {
@@ -348,7 +366,56 @@ func EvaluateFindingsGate(findings []store.Finding, failOnSeverity string) GateR
 			res.MatchedCount++
 		}
 	}
-	res.Passed = res.MatchedCount == 0
+	if res.MatchedCount > 0 {
+		res.Passed = false
+		res.State = GateStateFailed
+	}
+	return res
+}
+
+func EvaluateFindingsGateForRun(findings []store.Finding, failOnSeverity string, scanCtx GateScanContext) GateResult {
+	res := EvaluateFindingsGate(findings, failOnSeverity)
+	res.RequestedCommit = strings.TrimSpace(scanCtx.RequestedCommit)
+	if scanCtx.LatestRun != nil {
+		res.EvaluatedCommit = strings.TrimSpace(scanCtx.LatestRun.HeadCommit)
+	}
+	if scanCtx.LatestRun == nil {
+		res.Passed = false
+		res.State = GateStateNotEvaluated
+		res.Reason = "no completed scan run recorded for repository scan"
+		return res
+	}
+	phase := strings.ToLower(strings.TrimSpace(scanCtx.LatestRun.Phase))
+	if phase != "succeeded" {
+		res.Passed = false
+		res.State = GateStateIncomplete
+		res.Reason = fmt.Sprintf("latest scan run is in phase %q rather than succeeded", phase)
+		return res
+	}
+	if scanCtx.LatestRun.SliceCount > 0 &&
+		scanCtx.LatestRun.ReviewedSliceCount+scanCtx.LatestRun.SkippedSliceCount < scanCtx.LatestRun.SliceCount {
+		res.Passed = false
+		res.State = GateStateIncomplete
+		res.Reason = fmt.Sprintf(
+			"latest scan run reviewed %d and skipped %d of %d slices",
+			scanCtx.LatestRun.ReviewedSliceCount,
+			scanCtx.LatestRun.SkippedSliceCount,
+			scanCtx.LatestRun.SliceCount,
+		)
+		return res
+	}
+	if scanCtx.CappedFindings {
+		res.Passed = false
+		res.State = GateStateIncomplete
+		res.Reason = "latest scan run discarded findings due to the per-run cap"
+		return res
+	}
+	if res.RequestedCommit != "" && !strings.EqualFold(res.EvaluatedCommit, res.RequestedCommit) {
+		res.Passed = false
+		res.State = GateStateNotEvaluated
+		res.Reason = fmt.Sprintf("latest succeeded scan evaluated commit %q, not requested commit %q", res.EvaluatedCommit, res.RequestedCommit)
+		return res
+	}
 	return res
 }
 
