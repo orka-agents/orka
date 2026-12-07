@@ -424,6 +424,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadReviewedSe
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) (*repositoryMonitorAskTarget, error) {
+	if !strings.EqualFold(strings.TrimSpace(command.Repo), owner+"/"+repository) {
+		return nil, &errRepositoryMonitorAskTarget{reason: "ask was accepted for a different repository"}
+	}
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, command.Kind, strconv.FormatInt(command.Number, 10))
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err

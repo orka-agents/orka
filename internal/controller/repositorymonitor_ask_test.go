@@ -528,6 +528,41 @@ func startAskAndFinishTask(t *testing.T, env *askTestEnv, id string, change func
 	env.finishTask(t, tasks[0].Name, corev1alpha1.TaskPhaseSucceeded, string(result))
 }
 
+func TestRepositoryMonitorAskNeverRunsOrRepliesInAnotherRepository(t *testing.T) {
+	acceptedElsewhere := func(t *testing.T, env *askTestEnv, id string) {
+		t.Helper()
+		command := env.command(t, id)
+		command.Repo = "orka-agents/previous"
+		if err := env.store.UpdateCommandEvent(context.Background(), command); err != nil {
+			t.Fatalf("UpdateCommandEvent() error = %v", err)
+		}
+	}
+	t.Run("at start", func(t *testing.T) {
+		env := newAskTestEnv(t)
+		env.addAsk(t, "cmd-ask-moved", repositoryMonitorIssueKind, 77, "summarize")
+		acceptedElsewhere(t, env, "cmd-ask-moved")
+		env.reconcile(t)
+		if tasks := env.tasks(t); len(tasks) != 0 {
+			t.Fatalf("tasks = %d, want none for an ask accepted in another repository", len(tasks))
+		}
+		if action := env.action(t, "cmd-ask-moved"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+			t.Fatalf("action = %#v, want blocked", action)
+		}
+	})
+	t.Run("at reply", func(t *testing.T) {
+		env := newAskTestEnv(t)
+		startAskAndFinishTask(t, env, "cmd-ask-moved", nil)
+		acceptedElsewhere(t, env, "cmd-ask-moved")
+		env.reconcile(t)
+		if replies := env.github.replyBodies(); len(replies) != 0 {
+			t.Fatalf("replies = %q, want none after the monitor moved to another repository", replies)
+		}
+		if action := env.action(t, "cmd-ask-moved"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+			t.Fatalf("action = %#v, want blocked", action)
+		}
+	})
+}
+
 func TestRepositoryMonitorAskPostsOnlyItsOwnTasksAnswer(t *testing.T) {
 	for name, change := range map[string]func(*corev1alpha1.Task){
 		"other ask's annotation": func(task *corev1alpha1.Task) {
