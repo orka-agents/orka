@@ -39,6 +39,28 @@ func TestCodexSessionProjectionToolOutputTokenLimit(t *testing.T) {
 	}
 }
 
+func TestCodexNativeRestoreProjectsToolOutputTokenLimit(t *testing.T) {
+	request := testProviderProjectionRequest(t, providerKindCodex, "gpt-test", "", "", nil, nil, true)
+	request.AgentConfiguration.ToolOutputTokenLimit = 4096
+	digest, err := harnessv2.CanonicalAgentConfigurationDigest(*request.AgentConfiguration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Profile.AgentConfigurationDigest = digest
+	request.NativeRestore = &harnessv2.NativeSessionRestore{}
+	projection, err := codexSessionProjection(request, acp.SessionPaths{Home: "/sessions/private/home"}, ProviderProxyBinding{BaseURL: "http://127.0.0.1:43210/_orka/provider/session"}, "gpt-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal([]byte(projection.Environment["CODEX_CONFIG"]), &config); err != nil {
+		t.Fatal(err)
+	}
+	if config["tool_output_token_limit"] != float64(4096) || config["sandbox_mode"] != "read-only" {
+		t.Fatalf("restored native session config = %#v", config)
+	}
+}
+
 func TestProviderCapabilitiesToolOutputTokenLimit(t *testing.T) {
 	for provider, want := range map[string]bool{providerKindCodex: true, providerKindClaude: false, providerKindCopilot: false, "opencode": false} {
 		if got := providerCapabilities(provider, "model").SupportsToolOutputTokenLimit; got != want {
