@@ -204,6 +204,9 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	}
 	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) {
 		reason := fmt.Sprintf("phase_transition_not_allowed:%s_to_%s", item.WorkflowPhase, phase)
+		if item.WorkflowPhase == repositoryMonitorIssuePhasePROpened && item.LinkedPRNumber > 0 {
+			reason += fmt.Sprintf(":linked_pull_request=#%d", item.LinkedPRNumber)
+		}
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
@@ -222,6 +225,11 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 			return 0, err
 		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d blocked: %s is disabled", item.Number, actionKind), map[string]any{repositoryMonitorEventActionKindKey: actionKind})
+	}
+	if actionKind == repositoryMonitorIssueActionPlan || actionKind == repositoryMonitorIssueActionImplementation {
+		if adopted, err := r.adoptExistingIssueImplementationPullRequest(ctx, monitor, run, command, item, owner, repository, actionKind); err != nil || adopted {
+			return 0, err
+		}
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		planID := ""

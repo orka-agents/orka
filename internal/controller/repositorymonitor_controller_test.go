@@ -5592,6 +5592,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/issues/77":
 			_, _ = w.Write([]byte(`{"number":77,"title":"Add fake health","body":"Please add /healthz.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/77","user":{"login":"alice"},"labels":[{"name":"bug"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls":
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/77/comments":
@@ -5922,7 +5924,7 @@ func TestRepositoryMonitorIssueImplementContinuesAfterAutoApprovedPlan(t *testin
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withAdoptionLookups(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/issues/44":
@@ -5932,7 +5934,7 @@ func TestRepositoryMonitorIssueImplementContinuesAfterAutoApprovedPlan(t *testin
 		default:
 			t.Fatalf("unexpected GitHub request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 		}
-	}))
+	})))
 	t.Cleanup(server.Close)
 
 	pullRequestsEnabled := false
@@ -6203,10 +6205,18 @@ func TestRepositoryMonitorIssueStopPreventsLateImplementationMutation(t *testing
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/user":
+			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))
+			return
+		case "/repos/orka-agents/orka/pulls":
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		if r.URL.Path != "/repos/orka-agents/orka/issues/79" {
 			t.Fatalf("request path = %q, want targeted issue path", r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"number":79,"title":"Stop me","body":"Do not continue after stop.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/79","user":{"login":"alice"},"labels":[{"name":"bug"}]}`))
 	}))
 	t.Cleanup(server.Close)
