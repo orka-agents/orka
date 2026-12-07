@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -143,6 +144,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewedHeadSHA != pr.HeadSHA {
 		if item.LastReviewedHeadSHA == pr.HeadSHA && (item.LastVerdict == repositoryMonitorReviewVerdictFailed || item.LastVerdict == repositoryMonitorReviewVerdictNeedsHuman || item.LastVerdict == repositoryMonitorReviewVerdictSecuritySensitive) {
 			return repositoryMonitorStatusFailure, "Review did not establish readiness.", nil
+		}
+		failureState, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
+		if err != nil {
+			return "", "", err
+		}
+		if status, description, ok := repositoryMonitorReviewFailureReadiness(failureState, time.Now()); ok {
+			return status, description, nil
 		}
 		description, err := r.repositoryMonitorAwaitingReviewDescription(ctx, monitor, pr, item)
 		if err != nil {
