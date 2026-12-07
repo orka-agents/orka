@@ -1265,7 +1265,7 @@ func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx c
 	if err != nil {
 		return err
 	}
-	if len(records) > 0 {
+	if len(records) > 0 && strings.TrimSpace(records[0].Verdict) != "" {
 		item.LastReviewID = records[0].ID
 	}
 	return nil

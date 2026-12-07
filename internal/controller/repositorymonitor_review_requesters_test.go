@@ -206,6 +206,10 @@ func (g *repositoryMonitorRequestersGitHub) serveTeams(w http.ResponseWriter, re
 		return true
 	}
 	if len(parts) == 6 && parts[3] == "repos" {
+		if req.Header.Get("Accept") != "application/vnd.github.v3.repository+json" {
+			w.WriteHeader(http.StatusNoContent)
+			return true
+		}
 		if role, limited := g.teamRepoRoles[team]; limited && role == "" {
 			http.NotFound(w, req)
 			return true

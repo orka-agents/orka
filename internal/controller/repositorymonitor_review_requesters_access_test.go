@@ -414,22 +414,28 @@ func TestRepositoryMonitorReviewRequestersFreshRequestLetsCIRepairUnblockAGreenC
 }
 
 func TestRepositoryMonitorReviewRequestersRefusedRepairLabelLookupLeavesAnAdmittedReview(t *testing.T) {
-	labelledAt := time.Now().Add(-time.Hour)
-	body := strings.Replace(repositoryMonitorRequestersTestPR, `{"name":"orka:review"}`, `{"name":"orka:review"},{"name":"orka:fix"}`, 1)
-	github := (&repositoryMonitorRequestersGitHub{
-		prBody:           body,
-		codeOwners:       repositoryMonitorRequestersOwners("* @maintainer\n"),
-		teams:            map[string]map[string]string{"orka-agents/fixers": {"fixer": "active"}},
-		collaboratorDeny: map[string]bool{"fixer": true},
-	}).labeledWith("fixer", "orka:fix", labelledAt).labeled("maintainer", labelledAt)
-	h := newRepositoryMonitorRequestersHarness(t, "repair-label-lookup", github, func(m *corev1alpha1.RepositoryMonitor) {
-		m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
-		m.Spec.Review.Requesters.Teams = []string{"orka-agents/fixers"}
-	})
-	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
-		t.Fatalf("review tasks = %d, want 1 from the admitted review label", created)
-	}
-	if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonPermission {
-		t.Fatalf("condition = %+v, want the refused repair-label lookup reported", condition)
+	for _, repair := range []bool{false, true} {
+		t.Run(map[bool]string{false: "review only", true: "with automatic repair and a fresh request"}[repair], func(t *testing.T) {
+			reviewedAt := time.Now().Add(-2 * time.Hour)
+			body := strings.Replace(repositoryMonitorRequestersTestPR, `{"name":"orka:review"}`, `{"name":"orka:review"},{"name":"orka:fix"}`, 1)
+			github := (&repositoryMonitorRequestersGitHub{
+				prBody:           body,
+				codeOwners:       repositoryMonitorRequestersOwners("* @maintainer\n"),
+				teams:            map[string]map[string]string{"orka-agents/fixers": {"fixer": "active"}},
+				collaboratorDeny: map[string]bool{"fixer": true},
+			}).labeledWith("fixer", "orka:fix", reviewedAt.Add(-time.Minute)).labeled("maintainer", reviewedAt.Add(time.Minute))
+			h := newRepositoryMonitorRequestersHarness(t, "repair-label-lookup", github, func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Repair.Enabled = repair
+				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
+				m.Spec.Review.Requesters.Teams = []string{"orka-agents/fixers"}
+			})
+			h.seedReviewedHead(reviewedAt)
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
+				t.Fatalf("review tasks = %d, want 1 from the admitted review label", created)
+			}
+			if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonPermission {
+				t.Fatalf("condition = %+v, want the refused repair-label lookup reported", condition)
+			}
+		})
 	}
 }

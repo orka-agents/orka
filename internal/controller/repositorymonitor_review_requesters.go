@@ -314,14 +314,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterAdmitted(ctx con
 	}
 	_, codeOwner := owners.users[strings.ToLower(login)]
 	if !codeOwner {
-		ownerTeams, problem, err := r.repositoryMonitorEligibleCodeOwnerTeams(ctx, baseURL, token, owner, repo, owners.teams)
-		if err != nil {
-			return false, nil, err
-		}
-		if problem != nil {
-			note(problem)
-		}
-		codeOwner, problem, err = r.repositoryMonitorMemberOfAnyTeam(ctx, baseURL, token, ownerTeams, login)
+		codeOwner, problem, err = r.repositoryMonitorMemberOfWritableOwnerTeam(ctx, baseURL, token, owner, repo, owners.teams, login)
 		if err != nil {
 			return false, nil, err
 		}
@@ -372,25 +365,37 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequesterRepositoryRole(c
 	return permission, nil, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorEligibleCodeOwnerTeams(ctx context.Context, baseURL, token, owner, repo string, teams []repositoryMonitorTeamRef) ([]repositoryMonitorTeamRef, *repositoryMonitorRequestersError, error) {
-	var eligible []repositoryMonitorTeamRef
+func (r *RepositoryMonitorReconciler) repositoryMonitorMemberOfWritableOwnerTeam(ctx context.Context, baseURL, token, owner, repo string, teams []repositoryMonitorTeamRef, login string) (bool, *repositoryMonitorRequestersError, error) {
 	var firstProblem *repositoryMonitorRequestersError
+	note := func(problem *repositoryMonitorRequestersError) {
+		if problem != nil && firstProblem == nil {
+			firstProblem = problem
+		}
+	}
+	seen := map[string]struct{}{}
 	for _, team := range teams {
-		if !strings.EqualFold(team.org, owner) {
+		if _, ok := seen[team.key()]; ok || !strings.EqualFold(team.org, owner) {
+			continue
+		}
+		seen[team.key()] = struct{}{}
+		member, problem, err := r.repositoryMonitorActiveTeamMember(ctx, baseURL, token, team, login)
+		if err != nil {
+			return false, nil, err
+		}
+		note(problem)
+		if !member {
 			continue
 		}
 		writable, problem, err := r.repositoryMonitorCodeOwnerTeamWritable(ctx, baseURL, token, team, owner, repo)
 		if err != nil {
-			return nil, nil, err
+			return false, nil, err
 		}
-		if problem != nil && firstProblem == nil {
-			firstProblem = problem
-		}
+		note(problem)
 		if writable {
-			eligible = append(eligible, team)
+			return true, firstProblem, nil
 		}
 	}
-	return eligible, firstProblem, nil
+	return false, firstProblem, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCodeOwnerTeamWritable(ctx context.Context, baseURL, token string, team repositoryMonitorTeamRef, owner, repo string) (bool, *repositoryMonitorRequestersError, error) {

@@ -137,6 +137,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestCIFailures(ctx
 	return failures, nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorRole(ctx context.Context, baseURL, token, owner, repo, login string, gated bool) (string, *repositoryMonitorRequestersError, error) {
+	if gated {
+		return r.repositoryMonitorRequesterRepositoryRole(ctx, baseURL, token, owner, repo, login)
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, login)
+	return permission, nil, err
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, labels []string, reviewing bool) (bool, error) {
 	present := repositoryMonitorPresentLabels(pr.Labels, labels)
 	if len(present) == 0 {
@@ -156,9 +164,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted
 		if request.actor == "" {
 			continue
 		}
-		permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, request.actor)
+		permission, problem, err := r.repositoryMonitorRepairLabelActorRole(ctx, baseURL, token, owner, repo, request.actor, gated)
 		if err != nil {
 			return false, err
+		}
+		if problem != nil {
+			repositoryMonitorRequestersCacheFrom(ctx).record(problem)
+			continue
 		}
 		if !repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission) {
 			continue
