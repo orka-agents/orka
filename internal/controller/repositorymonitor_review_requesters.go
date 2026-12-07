@@ -239,6 +239,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 		return decision, nil
 	}
 	var firstProblem *repositoryMonitorRequestersError
+	for _, label := range slices.Sorted(maps.Keys(present)) {
+		if request, ok := requests[label]; !ok || strings.TrimSpace(request.actor) == "" {
+			firstProblem = &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonEvents, message: fmt.Sprintf("label %q on pull request #%d has no labeled event naming who added it", label, pr.Number)}
+			break
+		}
+	}
 	for _, label := range slices.Sorted(maps.Keys(requests)) {
 		request := requests[label]
 		decision.watermark = max(decision.watermark, request.id)
@@ -701,7 +707,7 @@ func repositoryMonitorRequestersProblem(err error, operation string) *repository
 	if !errors.As(err, &apiErr) {
 		return nil
 	}
-	if apiErr.StatusCode == http.StatusForbidden && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body) {
+	if apiErr.StatusCode == http.StatusForbidden && !apiErr.RateLimited && !repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body) {
 		return &repositoryMonitorRequestersError{reason: repositoryMonitorRequestersReasonPermission, message: fmt.Sprintf("GitHub refused to %s: HTTP 403", operation)}
 	}
 	return nil

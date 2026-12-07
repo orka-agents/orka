@@ -39,6 +39,7 @@ type repositoryMonitorRequestersGitHub struct {
 	codeOwners       map[string]string
 	contentsDeny     bool
 	rateLimitBody    string
+	rateLimitHeaders map[string]string
 	teams            map[string]map[string]string
 	hiddenTeams      map[string]bool
 	contentsRefs     []string
@@ -146,6 +147,9 @@ func (g *repositoryMonitorRequestersGitHub) serveContents(w http.ResponseWriter,
 	g.gateRequests++
 	g.contentsRefs = append(g.contentsRefs, req.URL.Query().Get("ref"))
 	if g.rateLimitBody != "" {
+		for name, value := range g.rateLimitHeaders {
+			w.Header().Set(name, value)
+		}
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(g.rateLimitBody))
 		return true

@@ -250,7 +250,11 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx c
 		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data)}
+		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
 	}
 	return data, resp.Header, nil
+}
+
+func repositoryMonitorGitHubHeadersRateLimited(header http.Header) bool {
+	return strings.TrimSpace(header.Get("X-RateLimit-Remaining")) == "0" || strings.TrimSpace(header.Get("Retry-After")) != ""
 }

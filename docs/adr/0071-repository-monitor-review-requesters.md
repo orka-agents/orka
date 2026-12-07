@@ -66,8 +66,11 @@ ask for another review.
   - a 403 (`GitHubPermissionMissing`);
   - no CODEOWNERS file on the base branch (`CodeOwnersUnavailable`);
   - a team the credential cannot see (`TeamNotVisible`);
-  - label history longer than Orka reads (`EventHistoryIncomplete`).
-  Rate limits and server errors fail the run so it is retried. An account that is
+  - label history longer than Orka reads, or a review label on the pull request
+    with no `labeled` event naming who added it (`EventHistoryIncomplete`).
+  Rate limits and server errors fail the run so it is retried. A 403 counts as a
+  rate limit when its body says so, when `X-RateLimit-Remaining` is 0, or when it
+  carries `Retry-After`. An account that is
   not admitted gives `review_requester_not_authorized`. Each skip emits one
   `item_skipped` event when the item enters that state, not one per run.
 - The team lookup and the membership lookup need the same organization Members

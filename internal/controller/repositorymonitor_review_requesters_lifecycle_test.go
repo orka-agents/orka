@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -185,6 +186,19 @@ func TestRepositoryMonitorReviewRequestersConditionFollowsFullRuns(t *testing.T)
 	}
 }
 
+func TestRepositoryMonitorReviewRequestersLabelWithoutAnEventIsReportedAsUnreadable(t *testing.T) {
+	h := newRepositoryMonitorRequestersHarness(t, "no-label-event", &repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}, nil)
+	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 0 {
+		t.Fatalf("review tasks = %d, want 0", created)
+	}
+	if item := h.item(); item.SkipReason != repositoryMonitorSkipReasonRequestersUnavailable {
+		t.Fatalf("skip reason = %q, want %s for a label with no labeled event", item.SkipReason, repositoryMonitorSkipReasonRequestersUnavailable)
+	}
+	if condition := h.condition(); condition == nil || condition.Reason != repositoryMonitorRequestersReasonEvents {
+		t.Fatalf("condition = %+v, want %s", condition, repositoryMonitorRequestersReasonEvents)
+	}
+}
+
 func TestRepositoryMonitorReviewRequestersWithoutReviewLabelsReportThatNothingIsGated(t *testing.T) {
 	h := newRepositoryMonitorRequestersHarness(t, "no-labels", &repositoryMonitorRequestersGitHub{}, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Targets.PullRequests.IncludeLabels = nil
@@ -198,13 +212,18 @@ func TestRepositoryMonitorReviewRequestersWithoutReviewLabelsReportThatNothingIs
 }
 
 func TestRepositoryMonitorReviewRequestersRateLimitFailsTheRun(t *testing.T) {
-	for _, body := range []string{
-		`{"message":"API rate limit exceeded for installation"}`,
-		`{"message":"You have exceeded a secondary rate limit."}`,
-		`{"message":"You have triggered an abuse detection mechanism."}`,
+	for _, tt := range []struct {
+		body    string
+		headers map[string]string
+	}{
+		{body: `{"message":"API rate limit exceeded for installation"}`},
+		{body: `{"message":"You have exceeded a secondary rate limit."}`},
+		{body: `{"message":"You have triggered an abuse detection mechanism."}`},
+		{body: `{"message":"Forbidden"}`, headers: map[string]string{"X-RateLimit-Remaining": "0"}},
+		{body: `{"message":"Forbidden"}`, headers: map[string]string{"Retry-After": "60"}},
 	} {
-		t.Run(body, func(t *testing.T) {
-			github := (&repositoryMonitorRequestersGitHub{rateLimitBody: body}).labeled("maintainer", time.Now().Add(-time.Hour))
+		t.Run(fmt.Sprintf("%s %v", tt.body, tt.headers), func(t *testing.T) {
+			github := (&repositoryMonitorRequestersGitHub{rateLimitBody: tt.body, rateLimitHeaders: tt.headers}).labeled("maintainer", time.Now().Add(-time.Hour))
 			h := newRepositoryMonitorRequestersHarness(t, "rate-limited", github, nil)
 			run := repositoryMonitorRequestersPollRun("poll")
 			run.MonitorNamespace, run.MonitorName = h.monitor.Namespace, h.monitor.Name
