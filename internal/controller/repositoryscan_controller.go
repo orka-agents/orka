@@ -4379,7 +4379,7 @@ func (r *RepositoryScanReconciler) keepThreatModelOperationalNotes(ctx context.C
 	if err == nil && saved != nil {
 		existing = security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(saved.Content), targetKey)
 	}
-	merged := security.MergeOperationalNotes(existing, incoming)
+	merged := security.MergeOperationalNotes(incoming, existing)
 	return security.RenderThreatModelOperationalNotes(content, merged), nil
 }
 

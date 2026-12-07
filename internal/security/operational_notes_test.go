@@ -164,4 +164,15 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	if strings.Contains(cleaned, threatModelOperationalNotesMarker) {
 		t.Fatalf("RenderThreatModelOperationalNotes(nil) left behind duplicate block: %q", cleaned)
 	}
+
+	danglingMarker := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", Summary: "Earlier valid block"},
+	}) + "\n" + threatModelOperationalNotesMarker + "\nnot-a-json-fence\n"
+	if got := ThreatModelOperationalNotes(danglingMarker); len(got) != 1 || got[0].Summary != "Earlier valid block" {
+		t.Fatalf("ThreatModelOperationalNotes(dangling trailing marker) = %#v, want earlier valid block", got)
+	}
+	strippedDangling := RenderThreatModelOperationalNotes(danglingMarker, nil)
+	if strings.Contains(strippedDangling, "Earlier valid block") {
+		t.Fatalf("RenderThreatModelOperationalNotes(dangling trailing marker, nil) kept earlier block: %q", strippedDangling)
+	}
 }

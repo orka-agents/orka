@@ -251,26 +251,28 @@ func stripThreatModelOperationalNotes(content string) string {
 }
 
 func threatModelOperationalNotesBlock(content string) (block string, start, end int, ok bool) {
-	marker := strings.LastIndex(content, threatModelOperationalNotesMarker)
-	if marker < 0 {
-		return "", 0, 0, false
+	searchEnd := len(content)
+	for searchEnd > 0 {
+		marker := strings.LastIndex(content[:searchEnd], threatModelOperationalNotesMarker)
+		if marker < 0 {
+			return "", 0, 0, false
+		}
+		start = marker
+		if heading := strings.LastIndex(content[:marker], threatModelOperationalNotesHeading); heading >= 0 &&
+			!strings.Contains(content[heading+len(threatModelOperationalNotesHeading):marker], "\n#") {
+			start = heading
+		}
+		rest := content[marker+len(threatModelOperationalNotesMarker):]
+		open := strings.Index(rest, "```json")
+		if open >= 0 && strings.TrimSpace(rest[:open]) == "" {
+			body := rest[open+len("```json"):]
+			if closeIndex := strings.Index(body, "\n```"); closeIndex >= 0 {
+				block = body[:closeIndex]
+				end = marker + len(threatModelOperationalNotesMarker) + open + len("```json") + closeIndex + len("\n```")
+				return block, start, end, true
+			}
+		}
+		searchEnd = marker
 	}
-	start = marker
-	if heading := strings.LastIndex(content[:marker], threatModelOperationalNotesHeading); heading >= 0 &&
-		!strings.Contains(content[heading+len(threatModelOperationalNotesHeading):marker], "\n#") {
-		start = heading
-	}
-	rest := content[marker+len(threatModelOperationalNotesMarker):]
-	open := strings.Index(rest, "```json")
-	if open < 0 || strings.TrimSpace(rest[:open]) != "" {
-		return "", 0, 0, false
-	}
-	body := rest[open+len("```json"):]
-	closeIndex := strings.Index(body, "\n```")
-	if closeIndex < 0 {
-		return "", 0, 0, false
-	}
-	block = body[:closeIndex]
-	end = marker + len(threatModelOperationalNotesMarker) + open + len("```json") + closeIndex + len("\n```")
-	return block, start, end, true
+	return "", 0, 0, false
 }
