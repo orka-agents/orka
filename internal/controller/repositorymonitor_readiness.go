@@ -105,7 +105,48 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorOwnedReadinessStatuses(ct
 	}
 }
 
-const repositoryMonitorReadinessCIAwaitingApproval = "Waiting for a maintainer to approve the CI workflow runs for this commit."
+const (
+	repositoryMonitorReadinessCIAwaitingApproval  = "Waiting for a maintainer to approve the CI workflow runs for this commit."
+	repositoryMonitorReadinessValidationEnvFailed = "Validation environment failed; the validation image needs attention."
+)
+
+func repositoryMonitorReviewVerdictBlocksReadiness(verdict string) bool {
+	switch verdict {
+	case repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorReviewVerdictSecuritySensitive:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorUnreadyReviewDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string) (string, error) {
+	envFailed, err := r.repositoryMonitorReviewValidationEnvironmentFailed(ctx, monitor, item, headSHA)
+	if err != nil {
+		return "", err
+	}
+	if envFailed {
+		return repositoryMonitorReadinessValidationEnvFailed, nil
+	}
+	return "Review did not establish readiness.", nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidationEnvironmentFailed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string) (bool, error) {
+	if r.Store == nil || item == nil || strings.TrimSpace(item.LastReviewID) == "" {
+		return false, nil
+	}
+	record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, item.LastReviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("load readiness review record: %w", err)
+	}
+	return record.MonitorName == monitor.Name && record.Kind == repositoryMonitorPullRequestKind &&
+		record.Number == item.Number && record.HeadSHA == headSHA &&
+		record.ValidationStatus == repositoryMonitorValidationStatusEnvFailed &&
+		record.Verdict == repositoryMonitorReviewVerdictNeedsHuman &&
+		strings.Contains(record.Summary, repositoryMonitorValidationEnvFailedSummary), nil
+}
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
 	if repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
@@ -142,8 +183,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 		return repositoryMonitorStatusFailure, "Pull request has merge conflicts that require human resolution.", nil
 	}
 	if item.LastVerdict != repositoryMonitorReviewVerdictPassed || item.LastReviewedHeadSHA != pr.HeadSHA {
-		if item.LastReviewedHeadSHA == pr.HeadSHA && (item.LastVerdict == repositoryMonitorReviewVerdictFailed || item.LastVerdict == repositoryMonitorReviewVerdictNeedsHuman || item.LastVerdict == repositoryMonitorReviewVerdictSecuritySensitive) {
-			return repositoryMonitorStatusFailure, "Review did not establish readiness.", nil
+		if item.LastReviewedHeadSHA == pr.HeadSHA && repositoryMonitorReviewVerdictBlocksReadiness(item.LastVerdict) {
+			description, err := r.repositoryMonitorUnreadyReviewDescription(ctx, monitor, item, pr.HeadSHA)
+			if err != nil {
+				return "", "", err
+			}
+			return repositoryMonitorStatusFailure, description, nil
 		}
 		failureState, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
 		if err != nil {

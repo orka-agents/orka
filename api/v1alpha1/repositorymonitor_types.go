@@ -693,6 +693,8 @@ type RepositoryMonitorPolicySpec struct {
 }
 
 // RepositoryMonitorValidationSpec configures isolated validation.
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || size(self.unavailableExitCodes) == 0 || (has(self.image) && size(self.image) > 0)",message="unavailableExitCodes requires image"
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c, c == 125)",message="unavailableExitCodes cannot include 125, which the validation wrapper reports as exit 1"
 type RepositoryMonitorValidationSpec struct {
 	// Image is the digest-pinned repository-specific container image used for validation.
 	// The reviewer chooses the validation command from the checked-out code.
@@ -714,6 +716,20 @@ type RepositoryMonitorValidationSpec struct {
 	// Deprecated: configure a digest-pinned image and let the reviewer select one command.
 	// +optional
 	Commands []string `json:"commands,omitempty"`
+
+	// UnavailableExitCodes lists exit codes that the validation image uses for
+	// environment failures, such as setup problems, stale caches or missing
+	// tools. A validation command that exits with one of these codes, or whose
+	// container is OOMKilled, ends as environment_failed and does not count
+	// against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+	// is reserved for the validation wrapper, and 128 and above encode signals,
+	// so none of them may be listed.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Minimum=3
+	// +kubebuilder:validation:items:Maximum=127
+	// +listType=set
+	// +optional
+	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
