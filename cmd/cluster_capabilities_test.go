@@ -33,11 +33,13 @@ func TestResolveClusterCapabilitiesRefusesUnavailableRequestedIsolation(t *testi
 			wantErrSubstr: []string{"--pod-user-namespaces-enabled", "1.33", "v1.32.4"},
 		},
 		{
-			name: "strict supplemental groups on old server", detected: k8scaps.Capabilities{ServerVersion: "v1.32.4"}, strictGroups: true,
+			name:     "strict supplemental groups on old server",
+			detected: k8scaps.Capabilities{ServerVersion: "v1.32.4"}, strictGroups: true,
 			wantErrSubstr: []string{"--pod-supplemental-groups-strict-enabled", "1.33"},
 		},
 		{
-			name: "both requested on unparsable version", detected: k8scaps.Capabilities{ServerVersion: "garbage"}, userNS: true, strictGroups: true,
+			name:     "both requested on unparsable version",
+			detected: k8scaps.Capabilities{ServerVersion: "garbage"}, userNS: true, strictGroups: true,
 			wantErrSubstr: []string{"--pod-user-namespaces-enabled and --pod-supplemental-groups-strict-enabled"},
 		},
 	}
@@ -68,7 +70,8 @@ func TestResolveClusterCapabilitiesAppliesSupportedIsolation(t *testing.T) {
 }
 
 func TestResolveClusterCapabilitiesBestEffortWithoutRequestedIsolation(t *testing.T) {
-	caps, err := resolveClusterCapabilities(k8scaps.Capabilities{ServerVersion: "v1.30.0"}, errors.New("discovery unavailable"), false, false)
+	caps, err := resolveClusterCapabilities(
+		k8scaps.Capabilities{ServerVersion: "v1.30.0"}, errors.New("discovery unavailable"), false, false)
 	if err != nil {
 		t.Fatalf("resolveClusterCapabilities() error = %v; want best-effort defaults", err)
 	}

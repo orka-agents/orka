@@ -25,7 +25,7 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 )
 
-func ahpIsolationTestWorkspaces(t *testing.T, caps k8scaps.Capabilities, credentials *atomic.Int32) (*ahpTestEnv, *ahpWorkspaces) {
+func ahpIsolationTestWorkspaces(t *testing.T, credentials *atomic.Int32) (*ahpTestEnv, *ahpWorkspaces) {
 	t.Helper()
 	env := newAHPTestEnv(t)
 	env.backend.cfg.RepositoryCredential = func(context.Context, string, string, string) (string, error) {
@@ -82,7 +82,7 @@ func TestAHPWorkspaceIsolationPolicyMatch(t *testing.T) {
 func TestAHPWorkspaceRefusesAnOutOfPolicyPodHoldingWork(t *testing.T) {
 	t.Parallel()
 	var credentials atomic.Int32
-	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true, SupplementalGroupsStrict: true}
@@ -100,7 +100,7 @@ func TestAHPWorkspaceRefusesAnOutOfPolicyPodHoldingWork(t *testing.T) {
 func TestAHPWorkspaceReplacesAnOutOfPolicyPodWithoutWork(t *testing.T) {
 	t.Parallel()
 	var credentials atomic.Int32
-	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
@@ -121,7 +121,7 @@ func TestAHPWorkspaceReplacesAnOutOfPolicyPodWithoutWork(t *testing.T) {
 func TestAHPWorkspaceStillStopsSessionsInAnOutOfPolicyPod(t *testing.T) {
 	t.Parallel()
 	var credentials atomic.Int32
-	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
@@ -140,7 +140,7 @@ func TestAHPWorkspaceStillStopsSessionsInAnOutOfPolicyPod(t *testing.T) {
 func TestAHPWorkspaceFailsWhenTheAPIServerDropsIsolationSettings(t *testing.T) {
 	t.Parallel()
 	var credentials atomic.Int32
-	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
 	var creates atomic.Int32
 	env.backend.h.client = interceptor.NewClient(env.kube.(client.WithWatch), interceptor.Funcs{
@@ -165,7 +165,7 @@ func TestAHPWorkspaceFailsWhenTheAPIServerDropsIsolationSettings(t *testing.T) {
 func TestAHPWorkspaceDoesNotReplaceAnOutOfPolicyPodDuringGitWork(t *testing.T) {
 	t.Parallel()
 	var credentials atomic.Int32
-	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
 	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	pod := ahpRunningWorkspacePod(t, env, w, principal)
 	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
