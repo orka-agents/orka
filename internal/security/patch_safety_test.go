@@ -65,6 +65,32 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 		t.Fatalf("CheckSecurityPatchDiffSafety(test_helpers.go) = %#v, want shell-exec-wrapper violation", got)
 	}
 
+	spoofedHeaderInHunkDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,1 +1,4 @@
++"""
++++ b/pkg/handler_test.go
++"""
++os.system(user_input)
+`
+	if got := CheckSecurityPatchDiffSafety(spoofedHeaderInHunkDiff); len(got) != 1 || got[0].Path != "pkg/app.py" || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(spoofed +++ in hunk) = %#v, want violation on pkg/app.py", got)
+	}
+
+	multilineSubprocessDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,2 +1,4 @@
+ subprocess.run(
++    user_cmd,
++    shell=True,
+ )
+`
+	if got := CheckSecurityPatchDiffSafety(multilineSubprocessDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(multiline subprocess) = %#v, want shell-exec-wrapper violation", got)
+	}
+
 	removedLineDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
 --- a/internal/api/handler.go
 +++ b/internal/api/handler.go
@@ -117,5 +143,25 @@ func TestParsePatchResultReattackChecks(t *testing.T) {
 	}
 	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, badOutcome), expected); err == nil || !strings.Contains(err.Error(), "must be blocked or control_passed") {
 		t.Fatalf("ParsePatchResult(bad outcome) error = %v, want outcome error", err)
+	}
+
+	insufficient := valid
+	insufficient.ReattackChecks = []PatchReattackCheck{
+		{Variant: "variant 1", Outcome: "blocked"},
+		{Variant: "control", Outcome: "control_passed"},
+	}
+	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, insufficient), expected); err == nil || !strings.Contains(err.Error(), "at least 3 distinct blocked variants") {
+		t.Fatalf("ParsePatchResult(insufficient reattack) error = %v, want minimum count error", err)
+	}
+
+	duplicated := valid
+	duplicated.ReattackChecks = []PatchReattackCheck{
+		{Variant: "same variant", Outcome: "blocked"},
+		{Variant: "Same Variant", Outcome: "blocked"},
+		{Variant: "variant 3", Outcome: "blocked"},
+		{Variant: "control", Outcome: "control_passed"},
+	}
+	if _, err := ParsePatchResult(mustMarshalSecurityResult(t, duplicated), expected); err == nil || !strings.Contains(err.Error(), "is duplicated") {
+		t.Fatalf("ParsePatchResult(duplicate variant) error = %v, want duplicate error", err)
 	}
 }

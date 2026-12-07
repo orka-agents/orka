@@ -990,6 +990,9 @@ func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackC
 		return nil, fmt.Errorf("patch reattackChecks exceeds %d entries", maxPatchReattackChecks)
 	}
 	out := make([]PatchReattackCheck, 0, len(checks))
+	seenVariants := make(map[string]struct{}, len(checks))
+	blockedCount := 0
+	controlCount := 0
 	for i, check := range checks {
 		variant := strings.TrimSpace(stripUnsafeTextRunes(check.Variant))
 		if variant == "" || len(variant) > maxValidationItemBytes {
@@ -998,9 +1001,17 @@ func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackC
 		if LooksLikeSecret(variant) {
 			return nil, fmt.Errorf("patch reattackChecks[%d].variant contains a credential-shaped value", i)
 		}
+		variantKey := strings.ToLower(variant)
+		if _, dup := seenVariants[variantKey]; dup {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant %q is duplicated", i, variant)
+		}
+		seenVariants[variantKey] = struct{}{}
 		outcome := strings.ToLower(strings.TrimSpace(check.Outcome))
 		switch outcome {
-		case "blocked", "control_passed":
+		case "blocked":
+			blockedCount++
+		case "control_passed":
+			controlCount++
 		case "bypassed":
 			return nil, fmt.Errorf("patch reattackChecks[%d] reported outcome=bypassed; patch does not close the vulnerability class", i)
 		default:
@@ -1018,6 +1029,9 @@ func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackC
 			Outcome: outcome,
 			Note:    note,
 		})
+	}
+	if blockedCount < 3 || controlCount < 1 {
+		return nil, fmt.Errorf("patch reattackChecks requires at least 3 distinct blocked variants and 1 control_passed check (got %d blocked, %d control_passed)", blockedCount, controlCount)
 	}
 	return out, nil
 }

@@ -946,12 +946,18 @@ func BuildPatchPrompt(scan *corev1alpha1.RepositoryScan, finding *store.Finding,
 		Summary:        truncationSuffix,
 		ChangedFiles:   []string{"path/to/changed-file"},
 		TestsRun:       []PatchTestRun{{Command: "go test ./...", ExitCode: 0}},
-		Risk:           "low|medium|high",
+		ReattackChecks: []PatchReattackCheck{
+			{Variant: "bypass variant 1", Outcome: "blocked", Note: "rejected by fix"},
+			{Variant: "bypass variant 2", Outcome: "blocked", Note: "rejected by fix"},
+			{Variant: "bypass variant 3", Outcome: "blocked", Note: "rejected by fix"},
+			{Variant: "benign control", Outcome: "control_passed", Note: "legitimate request succeeds"},
+		},
+		Risk: "low|medium|high",
 	}
 	resultJSON, _ := json.Marshal(result)
 	prompt.WriteString("\nTERMINAL RESULT CONTRACT:\n")
 	prompt.WriteString("Do not write artifacts. Return exactly one JSON object and no markdown fence, commentary, or tool transcript.\n")
-	prompt.WriteString("Use this exact envelope and identity values; replace only summary, changedFiles, testsRun, and risk:\n")
+	prompt.WriteString("Use this exact envelope and identity values; replace only summary, changedFiles, testsRun, reattackChecks, and risk:\n")
 	prompt.Write(resultJSON)
 	prompt.WriteString("\n")
 	prompt.WriteString("changedFiles must list every file you changed, as repository-root-relative paths, and must exactly match the files in the published commit; Orka derives the reviewable diff from that commit, and a mismatch fails the proposal.\n")
