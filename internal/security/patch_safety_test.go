@@ -286,6 +286,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: "network-exfil-pipe",
 			wantPath: "scripts/sync.sh",
 		},
+		{
+			name:     "named import execSync blocked",
+			diff:     "diff --git a/src/run.ts b/src/run.ts\n--- a/src/run.ts\n+++ b/src/run.ts\n@@ -1,1 +1,3 @@\n+import { execSync } from 'node:child_process'\n+execSync(userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.ts",
+		},
+		{
+			name: "javascript .test.js regression test exempted",
+			diff: "diff --git a/src/run.test.js b/src/run.test.js\n--- a/src/run.test.js\n+++ b/src/run.test.js\n@@ -1,1 +1,2 @@\n+execSync('echo ok')\n",
+		},
 	}
 
 	for _, tc := range cases {

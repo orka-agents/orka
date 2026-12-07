@@ -41,7 +41,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    patchSafetyRuleShellExec,
 		reason:  patchSafetyReasonShellExec,
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec(?:Sync)?)\s*\(`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|(?:child_process\.)?execSync|child_process\.exec)\s*\(`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -126,19 +126,20 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 		isPy := strings.HasSuffix(strings.ToLower(currentPath), ".py")
 		for _, rule := range patchSafetyRules {
 			for _, loc := range rule.pattern.FindAllStringIndex(joined, -1) {
+				if !spanOverlapsAny(loc[0], loc[1], addedSpans) {
+					continue
+				}
 				if (rule.name == patchSafetyRuleShellExec || rule.name == "python-dynamic-exec") &&
 					!isOutsideStringOrComment(joined, loc[0], isPy) {
 					continue
 				}
-				if spanOverlapsAny(loc[0], loc[1], addedSpans) {
-					violations = append(violations, PatchSafetyViolation{
-						Rule:   rule.name,
-						Path:   currentPath,
-						Line:   truncateUTF8(singleLine(joined[loc[0]:loc[1]]), 200),
-						Reason: rule.reason,
-					})
-					return
-				}
+				violations = append(violations, PatchSafetyViolation{
+					Rule:   rule.name,
+					Path:   currentPath,
+					Line:   truncateUTF8(singleLine(joined[loc[0]:loc[1]]), 200),
+					Reason: rule.reason,
+				})
+				return
 			}
 		}
 	}
@@ -495,12 +496,12 @@ var nodeShellOptionTruthyPattern = regexp.MustCompile(`\bshell\s*:\s*(?:true|['"
 
 func findAddedNodeSpawnShellCall(text string, addedSpans []byteSpan) string {
 	for _, loc := range nodeSpawnPattern.FindAllStringIndex(text, -1) {
-		if !isOutsideStringOrComment(text, loc[0], false) {
-			continue
-		}
 		openIdx := loc[1] - 1
 		callEnd := scanBalancedParenCall(text, openIdx, false)
 		if callEnd <= loc[0] {
+			continue
+		}
+		if !spanOverlapsAny(loc[0], callEnd, addedSpans) {
 			continue
 		}
 		argsEnd := callEnd
@@ -525,9 +526,10 @@ func findAddedNodeSpawnShellCall(text string, addedSpans []byteSpan) string {
 		if !targetsShell {
 			continue
 		}
-		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
-			return text[loc[0]:callEnd]
+		if !isOutsideStringOrComment(text, loc[0], false) {
+			continue
 		}
+		return text[loc[0]:callEnd]
 	}
 	return ""
 }
@@ -895,6 +897,9 @@ func isTestFileForPatchSafety(filePath string) bool {
 		strings.HasSuffix(base, ".test.ts") ||
 		strings.HasSuffix(base, ".test.tsx") ||
 		strings.HasSuffix(base, ".spec.ts") ||
+		strings.HasSuffix(base, ".spec.tsx") ||
+		strings.HasSuffix(base, ".test.js") ||
+		strings.HasSuffix(base, ".spec.js") ||
 		strings.HasPrefix(lower, "testdata/") ||
 		strings.Contains(lower, "/testdata/") ||
 		strings.HasPrefix(lower, "fixtures/") ||
