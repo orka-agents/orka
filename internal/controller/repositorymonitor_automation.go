@@ -23,7 +23,7 @@ const repositoryMonitorEventRepairRefused = "repair_refused"
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairKey(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, intent string, prCount, headCount int) (string, error) {
 	key := fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount)
-	if intent == repositoryMonitorCommandIntentUpdateBranch || r.Client == nil {
+	if intent == repositoryMonitorCommandIntentUpdateBranch || r.Client == nil || monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "" {
 		return key, nil
 	}
 	agent, _, _, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "repairer", monitor.Spec.Agents.Repairer)
