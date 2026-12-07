@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+script="${root}/scripts/storage-adapter-e2e.sh"
+test_root="$(mktemp -d "${TMPDIR:-/tmp}/storage-adapter-e2e-test.XXXXXX")"
+trap 'rm -rf -- "${test_root}"' EXIT
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+stub_bin="${test_root}/bin"
+mkdir -p "${stub_bin}"
+for command in curl docker go helm jq kind make openssl; do
+  printf '#!/usr/bin/env bash\nexit 0\n' >"${stub_bin}/${command}"
+  chmod +x "${stub_bin}/${command}"
+done
+
+cat >"${stub_bin}/kubectl" <<'EOF_KUBECTL'
+#!/usr/bin/env bash
+printf '%s|KUBECONFIG=%s\n' "$*" "${KUBECONFIG:-}" >>"${STUB_KUBECTL_LOG}"
+case "$*" in
+  "config current-context") echo not-a-kind-context ;;
+esac
+exit 0
+EOF_KUBECTL
+chmod +x "${stub_bin}/kubectl"
+
+cat >"${test_root}/kindctl" <<'EOF_KINDCTL'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${STUB_KINDCTL_LOG}"
+case "$1" in
+  create)
+    [[ "${STUB_CREATE_FAILS:-0}" != 1 ]] || { echo "cluster already exists: stub" >&2; exit 1; }
+    ;;
+  path)
+    [[ "${STUB_PATH_FAILS:-0}" != 1 ]] || exit 1
+    echo "${STUB_SCOPED_KUBECONFIG}"
+    ;;
+esac
+exit 0
+EOF_KINDCTL
+chmod +x "${test_root}/kindctl"
+
+run_script() {
+  : >"${STUB_KUBECTL_LOG}"
+  : >"${STUB_KINDCTL_LOG}"
+  (
+    cd "${root}"
+    PATH="${stub_bin}:${PATH}" \
+      TMPDIR="${test_root}" \
+      STORAGE_E2E_KINDCTL_BIN="${test_root}/kindctl" \
+      STORAGE_E2E_KIND_TAG=storage-adapter-e2e-test \
+      ORKA_IMAGE=orka-test:controller \
+      ADAPTER_IMAGE=orka-test:adapter \
+      bash "${script}"
+  ) >"${test_root}/out.log" 2>&1
+}
+
+export STUB_KUBECTL_LOG="${test_root}/kubectl.log"
+export STUB_KINDCTL_LOG="${test_root}/kindctl.log"
+export STUB_SCOPED_KUBECONFIG="${test_root}/scoped-kubeconfig"
+
+export STUB_CREATE_FAILS=1 STUB_PATH_FAILS=0
+if run_script; then fail "script succeeded although kindctl create failed"; fi
+if grep -q '^delete' "${STUB_KINDCTL_LOG}"; then
+  fail "script deleted a cluster it failed to create: $(cat "${STUB_KINDCTL_LOG}")"
+fi
+[[ ! -s "${STUB_KUBECTL_LOG}" ]] || fail "kubectl ran before a scoped kubeconfig existed after a failed create: $(cat "${STUB_KUBECTL_LOG}")"
+
+export STUB_CREATE_FAILS=0 STUB_PATH_FAILS=1
+if run_script; then fail "script succeeded although kindctl path failed"; fi
+grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete the cluster it created when kindctl path failed"
+[[ ! -s "${STUB_KUBECTL_LOG}" ]] || fail "kubectl ran before a scoped kubeconfig existed after a failed path: $(cat "${STUB_KUBECTL_LOG}")"
+
+export STUB_CREATE_FAILS=0 STUB_PATH_FAILS=0
+if run_script; then fail "script succeeded against a non-kind context"; fi
+grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete its cluster after a later failure"
+grep -q "^get pods -A -o wide|KUBECONFIG=${STUB_SCOPED_KUBECONFIG}\$" "${STUB_KUBECTL_LOG}" || fail "diagnostics did not run against the scoped kubeconfig: $(cat "${STUB_KUBECTL_LOG}")"
+
+echo "storage adapter E2E cluster lifecycle tests passed"
