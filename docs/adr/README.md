@@ -148,6 +148,14 @@ How monitors review and repair pull requests.
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
 
+### Repository security scans
+
+How security scans decide which findings report the same bug.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0072](0072-security-finding-sink-identity.md) | Keep security findings with different sinks separate | Accepted |
+
 ### Code comments
 
 Why the code carries no comments, and the decisions recovered from the comments it used to

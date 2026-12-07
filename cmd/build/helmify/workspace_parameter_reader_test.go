@@ -75,6 +75,7 @@ func requireWorkspaceParameterReaders(t *testing.T, rendered, profileName, profi
 }
 
 func TestStaticChartAggregatesWorkspaceParameterReadsOnlyForDispatch(t *testing.T) {
+	t.Parallel()
 	const profileName = "test-orka-controller-cluster-workspace-parameter-reader"
 	const configName = "test-orka-controller-cluster-workspace-provider-config-reader"
 	for _, test := range []struct {
@@ -127,6 +128,7 @@ func TestStaticChartAggregatesWorkspaceParameterReadsOnlyForDispatch(t *testing.
 }
 
 func TestWorkspaceParameterReadersCanonicalRBAC(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..", "config", "rbac")
 	contents, err := os.ReadFile(filepath.Join(root, "kustomization.yaml"))
 	if err != nil {

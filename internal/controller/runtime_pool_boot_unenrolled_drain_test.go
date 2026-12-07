@@ -74,6 +74,7 @@ func runtimePoolTestStopUnenrolledBoot(t *testing.T, f *nativePoolBootFixture) {
 }
 
 func TestRuntimePoolBootUnenrolledScaleDownCompletesWithoutWitness(t *testing.T) {
+	t.Parallel()
 	f := runtimePoolTestAdoptUnenrolledBoot(t)
 	runtimePoolReconcile(t, f.r, f.pool)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -94,6 +95,7 @@ func TestRuntimePoolBootUnenrolledScaleDownCompletesWithoutWitness(t *testing.T)
 }
 
 func TestRuntimePoolBootUnenrolledBootRetiresAfterControllerTakeover(t *testing.T) {
+	t.Parallel()
 	f := runtimePoolTestAdoptUnenrolledBoot(t)
 	f.r.ControllerEpoch++
 	epoch := f.r.ControllerEpoch
@@ -131,6 +133,7 @@ func TestRuntimePoolBootUnenrolledBootRetiresAfterControllerTakeover(t *testing.
 }
 
 func TestRuntimePoolBootUnenrolledColdStartDrainsAcrossControllerRestart(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	previous := f.r.ControllerEpoch
 	f.r.ControllerEpoch++
@@ -168,6 +171,7 @@ func TestRuntimePoolBootUnenrolledColdStartDrainsAcrossControllerRestart(t *test
 }
 
 func TestRuntimePoolBootUnenrolledDrainRequiresAbsentEnrollmentEvidence(t *testing.T) {
+	t.Parallel()
 	patchPod := func(t *testing.T, f *nativePoolBootFixture, mutate func(*corev1.Pod)) {
 		t.Helper()
 		pod := &corev1.Pod{}
@@ -231,6 +235,7 @@ func TestRuntimePoolBootUnenrolledDrainRequiresAbsentEnrollmentEvidence(t *testi
 }
 
 func TestRuntimePoolBootEnrolledDrainStillRequiresWitness(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "enrolled-drain-turn")

@@ -12,6 +12,7 @@ import (
 )
 
 func TestStaticChartAgentIdentityBindPolicyMatchesCanonicalPolicy(t *testing.T) {
+	t.Parallel()
 	rendered, err := helmTemplateStaticChart(t, "--show-only", "templates/agent-identity-bind-policy.yaml")
 	require.NoError(t, err, "%s", rendered)
 	canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "policy", "agent_identity_bind_policy.yaml"))
@@ -23,6 +24,7 @@ func TestStaticChartAgentIdentityBindPolicyMatchesCanonicalPolicy(t *testing.T) 
 }
 
 func TestStaticChartAgentIdentityFlags(t *testing.T) {
+	t.Parallel()
 	deployment, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 	require.NoError(t, err, "%s", deployment)
 	require.NotContains(t, deployment, "--agent-identity-entra")
@@ -43,6 +45,7 @@ func TestStaticChartAgentIdentityFlags(t *testing.T) {
 }
 
 func TestStaticChartMountsTheAgentIdentityToken(t *testing.T) {
+	t.Parallel()
 	deployment, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 	require.NoError(t, err, "%s", deployment)
 	require.NotContains(t, deployment, "agent-identity-token")
@@ -59,6 +62,7 @@ func TestStaticChartMountsTheAgentIdentityToken(t *testing.T) {
 }
 
 func TestStaticChartProtectsTheControllerServiceAccountWithAgentIdentities(t *testing.T) {
+	t.Parallel()
 	const template = "templates/controller-serviceaccount-admission-policy.yaml"
 	rendered, err := helmTemplateStaticChartForRelease(t, "orka", "orka-system", "--show-only", template)
 	require.Error(t, err, "without an Entra issuer the chart must not render the policy: %s", rendered)

@@ -35,6 +35,7 @@ func (s *generationCommitFailureStore) CommitSessionRuntimeGeneration(ctx contex
 }
 
 func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	creates, prompts := 0, 0
@@ -83,6 +84,7 @@ func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
 }
 
 func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
+	t.Parallel()
 	profileDigest := harnessv2.ProfileDigest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
 	rotatedDigest := harnessv2.ProfileDigest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
 	mcpDigest := "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -117,6 +119,7 @@ func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
 }
 
 func TestACPDispatcherToolboxUnavailableFinalizesRecoveredSessionTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "toolbox-turn.db"))
 	defer closeStore()

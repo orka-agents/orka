@@ -19,6 +19,7 @@ import (
 )
 
 func TestRepositoryMonitorRepairRepository(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		allowForks bool
@@ -112,6 +113,7 @@ func assertRepositoryMonitorForkRepairTask(t *testing.T, ctx context.Context, cl
 }
 
 func TestRepositoryMonitorForkPullRequestFixCommand(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		allowForks bool
@@ -176,6 +178,7 @@ func TestRepositoryMonitorForkPullRequestFixCommand(t *testing.T) {
 }
 
 func TestRepositoryMonitorAutomaticallyRepairsWritableFork(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reconciler, cl, monitor := newRepositoryMonitorForkRepairTestReconciler(t, "pr-fork-auto", repositoryMonitorForkPullRequestBody(true), true)
 	if err := reconciler.Store.CreateMonitorRun(ctx, &store.MonitorRun{ID: "run-fork-auto-31", MonitorNamespace: "default", MonitorName: monitor.Name, Trigger: "pull_request_event", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31", Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute)}); err != nil {
@@ -198,6 +201,7 @@ func TestRepositoryMonitorAutomaticallyRepairsWritableFork(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessRefreshTracksMaintainerEdits(t *testing.T) {
+	t.Parallel()
 	for _, canModify := range []bool{true, false} {
 		server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, repositoryMonitorForkPullRequestBody(canModify), "Bearer forge-token")
 		reconciler := &RepositoryMonitorReconciler{}

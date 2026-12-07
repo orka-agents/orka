@@ -27,6 +27,7 @@ const (
 )
 
 func TestQueueACPRuntimeTaskCreatesPoolAndDurableAttempt(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func storePromptKey(task *corev1alpha1.Task, status *corev1alpha1.TaskExecutionS
 }
 
 func TestACPWorkspaceRuntimePoolReusedRequiresLiveInstance(t *testing.T) {
+	t.Parallel()
 	pool := &corev1alpha1.RuntimePool{
 		Spec: corev1alpha1.RuntimePoolSpec{
 			ExecutionWorkspace: &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{Provider: corev1alpha1.WorkspaceProviderAgentSandbox},
@@ -132,6 +134,7 @@ func TestACPWorkspaceRuntimePoolReusedRequiresLiveInstance(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRejectsUnsafeRepositoryBeforePoolDemand(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		workspace *corev1alpha1.WorkspaceConfig
@@ -224,6 +227,7 @@ func TestQueueACPRuntimeTaskRejectsUnsafeRepositoryBeforePoolDemand(t *testing.T
 }
 
 func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExist(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -308,6 +312,7 @@ func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExis
 }
 
 func TestQueueACPRuntimeTaskReportsInvalidRuntimeProfile(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -362,6 +367,7 @@ func TestQueueACPRuntimeTaskReportsInvalidRuntimeProfile(t *testing.T) {
 }
 
 func TestValidateACPWorkspacePreflightRejectsUnsafeRepositoriesBeforeDemand(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		workspace *corev1alpha1.WorkspaceConfig
@@ -458,6 +464,7 @@ func TestValidateACPWorkspacePreflightRejectsUnsafeRepositoriesBeforeDemand(t *t
 }
 
 func TestValidateACPWorkspacePreflightRejectsWriteWithoutPublicationCredential(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type:      corev1alpha1.TaskTypeAgent,
 		Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: "https://github.com/orka-agents/orka.git"},
@@ -468,6 +475,7 @@ func TestValidateACPWorkspacePreflightRejectsWriteWithoutPublicationCredential(t
 }
 
 func TestValidateACPWorkspacePreflightRejectsMalformedAllowedPathGlobs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		pattern string
@@ -507,6 +515,7 @@ func TestValidateACPWorkspacePreflightRejectsMalformedAllowedPathGlobs(t *testin
 }
 
 func TestValidateACPWorkspacePreflightRejectsRepositorySelectorsWithoutGitRepo(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		field     string
@@ -538,6 +547,7 @@ func TestValidateACPWorkspacePreflightRejectsRepositorySelectorsWithoutGitRepo(t
 }
 
 func TestValidateACPWorkspacePreflightRejectsPublicationFieldsOnReadIntent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		field     string
@@ -585,6 +595,7 @@ func TestValidateACPWorkspacePreflightRejectsPublicationFieldsOnReadIntent(t *te
 }
 
 func TestValidateACPWorkspacePreflightRejectsInvalidPublicationBranches(t *testing.T) {
+	t.Parallel()
 	credential := &corev1alpha1.WorkspaceCredentialReference{Name: "publish"}
 	forgeCredential := &corev1alpha1.WorkspaceCredentialReference{Name: "forge"}
 	base := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
@@ -620,6 +631,7 @@ func TestValidateACPWorkspacePreflightRejectsInvalidPublicationBranches(t *testi
 }
 
 func TestSortACPTasksByQueuePriorityPromotesMaximumWait(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
 	lowPriority := int32(0)
 	highPriority := int32(1000)
@@ -635,6 +647,7 @@ func TestSortACPTasksByQueuePriorityPromotesMaximumWait(t *testing.T) {
 }
 
 func TestSortACPTasksByQueuePriorityAgesBeforePromotion(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
 	agedPriority := int32(500)
 	freshPriority := int32(575)
@@ -650,6 +663,7 @@ func TestSortACPTasksByQueuePriorityAgesBeforePromotion(t *testing.T) {
 }
 
 func TestSortACPTasksByQueuePriorityUsesFIFOForPromotedTasks(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
 	lowPriority := int32(1)
 	highPriority := int32(999)
@@ -679,6 +693,7 @@ func queuedTaskForOrderingTest(name, uid string, priority int32, queuedAt time.T
 }
 
 func TestACPTaskDeletionReadyWaitsForWriteSessionRefRuntimeRetirement(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -709,6 +724,7 @@ func TestACPTaskDeletionReadyWaitsForWriteSessionRefRuntimeRetirement(t *testing
 }
 
 func TestValidateACPWorkspacePreflightRejectsUnsafeChangePolicies(t *testing.T) {
+	t.Parallel()
 	credential := &corev1alpha1.WorkspaceCredentialReference{Name: "publish"}
 	base := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent,
@@ -738,6 +754,7 @@ func TestValidateACPWorkspacePreflightRejectsUnsafeChangePolicies(t *testing.T) 
 }
 
 func TestACPRuntimePoolCapacityUsesConfiguredLimits(t *testing.T) {
+	t.Parallel()
 	reconciler := &TaskReconciler{}
 	if got := reconciler.acpRuntimePoolCapacity(); got.MaxRunningPrompts != corev1alpha1.DefaultRuntimePoolMaxRunningPrompts ||
 		got.MaxResidentSessions != corev1alpha1.DefaultRuntimePoolMaxResidentSessions {

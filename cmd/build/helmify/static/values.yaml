@@ -649,6 +649,17 @@ providerProxy:
   # Optional operator-controlled restart input for binary/flag changes or
   # recovery. Change it to force only the provider-auth-proxy Pod to roll.
   rolloutNonce: ""
+  # Retry an upstream HTTP 429, or a request the proxy could not send, before
+  # any response byte reaches the runtime. At most three sends, honouring
+  # Retry-After within 60 seconds. Off by default: enable it only when
+  # upstreamBaseURL relays the provider's own status unchanged, without
+  # retrying or rewriting streams. A gateway can turn a stream that already
+  # failed into a 429, and clients that keep their own retries would multiply
+  # sends. Requests larger than 4 MiB, or that do not fit in bufferBytes
+  # across all in-flight requests, stream through without a retry.
+  upstreamRetry:
+    enabled: false
+    bufferBytes: 33554432
   auth:
     existingSecret: ""
     tokenKey: token

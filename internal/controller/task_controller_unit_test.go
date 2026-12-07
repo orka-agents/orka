@@ -8616,7 +8616,6 @@ func TestEnsureWorkerRBACPrunesRemovedTrustedServiceReadBindingAfterRestart(t *t
 }
 
 func TestHandleFinalizingUsesACPWorkspaceDetachTimeout(t *testing.T) {
-	t.Parallel()
 	const epoch int64 = 4
 	tests := []struct {
 		name          string

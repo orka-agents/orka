@@ -15,6 +15,7 @@ import (
 )
 
 func TestWorkspaceStatusUpdatePreservesControllerAuthority(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		change  func(*corev1alpha1.Task)

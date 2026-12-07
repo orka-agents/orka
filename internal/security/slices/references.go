@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -209,6 +210,18 @@ func newGoImportGraph(root string, files []repoFile, lines map[string]int) *goIm
 			graph.goDirsSet[file.Dir] = struct{}{}
 		}
 	}
+	hasRootModule := false
+	for _, mod := range graph.modules {
+		if mod.dir == "." {
+			hasRootModule = true
+			break
+		}
+	}
+	if !hasRootModule {
+		if enclosing := findEnclosingGoModule(root); enclosing.path != "" {
+			graph.modules = append(graph.modules, enclosing)
+		}
+	}
 	sort.Slice(graph.modules, func(i, j int) bool { return len(graph.modules[i].path) > len(graph.modules[j].path) })
 	if len(graph.modules) == 0 {
 		return graph
@@ -261,6 +274,33 @@ func link(edges map[string]map[string]struct{}, from, to string) {
 	edges[from][to] = struct{}{}
 }
 
+func findEnclosingGoModule(root string) goModule {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return goModule{}
+	}
+	if _, err := os.Stat(filepath.Join(absRoot, ".git")); err == nil {
+		return goModule{}
+	}
+	cur := filepath.Dir(absRoot)
+	for cur != "" && cur != filepath.Dir(cur) {
+		if modPath := readGoModulePath(filepath.Join(cur, goModFile)); modPath != "" {
+			rel, relErr := filepath.Rel(cur, absRoot)
+			if relErr == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				return goModule{
+					path: path.Join(modPath, filepath.ToSlash(rel)),
+					dir:  ".",
+				}
+			}
+		}
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			break
+		}
+		cur = filepath.Dir(cur)
+	}
+	return goModule{}
+}
+
 func readGoModulePath(fullPath string) string {
 	info, err := os.Lstat(fullPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxGoModuleFileBytes {
@@ -277,6 +317,44 @@ func readGoModulePath(fullPath string) string {
 		}
 	}
 	return ""
+}
+
+func annotateGoSliceBlastRadius(root string, files []repoFile, reviewSlices []store.ReviewSlice) {
+	goFiles := make([]repoFile, 0, len(files))
+	for _, file := range files {
+		if path.Ext(file.Path) == ".go" && !strings.HasSuffix(file.Path, "_test.go") {
+			goFiles = append(goFiles, file)
+		}
+	}
+	if len(goFiles) == 0 {
+		return
+	}
+	lines := referenceLineCounts(root, goFiles)
+	graph := newGoImportGraph(root, files, lines)
+	for i := range reviewSlices {
+		slice := &reviewSlices[i]
+		if slice.Source != "deterministic-go-package" || len(slice.OwnedFiles) == 0 {
+			continue
+		}
+		dir := path.Dir(slice.OwnedFiles[0].Path)
+		importers := graph.importers(dir)
+		if len(importers) == 0 {
+			continue
+		}
+		tag := "importers:" + strconv.Itoa(len(importers))
+		if !containsString(slice.Tags, tag) {
+			slice.Tags = append(slice.Tags, tag)
+			sort.Strings(slice.Tags)
+		}
+		if len(importers) >= 5 && !containsString(slice.Tags, "high-fan-in") {
+			slice.Tags = append(slice.Tags, "high-fan-in")
+			sort.Strings(slice.Tags)
+		}
+	}
+}
+
+func containsString(items []string, target string) bool {
+	return slices.Contains(items, target)
 }
 
 func sortedKeys(set map[string]struct{}) []string {

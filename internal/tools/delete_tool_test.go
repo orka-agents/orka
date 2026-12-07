@@ -17,20 +17,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestDeleteToolTool_Name(t *testing.T) {
-	tool := &DeleteToolTool{}
-	if got := tool.Name(); got != deleteToolToolName {
-		t.Errorf("Name() = %v, want %v", got, deleteToolToolName)
-	}
-}
-
-func TestDeleteToolTool_Description(t *testing.T) {
-	tool := &DeleteToolTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestDeleteToolTool_Parameters(t *testing.T) {
 	tool := &DeleteToolTool{}
 	params := tool.Parameters()

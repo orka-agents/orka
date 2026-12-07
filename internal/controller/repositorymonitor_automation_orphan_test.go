@@ -21,6 +21,7 @@ import (
 
 //nolint:gocyclo // Exercise retry identity and both configured bounds in one durable lifecycle.
 func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []string{"head", "pull_request"} {
 		t.Run(bound, func(t *testing.T) {
 			ctx := context.Background()
@@ -122,6 +123,7 @@ func TestRepositoryMonitorAutomaticRepairRecoversExhaustedPreTaskCommands(t *tes
 }
 
 func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
+	t.Parallel()
 	for _, evidence := range []string{"none", "repair_job", "branch_update", "pending", "started", "unverified_refusal", "legacy_refusal"} {
 		t.Run(evidence, func(t *testing.T) {
 			ctx := context.Background()
@@ -274,6 +276,7 @@ func repositoryMonitorRefusedRepairTask(namespace, commandID string) *corev1alph
 			},
 		},
 	}
+}
 
 func TestRepositoryMonitorReplacementTaskCannotRefundRepair(t *testing.T) {
 	for _, phase := range []string{repositoryMonitorRepairPhaseFailed, repositoryMonitorRepairPhaseQueued} {
@@ -376,5 +379,4 @@ func TestRepositoryMonitorAutomaticRepairRetriesAfterRepairerCorrection(t *testi
 	require.NoError(t, err)
 	require.Len(t, commands, 1)
 	require.NotEqual(t, command.ID, commands[0].ID)
-}
 }

@@ -169,7 +169,7 @@ func sendCase(observe, observeReads func(*testing.T, *fakeMessages) any, observe
 }
 
 func TestMaintenancePassesAProviderThatRefusesReadingWrites(t *testing.T) {
-	runMaintenance(t, newFakeMessages(true, false), sendCase(observeFakeMessages, nil, true), fakeMaintenance(true))
+	runMaintenance(t, newFakeMessages(true, false), sendCase(observeFakeMessages, nil, true), fakeMaintenance(true), suiteOptions{})
 }
 
 const leakyMaintenanceEnv = "STORAGETEST_LEAKY_MAINTENANCE"
@@ -177,14 +177,14 @@ const leakyMaintenanceEnv = "STORAGETEST_LEAKY_MAINTENANCE"
 func TestMaintenanceFailsAWriteVisibleWhileMigrating(t *testing.T) {
 	variants := map[string]func(t *testing.T){
 		"read observation": func(t *testing.T) {
-			runMaintenance(t, newFakeMessages(false, true), sendCase(observeVisibleMessages, nil, false), fakeMaintenance(false))
+			runMaintenance(t, newFakeMessages(false, true), sendCase(observeVisibleMessages, nil, false), fakeMaintenance(false), suiteOptions{})
 		},
 		"observation through a write the provider serves": func(t *testing.T) {
-			runMaintenance(t, newFakeMessages(false, true), sendCase(observeFakeMessages, nil, true), fakeMaintenance(false))
+			runMaintenance(t, newFakeMessages(false, true), sendCase(observeFakeMessages, nil, true), fakeMaintenance(false), suiteOptions{})
 		},
 		"reads of an observation through a refused write": func(t *testing.T) {
 			runMaintenance(t, newFakeMessages(true, true),
-				sendCase(observeFakeMessages, observeVisibleMessages, true), fakeMaintenance(true))
+				sendCase(observeFakeMessages, observeVisibleMessages, true), fakeMaintenance(true), suiteOptions{})
 		},
 	}
 	if variant := os.Getenv(leakyMaintenanceEnv); variant != "" {

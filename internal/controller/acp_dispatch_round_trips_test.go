@@ -34,6 +34,7 @@ func (r *namespaceReadCounter) Get(ctx context.Context, key client.ObjectKey, ob
 }
 
 func TestACPDispatcherTurnAvoidsDuplicateRoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var capabilities atomic.Int32
@@ -65,6 +66,7 @@ func TestACPDispatcherTurnAvoidsDuplicateRoundTrips(t *testing.T) {
 }
 
 func TestACPDispatcherReusedCapabilitiesStillGateTheTurn(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var capabilities, creates atomic.Int32

@@ -45,6 +45,7 @@ const (
 )
 
 func TestRepositoryMonitorReconcileRecordsMetadataAndStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -102,6 +103,7 @@ func TestRepositoryMonitorReconcileRecordsMetadataAndStatus(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileSkipsNoOpIdleStatusPatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -152,6 +154,7 @@ func TestRepositoryMonitorReconcileSkipsNoOpIdleStatusPatch(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileQueuesDueScheduledRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -211,6 +214,7 @@ func TestRepositoryMonitorReconcileQueuesDueScheduledRun(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileDoesNotQueueScheduledRunWhenActiveRunExists(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -272,6 +276,7 @@ func TestRepositoryMonitorReconcileDoesNotQueueScheduledRunWhenActiveRunExists(t
 }
 
 func TestRepositoryMonitorReconcileProcessesQueuedRunBeforeInvalidSchedule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -371,6 +376,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedRunBeforeInvalidSchedule(t *te
 }
 
 func TestRepositoryMonitorReconcilePreservesLatestFailedRunStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -437,6 +443,7 @@ func TestRepositoryMonitorReconcilePreservesLatestFailedRunStatus(t *testing.T) 
 }
 
 func TestRepositoryMonitorReconcileReplaysLatestSuccessfulRunStatus(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -521,6 +528,7 @@ func TestRepositoryMonitorReconcileReplaysLatestSuccessfulRunStatus(t *testing.T
 }
 
 func TestRepositoryMonitorReconcileRecoversStaleRunningRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -596,6 +604,7 @@ func TestRepositoryMonitorReconcileRecoversStaleRunningRun(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileKeepsFreshRunningRunActive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -655,6 +664,7 @@ func TestRepositoryMonitorReconcileKeepsFreshRunningRunActive(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileMarksRunFailedWhenStartEventWriteFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -736,6 +746,7 @@ func TestRepositoryMonitorReconcileMarksRunFailedWhenStartEventWriteFails(t *tes
 }
 
 func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -860,6 +871,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewedHeadFreshHonorsStaleReviewTTL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	ttl := metav1.Duration{Duration: time.Minute}
@@ -950,6 +962,7 @@ func TestRepositoryMonitorReviewedHeadFreshHonorsStaleReviewTTL(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewedHeadFreshRequiresCurrentValidationImage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{
@@ -1021,6 +1034,7 @@ func TestRepositoryMonitorReviewedHeadFreshRequiresCurrentValidationImage(t *tes
 }
 
 func TestRepositoryMonitorReconcileExpiredReviewedHeadRespectsMaxPerRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1112,6 +1126,7 @@ func TestRepositoryMonitorReconcileExpiredReviewedHeadRespectsMaxPerRun(t *testi
 }
 
 func TestRepositoryMonitorReconcileSkipsPendingReviewWithoutConsumingCapacity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1216,6 +1231,7 @@ func TestRepositoryMonitorReconcileSkipsPendingReviewWithoutConsumingCapacity(t 
 }
 
 func TestRepositoryMonitorReconcileCreatesTaskForQueuedItemMissingBackingTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1304,6 +1320,7 @@ func TestRepositoryMonitorReconcileCreatesTaskForQueuedItemMissingBackingTask(t 
 }
 
 func TestRepositoryMonitorReconcileFailsClosedOnReviewTaskNameCollision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1410,6 +1427,7 @@ func TestRepositoryMonitorReconcileFailsClosedOnReviewTaskNameCollision(t *testi
 }
 
 func TestRepositoryMonitorReviewTaskReuseAllowsDefaultedTaskScheduleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1488,6 +1506,7 @@ func TestRepositoryMonitorReviewTaskReuseAllowsDefaultedTaskScheduleFields(t *te
 }
 
 func TestRepositoryMonitorReconcileKeepsSucceededBackingTaskPendingWithoutTypedResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const terminalReviewHeadSHA = "sha1"
@@ -1578,6 +1597,7 @@ func TestRepositoryMonitorReconcileKeepsSucceededBackingTaskPendingWithoutTypedR
 }
 
 func TestRepositoryMonitorIngestDowngradesPassedVerdictWithoutCompleteContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1617,6 +1637,7 @@ func TestRepositoryMonitorIngestDowngradesPassedVerdictWithoutCompleteContext(t 
 }
 
 func TestRepositoryMonitorReconcileIngestsTypedReviewResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -1707,6 +1728,7 @@ func TestRepositoryMonitorReconcileIngestsTypedReviewResult(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileSkippedReviewResultDoesNotMarkHeadFresh(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -1761,6 +1783,7 @@ func TestRepositoryMonitorReconcileSkippedReviewResultDoesNotMarkHeadFresh(t *te
 }
 
 func TestRepositoryMonitorReviewPublishDisabledSkipsWithoutGitHubCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -1807,6 +1830,7 @@ func TestRepositoryMonitorReviewPublishDisabledSkipsWithoutGitHubCall(t *testing
 }
 
 func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -1905,6 +1929,7 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 }
 
 func TestRepositoryMonitorReviewPublishSafetySkips(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name              string
 		verdict           string
@@ -2102,6 +2127,7 @@ func TestRepositoryMonitorReviewPublishSafetySkips(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewPublishRetriesReviewRecordWithoutTerminalPublish(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -2169,6 +2195,7 @@ func TestRepositoryMonitorReviewPublishRetriesReviewRecordWithoutTerminalPublish
 }
 
 func TestRepositoryMonitorReviewPublishRetriesRecoverableSkippedRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -2254,6 +2281,7 @@ func TestRepositoryMonitorReviewPublishRetriesRecoverableSkippedRecord(t *testin
 }
 
 func TestRepositoryMonitorReviewPublishWaitsBeforeRetryingRecentRecoverableSkip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -2339,6 +2367,7 @@ func TestRepositoryMonitorReviewPublishWaitsBeforeRetryingRecentRecoverableSkip(
 }
 
 func TestRepositoryMonitorReviewPublishGitHubPermissionFailureCreatesFailedRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -2388,6 +2417,7 @@ func TestRepositoryMonitorReviewPublishGitHubPermissionFailureCreatesFailedRecor
 }
 
 func TestRepositoryMonitorReconcileRetriesTransientReviewResultReadError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	const reviewHeadSHA = "sha1"
@@ -2451,6 +2481,7 @@ func TestRepositoryMonitorReconcileRetriesTransientReviewResultReadError(t *test
 }
 
 func TestRepositoryMonitorReconcileRejectsMalformedReviewResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2496,6 +2527,7 @@ func TestRepositoryMonitorReconcileRejectsMalformedReviewResult(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2541,6 +2573,7 @@ func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileRejectsReviewTaskBindingMismatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2589,6 +2622,7 @@ func TestRepositoryMonitorReconcileRejectsReviewTaskBindingMismatch(t *testing.T
 }
 
 func TestRepositoryMonitorReconcileForkPullRequestTaskUsesHeadRepoWithoutBaseSecret(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2657,6 +2691,7 @@ func TestRepositoryMonitorReconcileForkPullRequestTaskUsesHeadRepoWithoutBaseSec
 }
 
 func TestRepositoryMonitorReconcileSameRepoSSHMonitorUsesHTTPSCloneURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2723,6 +2758,7 @@ func TestRepositoryMonitorReconcileSameRepoSSHMonitorUsesHTTPSCloneURL(t *testin
 }
 
 func TestRepositoryMonitorReconcileMissingHeadRepoDoesNotAttachBaseSecret(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2788,6 +2824,7 @@ func TestRepositoryMonitorReconcileMissingHeadRepoDoesNotAttachBaseSecret(t *tes
 }
 
 func TestRepositoryMonitorReconcileProcessesPublicInventoryWithoutGitSecret(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2853,6 +2890,7 @@ func TestRepositoryMonitorReconcileProcessesPublicInventoryWithoutGitSecret(t *t
 }
 
 func TestRepositoryMonitorReconcileProcessesQueuedRunWhenSuspended(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2927,6 +2965,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedRunWhenSuspended(t *testing.T)
 }
 
 func TestRepositoryMonitorReconcileTargetedRunPreservesRepositoryWideStatusCounts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3007,6 +3046,7 @@ func TestRepositoryMonitorReconcileTargetedRunPreservesRepositoryWideStatusCount
 }
 
 func TestRepositoryMonitorStatusCountsIncludesTerminalBlockedReviewVerdicts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{
@@ -3044,6 +3084,7 @@ func TestRepositoryMonitorStatusCountsIncludesTerminalBlockedReviewVerdicts(t *t
 }
 
 func TestRepositoryMonitorReconcileStaleExactEventDoesNotRewriteCurrentPullRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3128,6 +3169,7 @@ func TestRepositoryMonitorReconcileStaleExactEventDoesNotRewriteCurrentPullReque
 }
 
 func TestRepositoryMonitorStaleHeadCommandBlocksWorkAction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3175,6 +3217,7 @@ func TestRepositoryMonitorStaleHeadCommandBlocksWorkAction(t *testing.T) {
 }
 
 func TestRepositoryMonitorStopCommandBypassesStaleHeadAndCancelsTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3229,6 +3272,7 @@ func TestRepositoryMonitorStopCommandBypassesStaleHeadAndCancelsTask(t *testing.
 }
 
 func TestRepositoryMonitorResumeCommandRequiresLiveUnblockedTarget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3267,6 +3311,7 @@ func TestRepositoryMonitorResumeCommandRequiresLiveUnblockedTarget(t *testing.T)
 }
 
 func TestRepositoryMonitorUnknownStopTargetDoesNotCreateOpenInventoryItem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3309,6 +3354,7 @@ func TestRepositoryMonitorUnknownStopTargetDoesNotCreateOpenInventoryItem(t *tes
 }
 
 func TestRepositoryMonitorPullRequestShortcutsIgnoreIssueCommands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "cross-target-command", Namespace: defaultNS}}
@@ -3339,6 +3385,7 @@ func TestRepositoryMonitorPullRequestShortcutsIgnoreIssueCommands(t *testing.T) 
 }
 
 func TestRepositoryMonitorReconcileFullInventoryRetiresMissingPullRequests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3421,6 +3468,7 @@ func TestRepositoryMonitorReconcileFullInventoryRetiresMissingPullRequests(t *te
 }
 
 func TestRepositoryMonitorReconcileFailsUnsupportedRunTargetKind(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3485,6 +3533,7 @@ func TestRepositoryMonitorReconcileFailsUnsupportedRunTargetKind(t *testing.T) {
 }
 
 func TestParseRepositoryMonitorPatchRightLinesHandlesPlusPlusContent(t *testing.T) {
+	t.Parallel()
 	lines := parseRepositoryMonitorPatchRightLines("@@ -1,0 +10,2 @@\n++i\n+next")
 	if _, ok := lines[10]; !ok {
 		t.Fatalf("lines = %#v, want added ++i line 10 commentable", lines)
@@ -3495,6 +3544,7 @@ func TestParseRepositoryMonitorPatchRightLinesHandlesPlusPlusContent(t *testing.
 }
 
 func TestRepositoryMonitorItemFromPullRequestClearsPublishStateOnHeadChange(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorReviewIngestTestMonitor("publish-head-change")
 	existing := &store.MonitorItem{
 		MonitorNamespace:    "default",
@@ -3527,6 +3577,7 @@ func TestRepositoryMonitorItemFromPullRequestClearsPublishStateOnHeadChange(t *t
 }
 
 func TestRepositoryMonitorPassedReviewProjectionRequiresCurrentPassedValidation(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name             string
 		validationImage  string
@@ -3578,6 +3629,7 @@ func TestRepositoryMonitorPassedReviewProjectionRequiresCurrentPassedValidation(
 }
 
 func TestRepositoryMonitorPassedReviewDoesNotMarkRepairingItemMergeReady(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	item := &store.MonitorItem{
@@ -3606,6 +3658,7 @@ func TestRepositoryMonitorPassedReviewDoesNotMarkRepairingItemMergeReady(t *test
 }
 
 func TestRepositoryMonitorReconcileProcessesOldestQueuedRunFirst(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4309,6 +4362,7 @@ func decodeRepositoryMonitorReviewContextFromPrompt(t *testing.T, prompt string)
 }
 
 func TestRepositoryMonitorReconcileRejectsInvalidRepoURLWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4359,6 +4413,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidRepoURLWithoutPersistingMetadat
 }
 
 func TestRepositoryMonitorReconcileRejectsUnsupportedTargetWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4411,6 +4466,7 @@ func TestRepositoryMonitorReconcileRejectsUnsupportedTargetWithoutPersistingMeta
 }
 
 func TestRepositoryMonitorReconcileRejectsLegacyValidationCommandsWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4450,6 +4506,7 @@ func TestRepositoryMonitorReconcileRejectsLegacyValidationCommandsWithoutPersist
 }
 
 func TestRepositoryMonitorReconcileRejectsInvalidValidationImageWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4489,6 +4546,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidValidationImageWithoutPersistin
 }
 
 func TestRepositoryMonitorReconcileAllowsRequireGreenCI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4517,6 +4575,7 @@ func TestRepositoryMonitorReconcileAllowsRequireGreenCI(t *testing.T) {
 }
 
 func TestRepositoryMonitorReconcileRejectsMissingReviewerWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4564,6 +4623,7 @@ func TestRepositoryMonitorReconcileRejectsMissingReviewerWithoutPersistingMetada
 }
 
 func TestRepositoryMonitorReconcileRejectsInvalidReviewerAgentWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		reviewer string
@@ -4666,6 +4726,7 @@ func TestRepositoryMonitorReconcileRejectsInvalidReviewerAgentWithoutPersistingM
 }
 
 func TestRepositoryMonitorValidationAllowsCodexReviewer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -4696,6 +4757,7 @@ func TestRepositoryMonitorValidationAllowsCodexReviewer(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationAllowsOpenCodeReviewerWithoutSecret(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -4725,6 +4787,7 @@ func TestRepositoryMonitorValidationAllowsOpenCodeReviewerWithoutSecret(t *testi
 }
 
 func TestRepositoryMonitorReconcileRejectsInvalidGitSecretWithoutPersistingMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4783,12 +4846,14 @@ func TestRepositoryMonitorReconcileRejectsInvalidGitSecretWithoutPersistingMetad
 }
 
 func TestReadRepositoryMonitorGitHubResponseRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
 	if _, err := readRepositoryMonitorGitHubResponse(strings.NewReader("abcdef"), 5); err == nil || !strings.Contains(err.Error(), "exceeded") {
 		t.Fatalf("readRepositoryMonitorGitHubResponse() error = %v, want exceeded error", err)
 	}
 }
 
 func TestRepositoryMonitorReconcileUnsuspendSetsReady(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -4919,6 +4984,7 @@ func (w *statusPatchCountingWriter) Patch(ctx context.Context, obj crclient.Obje
 }
 
 func TestRepositoryMonitorIssueContentDigestIgnoresOrkaLabels(t *testing.T) {
+	t.Parallel()
 	base := repositoryMonitorIssue{Number: 12, Title: "Bug", Body: "Fix me", Labels: []string{"bug", "orka:plan", "orka-state:planning"}}
 	withOrkaNoise := base
 	withOrkaNoise.Labels = []string{"orka:implement", "bug", "orka-state:ready"}
@@ -4938,6 +5004,7 @@ func TestRepositoryMonitorIssueContentDigestIgnoresOrkaLabels(t *testing.T) {
 }
 
 func TestRepositoryMonitorMutationResultAcceptsPushEnvelope(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "mutation-envelope", Namespace: "default"}}
 	item := &store.MonitorItem{MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "77", Number: 77, SnapshotDigest: "sha256:issue77"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "mutation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-mutation"}}}
@@ -4953,6 +5020,7 @@ func TestRepositoryMonitorMutationResultAcceptsPushEnvelope(t *testing.T) {
 }
 
 func TestRepositoryMonitorWorkActionReasonFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "reason-fields", Namespace: "default", UID: types.UID("uid-reason-fields")}}
@@ -5009,6 +5077,7 @@ func TestRepositoryMonitorWorkActionReasonFields(t *testing.T) {
 }
 
 func TestRepositoryMonitorDecomposeActionReusesCommandWorkAction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "decompose-action", Namespace: defaultNS}}
@@ -5031,6 +5100,7 @@ func TestRepositoryMonitorDecomposeActionReusesCommandWorkAction(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssuePullRequestTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		issueTitle  string
@@ -5053,6 +5123,7 @@ func TestRepositoryMonitorIssuePullRequestTitle(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssuePullRequestTitleBoundsUnicode(t *testing.T) {
+	t.Parallel()
 	suffix := " (#123)"
 	want := strings.Repeat("界", repositoryMonitorIssuePRTitleMaxRunes-len([]rune(suffix))) + suffix
 	got := repositoryMonitorIssuePullRequestTitle(strings.Repeat("界", repositoryMonitorIssuePRTitleMaxRunes+20), 123)
@@ -5065,6 +5136,7 @@ func TestRepositoryMonitorIssuePullRequestTitleBoundsUnicode(t *testing.T) {
 }
 
 func TestRepositoryMonitorImplementationPullRequestTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		proposedTitle string
@@ -5088,6 +5160,7 @@ func TestRepositoryMonitorImplementationPullRequestTitle(t *testing.T) {
 }
 
 func TestRepositoryMonitorImplementationPullRequestTitleFallbackIsIdempotent(t *testing.T) {
+	t.Parallel()
 	const issueNumber int64 = 77
 	fallbackTitle := repositoryMonitorImplementationPullRequestTitle("", "", issueNumber)
 	if got := repositoryMonitorImplementationPullRequestTitle(fallbackTitle, "", issueNumber); got != fallbackTitle {
@@ -5096,6 +5169,7 @@ func TestRepositoryMonitorImplementationPullRequestTitleFallbackIsIdempotent(t *
 }
 
 func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testing.T) {
+	t.Parallel()
 	const headBranch = "orka/issue-77-test"
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5146,6 +5220,7 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 
 //nolint:gocyclo // This test verifies the complete read/write task-policy matrix in one flow.
 func TestRepositoryMonitorIssueActionTaskResultModes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5217,6 +5292,7 @@ func TestRepositoryMonitorIssueActionTaskResultModes(t *testing.T) {
 }
 
 func TestRepositoryMonitorImplementationTaskCreationFailureCleansRuntimeAuthSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5261,6 +5337,7 @@ func TestRepositoryMonitorImplementationTaskCreationFailureCleansRuntimeAuthSnap
 }
 
 func TestRepositoryMonitorImplementationTaskAmbiguousCreateReusesCredentialFreeTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5319,6 +5396,7 @@ func TestRepositoryMonitorImplementationTaskAmbiguousCreateReusesCredentialFreeT
 }
 
 func TestRepositoryMonitorWriteCredentialsRequireExplicitDistinctRoleRefs(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.GitSecretRef = &corev1.LocalObjectReference{Name: "legacy-read"}
 	monitor.Spec.PublicationReadCredentialRef = &corev1.LocalObjectReference{Name: "target-read"}
@@ -5353,6 +5431,7 @@ func taskEnvHasValue(env []corev1.EnvVar, name, value string) bool {
 }
 
 func TestRepositoryMonitorReconcileInventoriesIssues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5414,6 +5493,7 @@ func TestRepositoryMonitorReconcileInventoriesIssues(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueTriageTaskQueuesAndIngestsActionRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5494,6 +5574,7 @@ func TestRepositoryMonitorIssueTriageTaskQueuesAndIngestsActionRecord(t *testing
 
 //nolint:gocyclo // End-to-end monitor workflow test intentionally exercises the full issue-to-PR path.
 func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5657,6 +5738,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 }
 
 func TestRepositoryMonitorImplementationBudgetIgnoresFailedActionsButCountsMutations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	maxActive := int32(1)
@@ -5694,6 +5776,7 @@ func TestRepositoryMonitorImplementationBudgetIgnoresFailedActionsButCountsMutat
 }
 
 func TestRepositoryMonitorImplementationBudgetPaginatesAllJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	maxActive := int32(1)
@@ -5732,6 +5815,7 @@ func TestRepositoryMonitorImplementationBudgetPaginatesAllJobs(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "vekil-ui", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-impl"}}}
@@ -5773,6 +5857,7 @@ func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t 
 }
 
 func TestRepositoryMonitorIssueImplementationRecordRejectsMalformedSuccess(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "malformed-impl", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-impl"}}}
@@ -5791,6 +5876,7 @@ func TestRepositoryMonitorIssueImplementationRecordRejectsMalformedSuccess(t *te
 }
 
 func TestRepositoryMonitorIssueImplementationRecordPreservesBlockedFinalizedStatus(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "blocked-impl", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-impl"}}}
@@ -5805,6 +5891,7 @@ func TestRepositoryMonitorIssueImplementationRecordPreservesBlockedFinalizedStat
 }
 
 func TestRepositoryMonitorIssueActionRecordExtractsFencedJSON(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "vekil-ui", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "plan-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-plan"}}}
@@ -5824,6 +5911,7 @@ func TestRepositoryMonitorIssueActionRecordExtractsFencedJSON(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueImplementContinuesAfterAutoApprovedPlan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -5973,6 +6061,7 @@ func repositoryMonitorTestHasMutation(records []store.GitHubMutationRecord, oper
 }
 
 func TestRepositoryMonitorPullRequestFixCommandQueuesRepairTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6032,6 +6121,7 @@ func TestRepositoryMonitorPullRequestFixCommandQueuesRepairTask(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairTaskCreationRetryRestoresQueuedJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6102,6 +6192,7 @@ func TestRepositoryMonitorRepairTaskCreationRetryRestoresQueuedJob(t *testing.T)
 
 //nolint:gocyclo // End-to-end monitor workflow test intentionally exercises stop/resume and late task safety.
 func TestRepositoryMonitorIssueStopPreventsLateImplementationMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6282,6 +6373,7 @@ func repositoryMonitorPatchValidationReason(t *testing.T, reconciler *Repository
 }
 
 func TestRepositoryMonitorIssuePatchValidationArtifacts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("patch-validation")
@@ -6357,6 +6449,7 @@ func TestRepositoryMonitorIssuePatchValidationArtifacts(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssuePatchRejectsInjectedRuntimeCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6386,6 +6479,7 @@ func TestRepositoryMonitorIssuePatchRejectsInjectedRuntimeCredential(t *testing.
 }
 
 func TestRepositoryMonitorIssueImplementationResultRedactsRuntimeCredentialBeforePersistence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6469,6 +6563,7 @@ func TestRepositoryMonitorIssueImplementationResultRedactsRuntimeCredentialBefor
 }
 
 func TestRepositoryMonitorStoredImplementationRecordIsRedactedBeforeApply(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6519,6 +6614,7 @@ func TestRepositoryMonitorStoredImplementationRecordIsRedactedBeforeApply(t *tes
 }
 
 func TestRepositoryMonitorIssuePatchScansPinnedCredentialWithoutCurrentAgent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -6543,6 +6639,7 @@ func TestRepositoryMonitorIssuePatchScansPinnedCredentialWithoutCurrentAgent(t *
 }
 
 func TestRepositoryMonitorIssuePatchCredentialLookupErrorRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6604,6 +6701,7 @@ func TestRepositoryMonitorIssuePatchCredentialLookupErrorRemainsRetryable(t *tes
 }
 
 func TestRepositoryMonitorRepairPolicyBlocksDisabledAndBudgets(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "repair-policy", Namespace: "default"}}
@@ -6666,6 +6764,7 @@ func TestRepositoryMonitorRepairPolicyBlocksDisabledAndBudgets(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueStatusCommentNeutralizesActiveText(t *testing.T) {
+	t.Parallel()
 	got := sanitizeRepositoryMonitorPublicCommentText("summary\n/landpr\n<!-- hidden command -->\n@maintainer")
 	if strings.Contains(got, "\n/landpr") || strings.Contains(got, "<!--") || strings.Contains(got, "@maintainer") {
 		t.Fatalf("issue status comment preserved active text: %q", got)
@@ -6673,6 +6772,7 @@ func TestRepositoryMonitorIssueStatusCommentNeutralizesActiveText(t *testing.T) 
 }
 
 func TestRepositoryMonitorReviewTextWithholdsWrappedCredentials(t *testing.T) {
+	t.Parallel()
 	credential := "sk-proj-abc\ndefghijklmnopqrstuvwxyz0123456789"
 	got := sanitizeRepositoryMonitorReviewText("Do not publish "+credential, repositoryMonitorReviewTextMaxRunes)
 	if got != "[REDACTED]" {
@@ -6681,6 +6781,7 @@ func TestRepositoryMonitorReviewTextWithholdsWrappedCredentials(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueCommandBlocksInvalidPhaseTransition(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "phase-guard", Namespace: defaultNS}}
@@ -6705,6 +6806,7 @@ func TestRepositoryMonitorIssueCommandBlocksInvalidPhaseTransition(t *testing.T)
 }
 
 func TestRepositoryMonitorIssueInventoryPreservesStatusCommentIdentity(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "default"}}
 	issue := repositoryMonitorIssue{Number: 44, Title: "x", State: "open"}
 	existing := &store.MonitorItem{StatusCommentID: "123", StatusCommentURL: "https://example.test/comment/123"}
@@ -6715,6 +6817,7 @@ func TestRepositoryMonitorIssueInventoryPreservesStatusCommentIdentity(t *testin
 }
 
 func TestRepositoryMonitorIssueRunLimitRefreshRetainsActiveWorkflowAcrossSnapshotChanges(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "default"}}
 	existing := &store.MonitorItem{
 		SnapshotDigest:     "sha256:old",
@@ -6748,6 +6851,7 @@ func TestRepositoryMonitorIssueRunLimitRefreshRetainsActiveWorkflowAcrossSnapsho
 }
 
 func TestRepositoryMonitorIssueRunLimitRetainsActiveWorkflow(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{repositoryMonitorIssuePhaseImplementationQueued, repositoryMonitorIssuePhasePROpened, repositoryMonitorIssuePhaseComplete} {
 		if !repositoryMonitorIssueWorkflowRetainedUnderRunLimit(&store.MonitorItem{WorkflowPhase: phase}) {
 			t.Fatalf("phase %q should be retained under the per-run selection cap", phase)
@@ -6764,6 +6868,7 @@ func TestRepositoryMonitorIssueRunLimitRetainsActiveWorkflow(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairPushKeepsQueuedReview(t *testing.T) {
+	t.Parallel()
 	queued := &store.MonitorItem{LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewID: "monrev-358-newhead", LastReviewedHeadSHA: "old", AutomergeState: "merge_ready", SkipReason: "already_reviewed"}
 	repositoryMonitorResetItemAfterRepairPush(queued)
 	if queued.LastVerdict != repositoryMonitorRunPhaseQueued || queued.LastReviewID != "monrev-358-newhead" {
@@ -6781,6 +6886,7 @@ func TestRepositoryMonitorRepairPushKeepsQueuedReview(t *testing.T) {
 }
 
 func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
+	t.Parallel()
 	if !repositoryMonitorIssueActionUpdatesStatusComment(repositoryMonitorIssueActionResearch, "blocked") {
 		t.Fatal("research completion should surface on the issue status comment")
 	}
@@ -6796,6 +6902,7 @@ func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
 }
 
 func TestRepositoryMonitorStateTransitionValidation(t *testing.T) {
+	t.Parallel()
 	if !repositoryMonitorIssuePhaseTransitionAllowed(repositoryMonitorIssuePhasePlanReady, repositoryMonitorIssuePhaseBlocked) {
 		t.Fatal("plan_ready should transition to approval_required")
 	}
@@ -6811,6 +6918,7 @@ func TestRepositoryMonitorStateTransitionValidation(t *testing.T) {
 }
 
 func TestRepositoryMonitorRunFailureState(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		err  error
@@ -6838,6 +6946,7 @@ func TestRepositoryMonitorRunFailureState(t *testing.T) {
 }
 
 func TestRepositoryMonitorPermanentCommandRunTerminalizesWorkAction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "permanent-command", Namespace: defaultNS}}
@@ -6866,6 +6975,7 @@ func TestRepositoryMonitorPermanentCommandRunTerminalizesWorkAction(t *testing.T
 }
 
 func TestRepositoryMonitorCommandRecoveryKeepsCoalescedAction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "coalesced-command", Namespace: defaultNS}}
@@ -6909,6 +7019,7 @@ func TestRepositoryMonitorCommandRecoveryKeepsCoalescedAction(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueCommandRunStopsForCoalescedAction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "coalesced-run", Namespace: defaultNS}}
@@ -6939,6 +7050,7 @@ func TestRepositoryMonitorIssueCommandRunStopsForCoalescedAction(t *testing.T) {
 }
 
 func TestRepositoryMonitorHaltedIssueCommandLeavesSharedIssue(t *testing.T) {
+	t.Parallel()
 	disabled := false
 	cases := map[string]func(*corev1alpha1.RepositoryMonitor) string{
 		"phase disabled": func(monitor *corev1alpha1.RepositoryMonitor) string {
@@ -6988,6 +7100,7 @@ func TestRepositoryMonitorHaltedIssueCommandLeavesSharedIssue(t *testing.T) {
 }
 
 func TestRepositoryMonitorHaltedRepairCommandLeavesBlockedPullRequestItem(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{repositoryMonitorWorkActionStatusCancelled, repositoryMonitorWorkActionStatusCompleted} {
 		t.Run(status, func(t *testing.T) {
 			ctx := context.Background()
@@ -7023,6 +7136,7 @@ func TestRepositoryMonitorHaltedRepairCommandLeavesBlockedPullRequestItem(t *tes
 }
 
 func TestRepositoryMonitorTransientCommandRunStopsAfterRetryBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "retry-budget", Namespace: defaultNS}}
@@ -7056,6 +7170,7 @@ func TestRepositoryMonitorTransientCommandRunStopsAfterRetryBudget(t *testing.T)
 }
 
 func TestRepositoryMonitorSubmittingUpdateBranchIgnoresCommandRetryBudgetUntilDeadline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-submitting-retry", Namespace: defaultNS}}
@@ -7110,6 +7225,7 @@ func TestRepositoryMonitorSubmittingUpdateBranchIgnoresCommandRetryBudgetUntilDe
 }
 
 func TestRepositoryMonitorAcceptedUpdateBranchStopsAtMutationDeadline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-pending-timeout", Namespace: defaultNS}, Spec: corev1alpha1.RepositoryMonitorSpec{RepoURL: "https://github.com/orka-agents/orka"}}
@@ -7156,6 +7272,7 @@ func TestRepositoryMonitorAcceptedUpdateBranchStopsAtMutationDeadline(t *testing
 }
 
 func TestRepositoryMonitorStaleUpdateBranchRunGetsFinalOutcomeVerification(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-stale-verification", Namespace: defaultNS}}
@@ -7198,6 +7315,7 @@ func TestRepositoryMonitorStaleUpdateBranchRunGetsFinalOutcomeVerification(t *te
 }
 
 func TestRepositoryMonitorTransientCommandRunRetriesWithBackoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "retry-command", Namespace: defaultNS}}
@@ -7226,6 +7344,7 @@ func TestRepositoryMonitorTransientCommandRunRetriesWithBackoff(t *testing.T) {
 }
 
 func TestRepositoryMonitorRunCreateFailureRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "create-retry", Namespace: defaultNS}}
@@ -7272,6 +7391,7 @@ func TestRepositoryMonitorRunCreateFailureRemainsRetryable(t *testing.T) {
 }
 
 func TestRepositoryMonitorRunSignalFailureRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "signal-retry", Namespace: defaultNS}}
@@ -7317,6 +7437,7 @@ func TestRepositoryMonitorRunSignalFailureRemainsRetryable(t *testing.T) {
 }
 
 func TestRepositoryMonitorRequireGreenCIGatesReviewQueue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -7369,6 +7490,7 @@ func TestRepositoryMonitorRequireGreenCIGatesReviewQueue(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationAllowsCodexPlanner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7405,6 +7527,7 @@ func TestRepositoryMonitorValidationAllowsCodexPlanner(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationAllowsOpenCodeIssueReadOnlyRolesWithoutSecret(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7435,6 +7558,7 @@ func TestRepositoryMonitorValidationAllowsOpenCodeIssueReadOnlyRolesWithoutSecre
 }
 
 func TestRepositoryMonitorPlanResultRejectsMalformedCategories(t *testing.T) {
+	t.Parallel()
 	body := map[string]any{
 		"status":                "ready",
 		"risk":                  "low",
@@ -7447,6 +7571,7 @@ func TestRepositoryMonitorPlanResultRejectsMalformedCategories(t *testing.T) {
 }
 
 func TestRepositoryMonitorFailedTaskSummaryDoesNotExposeStatusMessage(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "plan-task"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "mount secret production-token failed"}}
 	summary := repositoryMonitorIssueFailedTaskSummary(repositoryMonitorIssueActionPlan, task)
 	if strings.Contains(summary, "production-token") || strings.Contains(summary, "mount secret") {
@@ -7455,6 +7580,7 @@ func TestRepositoryMonitorFailedTaskSummaryDoesNotExposeStatusMessage(t *testing
 }
 
 func TestRepositoryMonitorFailedTaskSummaryExplainsWorkspaceValidationFailure(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "impl-task"},
 		Status: corev1alpha1.TaskStatus{
@@ -7485,6 +7611,7 @@ func TestRepositoryMonitorFailedTaskSummaryExplainsWorkspaceValidationFailure(t 
 }
 
 func TestRepositoryMonitorJSONExtractionBoundsDecodeAttempts(t *testing.T) {
+	t.Parallel()
 	raw := strings.Repeat("{", repositoryMonitorIssueJSONDecodeAttempts+1) + `{"status":"ready"}`
 	if got := repositoryMonitorFirstJSONObject(raw); got != "" {
 		t.Fatalf("extracted JSON after decode-attempt limit: %q", got)
@@ -7492,6 +7619,7 @@ func TestRepositoryMonitorJSONExtractionBoundsDecodeAttempts(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationRejectsCopilotImplementer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7521,6 +7649,7 @@ func TestRepositoryMonitorValidationRejectsCopilotImplementer(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationRejectsBuiltInImplementerSecretRef(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7541,6 +7670,7 @@ func TestRepositoryMonitorValidationRejectsBuiltInImplementerSecretRef(t *testin
 }
 
 func TestRepositoryMonitorValidationAllowsCredentialFreeImplementer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7561,6 +7691,7 @@ func TestRepositoryMonitorValidationAllowsCredentialFreeImplementer(t *testing.T
 }
 
 func TestRepositoryMonitorValidationRejectsRuntimeRefImplementer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7592,6 +7723,7 @@ func TestRepositoryMonitorValidationRejectsRuntimeRefImplementer(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationRejectsRuntimeRefReadOnlyAgents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -7621,6 +7753,7 @@ func TestRepositoryMonitorValidationRejectsRuntimeRefReadOnlyAgents(t *testing.T
 }
 
 func TestRepositoryMonitorIssueActionStatusCommentPolicy(t *testing.T) {
+	t.Parallel()
 	if !repositoryMonitorIssueActionUpdatesStatusComment(repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseBlocked) {
 		t.Fatal("blocked implementation should update the issue status comment")
 	}
@@ -7633,6 +7766,7 @@ func TestRepositoryMonitorIssueActionStatusCommentPolicy(t *testing.T) {
 }
 
 func TestRepositoryMonitorUnresolvedPlanBlocksImplementation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -7689,6 +7823,7 @@ func TestRepositoryMonitorUnresolvedPlanBlocksImplementation(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueStatusCommentRecreatesDeletedComment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -7734,6 +7869,7 @@ func TestRepositoryMonitorIssueStatusCommentRecreatesDeletedComment(t *testing.T
 }
 
 func TestRepositoryMonitorUpdateBranchNoChangeUsesFrozenBaseBranchTip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -7764,6 +7900,7 @@ func TestRepositoryMonitorUpdateBranchNoChangeUsesFrozenBaseBranchTip(t *testing
 }
 
 func TestRepositoryMonitorUpdateBranchNoChangeLegacyJobUsesCapturedBaseSHA(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -7789,6 +7926,7 @@ func TestRepositoryMonitorUpdateBranchNoChangeLegacyJobUsesCapturedBaseSHA(t *te
 }
 
 func TestRepositoryMonitorUpdateBranchRejectsMonitorRepositoryChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -7824,6 +7962,7 @@ func TestRepositoryMonitorUpdateBranchRejectsMonitorRepositoryChange(t *testing.
 }
 
 func TestRepositoryMonitorUpdateBranchTerminalProjectionRejectsMonitorRepositoryChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("update-branch-terminal-repository-change")
@@ -7894,6 +8033,7 @@ func (s failingUpdateBranchProjectionStore) UpdateGitHubMutationRecord(ctx conte
 }
 
 func TestRepositoryMonitorUpdateBranchKeepsAcceptedMutationRetryableWhenProjectionFails(t *testing.T) {
+	t.Parallel()
 	for _, projection := range []string{"mutation record", "monitor item", "work action", "event"} {
 		t.Run(projection, func(t *testing.T) {
 			ctx := context.Background()
@@ -7949,6 +8089,7 @@ func TestRepositoryMonitorUpdateBranchKeepsAcceptedMutationRetryableWhenProjecti
 }
 
 func TestRepositoryMonitorUpdateBranchDoesNotUseLegacyReadCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -7982,6 +8123,7 @@ func TestRepositoryMonitorUpdateBranchDoesNotUseLegacyReadCredential(t *testing.
 }
 
 func TestRepositoryMonitorUpdateBranchRequeuesAcceptedMutationAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -8044,6 +8186,7 @@ func TestRepositoryMonitorUpdateBranchRequeuesAcceptedMutationAfterCancellation(
 }
 
 func TestRepositoryMonitorUpdateBranchRequeuesSubmittingMutationAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-cancelled-submitting", Namespace: defaultNS}}
@@ -8083,6 +8226,7 @@ func TestRepositoryMonitorUpdateBranchRequeuesSubmittingMutationAfterCancellatio
 }
 
 func TestRepositoryMonitorUpdateBranchHonorsCancellationForStartedMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-cancelled-started", Namespace: defaultNS}}
@@ -8113,6 +8257,7 @@ func TestRepositoryMonitorUpdateBranchHonorsCancellationForStartedMutation(t *te
 }
 
 func TestRepositoryMonitorUpdateBranchRequeuesSucceededMutationAfterCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "update-branch-cancelled-succeeded", Namespace: defaultNS}}
@@ -8152,6 +8297,7 @@ func TestRepositoryMonitorUpdateBranchRequeuesSucceededMutationAfterCancellation
 }
 
 func TestRepositoryMonitorUpdateBranchPreservesSucceededMutationWhenBaseAdvances(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -8199,6 +8345,7 @@ func TestRepositoryMonitorUpdateBranchPreservesSucceededMutationWhenBaseAdvances
 }
 
 func TestRepositoryMonitorCompletedUpdateBranchPreservesSucceededMutationWhenBaseAdvances(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("completed-update-branch-succeeded-base-advance")
@@ -8232,6 +8379,7 @@ func TestRepositoryMonitorCompletedUpdateBranchPreservesSucceededMutationWhenBas
 }
 
 func TestRepositoryMonitorUpdateBranchReconcilesAcceptedMutationBeforeBlockedLabel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -8280,6 +8428,7 @@ func TestRepositoryMonitorUpdateBranchReconcilesAcceptedMutationBeforeBlockedLab
 }
 
 func TestRepositoryMonitorUpdateBranchKeepsVerifiedMutationRetryableWhenStatusProjectionFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("update-branch-verified-projection")
@@ -8324,6 +8473,7 @@ func TestRepositoryMonitorUpdateBranchKeepsVerifiedMutationRetryableWhenStatusPr
 
 //nolint:gocyclo // The regression covers one complete controller-owned mutation lifecycle.
 func TestRepositoryMonitorUpdateBranchUsesNativeMutationAndWaitsForLiveBase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8412,6 +8562,7 @@ func TestRepositoryMonitorUpdateBranchUsesNativeMutationAndWaitsForLiveBase(t *t
 }
 
 func TestRepositoryMonitorUpdateBranchConflict422IsPermanent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8466,6 +8617,7 @@ func TestRepositoryMonitorUpdateBranchConflict422IsPermanent(t *testing.T) {
 }
 
 func TestRepositoryMonitorUpdateBranchRetriesTransientMutationError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8536,6 +8688,7 @@ func TestRepositoryMonitorUpdateBranchRetriesTransientMutationError(t *testing.T
 }
 
 func TestRepositoryMonitorUpdateBranchRetriesCleanSubmittingMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8580,6 +8733,7 @@ func TestRepositoryMonitorUpdateBranchRetriesCleanSubmittingMutation(t *testing.
 }
 
 func TestRepositoryMonitorUpdateBranchReconcilesAmbiguousTransportErrorWithoutResubmitting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8645,6 +8799,7 @@ func TestRepositoryMonitorUpdateBranchReconcilesAmbiguousTransportErrorWithoutRe
 }
 
 func TestRepositoryMonitorUpdateBranchStartsTimeoutAfterAcceptedMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	putCalls := 0
@@ -8715,6 +8870,7 @@ func TestRepositoryMonitorUpdateBranchStartsTimeoutAfterAcceptedMutation(t *test
 }
 
 func TestRepositoryMonitorUpdateBranchTerminalizationPreservesVerifiedSuccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("update-branch-terminal-success")
@@ -8757,6 +8913,7 @@ func TestRepositoryMonitorUpdateBranchTerminalizationPreservesVerifiedSuccess(t 
 }
 
 func TestRepositoryMonitorUpdateBranchCompletesAfterPRAutoMerge(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -8815,6 +8972,7 @@ func TestRepositoryMonitorUpdateBranchCompletesAfterPRAutoMerge(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepeatedImplementCommandDoesNotRestartPlanning(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{repositoryMonitorIssuePhaseImplementationQueued, repositoryMonitorIssuePhaseImplementing, repositoryMonitorIssuePhaseMutatingToPR} {
 		if !repositoryMonitorIssueImplementationInProgress(phase) {
 			t.Fatalf("phase %q should count as implementation in progress", phase)
