@@ -26,8 +26,8 @@ What exists today:
 - **No budget.** Nothing limits how many tokens a namespace, a monitor or a kind of work may use in an hour, a day or a month.
 
 The gap shows whenever work fails, loops or arrives in a burst:
-- **Retries without backoff.** A failed review Task is recreated on the next inventory run, about every 30 seconds while a workflow is managed. #1501 counted 16 review Tasks in 12 minutes for one monitor while the provider refused requests, and #1546 one pull request with 14 failed reviews in 23 minutes while the provider was rate limiting.
-- **Rate limits nobody retries.** On the direct Azure OpenAI route a 429 reaches Codex once and no layer retries it, so the prompt fails and its Task with it (#1454).
+- **Retries without backoff.** Until #1552, a failed review Task was recreated on the next inventory run, about every 30 seconds while a workflow was managed. #1501 counted 16 review Tasks in 12 minutes for one monitor while the provider refused requests, and #1546 one pull request with 14 failed reviews in 23 minutes while the provider was rate limiting.
+- **Rate limits nobody retried.** On the direct Azure OpenAI route a 429 reached Codex once and no layer retried it, so the prompt failed and its Task with it (#1454). #1551 adds an opt-in retry of upstream 429s to the provider auth proxy.
 - **Work that rediscovers itself.** In one busy hour a monitor's Tasks each read about 660k tokens to write about 5k (#1546). Validation that fails because of its environment, not the change, sends heads round the review and repair loop again (#1492, #1513, #1519).
 - **Bursts.** A monitor that loses its stored history re-reviews every pull request in scope at once.
 
@@ -206,19 +206,19 @@ Option 3 is chosen:
 
 ### 9. How budgets fit with retries, rate limits and repository monitors
 
-#1544 and #1546 place each kind of failure: a 429 is retried where the model call is made (#1454), failed Tasks are retried with backoff and a cap (#1501), and budgets and provider errors pause work instead of failing it (#1544). Budgets follow that split.
+#1544 and #1546 place each kind of failure: a 429 is retried where the model call is made (#1454), failed Tasks are retried with backoff and a cap (#1501, now #1552), and budgets and provider errors pause work instead of failing it (#1544). Budgets follow that split.
 
-**Retry backoff (#1501).**
+**Retry backoff (#1501, #1552).**
 - Every model call is recorded whatever its outcome, and every start reserves, so retries spend a budget like any other work.
-- #1501 backs off and caps the retries for one head, and a budget bounds what all the work it selects may spend in a window. #1501 slows each item and the budget bounds the total; neither depends on the other.
-- Waiting for a budget isn't failing. A Task waiting for admission hasn't failed, and a review Task cancelled at its deadline before admission never ran. #1501's failure count should count neither.
+- #1552 backs off and caps the failed reviews of one head, and a budget bounds what all the work it selects may spend in a window. The backoff slows each item and the budget bounds the total; neither depends on the other.
+- Waiting for a budget isn't failing. A Task waiting for admission hasn't failed, and a review Task cancelled at its deadline before admission never ran. #1552 counts a cancelled review as a failed attempt (`repositorymonitor_review_ingest.go`), so the monitor records a review cancelled before admission while it waited for a budget with its own skip reason, which the backoff doesn't count.
 - Until runtimes report usage on failed calls and prompts, a start that fails that way settles at no less than its reservation. An outage that fails starts quickly therefore drains a window with estimates and pauses the work it selects until the window recovers. That is conservative, but it measures refusals, not spend (open question 3).
 
 **Provider rate limits (#1454).** A 429 is a capacity signal: the provider refused the call; it didn't process it.
 - A 429 never counts as consumption Orka saw. Because a refused call reports no counts, though, the start it belongs to settles at no less than its reservation, like any start with unreported usage.
-- Per-minute limits are handled where the call is made. The native worker's `llm.FallbackProvider` puts a provider that answers 429 into cooldown and falls back. Codex runtimes retry a confirmed 429 only on an opted-in, qualified route (#1230), and #1454 covers the direct Azure route.
+- Per-minute limits are handled where the call is made. The native worker's `llm.FallbackProvider` puts a provider that answers 429 into cooldown and falls back. Codex runtimes retry a confirmed 429 only on an opted-in, qualified route (#1230), and on the direct Azure route #1551 lets the provider auth proxy retry upstream 429s before it relays them (#1454).
 - A budget can't keep a Task under a per-minute limit, because it admits whole starts over windows of an hour or more. It keeps the hourly, daily or monthly total under what the provider sustains, so a budget's limits should sit below the provider's capacity over the same window.
-- When retries at the call run out, the Task's failure is a capacity failure: the monitor should back off (#1501) and, for a pull request Orka owns, pause (#1544), rather than create a new Task at once. ADR 0069 already counts provider capacity among the causes of `WaitingForCapacity`, but nothing classifies a provider's refusal inside a prompt today: the harness's `rate_limited` code covers only the runtime's own admission capacity. Whether admission should also hold new Tasks for a Provider that keeps refusing is open question 2.
+- When retries at the call run out, the Task's failure is a capacity failure: the monitor backs off (#1552) and, for a pull request Orka owns, should pause (#1544), rather than create a new Task at once. ADR 0069 already counts provider capacity among the causes of `WaitingForCapacity`, but nothing classifies a provider's refusal inside a prompt today: the harness's `rate_limited` code covers only the runtime's own admission capacity. Whether admission should also hold new Tasks for a Provider that keeps refusing is open question 2.
 
 **Repository monitors (#1544).**
 - Rolling windows make every budget a rate, the shape #1544 proposes for repair budgets. A per-monitor rate is a budget that selects `orka.ai/repository-monitor`, and a namespace-wide one has an empty selector. A per-pull-request bound stays with #1544, as `maxRepairsPerPR` per window with infrastructure failures not counted. A per-pull-request token rate is open question 1.
@@ -227,7 +227,7 @@ Option 3 is chosen:
   - for an automatic repair, the monitor doesn't enqueue the repair and leaves the item's repair state as it is. It records the skip as an event once per head and reason, as repair refusals are recorded (ADR 0064, "Repair refusals are recorded once per head and reason"), but doesn't refuse the repair, because a refusal marks the repair failed and fails readiness;
   - an issue action waits for a later run in the same way.
 - A command from a person still creates its Task, which waits for the budget like any Task, so the request isn't dropped.
-- A budget skip is neither a failure nor a readiness gate. It doesn't count against #1501's failures or #1544's repair rate, and readiness is evaluated as before. Once #1544 lands, it is a Pause hold with reason `token_budget` that lifts by itself when the budget recovers, shown in the readiness status (#1543). It never becomes a "needs a person" hold.
+- A budget skip is neither a failure nor a readiness gate. It doesn't count against #1552's failed reviews or #1544's repair rate, and readiness is evaluated as before. Once #1544 lands, it is a Pause hold with reason `token_budget` that lifts by itself when the budget recovers, shown in the readiness status (#1543). It never becomes a "needs a person" hold.
 - A full window therefore doesn't fill the namespace with waiting monitor Tasks that use up their deadlines: each monitor keeps at most one waiting, apart from a Task created when the check passed that loses the room to other work first. If a waiting Task's deadline passes before it is admitted, the monitor may create another on a later run.
 
 **Per-role Sessions (#1546).**
@@ -264,8 +264,8 @@ Option 3 is chosen:
 
 ### Open questions
 
-1. **Per-pull-request token rates.** Should a budget be able to partition by label values, for example one window per `orka.ai/github-repository` and `orka.ai/github-number` pair, so that each pull request gets its own token rate next to #1544's repair count? Phase 1 leaves per-pull-request bounds to #1544 and #1501.
-2. **A provider capacity hold.** Once a Task's failure can say that the provider refused for capacity, should admission hold new Tasks for that Provider as a `WaitingForCapacity` wait, with backoff that honours `Retry-After`, instead of starting Tasks that will fail? The recommendation is yes, after #1454 and #1501 classify provider refusals. It would be a capacity wait under ADR 0069, not part of a budget.
+1. **Per-pull-request token rates.** Should a budget be able to partition by label values, for example one window per `orka.ai/github-repository` and `orka.ai/github-number` pair, so that each pull request gets its own token rate next to #1544's repair count? Phase 1 leaves per-pull-request bounds to #1544 and #1552.
+2. **A provider capacity hold.** Once a Task's failure can say that the provider refused for capacity, should admission hold new Tasks for that Provider as a `WaitingForCapacity` wait, with backoff that honours `Retry-After`, instead of starting Tasks that will fail? The recommendation is yes, once a Task's failure can say that the provider refused for capacity (#1454). It would be a capacity wait under ADR 0069, not part of a budget.
 3. **Failed calls and prompts with no reported usage.** A start with one settles at its reservation, which fails closed but drains a window during an outage (section 9). Keep that, or charge nothing for a call or prompt that the provider refused before it processed anything, once that can be told apart from usage that was lost?
 4. **Fair share.** Phase 1 orders a budget's queue by labels, then priority and age, with no fair share between monitors or repositories inside one budget. Is fair share needed before phase 2?
 5. **A ceiling's cancel reason.** Should a per-Task ceiling get its own harness cancel reason once the runtime interface is published (#1534), instead of reusing `task_timeout`?
