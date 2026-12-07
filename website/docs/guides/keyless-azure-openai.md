@@ -125,7 +125,8 @@ Apply the values to the release, then federate the identity with the
 controller's ServiceAccount. `protected_service_account` reads the
 ServiceAccount from the release's own Deployment and refuses unless exactly
 one Deployment matches, an admission policy of the release protects that
-ServiceAccount in `team-a`, and a binding enforces that policy with `Deny`:
+ServiceAccount in `team-a`, and a binding without `matchResources` enforces
+that policy with `Deny` on every request:
 
 ```bash
 ISSUER=<cluster OIDC issuer URL>
@@ -142,9 +143,9 @@ protected_service_account() {
     awk -F'\t' -v sa="'$sa'" -v ns="request.namespace == 'team-a'" '$2 == sa && $3 == ns {print $1}')
   [ "$(printf '%s\n' "$policy" | grep -c .)" = 1 ] ||
     { echo "no admission policy of $RELEASE protects $sa in team-a" >&2; return 1; }
-  kubectl get validatingadmissionpolicybinding -o jsonpath='{range .items[*]}{.spec.policyName}{"\t"}{.spec.validationActions}{"\n"}{end}' |
-    awk -F'\t' -v p="$policy" '$1 == p && $2 ~ /"Deny"/ {ok = 1} END {exit !ok}' ||
-    { echo "admission policy $policy is not bound with Deny" >&2; return 1; }
+  kubectl get validatingadmissionpolicybinding -o jsonpath='{range .items[*]}{.spec.policyName}{"\t"}{.spec.validationActions}{"\t"}{.spec.matchResources}{"\n"}{end}' |
+    awk -F'\t' -v p="$policy" '$1 == p && $2 ~ /"Deny"/ && $3 == "" {ok = 1} END {exit !ok}' ||
+    { echo "admission policy $policy has no binding that enforces it with Deny on every request" >&2; return 1; }
   echo "system:serviceaccount:team-a:$sa"
 }
 ```
