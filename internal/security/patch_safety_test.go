@@ -124,6 +124,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{
+			name:     "subprocess list sh executable containing equals sign",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([\"sh\", \"-c\", \"x=1\"])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "child_process.execSync shell invocation",
+			diff:     "diff --git a/ui/server.ts b/ui/server.ts\n--- a/ui/server.ts\n+++ b/ui/server.ts\n@@ -1,1 +1,2 @@\n+child_process.execSync(userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name:     "subprocess args kwarg with shell list",
 			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(args=[\"/bin/sh\", \"-c\", user_cmd])\n",
 			wantRule: patchSafetyRuleShellExec,

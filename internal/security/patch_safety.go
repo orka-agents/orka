@@ -42,7 +42,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    patchSafetyRuleShellExec,
 		reason:  patchSafetyReasonShellExec,
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec)\s*\(`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec(?:Sync)?)\s*\(`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -248,6 +248,9 @@ func hasPythonShellExecutableArg(argsText string) bool {
 	}
 	for i, arg := range args {
 		expr := strings.TrimSpace(stripPythonComments(arg))
+		if i == 0 && pythonExprTargetsShell(expr) {
+			return true
+		}
 		if name, val, ok := strings.Cut(expr, "="); ok {
 			kw := strings.TrimSpace(name)
 			if kw == "args" || kw == "executable" {
@@ -255,10 +258,6 @@ func hasPythonShellExecutableArg(argsText string) bool {
 					return true
 				}
 			}
-			continue
-		}
-		if i == 0 && pythonExprTargetsShell(expr) {
-			return true
 		}
 	}
 	return false
