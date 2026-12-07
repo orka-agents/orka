@@ -253,6 +253,15 @@ func TestValidateRepositoryMonitorCommentTriggers(t *testing.T) {
 	if err := ValidateRepositoryMonitorCommentTriggers(corev1alpha1.RepositoryMonitorSpec{}); err != nil {
 		t.Fatalf("disabled spec error = %v", err)
 	}
+	multibyte := valid()
+	multibyte.Triggers.GitHub.Comments.Prefix = strings.Repeat("界", 64)
+	if err := ValidateRepositoryMonitorCommentTriggers(multibyte); err != nil {
+		t.Fatalf("64-character multibyte prefix error = %v, want it accepted like the CRD schema", err)
+	}
+	multibyte.Triggers.GitHub.Comments.Prefix = strings.Repeat("界", 65)
+	if err := ValidateRepositoryMonitorCommentTriggers(multibyte); err == nil {
+		t.Fatal("65-character prefix was accepted")
+	}
 	cases := map[string]func(*corev1alpha1.RepositoryMonitorSpec){
 		"missing prefix":       func(s *corev1alpha1.RepositoryMonitorSpec) { s.Triggers.GitHub.Comments.Prefix = "" },
 		"prefix with space":    func(s *corev1alpha1.RepositoryMonitorSpec) { s.Triggers.GitHub.Comments.Prefix = "/orka bot" },

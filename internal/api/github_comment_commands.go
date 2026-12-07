@@ -91,6 +91,7 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list repository monitors: %v", err))
 	}
 	var result githubRepositoryMonitorEventResult
+	var unverifiedMonitors []string
 	ignoredReason := "comment is not a configured repository monitor command"
 	for i := range monitors.Items {
 		monitor := &monitors.Items[i]
@@ -111,7 +112,8 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 		}
 		self, err := h.repositoryMonitorCommentFromMonitorIdentity(c.Context(), monitor, payload.Comment.User.Login)
 		if err != nil {
-			return fiber.NewError(fiber.StatusServiceUnavailable, fmt.Sprintf("failed to verify repository monitor identity: %v", err))
+			unverifiedMonitors = append(unverifiedMonitors, fmt.Sprintf("%s/%s: %v", monitor.Namespace, monitor.Name, err))
+			continue
 		}
 		if self {
 			ignoredReason = "comment author is the repository monitor's own identity"
@@ -122,6 +124,9 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 			return err
 		}
 		result = mergeGitHubRepositoryMonitorEventResults(result, commentResult)
+	}
+	if len(unverifiedMonitors) > 0 {
+		return fiber.NewError(fiber.StatusServiceUnavailable, fmt.Sprintf("failed to verify repository monitor identity for %s", strings.Join(unverifiedMonitors, "; ")))
 	}
 	if result.Matched > 0 {
 		return githubRepositoryMonitorEventResponse(c, result)
@@ -178,6 +183,14 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	return result, nil
 }
 
+func repositoryMonitorCommandContextDedupeKey(dedupe string, metadata map[string]any) string {
+	digest, _ := metadata[controller.RepositoryMonitorCommandContextDigestMetadataKey].(string)
+	if digest == "" {
+		return dedupe
+	}
+	return dedupe + "|context:" + digest
+}
+
 func (h *Handlers) finishRepositoryMonitorCommandRecording(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, metadata map[string]any) error {
 	command.Status = githubCommandStatusAccepted
 	if err := h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, repositoryMonitorCommandRunID(command), metadata); err != nil {
@@ -204,14 +217,11 @@ func parseRepositoryMonitorCommentCommand(body, prefix string) (repositoryMonito
 	firstLine, rest, _ := strings.Cut(body, "\n")
 	firstLine = strings.TrimRight(firstLine, "\r")
 	line := strings.TrimLeft(firstLine, " \t")
-	if len(line) < len(prefix) || !strings.EqualFold(line[:len(prefix)], prefix) {
+	separator := strings.IndexAny(line, " \t")
+	if separator < 0 || !strings.EqualFold(line[:separator], prefix) {
 		return repositoryMonitorCommentCommand{}, false
 	}
-	line = line[len(prefix):]
-	if line == "" || (line[0] != ' ' && line[0] != '\t') {
-		return repositoryMonitorCommentCommand{}, false
-	}
-	line = strings.TrimLeft(line, " \t")
+	line = strings.TrimLeft(line[separator:], " \t")
 	end := strings.IndexFunc(line, isASCIISpace)
 	word := line
 	remainder := ""

@@ -191,8 +191,8 @@ func ValidateRepositoryMonitorCommentTriggers(spec corev1alpha1.RepositoryMonito
 		return nil
 	}
 	prefix := strings.TrimSpace(comments.Prefix)
-	if prefix == "" || prefix != comments.Prefix || strings.ContainsAny(prefix, " \t\r\n\v\f") || len(prefix) > 64 {
-		return fmt.Errorf("spec.triggers.github.comments.prefix must be one word of at most 64 bytes when comment triggers are enabled")
+	if prefix == "" || prefix != comments.Prefix || strings.ContainsAny(prefix, " \t\r\n\v\f") || utf8.RuneCountInString(prefix) > 64 {
+		return fmt.Errorf("spec.triggers.github.comments.prefix must be one word of at most 64 characters when comment triggers are enabled")
 	}
 	if spec.ForgeCredentialRef == nil || strings.TrimSpace(spec.ForgeCredentialRef.Name) == "" {
 		return fmt.Errorf("spec.forgeCredentialRef is required when GitHub comment triggers are enabled")

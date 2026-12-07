@@ -157,8 +157,13 @@ minimum is recorded as rejected and starts nothing.
 - Only newly created comments count. Edited and deleted comments are ignored, so an edit can
   never turn a comment into a command or change one.
 - Comments from bots, GitHub Apps, and the account behind `forgeCredentialRef` are ignored.
-- The command ID is derived from the comment ID, so a redelivered webhook is a no-op. A second
-  comment asking for the same work while it is active is coalesced into it.
+- The command ID is derived from the comment ID, so a redelivered webhook never creates a
+  second command or run. Redelivering a comment whose first delivery was interrupted
+  finishes it: the redelivery stores the command context and queues the run, or reuses the
+  run if one already exists. GitHub does not redeliver failed webhooks on its own, so
+  redeliver the delivery from the webhook settings to finish an interrupted command.
+- A second comment asking for the same work, with the same context, while that work is
+  active is coalesced into it. A comment with different context starts its own action.
 - Comments on pull requests are ignored.
 
 Everything after the command word, including the following lines, is stored as command
