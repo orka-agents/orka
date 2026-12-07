@@ -176,8 +176,18 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: "sensitive-host-path",
 		},
 		{
-			name:     "Python raw and hex-escaped shell literals in subprocess",
-			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,3 @@\n+subprocess.run([r\"sh\", \"-c\", user_cmd])\n+subprocess.run([\"s\\x68\", \"-c\", user_cmd])\n",
+			name:     "Python raw string shell literal in subprocess",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([r\"sh\", \"-c\", user_cmd])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "Python byte string shell literal in subprocess",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([b\"bash\", \"-c\", user_cmd])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "Python hex-escaped shell literal in subprocess",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([\"s\\x68\", \"-c\", user_cmd])\n",
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{

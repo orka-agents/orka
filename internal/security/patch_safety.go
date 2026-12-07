@@ -303,22 +303,19 @@ func isPythonShellExecutableLiteral(expr string) bool {
 	raw := false
 	prefixEnd := 0
 	for prefixEnd < len(trimmed) && prefixEnd < 2 {
-		switch trimmed[prefixEnd] {
+		ch := trimmed[prefixEnd]
+		if ch == '"' || ch == '\'' {
+			break
+		}
+		switch ch {
 		case 'r', 'R':
 			raw = true
 			prefixEnd++
 		case 'u', 'U', 'b', 'B':
 			prefixEnd++
 		default:
-			prefixEnd = -1
+			return false
 		}
-		if prefixEnd < 0 {
-			break
-		}
-	}
-	if prefixEnd < 0 {
-		prefixEnd = 0
-		raw = false
 	}
 	lit := trimmed[prefixEnd:]
 	if len(lit) < 2 {
