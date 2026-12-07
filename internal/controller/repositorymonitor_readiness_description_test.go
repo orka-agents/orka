@@ -174,7 +174,7 @@ func TestRepositoryMonitorReadinessLinksTheLatestReviewOfTheHead(t *testing.T) {
 			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":99,"name":"tests","status":"completed","conclusion":"success"}]}`))
 		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/status"):
 			statuses := []repositoryMonitorCommitStatus{}
-			if status, ok := latest[sha]; ok {
+			if status, ok := latest[strings.Split(strings.TrimPrefix(req.URL.Path[strings.Index(req.URL.Path, "/commits/"):], "/commits/"), "/")[0]]; ok {
 				statuses = append(statuses, status)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"state": "pending", "total_count": len(statuses), "statuses": statuses})
@@ -185,7 +185,7 @@ func TestRepositoryMonitorReadinessLinksTheLatestReviewOfTheHead(t *testing.T) {
 			}
 			status.ID = int64(100 + len(writes))
 			writes = append(writes, status)
-			latest[sha] = status
+			latest[req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]] = status
 			_ = json.NewEncoder(w).Encode(status)
 		default:
 			t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
@@ -194,50 +194,77 @@ func TestRepositoryMonitorReadinessLinksTheLatestReviewOfTheHead(t *testing.T) {
 	}))
 	defer server.Close()
 	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build(), Store: db, GitHubAPIBaseURL: server.URL}
-	review := func(id, head, url string) string {
+	linked := "https://github.com/orka-agents/orka/pull/1#pullrequestreview-42"
+	publish := func(head, phase, otherHead, url string) *store.ReviewPublishRecord {
 		t.Helper()
 		if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{
-			ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+			ID: "review-" + head, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 			Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: head,
 			Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun,
-			GitHubCommentURL: url,
 		}); err != nil {
-			t.Fatalf("CreateReviewRecord(%s) error = %v", id, err)
+			t.Fatalf("CreateReviewRecord(%s) error = %v", head, err)
 		}
-		return id
+		record := &store.ReviewPublishRecord{
+			ID: "publish-" + head, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+			ItemKind: repositoryMonitorPullRequestKind, ItemNumber: 1, HeadSHA: otherHead,
+			ReviewRecordID: "review-" + head, Phase: phase, Event: repositoryMonitorPublishEventComment,
+			GitHubReviewURL: url,
+		}
+		if err := db.CreateReviewPublishRecord(ctx, record); err != nil {
+			t.Fatalf("CreateReviewPublishRecord(%s) error = %v", head, err)
+		}
+		return record
 	}
-	linked := "https://github.com/orka-agents/orka/pull/1#issuecomment-42"
+	reconcile := func(head string) {
+		t.Helper()
+		sha = head
+		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "1", State: "open", Number: 1, HeadSHA: head, LastReviewID: "review-" + head, LastReviewedHeadSHA: head, LastVerdict: repositoryMonitorReviewVerdictPassed}
+		pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: head, State: "open", BaseBranch: "main"}
+		if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item); err != nil {
+			t.Fatalf("%s: reconcile error = %v", head, err)
+		}
+	}
 	for _, tc := range []struct {
-		name       string
-		reviewID   string
+		head       string
+		phase      string
+		publishFor string
+		url        string
 		wantTarget string
 	}{
-		{name: "no comment URL", reviewID: review("r-none", sha, ""), wantTarget: ""},
-		{name: "insecure scheme is dropped", reviewID: review("r-http", sha, "http://github.com/orka-agents/orka/pull/1#issuecomment-1"), wantTarget: ""},
-		{name: "credentials in the URL are dropped", reviewID: review("r-userinfo", sha, "https://user:pw@github.com/orka-agents/orka/pull/1"), wantTarget: ""},
-		{name: "a review of another head is not linked", reviewID: review("r-other-head", "older-head", linked), wantTarget: ""},
-		{name: "the review of this head is linked", reviewID: review("r-good", sha, linked), wantTarget: linked},
+		{head: "head-no-url", phase: repositoryMonitorPublishPhaseSucceeded, publishFor: "head-no-url"},
+		{head: "head-http", phase: repositoryMonitorPublishPhaseSucceeded, publishFor: "head-http", url: "http://github.com/orka-agents/orka/pull/1#pullrequestreview-1"},
+		{head: "head-userinfo", phase: repositoryMonitorPublishPhaseSucceeded, publishFor: "head-userinfo", url: "https://user:pw@github.com/orka-agents/orka/pull/1"},
+		{head: "head-unpublished", phase: repositoryMonitorPublishPhaseStarted, publishFor: "head-unpublished", url: linked},
+		{head: "head-other", phase: repositoryMonitorPublishPhaseSucceeded, publishFor: "older-head", url: linked},
+		{head: "head-good", phase: repositoryMonitorPublishPhaseSucceeded, publishFor: "head-good", url: linked, wantTarget: linked},
 	} {
-		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "1", State: "open", Number: 1, HeadSHA: sha, LastReviewID: tc.reviewID, LastReviewedHeadSHA: sha, LastVerdict: repositoryMonitorReviewVerdictPassed}
-		pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: sha, State: "open", BaseBranch: "main"}
-		if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item); err != nil {
-			t.Fatalf("%s: reconcile error = %v", tc.name, err)
-		}
-		if got := latest[sha].TargetURL; got != tc.wantTarget {
-			t.Fatalf("%s: target_url = %q, want %q (writes %+v)", tc.name, got, tc.wantTarget, writes)
+		publish(tc.head, tc.phase, tc.publishFor, tc.url)
+		reconcile(tc.head)
+		if got := latest[tc.head]; got.TargetURL != tc.wantTarget || got.State != repositoryMonitorStatusSuccess {
+			t.Fatalf("%s: status = %+v, want success with target_url %q (writes %+v)", tc.head, got, tc.wantTarget, writes)
 		}
 	}
 	before := len(writes)
-	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "1", State: "open", Number: 1, HeadSHA: sha, LastReviewID: "r-good", LastReviewedHeadSHA: sha, LastVerdict: repositoryMonitorReviewVerdictPassed}
-	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: sha, State: "open", BaseBranch: "main"}
-	if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item); err != nil {
-		t.Fatal(err)
-	}
+	reconcile("head-good")
 	if len(writes) != before {
 		t.Fatalf("unchanged state and link wrote again: %+v", writes[before:])
 	}
-	if latest[sha].State != repositoryMonitorStatusSuccess {
-		t.Fatalf("final state = %s, want the gate outcome unchanged", latest[sha].State)
+	record, err := db.GetReviewPublishRecord(ctx, monitor.Namespace, "publish-head-no-url")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.GitHubReviewURL = linked
+	if err := db.UpdateReviewPublishRecord(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	reconcile("head-no-url")
+	if got := latest["head-no-url"]; got.TargetURL != linked || got.State != repositoryMonitorStatusSuccess {
+		t.Fatalf("a published review did not add its link: %+v", got)
+	}
+	settled := len(writes)
+	reconcile("head-no-url")
+	if len(writes) != settled {
+		t.Fatalf("an unchanged link wrote again: %+v", writes[settled:])
 	}
 }
 

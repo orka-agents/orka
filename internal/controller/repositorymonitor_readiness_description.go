@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -79,20 +78,14 @@ func repositoryMonitorReviewOutcomeDescription(verdict string) string {
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReadinessTargetURL(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string, sharedHead bool) (string, error) {
-	if sharedHead || r.Store == nil || item == nil || strings.TrimSpace(item.LastReviewID) == "" {
+	if sharedHead || r.Store == nil || item == nil {
 		return "", nil
 	}
-	record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, item.LastReviewID)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
+	record, err := r.repositoryMonitorSucceededReviewPublishRecord(ctx, monitor, item, headSHA)
+	if err != nil || record == nil {
 		return "", err
 	}
-	if record.MonitorName != monitor.Name || record.Kind != repositoryMonitorPullRequestKind || record.Number != item.Number || record.HeadSHA != headSHA {
-		return "", nil
-	}
-	return repositoryMonitorReadinessSafeTargetURL(record.GitHubCommentURL), nil
+	return repositoryMonitorReadinessSafeTargetURL(record.GitHubReviewURL), nil
 }
 
 func repositoryMonitorReadinessSafeTargetURL(raw string) string {
