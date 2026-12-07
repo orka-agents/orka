@@ -80,4 +80,19 @@ if run_script; then fail "script succeeded against a non-kind context"; fi
 grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete its cluster after a later failure"
 grep -q "^get pods -A -o wide|KUBECONFIG=${STUB_SCOPED_KUBECONFIG}\$" "${STUB_KUBECTL_LOG}" || fail "diagnostics did not run against the scoped kubeconfig: $(cat "${STUB_KUBECTL_LOG}")"
 
-echo "storage adapter E2E cluster lifecycle tests passed"
+. "${root}/scripts/lib/image-reference.sh"
+
+expect_image_reference() {
+  local reference="$1" repository="$2" tag="$3" digest="$4"
+  split_image_reference "${reference}"
+  [[ "${image_repository}|${image_tag_value}|${image_digest}" == "${repository}|${tag}|${digest}" ]] ||
+    fail "split_image_reference ${reference} = ${image_repository}|${image_tag_value}|${image_digest}, want ${repository}|${tag}|${digest}"
+}
+
+expect_image_reference orka/controller:e2e orka/controller e2e ""
+expect_image_reference localhost:5000/orka/controller:e2e localhost:5000/orka/controller e2e ""
+expect_image_reference localhost:5000/orka/controller localhost:5000/orka/controller latest ""
+expect_image_reference orka/controller orka/controller latest ""
+expect_image_reference localhost:5000/orka/controller@sha256:abc localhost:5000/orka/controller "" sha256:abc
+
+echo "storage adapter E2E script tests passed"

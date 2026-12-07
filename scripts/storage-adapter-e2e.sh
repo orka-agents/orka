@@ -7,6 +7,8 @@ cd "${repo_root}"
 . scripts/lib/e2e-common.sh
 # shellcheck source=scripts/lib/e2e-cleanup.sh
 . scripts/lib/e2e-cleanup.sh
+# shellcheck source=scripts/lib/image-reference.sh
+. scripts/lib/image-reference.sh
 
 log() { printf '==> [%4ds] %s\n' "${SECONDS}" "$*" >&2; }
 
@@ -270,12 +272,7 @@ kubectl -n "${namespace}" create secret generic "${adapter}-ca" --from-file=ca.c
 render_adapter_manifest orka.db | kubectl apply -f - >/dev/null
 
 step "installing Orka with its storage bound to the adapter"
-image_repository="${orka_image%%@*}"
-image_tag_value="" image_digest=""
-if [[ "${orka_image}" == *@* ]]; then image_digest="${orka_image#*@}"; else
-  image_repository="${orka_image%:*}"
-  image_tag_value="${orka_image##*:}"
-fi
+split_image_reference "${orka_image}"
 jq -n --arg ns "${namespace}" --arg repo "${image_repository}" --arg tag "${image_tag_value}" \
   --arg digest "${image_digest}" --arg adapter "${adapter}" '{
   controller: {watchNamespace: $ns,
@@ -370,7 +367,7 @@ apply_task storage-e2e-outage "Run once storage is back."
 waited_until=$((SECONDS + 45))
 while ((SECONDS < waited_until)); do
   phase="$(task_phase storage-e2e-outage)"
-  [[ "${phase}" != Succeeded && "${phase}" != Failed ]] || die "Task storage-e2e-outage reached ${phase} without storage"
+  [[ -z "${phase}" || "${phase}" == Pending ]] || die "Task storage-e2e-outage reached ${phase} without storage"
   sleep 3
 done
 kubectl -n "${namespace}" scale "deployment/${adapter}" --replicas=1 >/dev/null
