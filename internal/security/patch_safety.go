@@ -51,7 +51,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^\n;]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials))`),
+		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?|cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^\n;]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^\n;]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
 	},
 	{
 		name:    "network-exfil-pipe",

@@ -134,6 +134,10 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			name: "repo-root fixtures directory exempted",
 			diff: "diff --git a/fixtures/payload.py b/fixtures/payload.py\n--- a/fixtures/payload.py\n+++ b/fixtures/payload.py\n@@ -1,1 +1,2 @@\n+os.system(\"echo fixture\")\n",
 		},
+		{
+			name: "defensive denylist check against /etc/shadow allowed",
+			diff: "diff --git a/pkg/guard.py b/pkg/guard.py\n--- a/pkg/guard.py\n+++ b/pkg/guard.py\n@@ -1,1 +1,3 @@\n+if requested_path == \"/etc/shadow\":\n+    raise PermissionError(\"denied\")\n",
+		},
 	}
 
 	for _, tc := range cases {
