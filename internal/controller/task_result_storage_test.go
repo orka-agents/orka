@@ -26,6 +26,7 @@ func (s *unacceptedResultStore) SaveResult(context.Context, string, string, []by
 }
 
 func TestTaskCompletionRetriesAResultTheStoreHasNotAccepted(t *testing.T) {
+	t.Parallel()
 	for name, storageErr := range map[string]error{
 		"not ready":       fmt.Errorf("save: %w", store.ErrNotReady),
 		"outcome unknown": fmt.Errorf("save: %w", store.ErrOutcomeUnknown),

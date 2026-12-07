@@ -19,6 +19,7 @@ import (
 )
 
 func TestInternalAuthorizationDoesNotHoldStoreConnection(t *testing.T) {
+	t.Parallel()
 	h, _, dataStore := setupTestInternalHandlers()
 	require.NoError(t, dataStore.SavePlan(t.Context(), "default", "my-task", &store.PlanState{Summary: "plan"}))
 	checked := false
@@ -45,6 +46,7 @@ func TestInternalAuthorizationDoesNotHoldStoreConnection(t *testing.T) {
 }
 
 func TestInternalReadRejectsCleanupDuringAuthorization(t *testing.T) {
+	t.Parallel()
 	h, _, dataStore := setupTestInternalHandlers()
 	require.NoError(t, dataStore.SavePlan(t.Context(), "default", "my-task", &store.PlanState{Summary: "original plan"}))
 	taskReads := 0
@@ -112,6 +114,7 @@ func (s *taskReadRaceStore) GetPlan(ctx context.Context, namespace, taskName str
 }
 
 func TestInternalReadsFenceAuthorizationAgainstTaskReuse(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		path    string

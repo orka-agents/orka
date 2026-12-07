@@ -21,6 +21,7 @@ import (
 )
 
 func TestResponsesProductionTrailingEmptyRecovery(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, snapshot := range []string{"explicit", "empty", "omitted"} {
 			t.Run(fmt.Sprintf("stream=%t/%s", stream, snapshot), func(t *testing.T) {
@@ -75,6 +76,7 @@ func TestResponsesProductionTrailingEmptyRecovery(t *testing.T) {
 }
 
 func TestResponsesProductionClientJSONRecoversStreamingRequired(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"text", "tool", "empty-budget", "partial-budget", "failed", "refusal", "unterminated", "other-error"} {
 		t.Run(outcome, func(t *testing.T) {
 			var calls atomic.Int32
@@ -162,6 +164,7 @@ func TestResponsesProductionClientJSONRecoversStreamingRequired(t *testing.T) {
 }
 
 func TestResponsesProductionFinalFunctionArgumentsPresence(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"arguments-done", "repeated-arguments-done", "item-done", "completed-added", "completed-added-only"} {
 		for _, snapshot := range []string{"empty", "null", "omitted", "matching"} {
 			for _, mode := range []string{"json", "sse", "coordinator"} {
@@ -258,6 +261,7 @@ func TestResponsesProductionFinalFunctionArgumentsPresence(t *testing.T) {
 }
 
 func TestResponsesProductionRecoveredFunctionRequiresObject(t *testing.T) {
+	t.Parallel()
 	for _, arguments := range []string{"[]", "null", "42", `"text"`, "", "{", "valid"} {
 		for _, source := range []string{"added", "done"} {
 			for _, stream := range []bool{false, true} {
@@ -314,6 +318,7 @@ func TestResponsesProductionRecoveredFunctionRequiresObject(t *testing.T) {
 }
 
 func TestResponsesProductionChatFunctionIntegrity(t *testing.T) {
+	t.Parallel()
 	for _, arguments := range []string{"[]", "null", "42", "missing-id", "missing-name", "duplicate-id", "valid"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%q/stream=%t", arguments, stream), func(t *testing.T) {
@@ -387,6 +392,7 @@ func invalidResponsesMetadataFixture(source, field, value string) bool {
 }
 
 func TestResponsesProductionFunctionMetadataPresence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ source, field string }{
 		{"item-done", "name"}, {"item-done", "call_id"}, {"item-done", "id"}, {"item-done", "status"}, {"item-done", "output_index"},
 		{"completed-added", "name"}, {"completed-added", "call_id"}, {"completed-added", "id"}, {"completed-added", "output_index"},
@@ -506,6 +512,7 @@ func TestResponsesProductionFunctionMetadataPresence(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalFunctionRecovery(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"name", "call_id", "arguments", "all"} {
 		for _, prior := range []bool{false, true} {
 			for _, mode := range []string{"json", "sse", "coordinator"} {
@@ -577,6 +584,7 @@ func TestResponsesProductionTerminalFunctionRecovery(t *testing.T) {
 }
 
 func TestResponsesProductionOmittedMessageStatusRecovery(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"indexed", "unindexed", "two-messages"} {
 		for _, snapshot := range []string{"explicit", "without-status", "empty"} {
 			for _, mode := range []string{"client-json", "client-sse", "coordinator-json", "coordinator-sse"} {
@@ -655,6 +663,7 @@ func TestResponsesProductionOmittedMessageStatusRecovery(t *testing.T) {
 }
 
 func TestResponsesProductionLateTextIndexRecovery(t *testing.T) {
+	t.Parallel()
 	for _, identity := range []string{"matching", "anonymous", "omitted", "conflicting", "wrong-index"} {
 		for _, ending := range []string{"completed", "incomplete"} {
 			for _, stream := range []bool{false, true} {

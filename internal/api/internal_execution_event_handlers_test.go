@@ -31,6 +31,7 @@ import (
 )
 
 func TestInternalSubmitExecutionEvent(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	eventStore := newInternalExecutionEventStore(t)
 	app := setupOwnedInternalExecutionEventApp(t, eventStore, "task-1", "worker-pod", "worker-pod-uid")
@@ -93,6 +94,7 @@ func TestInternalSubmitExecutionEvent(t *testing.T) {
 }
 
 func TestInternalSubmitExecutionEventTaskOwnership(t *testing.T) {
+	t.Parallel()
 	task, job, pod := testInternalExecutionEventOwnedWorkerObjects("owned-task")
 	task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "session-owned"}
 	eventStore := newInternalExecutionEventStore(t)
@@ -141,6 +143,7 @@ func TestInternalSubmitExecutionEventTaskOwnership(t *testing.T) {
 }
 
 func TestInternalSubmitExecutionEventAttributesChatSessionTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sqliteStore := newInternalExecutionEventStore(t)
 	for _, session := range []*store.SessionRecord{
@@ -214,6 +217,7 @@ func TestInternalSubmitExecutionEventAttributesChatSessionTasks(t *testing.T) {
 }
 
 func TestExecutionEventSessionNameWithoutSessionStore(t *testing.T) {
+	t.Parallel()
 	labeled := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{labels.LabelChatSession: "chat-1"}}}
 	if got, err := executionEventSessionName(context.Background(), nil, "default", labeled); err != nil || got != "" {
 		t.Fatalf("chat-labeled session = %q, %v; want none", got, err)
@@ -229,6 +233,7 @@ func TestExecutionEventSessionNameWithoutSessionStore(t *testing.T) {
 }
 
 func TestInternalSubmitExecutionEventRejectsWrongOrDeletingTask(t *testing.T) {
+	t.Parallel()
 	task, job, pod := testInternalExecutionEventOwnedWorkerObjects("owned-task")
 	otherTask, otherJob, _ := testInternalExecutionEventOwnedWorkerObjects("other-task")
 	deletingTask, deletingJob, deletingPod := testInternalExecutionEventOwnedWorkerObjects("deleting-task")
@@ -312,6 +317,7 @@ func TestInternalSubmitExecutionEventRejectsWrongOrDeletingTask(t *testing.T) {
 }
 
 func TestInternalSubmitExecutionEventValidationAndAuth(t *testing.T) {
+	t.Parallel()
 	eventStore := newInternalExecutionEventStore(t)
 	authenticatedApp := setupOwnedInternalExecutionEventApp(t, eventStore, "task-1", "worker-pod", "worker-pod-uid")
 
@@ -395,6 +401,7 @@ func TestInternalSubmitExecutionEventValidationAndAuth(t *testing.T) {
 }
 
 func TestInternalSubmitExecutionEventRequiresCurrentTaskWorker(t *testing.T) {
+	t.Parallel()
 	eventStore := newInternalExecutionEventStore(t)
 	app := setupOwnedInternalExecutionEventApp(t, eventStore, "task-1", "other-pod", "other-pod-uid")
 	resp := doJSONRequest(t, app, "/internal/v1/events/default/task/task-1", map[string]any{"type": events.ExecutionEventTypeTaskStarted})

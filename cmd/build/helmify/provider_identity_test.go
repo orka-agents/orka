@@ -16,6 +16,7 @@ const testProviderIdentities = `[{"name":"models","tenantID":"11111111-1111-1111
 	`"clientID":"22222222-2222-2222-2222-222222222222","allowedEndpoints":["https://example-resource.openai.azure.com"]}]`
 
 func TestStaticChartProviderIdentitiesAreOffByDefault(t *testing.T) {
+	t.Parallel()
 	deployment, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 	require.NoError(t, err, "%s", deployment)
 	require.NotContains(t, deployment, "--provider-identities")
@@ -23,6 +24,7 @@ func TestStaticChartProviderIdentitiesAreOffByDefault(t *testing.T) {
 }
 
 func TestStaticChartRendersProviderIdentitiesTheControllerAccepts(t *testing.T) {
+	t.Parallel()
 	rendered, err := helmTemplateStaticChart(t,
 		"--set-json", "controller.providerIdentities.identities="+testProviderIdentities,
 		"--set-string", "controller.providerIdentities.tokenAudience=api://AzureADTokenExchange",
@@ -70,6 +72,7 @@ func TestStaticChartRendersProviderIdentitiesTheControllerAccepts(t *testing.T) 
 }
 
 func TestStaticChartProtectsTheControllerServiceAccountWithProviderIdentities(t *testing.T) {
+	t.Parallel()
 	const template = "templates/controller-serviceaccount-admission-policy.yaml"
 	rendered, err := helmTemplateStaticChartForRelease(t, "orka", "orka-system",
 		"--set-json", "controller.providerIdentities.identities="+testProviderIdentities,
@@ -80,6 +83,7 @@ func TestStaticChartProtectsTheControllerServiceAccountWithProviderIdentities(t 
 }
 
 func TestStaticChartDefaultsAnEmptyProviderTokenAudienceForTokenAndFlag(t *testing.T) {
+	t.Parallel()
 	for _, audience := range []string{"", "  "} {
 		rendered, err := helmTemplateStaticChart(t,
 			"--set-json", "controller.providerIdentities.identities="+testProviderIdentities,

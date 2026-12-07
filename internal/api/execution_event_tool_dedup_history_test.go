@@ -11,6 +11,7 @@ import (
 )
 
 func TestExecutionEventToolDedupHistory(t *testing.T) {
+	t.Parallel()
 	for _, collision := range []string{"runtime-wins-buffered-closure", "buffered-closure-wins-runtime", "runtime-wins-persisted-closure"} {
 		for _, followKnownWinner := range []bool{false, true} {
 			which := "losing-state"
@@ -97,6 +98,7 @@ func TestExecutionEventToolDedupHistory(t *testing.T) {
 }
 
 func TestExecutionEventToolDedupPreservesBenignText(t *testing.T) {
+	t.Parallel()
 	for _, replay := range []bool{false, true} {
 		name := "fresh-insert"
 		if replay {

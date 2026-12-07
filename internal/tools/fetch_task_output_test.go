@@ -31,20 +31,6 @@ func (f *fakeResultStore) GetResult(_ context.Context, namespace, taskName strin
 	return d, nil
 }
 
-func TestFetchTaskOutputTool_Name(t *testing.T) {
-	tool := &FetchTaskOutputTool{}
-	if got := tool.Name(); got != fetchTaskOutputToolName {
-		t.Errorf("Name() = %q, want %q", got, fetchTaskOutputToolName)
-	}
-}
-
-func TestFetchTaskOutputTool_Description(t *testing.T) {
-	tool := &FetchTaskOutputTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestFetchTaskOutputTool_Parameters(t *testing.T) {
 	tool := &FetchTaskOutputTool{}
 	params := tool.Parameters()

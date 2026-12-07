@@ -24,6 +24,7 @@ func openConformanceStore(t *testing.T) *sqlite.Store {
 
 func conformanceHarnesses() []storagetest.Option {
 	return []storagetest.Option{
+		storagetest.Parallel(),
 		storagetest.WithMaintenance(storagetest.MaintenanceHarness{
 			Enter: func(t *testing.T, provider storagev1.ProviderDescriber) {
 				sqlite.SetDatasetStateForTest(provider.(*sqlite.Store), storagev1.DatasetMigrating)
@@ -74,7 +75,7 @@ type artifactsOnly struct {
 func TestArtifactsOnlyProviderConformance(t *testing.T) {
 	storagetest.RunArtifacts(t, func(t *testing.T) storagev1.ArtifactProvider {
 		return artifactsOnly{ArtifactProvider: openConformanceStore(t)}
-	})
+	}, storagetest.Parallel())
 }
 
 func TestArtifactProviderConformanceOverWire(t *testing.T) {

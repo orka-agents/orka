@@ -22,6 +22,7 @@ import (
 
 //nolint:gocyclo // The table verifies immutable snapshot behavior in queued and reserved states.
 func TestQueueACPRuntimeTaskIgnoresLiveAgentMutationAfterBinding(t *testing.T) {
+	t.Parallel()
 	for _, state := range []struct {
 		name       string
 		taskState  corev1alpha1.TaskExecutionState
@@ -102,6 +103,7 @@ func (s *failingPlanningFailureTransitionStore) TransitionPromptAttemptExecution
 }
 
 func TestQueueACPRuntimeTaskDoesNotSettleAttemptFromLiveAgentDrift(t *testing.T) {
+	t.Parallel()
 	fixture := newACPQueuePlanningFailureFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -248,6 +250,7 @@ func (f *acpQueuePlanningFailureFixture) queueValidTask(t *testing.T, ctx contex
 }
 
 func TestQueueACPRuntimeTaskFailsClosedWhenApprovedImageIsRemoved(t *testing.T) {
+	t.Parallel()
 	fixture := newACPQueuePlanningFailureFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -297,6 +300,7 @@ func TestQueueACPRuntimeTaskFailsClosedWhenApprovedImageIsRemoved(t *testing.T) 
 }
 
 func TestFailACPPlanningTaskIsIdempotentBeforeDurableAttempt(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -359,6 +363,7 @@ func (s *failingPlanningFailureProjectionStore) EnqueueOutboxProjection(
 }
 
 func TestQueueACPRuntimeTaskDoesNotEnqueuePlanningFailureFromLiveAgentDrift(t *testing.T) {
+	t.Parallel()
 	fixture := newACPQueuePlanningFailureFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
