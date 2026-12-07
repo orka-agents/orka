@@ -30,9 +30,10 @@ const (
 
 var (
 	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
+	execCommandPattern         = regexp.MustCompile(`\bexec\.Command\s*\(`)
 	execCommandContextPattern  = regexp.MustCompile(`\bexec\.CommandContext\s*\(`)
-	shellKeywordArgPattern     = regexp.MustCompile(`\bshell\s*=\s*([^\s,)\]]+)`)
 	goShellLiteralPattern      = regexp.MustCompile(`^(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)$`)
+	pyShellLiteralPattern      = regexp.MustCompile(`^(?:"(?:sh|bash|/bin/sh|/bin/bash)"|'(?:sh|bash|/bin/sh|/bin/bash)')$`)
 	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
 )
 
@@ -40,7 +41,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    patchSafetyRuleShellExec,
 		reason:  patchSafetyReasonShellExec,
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|exec\.Command\s*\(\s*(?:"(?:sh|bash|/bin/sh|/bin/bash)"|` + "`" + `(?:sh|bash|/bin/sh|/bin/bash)` + "`" + `)|child_process\.exec\s*\()`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|child_process\.exec\s*\()`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -95,7 +96,16 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			})
 			return
 		}
-		if match := findAddedExecCommandContextShellCall(joined, addedSpans); match != "" {
+		if match := findAddedExecShellCall(joined, addedSpans, execCommandPattern, 0); match != "" {
+			violations = append(violations, PatchSafetyViolation{
+				Rule:   patchSafetyRuleShellExec,
+				Path:   currentPath,
+				Line:   truncateUTF8(singleLine(match), 200),
+				Reason: patchSafetyReasonShellExec,
+			})
+			return
+		}
+		if match := findAddedExecShellCall(joined, addedSpans, execCommandContextPattern, 1); match != "" {
 			violations = append(violations, PatchSafetyViolation{
 				Rule:   patchSafetyRuleShellExec,
 				Path:   currentPath,
@@ -219,7 +229,8 @@ func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
 			argsEnd--
 		}
-		if !hasTruthyPythonShellKeyword(text[openIdx+1 : argsEnd]) {
+		argsText := text[openIdx+1 : argsEnd]
+		if !hasTruthyPythonShellKeyword(argsText) && !hasPythonShellExecutableArg(argsText) {
 			continue
 		}
 		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
@@ -229,17 +240,37 @@ func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 	return ""
 }
 
+func hasPythonShellExecutableArg(argsText string) bool {
+	args := splitTopLevelCallArgs(argsText, true)
+	if len(args) == 0 {
+		return false
+	}
+	first := strings.TrimSpace(stripPythonComments(args[0]))
+	if pyShellLiteralPattern.MatchString(first) {
+		return true
+	}
+	if (strings.HasPrefix(first, "[") && strings.HasSuffix(first, "]")) ||
+		(strings.HasPrefix(first, "(") && strings.HasSuffix(first, ")")) {
+		inner := first[1 : len(first)-1]
+		elems := splitTopLevelCallArgs(inner, true)
+		if len(elems) > 0 {
+			elem0 := strings.TrimSpace(stripPythonComments(elems[0]))
+			if pyShellLiteralPattern.MatchString(elem0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hasTruthyPythonShellKeyword(argsText string) bool {
 	for _, arg := range splitTopLevelCallArgs(argsText, true) {
-		trimmed := strings.TrimSpace(arg)
-		m := shellKeywordArgPattern.FindStringSubmatch(trimmed)
-		if m == nil {
+		trimmed := strings.TrimSpace(stripPythonComments(arg))
+		name, rawVal, ok := strings.Cut(trimmed, "=")
+		if !ok || strings.TrimSpace(name) != "shell" {
 			continue
 		}
-		if !strings.HasPrefix(trimmed, "shell") {
-			continue
-		}
-		val := strings.TrimSpace(m[1])
+		val := strings.TrimSpace(rawVal)
 		switch val {
 		case "False", "None", "0", `""`, "''":
 			continue
@@ -250,15 +281,120 @@ func hasTruthyPythonShellKeyword(argsText string) bool {
 	return false
 }
 
-func findAddedExecCommandContextShellCall(text string, addedSpans []byteSpan) string {
-	for _, loc := range execCommandContextPattern.FindAllStringIndex(text, -1) {
+func stripPythonComments(text string) string {
+	var out strings.Builder
+	var quote byte
+	escaped := false
+	inComment := false
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if inComment {
+			if ch == '\n' {
+				inComment = false
+				out.WriteByte(ch)
+			}
+			continue
+		}
+		if quote != 0 {
+			out.WriteByte(ch)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '#' {
+			inComment = true
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
+func stripGoComments(text string) string {
+	var out strings.Builder
+	var quote byte
+	escaped := false
+	inLineComment := false
+	inBlockComment := false
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if inLineComment {
+			if ch == '\n' {
+				inLineComment = false
+				out.WriteByte(ch)
+			}
+			continue
+		}
+		if inBlockComment {
+			if ch == '*' && i+1 < len(text) && text[i+1] == '/' {
+				inBlockComment = false
+				i++
+			}
+			continue
+		}
+		if quote != 0 {
+			out.WriteByte(ch)
+			if quote != '`' {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(text) {
+			if text[i+1] == '/' {
+				inLineComment = true
+				i++
+				continue
+			}
+			if text[i+1] == '*' {
+				inBlockComment = true
+				i++
+				continue
+			}
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			quote = ch
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
+func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regexp.Regexp, argIndex int) string {
+	for _, loc := range callStart.FindAllStringIndex(text, -1) {
 		openIdx := loc[1] - 1
 		callEnd := scanBalancedParenCall(text, openIdx, false)
 		if callEnd <= loc[0] {
 			continue
 		}
-		secondArg := extractCallArgument(text[openIdx+1:callEnd-1], 1)
-		if !goShellLiteralPattern.MatchString(strings.TrimSpace(secondArg)) {
+		argsEnd := callEnd
+		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
+			argsEnd--
+		}
+		targetArg := extractCallArgument(text[openIdx+1:argsEnd], argIndex)
+		cleanedArg := strings.TrimSpace(stripGoComments(targetArg))
+		if !goShellLiteralPattern.MatchString(cleanedArg) {
 			continue
 		}
 		if spanOverlapsAny(loc[0], callEnd, addedSpans) {

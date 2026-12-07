@@ -80,6 +80,21 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{
+			name:     "exec.CommandContext with block comment before sh",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,2 @@\n+cmd := exec.CommandContext(ctx, /* executable */ \"sh\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "subprocess list sh executable without shell kwarg",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([\"sh\", \"-c\", user_cmd])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "subprocess compound shell expression False or True",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(cmd, shell=False or True)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name:     "Go raw string shell literals",
 			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,3 @@\n+cmd1 := exec.Command(`sh`, \"-c\", userInput)\n+cmd2 := exec.CommandContext(ctx, `/bin/bash`, \"-c\", userInput)\n",
 			wantRule: patchSafetyRuleShellExec,
