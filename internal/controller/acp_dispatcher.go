@@ -3809,6 +3809,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	if task == nil || task.Status.Execution == nil {
 		return false, nil
 	}
+	if resumed, err := d.resumeCommittedProviderProxyRefusal(ctx, task); resumed || err != nil {
+		return true, err
+	}
 	operation := ""
 	reason := corev1alpha1.TaskExecutionReason("")
 	message := ""

@@ -21,6 +21,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
@@ -204,16 +205,40 @@ func TestACPDispatcherFinalizesTheSessionTurnOfAClaudeAttemptRefusedInEntraMode(
 }
 
 func TestACPDispatcherFinishesAnEntraRefusalInterruptedAfterTheAttemptFailed(t *testing.T) {
-	for _, bound := range []bool{false, true} {
+	timeout := metav1.Duration{Duration: time.Minute}
+	for _, tc := range []struct {
+		event      string
+		bound      bool
+		taskScoped bool
+	}{
+		{"", false, false}, {"", true, false}, {"cancel", false, false}, {"cancel", true, false},
+		{"timeout", false, false}, {"timeout", true, false}, {"cancel", false, true}, {"timeout", false, true},
+	} {
+		bound := tc.bound
 		name := "unbound"
 		if bound {
 			name = "bound"
+		}
+		if tc.taskScoped {
+			name = "task-scoped"
+		}
+		if tc.event != "" {
+			name += "-" + tc.event
 		}
 		t.Run(name, func(t *testing.T) {
 			task := runtimePoolReservationTestTask("entra-interrupted-"+name, "entra-interrupted-"+name+"-uid", "")
 			task.Status.Execution.RuntimePoolName = ""
 			task.Spec.Prompt = "review the change"
-			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "entra-interrupted-" + name, Create: true, Append: true}
+			if !tc.taskScoped {
+				task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "entra-interrupted-" + name, Create: true, Append: true}
+			}
+			switch tc.event {
+			case "cancel":
+				task.Annotations = map[string]string{labels.AnnotationCancelRequested: "cancelled after the refusal"}
+			case "timeout":
+				task.CreationTimestamp = metav1.NewTime(time.Now().UTC().Add(-2 * time.Minute))
+				task.Spec.Timeout = &timeout
+			}
 			fixture := newEntraReservedFixture(t, task)
 			fixture.dispatcher.Sessions = newACPSessionTestContinuity(t, fixture.store, ACPBootstrapLimits{})
 			var opened *acpTaskSession
@@ -249,6 +274,13 @@ func TestACPDispatcherFinishesAnEntraRefusalInterruptedAfterTheAttemptFailed(t *
 				}
 				if turn.State != store.SessionTurnFinalized {
 					t.Fatalf("SessionTurn state = %s, want %s", turn.State, store.SessionTurnFinalized)
+				}
+				control, err := fixture.store.GetSessionControl(fixture.ctx, task.Namespace, task.Spec.SessionRef.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if control.Lease != nil {
+					t.Fatalf("interrupted refusal kept the Session mutation lease: %#v", control.Lease)
 				}
 			}
 		})

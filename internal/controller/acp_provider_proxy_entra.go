@@ -44,6 +44,27 @@ func checkRuntimeTypeServedByProviderProxy(entraIdentity, agentName string, runt
 		"use the codex, copilot or opencode runtime", agentName)
 }
 
+func providerProxyRefusalCommitted(attempt *store.PromptAttempt, message string) bool {
+	return attempt != nil && attempt.ExecutionState == store.PromptExecutionFailed &&
+		attempt.TerminalReason == string(acpInvalidRuntimeProfileReason) && attempt.OutcomeMarker == message
+}
+
+func (d *ACPDispatcher) resumeCommittedProviderProxyRefusal(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	refusal := checkBoundRuntimeServedByProviderProxy(d.ACPProviderProxyEntraIdentity, task.Status.AgentExecutionBinding)
+	if refusal == nil {
+		return false, nil
+	}
+	attemptID, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		return true, err
+	}
+	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil || !providerProxyRefusalCommitted(attempt, refusal.Error()) {
+		return false, nil
+	}
+	return true, d.settleProviderProxyIncompatibleTask(ctx, task, refusal.Error())
+}
+
 func (d *ACPDispatcher) settleProviderProxyIncompatibleTask(ctx context.Context, task *corev1alpha1.Task, message string) error {
 	attemptID, err := promptAttemptIDFromTask(task)
 	if err != nil {
@@ -57,8 +78,7 @@ func (d *ACPDispatcher) settleProviderProxyIncompatibleTask(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	refusedBefore := attempt.ExecutionState == store.PromptExecutionFailed &&
-		attempt.TerminalReason == string(acpInvalidRuntimeProfileReason) && attempt.OutcomeMarker == message
+	refusedBefore := providerProxyRefusalCommitted(attempt, message)
 	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) && (task.Spec.SessionRef == nil || !refusedBefore) {
 		return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
 	}
