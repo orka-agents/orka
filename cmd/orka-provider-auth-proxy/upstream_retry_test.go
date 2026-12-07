@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -511,6 +512,67 @@ func TestUpstreamRetryRelaysOriginal429WhenSleepOverrunsWindow(t *testing.T) {
 	response := h.serve(retrySecretBody)
 	if sends.Load() != 1 || response.Code != http.StatusTooManyRequests || response.Body.String() != "original" {
 		t.Fatalf("sends=%d HTTP=%d body=%q, want the original 429 once the window closed", sends.Load(), response.Code, response.Body.String())
+	}
+}
+
+func TestUpstreamRetryRefundsUnusedChunkedReservation(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ := io.ReadAll(r.Body)
+		if string(got) != retrySecretBody || r.ContentLength != int64(len(retrySecretBody)) {
+			t.Errorf("body=%q length=%d", got, r.ContentLength)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	h := newRetryHarness(t, upstream.URL, 0)
+	request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(retrySecretBody))
+	request.ContentLength = -1
+	request.Header.Set(authorizationHeader, "Bearer "+testSharedProviderToken)
+	response := httptest.NewRecorder()
+	h.proxy.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("HTTP=%d", response.Code)
+	}
+	if used := h.proxy.upstreamRetry.budget.inUse(); used != 0 {
+		t.Fatalf("budget leaked %d bytes", used)
+	}
+}
+
+func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
+	var sends atomic.Int32
+	var open atomic.Int64
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if sends.Add(1)%2 == 1 {
+			w.Header().Set("Retry-After-Ms", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, strings.Repeat("r", 64<<10))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Add(-1)
+		}
+	}
+	upstream.Start()
+	defer upstream.Close()
+	h := newRetryHarness(t, upstream.URL, 0)
+	for range 10 {
+		if code := h.serve(retrySecretBody).Code; code != http.StatusOK {
+			t.Fatalf("HTTP=%d", code)
+		}
+	}
+	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
+	deadline := time.Now().Add(5 * time.Second)
+	for open.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := open.Load(); n != 0 {
+		t.Fatalf("%d upstream connections still held after discarded 429 responses", n)
 	}
 }
 
