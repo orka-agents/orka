@@ -1,0 +1,215 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"hash/fnv"
+	"strings"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+const (
+	repositoryMonitorSkipReasonReviewBackoff          = "review_backoff"
+	repositoryMonitorSkipReasonReviewFailedRepeatedly = "review_failed_repeatedly"
+	repositoryMonitorReviewFailedRepeatedlyEvent      = "review_failed_repeatedly"
+
+	repositoryMonitorDefaultMaxFailedAttempts       = 3
+	repositoryMonitorMaxFailedAttemptsLimit         = 20
+	repositoryMonitorDefaultFailedAttemptBackoff    = time.Minute
+	repositoryMonitorDefaultMaxFailedAttemptBackoff = time.Hour
+	repositoryMonitorFailedAttemptBackoffLimit      = 168 * time.Hour
+	repositoryMonitorFailedAttemptJitterDivisor     = 4
+	repositoryMonitorReviewResetCommandLookup       = 10
+)
+
+type repositoryMonitorReviewFailureState struct {
+	Failures      int
+	MaxAttempts   int
+	LastFailureAt time.Time
+	NextAttemptAt time.Time
+}
+
+func (s repositoryMonitorReviewFailureState) exhausted() bool {
+	return s.Failures > 0 && s.Failures >= s.MaxAttempts
+}
+
+func (s repositoryMonitorReviewFailureState) backingOff(now time.Time) bool {
+	return s.Failures > 0 && !s.exhausted() && now.Before(s.NextAttemptAt)
+}
+
+func repositoryMonitorReviewMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
+	limit := spec.Review.MaxFailedAttempts
+	if limit == nil || *limit < 1 || *limit > repositoryMonitorMaxFailedAttemptsLimit {
+		return repositoryMonitorDefaultMaxFailedAttempts
+	}
+	return int(*limit)
+}
+
+func repositoryMonitorReviewFailedAttemptBackoffBounds(spec corev1alpha1.RepositoryMonitorSpec) (time.Duration, time.Duration) {
+	base := repositoryMonitorDefaultFailedAttemptBackoff
+	if value := spec.Review.FailedAttemptBackoff; value != nil && value.Duration > 0 && value.Duration <= repositoryMonitorFailedAttemptBackoffLimit {
+		base = value.Duration
+	}
+	ceiling := repositoryMonitorDefaultMaxFailedAttemptBackoff
+	if value := spec.Review.MaxFailedAttemptBackoff; value != nil && value.Duration > 0 && value.Duration <= repositoryMonitorFailedAttemptBackoffLimit {
+		ceiling = value.Duration
+	}
+	if ceiling < base {
+		return repositoryMonitorDefaultFailedAttemptBackoff, repositoryMonitorDefaultMaxFailedAttemptBackoff
+	}
+	return base, ceiling
+}
+
+func repositoryMonitorReviewFailedAttemptDelay(spec corev1alpha1.RepositoryMonitorSpec, failures int, seed string) time.Duration {
+	if failures < 1 {
+		return 0
+	}
+	base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+	delay := base
+	for i := 1; i < failures && delay < ceiling; i++ {
+		if delay > ceiling/2 {
+			delay = ceiling
+			break
+		}
+		delay *= 2
+	}
+	delay = min(delay, ceiling)
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(seed))
+	jitter := time.Duration(hash.Sum64() % uint64(delay/repositoryMonitorFailedAttemptJitterDivisor+1))
+	if jitter > ceiling-delay {
+		return ceiling - jitter
+	}
+	return delay + jitter
+}
+
+func repositoryMonitorReviewFailureStateFromRecords(spec corev1alpha1.RepositoryMonitorSpec, records []store.ReviewRecord, resetAt time.Time) repositoryMonitorReviewFailureState {
+	state := repositoryMonitorReviewFailureState{MaxAttempts: repositoryMonitorReviewMaxFailedAttempts(spec)}
+	seed := ""
+	for i := range records {
+		record := &records[i]
+		if strings.TrimSpace(record.Verdict) != repositoryMonitorReviewVerdictFailed {
+			break
+		}
+		if !resetAt.IsZero() && !record.CreatedAt.After(resetAt) {
+			break
+		}
+		if state.Failures == 0 {
+			state.LastFailureAt = record.CreatedAt
+			seed = record.ID
+		}
+		state.Failures++
+		if state.Failures >= state.MaxAttempts {
+			break
+		}
+	}
+	if state.Failures > 0 {
+		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorReviewFailedAttemptDelay(spec, state.Failures, seed))
+	}
+	return state
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (repositoryMonitorReviewFailureState, error) {
+	maxAttempts := repositoryMonitorReviewMaxFailedAttempts(monitor.Spec)
+	if r.Store == nil || strings.TrimSpace(headSHA) == "" {
+		return repositoryMonitorReviewFailureState{MaxAttempts: maxAttempts}, nil
+	}
+	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		Namespace:   monitor.Namespace,
+		MonitorName: monitor.Name,
+		Kind:        repositoryMonitorPullRequestKind,
+		Number:      number,
+		HeadSHA:     headSHA,
+		Limit:       maxAttempts,
+	})
+	if err != nil {
+		return repositoryMonitorReviewFailureState{}, err
+	}
+	if len(records) == 0 || strings.TrimSpace(records[0].Verdict) != repositoryMonitorReviewVerdictFailed {
+		return repositoryMonitorReviewFailureState{MaxAttempts: maxAttempts}, nil
+	}
+	resetAt, err := r.repositoryMonitorReviewFailureResetAt(ctx, monitor, number)
+	if err != nil {
+		return repositoryMonitorReviewFailureState{}, err
+	}
+	return repositoryMonitorReviewFailureStateFromRecords(monitor.Spec, records, resetAt), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (time.Time, error) {
+	var resetAt time.Time
+	for _, status := range []string{repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted} {
+		commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
+			Namespace:   monitor.Namespace,
+			MonitorName: monitor.Name,
+			Kind:        repositoryMonitorPullRequestKind,
+			Number:      number,
+			Intent:      repositoryMonitorCommandIntentReview,
+			Status:      status,
+			Limit:       repositoryMonitorReviewResetCommandLookup,
+		})
+		if err != nil {
+			return time.Time{}, err
+		}
+		for i := range commands {
+			if repositoryMonitorCommandResetsReviewFailures(&commands[i]) {
+				if commands[i].CreatedAt.After(resetAt) {
+					resetAt = commands[i].CreatedAt
+				}
+				break
+			}
+		}
+	}
+	return resetAt, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string, lastFailureAt time.Time) (bool, error) {
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace:   monitor.Namespace,
+		MonitorName: monitor.Name,
+		ItemKind:    repositoryMonitorPullRequestKind,
+		ItemNumber:  number,
+		EventType:   repositoryMonitorReviewFailedRepeatedlyEvent,
+		Limit:       1,
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(events) > 0 && events[0].ItemSHA == headSHA && !events[0].CreatedAt.Before(lastFailureAt), nil
+}
+
+func repositoryMonitorCommandResetsReviewFailures(command *store.CommandEvent) bool {
+	if command.Source == repositoryMonitorControllerPolicySource {
+		return false
+	}
+	switch command.Status {
+	case repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted:
+		return true
+	default:
+		return false
+	}
+}
+
+func repositoryMonitorReviewFailureSkipReason(state repositoryMonitorReviewFailureState, now time.Time) string {
+	switch {
+	case state.exhausted():
+		return repositoryMonitorSkipReasonReviewFailedRepeatedly
+	case state.backingOff(now):
+		return repositoryMonitorSkipReasonReviewBackoff
+	default:
+		return ""
+	}
+}
+
+func repositoryMonitorReviewFailureReadiness(state repositoryMonitorReviewFailureState, now time.Time) (string, string, bool) {
+	switch {
+	case state.exhausted():
+		return repositoryMonitorStatusFailure, fmt.Sprintf("Review failed %d times on this commit. Push a new commit or send a review command to retry.", state.Failures), true
+	case state.backingOff(now):
+		return repositoryMonitorStatusPending, fmt.Sprintf("Review failed %d time(s); retrying after %s.", state.Failures, state.NextAttemptAt.UTC().Format("15:04 UTC")), true
+	default:
+		return "", "", false
+	}
+}
