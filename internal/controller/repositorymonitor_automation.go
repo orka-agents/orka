@@ -56,6 +56,9 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	if err != nil || intent == "" {
 		return false, err
 	}
+	if held, handled, err := r.holdUnsettledRepositoryMonitorRepair(ctx, monitor, run, pr, item, intent); err != nil || held {
+		return handled, err
+	}
 	reason, prCount, headCount, err := r.repositoryMonitorRepairPolicy(ctx, monitor, owner+"/"+repo, pr, "", intent)
 	if err != nil {
 		return false, err
@@ -66,14 +69,10 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	id := "policy-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount))
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
-		if labelled {
-			permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
-			if err != nil {
-				return false, err
-			}
-			if !permitted {
-				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, repositoryMonitorRepairSkipLabelActorNotPermitted, permission)
-			}
+		if refusal, permission, err := r.repositoryMonitorLabelledRepairRefusal(ctx, monitor, owner, repo, pr, full, labelled); err != nil {
+			return false, err
+		} else if refusal != "" {
+			return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, refusal, permission)
 		}
 		now := time.Now()
 		command = &store.CommandEvent{ID: id, CommentID: id, DedupeKey: id, IdempotencyKey: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation, Repo: owner + "/" + repo, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, Source: repositoryMonitorControllerPolicySource, Author: repositoryMonitorControllerActor, Permission: "repository_repair_policy", Intent: intent, Command: intent, HeadSHA: pr.HeadSHA, Status: repositoryMonitorCommandAccepted, CreatedAt: now}
@@ -93,6 +92,17 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	return true, r.Store.UpsertMonitorItem(ctx, item)
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorLabelledRepairRefusal(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, full, labelled bool) (string, string, error) {
+	if !labelled {
+		return "", "", nil
+	}
+	permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
+	if err != nil || permitted {
+		return "", "", err
+	}
+	return repositoryMonitorRepairSkipLabelActorNotPermitted, permission, nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairIntent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, full, reviewFirst, ciFirst bool) (string, error) {
 	if pending, err := r.repositoryMonitorHeadExhaustivePassPending(ctx, monitor, pr); err != nil || pending {
 		return "", err
@@ -102,6 +112,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairIntent(ctx
 	}
 	if monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "" {
 		return "", nil
+	}
+	if _, settling := repositoryMonitorSettleConfigFor(monitor); settling {
+		return r.repositoryMonitorSettledRepairIntent(ctx, monitor, owner, repo, pr, item, full, ciFirst)
 	}
 	var externalErr error
 	if reviewFirst && !ciFirst {
@@ -169,16 +182,12 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 	if len(items) == 0 {
 		return nil
 	}
+	now := time.Now()
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, Limit: 1})
-		if err != nil {
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
 			return err
 		}
-		if len(runs) > 0 {
-			return nil
-		}
 	}
-	now := time.Now()
 	cursor := ""
 	for {
 		recent, next, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: 200, Cursor: cursor})
@@ -186,6 +195,9 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 			return err
 		}
 		for _, run := range recent {
+			if repositoryMonitorRunIsDormantWakeup(&run, now) {
+				continue
+			}
 			if now.Sub(run.StartedAt) >= repositoryMonitorWorkflowPollInterval {
 				next = ""
 				break

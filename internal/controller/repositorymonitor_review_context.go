@@ -25,6 +25,7 @@ const (
 	repositoryMonitorReviewContextMaxBytes         = 700 << 10
 	repositoryMonitorReviewContextMaxPatchBytes    = 64 << 10
 	repositoryMonitorReviewDeltaMaxBytes           = 192 << 10
+	repositoryMonitorReviewPrefixReserveBytes      = 66 << 10
 	repositoryMonitorReviewContextMaxPathBytes     = 512
 	repositoryMonitorReviewContextMaxStatusBytes   = 32
 	repositoryMonitorReviewContextPatchTruncated   = "truncated"

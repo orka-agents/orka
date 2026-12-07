@@ -525,6 +525,28 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
+                  settle:
+                    description: |-
+                      Settle makes automatic repair wait for a pull request head to settle
+                      and then repair findings, external threads and broken CI in one round.
+                      Unset, or with maxWait 0, repairs and reviews act on whatever has
+                      arrived, as before. Commands sent through the API skip settling.
+                    properties:
+                      maxWait:
+                        description: |-
+                          MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+                          settling off.
+                        type: string
+                      quietPeriod:
+                        description: QuietPeriod is how long a head must go without
+                          a new push. Defaults to 2m.
+                        type: string
+                      reviewerGrace:
+                        description: |-
+                          ReviewerGrace is how long after a push Orka waits for the allowlisted
+                          review bots to review the head. Defaults to 10m.
+                        type: string
+                    type: object
                   updateBranchStrategy:
                     default: merge
                     description: |-
@@ -900,7 +922,32 @@ spec:
                     - changed
                     - full
                     type: string
+                  unavailableExitCodes:
+                    description: |-
+                      UnavailableExitCodes lists exit codes that the validation image uses for
+                      environment failures, such as setup problems, stale caches or missing
+                      tools. A validation command that exits with one of these codes, or whose
+                      container is OOMKilled, ends as environment_failed and does not count
+                      against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+                      is reserved for the validation wrapper, and 128 and above encode signals,
+                      so none of them may be listed.
+                    items:
+                      format: int32
+                      maximum: 127
+                      minimum: 3
+                      type: integer
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
                 type: object
+                x-kubernetes-validations:
+                - message: unavailableExitCodes requires image
+                  rule: '!has(self.unavailableExitCodes) || size(self.unavailableExitCodes)
+                    == 0 || (has(self.image) && size(self.image) > 0)'
+                - message: unavailableExitCodes cannot include 125, which the validation
+                    wrapper reports as exit 1
+                  rule: '!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c,
+                    c == 125)'
             required:
             - repoURL
             type: object

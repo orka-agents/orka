@@ -600,6 +600,37 @@ type RepositoryMonitorRepairSpec struct {
 	// +kubebuilder:default=merge
 	// +optional
 	UpdateBranchStrategy string `json:"updateBranchStrategy,omitempty"`
+
+	// Settle makes automatic repair wait for a pull request head to settle
+	// and then repair findings, external threads and broken CI in one round.
+	// Unset, or with maxWait 0, repairs and reviews act on whatever has
+	// arrived, as before. Commands sent through the API skip settling.
+	// +optional
+	Settle *RepositoryMonitorRepairSettleSpec `json:"settle,omitempty"`
+}
+
+// RepositoryMonitorRepairSettleSpec configures when a pull request head has
+// settled. A head is settled when no new head has been pushed for QuietPeriod,
+// every check run and commit status on it has completed (not counting the
+// monitor's own readiness status), and every login in
+// spec.repair.externalComments.allowedBots has submitted a review on it or
+// ReviewerGrace has passed since the push. A head is also settled once MaxWait
+// has passed since the push, and Orka then goes ahead with whatever has
+// arrived. Reviews wait for the quiet period and reviewer grace, not for CI.
+type RepositoryMonitorRepairSettleSpec struct {
+	// QuietPeriod is how long a head must go without a new push. Defaults to 2m.
+	// +optional
+	QuietPeriod *metav1.Duration `json:"quietPeriod,omitempty"`
+
+	// ReviewerGrace is how long after a push Orka waits for the allowlisted
+	// review bots to review the head. Defaults to 10m.
+	// +optional
+	ReviewerGrace *metav1.Duration `json:"reviewerGrace,omitempty"`
+
+	// MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+	// settling off.
+	// +optional
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
 // RepositoryMonitorRepairExternalCommentsSpec configures trust-gated ingestion
@@ -693,6 +724,8 @@ type RepositoryMonitorPolicySpec struct {
 }
 
 // RepositoryMonitorValidationSpec configures isolated validation.
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || size(self.unavailableExitCodes) == 0 || (has(self.image) && size(self.image) > 0)",message="unavailableExitCodes requires image"
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c, c == 125)",message="unavailableExitCodes cannot include 125, which the validation wrapper reports as exit 1"
 type RepositoryMonitorValidationSpec struct {
 	// Image is the digest-pinned repository-specific container image used for validation.
 	// The reviewer chooses the validation command from the checked-out code.
@@ -714,6 +747,20 @@ type RepositoryMonitorValidationSpec struct {
 	// Deprecated: configure a digest-pinned image and let the reviewer select one command.
 	// +optional
 	Commands []string `json:"commands,omitempty"`
+
+	// UnavailableExitCodes lists exit codes that the validation image uses for
+	// environment failures, such as setup problems, stale caches or missing
+	// tools. A validation command that exits with one of these codes, or whose
+	// container is OOMKilled, ends as environment_failed and does not count
+	// against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+	// is reserved for the validation wrapper, and 128 and above encode signals,
+	// so none of them may be listed.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Minimum=3
+	// +kubebuilder:validation:items:Maximum=127
+	// +listType=set
+	// +optional
+	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
