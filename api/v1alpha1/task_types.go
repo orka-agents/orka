@@ -874,7 +874,7 @@ type TaskWorkloadExecutionOutcome struct {
 	Message string `json:"message,omitempty"`
 
 	// ExitCode is the exit code of the terminated worker container. It is
-	// recorded only for repository validation Tasks whose command executed.
+	// recorded only for repository validation Tasks whose command executed and failed.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=255
 	// +optional
@@ -882,7 +882,7 @@ type TaskWorkloadExecutionOutcome struct {
 
 	// TerminationReason is the kubelet's reason for the worker container's
 	// termination, for example OOMKilled or Error. It is recorded only for
-	// repository validation Tasks whose command executed.
+	// repository validation Tasks whose command executed and failed.
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9]*$`
 	// +optional

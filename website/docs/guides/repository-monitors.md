@@ -278,7 +278,7 @@ Validation fails closed when configured. A reviewer that does not call the tool,
 An executed validation command that exits non-zero ends in one of two states:
 
 - `failed`: the change broke validation. A `passed` review becomes `needs_changes`, and repair can address it.
-- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes. Readiness reports `Validation environment failed; the validation image needs attention.`
+- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes, with two bounded exceptions: when `spec.review.staleReviewTTL` is set it becomes eligible again after the TTL, and when `spec.review.exhaustive` is on a review that added findings can take up to two more passes, as for any head. Readiness reports `Validation environment failed; the validation image needs attention.`
 
 ```yaml
 spec:
@@ -287,7 +287,7 @@ spec:
     unavailableExitCodes: [3, 4]
 ```
 
-Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. Don't use 125: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. The validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
+Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. 125 can't be listed either: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. When the command executed and failed, the validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
 
 ## Review results
 

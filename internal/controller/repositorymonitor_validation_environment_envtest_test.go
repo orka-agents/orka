@@ -41,6 +41,8 @@ var _ = Describe("Validation environment failure schema", func() {
 		Entry("more than sixteen codes are refused", repositoryMonitorValidationTestImage,
 			[]int32{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, "spec.validation.unavailableExitCodes"),
 		Entry("codes without an image are refused", "", []int32{10}, "unavailableExitCodes requires image"),
+		Entry("the wrapper-reserved exit 125 is refused", repositoryMonitorValidationTestImage, []int32{10, 125}, "unavailableExitCodes cannot include 125"),
+		Entry("126 and 127 are accepted", repositoryMonitorValidationTestImage, []int32{126, 127}, ""),
 	)
 
 	DescribeTable("bounds the recorded worker termination",

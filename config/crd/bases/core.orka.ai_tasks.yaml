@@ -3090,7 +3090,7 @@ spec:
                   exitCode:
                     description: |-
                       ExitCode is the exit code of the terminated worker container. It is
-                      recorded only for repository validation Tasks whose command executed.
+                      recorded only for repository validation Tasks whose command executed and failed.
                     format: int32
                     maximum: 255
                     minimum: 0
@@ -3134,7 +3134,7 @@ spec:
                     description: |-
                       TerminationReason is the kubelet's reason for the worker container's
                       termination, for example OOMKilled or Error. It is recorded only for
-                      repository validation Tasks whose command executed.
+                      repository validation Tasks whose command executed and failed.
                     maxLength: 64
                     pattern: ^[A-Za-z][A-Za-z0-9]*$
                     type: string
