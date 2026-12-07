@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -119,9 +120,13 @@ func newMutationRecoveryFixture(t *testing.T, name string) *mutationRecoveryFixt
 }
 
 func ownedMarkerComment(databaseID int64, body string, viewerDidAuthor bool) map[string]any {
+	fullID := ""
+	if databaseID != 0 {
+		fullID = strconv.FormatInt(databaseID, 10)
+	}
 	return map[string]any{
 		"id":              "IC_node",
-		"databaseId":      databaseID,
+		"fullDatabaseId":  fullID,
 		"url":             "https://github.com/orka-agents/orka/issues/44#issuecomment-5005",
 		"body":            body,
 		"viewerDidAuthor": viewerDidAuthor,
@@ -229,6 +234,37 @@ func TestRepositoryMonitorAbandonedStatusCommentIgnoresForgedMarker(t *testing.T
 	}
 	if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "7001" {
 		t.Fatalf("mutation = (%q, %q), want succeeded with new comment 7001", got.Status, got.ExternalID)
+	}
+}
+
+func TestRepositoryMonitorAbandonedStatusCommentAdoptsIDBeyondInt32(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-large-id")
+	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
+	f.github.comments = []map[string]any{ownedMarkerComment(4294967301, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if got := f.mutation(t, mutationID); got.ExternalID != "4294967301" {
+		t.Fatalf("adopted comment ID = %q, want 4294967301", got.ExternalID)
+	}
+}
+
+func TestRepositoryMonitorAbandonedStatusCommentRefusesAdoptionWithoutUsableID(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-no-id")
+	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
+	f.github.comments = []map[string]any{ownedMarkerComment(0, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
+		t.Fatal("upsert succeeded without a usable comment ID")
+	}
+	if f.github.posts != 0 {
+		t.Fatalf("posted %d status comments, want 0", f.github.posts)
+	}
+	if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseFailed || got.ExternalID == "0" {
+		t.Fatalf("mutation = (%q, %q), want failed without ID 0", got.Status, got.ExternalID)
 	}
 }
 

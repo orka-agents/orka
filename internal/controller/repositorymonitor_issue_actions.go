@@ -2703,7 +2703,11 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorIssueStatusComment(c
 	if comment == nil {
 		return false, nil
 	}
-	item.StatusCommentID = strconv.FormatInt(comment.DatabaseID, 10)
+	commentID, parseErr := strconv.ParseInt(comment.FullDatabaseID, 10, 64)
+	if parseErr != nil || commentID <= 0 {
+		return false, r.failRepositoryMonitorGitHubMutation(ctx, monitor, mutation, fmt.Errorf("GitHub returned no usable ID for the existing status comment"))
+	}
+	item.StatusCommentID = strconv.FormatInt(commentID, 10)
 	item.StatusCommentURL = comment.URL
 	mutation.Status, mutation.Error = repositoryMonitorRunPhaseSucceeded, ""
 	mutation.ExternalID, mutation.GitHubURL = item.StatusCommentID, item.StatusCommentURL

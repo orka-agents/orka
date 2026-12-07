@@ -48,7 +48,7 @@ func repositoryMonitorMutationAttemptInFlight(r *RepositoryMonitorReconciler, mu
 
 type repositoryMonitorOwnedComment struct {
 	ID              string `json:"id"`
-	DatabaseID      int64  `json:"databaseId"`
+	FullDatabaseID  string `json:"fullDatabaseId"`
 	URL             string `json:"url"`
 	Body            string `json:"body"`
 	ViewerDidAuthor bool   `json:"viewerDidAuthor"`
@@ -86,7 +86,7 @@ func repositoryMonitorFindOwnedComment(marker string, fetch func(before string) 
 }
 
 func (r *RepositoryMonitorReconciler) findOwnedReviewThreadReply(ctx context.Context, token, threadID, marker string) (*repositoryMonitorOwnedComment, error) {
-	const query = `query($thread:ID!,$before:String) { node(id:$thread) { ... on PullRequestReviewThread { comments(last:100, before:$before) { nodes { id databaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
+	const query = `query($thread:ID!,$before:String) { node(id:$thread) { ... on PullRequestReviewThread { comments(last:100, before:$before) { nodes { id url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
 	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
 		var response struct {
 			Node *struct {
@@ -105,7 +105,7 @@ func (r *RepositoryMonitorReconciler) findOwnedReviewThreadReply(ctx context.Con
 }
 
 func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context, token, owner, repository string, number int64, marker string) (*repositoryMonitorOwnedComment, error) {
-	const query = `query($owner:String!,$name:String!,$number:Int!,$before:String) { repository(owner:$owner,name:$name) { issue(number:$number) { comments(last:100, before:$before) { nodes { id databaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
+	const query = `query($owner:String!,$name:String!,$number:Int!,$before:String) { repository(owner:$owner,name:$name) { issue(number:$number) { comments(last:100, before:$before) { nodes { id fullDatabaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
 	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
 		var response struct {
 			Repository *struct {
