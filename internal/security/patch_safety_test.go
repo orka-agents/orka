@@ -181,6 +181,17 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 		t.Fatalf("CheckSecurityPatchDiffSafety(disjoint additions) = %#v, want 0 violations", got)
 	}
 
+	separateCallsNotFalsePositiveDiff := `diff --git a/pkg/app.py b/pkg/app.py
+--- a/pkg/app.py
++++ b/pkg/app.py
+@@ -1,1 +1,3 @@
++subprocess.run(["git", "status"], shell=False)
++configure(shell=True)
+`
+	if got := CheckSecurityPatchDiffSafety(separateCallsNotFalsePositiveDiff); len(got) != 0 {
+		t.Fatalf("CheckSecurityPatchDiffSafety(separate calls) = %#v, want 0 violations", got)
+	}
+
 	removedLineDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
 --- a/internal/api/handler.go
 +++ b/internal/api/handler.go
