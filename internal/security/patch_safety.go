@@ -30,8 +30,8 @@ const (
 )
 
 var (
-	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
-	execCommandPattern         = regexp.MustCompile(`\bexec\.Command\s*\(`)
+	subprocessCallStartPattern = regexp.MustCompile(`\b(?:subprocess\.(?:Popen|run|call|check_output|check_call)|asyncio\.create_subprocess_exec)\s*\(`)
+	execCommandPattern         = regexp.MustCompile(`\b(?:exec\.Command|syscall\.Exec)\s*\(`)
 	execCommandContextPattern  = regexp.MustCompile(`\bexec\.CommandContext\s*\(`)
 	nodeSpawnPattern           = regexp.MustCompile(`\b(?:child_process\.)?(?:spawn|spawnSync|execFile|execFileSync)\s*\(`)
 	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
@@ -234,6 +234,9 @@ func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 		if callEnd <= loc[0] {
 			continue
 		}
+		if !spanOverlapsAny(loc[0], callEnd, addedSpans) {
+			continue
+		}
 		argsEnd := callEnd
 		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
 			argsEnd--
@@ -242,9 +245,10 @@ func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 		if !hasTruthyPythonShellKeyword(argsText) && !hasPythonShellExecutableArg(argsText) {
 			continue
 		}
-		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
-			return text[loc[0]:callEnd]
+		if !isOutsideStringOrComment(text, loc[0], true) {
+			continue
 		}
+		return text[loc[0]:callEnd]
 	}
 	return ""
 }
@@ -468,6 +472,9 @@ func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regex
 		if callEnd <= loc[0] {
 			continue
 		}
+		if !spanOverlapsAny(loc[0], callEnd, addedSpans) {
+			continue
+		}
 		argsEnd := callEnd
 		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
 			argsEnd--
@@ -477,9 +484,10 @@ func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regex
 		if !isGoShellExecutableLiteral(cleanedArg) {
 			continue
 		}
-		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
-			return text[loc[0]:callEnd]
+		if !isOutsideStringOrComment(text, loc[0], false) {
+			continue
 		}
+		return text[loc[0]:callEnd]
 	}
 	return ""
 }

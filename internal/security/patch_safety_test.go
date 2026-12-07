@@ -296,6 +296,28 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			name: "javascript .test.js regression test exempted",
 			diff: "diff --git a/src/run.test.js b/src/run.test.js\n--- a/src/run.test.js\n+++ b/src/run.test.js\n@@ -1,1 +1,2 @@\n+execSync('echo ok')\n",
 		},
+		{
+			name: "subprocess example inside python string literal allowed",
+			diff: "diff --git a/pkg/docs.py b/pkg/docs.py\n--- a/pkg/docs.py\n+++ b/pkg/docs.py\n@@ -1,1 +1,2 @@\n+example = 'subprocess.run(cmd, shell=True)'\n",
+		},
+		{
+			name:     "asyncio.create_subprocess_exec with sh blocked",
+			diff:     "diff --git a/pkg/runner.py b/pkg/runner.py\n--- a/pkg/runner.py\n+++ b/pkg/runner.py\n@@ -1,1 +1,2 @@\n+await asyncio.create_subprocess_exec('sh', '-c', user_input)\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "pkg/runner.py",
+		},
+		{
+			name:     "go syscall.Exec with /bin/sh blocked",
+			diff:     "diff --git a/pkg/run.go b/pkg/run.go\n--- a/pkg/run.go\n+++ b/pkg/run.go\n@@ -1,1 +1,2 @@\n+syscall.Exec(\"/bin/sh\", []string{\"sh\", \"-c\", userInput}, os.Environ())\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "pkg/run.go",
+		},
+		{
+			name:     "js template interpolation with quoted brace before execSync blocked",
+			diff:     "diff --git a/src/run.js b/src/run.js\n--- a/src/run.js\n+++ b/src/run.js\n@@ -1,1 +1,2 @@\n+const out = `${('}', child_process.execSync(input))}`\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.js",
+		},
 	}
 
 	for _, tc := range cases {
