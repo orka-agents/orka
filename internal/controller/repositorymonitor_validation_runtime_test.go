@@ -884,12 +884,22 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 		workerUnavailable bool
 		workerEvicted     bool
 		workerTimedOut    bool
+		workerExitCode    int32
+		workerReason      string
 		wantExecutionInfo bool
+		wantExitCode      *int32
+		wantReason        string
+		wantMessage       string
 	}{
 		{name: "command materializer failure remains unavailable"},
 		{name: "wrapper startup failure remains unavailable", workerUnavailable: true},
+		{name: "wrapper start error remains unavailable", workerFailed: true, workerExitCode: 1, workerReason: "StartError"},
 		{name: "evicted worker remains unavailable", workerEvicted: true},
-		{name: "validation command failure records execution", workerFailed: true, wantExecutionInfo: true},
+		{name: "validation command failure records execution", workerFailed: true, wantExecutionInfo: true, wantExitCode: new(int32(1)), wantReason: "Error"},
+		{name: "validation command exit 10 records exit code and reason", workerFailed: true, workerExitCode: 10, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(10)), wantReason: "Error"},
+		{name: "validation OOMKilled records exit code and reason", workerFailed: true, workerExitCode: 137, workerReason: "OOMKilled", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "OOMKilled", wantMessage: "validation container OOMKilled (memory limit "},
+		{name: "validation SIGKILL without OOMKilled is not reported as OOM", workerFailed: true, workerExitCode: 137, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "Error", wantMessage: "job failed: container exited with code 137 (reason=Error)"},
+		{name: "unrepresentable termination is omitted", workerFailed: true, workerExitCode: -1, workerReason: "Bad Reason", wantExecutionInfo: true},
 		{name: "validation command timeout records execution", workerTimedOut: true, wantExecutionInfo: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -928,7 +938,13 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 					{Name: repositoryMonitorValidationNetworkGateContainer, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}},
 				}
 				if tt.workerFailed || tt.workerUnavailable || tt.workerEvicted {
-					exitCode := int32(1)
+					exitCode, reason := int32(1), "Error"
+					if tt.workerExitCode != 0 {
+						exitCode = tt.workerExitCode
+					}
+					if tt.workerReason != "" {
+						reason = tt.workerReason
+					}
 					if tt.workerUnavailable {
 						exitCode = int32(workerenv.RepositoryValidationUnavailableExitCode)
 					}
@@ -939,7 +955,7 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 					pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
 						Name: "worker",
 						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-							ExitCode: exitCode, Reason: "Error", StartedAt: startedAt,
+							ExitCode: exitCode, Reason: reason, StartedAt: startedAt,
 						}},
 					}}
 				} else {
@@ -987,6 +1003,14 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 			}
 			if got := updated.Status.ExecutionOutcome != nil; got != tt.wantExecutionInfo {
 				t.Fatalf("execution outcome = %#v, presence = %v, want %v", updated.Status.ExecutionOutcome, got, tt.wantExecutionInfo)
+			}
+			if outcome := updated.Status.ExecutionOutcome; outcome != nil {
+				if !reflect.DeepEqual(outcome.ExitCode, tt.wantExitCode) || outcome.TerminationReason != tt.wantReason {
+					t.Fatalf("execution outcome exit code/reason = %v/%q, want %v/%q", outcome.ExitCode, outcome.TerminationReason, tt.wantExitCode, tt.wantReason)
+				}
+			}
+			if tt.wantMessage != "" && !strings.HasPrefix(updated.Status.Message, tt.wantMessage) {
+				t.Fatalf("message = %q, want prefix %q", updated.Status.Message, tt.wantMessage)
 			}
 		})
 	}
