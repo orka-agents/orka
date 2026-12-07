@@ -1357,5 +1357,5 @@ func repositoryMonitorHTTPClient(r *RepositoryMonitorReconciler) *http.Client {
 	if r != nil && r.HTTPClient != nil {
 		return r.HTTPClient
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{Timeout: repositoryMonitorGitHubRequestTimeout}
 }

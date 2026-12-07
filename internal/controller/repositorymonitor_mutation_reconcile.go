@@ -1,0 +1,139 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+const (
+	repositoryMonitorGitHubRequestTimeout       = 30 * time.Second
+	repositoryMonitorGitHubCallAttempts         = 1
+	repositoryMonitorMarkerLookupMaxPages       = 5
+	repositoryMonitorMutationGraceMargin        = 30 * time.Second
+	repositoryMonitorIssueStatusCreateOperation = "create_comment"
+
+	repositoryMonitorGraphQLThreadVariable = "thread"
+	repositoryMonitorGraphQLBeforeVariable = "before"
+)
+
+var errRepositoryMonitorMarkerLookupTruncated = errors.New("GitHub comment lookup reached its page limit before the marker was found")
+
+func repositoryMonitorMutationGraceWindow(r *RepositoryMonitorReconciler) time.Duration {
+	timeout := repositoryMonitorHTTPClient(r).Timeout
+	if timeout <= 0 {
+		timeout = repositoryMonitorGitHubRequestTimeout
+	}
+	calls := (repositoryMonitorMarkerLookupMaxPages + 1) * repositoryMonitorGitHubCallAttempts
+	return time.Duration(calls)*timeout + repositoryMonitorMutationGraceMargin
+}
+
+func repositoryMonitorMutationAttemptInFlight(r *RepositoryMonitorReconciler, mutation *store.GitHubMutationRecord, now time.Time) bool {
+	started := mutation.CreatedAt
+	if mutation.PendingAt != nil {
+		started = *mutation.PendingAt
+	}
+	if started.IsZero() {
+		return false
+	}
+	return now.Sub(started) < repositoryMonitorMutationGraceWindow(r)
+}
+
+type repositoryMonitorOwnedComment struct {
+	ID              string `json:"id"`
+	DatabaseID      int64  `json:"databaseId"`
+	URL             string `json:"url"`
+	Body            string `json:"body"`
+	ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+}
+
+type repositoryMonitorOwnedCommentPage struct {
+	Nodes    []repositoryMonitorOwnedComment `json:"nodes"`
+	PageInfo struct {
+		HasPreviousPage bool   `json:"hasPreviousPage"`
+		StartCursor     string `json:"startCursor"`
+	} `json:"pageInfo"`
+}
+
+func repositoryMonitorFindOwnedComment(marker string, fetch func(before string) (repositoryMonitorOwnedCommentPage, error)) (*repositoryMonitorOwnedComment, error) {
+	before := ""
+	for range repositoryMonitorMarkerLookupMaxPages {
+		page, err := fetch(before)
+		if err != nil {
+			return nil, err
+		}
+		for i := len(page.Nodes) - 1; i >= 0; i-- {
+			if page.Nodes[i].ViewerDidAuthor && strings.Contains(page.Nodes[i].Body, marker) {
+				return &page.Nodes[i], nil
+			}
+		}
+		if !page.PageInfo.HasPreviousPage {
+			return nil, nil
+		}
+		if page.PageInfo.StartCursor == "" {
+			return nil, errRepositoryMonitorMarkerLookupTruncated
+		}
+		before = page.PageInfo.StartCursor
+	}
+	return nil, errRepositoryMonitorMarkerLookupTruncated
+}
+
+func (r *RepositoryMonitorReconciler) findOwnedReviewThreadReply(ctx context.Context, token, threadID, marker string) (*repositoryMonitorOwnedComment, error) {
+	const query = `query($thread:ID!,$before:String) { node(id:$thread) { ... on PullRequestReviewThread { comments(last:100, before:$before) { nodes { id databaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
+	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
+		var response struct {
+			Node *struct {
+				Comments repositoryMonitorOwnedCommentPage `json:"comments"`
+			} `json:"node"`
+		}
+		variables := map[string]any{repositoryMonitorGraphQLThreadVariable: threadID, repositoryMonitorGraphQLBeforeVariable: repositoryMonitorNilIfEmpty(before)}
+		if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, variables, &response); err != nil {
+			return repositoryMonitorOwnedCommentPage{}, err
+		}
+		if response.Node == nil {
+			return repositoryMonitorOwnedCommentPage{}, fmt.Errorf("GitHub review thread %s was not found", threadID)
+		}
+		return response.Node.Comments, nil
+	})
+}
+
+func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context, token, owner, repository string, number int64, marker string) (*repositoryMonitorOwnedComment, error) {
+	const query = `query($owner:String!,$name:String!,$number:Int!,$before:String) { repository(owner:$owner,name:$name) { issue(number:$number) { comments(last:100, before:$before) { nodes { id databaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
+	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
+		var response struct {
+			Repository *struct {
+				Issue *struct {
+					Comments repositoryMonitorOwnedCommentPage `json:"comments"`
+				} `json:"issue"`
+			} `json:"repository"`
+		}
+		variables := map[string]any{repositoryMonitorGraphQLOwnerVariable: owner, repositoryMonitorGraphQLNameVariable: repository, "number": number, repositoryMonitorGraphQLBeforeVariable: repositoryMonitorNilIfEmpty(before)}
+		if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, variables, &response); err != nil {
+			return repositoryMonitorOwnedCommentPage{}, err
+		}
+		if response.Repository == nil || response.Repository.Issue == nil {
+			return repositoryMonitorOwnedCommentPage{}, fmt.Errorf("GitHub issue %s/%s#%d was not found", owner, repository, number)
+		}
+		return response.Repository.Issue.Comments, nil
+	})
+}
+
+func repositoryMonitorNilIfEmpty(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func (r *RepositoryMonitorReconciler) failRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, cause error) error {
+	mutation.Status, mutation.Error = repositoryMonitorRunPhaseFailed, cause.Error()
+	if auditErr := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); auditErr != nil {
+		return errors.Join(cause, auditErr)
+	}
+	return cause
+}

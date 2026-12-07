@@ -237,22 +237,30 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) beginRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord) (*store.GitHubMutationRecord, error) {
+func (r *RepositoryMonitorReconciler) beginRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord) (*store.GitHubMutationRecord, bool, error) {
 	existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutation.ID)
+	now := time.Now()
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		mutation.Status = repositoryMonitorAutomergeStateStarted
+		mutation.PendingAt = &now
 		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return mutation, nil
+		return mutation, false, nil
 	case err != nil:
-		return nil, err
-	case existing.Status == repositoryMonitorAutomergeStateStarted:
-		return nil, store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID)
-	default:
-		return existing, nil
+		return nil, false, err
+	case existing.Status == repositoryMonitorRunPhaseSucceeded:
+		return existing, false, nil
+	case existing.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, existing, now):
+		return nil, false, store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID)
 	}
+	existing.Status = repositoryMonitorAutomergeStateStarted
+	existing.PendingAt = &now
+	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, existing); err != nil {
+		return nil, false, err
+	}
+	return existing, true, nil
 }
 
 func repositoryMonitorDuplicateCreate(err error) bool {

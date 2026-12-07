@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/orka-agents/orka/internal/store"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
@@ -125,6 +126,7 @@ func TestRepositoryMonitorIssueStatusCommentDefersStartedMutation(t *testing.T) 
 	db := setupControllerSQLiteStore(t)
 	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
 	record := &store.ActionRecord{ID: "plan-44", CommandEventID: "cmd-plan", ActionKind: repositoryMonitorIssueActionPlan}
+	startedAt := time.Now()
 	existing := &store.GitHubMutationRecord{
 		ID:               "ghmut-" + repositoryMonitorShortHash(record.ID+"|create_comment"),
 		MonitorNamespace: monitor.Namespace,
@@ -134,6 +136,7 @@ func TestRepositoryMonitorIssueStatusCommentDefersStartedMutation(t *testing.T) 
 		TargetKind:       item.Kind,
 		TargetNumber:     item.Number,
 		Status:           repositoryMonitorAutomergeStateStarted,
+		PendingAt:        &startedAt,
 	}
 	transport := controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
 		t.Errorf("unexpected duplicate GitHub request: %s %s", req.Method, req.URL.Path)
