@@ -2599,7 +2599,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	recreating := ctx.Value(repositoryMonitorRecreateStatusCommentKey{}) != nil
+	deletedCommentID, recreating := ctx.Value(repositoryMonitorRecreateStatusCommentKey{}).(string)
 	if strings.TrimSpace(item.StatusCommentID) == "" && !recreating {
 		unsettled, err := r.repositoryMonitorIssueStatusCreateUnsettled(ctx, monitor, item.Number)
 		if err != nil {
@@ -2627,7 +2627,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	}
 	mutationKey := record.ID + "|" + operation
 	if recreating {
-		mutationKey += "|recreate"
+		mutationKey += "|recreate|" + deletedCommentID
 	}
 	mutationID := "ghmut-" + repositoryMonitorShortHash(mutationKey)
 	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, CommandEventID: record.CommandEventID, Operation: operation, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, Reason: "issue_status_comment"})
@@ -2666,12 +2666,13 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 		if method == http.MethodPatch && resp.StatusCode == http.StatusNotFound {
+			deletedID := item.StatusCommentID
 			item.StatusCommentID = ""
 			item.StatusCommentURL = ""
 			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 				return err
 			}
-			return r.upsertRepositoryMonitorIssueStatusComment(context.WithValue(ctx, repositoryMonitorRecreateStatusCommentKey{}, true), monitor, item, record)
+			return r.upsertRepositoryMonitorIssueStatusComment(context.WithValue(ctx, repositoryMonitorRecreateStatusCommentKey{}, deletedID), monitor, item, record)
 		}
 		return &repositoryMonitorGitHubAPIError{Operation: operation, StatusCode: resp.StatusCode, Body: string(respBody)}
 	}

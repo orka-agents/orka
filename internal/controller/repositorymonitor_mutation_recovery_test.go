@@ -442,6 +442,27 @@ func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t 
 	}
 }
 
+func TestRepositoryMonitorStatusCommentRecreatesAgainWhenRecreatedCommentIsAlsoDeleted(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "deleted-twice")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	item.StatusCommentID = "111"
+	f.github.patchStatus = http.StatusNotFound
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("first upsert error = %v", err)
+	}
+	if item.StatusCommentID != "7001" || f.github.posts != 1 {
+		t.Fatalf("after first deletion: comment ID = %q, posts = %d, want 7001 and 1", item.StatusCommentID, f.github.posts)
+	}
+	item.StatusCommentID = "7001"
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("second upsert error = %v", err)
+	}
+	if f.github.posts != 2 {
+		t.Fatalf("posts = %d, want the comment recreated again after a second deletion", f.github.posts)
+	}
+}
+
 func TestRepositoryMonitorStatusCommentAdoptionLeavesInFlightCreateAlone(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "adopt-in-flight-sibling")
 	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
