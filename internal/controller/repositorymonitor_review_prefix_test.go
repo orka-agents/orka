@@ -17,6 +17,33 @@ func repositoryMonitorReviewPromptPrefix(t *testing.T, prompt string) string {
 	return prefix
 }
 
+func TestRepositoryMonitorReviewPromptReserveTrimGatesPassedVerdict(t *testing.T) {
+	t.Parallel()
+	monitor := repositoryMonitorInventoryTestMonitor()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "head"}
+	pairs := strings.Repeat("-"+strings.Repeat("a", 58)+"\n+"+strings.Repeat("b", 58)+"\n", 480)
+	patch := "@@ -1,480 +1,480 @@\n" + pairs
+	files := make([]repositoryMonitorPullRequestFileResponse, 0, 12)
+	for i := range 12 {
+		files = append(files, repositoryMonitorPullRequestFileResponse{Filename: fmt.Sprintf("f%02d.go", i), Status: "modified", Additions: 480, Deletions: 480, Patch: patch})
+	}
+	reviewContext := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	if size := repositoryMonitorReviewContextEncodedSize(reviewContext); size <= repositoryMonitorReviewContextMaxBytes-repositoryMonitorReviewPrefixReserveBytes || size > repositoryMonitorReviewContextMaxBytes {
+		t.Fatalf("fixture context is %d bytes, want it between the reserved and the full budget", size)
+	}
+	if reviewContext.Truncated.Bytes || reviewContext.Truncated.Files {
+		t.Fatalf("fixture context is already truncated: %+v", reviewContext.Truncated)
+	}
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, reviewContext, repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull})
+	embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok || !embedded.Truncated.Bytes {
+		t.Fatalf("reserve did not trim the context: ok=%v truncated=%+v", ok, embedded.Truncated)
+	}
+	if reason := repositoryMonitorReviewVerdictGateReason(prompt, repositoryMonitorReviewVerdictPassed); reason == "" {
+		t.Fatal("a passed verdict is not gated although the reserve dropped modified-file patches")
+	}
+}
+
 func TestRepositoryMonitorReviewPromptPrefixStableAcrossTasksOnSameHead(t *testing.T) {
 	t.Parallel()
 	monitor := repositoryMonitorInventoryTestMonitor()
