@@ -2,10 +2,15 @@ package controller
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -88,6 +93,52 @@ func TestValidateAgentRejectsToolOutputTokenLimitOutsideBuiltInRuntimes(t *testi
 			if err == nil || !strings.Contains(err.Error(), "toolOutputTokenLimit") {
 				t.Fatalf("validateAgent() error = %v, want toolOutputTokenLimit rejection", err)
 			}
+		})
+	}
+}
+
+func TestACPDispatcherGatesToolOutputTokenLimitOnSupervisorCapability(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		advertise bool
+		taskUID   types.UID
+	}{
+		{name: "tool-limit-unsupported", advertise: false, taskUID: "77777777-7777-7777-7777-777777777781"},
+		{name: "tool-limit-supported", advertise: true, taskUID: "77777777-7777-7777-7777-777777777782"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var creates atomic.Int32
+			limit := int32(2048)
+			fixture := newTaskScopedCreateConflictFixtureForAgent(t, ctx, tt.name, tt.taskUID, corev1alpha1.AgentRuntimeCodex,
+				[]func(*corev1alpha1.Agent){func(agent *corev1alpha1.Agent) { agent.Spec.Model.ToolOutputTokenLimit = &limit }},
+				func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, _ *client.Client) *httptest.Server {
+					return newDispatcherRuntimeServerWithOptions(t, profile, digest, dispatcherRuntimeServerOptions{
+						toolOutputTokenLimit: tt.advertise,
+					}, func(request harnessv2.CreateRuntimeSessionRequest) {
+						creates.Add(1)
+						require.NotNil(t, request.AgentConfiguration)
+						require.Equal(t, limit, request.AgentConfiguration.ToolOutputTokenLimit)
+					})
+				})
+			defer fixture.stop()
+
+			reserved, target, err := fixture.dispatcher.reserveTask(ctx, fixture.task)
+			require.NoError(t, err)
+			require.NotNil(t, reserved)
+			_ = fixture.dispatcher.executeReservedTask(ctx, reserved, target)
+
+			current := fixture.currentTask(t, ctx)
+			if tt.advertise {
+				require.GreaterOrEqual(t, creates.Load(), int32(1), "a supervisor that advertises the capability must receive the RuntimeSession")
+				return
+			}
+			require.Equal(t, corev1alpha1.TaskExecutionStateReserved, current.Status.Execution.State)
+			require.Contains(t, current.Status.Execution.Message, string(acpReservedRetrySessionConfiguration))
+			require.Zero(t, creates.Load(), "a gated turn must not create a RuntimeSession")
 		})
 	}
 }
