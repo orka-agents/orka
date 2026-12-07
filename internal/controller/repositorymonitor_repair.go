@@ -166,7 +166,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationAttemptCo
 			record := &records[i]
 			if record.CreatedAt.Before(*job.CompletedAt) ||
 				strings.TrimSpace(record.ValidationImage) != strings.TrimSpace(monitor.Spec.Validation.Image) ||
-				strings.TrimSpace(record.ValidationStatus) == "" {
+				strings.TrimSpace(record.ValidationStatus) == "" ||
+				strings.TrimSpace(record.ValidationStatus) == repositoryMonitorValidationStatusEnvFailed {
 				continue
 			}
 			attempts++
@@ -1376,6 +1377,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairTaskInput(ctx conte
 		if repositoryMonitorRepairPromptForAttempt(stored, intent, pr.HeadSHA) {
 			return nil, stored, nil
 		}
+		if _, settling := repositoryMonitorSettleConfigFor(monitor); settling && intent == repositoryMonitorCommandIntentFix {
+			if input := r.buildRepositoryMonitorRepairCIInput(ctx, monitor, repo, pr); len(input.FailingChecks) > 0 {
+				return &input, "", nil
+			}
+		}
 		return nil, "", nil
 	}
 	if stored != "" {
@@ -1553,6 +1559,11 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(c
 		}
 		payload["failingCheckEvidence"] = ciInput.Evidence
 		payload["failingCheckEvidenceDigest"] = ciInput.digest()
+	}
+	if intent != repositoryMonitorCommandIntentUpdateBranch {
+		if state, enabled, err := r.repositoryMonitorSettleStateFor(ctx, monitor, pr, true); err == nil && enabled && len(state.pendingChecks) > 0 {
+			payload["pendingChecks"] = boundRepositoryMonitorCheckNames(state.pendingChecks)
+		}
 	}
 	hasExternalThreads := false
 	if intent == repositoryMonitorCommandIntentFix && repositoryMonitorExternalCommentsEnabled(monitor) {
