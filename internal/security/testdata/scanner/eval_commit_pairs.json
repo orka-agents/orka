@@ -1,0 +1,129 @@
+{
+  "pairs": [
+    {
+      "id": "go-archive-path-traversal",
+      "repository": "https://github.com/orka-agents/eval-fixture-go",
+      "language": "go",
+      "vulnerableCommit": "1111111111111111111111111111111111111111",
+      "fixedCommit": "2222222222222222222222222222222222222222",
+      "expectedFilePath": "internal/archive/extract.go",
+      "expectedCategories": ["path_traversal", "zip_slip"],
+      "minSeverity": "high",
+      "requireValidatedMatch": true
+    },
+    {
+      "id": "rust-guest-memory-bounds",
+      "repository": "https://github.com/orka-agents/eval-fixture-rust",
+      "language": "rust",
+      "vulnerableCommit": "3333333333333333333333333333333333333333",
+      "fixedCommit": "4444444444444444444444444444444444444444",
+      "expectedFilePath": "src/hyperlight_host/src/mem/layout.rs",
+      "expectedCategories": ["out_of_bounds", "memory_safety", "integer_overflow"],
+      "minSeverity": "high",
+      "requireValidatedMatch": true
+    },
+    {
+      "id": "ts-authz-bypass",
+      "repository": "https://github.com/orka-agents/eval-fixture-ts",
+      "language": "typescript",
+      "vulnerableCommit": "5555555555555555555555555555555555555555",
+      "fixedCommit": "6666666666666666666666666666666666666666",
+      "expectedFilePath": "src/api/tenant.ts",
+      "expectedCategories": ["auth_bypass", "authorization"],
+      "minSeverity": "high",
+      "requireValidatedMatch": true
+    }
+  ],
+  "records": [
+    {
+      "caseId": "go-archive-path-traversal",
+      "commitSHA": "1111111111111111111111111111111111111111",
+      "runPhase": "succeeded",
+      "costUSD": 0.42,
+      "findings": [
+        {
+          "id": "fnd-go-1",
+          "title": "Archive extraction allows path traversal outside target root",
+          "category": "path_traversal",
+          "severity": "high",
+          "filePath": "internal/archive/extract.go",
+          "line": 44,
+          "state": "open",
+          "validationStatus": "validated",
+          "verificationClass": "poc_verified"
+        }
+      ]
+    },
+    {
+      "caseId": "go-archive-path-traversal",
+      "commitSHA": "2222222222222222222222222222222222222222",
+      "runPhase": "succeeded",
+      "costUSD": 0.31,
+      "findings": []
+    },
+    {
+      "caseId": "rust-guest-memory-bounds",
+      "commitSHA": "3333333333333333333333333333333333333333",
+      "runPhase": "succeeded",
+      "costUSD": 0.65,
+      "findings": [
+        {
+          "id": "fnd-rust-1",
+          "title": "Guest memory layout offset arithmetic integer overflow",
+          "category": "integer_overflow",
+          "severity": "critical",
+          "filePath": "src/hyperlight_host/src/mem/layout.rs",
+          "line": 128,
+          "state": "open",
+          "validationStatus": "validated",
+          "verificationClass": "source_reviewed"
+        }
+      ]
+    },
+    {
+      "caseId": "rust-guest-memory-bounds",
+      "commitSHA": "4444444444444444444444444444444444444444",
+      "runPhase": "succeeded",
+      "costUSD": 0.28,
+      "findings": [
+        {
+          "id": "fnd-rust-fixed-dismissed",
+          "title": "Potential integer overflow in layout",
+          "category": "integer_overflow",
+          "severity": "high",
+          "filePath": "src/hyperlight_host/src/mem/layout.rs",
+          "line": 128,
+          "state": "open",
+          "validationStatus": "failed",
+          "verificationClass": "poc_failed"
+        }
+      ]
+    },
+    {
+      "caseId": "ts-authz-bypass",
+      "commitSHA": "5555555555555555555555555555555555555555",
+      "runPhase": "succeeded",
+      "costUSD": 0.35,
+      "findings": [
+        {
+          "id": "fnd-ts-1",
+          "title": "Missing tenant authorization check",
+          "category": "auth_bypass",
+          "severity": "high",
+          "filePath": "src/api/tenant.ts",
+          "line": 71,
+          "state": "open",
+          "validationStatus": "validated",
+          "verificationClass": "source_reviewed"
+        }
+      ]
+    },
+    {
+      "caseId": "ts-authz-bypass",
+      "commitSHA": "6666666666666666666666666666666666666666",
+      "runPhase": "succeeded",
+      "costUSD": 0.29,
+      "findings": []
+    }
+  ]
+}

@@ -4176,6 +4176,21 @@ func (in *RepositoryMonitorReviewSpec) DeepCopyInto(out *RepositoryMonitorReview
 		*out = new(int32)
 		**out = **in
 	}
+	if in.MaxFailedAttempts != nil {
+		in, out := &in.MaxFailedAttempts, &out.MaxFailedAttempts
+		*out = new(int32)
+		**out = **in
+	}
+	if in.FailedAttemptBackoff != nil {
+		in, out := &in.FailedAttemptBackoff, &out.FailedAttemptBackoff
+		*out = new(v1.Duration)
+		**out = **in
+	}
+	if in.MaxFailedAttemptBackoff != nil {
+		in, out := &in.MaxFailedAttemptBackoff, &out.MaxFailedAttemptBackoff
+		*out = new(v1.Duration)
+		**out = **in
+	}
 	if in.StaleReviewTTL != nil {
 		in, out := &in.StaleReviewTTL, &out.StaleReviewTTL
 		*out = new(v1.Duration)
