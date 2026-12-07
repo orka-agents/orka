@@ -121,3 +121,23 @@ func TestMCPProxyKeepsUndeclaredBrokerFailuresAsRPCErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPProxyReportsInvalidBrokerResponsesAsOutcomeUnknown(t *testing.T) {
+	broker := MCPBrokerFunc(func(_ context.Context, request harnessv2.MCPBrokerCallRequest) (harnessv2.MCPBrokerCallResponse, error) {
+		return harnessv2.MCPBrokerCallResponse{Protocol: harnessv2.ProtocolVersion, CallID: "other-call", Result: json.RawMessage(`{"ok":true}`)}, nil
+	})
+	session, endpoint := newTestMCPProxySession(t, broker, false)
+	now := time.Now().UTC()
+	authorization, lease := testMCPAuthorization(t, session.fence, now, false)
+	if err := session.activate(t.Context(), authorization, lease, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.markRunning(authorization.PromptID, now); err != nil {
+		t.Fatal(err)
+	}
+	failed := decodeMCPResponse(t, doMCPRequest(t, endpoint, "credential", `{"jsonrpc":"2.0","id":"invalid","method":"tools/call","params":{"name":"lookup","arguments":{}}}`))
+	if failed.Error == nil || failed.Error.Code != -32002 ||
+		!strings.Contains(failed.Error.Message, string(harnessv2.MCPBrokerErrorInvalidResponse)) || !strings.Contains(failed.Error.Message, "may have run") {
+		t.Fatalf("invalid broker response = %#v, want -32002 naming broker_invalid_response with an outcome-unknown warning", failed)
+	}
+}

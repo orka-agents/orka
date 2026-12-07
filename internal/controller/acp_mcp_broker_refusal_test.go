@@ -210,6 +210,7 @@ func TestACPMCPBrokerRecordsRunValidationRefusals(t *testing.T) {
 		result     string
 		wantCode   string
 		wantReason string
+		execErr    bool
 	}{
 		{name: "broker refusal", tool: tools.RunValidationToolName, prompt: false,
 			wantCode: string(harnessv2.MCPBrokerErrorPromptInactive), wantReason: "no longer active"},
@@ -219,6 +220,7 @@ func TestACPMCPBrokerRecordsRunValidationRefusals(t *testing.T) {
 		{name: "validation started", tool: tools.RunValidationToolName, prompt: true,
 			result: `{"success":true,"data":{"task":"child"}}`},
 		{name: "other tool refusal", tool: acpMCPTestToolName, prompt: false},
+		{name: "outcome unknown after execution", tool: tools.RunValidationToolName, prompt: true, execErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,12 +245,18 @@ func TestACPMCPBrokerRecordsRunValidationRefusals(t *testing.T) {
 					return nil
 				}),
 				Executor: ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
+					if tc.execErr {
+						return nil, errors.New("validation task create timed out")
+					}
 					return json.RawMessage(tc.result), nil
 				}),
 				Effects: effects, ValidationRefusals: effects, ValidationReader: reader,
 			}
 
-			performMCPBrokerCall(t, broker, request, bearer, capability)
+			response := performMCPBrokerCall(t, broker, request, bearer, capability)
+			if tc.execErr && decodeACPMCPBrokerErrorCode(t, response) != harnessv2.MCPBrokerErrorToolExecutionFailed {
+				t.Fatalf("execution failure response = %d %s", response.Code, response.Body.String())
+			}
 			refusal, err := tools.FindRepositoryValidationRefusal(context.Background(), effects, request.Namespace, tools.RepositoryValidationTaskName(reviewTask), string(reviewTask.UID))
 			if err != nil {
 				t.Fatal(err)

@@ -90,8 +90,10 @@ func (b *ACPMCPBroker) observeOutcome(ctx context.Context, outcome *acpMCPBroker
 	}
 	var code, reason string
 	switch {
-	case outcome.code != "":
+	case outcome.code != "" && outcome.code.BeforeExecution():
 		code, reason = string(outcome.code), outcome.code.Reason()
+	case outcome.code != "":
+		return
 	case outcome.response != nil && outcome.response.IsError:
 		code, reason = tools.RunValidationRefusalFromResult(outcome.response.Result)
 	default:

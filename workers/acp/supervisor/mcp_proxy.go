@@ -494,14 +494,14 @@ func (s *mcpProxySession) handleToolCall(w http.ResponseWriter, r *http.Request,
 		case errors.Is(err, errMCPCallNotAuthorized):
 			writeMCPRPCError(w, rpc.ID, -32001, "MCP tool call is not authorized")
 		case errors.Is(err, errMCPBrokerInvalidResponse):
-			writeMCPRPCError(w, rpc.ID, -32002, "MCP broker returned an invalid response")
+			writeMCPRPCError(w, rpc.ID, -32002, mcpBrokerOutcomeUnknownMessage(harnessv2.MCPBrokerErrorInvalidResponse))
 		case errors.Is(err, errMCPBrokerRefused):
 			code, _ := harnessv2.MCPBrokerRefusalOf(err)
 			writeMCPRPCResult(w, rpc.ID, mcpBrokerRefusalResult(params.Name, code))
 		default:
 			message := "MCP broker call failed"
 			if code, ok := harnessv2.MCPBrokerErrorCodeOf(err); ok {
-				message = fmt.Sprintf("MCP broker call failed (%s); the tool may have run, so do not repeat it automatically", code)
+				message = mcpBrokerOutcomeUnknownMessage(code)
 			}
 			writeMCPRPCError(w, rpc.ID, -32002, message)
 		}
@@ -528,6 +528,10 @@ var (
 	errMCPBrokerInvalidResponse = errors.New("MCP broker returned an invalid response")
 	errMCPBrokerRefused         = errors.New("MCP broker refused the tool call")
 )
+
+func mcpBrokerOutcomeUnknownMessage(code harnessv2.MCPBrokerErrorCode) string {
+	return fmt.Sprintf("MCP broker call failed (%s); the tool may have run, so do not repeat it automatically", code)
+}
 
 func mcpTextContent(text string) []map[string]any {
 	return []map[string]any{{"type": acpContentTypeText, acpContentTypeText: text}}
