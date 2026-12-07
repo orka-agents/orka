@@ -112,7 +112,7 @@ func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context,
 				} `json:"issue"`
 			} `json:"repository"`
 		}
-		variables := map[string]any{repositoryMonitorGraphQLOwnerVariable: owner, repositoryMonitorGraphQLNameVariable: repository, "number": number, repositoryMonitorGraphQLBeforeVariable: repositoryMonitorNilIfEmpty(before)}
+		variables := map[string]any{repositoryMonitorGraphQLOwnerVariable: owner, repositoryMonitorGraphQLNameVariable: repository, repositoryMonitorGraphQLNumberVariable: number, repositoryMonitorGraphQLBeforeVariable: repositoryMonitorNilIfEmpty(before)}
 		if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, variables, &response); err != nil {
 			return repositoryMonitorOwnedCommentPage{}, err
 		}
