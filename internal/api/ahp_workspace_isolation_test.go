@@ -161,3 +161,30 @@ func TestAHPWorkspaceFailsWhenTheAPIServerDropsIsolationSettings(t *testing.T) {
 	err = env.kube.Get(context.Background(), client.ObjectKey{Namespace: w.namespace, Name: ahpWorkspacePodName(principal.UserKey)}, &corev1.Pod{})
 	require.True(t, apierrors.IsNotFound(err), "the out-of-policy Pod is removed")
 }
+
+func TestAHPWorkspaceDoesNotReplaceAnOutOfPolicyPodDuringGitWork(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, k8scaps.Capabilities{}, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	pod := ahpRunningWorkspacePod(t, env, w, principal)
+	env.backend.h.clusterCapabilities = k8scaps.Capabilities{PodUserNamespaces: true}
+	var inspected atomic.Int32
+	w.inspectWork = func(context.Context, *corev1.Pod) bool {
+		inspected.Add(1)
+		return false
+	}
+	lock := make(chan struct{}, 1)
+	lock <- struct{}{}
+	w.mu.Lock()
+	w.git = map[string]chan struct{}{principal.UserKey[:40] + "/project": lock}
+	w.mu.Unlock()
+
+	_, err := w.ensure(context.Background(), principal, time.Millisecond)
+	require.ErrorContains(t, err, "starting")
+	require.Zero(t, inspected.Load(), "git work in progress defers the replacement")
+	require.Zero(t, credentials.Load())
+	kept := &corev1.Pod{}
+	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), kept))
+	require.Nil(t, kept.Spec.HostUsers, "the out-of-policy Pod is kept while git work runs")
+}

@@ -205,12 +205,8 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded:
 			_ = w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})
 		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod) && !w.meetsIsolationPolicy(pod):
-			if w.holdsWork(ctx, pod) {
-				return nil, errors.New("the workspace predates this host's Pod isolation settings and holds unsaved work; " +
-					"an operator must recover or remove the workspace Pod before it can be used")
-			}
-			if err := w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil && !apierrors.IsNotFound(err) {
-				return nil, fmt.Errorf("replace the workspace: %w", err)
+			if err := w.replaceOutOfPolicy(ctx, principal.UserKey[:40], pod); err != nil {
+				return nil, err
 			}
 		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod):
 			w.touch(principal, pod.DeepCopy())
@@ -232,6 +228,32 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (w *ahpWorkspaces) replaceOutOfPolicy(ctx context.Context, label string, listed *corev1.Pod) error {
+	done, ok := w.beginCollect(label)
+	if !ok {
+		return nil
+	}
+	defer done()
+	pod := &corev1.Pod{}
+	if err := w.reader().Get(ctx, client.ObjectKeyFromObject(listed), pod); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if pod.UID != listed.UID || !pod.DeletionTimestamp.IsZero() || w.gitBusy(label) {
+		return nil
+	}
+	if w.holdsWork(ctx, pod) {
+		return errors.New("the workspace predates this host's Pod isolation settings and holds unsaved work; " +
+			"an operator must recover or remove the workspace Pod before it can be used")
+	}
+	if err := w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("replace the workspace: %w", err)
+	}
+	return nil
 }
 
 func (w *ahpWorkspaces) meetsIsolationPolicy(pod *corev1.Pod) bool {
