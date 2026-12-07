@@ -17,6 +17,7 @@ const (
 	repositoryMonitorMarkerLookupMaxPages       = 5
 	repositoryMonitorMutationGraceMargin        = 30 * time.Second
 	repositoryMonitorIssueStatusCreateOperation = "create_comment"
+	repositoryMonitorMutationHistoryLimit       = 100
 
 	repositoryMonitorGraphQLThreadVariable = "thread"
 	repositoryMonitorGraphQLBeforeVariable = "before"
@@ -87,7 +88,7 @@ func repositoryMonitorFindOwnedComment(marker string, fetch func(before string) 
 
 func (r *RepositoryMonitorReconciler) findOwnedReviewThreadReply(ctx context.Context, token, threadID, marker string) (*repositoryMonitorOwnedComment, error) {
 	const query = `query($thread:ID!,$before:String) { node(id:$thread) { ... on PullRequestReviewThread { comments(last:100, before:$before) { nodes { id url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
-	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
+	comment, err := repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
 		var response struct {
 			Node *struct {
 				Comments repositoryMonitorOwnedCommentPage `json:"comments"`
@@ -102,11 +103,12 @@ func (r *RepositoryMonitorReconciler) findOwnedReviewThreadReply(ctx context.Con
 		}
 		return response.Node.Comments, nil
 	})
+	return comment, repositoryMonitorSafeLookupError(err)
 }
 
 func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context, token, owner, repository string, number int64, marker string) (*repositoryMonitorOwnedComment, error) {
 	const query = `query($owner:String!,$name:String!,$number:Int!,$before:String) { repository(owner:$owner,name:$name) { issue(number:$number) { comments(last:100, before:$before) { nodes { id fullDatabaseId url body viewerDidAuthor } pageInfo { hasPreviousPage startCursor } } } } }`
-	return repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
+	comment, err := repositoryMonitorFindOwnedComment(marker, func(before string) (repositoryMonitorOwnedCommentPage, error) {
 		var response struct {
 			Repository *struct {
 				Issue *struct {
@@ -123,6 +125,21 @@ func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context,
 		}
 		return response.Repository.Issue.Comments, nil
 	})
+	return comment, repositoryMonitorSafeLookupError(err)
+}
+
+func repositoryMonitorSafeLookupError(err error) error {
+	if err == nil || errors.Is(err, errRepositoryMonitorMarkerLookupTruncated) {
+		return err
+	}
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
+		safe := &repositoryMonitorGitHubAPIError{Operation: "marker lookup", StatusCode: apiErr.StatusCode}
+		if repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body) {
+			safe.Body = "rate limit"
+		}
+		return safe
+	}
+	return fmt.Errorf("GitHub marker lookup failed (%s)", repositoryMonitorRunErrorCategory(err))
 }
 
 func repositoryMonitorNilIfEmpty(value string) any {

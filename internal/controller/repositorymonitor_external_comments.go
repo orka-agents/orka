@@ -534,7 +534,7 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 		spec:         spec,
 		replyOnFix:   repositoryMonitorExternalCommentsReplyOnFix(spec),
 		shortPushed:  shortRepositoryMonitorHead(job.PushedSHA),
-		marker:       repositoryMonitorExternalReplyMarker(job),
+		marker:       repositoryMonitorExternalReplyMarker(monitor, job),
 		headMatches:  (spec.ResolveBots || spec.ResolveOnFix) && r.repositoryMonitorHeadStillMatchesPushed(ctx, monitor, job, token),
 		allowed:      allowedThreads,
 		seenThreadID: map[string]bool{},
@@ -644,8 +644,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorHeadStillMatchesPushed(ct
 	return strings.EqualFold(strings.TrimSpace(livePR.HeadSHA), strings.TrimSpace(job.PushedSHA))
 }
 
-func repositoryMonitorExternalReplyMarker(job *store.RepairJob) string {
-	return fmt.Sprintf("<!-- orka:repo-monitor-reply head=%s -->", strings.ToLower(strings.TrimSpace(job.HeadSHA)))
+func repositoryMonitorExternalReplyMarker(monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob) string {
+	return fmt.Sprintf("<!-- orka:repo-monitor-reply head=%s namespace=%s monitor=%s -->", strings.ToLower(strings.TrimSpace(job.HeadSHA)), monitor.Namespace, monitor.Name)
 }
 
 func formatRepositoryMonitorExternalReplyBody(status, shortPushedSHA, note, marker string) string {
@@ -695,7 +695,7 @@ func (r *RepositoryMonitorReconciler) postRepositoryMonitorExternalThreadReply(
 	var replyCommentID string
 	var replyErr error
 	if resumed {
-		adopted, lookupErr := r.findOwnedReviewThreadReply(ctx, token, threadID, repositoryMonitorExternalReplyMarker(job))
+		adopted, lookupErr := r.findOwnedReviewThreadReply(ctx, token, threadID, repositoryMonitorExternalReplyMarker(monitor, job))
 		if lookupErr != nil {
 			return r.failRepositoryMonitorGitHubMutation(ctx, monitor, mutation, lookupErr)
 		}

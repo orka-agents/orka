@@ -19,18 +19,21 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
+const mutationRecoverySentinel = "SENTINEL-upstream-detail"
+
 type mutationRecoveryGitHub struct {
-	mu            sync.Mutex
-	comments      []map[string]any
-	hasPrevious   bool
-	lookupStatus  int
-	posts         int
-	patches       int
-	replies       int
-	lookups       int
-	postBody      string
-	postStatus    int
-	lookupBefores []string
+	mu           sync.Mutex
+	comments     []map[string]any
+	hasPrevious  bool
+	lookupStatus int
+	lookupErrMsg string
+	posts        int
+	patches      int
+	patchPaths   []string
+	replies      int
+	lookups      int
+	postBody     string
+	postStatus   int
 }
 
 func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
@@ -42,8 +45,7 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 		switch {
 		case req.URL.Path == "/graphql":
 			var body struct {
-				Query     string         `json:"query"`
-				Variables map[string]any `json:"variables"`
+				Query string `json:"query"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -55,10 +57,13 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 				return
 			}
 			g.lookups++
-			before, _ := body.Variables["before"].(string)
-			g.lookupBefores = append(g.lookupBefores, before)
 			if g.lookupStatus != 0 {
 				w.WriteHeader(g.lookupStatus)
+				_, _ = w.Write([]byte(mutationRecoverySentinel))
+				return
+			}
+			if g.lookupErrMsg != "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]any{{"message": g.lookupErrMsg}}})
 				return
 			}
 			page := map[string]any{"nodes": g.comments, "pageInfo": map[string]any{"hasPreviousPage": g.hasPrevious, "startCursor": "cursor"}}
@@ -82,6 +87,7 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte(`{"id":7001,"html_url":"https://github.com/orka-agents/orka/issues/44#issuecomment-7001"}`))
 		case req.Method == http.MethodPatch:
 			g.patches++
+			g.patchPaths = append(g.patchPaths, req.URL.Path)
 			_, _ = w.Write([]byte(`{"id":9001,"html_url":"https://github.com/orka-agents/orka/issues/44#issuecomment-9001"}`))
 		default:
 			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
@@ -151,6 +157,15 @@ func (f *mutationRecoveryFixture) mutation(t *testing.T, id string) *store.GitHu
 	return got
 }
 
+func (f *mutationRecoveryFixture) statusMarker() string {
+	return repositoryMonitorIssueStatusMarker(f.monitor.Namespace, f.monitor.Name, 44)
+}
+
+func (f *mutationRecoveryFixture) seedUnsettledCreate(t *testing.T, item *store.MonitorItem) {
+	t.Helper()
+	f.seedMutation(t, abandonedMutation("ghmut-prior-attempt", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseFailed, item))
+}
+
 func issueStatusRecoveryInputs(f *mutationRecoveryFixture, operation string) (*store.MonitorItem, *store.ActionRecord, string) {
 	item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
 	record := &store.ActionRecord{ID: "plan-44", CommandEventID: "cmd-plan", ActionKind: repositoryMonitorIssueActionPlan}
@@ -192,83 +207,61 @@ func TestRepositoryMonitorMutationAttemptClockUsesPendingAt(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentAdoptsOwnedMarkerWithoutPosting(t *testing.T) {
+func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t *testing.T) {
 	for _, status := range []string{repositoryMonitorAutomergeStateStarted, repositoryMonitorRunPhaseFailed} {
-		t.Run(status, func(t *testing.T) {
+		t.Run("seeded "+status, func(t *testing.T) {
 			f := newMutationRecoveryFixture(t, "adopt-"+status)
 			item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 			f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, status, item))
-			f.github.comments = []map[string]any{ownedMarkerComment(5005, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44)+"\n\nbody", true)}
+			f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker()+"\n\nold body", true)}
 
 			if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
 				t.Fatalf("upsert error = %v", err)
 			}
-			if f.github.posts != 0 {
-				t.Fatalf("posted %d status comments, want 0", f.github.posts)
+			if f.github.posts != 0 || f.github.patches != 1 {
+				t.Fatalf("posts = %d, patches = %d, want 0 and 1", f.github.posts, f.github.patches)
+			}
+			if !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/5005") {
+				t.Fatalf("patched %q, want the adopted comment", f.github.patchPaths[0])
 			}
 			current, err := f.db.GetMonitorItem(t.Context(), f.monitor.Namespace, f.monitor.Name, item.Kind, item.ItemKey)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if current.StatusCommentID != "5005" {
-				t.Fatalf("status comment ID = %q, want adopted 5005", current.StatusCommentID)
-			}
-			if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" {
-				t.Fatalf("mutation = (%q, %q), want succeeded with adopted ID", got.Status, got.ExternalID)
+			if current.StatusCommentID != "9001" && current.StatusCommentID != "5005" {
+				t.Fatalf("status comment ID = %q, want the adopted comment", current.StatusCommentID)
 			}
 		})
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentIgnoresForgedMarker(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "forged-marker")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
-	f.github.comments = []map[string]any{ownedMarkerComment(5005, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), false)}
+func TestRepositoryMonitorStatusCommentIgnoresMarkersItDidNotWrite(t *testing.T) {
+	cases := map[string]map[string]any{
+		"forged by another author":        ownedMarkerComment(5005, "", false),
+		"another namespace's monitor":     ownedMarkerComment(5005, repositoryMonitorIssueStatusMarker("other-namespace", "forged-marker", 44), true),
+		"legacy marker without namespace": ownedMarkerComment(5005, "<!-- orka:issue-status monitor=forged-marker issue=44 -->", true),
+	}
+	for name, comment := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newMutationRecoveryFixture(t, "forged-marker")
+			item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+			f.seedUnsettledCreate(t, item)
+			if name == "forged by another author" {
+				comment["body"] = f.statusMarker()
+			}
+			f.github.comments = []map[string]any{comment}
 
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
-		t.Fatalf("upsert error = %v", err)
-	}
-	if f.github.posts != 1 {
-		t.Fatalf("posted %d status comments, want exactly 1", f.github.posts)
-	}
-	if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "7001" {
-		t.Fatalf("mutation = (%q, %q), want succeeded with new comment 7001", got.Status, got.ExternalID)
+			if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+				t.Fatalf("upsert error = %v", err)
+			}
+			if f.github.posts != 1 || f.github.patches != 0 {
+				t.Fatalf("posts = %d, patches = %d, want 1 and 0", f.github.posts, f.github.patches)
+			}
+		})
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentAdoptsIDBeyondInt32(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "adopt-large-id")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
-	f.github.comments = []map[string]any{ownedMarkerComment(4294967301, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), true)}
-
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
-		t.Fatalf("upsert error = %v", err)
-	}
-	if got := f.mutation(t, mutationID); got.ExternalID != "4294967301" {
-		t.Fatalf("adopted comment ID = %q, want 4294967301", got.ExternalID)
-	}
-}
-
-func TestRepositoryMonitorAbandonedStatusCommentRefusesAdoptionWithoutUsableID(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "adopt-no-id")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
-	f.github.comments = []map[string]any{ownedMarkerComment(0, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), true)}
-
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
-		t.Fatal("upsert succeeded without a usable comment ID")
-	}
-	if f.github.posts != 0 {
-		t.Fatalf("posted %d status comments, want 0", f.github.posts)
-	}
-	if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseFailed || got.ExternalID == "0" {
-		t.Fatalf("mutation = (%q, %q), want failed without ID 0", got.Status, got.ExternalID)
-	}
-}
-
-func TestRepositoryMonitorAbandonedStatusCommentPostsOnceWhenMarkerAbsent(t *testing.T) {
+func TestRepositoryMonitorStatusCommentPostsOnceWhenMarkerAbsent(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "marker-absent")
 	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
@@ -281,10 +274,38 @@ func TestRepositoryMonitorAbandonedStatusCommentPostsOnceWhenMarkerAbsent(t *tes
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentFailsClosedWhenLookupIsTruncated(t *testing.T) {
+func TestRepositoryMonitorStatusCommentAdoptsIDBeyondInt32(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-large-id")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	f.github.comments = []map[string]any{ownedMarkerComment(4294967301, f.statusMarker(), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if len(f.github.patchPaths) != 1 || !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/4294967301") {
+		t.Fatalf("patched %v, want comment 4294967301", f.github.patchPaths)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentRefusesAdoptionWithoutUsableID(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-no-id")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	f.github.comments = []map[string]any{ownedMarkerComment(0, f.statusMarker(), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
+		t.Fatal("upsert succeeded without a usable comment ID")
+	}
+	if f.github.posts != 0 || f.github.patches != 0 {
+		t.Fatalf("posts = %d, patches = %d, want 0 and 0", f.github.posts, f.github.patches)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentFailsClosedWhenLookupIsTruncated(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "lookup-truncated")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
 	f.github.hasPrevious = true
 
 	err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
@@ -297,26 +318,67 @@ func TestRepositoryMonitorAbandonedStatusCommentFailsClosedWhenLookupIsTruncated
 	if f.github.lookups != repositoryMonitorMarkerLookupMaxPages {
 		t.Fatalf("lookups = %d, want the %d-page cap", f.github.lookups, repositoryMonitorMarkerLookupMaxPages)
 	}
-	if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseFailed {
-		t.Fatalf("mutation status = %q, want failed so the next pass reconciles again", got.Status)
+}
+
+func TestRepositoryMonitorLookupErrorsKeepUpstreamDetailOutOfErrorsAndAudit(t *testing.T) {
+	cases := map[string]func(*mutationRecoveryGitHub){
+		"non-200 response body": func(g *mutationRecoveryGitHub) { g.lookupStatus = http.StatusBadGateway },
+		"graphql error message": func(g *mutationRecoveryGitHub) { g.lookupErrMsg = mutationRecoverySentinel },
+	}
+	for name, configure := range cases {
+		t.Run("status comment "+name, func(t *testing.T) {
+			f := newMutationRecoveryFixture(t, "lookup-safe")
+			item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+			f.seedUnsettledCreate(t, item)
+			configure(f.github)
+
+			err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
+			if err == nil {
+				t.Fatal("upsert succeeded despite a failed GitHub lookup")
+			}
+			if strings.Contains(err.Error(), mutationRecoverySentinel) {
+				t.Fatalf("error leaks upstream detail: %v", err)
+			}
+			if f.github.posts != 0 {
+				t.Fatalf("posted %d status comments after a failed lookup, want 0", f.github.posts)
+			}
+		})
+		t.Run("external reply "+name, func(t *testing.T) {
+			f := newMutationRecoveryFixture(t, "lookup-safe-reply")
+			job := externalReplyRecoveryJob()
+			mutationID := repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
+			longAgo := time.Now().Add(-time.Hour)
+			f.seedMutation(t, &store.GitHubMutationRecord{ID: mutationID, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, Status: repositoryMonitorAutomergeStateStarted, PendingAt: &longAgo, CreatedAt: longAgo})
+			configure(f.github)
+
+			err := f.reconciler.postRepositoryMonitorExternalThreadReply(t.Context(), f.monitor, job, "PRRT_1", "body", "test-token")
+			if err == nil {
+				t.Fatal("reply succeeded despite a failed GitHub lookup")
+			}
+			if strings.Contains(err.Error(), mutationRecoverySentinel) {
+				t.Fatalf("error leaks upstream detail: %v", err)
+			}
+			if got := f.mutation(t, mutationID); strings.Contains(got.Error, mutationRecoverySentinel) || got.Status != repositoryMonitorRunPhaseFailed {
+				t.Fatalf("audit record = (%q, %q), want failed without upstream detail", got.Status, got.Error)
+			}
+			if f.github.replies != 0 {
+				t.Fatalf("sent %d replies after a failed lookup, want 0", f.github.replies)
+			}
+		})
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentFailsClosedWhenLookupErrors(t *testing.T) {
-	f := newMutationRecoveryFixture(t, "lookup-error")
-	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
-	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
-	f.github.lookupStatus = http.StatusBadGateway
-
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
-		t.Fatal("upsert succeeded despite a failed GitHub lookup")
+func TestRepositoryMonitorSafeLookupErrorKeepsRateLimitClassification(t *testing.T) {
+	limited := repositoryMonitorSafeLookupError(&repositoryMonitorGitHubAPIError{Operation: "GraphQL request", StatusCode: http.StatusForbidden, Body: "secondary rate limit " + mutationRecoverySentinel})
+	if got := repositoryMonitorRunFailureState(limited); got != "github_rate_limited" {
+		t.Fatalf("failure state = %q, want github_rate_limited", got)
 	}
-	if f.github.posts != 0 {
-		t.Fatalf("posted %d status comments after a failed lookup, want 0", f.github.posts)
+	if strings.Contains(limited.Error(), mutationRecoverySentinel) {
+		t.Fatalf("error leaks upstream detail: %v", limited)
 	}
 }
 
-func TestRepositoryMonitorAbandonedStatusCommentUpdateRedoesWithoutLookup(t *testing.T) {
+func TestRepositoryMonitorStatusCommentUpdateRedoesWithoutLookup(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "update-redo")
 	item, record, mutationID := issueStatusRecoveryInputs(f, "update_comment")
 	item.StatusCommentID = "9001"
@@ -330,7 +392,7 @@ func TestRepositoryMonitorAbandonedStatusCommentUpdateRedoesWithoutLookup(t *tes
 	}
 }
 
-func TestRepositoryMonitorStatusCommentDecodeFailureSettlesMutation(t *testing.T) {
+func TestRepositoryMonitorStatusCommentDecodeFailureSettlesMutationAndRetryAdopts(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "decode-failure")
 	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 	f.github.postBody = "not json"
@@ -342,12 +404,40 @@ func TestRepositoryMonitorStatusCommentDecodeFailureSettlesMutation(t *testing.T
 		t.Fatalf("mutation = (%q, %q), want failed with the decode error", got.Status, got.Error)
 	}
 	f.github.postBody = ""
-	f.github.comments = []map[string]any{ownedMarkerComment(5005, repositoryMonitorIssueStatusMarker(f.monitor.Name, 44), true)}
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
 	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
 		t.Fatalf("recovery upsert error = %v", err)
 	}
-	if f.github.posts != 1 {
-		t.Fatalf("posts = %d, want the retry to adopt the existing comment", f.github.posts)
+	if f.github.posts != 1 || f.github.patches != 1 {
+		t.Fatalf("posts = %d, patches = %d, want the retry to adopt and patch the existing comment", f.github.posts, f.github.patches)
+	}
+}
+
+func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "later-record")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+	record.ID = "implementation-44"
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.posts != 0 {
+		t.Fatalf("posted %d status comments for a later action record, want the existing comment patched", f.github.posts)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentSkipsLookupWithoutUnsettledCreate(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "fresh-create")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.lookups != 0 || f.github.posts != 1 {
+		t.Fatalf("lookups = %d, posts = %d, want 0 and 1 for a first create", f.github.lookups, f.github.posts)
 	}
 }
 
@@ -363,8 +453,8 @@ func TestRepositoryMonitorInFlightStartedMutationStillDefers(t *testing.T) {
 	if !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("upsert error = %v, want conflict", err)
 	}
-	if f.github.posts != 0 || f.github.lookups != 0 {
-		t.Fatalf("contacted GitHub for an in-flight mutation: posts = %d, lookups = %d", f.github.posts, f.github.lookups)
+	if f.github.posts != 0 || f.github.patches != 0 {
+		t.Fatalf("wrote to GitHub for an in-flight mutation: posts = %d, patches = %d", f.github.posts, f.github.patches)
 	}
 	if got := repositoryMonitorRunFailureState(err); got != repositoryMonitorRunRetryScheduled {
 		t.Fatalf("run failure state for an in-flight mutation = %q, want %q", got, repositoryMonitorRunRetryScheduled)
@@ -376,27 +466,33 @@ func externalReplyRecoveryJob() *store.RepairJob {
 }
 
 func TestRepositoryMonitorAbandonedExternalReplyReconcilesBeforeSending(t *testing.T) {
+	job := externalReplyRecoveryJob()
 	cases := []struct {
 		name        string
 		status      string
-		comments    []map[string]any
+		marker      func(*corev1alpha1.RepositoryMonitor) string
+		viewer      bool
 		wantReplies int
 	}{
-		{name: "owned marker adopted after crash", status: repositoryMonitorAutomergeStateStarted, comments: []map[string]any{ownedMarkerComment(1, "x "+repositoryMonitorExternalReplyMarker(externalReplyRecoveryJob()), true)}, wantReplies: 0},
-		{name: "owned marker adopted after timeout", status: repositoryMonitorRunPhaseFailed, comments: []map[string]any{ownedMarkerComment(1, repositoryMonitorExternalReplyMarker(externalReplyRecoveryJob()), true)}, wantReplies: 0},
-		{name: "forged marker does not suppress the reply", status: repositoryMonitorAutomergeStateStarted, comments: []map[string]any{ownedMarkerComment(1, repositoryMonitorExternalReplyMarker(externalReplyRecoveryJob()), false)}, wantReplies: 1},
+		{name: "owned marker adopted after crash", status: repositoryMonitorAutomergeStateStarted, marker: func(m *corev1alpha1.RepositoryMonitor) string { return repositoryMonitorExternalReplyMarker(m, job) }, viewer: true, wantReplies: 0},
+		{name: "owned marker adopted after timeout", status: repositoryMonitorRunPhaseFailed, marker: func(m *corev1alpha1.RepositoryMonitor) string { return repositoryMonitorExternalReplyMarker(m, job) }, viewer: true, wantReplies: 0},
+		{name: "forged marker does not suppress the reply", status: repositoryMonitorAutomergeStateStarted, marker: func(m *corev1alpha1.RepositoryMonitor) string { return repositoryMonitorExternalReplyMarker(m, job) }, viewer: false, wantReplies: 1},
+		{name: "another monitor's marker does not suppress the reply", status: repositoryMonitorAutomergeStateStarted, marker: func(*corev1alpha1.RepositoryMonitor) string {
+			return repositoryMonitorExternalReplyMarker(&corev1alpha1.RepositoryMonitor{}, job)
+		}, viewer: true, wantReplies: 1},
 		{name: "no marker sends once", status: repositoryMonitorAutomergeStateStarted, wantReplies: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMutationRecoveryFixture(t, "ext-reply")
-			job := externalReplyRecoveryJob()
 			mutationID := repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
 			longAgo := time.Now().Add(-time.Hour)
 			f.seedMutation(t, &store.GitHubMutationRecord{ID: mutationID, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, Status: tc.status, PendingAt: &longAgo, CreatedAt: longAgo})
-			f.github.comments = tc.comments
+			if tc.marker != nil {
+				f.github.comments = []map[string]any{ownedMarkerComment(1, "x "+tc.marker(f.monitor), tc.viewer)}
+			}
 
-			if err := f.reconciler.postRepositoryMonitorExternalThreadReply(t.Context(), f.monitor, job, "PRRT_1", "body "+repositoryMonitorExternalReplyMarker(job), "test-token"); err != nil {
+			if err := f.reconciler.postRepositoryMonitorExternalThreadReply(t.Context(), f.monitor, job, "PRRT_1", "body "+repositoryMonitorExternalReplyMarker(f.monitor, job), "test-token"); err != nil {
 				t.Fatalf("reply error = %v", err)
 			}
 			if f.github.replies != tc.wantReplies {

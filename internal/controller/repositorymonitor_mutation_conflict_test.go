@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,11 @@ func TestRepositoryMonitorIssueStatusCommentRecoversSucceededMutationConflict(t 
 		GitHubURL:        "https://github.com/orka-agents/orka/issues/44#issuecomment-9001",
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/graphql" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasPreviousPage":false,"startCursor":""}}}}}}`))
+			return
+		}
 		t.Errorf("unexpected duplicate GitHub request: %s %s", req.Method, req.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -139,6 +146,9 @@ func TestRepositoryMonitorIssueStatusCommentDefersStartedMutation(t *testing.T) 
 		PendingAt:        &startedAt,
 	}
 	transport := controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/graphql" {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasPreviousPage":false,"startCursor":""}}}}}}`)), Request: req}, nil
+		}
 		t.Errorf("unexpected duplicate GitHub request: %s %s", req.Method, req.URL.Path)
 		return nil, errors.New("unexpected duplicate GitHub request")
 	})
