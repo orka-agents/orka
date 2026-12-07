@@ -847,14 +847,15 @@ func ReviewContextDigest(manifest ReviewContextManifest) (string, error) {
 }
 
 type PatchResultEnvelope struct {
-	SchemaVersion  int            `json:"schemaVersion"`
-	Kind           string         `json:"kind"`
-	RepositoryScan string         `json:"repositoryScan"`
-	FindingID      string         `json:"findingId"`
-	Summary        string         `json:"summary"`
-	ChangedFiles   []string       `json:"changedFiles"`
-	TestsRun       []PatchTestRun `json:"testsRun,omitempty"`
-	Risk           string         `json:"risk"`
+	SchemaVersion  int                  `json:"schemaVersion"`
+	Kind           string               `json:"kind"`
+	RepositoryScan string               `json:"repositoryScan"`
+	FindingID      string               `json:"findingId"`
+	Summary        string               `json:"summary"`
+	ChangedFiles   []string             `json:"changedFiles"`
+	TestsRun       []PatchTestRun       `json:"testsRun,omitempty"`
+	ReattackChecks []PatchReattackCheck `json:"reattackChecks,omitempty"`
+	Risk           string               `json:"risk"`
 }
 
 type PatchResultExpectation struct {
@@ -880,12 +881,13 @@ func ParsePatchResult(data []byte, expected PatchResultExpectation) (*PatchSumma
 		return nil, fmt.Errorf("patch result findingId does not match the expected finding")
 	}
 	return NormalizePatchSummaryArtifact(PatchSummaryArtifact{
-		SchemaVersion: SchemaVersionPatchSummary,
-		FindingID:     result.FindingID,
-		Summary:       result.Summary,
-		ChangedFiles:  result.ChangedFiles,
-		TestsRun:      result.TestsRun,
-		Risk:          result.Risk,
+		SchemaVersion:  SchemaVersionPatchSummary,
+		FindingID:      result.FindingID,
+		Summary:        result.Summary,
+		ChangedFiles:   result.ChangedFiles,
+		TestsRun:       result.TestsRun,
+		ReattackChecks: result.ReattackChecks,
+		Risk:           result.Risk,
 	})
 }
 
@@ -957,6 +959,10 @@ func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummary
 		}
 		testsRun[i] = PatchTestRun{Command: command, ExitCode: run.ExitCode}
 	}
+	reattackChecks, err := normalizePatchReattackChecks(artifact.ReattackChecks)
+	if err != nil {
+		return nil, err
+	}
 	risk := strings.ToLower(strings.TrimSpace(artifact.Risk))
 	switch risk {
 	case "low", "medium", "high":
@@ -964,11 +970,54 @@ func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummary
 		return nil, fmt.Errorf("patch risk must be low, medium, or high")
 	}
 	return &PatchSummaryArtifact{
-		SchemaVersion: SchemaVersionPatchSummary,
-		FindingID:     artifact.FindingID,
-		Summary:       summary,
-		ChangedFiles:  changed,
-		TestsRun:      testsRun,
-		Risk:          risk,
+		SchemaVersion:  SchemaVersionPatchSummary,
+		FindingID:      artifact.FindingID,
+		Summary:        summary,
+		ChangedFiles:   changed,
+		TestsRun:       testsRun,
+		ReattackChecks: reattackChecks,
+		Risk:           risk,
 	}, nil
+}
+
+const maxPatchReattackChecks = 12
+
+func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackCheck, error) {
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	if len(checks) > maxPatchReattackChecks {
+		return nil, fmt.Errorf("patch reattackChecks exceeds %d entries", maxPatchReattackChecks)
+	}
+	out := make([]PatchReattackCheck, 0, len(checks))
+	for i, check := range checks {
+		variant := strings.TrimSpace(stripUnsafeTextRunes(check.Variant))
+		if variant == "" || len(variant) > maxValidationItemBytes {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant is invalid", i)
+		}
+		if LooksLikeSecret(variant) {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant contains a credential-shaped value", i)
+		}
+		outcome := strings.ToLower(strings.TrimSpace(check.Outcome))
+		switch outcome {
+		case "blocked", "control_passed":
+		case "bypassed":
+			return nil, fmt.Errorf("patch reattackChecks[%d] reported outcome=bypassed; patch does not close the vulnerability class", i)
+		default:
+			return nil, fmt.Errorf("patch reattackChecks[%d].outcome %q must be blocked or control_passed", i, check.Outcome)
+		}
+		note := strings.TrimSpace(stripUnsafeTextRunes(check.Note))
+		if len(note) > maxValidationItemBytes {
+			return nil, fmt.Errorf("patch reattackChecks[%d].note exceeds %d bytes", i, maxValidationItemBytes)
+		}
+		if LooksLikeSecret(note) {
+			return nil, fmt.Errorf("patch reattackChecks[%d].note contains a credential-shaped value", i)
+		}
+		out = append(out, PatchReattackCheck{
+			Variant: variant,
+			Outcome: outcome,
+			Note:    note,
+		})
+	}
+	return out, nil
 }
