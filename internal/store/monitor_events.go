@@ -25,6 +25,7 @@ const (
 
 	repositoryMonitorEventCommandIDField = "commandEventID"
 	repositoryMonitorEventTaskNameField  = "taskName"
+	repositoryMonitorEventOccurredAtKey  = "occurredAt"
 )
 
 const (
@@ -120,6 +121,9 @@ func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent
 				policy,
 				repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventCommandIDField),
 				taskName,
+			}
+			if occurredAt := repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventOccurredAtKey); occurredAt != "" {
+				occurrence = append(occurrence, occurredAt)
 			}
 		case decision == RepositoryMonitorDecisionAccepted && taskName != "":
 			occurrence = []string{input.RunID, taskName}

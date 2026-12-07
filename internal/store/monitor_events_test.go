@@ -91,6 +91,13 @@ func TestNewRepositoryMonitorEventIDs(t *testing.T) {
 			t.Errorf("%s reused the hold's event ID", name)
 		}
 	}
+	exhausted := id("review_failed_repeatedly", "run-1", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T01:00:00Z"})
+	if exhausted != id("review_failed_repeatedly", "run-2", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T01:00:00Z"}) {
+		t.Fatal("a repeated announcement of one exhaustion got a new event ID")
+	}
+	if exhausted == id("review_failed_repeatedly", "run-2", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T03:00:00Z"}) {
+		t.Fatal("a second exhaustion of one head reused the first event ID")
+	}
 	rejected := id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"})
 	if rejected != id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"}) {
 		t.Fatal("a replayed rejection of one Task got a new event ID")

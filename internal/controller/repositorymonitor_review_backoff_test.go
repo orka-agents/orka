@@ -256,9 +256,9 @@ func seedRepositoryMonitorFailedReviews(t *testing.T, db *storageclient.Client, 
 	}
 }
 
-func repositoryMonitorBackoffEvents(t *testing.T, db *storageclient.Client, monitor *corev1alpha1.RepositoryMonitor, eventType string) int {
+func repositoryMonitorBackoffEvents(t *testing.T, db *storageclient.Client, monitor *corev1alpha1.RepositoryMonitor) int {
 	t.Helper()
-	events, _, err := db.ListMonitorEvents(context.Background(), store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: eventType, Limit: 50})
+	events, _, err := db.ListMonitorEvents(context.Background(), store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorReviewFailedRepeatedlyEvent, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestRepositoryMonitorInventoryNeedsHumanAfterMaxFailedAttempts(t *testing.T
 	if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewFailedRepeatedly || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
 		t.Fatalf("item = %+v err=%v, want needs_human review_failed_repeatedly", item, err)
 	}
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want exactly 1 across two polls", got)
 	}
 	status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", State: repositoryMonitorItemStateOpen}, item)
@@ -350,7 +350,7 @@ func TestRepositoryMonitorInventoryExhaustedHeadIsNotHiddenByOverLimit(t *testin
 	if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewFailedRepeatedly || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
 		t.Fatalf("item = %+v err=%v, want needs_human even when the run is over its limit", item, err)
 	}
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want 1", got)
 	}
 }
@@ -377,8 +377,38 @@ func TestRepositoryMonitorReviewFailedRepeatedlyEventIsOncePerExhaustingFailure(
 		t.Fatal(err)
 	}
 	poll("poll-2")
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want 1 after the item's skip reason changed", got)
+	}
+}
+
+func TestRepositoryMonitorReviewFailedRepeatedlyEventRecordsEachExhaustionOfOneHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "backoff-event-twice")
+	seedRepositoryMonitorFailedReviews(t, db, monitor, 3, time.Now().Add(-48*time.Hour))
+	poll := func(runID string) {
+		t.Helper()
+		if _, _, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: runID, TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll("poll-1")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 1 after the first exhaustion", got)
+	}
+	for i := range 3 {
+		if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: fmt.Sprintf("later-failed-review-%d", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: time.Now().Add(time.Minute + time.Duration(i)*time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll("poll-2")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 2 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 2 after the same head exhausted its attempts again", got)
+	}
+	poll("poll-3")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 2 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 2 after an unchanged poll", got)
 	}
 }
 
