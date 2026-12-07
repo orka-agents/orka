@@ -563,7 +563,57 @@ func TestIngestPatchTaskCombinedOperatorAndPoCVerificationLifecycle(t *testing.T
 	assertPatchIngestState(t, fixture, scanRunPhasePending, findingStatePatchPending)
 
 	pocPatchedName := patchVerifyTaskName(fixture.scan.Name, fixture.finding.ID, task.Name, patchVerifyPhasePatched, patchedCommitSHA, testPatchVerificationImage, "go test ./pkg/auth -run TestPoC", pocVerifyDefaultTimeout)
-	completeVerifyTaskAndIngest(t, ctx, fixture, task, pocPatchedName)
+	pocPatched := &corev1alpha1.Task{}
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.scan.Namespace, Name: pocPatchedName}, pocPatched); err != nil {
+		t.Fatalf("expected PoC patched verify task %s: %v", pocPatchedName, err)
+	}
+	pocPatched.UID = types.UID("poc-patched-uid")
+	pocPatched.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	pocPatched.Status.JobName = "poc-patched-job"
+	pocPatched.Status.JobUID = "poc-patched-job-uid"
+	if err := fixture.reconciler.Update(ctx, pocPatched); err != nil {
+		t.Fatal(err)
+	}
+	pocPatchedPodSpec := testPoCVerifyPodSpec(pocPatched)
+	pocPatchedJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            pocPatched.Status.JobName,
+			Namespace:       pocPatched.Namespace,
+			UID:             types.UID(pocPatched.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocPatched, corev1alpha1.GroupVersion.WithKind("Task"))},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: pocPatchedPodSpec,
+			},
+		},
+	}
+	pocPatchedPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "poc-patched-pod-1",
+			Namespace:       pocPatched.Namespace,
+			Labels:          map[string]string{batchv1.JobNameLabel: pocPatchedJob.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pocPatchedJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: pocPatchedPodSpec,
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Now()},
+				},
+			}},
+		},
+	}
+	if err := fixture.reconciler.Create(ctx, pocPatchedJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.Create(ctx, pocPatchedPod); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
+		t.Fatal(err)
+	}
 	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
 
 	data, _, err := fixture.store.GetArtifact(ctx, store.ArtifactKey{
