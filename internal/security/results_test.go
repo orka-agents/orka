@@ -721,13 +721,15 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 		t.Fatalf("ParseValidationResult(nul hop path) error = %v, want invalid text error", err)
 	}
 
-	rawObj := strings.Replace(
-		string(mustMarshalSecurityResult(t, validEnvelope)),
-		`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
-		`"counterevidence_checked":{"guard":"none"}`,
-		1,
-	)
-	if _, err := ParseValidationResult([]byte(rawObj), expectation); err == nil || !strings.Contains(err.Error(), "validation.counterevidence_checked must be a list") {
-		t.Fatalf("ParseValidationResult(object counterevidence_checked) error = %v, want list error", err)
+	for _, malformed := range []string{`{"guard":"none"}`, `42`, `[{"guard":"none"}]`} {
+		rawBad := strings.Replace(
+			string(mustMarshalSecurityResult(t, validEnvelope)),
+			`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+			`"counterevidence_checked":`+malformed,
+			1,
+		)
+		if _, err := ParseValidationResult([]byte(rawBad), expectation); err == nil || !strings.Contains(err.Error(), "validation.counterevidence_checked must be a list of strings") {
+			t.Fatalf("ParseValidationResult(malformed counterevidence_checked=%s) error = %v, want list-of-strings error", malformed, err)
+		}
 	}
 }

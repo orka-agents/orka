@@ -178,8 +178,17 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	if strings.HasPrefix(strings.TrimSpace(string(raw.CounterevidenceChecks)), "{") {
-		return fmt.Errorf("validation.counterevidence_checked must be a list")
+	var counterevidenceChecks []string
+	if trimmed := bytes.TrimSpace(raw.CounterevidenceChecks); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &counterevidenceChecks); err != nil {
+			var single string
+			if singleErr := json.Unmarshal(trimmed, &single); singleErr != nil {
+				return fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+			}
+			if strings.TrimSpace(single) != "" {
+				counterevidenceChecks = []string{single}
+			}
+		}
 	}
 	*a = ValidationArtifact(raw.plain)
 	a.Summary = string(raw.Summary)
@@ -188,7 +197,7 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	a.Severity = strings.ToLower(strings.TrimSpace(string(raw.Severity)))
 	a.Confidence = strings.ToLower(strings.TrimSpace(string(raw.Confidence)))
 	a.ValidationSteps = lenientStringList(raw.ValidationSteps)
-	a.CounterevidenceChecks = lenientStringList(raw.CounterevidenceChecks)
+	a.CounterevidenceChecks = counterevidenceChecks
 	a.Assumptions = lenientStringList(raw.Assumptions)
 	a.Controls = lenientStringList(raw.Controls)
 	a.Blindspots = lenientStringList(raw.Blindspots)
