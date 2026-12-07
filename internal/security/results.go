@@ -589,10 +589,11 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		}
 	}
 	for name, values := range map[string][]string{
-		"validation_steps": artifact.ValidationSteps,
-		"assumptions":      artifact.Assumptions,
-		"controls":         artifact.Controls,
-		"blindspots":       artifact.Blindspots,
+		"validation_steps":        artifact.ValidationSteps,
+		"counterevidence_checked": artifact.CounterevidenceChecks,
+		"assumptions":             artifact.Assumptions,
+		"controls":                artifact.Controls,
+		"blindspots":              artifact.Blindspots,
 	} {
 		if len(values) > maxValidationListItems {
 			return fmt.Errorf("validation.%s exceeds %d entries", name, maxValidationListItems)
@@ -601,6 +602,16 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 			if err := boundedString(fmt.Sprintf("validation.%s[%d]", name, i), value, maxValidationItemBytes); err != nil {
 				return err
 			}
+		}
+	}
+	if artifact.AttackTrace != nil {
+		if err := validateValidationAttackTrace(artifact.AttackTrace); err != nil {
+			return err
+		}
+	}
+	if artifact.GitHistoryCheck != nil {
+		if err := validateValidationGitHistoryCheck(artifact.GitHistoryCheck, strings.TrimSpace(artifact.Status)); err != nil {
+			return err
 		}
 	}
 	if len(artifact.Evidence) > maxValidationEvidenceRefs {
@@ -621,6 +632,76 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		if err := ValidateValidationPoC(artifact.PoC); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+const (
+	maxValidationTraceHops = 16
+	maxTraceRoleBytes      = 64
+	maxTraceSymbolBytes    = 256
+)
+
+func validateValidationAttackTrace(trace *ValidationAttackTrace) error {
+	if trace == nil {
+		return nil
+	}
+	if strings.TrimSpace(trace.EntryPoint) == "" {
+		return fmt.Errorf("validation.attack_trace.entry_point is required")
+	}
+	if strings.TrimSpace(trace.Sink) == "" {
+		return fmt.Errorf("validation.attack_trace.sink is required")
+	}
+	if err := boundedString("validation.attack_trace.entry_point", trace.EntryPoint, maxValidationItemBytes); err != nil {
+		return err
+	}
+	if err := boundedString("validation.attack_trace.sink", trace.Sink, maxValidationItemBytes); err != nil {
+		return err
+	}
+	if len(trace.Hops) > maxValidationTraceHops {
+		return fmt.Errorf("validation.attack_trace.hops exceeds %d entries", maxValidationTraceHops)
+	}
+	for i, hop := range trace.Hops {
+		hopPath := strings.TrimSpace(hop.Path)
+		if hopPath == "" || !SafeRepoPath(hopPath) {
+			return fmt.Errorf("validation.attack_trace.hops[%d].path must be a safe repo-relative path", i)
+		}
+		if hop.Line < 0 {
+			return fmt.Errorf("validation.attack_trace.hops[%d].line must be non-negative", i)
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].role", i), hop.Role, maxTraceRoleBytes); err != nil {
+			return err
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].symbol", i), hop.Symbol, maxTraceSymbolBytes); err != nil {
+			return err
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].note", i), hop.Note, maxValidationItemBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateValidationGitHistoryCheck(check *ValidationGitHistoryCheck, validationStatus string) error {
+	if check == nil {
+		return nil
+	}
+	verdict := strings.ToLower(strings.TrimSpace(check.Verdict))
+	switch verdict {
+	case GitHistoryVerdictPresent, GitHistoryVerdictAlreadyFixed, GitHistoryVerdictUncertain:
+	default:
+		return fmt.Errorf("unsupported validation.git_history_check.verdict %q", check.Verdict)
+	}
+	if verdict == GitHistoryVerdictAlreadyFixed && validationStatus == validationStatusValidated {
+		return fmt.Errorf("validation.git_history_check.verdict=already_fixed cannot be combined with status=validated")
+	}
+	if commitSHA := strings.TrimSpace(check.CommitSHA); commitSHA != "" {
+		if err := store.ValidateGitObjectID("validation.git_history_check.commit_sha", commitSHA); err != nil {
+			return err
+		}
+	}
+	if err := boundedString("validation.git_history_check.summary", check.Summary, maxValidationItemBytes); err != nil {
+		return err
 	}
 	return nil
 }

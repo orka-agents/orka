@@ -979,6 +979,10 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	if strings.TrimSpace(artifact.Status) != findingValidationStatusValidated {
 		return false, nil, nil
 	}
+	if artifact.GitHistoryCheck != nil &&
+		strings.EqualFold(strings.TrimSpace(artifact.GitHistoryCheck.Verdict), security.GitHistoryVerdictAlreadyFixed) {
+		return false, nil, nil
+	}
 	poc := artifact.PoC
 	executedSubPath := scan.Spec.SubPath
 	if validationTask != nil {
