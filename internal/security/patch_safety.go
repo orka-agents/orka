@@ -52,12 +52,12 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^;{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
+		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
 	},
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(?:/bin/)?(?:sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 
