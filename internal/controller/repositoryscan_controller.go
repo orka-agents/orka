@@ -2344,8 +2344,18 @@ func (r *RepositoryScanReconciler) persistThreatModelIfChanged(
 		if strings.TrimSpace(latest.Content) == content {
 			return false, nil
 		}
-		if latest.Source != "reflected" && latest.GeneratedByScan != scanID && !scanStartedAt.IsZero() && scanStartedAt.Before(latest.UpdatedAt) {
-			return false, nil
+		if latest.GeneratedByScan != scanID && !scanStartedAt.IsZero() {
+			if latest.Source == "reflected" && strings.TrimSpace(latest.GeneratedByScan) != "" {
+				if genRun, runErr := r.SecurityStore.GetScanRun(ctx, scan.Namespace, latest.GeneratedByScan); runErr == nil && genRun != nil && !genRun.StartedAt.IsZero() {
+					if scanStartedAt.Before(genRun.StartedAt) {
+						return false, nil
+					}
+				} else if scanStartedAt.Before(latest.UpdatedAt) {
+					return false, nil
+				}
+			} else if scanStartedAt.Before(latest.UpdatedAt) {
+				return false, nil
+			}
 		}
 	}
 
