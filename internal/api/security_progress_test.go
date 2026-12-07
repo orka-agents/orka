@@ -66,6 +66,7 @@ func setupScanProgressHandlers(t *testing.T, objs ...runtime.Object) (*fiber.App
 }
 
 func TestGetSecurityScanProgressGroupsRunTasksByStage(t *testing.T) {
+	t.Parallel()
 	scan := scanProgressScan()
 	impostor := scanProgressTask("impostor-review", "run-1", security.StageReview, corev1alpha1.TaskPhaseFailed)
 	impostor.OwnerReferences = nil
@@ -114,6 +115,7 @@ func TestGetSecurityScanProgressGroupsRunTasksByStage(t *testing.T) {
 }
 
 func TestGetSecurityScanProgressReportsCompletion(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupScanProgressHandlers(t, scanProgressScan())
 	require.NoError(t, handlers.securityStore.CreateScanRun(context.Background(), &store.ScanRun{
 		ID: "run-1", Namespace: "demo", RepositoryScan: "scan-1", Mode: "manual", Phase: "failed",
@@ -128,6 +130,7 @@ func TestGetSecurityScanProgressReportsCompletion(t *testing.T) {
 }
 
 func TestHandlers_ListTasks_LabelSelector(t *testing.T) {
+	t.Parallel()
 	labeled := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "proxy-1", Namespace: "default", Labels: map[string]string{"orka.ai/source": "anthropic-proxy"}},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},

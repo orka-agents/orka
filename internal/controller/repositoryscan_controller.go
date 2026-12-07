@@ -41,6 +41,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/agentruntimepolicy"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -125,6 +126,14 @@ type RepositoryScanReconciler struct {
 	APIReader                     client.Reader
 	HTTPClient                    *http.Client
 	GitHubAPIBaseURL              string
+}
+
+func validationStatusChanged(previousStatus, previousJSON string, finding *store.Finding) bool {
+	if finding == nil {
+		return false
+	}
+	return strings.TrimSpace(previousStatus) != strings.TrimSpace(finding.ValidationStatus) ||
+		strings.TrimSpace(previousJSON) != strings.TrimSpace(finding.ValidationJSON)
 }
 
 func (r *RepositoryScanReconciler) agentRuntimePolicyReader() client.Reader {
@@ -341,6 +350,8 @@ func taskSecurityStage(task *corev1alpha1.Task) string {
 		switch strings.TrimSpace(task.Labels[labels.LabelSecurityMode]) {
 		case security.StagePatch:
 			return security.StagePatch
+		case security.StagePatchVerify:
+			return security.StagePatchVerify
 		case security.StageValidation:
 			return security.StageValidation
 		}
@@ -588,6 +599,7 @@ func (r *RepositoryScanReconciler) hasActiveScanRun(
 		if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
 			return false, err
 		}
+		metrics.RecordSecurityScanRun(run.Mode, run.Phase)
 	}
 	return false, nil
 }
@@ -680,14 +692,30 @@ func (r *RepositoryScanReconciler) markScanRunTerminalError(ctx context.Context,
 	if r.SecurityStore == nil || run == nil || failure == nil {
 		return nil
 	}
-	now := time.Now().UTC()
-	message := failure.Error()
-	run.Phase = scanRunPhaseFailed
-	run.CompletedAt = &now
-	run.ErrorMessage = message
-	run.Summary = message
-	if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
-		return err
+	if !terminalScanRunPhase(run.Phase) {
+		previousPhase := run.Phase
+		now := time.Now().UTC()
+		message := failure.Error()
+		run.Phase = scanRunPhaseFailed
+		run.CompletedAt = &now
+		run.ErrorMessage = message
+		run.Summary = message
+		if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
+			return err
+		}
+		if !terminalScanRunPhase(previousPhase) {
+			metrics.RecordSecurityScanRun(run.Mode, run.Phase)
+		}
+	} else {
+		now := time.Now().UTC()
+		message := failure.Error()
+		run.Phase = scanRunPhaseFailed
+		run.CompletedAt = &now
+		run.ErrorMessage = message
+		run.Summary = message
+		if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
+			return err
+		}
 	}
 	if scan == nil {
 		return nil
@@ -771,14 +799,21 @@ func (r *RepositoryScanReconciler) mapperCrossComponentEnv(ctx context.Context, 
 	if r.SecurityStore == nil {
 		return env, nil
 	}
+	var threatModelInvestigations []security.SecurityInvestigation
 	model, err := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name)
-	if errors.Is(err, store.ErrNotFound) {
-		return env, nil
+	switch {
+	case err == nil:
+		threatModelInvestigations = security.ThreatModelInvestigations(model.Content)
+	case errors.Is(err, store.ErrNotFound):
+	default:
+		return nil, err
 	}
+	variantInvestigations, err := r.collectVariantInvestigationsForRun(ctx, scan, run)
 	if err != nil {
 		return nil, err
 	}
-	if investigations := security.ThreatModelInvestigations(model.Content); len(investigations) > 0 {
+	investigations := combineMapperInvestigations(threatModelInvestigations, variantInvestigations)
+	if len(investigations) > 0 {
 		data, err := json.Marshal(investigations)
 		if err != nil {
 			return nil, err
@@ -786,6 +821,87 @@ func (r *RepositoryScanReconciler) mapperCrossComponentEnv(ctx context.Context, 
 		env = append(env, corev1.EnvVar{Name: security.EnvInvestigations, Value: strings.ReplaceAll(string(data), "$", "$$")})
 	}
 	return env, nil
+}
+
+func (r *RepositoryScanReconciler) collectVariantInvestigationsForRun(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	run *store.ScanRun,
+) ([]security.SecurityInvestigation, error) {
+	if r.SecurityStore == nil || scan == nil || run == nil {
+		return nil, nil
+	}
+	targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run)
+	if err != nil {
+		targetScan = scan
+	}
+	target := trustedFindingsRepository(targetScan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	targetKeysByRun := make(map[string]findingRunTargetKey)
+	var variantInvestigations []security.SecurityInvestigation
+	cursor := ""
+	const maxVariantCandidates = 8
+	for len(variantInvestigations) < maxVariantCandidates {
+		page, next, listErr := r.SecurityStore.ListFindings(ctx, store.FindingFilter{
+			Namespace:        scan.Namespace,
+			RepositoryScan:   scan.Name,
+			ValidationStatus: findingValidationStatusValidated,
+			Limit:            50,
+			Cursor:           cursor,
+		})
+		if listErr != nil {
+			return nil, listErr
+		}
+		for i := range page {
+			candidate := page[i]
+			if findingUserFinalState(candidate.State) {
+				continue
+			}
+			matched, matchErr := r.findingTargetKeyMatches(ctx, targetScan, target, targetKey, &candidate, targetKeysByRun)
+			if matchErr != nil {
+				return nil, matchErr
+			}
+			if !matched {
+				continue
+			}
+			if inv, ok := security.BuildVariantInvestigation(&candidate); ok {
+				variantInvestigations = append(variantInvestigations, inv)
+				if len(variantInvestigations) >= maxVariantCandidates {
+					break
+				}
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return variantInvestigations, nil
+}
+
+func combineMapperInvestigations(threatModel, variants []security.SecurityInvestigation) []security.SecurityInvestigation {
+	const (
+		maxTotalInvestigations = 8
+		reservedVariantSlots   = 3
+	)
+	tmClean := security.SanitizeInvestigations(threatModel)
+	varClean := security.SanitizeInvestigations(variants)
+	if len(varClean) == 0 {
+		return tmClean
+	}
+	if len(tmClean) == 0 {
+		return varClean
+	}
+	variantTake := min(len(varClean), reservedVariantSlots)
+	tmTake := min(len(tmClean), maxTotalInvestigations-variantTake)
+	remaining := maxTotalInvestigations - tmTake - variantTake
+	if remaining > 0 && len(varClean) > variantTake {
+		variantTake += min(remaining, len(varClean)-variantTake)
+	}
+	combined := make([]security.SecurityInvestigation, 0, tmTake+variantTake)
+	combined = append(combined, tmClean[:tmTake]...)
+	combined = append(combined, varClean[:variantTake]...)
+	return security.SanitizeInvestigations(combined)
 }
 
 type latestScanPipelineState struct {
@@ -1006,10 +1122,31 @@ func (r *RepositoryScanReconciler) repositoryScanWithFrozenRunTarget(ctx context
 	return repositoryScanWithFrozenWorkspaceTarget(scan, task.Spec.Workspace)
 }
 
-func trustedFindingsRepositoryForRunTask(scan *corev1alpha1.RepositoryScan, run *store.ScanRun, task *corev1alpha1.Task) (security.FindingsV2Repository, string) {
+func (r *RepositoryScanReconciler) trustedFindingsRepositoryForRunTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, task *corev1alpha1.Task) (security.FindingsV2Repository, string) {
+	if task == nil || task.Spec.Workspace == nil {
+		return security.FindingsV2Repository{}, "scan run workspace target is missing"
+	}
+	if run != nil {
+		if expectedCommit := strings.TrimSpace(run.HeadCommit); expectedCommit != "" &&
+			store.ValidateGitObjectID("scan head commit", expectedCommit) == nil {
+			if actualRef := strings.TrimSpace(task.Spec.Workspace.Ref); actualRef != expectedCommit {
+				return security.FindingsV2Repository{}, "review task workspace commit does not match scan run head commit"
+			}
+		}
+	}
+	if targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run); err == nil {
+		return trustedFindingsRepository(targetScan, run), ""
+	}
 	taskScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, task.Spec.Workspace)
 	if err != nil {
 		return security.FindingsV2Repository{}, err.Error()
+	}
+	if pinnedRef := strings.TrimSpace(task.Spec.Workspace.Ref); pinnedRef != "" &&
+		run != nil && strings.TrimSpace(run.HeadCommit) != "" &&
+		pinnedRef == strings.TrimSpace(run.HeadCommit) &&
+		strings.TrimSpace(task.Spec.Workspace.Branch) != "" &&
+		store.ValidateGitObjectID("pinned scan commit", pinnedRef) == nil {
+		taskScan.Spec.Ref = ""
 	}
 	return trustedFindingsRepository(taskScan, run), ""
 }
@@ -1042,6 +1179,15 @@ func trustedFindingsBranch(scan *corev1alpha1.RepositoryScan) string {
 	return security.EffectiveBranch(scan)
 }
 
+func reviewSliceAgentRef(scan *corev1alpha1.RepositoryScan, reviewSlice store.ReviewSlice) corev1alpha1.AgentReference {
+	reviewAgentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ScoutAgentRef != nil && strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) != "" &&
+		reviewSlice.Kind != security.SliceKindInvestigation && reviewSlice.Kind != security.SliceKindBaseline {
+		reviewAgentRef = *scan.Spec.ScoutAgentRef
+	}
+	return reviewAgentRef
+}
+
 func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, threatModel string, reviewSlices []store.ReviewSlice) error {
 	if !security.ScanRunMatchesRepositoryScan(run, scan) {
 		return store.ErrConflict
@@ -1063,20 +1209,40 @@ func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *
 	if err != nil {
 		return err
 	}
-	var pool types.NamespacedName
+	var existingTasks []corev1alpha1.Task
+	var budgetSnapshot *reviewTaskBudgetSnapshot
+	var singlePool types.NamespacedName
+	usePerAgentBudget := targetScan.Spec.ScoutAgentRef != nil && strings.TrimSpace(targetScan.Spec.ScoutAgentRef.Name) != ""
 	if r.Client != nil {
 		existing, err := r.listCurrentScanTasksFrom(ctx, uncachedReader(r.APIReader, r.Client), scan, "")
 		if err != nil {
 			return err
 		}
-		available, err := r.reviewTaskBudget(ctx, existing.Items, run.ID)
-		if err != nil {
-			return err
+		existingTasks = existing.Items
+		if usePerAgentBudget {
+			budgetSnapshot, err = r.newReviewTaskBudgetSnapshot(ctx, existingTasks, run.ID)
+			if err != nil {
+				return err
+			}
+		} else {
+			available, err := r.reviewTaskBudget(ctx, existingTasks, run.ID)
+			if err != nil {
+				return err
+			}
+			reviewSlices = reviewSlices[:min(len(reviewSlices), available)]
+			singlePool, _ = r.reviewRuntimePool(ctx, existingTasks, run.ID)
 		}
-		reviewSlices = reviewSlices[:min(len(reviewSlices), available)]
-		pool, _ = r.reviewRuntimePool(ctx, existing.Items, run.ID)
 	}
 	for _, reviewSlice := range reviewSlices {
+		agentRef := reviewSliceAgentRef(targetScan, reviewSlice)
+		pool := singlePool
+		if budgetSnapshot != nil {
+			available, agentPool := budgetSnapshot.budgetForAgent(ctx, r, scan.Namespace, agentRef)
+			if available <= 0 {
+				continue
+			}
+			pool = agentPool
+		}
 		task, err := r.buildReviewTask(ctx, targetScan, run, threatModel, reviewSlice, policy, securityReviewInitialAttempt)
 		if err != nil {
 			return err
@@ -1084,7 +1250,13 @@ func (r *RepositoryScanReconciler) createReviewTasks(ctx context.Context, scan *
 		if err := r.createOrValidateScanStageTask(ctx, scan, run, task); err != nil {
 			return err
 		}
-		r.reviewTaskLedger().record(client.ObjectKeyFromObject(task), pool, time.Now())
+		r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(task), pool, reviewAgentScopeKey{
+			taskNamespace: task.Namespace,
+			agent:         agentRefKey(scan.Namespace, agentRef),
+		}, time.Now())
+		if budgetSnapshot != nil {
+			budgetSnapshot.recordCreated(client.ObjectKeyFromObject(task), scan.Namespace, agentRef, pool)
+		}
 	}
 	return nil
 }
@@ -1119,15 +1291,19 @@ func (r *RepositoryScanReconciler) buildReviewTask(
 		PolicyDigest:   policy.Digest,
 		ContextDigest:  digest,
 	}
+	metrics.RecordSecurityReviewContextBytes(manifest.PromptBytes)
+	promptPolicy := policy.PromptPolicy()
+	promptPolicy.DismissedFeedback = manifest.DismissedFeedback
 	prompt := security.BuildReviewResultPrompt(
 		scan, run.Mode, run.BaseCommit, run.HeadCommit, threatModel, reviewSlice,
-		resultBinding, *manifest, trustedFindingsRepository(scan, run), policy.PromptPolicy(),
+		resultBinding, *manifest, trustedFindingsRepository(scan, run), promptPolicy,
 	)
 	if attempt == securityReviewRetryAttempt {
 		prompt += securityReviewRetryPrompt
 	}
 	timeout := metav1.Duration{Duration: 2 * time.Hour}
 	priority := int32(700)
+	reviewAgentRef := reviewSliceAgentRef(scan, reviewSlice)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -1147,11 +1323,11 @@ func (r *RepositoryScanReconciler) buildReviewTask(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &scan.Spec.AnalysisAgentRef,
+			AgentRef:  &reviewAgentRef,
 			Prompt:    prompt,
 			Timeout:   &timeout,
 			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, run.HeadCommit),
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -1324,8 +1500,10 @@ func (r *RepositoryScanReconciler) topUpReviewTasks(ctx context.Context, scan *c
 			return nil
 		}
 	}
-	if outstandingReviewTasks(tasks.Items, scanID) >= r.reviewTaskWindow(ctx, tasks.Items, scanID) {
-		return nil
+	if scan.Spec.ScoutAgentRef == nil || strings.TrimSpace(scan.Spec.ScoutAgentRef.Name) == "" {
+		if outstandingReviewTasks(tasks.Items, scanID) >= r.reviewTaskWindow(ctx, tasks.Items, scanID) {
+			return nil
+		}
 	}
 	run, err := r.SecurityStore.GetScanRun(ctx, scan.Namespace, scanID)
 	if err != nil {
@@ -1352,6 +1530,336 @@ func (r *RepositoryScanReconciler) reviewTaskWindow(ctx context.Context, tasks [
 	return maxOutstandingReviewTasks / DefaultACPDispatchWorkers * min(dispatch, prompts)
 }
 
+type reviewPoolCandidate struct {
+	key           types.NamespacedName
+	prompts       int
+	poolCreatedAt metav1.Time
+	taskCreatedAt metav1.Time
+}
+
+func newerReviewPoolCandidate(a, b reviewPoolCandidate) reviewPoolCandidate {
+	if b.prompts <= 0 {
+		return a
+	}
+	if a.prompts <= 0 {
+		return b
+	}
+	if b.poolCreatedAt.After(a.poolCreatedAt.Time) {
+		return b
+	}
+	if b.poolCreatedAt.Equal(&a.poolCreatedAt) && b.taskCreatedAt.After(a.taskCreatedAt.Time) {
+		return b
+	}
+	return a
+}
+
+type reviewPoolLookupResult struct {
+	prompts   int
+	createdAt metav1.Time
+	valid     bool
+	err       bool
+}
+
+func (r *RepositoryScanReconciler) lookupReviewRuntimePool(
+	ctx context.Context,
+	cache map[types.NamespacedName]reviewPoolLookupResult,
+	key types.NamespacedName,
+) reviewPoolLookupResult {
+	if cached, ok := cache[key]; ok {
+		return cached
+	}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := r.Get(ctx, key, pool); err != nil {
+		res := reviewPoolLookupResult{err: !apierrors.IsNotFound(err)}
+		cache[key] = res
+		return res
+	}
+	if !pool.DeletionTimestamp.IsZero() {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.Lifecycle != "" && pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	if pool.Status.AdmissionState != "" &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting &&
+		pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	prompts := int(pool.Status.Capacity.MaxRunningPrompts)
+	if prompts <= 0 && pool.Spec.Capacity != nil {
+		prompts = int(pool.Spec.Capacity.MaxRunningPrompts)
+	}
+	if prompts <= 0 {
+		cache[key] = reviewPoolLookupResult{}
+		return reviewPoolLookupResult{}
+	}
+	res := reviewPoolLookupResult{prompts: prompts, createdAt: pool.CreationTimestamp, valid: true}
+	cache[key] = res
+	return res
+}
+
+func (r *RepositoryScanReconciler) reviewRuntimePoolForAgent(
+	ctx context.Context,
+	tasks []corev1alpha1.Task,
+	allReviewTasks []corev1alpha1.Task,
+	runID string,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+) (types.NamespacedName, int, bool) {
+	if r.Client == nil {
+		return types.NamespacedName{}, 0, false
+	}
+	poolCache := make(map[types.NamespacedName]reviewPoolLookupResult)
+	activeRun, errRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, true)
+	activeAll, errAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, true)
+	if errRun || errAll {
+		return types.NamespacedName{}, 0, true
+	}
+	if bestActive := newerReviewPoolCandidate(activeRun, activeAll); bestActive.prompts > 0 {
+		return bestActive.key, bestActive.prompts, false
+	}
+	doneRun, errDoneRun := r.reviewRuntimePoolFromTasks(ctx, poolCache, tasks, runID, defaultNamespace, agentRef, true, false)
+	doneAll, errDoneAll := r.reviewRuntimePoolFromTasks(ctx, poolCache, allReviewTasks, "", defaultNamespace, agentRef, false, false)
+	if errDoneRun || errDoneAll {
+		return types.NamespacedName{}, 0, true
+	}
+	bestDone := newerReviewPoolCandidate(doneRun, doneAll)
+	return bestDone.key, bestDone.prompts, false
+}
+
+func (r *RepositoryScanReconciler) reviewRuntimePoolFromTasks(
+	ctx context.Context,
+	poolCache map[types.NamespacedName]reviewPoolLookupResult,
+	tasks []corev1alpha1.Task,
+	runID string,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+	matchRunID bool,
+	activeOnly bool,
+) (reviewPoolCandidate, bool) {
+	var best reviewPoolCandidate
+	for i := range tasks {
+		task := &tasks[i]
+		stage := taskSecurityStage(task)
+		if matchRunID && scanTaskRunID(task) != runID {
+			continue
+		}
+		if (stage != security.StageReview && stage != security.StageThreatModel) || task.Status.Execution == nil {
+			continue
+		}
+		if task.Namespace != defaultNamespace {
+			continue
+		}
+		if task.Spec.AgentRef == nil || agentRefKey(task.Namespace, *task.Spec.AgentRef) != agentRefKey(defaultNamespace, agentRef) {
+			continue
+		}
+		isActive := task.Status.Phase == "" || isActiveTaskPhase(task.Status.Phase)
+		if activeOnly && !isActive {
+			continue
+		}
+		name := strings.TrimSpace(task.Status.Execution.RuntimePoolName)
+		if name == "" {
+			continue
+		}
+		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
+		looked := r.lookupReviewRuntimePool(ctx, poolCache, key)
+		if looked.err {
+			return reviewPoolCandidate{}, true
+		}
+		if !looked.valid {
+			continue
+		}
+		best = newerReviewPoolCandidate(best, reviewPoolCandidate{
+			key:           key,
+			prompts:       looked.prompts,
+			poolCreatedAt: looked.createdAt,
+			taskCreatedAt: task.CreationTimestamp,
+		})
+	}
+	return best, false
+}
+
+func (r *RepositoryScanReconciler) reviewTaskWindowForPool(live int) int {
+	dispatch := r.ACPDispatchMaxConcurrentTasks
+	if dispatch <= 0 {
+		dispatch = DefaultACPDispatchWorkers
+	}
+	prompts := 1
+	if live > 0 {
+		prompts = live
+	}
+	return maxOutstandingReviewTasks / DefaultACPDispatchWorkers * min(dispatch, prompts)
+}
+
+type reviewPoolBudgetInfo struct {
+	pool      types.NamespacedName
+	prompts   int
+	lookupErr bool
+}
+
+type reviewAgentScopeKey struct {
+	taskNamespace string
+	agent         types.NamespacedName
+}
+
+type reviewTaskBudgetSnapshot struct {
+	runID                    string
+	runTasks                 []corev1alpha1.Task
+	allReviewTasks           []corev1alpha1.Task
+	dispatch                 int
+	perPlace                 int
+	sharedActive             int
+	settled                  map[types.NamespacedName]bool
+	activeOnPool             map[types.NamespacedName]int
+	pendingOnPool            map[types.NamespacedName]int
+	unassignedActiveByAgent  map[reviewAgentScopeKey]int
+	pendingNamedByAgent      map[reviewAgentScopeKey]int
+	pendingOnPoolByAgent     map[reviewAgentScopeKey]map[types.NamespacedName]int
+	unassignedCreatedByAgent map[reviewAgentScopeKey]int
+	agentPools               map[types.NamespacedName]reviewPoolBudgetInfo
+	agentOutstandingInRun    map[types.NamespacedName]int
+	poolCreated              map[types.NamespacedName]int
+	sharedCreated            int
+	now                      time.Time
+}
+
+func agentRefKey(defaultNamespace string, ref corev1alpha1.AgentReference) types.NamespacedName {
+	ns := strings.TrimSpace(ref.Namespace)
+	if ns == "" {
+		ns = defaultNamespace
+	}
+	return types.NamespacedName{Namespace: ns, Name: strings.TrimSpace(ref.Name)}
+}
+
+func (r *RepositoryScanReconciler) newReviewTaskBudgetSnapshot(
+	ctx context.Context,
+	runTasks []corev1alpha1.Task,
+	runID string,
+) (*reviewTaskBudgetSnapshot, error) {
+	var all corev1alpha1.TaskList
+	if err := r.List(ctx, &all, client.MatchingLabels{labels.LabelSecurityStage: security.StageReview}); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	settled := make(map[types.NamespacedName]bool, len(all.Items))
+	activeOnPool := make(map[types.NamespacedName]int)
+	unassignedActiveByAgent := make(map[reviewAgentScopeKey]int)
+	shared := 0
+	for i := range all.Items {
+		task := &all.Items[i]
+		poolName := ""
+		if task.Status.Execution != nil {
+			poolName = strings.TrimSpace(task.Status.Execution.RuntimePoolName)
+		}
+		named := poolName != ""
+		active := task.Status.Phase == "" || isActiveTaskPhase(task.Status.Phase)
+		taskKey := client.ObjectKeyFromObject(task)
+		settled[taskKey] = named || !active
+		if !active {
+			continue
+		}
+		shared++
+		if named {
+			activeOnPool[types.NamespacedName{Namespace: task.Namespace, Name: poolName}]++
+		} else if task.Spec.AgentRef != nil && !r.reviewTaskLedger().hasPoolReservation(taskKey, now) {
+			scope := reviewAgentScopeKey{
+				taskNamespace: task.Namespace,
+				agent:         agentRefKey(task.Namespace, *task.Spec.AgentRef),
+			}
+			unassignedActiveByAgent[scope]++
+		}
+	}
+	pending := r.reviewTaskLedger().snapshotPending(settled, now)
+	shared += pending.unlisted
+	for scope, count := range pending.unassignedByAgent {
+		unassignedActiveByAgent[scope] += count
+	}
+	dispatch := r.ACPDispatchMaxConcurrentTasks
+	if dispatch <= 0 {
+		dispatch = DefaultACPDispatchWorkers
+	}
+	agentOutstanding := make(map[types.NamespacedName]int)
+	for i := range runTasks {
+		task := &runTasks[i]
+		if scanTaskRunID(task) != runID || taskSecurityStage(task) != security.StageReview {
+			continue
+		}
+		if task.Status.Phase != "" && !isActiveTaskPhase(task.Status.Phase) {
+			continue
+		}
+		if task.Spec.AgentRef != nil {
+			agentOutstanding[agentRefKey(task.Namespace, *task.Spec.AgentRef)]++
+		}
+	}
+	return &reviewTaskBudgetSnapshot{
+		runID:                   runID,
+		runTasks:                runTasks,
+		allReviewTasks:          all.Items,
+		dispatch:                dispatch,
+		perPlace:                maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		sharedActive:            shared,
+		settled:                 settled,
+		activeOnPool:            activeOnPool,
+		pendingOnPool:           pending.byPool,
+		unassignedActiveByAgent: unassignedActiveByAgent,
+		pendingNamedByAgent:     pending.namedByAgent,
+		pendingOnPoolByAgent:    pending.byAgentPool,
+		agentPools:              make(map[types.NamespacedName]reviewPoolBudgetInfo),
+		agentOutstandingInRun:   agentOutstanding,
+		poolCreated:             make(map[types.NamespacedName]int),
+		now:                     now,
+	}, nil
+}
+
+func (s *reviewTaskBudgetSnapshot) budgetForAgent(
+	ctx context.Context,
+	r *RepositoryScanReconciler,
+	defaultNamespace string,
+	agentRef corev1alpha1.AgentReference,
+) (int, types.NamespacedName) {
+	key := agentRefKey(defaultNamespace, agentRef)
+	info, ok := s.agentPools[key]
+	if !ok {
+		pool, prompts, lookupErr := r.reviewRuntimePoolForAgent(ctx, s.runTasks, s.allReviewTasks, s.runID, defaultNamespace, agentRef)
+		info = reviewPoolBudgetInfo{pool: pool, prompts: prompts, lookupErr: lookupErr}
+		s.agentPools[key] = info
+	}
+	if info.lookupErr {
+		return 0, types.NamespacedName{}
+	}
+	window := r.reviewTaskWindowForPool(info.prompts)
+	available := max(window-s.agentOutstandingInRun[key], 0)
+	available = min(available, max(s.perPlace*s.dispatch-(s.sharedActive+s.sharedCreated), 0))
+	scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
+	if info.prompts > 0 {
+		otherPoolNamed := max(s.pendingNamedByAgent[scope]-s.pendingOnPoolByAgent[scope][info.pool], 0)
+		onPool := s.activeOnPool[info.pool] + s.pendingOnPool[info.pool] + s.unassignedActiveByAgent[scope] + otherPoolNamed + s.poolCreated[info.pool]
+		available = min(available, max(s.perPlace*info.prompts-onPool, 0))
+	} else {
+		unassigned := s.unassignedActiveByAgent[scope] + s.pendingNamedByAgent[scope] + s.unassignedCreatedByAgent[scope]
+		available = min(available, max(window-unassigned, 0))
+	}
+	return available, info.pool
+}
+
+func (s *reviewTaskBudgetSnapshot) recordCreated(_ types.NamespacedName, defaultNamespace string, agentRef corev1alpha1.AgentReference, pool types.NamespacedName) {
+	key := agentRefKey(defaultNamespace, agentRef)
+	s.agentOutstandingInRun[key]++
+	s.sharedCreated++
+	if pool.Name != "" {
+		s.poolCreated[pool]++
+	} else {
+		scope := reviewAgentScopeKey{taskNamespace: defaultNamespace, agent: key}
+		if s.unassignedCreatedByAgent == nil {
+			s.unassignedCreatedByAgent = make(map[reviewAgentScopeKey]int)
+		}
+		s.unassignedCreatedByAgent[scope]++
+	}
+}
+
 func (r *RepositoryScanReconciler) reviewRuntimePool(ctx context.Context, tasks []corev1alpha1.Task, runID string) (types.NamespacedName, int) {
 	if r.Client == nil {
 		return types.NamespacedName{}, 0
@@ -1369,6 +1877,9 @@ func (r *RepositoryScanReconciler) reviewRuntimePool(ctx context.Context, tasks 
 		key := types.NamespacedName{Namespace: task.Namespace, Name: name}
 		pool := &corev1alpha1.RuntimePool{}
 		if err := r.Get(ctx, key, pool); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
 			return types.NamespacedName{}, 0
 		}
 		if pool.Status.Capacity.MaxRunningPrompts > 0 {
@@ -1437,37 +1948,84 @@ type createdTasks struct {
 }
 
 type createdTask struct {
-	at   time.Time
-	pool types.NamespacedName
+	at    time.Time
+	pool  types.NamespacedName
+	scope reviewAgentScopeKey
 }
 
 func (c *createdTasks) record(key, pool types.NamespacedName, now time.Time) {
+	c.recordForAgent(key, pool, reviewAgentScopeKey{}, now)
+}
+
+func (c *createdTasks) recordForAgent(key, pool types.NamespacedName, scope reviewAgentScopeKey, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.created == nil {
 		c.created = map[types.NamespacedName]createdTask{}
 	}
-	c.created[key] = createdTask{at: now, pool: pool}
+	c.created[key] = createdTask{at: now, pool: pool, scope: scope}
+}
+
+type createdPendingSnapshot struct {
+	unlisted          int
+	byPool            map[types.NamespacedName]int
+	unassignedByAgent map[reviewAgentScopeKey]int
+	namedByAgent      map[reviewAgentScopeKey]int
+	byAgentPool       map[reviewAgentScopeKey]map[types.NamespacedName]int
 }
 
 func (c *createdTasks) pending(settled map[types.NamespacedName]bool, pool types.NamespacedName, now time.Time) (int, int) {
+	snap := c.snapshotPending(settled, now)
+	if pool.Name == "" {
+		return snap.unlisted, 0
+	}
+	return snap.unlisted, snap.byPool[pool]
+}
+
+func (c *createdTasks) hasPoolReservation(key types.NamespacedName, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	unlisted, onPool := 0, 0
+	task, ok := c.created[key]
+	if !ok || now.Sub(task.at) > createdTaskCacheGrace {
+		return false
+	}
+	return task.pool.Name != ""
+}
+
+func (c *createdTasks) snapshotPending(settled map[types.NamespacedName]bool, now time.Time) createdPendingSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap := createdPendingSnapshot{
+		byPool:            make(map[types.NamespacedName]int),
+		unassignedByAgent: make(map[reviewAgentScopeKey]int),
+		namedByAgent:      make(map[reviewAgentScopeKey]int),
+		byAgentPool:       make(map[reviewAgentScopeKey]map[types.NamespacedName]int),
+	}
 	for key, task := range c.created {
 		done, listed := settled[key]
 		if done || now.Sub(task.at) > createdTaskCacheGrace {
 			delete(c.created, key)
 			continue
 		}
+		hasScope := task.scope.taskNamespace != "" && task.scope.agent.Name != ""
 		if !listed {
-			unlisted++
+			snap.unlisted++
+			if hasScope && task.pool.Name == "" {
+				snap.unassignedByAgent[task.scope]++
+			}
 		}
-		if pool.Name != "" && task.pool == pool {
-			onPool++
+		if task.pool.Name != "" {
+			snap.byPool[task.pool]++
+			if hasScope {
+				snap.namedByAgent[task.scope]++
+				if snap.byAgentPool[task.scope] == nil {
+					snap.byAgentPool[task.scope] = make(map[types.NamespacedName]int)
+				}
+				snap.byAgentPool[task.scope][task.pool]++
+			}
 		}
 	}
-	return unlisted, onPool
+	return snap
 }
 
 func outstandingReviewTasks(tasks []corev1alpha1.Task, runID string) int {
@@ -1594,6 +2152,7 @@ func (r *RepositoryScanReconciler) progressScanRunAfterMapper(ctx context.Contex
 		if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
 			return false, err
 		}
+		metrics.RecordSecurityScanRun(run.Mode, run.Phase)
 		if err := r.updateNoopScanStatus(ctx, scan, run); err != nil {
 			return false, err
 		}
@@ -1610,6 +2169,7 @@ func (r *RepositoryScanReconciler) progressScanRunAfterMapper(ctx context.Contex
 	if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
 		return false, err
 	}
+	metrics.RecordSecurityScanRun(run.Mode, run.Phase)
 	if err := r.updateNoopScanStatus(ctx, scan, run); err != nil {
 		return false, err
 	}
@@ -1699,6 +2259,9 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) {
 			continue
 		}
+		if stage == security.StagePatchVerify || stage == security.StagePoCVerify {
+			continue
+		}
 		if stage == security.StagePatch {
 			if err := r.ingestPatchTask(ctx, scan, task); err != nil {
 				return err
@@ -1753,26 +2316,26 @@ func (r *RepositoryScanReconciler) persistThreatModelIfChanged(
 	scanID string,
 	scanStartedAt time.Time,
 	content string,
-) error {
+) (bool, error) {
 	if r.SecurityStore == nil {
-		return nil
+		return false, nil
 	}
 
 	content = strings.TrimSpace(content)
 	if content == "" {
-		return nil
+		return false, nil
 	}
 
 	latest, latestErr := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name)
 	if latestErr != nil && !errors.Is(latestErr, store.ErrNotFound) {
-		return latestErr
+		return false, latestErr
 	}
 	if latestErr == nil {
 		if strings.TrimSpace(latest.Content) == content {
-			return nil
+			return false, nil
 		}
 		if latest.GeneratedByScan != scanID && !scanStartedAt.IsZero() && scanStartedAt.Before(latest.UpdatedAt) {
-			return nil
+			return false, nil
 		}
 	}
 
@@ -1784,10 +2347,10 @@ func (r *RepositoryScanReconciler) persistThreatModelIfChanged(
 		GeneratedByScan: scanID,
 	}
 	if err := r.SecurityStore.SaveThreatModel(ctx, model); err != nil {
-		return err
+		return false, err
 	}
 
-	return nil
+	return true, nil
 }
 
 func (r *RepositoryScanReconciler) getArtifactWithRetry(ctx context.Context, namespace, taskName, filename string) ([]byte, error) {
@@ -1833,10 +2396,66 @@ func (r *RepositoryScanReconciler) loadReviewSlicesArtifact(ctx context.Context,
 	}
 }
 
+func (r *RepositoryScanReconciler) collectDismissedFeedbackForRun(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	run *store.ScanRun,
+) (string, error) {
+	if r.SecurityStore == nil || scan == nil || run == nil {
+		return "", nil
+	}
+	targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run)
+	if err != nil {
+		targetScan = scan
+	}
+	target := trustedFindingsRepository(targetScan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	targetKeysByRun := make(map[string]findingRunTargetKey)
+	var dismissed []store.Finding
+	for _, state := range []string{"false_positive", "wont_fix", "dismissed", "suppressed"} {
+		cursor := ""
+		for len(dismissed) < 12 {
+			page, next, listErr := r.SecurityStore.ListFindings(ctx, store.FindingFilter{
+				Namespace:      scan.Namespace,
+				RepositoryScan: scan.Name,
+				State:          state,
+				Limit:          50,
+				Cursor:         cursor,
+			})
+			if listErr != nil {
+				return "", listErr
+			}
+			for i := range page {
+				candidate := page[i]
+				matched, matchErr := r.findingTargetKeyMatches(ctx, targetScan, target, targetKey, &candidate, targetKeysByRun)
+				if matchErr != nil {
+					return "", matchErr
+				}
+				if !matched {
+					continue
+				}
+				dismissed = append(dismissed, candidate)
+				if len(dismissed) >= 12 {
+					break
+				}
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		if len(dismissed) >= 12 {
+			break
+		}
+	}
+	return security.BuildDismissedFindingsFeedback(dismissed), nil
+}
+
 func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 	sliceID string,
+	dismissedFeedback string,
 ) (string, string, string, error) {
 	if r.ArtifactStore == nil {
 		return "", "", repositoryScanArtifactStoreNotConfigured, nil
@@ -1850,14 +2469,23 @@ func (r *RepositoryScanReconciler) loadMapperReviewContext(
 	default:
 		return "", "", "", err
 	}
-	manifest, digest, err := security.ParseTrustedReviewContextManifest(data)
+	manifest, _, err := security.ParseTrustedReviewContextManifest(data)
 	if err != nil {
 		return "", "", fmt.Sprintf("%s is invalid: %v", artifactName, err), nil
 	}
 	if strings.TrimSpace(manifest.SliceID) != strings.TrimSpace(sliceID) {
 		return "", "", fmt.Sprintf("%s sliceId does not match mapper slice", artifactName), nil
 	}
-	canonical, err := json.Marshal(manifest)
+	manifest.DismissedFeedback = dismissedFeedback
+	canonical, err := security.MarshalReviewContext(*manifest)
+	if err != nil {
+		return "", "", "", err
+	}
+	bounded, digest, err := security.ParseTrustedReviewContextManifest(canonical)
+	if err != nil {
+		return "", "", fmt.Sprintf("%s is invalid after feedback: %v", artifactName, err), nil
+	}
+	canonical, err = json.Marshal(bounded)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -2175,6 +2803,9 @@ func applyScanRunProgress(run *store.ScanRun, progress scanRunProgress) {
 		if progress.reviewUnreviewable > 0 {
 			summary += fmt.Sprintf("; %d could not be reviewed after a retry", progress.reviewUnreviewable)
 		}
+		if existingLimitations := extractSummaryLimitationsSuffix(run.Summary); existingLimitations != "" {
+			summary += existingLimitations
+		}
 		if progress.reviewSucceeded+progress.reviewUnreviewable < progress.reviewCount {
 			run.Phase = scanRunPhaseRunning
 			run.CompletedAt = nil
@@ -2265,6 +2896,9 @@ func (r *RepositoryScanReconciler) refreshScanRunStatus(
 
 	if err := r.SecurityStore.UpdateScanRun(ctx, run); err != nil {
 		return err
+	}
+	if !terminalScanRunPhase(previousPhase) && terminalScanRunPhase(run.Phase) {
+		metrics.RecordSecurityScanRun(run.Mode, run.Phase)
 	}
 	if !updateStatus {
 		return nil
@@ -2443,6 +3077,23 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 		PolicyDigest:   policy.Digest,
 	}
 
+	pinnedCommit := strings.TrimSpace(finding.CommitSHA)
+	if run != nil && strings.TrimSpace(run.HeadCommit) != "" {
+		pinnedCommit = strings.TrimSpace(run.HeadCommit)
+	}
+	validationAgentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
+		validationAgentRef = *scan.Spec.ValidationAgentRef
+	}
+	validationExecution := repositoryScanValidationExecution(scan)
+	if validationExecution != nil {
+		if err := r.validateSandboxWorkspaceValidationAgent(ctx, scan.Namespace, validationAgentRef); err != nil {
+			if run != nil && activeScanRunPhase(run.Phase) {
+				return r.recordTerminalScanRunError(ctx, scan, run, err)
+			}
+			return err
+		}
+	}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -2459,11 +3110,12 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &scan.Spec.AnalysisAgentRef,
+			AgentRef:  &validationAgentRef,
 			Prompt:    security.BuildValidationResultPrompt(scan, finding, resultBinding, policy.PromptPolicy()),
 			Timeout:   &timeout,
 			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead),
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, pinnedCommit),
+			Execution: validationExecution,
 		},
 	}
 	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
@@ -2491,6 +3143,28 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 
 	finding.ValidationStatus = findingValidationStatusPending
 	return r.SecurityStore.UpsertFinding(ctx, finding)
+}
+
+func (r *RepositoryScanReconciler) validateSandboxWorkspaceValidationAgent(
+	ctx context.Context,
+	defaultNamespace string,
+	ref corev1alpha1.AgentReference,
+) error {
+	agentNS := strings.TrimSpace(ref.Namespace)
+	if agentNS == "" {
+		agentNS = defaultNamespace
+	}
+	agent := &corev1alpha1.Agent{}
+	if err := r.agentRuntimePolicyReader().Get(ctx, types.NamespacedName{Namespace: agentNS, Name: strings.TrimSpace(ref.Name)}, agent); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef != nil && strings.TrimSpace(agent.Spec.Runtime.RuntimeRef.Name) != "" {
+		return fmt.Errorf("spec.pocExecution.sandboxWorkspaceClassRef cannot be used with external runtimeRef on validation agent %q", agent.Name)
+	}
+	return nil
 }
 
 func (r *RepositoryScanReconciler) ensureActiveScanRunPolicyCurrent(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun) error {
@@ -3242,7 +3916,7 @@ func (r *RepositoryScanReconciler) repositoryScanInconclusiveFindingSlices(ctx c
 			return nil, false, false, err
 		}
 		for i := range dropped {
-			if dropped[i].Layer == "cap" {
+			if dropped[i].Layer == securityDroppedLayerCap {
 				return nil, false, true, nil
 			}
 			sliceID := strings.TrimSpace(dropped[i].SliceID)
@@ -3579,7 +4253,8 @@ func (r *RepositoryScanReconciler) ingestThreatModelTask(ctx context.Context, sc
 	} else {
 		failure = r.pipelineTaskFailureSummary(ctx, task)
 	}
-	return r.applyScanTaskIngestion(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
+	var threatModelUpdated bool
+	return r.applyScanTaskIngestionWithCallback(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
 		current.TaskName = task.Name
 		if mode := task.Labels[labels.LabelSecurityMode]; mode != "" {
 			current.Mode = mode
@@ -3595,12 +4270,18 @@ func (r *RepositoryScanReconciler) ingestThreatModelTask(ctx context.Context, sc
 				return err
 			}
 		}
-		if err := tx.persistThreatModelIfChanged(ctx, scan, current.ID, current.StartedAt, content); err != nil {
+		saved, err := tx.persistThreatModelIfChanged(ctx, scan, current.ID, current.StartedAt, content)
+		if err != nil {
 			return err
 		}
+		threatModelUpdated = saved
 		clearThreatModelRunError(current)
 		current.Summary = scanSummaryThreatModelPending
 		return nil
+	}, func(_ *store.ScanRun) {
+		if threatModelUpdated {
+			metrics.RecordSecurityThreatModelUpdate("generated")
+		}
 	})
 }
 
@@ -3659,7 +4340,7 @@ func (r *RepositoryScanReconciler) ingestReviewTask(ctx context.Context, scan *c
 		return r.failReviewTask(ctx, scan, task, run, sliceID, r.pipelineTaskFailureSummary(ctx, task))
 	}
 
-	trustedRepository, targetProblem := trustedFindingsRepositoryForRunTask(scan, run, task)
+	trustedRepository, targetProblem := r.trustedFindingsRepositoryForRunTask(ctx, scan, run, task)
 	if targetProblem != "" {
 		return r.failReviewTask(ctx, scan, task, run, sliceID, targetProblem)
 	}
@@ -3674,11 +4355,15 @@ func (r *RepositoryScanReconciler) ingestReviewTask(ctx context.Context, scan *c
 				return retryErr
 			}
 		}
+		sliceMetricStatus := reviewSliceStatusFailed
+		if strings.HasPrefix(validationProblem, "review result is inconclusive:") {
+			sliceMetricStatus = "inconclusive"
+		}
 		message := validationProblem
 		if sliceID != "" {
 			message = fmt.Sprintf("slice %s: %s", sliceID, validationProblem)
 		}
-		return r.failReviewTask(ctx, scan, task, run, sliceID, message)
+		return r.failReviewTaskWithMetric(ctx, scan, task, run, sliceID, message, sliceMetricStatus)
 	}
 
 	clearReviewRunError(run, sliceID)
@@ -3696,7 +4381,15 @@ func (r *RepositoryScanReconciler) ingestReviewTask(ctx context.Context, scan *c
 	filterResult := security.FilterFindings(partition.Accepted)
 	partition.Accepted = filterResult.Kept
 	partition.Dropped = append(partition.Dropped, filterResult.Dropped...)
-	return r.applyScanTaskIngestion(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, ingestion *store.ScanTaskIngestion) error {
+	var (
+		committedAccepted   int
+		committedDuplicates int
+		committedDrops      []security.DroppedFindingDiagnostic
+	)
+	return r.applyScanTaskIngestionWithCallback(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, ingestion *store.ScanTaskIngestion) error {
+		committedAccepted = 0
+		committedDuplicates = 0
+		committedDrops = nil
 		owned, err := tx.SecurityStore.GetReviewSlice(ctx, scan.Namespace, scan.Name, sliceID)
 		if err != nil {
 			return err
@@ -3781,15 +4474,187 @@ func (r *RepositoryScanReconciler) ingestReviewTask(ctx context.Context, scan *c
 		current.AcceptedFindings += newlyAccepted
 		current.DroppedFindings += len(dropped)
 		current.ReviewedSliceCount++
-		current.Summary = findingsV2.Scan.Summary
-		if current.Summary == "" {
-			current.Summary = fmt.Sprintf("Reviewed slice %s", sliceID)
-		}
+		current.Summary = mergeReviewSliceSummary(current.Summary, sliceID, findingsV2.Scan)
 		ingestion.Completed = false
+		committedAccepted = newlyAccepted
+		committedDuplicates = len(duplicates)
+		committedDrops = dropped
 		return nil
+	}, func(_ *store.ScanRun) {
+		metrics.RecordSecurityReviewSlice(reviewSliceStatusReviewed)
+		metrics.RecordSecurityFindingsIngested("v2", "accepted", committedAccepted)
+		metrics.RecordSecurityFindingsIngested("v2", "duplicate", committedDuplicates)
+		metrics.RecordSecurityFindingsIngested("v2", "dropped", len(committedDrops))
+		for _, drop := range committedDrops {
+			metrics.RecordSecurityFindingDropped(drop.Layer, securityDroppedReasonBucket(drop.Layer, drop.Reason))
+		}
 	})
 }
 
+const securityDroppedLayerCap = "cap"
+
+func mergeReviewSliceSummary(previousSummary, sliceID string, scan security.FindingsV2Scan) string {
+	prior, priorExtra := extractSummaryLimitations(previousSummary)
+	combined := make([]string, 0, len(prior)+len(scan.Limitations))
+	seen := make(map[string]struct{}, len(prior)+len(scan.Limitations))
+	for _, item := range append(prior, scan.Limitations...) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if _, exists := seen[item]; exists {
+			continue
+		}
+		seen[item] = struct{}{}
+		combined = append(combined, item)
+	}
+	summary := strings.TrimSpace(scan.Summary)
+	if summary == "" {
+		summary = fmt.Sprintf("Reviewed slice %s", sliceID)
+	}
+	return appendLimitationsWithExtraToSummary(summary, combined, priorExtra)
+}
+
+func formatReviewSliceSummary(sliceID string, scan security.FindingsV2Scan) string {
+	summary := strings.TrimSpace(scan.Summary)
+	if summary == "" {
+		summary = fmt.Sprintf("Reviewed slice %s", sliceID)
+	}
+	return appendLimitationsWithExtraToSummary(summary, scan.Limitations, 0)
+}
+
+func extractSummaryLimitations(summary string) ([]string, int) {
+	suffix := extractSummaryLimitationsSuffix(summary)
+	if suffix == "" {
+		return nil, 0
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(suffix, " (limitations: "), ")")
+	parts := strings.Split(inner, "; ")
+	out := make([]string, 0, len(parts))
+	extra := 0
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.HasPrefix(part, "+") && strings.HasSuffix(part, " more") {
+			if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(part, "+"), " more")); err == nil && n > 0 {
+				extra += n
+			}
+			continue
+		}
+		out = append(out, part)
+	}
+	return out, extra
+}
+
+func extractSummaryLimitationsSuffix(summary string) string {
+	idx := strings.LastIndex(summary, " (limitations: ")
+	if idx < 0 || !strings.HasSuffix(summary, ")") {
+		return ""
+	}
+	return summary[idx:]
+}
+
+func appendLimitationsWithExtraToSummary(summary string, limitations []string, priorExtra int) string {
+	if len(limitations) == 0 && priorExtra <= 0 {
+		return summary
+	}
+	const maxSummaryLimitations = 3
+	shown := make([]string, 0, min(len(limitations), maxSummaryLimitations))
+	nonEmpty := 0
+	for _, limitation := range limitations {
+		limitation = strings.TrimSpace(limitation)
+		if limitation == "" {
+			continue
+		}
+		nonEmpty++
+		if len(shown) < maxSummaryLimitations {
+			shown = append(shown, limitation)
+		}
+	}
+	if len(shown) == 0 {
+		return summary
+	}
+	suffix := " (limitations: " + strings.Join(shown, "; ")
+	if extra := (nonEmpty - len(shown)) + priorExtra; extra > 0 {
+		suffix += fmt.Sprintf("; +%d more", extra)
+	}
+	suffix += ")"
+	return summary + suffix
+}
+
+func securityDroppedReasonBucket(layer, reason string) string {
+	normalized := strings.ToLower(strings.TrimSpace(reason))
+	switch strings.ToLower(strings.TrimSpace(layer)) {
+	case securityDroppedLayerCap:
+		return "run_cap"
+	case "filter":
+		switch {
+		case strings.Contains(normalized, "docs-only"):
+			return "docs_only"
+		case strings.Contains(normalized, "test-only"):
+			return "test_only"
+		case strings.Contains(normalized, "demo or example"):
+			return "example_only"
+		case strings.Contains(normalized, "dependency"):
+			return "dependency_version"
+		case strings.Contains(normalized, "rate-limit") || strings.Contains(normalized, "rate limit"):
+			return "generic_rate_limit"
+		case strings.Contains(normalized, "dos") || strings.Contains(normalized, "exhaustion"):
+			return "generic_dos"
+		case strings.Contains(normalized, "client-side"):
+			return "client_side_auth"
+		case strings.Contains(normalized, "react xss"):
+			return "react_xss"
+		case strings.Contains(normalized, "command-injection") || strings.Contains(normalized, "shell"):
+			return "shell_no_untrusted_input"
+		case strings.Contains(normalized, "logging"):
+			return "non_sensitive_logging"
+		case strings.Contains(normalized, "prompt-injection"):
+			return "generic_prompt_injection"
+		case strings.Contains(normalized, "best-practice") || strings.Contains(normalized, "hardening"):
+			return "generic_hardening"
+		default:
+			return "filter_other"
+		}
+	case security.StageValidation:
+		switch {
+		case strings.Contains(normalized, "required"):
+			return "missing_required_field"
+		case strings.Contains(normalized, "severity") || strings.Contains(normalized, "confidence"):
+			return "unsupported_enum"
+		case strings.Contains(normalized, "quote"):
+			return "quote_mismatch"
+		case strings.Contains(normalized, "line") || strings.Contains(normalized, "range"):
+			return "invalid_line_range"
+		case strings.Contains(normalized, "evidence") || strings.Contains(normalized, "path") || strings.Contains(normalized, "manifest"):
+			return "invalid_evidence"
+		default:
+			return "validation_other"
+		}
+	default:
+		return "other"
+	}
+}
+
+func securityPatchFailureReasonBucket(reason string) string {
+	normalized := strings.ToLower(strings.TrimSpace(reason))
+	switch {
+	case strings.Contains(normalized, "changedfiles"):
+		return "changed_files_mismatch"
+	case strings.Contains(normalized, "diff"):
+		return "diff_mismatch"
+	case strings.Contains(normalized, "publication") || strings.Contains(normalized, "commit"):
+		return "publication_unverified"
+	case strings.Contains(normalized, "artifact"):
+		return "artifact_missing_or_invalid"
+	case strings.Contains(normalized, "credential") || strings.Contains(normalized, "token"):
+		return "credential_unavailable"
+	default:
+		return "verification_failed"
+	}
+}
 func (r *RepositoryScanReconciler) leaveReviewSliceUnreviewed(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
@@ -3800,14 +4665,17 @@ func (r *RepositoryScanReconciler) leaveReviewSliceUnreviewed(
 ) error {
 	log.FromContext(ctx).Info("Review slice could not be reviewed after its retry; continuing the scan run",
 		"task", task.Name, "slice", sliceID, "reason", message)
-	return r.applyScanTaskIngestion(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
+	return r.applyScanTaskIngestionWithCallback(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
 		if sliceID != "" {
 			if err := tx.SecurityStore.UpdateReviewSliceStatus(ctx, scan.Namespace, scan.Name, sliceID, current.ID, reviewSliceStatusFailed); err != nil {
 				return err
 			}
 		}
-		current.Summary = fmt.Sprintf("Review slice %s could not be reviewed after a retry: %s", sliceID, message)
+		current.Summary = fmt.Sprintf("Review slice %s could not be reviewed after a retry: %s", sliceID, message) +
+			extractSummaryLimitationsSuffix(current.Summary)
 		return nil
+	}, func(_ *store.ScanRun) {
+		metrics.RecordSecurityReviewSlice(reviewSliceStatusFailed)
 	})
 }
 
@@ -3819,7 +4687,19 @@ func (r *RepositoryScanReconciler) failReviewTask(
 	sliceID string,
 	message string,
 ) error {
-	return r.applyScanTaskIngestion(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
+	return r.failReviewTaskWithMetric(ctx, scan, task, run, sliceID, message, reviewSliceStatusFailed)
+}
+
+func (r *RepositoryScanReconciler) failReviewTaskWithMetric(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	task *corev1alpha1.Task,
+	run *store.ScanRun,
+	sliceID string,
+	message string,
+	metricStatus string,
+) error {
+	return r.applyScanTaskIngestionWithCallback(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
 		if sliceID != "" {
 			if err := tx.SecurityStore.UpdateReviewSliceStatus(ctx, scan.Namespace, scan.Name, sliceID, current.ID, reviewSliceStatusFailed); err != nil {
 				return err
@@ -3827,6 +4707,8 @@ func (r *RepositoryScanReconciler) failReviewTask(
 		}
 		current.ErrorMessage = message
 		return nil
+	}, func(_ *store.ScanRun) {
+		metrics.RecordSecurityReviewSlice(metricStatus)
 	})
 }
 
@@ -3885,6 +4767,9 @@ func (r *RepositoryScanReconciler) validateReviewTaskResult(
 	if err != nil {
 		return nil, nil, err.Error(), true, nil
 	}
+	if security.ReviewResultIsInconclusive(*findings) {
+		return nil, nil, "review result is inconclusive: zero findings with no reviewed files, resolved questions, or summary", true, nil
+	}
 	return manifest, findings, "", false, nil
 }
 
@@ -3919,9 +4804,21 @@ func (r *RepositoryScanReconciler) ensureReviewResultRetry(
 	default:
 		return false, err
 	}
-	targetScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, sourceTask.Spec.Workspace)
+	targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run)
 	if err != nil {
-		return false, err
+		targetScan, err = repositoryScanWithFrozenWorkspaceTarget(scan, sourceTask.Spec.Workspace)
+		if err != nil {
+			return false, err
+		}
+		if sourceTask.Spec.Workspace != nil {
+			if pinnedRef := strings.TrimSpace(sourceTask.Spec.Workspace.Ref); pinnedRef != "" &&
+				strings.TrimSpace(run.HeadCommit) != "" &&
+				pinnedRef == strings.TrimSpace(run.HeadCommit) &&
+				strings.TrimSpace(sourceTask.Spec.Workspace.Branch) != "" &&
+				store.ValidateGitObjectID("pinned scan commit", pinnedRef) == nil {
+				targetScan.Spec.Ref = ""
+			}
+		}
 	}
 
 	desired, err := r.buildReviewTask(ctx, targetScan, run, threatModel, *reviewSlice, policy, securityReviewRetryAttempt)
@@ -3938,7 +4835,14 @@ func (r *RepositoryScanReconciler) ensureReviewResultRetry(
 	if sourceTask.Status.Execution != nil {
 		retryPool = types.NamespacedName{Namespace: sourceTask.Namespace, Name: strings.TrimSpace(sourceTask.Status.Execution.RuntimePoolName)}
 	}
-	r.reviewTaskLedger().record(client.ObjectKeyFromObject(desired), retryPool, time.Now())
+	var retryScope reviewAgentScopeKey
+	if desired.Spec.AgentRef != nil {
+		retryScope = reviewAgentScopeKey{
+			taskNamespace: desired.Namespace,
+			agent:         agentRefKey(desired.Namespace, *desired.Spec.AgentRef),
+		}
+	}
+	r.reviewTaskLedger().recordForAgent(client.ObjectKeyFromObject(desired), retryPool, retryScope, time.Now())
 	if err := r.Create(ctx, desired); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return false, err
@@ -3990,7 +4894,8 @@ func (r *RepositoryScanReconciler) retryReviewSlice(
 		current.Phase = scanRunPhaseRunning
 		current.CompletedAt = nil
 		current.ErrorMessage = ""
-		current.Summary = fmt.Sprintf("Retrying review slice %s after %s", sliceID, cause)
+		current.Summary = fmt.Sprintf("Retrying review slice %s after %s", sliceID, cause) +
+			extractSummaryLimitationsSuffix(current.Summary)
 		return nil
 	})
 }
@@ -4203,8 +5108,14 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 			if candidate == nil || candidate.ID == finding.ID || candidate.DuplicateOf != "" {
 				continue
 			}
-			if role == "sink" && len(findingEvidenceWithRole(candidate, "root_control")) > 0 {
-				continue
+			if role == "sink" {
+				if len(findingEvidenceWithRole(candidate, "root_control")) > 0 {
+					continue
+				}
+				if strings.TrimSpace(finding.Category) != "" && strings.TrimSpace(candidate.Category) != "" &&
+					!findingSharedSinkCategoryMatches(finding.Category, candidate.Category) {
+					continue
+				}
 			}
 			for _, left := range anchors {
 				for _, right := range findingEvidenceWithRole(candidate, role) {
@@ -4217,6 +5128,24 @@ func findingWithSharedAnchor(finding *store.Finding, kept []*store.Finding) *sto
 		return nil
 	}
 	return nil
+}
+
+func findingSharedSinkCategoryMatches(left, right string) bool {
+	leftTokens, rightTokens := findingIdentityTokens(left), findingIdentityTokens(right)
+	if len(leftTokens) == 0 || len(rightTokens) == 0 {
+		return false
+	}
+	leftCWEs, rightCWEs := findingCategoryCWEIDs(leftTokens), findingCategoryCWEIDs(rightTokens)
+	if len(leftCWEs) > 0 && len(rightCWEs) > 0 {
+		for cwe := range leftCWEs {
+			if _, ok := rightCWEs[cwe]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	leftTerms, rightTerms := findingCategoryTerms(leftTokens), findingCategoryTerms(rightTokens)
+	return len(leftTerms) > 0 && slices.Equal(leftTerms, rightTerms)
 }
 
 func findingEvidenceWithRole(finding *store.Finding, role string) []store.FindingEvidenceRef {
@@ -4317,6 +5246,10 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 	annotateChangedMetadata := artifact.ChangedFilesComputed && (run.Mode == scanModeIncremental || run.Mode == scanModeManual)
 	skippedSlices := 0
 	preparedSlices := make([]store.ReviewSlice, 0, len(artifact.Slices))
+	dismissedFeedback, err := r.collectDismissedFeedbackForRun(ctx, scan, run)
+	if err != nil {
+		return err
+	}
 	for i := range artifact.Slices {
 		slice := artifact.Slices[i]
 		slice.Namespace = scan.Namespace
@@ -4333,7 +5266,7 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 				skippedSlices++
 			}
 		}
-		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID)
+		contextJSON, contextHash, contextProblem, err := r.loadMapperReviewContext(ctx, task, slice.ID, dismissedFeedback)
 		if err != nil {
 			return err
 		}
@@ -4344,7 +5277,7 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 		slice.ReviewContextHash = contextHash
 		preparedSlices = append(preparedSlices, slice)
 	}
-	return r.applyScanTaskIngestion(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
+	return r.applyScanTaskIngestionWithCallback(ctx, scan, task, run, func(tx *RepositoryScanReconciler, current *store.ScanRun, _ *store.ScanTaskIngestion) error {
 		for i := range preparedSlices {
 			slice := &preparedSlices[i]
 			if err := tx.preserveCurrentRunReviewSliceTerminalState(ctx, scan, slice); err != nil {
@@ -4385,6 +5318,10 @@ func (r *RepositoryScanReconciler) ingestMapperTask(ctx context.Context, scan *c
 			current.Summary = fmt.Sprintf("Threat model generated; deterministic mapper produced %d review slices", len(artifact.Slices))
 		}
 		return nil
+	}, func(_ *store.ScanRun) {
+		for range skippedSlices {
+			metrics.RecordSecurityReviewSlice(reviewSliceStatusSkipped)
+		}
 	})
 }
 
@@ -4474,11 +5411,11 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 	}
 
+	previousValidationStatus := finding.ValidationStatus
+	previousValidationJSON := finding.ValidationJSON
+
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		validationProblem := ""
-		if strings.TrimSpace(task.Labels[labels.LabelSecurityScanID]) != strings.TrimSpace(finding.ScanRunID) {
-			validationProblem = "validation task scan identity does not match finding"
-		}
+		validationProblem := validationTaskBindingProblem(task, finding)
 		policy, policyErr := security.LoadScannerPolicy(ctx, r.Client, scan.Namespace, scan.Spec)
 		if policyErr != nil {
 			return policyErr
@@ -4504,10 +5441,20 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 				}
 			}
 		}
+		var validationMetricStatus string
 		if validationProblem != "" {
 			recordValidationError(finding, validationProblem)
+			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
+			pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
+			if pocErr != nil {
+				return pocErr
+			}
+			if pendingPoC {
+				return nil
+			}
 			finding.ValidationStatus = strings.TrimSpace(artifact.Status)
+			validationMetricStatus = finding.ValidationStatus
 			data, err := json.Marshal(artifact)
 			if err != nil {
 				return err
@@ -4519,10 +5466,50 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 				finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
 			}
 		}
-	} else {
-		recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
+		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
+			return err
+		}
+		persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+		if err != nil {
+			return err
+		}
+		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+		}
+		return nil
 	}
+	recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
+	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
+		return err
+	}
+	persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+	if err != nil {
+		return err
+	}
+	if validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+	}
+	return nil
+}
 
+func validationTaskBindingProblem(task *corev1alpha1.Task, finding *store.Finding) string {
+	if strings.TrimSpace(task.Labels[labels.LabelSecurityScanID]) != strings.TrimSpace(finding.ScanRunID) {
+		return "validation task scan identity does not match finding"
+	}
+	expectedCommit := strings.TrimSpace(finding.CommitSHA)
+	if expectedCommit == "" || store.ValidateGitObjectID("finding commit", expectedCommit) != nil {
+		return ""
+	}
+	if task.Spec.Workspace == nil {
+		return "validation task workspace is missing"
+	}
+	if actualRef := strings.TrimSpace(task.Spec.Workspace.Ref); actualRef != expectedCommit {
+		return "validation task workspace commit does not match finding commit"
+	}
+	return ""
+}
+
+func (r *RepositoryScanReconciler) persistValidatedFinding(ctx context.Context, finding, canonical *store.Finding) error {
 	if finding.DuplicateOf == "" {
 		return r.SecurityStore.UpsertFinding(ctx, finding)
 	}
@@ -4911,7 +5898,8 @@ func (r *RepositoryScanReconciler) verifiedSecurityPatchPublication(
 	}, "", nil
 }
 
-func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, findingID string, proposal *store.PatchProposal) error {
+func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding, proposal *store.PatchProposal, previousStatus, previousReason string) error {
+	findingID := finding.ID
 	requestedBranch := ""
 	if task.Spec.Workspace != nil {
 		requestedBranch = strings.TrimSpace(task.Spec.Workspace.PushBranch)
@@ -4921,7 +5909,7 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 		return err
 	}
 	if reason != "" {
-		r.failPatchProposal(ctx, task, proposal, reason)
+		r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 		return nil
 	}
 	var verified patchVerificationResult
@@ -4932,9 +5920,22 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 			return err
 		}
 		if reason != "" {
-			r.failPatchProposal(ctx, task, proposal, reason)
+			r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
 			return nil
 		}
+	}
+	if pending, reason, err := r.evaluateControllerPatchVerification(ctx, scan, task, finding, publication, verified); err != nil {
+		return err
+	} else if reason != "" {
+		r.failPatchProposal(ctx, task, proposal, reason, previousStatus, previousReason)
+		return nil
+	} else if pending {
+		proposal.Status = scanRunPhasePending
+		proposal.Branch = publication.branch
+		proposal.DiffArtifact = verified.diffArtifact
+		proposal.SummaryArtifact = verified.summaryArtifact
+		proposal.Reason = "awaiting controller patch verification"
+		return nil
 	}
 	proposal.Reason = ""
 	proposal.Branch = publication.branch
@@ -4944,13 +5945,19 @@ func (r *RepositoryScanReconciler) updatePatchProposalFromSucceededTask(ctx cont
 	proposal.PRURL = publication.prURL
 	proposal.PublicationEvidence = publication.publication
 	proposal.Status = patchProposalStatusPROpened
+	if previousStatus != patchProposalStatusPROpened {
+		metrics.RecordSecurityPatchVerification("verified", "ok")
+	}
 	r.decorateSecurityPatchPullRequest(ctx, scan, task, findingID, publication.prNumber, publication.publication.PRIntent.PublicationGeneration, verified.summaryArtifact)
 	return nil
 }
 
-func (r *RepositoryScanReconciler) failPatchProposal(ctx context.Context, task *corev1alpha1.Task, proposal *store.PatchProposal, reason string) {
+func (r *RepositoryScanReconciler) failPatchProposal(ctx context.Context, task *corev1alpha1.Task, proposal *store.PatchProposal, reason, previousStatus, previousReason string) {
 	proposal.Status = scanRunPhaseFailed
 	proposal.Reason = boundACPStatusMessage(repositoryMonitorReviewContextSanitize(reason))
+	if previousStatus != scanRunPhaseFailed || previousReason != proposal.Reason {
+		metrics.RecordSecurityPatchVerification("failed", securityPatchFailureReasonBucket(reason))
+	}
 	log.FromContext(ctx).Info("security patch proposal failed verification",
 		"namespace", task.Namespace, "task", task.Name, "finding", proposal.FindingID, "proposal", proposal.ID, "reason", proposal.Reason)
 }
@@ -4992,6 +5999,19 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 		return nil
 	}
 
+	if proposal.Status == patchProposalStatusPROpened && proposal.PublicationEvidence != nil {
+		if proposal.PRNumber != nil {
+			r.decorateSecurityPatchPullRequest(ctx, scan, task, findingID, *proposal.PRNumber, proposal.PublicationEvidence.PRIntent.PublicationGeneration, proposal.SummaryArtifact)
+		}
+		finding.PatchProposalID = proposal.ID
+		finding.State = findingStatePROpen
+		finding.PRNumber = proposal.PRNumber
+		finding.PRURL = proposal.PRURL
+		return r.SecurityStore.UpsertFinding(ctx, finding)
+	}
+
+	previousStatus := proposal.Status
+	previousReason := proposal.Reason
 	proposal.Status = taskPhaseToSecurityPhase(task.Status.Phase)
 	requestedBranch := ""
 	if task.Spec.Workspace != nil {
@@ -5002,7 +6022,7 @@ func (r *RepositoryScanReconciler) ingestPatchTask(ctx context.Context, scan *co
 	}
 
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		if err := r.updatePatchProposalFromSucceededTask(ctx, scan, task, findingID, proposal); err != nil {
+		if err := r.updatePatchProposalFromSucceededTask(ctx, scan, task, finding, proposal, previousStatus, previousReason); err != nil {
 			return err
 		}
 	}
@@ -5052,10 +6072,13 @@ func patchTaskMatchesCurrentFindingOccurrence(task *corev1alpha1.Task, proposal 
 	if task == nil || proposal == nil || finding == nil {
 		return false
 	}
+	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
+	if findingScanRunID := strings.TrimSpace(finding.ScanRunID); findingScanRunID != "" && taskScanRunID != findingScanRunID {
+		return false
+	}
 	if currentProposalID := strings.TrimSpace(finding.PatchProposalID); currentProposalID != "" {
 		return currentProposalID == proposal.ID
 	}
-	taskScanRunID := strings.TrimSpace(task.Labels[labels.LabelSecurityScanID])
 	return taskScanRunID != "" && taskScanRunID == strings.TrimSpace(finding.ScanRunID)
 }
 

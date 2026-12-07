@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseTaskLogStream(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in      string
 		want    string
@@ -40,6 +41,7 @@ func TestParseTaskLogStream(t *testing.T) {
 }
 
 func TestReadBoundedTailLogLines(t *testing.T) {
+	t.Parallel()
 	got, err := readBoundedTailLogLines(strings.NewReader("a\nb\nc\nd\n"), 2, 1024)
 	if err != nil || got != "c\nd\n" {
 		t.Fatalf("readBoundedTailLogLines = (%q, %v), want (%q, nil)", got, err, "c\nd\n")

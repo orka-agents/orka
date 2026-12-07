@@ -89,6 +89,7 @@ func failStateMethod(injector *storagefault.Injector, method string, err error) 
 }
 
 func TestIsPublishRecordUniqueConflictUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -120,6 +121,7 @@ func repositoryMonitorConflictTestScheme(t *testing.T) *runtime.Scheme {
 }
 
 func TestRepositoryMonitorWorkActionCreateUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, injector := newRepositoryMonitorFaultStore(t)
@@ -139,6 +141,7 @@ func TestRepositoryMonitorWorkActionCreateUsesConflictContract(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairJobCreateUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -177,6 +180,7 @@ func TestRepositoryMonitorRepairJobCreateUsesConflictContract(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueActionRecordCreateUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -210,6 +214,7 @@ func TestRepositoryMonitorIssueActionRecordCreateUsesConflictContract(t *testing
 }
 
 func TestRepositoryMonitorPullRequestOpenedRecordCreateUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, injector := newRepositoryMonitorFaultStore(t)

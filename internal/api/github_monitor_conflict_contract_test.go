@@ -81,6 +81,7 @@ func githubMonitorCreateErrorCases(t *testing.T) []struct {
 }
 
 func TestUpsertRepositoryMonitorCommandWorkActionUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range githubMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
@@ -100,6 +101,7 @@ func TestUpsertRepositoryMonitorCommandWorkActionUsesConflictContract(t *testing
 }
 
 func TestRecordRepositoryMonitorGitHubMutationUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range githubMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)

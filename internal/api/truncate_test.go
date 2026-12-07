@@ -15,6 +15,7 @@ import (
 )
 
 func TestTruncateMessages_UnderBudget(t *testing.T) {
+	t.Parallel()
 	msgs := []llm.Message{
 		{Role: "user", Content: "hello"},
 		{Role: "assistant", Content: "hi there"},
@@ -26,6 +27,7 @@ func TestTruncateMessages_UnderBudget(t *testing.T) {
 }
 
 func TestTruncateMessages_EmptyInput(t *testing.T) {
+	t.Parallel()
 	result := llm.TruncateMessages(nil, 1000)
 	if len(result) != 0 {
 		t.Fatalf("expected 0 messages, got %d", len(result))
@@ -33,6 +35,7 @@ func TestTruncateMessages_EmptyInput(t *testing.T) {
 }
 
 func TestTruncateMessages_DropsMiddleKeepsFirstAndRecent(t *testing.T) {
+	t.Parallel()
 	msgs := []llm.Message{
 		{Role: "user", Content: "original request"},
 		{Role: "assistant", Content: strings.Repeat("a", 100)},
@@ -58,6 +61,7 @@ func TestTruncateMessages_DropsMiddleKeepsFirstAndRecent(t *testing.T) {
 }
 
 func TestTruncateMessages_ToolCallsKeptAtomic(t *testing.T) {
+	t.Parallel()
 	msgs := []llm.Message{
 		{Role: "user", Content: "do something"},
 		{Role: "assistant", Content: "", ToolCalls: []llm.ToolCall{
@@ -101,6 +105,7 @@ func TestTruncateMessages_ToolCallsKeptAtomic(t *testing.T) {
 }
 
 func TestTruncateMessages_BudgetTooSmallForAnythingButFirst(t *testing.T) {
+	t.Parallel()
 	msgs := []llm.Message{
 		{Role: "user", Content: "hello world this is a long message"},
 		{Role: "assistant", Content: "response"},

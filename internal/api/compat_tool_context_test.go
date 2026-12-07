@@ -23,6 +23,7 @@ const (
 )
 
 func TestCompatProxyToolContextOpenAIProfile(t *testing.T) {
+	t.Parallel()
 	generated := 0
 	ctx := newCompatProxyToolContext(compatProxyToolContextConfig{
 		Namespace:        compatToolContextNamespace,
@@ -50,6 +51,7 @@ func TestCompatProxyToolContextOpenAIProfile(t *testing.T) {
 }
 
 func TestCompatProxyToolContextAnthropicProfilePreservesAuthorizerSurface(t *testing.T) {
+	t.Parallel()
 	ctx := newCompatProxyToolContext(compatProxyToolContextConfig{
 		Namespace:        compatToolContextNamespace,
 		Provider:         ProviderResolutionInfo{Name: "provider-a", Type: "anthropic"},
@@ -69,6 +71,7 @@ func TestCompatProxyToolContextAnthropicProfilePreservesAuthorizerSurface(t *tes
 }
 
 func TestCompatProxyToolContextTaskLimitIsPerContext(t *testing.T) {
+	t.Parallel()
 	first := newCompatProxyToolContext(compatProxyToolContextConfig{Profile: openAICompatProxyToolContextProfile})
 	second := newCompatProxyToolContext(compatProxyToolContextConfig{Profile: openAICompatProxyToolContextProfile})
 	for i := range maxProxyCreatedTasks {
@@ -86,6 +89,7 @@ func TestCompatProxyToolContextTaskLimitIsPerContext(t *testing.T) {
 }
 
 func TestCompatProxyToolContextTaskDeleteAuthorizationUsesContextToken(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
@@ -103,6 +107,7 @@ func TestCompatProxyToolContextTaskDeleteAuthorizationUsesContextToken(t *testin
 }
 
 func TestCompatProxyToolContextTaskCreateAuthorizationSuggestion(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
@@ -119,6 +124,7 @@ func TestCompatProxyToolContextTaskCreateAuthorizationSuggestion(t *testing.T) {
 }
 
 func TestCompatProxyToolContextSecretReadAuthorizationUsesCredentialSuggestion(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)

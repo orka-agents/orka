@@ -2,7 +2,7 @@ module github.com/orka-agents/orka
 
 go 1.26.2
 
-toolchain go1.27.2
+toolchain go1.27.4
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0

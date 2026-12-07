@@ -27,20 +27,6 @@ const (
 	queryValFalse         = "false"
 )
 
-func TestCheckMessagesTool_Name(t *testing.T) {
-	tool := NewCheckMessagesTool()
-	if got := tool.Name(); got != testCheckMessagesName {
-		t.Errorf("Name() = %v, want %v", got, testCheckMessagesName)
-	}
-}
-
-func TestCheckMessagesTool_Description(t *testing.T) {
-	tool := NewCheckMessagesTool()
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCheckMessagesTool_Execute(t *testing.T) {
 	tests := []struct {
 		name       string

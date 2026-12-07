@@ -12,6 +12,7 @@ import (
 )
 
 func TestUsageLoadSelectsCohortAndPreservesCounterHistory(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	old := time.Now().UTC().Add(-60 * 24 * time.Hour)
 	start := old.Add(30 * 24 * time.Hour)
@@ -103,6 +104,7 @@ func TestUsageLoadSelectsCohortAndPreservesCounterHistory(t *testing.T) {
 }
 
 func TestUsageLoadRejectsOversizedSelectionAcrossNamespaces(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	for _, team := range []string{"a", "b"} {
@@ -121,6 +123,7 @@ func TestUsageLoadRejectsOversizedSelectionAcrossNamespaces(t *testing.T) {
 }
 
 func TestUsageLoadExcludesFuturePRLinksBeforeRecordLimit(t *testing.T) {
+	t.Parallel()
 	asOf := time.Date(2026, time.September, 18, 12, 0, 0, 123456789, time.UTC)
 	for _, tc := range []struct {
 		name       string
@@ -182,6 +185,7 @@ func TestUsageLoadExcludesFuturePRLinksBeforeRecordLimit(t *testing.T) {
 }
 
 func TestUsageLoadPRLinkTimestampBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, timestamp := range []string{
 		"2026-09-18T12:00:00Z",
 		"2026-09-18T12:00:00.1Z",
@@ -221,6 +225,7 @@ func TestUsageLoadPRLinkTimestampBoundaries(t *testing.T) {
 }
 
 func TestUsageLoadPRLinkLegacyTimestamps(t *testing.T) {
+	t.Parallel()
 	asOf := time.Date(2026, time.September, 18, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, timestamp string
@@ -276,6 +281,7 @@ func TestUsageLoadPRLinkLegacyTimestamps(t *testing.T) {
 }
 
 func TestUsageLinkTimestampPredicateRejectsInvalidArguments(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	timestamp := "2026-09-18T12:00:00Z"
 	asOf := time.Date(2026, time.September, 18, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -299,6 +305,7 @@ func TestUsageLinkTimestampPredicateRejectsInvalidArguments(t *testing.T) {
 }
 
 func TestUsageNamespaceFilterPreservesOnlyOwnedCounterHistory(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	old := time.Now().UTC().Add(-60 * 24 * time.Hour)
 	start := old.Add(30 * 24 * time.Hour)
@@ -354,6 +361,7 @@ func TestUsageNamespaceFilterPreservesOnlyOwnedCounterHistory(t *testing.T) {
 }
 
 func TestUsageLoadBoundsPRRefreshHistoryWithoutChangingOutcomes(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-100 * 24 * time.Hour)
 	work := store.UsageWorkID("team", "monitor", "org/repo", "issue", 1)

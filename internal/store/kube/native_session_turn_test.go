@@ -14,6 +14,7 @@ import (
 )
 
 func TestCrossStoreCarriedNativeCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []controlstore.PromptExecutionState{controlstore.PromptExecutionFailed, controlstore.PromptExecutionCancelled, controlstore.PromptExecutionOutcomeUnknown} {
 		t.Run(string(terminal), func(t *testing.T) {
 			ctx := context.Background()
