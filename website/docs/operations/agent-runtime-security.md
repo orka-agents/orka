@@ -49,3 +49,43 @@ but Orka owns authorization, durable effects, and delivery.
 - Ensure downstream tools honor `Idempotency-Key` for write requests.
 - Keep large artifacts in artifact storage and return safe references rather than huge summaries.
 - Redact auth headers, tokens, TxTokens, and raw transcripts from adapter logs.
+
+## Dedicated nodes for built-in runtime Pods
+
+Built-in runtime Pods run coding agents on untrusted repository content. To keep
+them off the nodes that run the controller, the provider proxy, and other
+credential holders, taint a dedicated node pool and point the runtime Pods at it:
+
+```yaml
+controller:
+  acpRuntime:
+    nodeSelector:
+      orka.example.com/pool: agent-runtimes
+    tolerations:
+      - key: orka.example.com/pool
+        operator: Equal
+        value: agent-runtimes
+        effect: NoSchedule
+    runtimeClassName: ""
+```
+
+- `nodeSelector` is merged with `kubernetes.io/os: linux`. That label always
+  stays, and any other value for it is rejected.
+- `tolerations` are added to every built-in RuntimePool Pod. Taint the
+  dedicated nodes yourself; Orka sets no default taints, labels, or tolerations.
+- `runtimeClassName` names an existing RuntimeClass, such as one for VM
+  isolation. Empty uses the cluster default.
+- At startup, the controller checks syntax and local constraints. A node
+  selector key that also appears in `controller.acpRuntime.toolboxes.nodeSelector`
+  must have the same value. The controller does not check that the RuntimeClass
+  exists or that the replacement Pods can be admitted and scheduled. Before
+  upgrading, verify that any configured RuntimeClass exists and is compatible
+  with the target node pool.
+- They are part of each pool's Pod template revision, so changing them replaces
+  running pools through the normal authenticated drain.
+- Workspace-backed `acp-ws-*` pools are placed by their execution workspace
+  provider and class, not by these values.
+
+Direct deployments use `--acp-runtime-node-selector`, `--acp-runtime-tolerations`
+(a JSON array), and `--acp-runtime-class-name`; see
+[Configuration](../reference/configuration.md).
