@@ -21,6 +21,21 @@ const repositoryMonitorRunTriggerWorkflow = "workflow"
 
 const repositoryMonitorEventRepairRefused = "repair_refused"
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairKey(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, intent string, prCount, headCount int) (string, error) {
+	key := fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount)
+	if intent == repositoryMonitorCommandIntentUpdateBranch || r.Client == nil {
+		return key, nil
+	}
+	agent, _, _, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "repairer", monitor.Spec.Agents.Repairer)
+	if err != nil {
+		return "", err
+	}
+	if agent != nil {
+		key += fmt.Sprintf("|%s|%d", agent.UID, agent.Generation)
+	}
+	return key, nil
+}
+
 func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem) (bool, error) {
 	if !monitor.Spec.Repair.Enabled || run.CommandEventID != "" || pr.Draft || pr.HeadSHA == "" {
 		return false, nil
@@ -63,15 +78,9 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	if reason != "" {
 		return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
 	}
-	key := fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount)
-	if intent != repositoryMonitorCommandIntentUpdateBranch && r.Client != nil {
-		agent, _, _, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "repairer", monitor.Spec.Agents.Repairer)
-		if err != nil {
-			return false, err
-		}
-		if agent != nil {
-			key += fmt.Sprintf("|%s|%d", agent.UID, agent.Generation)
-		}
+	key, err := r.repositoryMonitorAutomaticRepairKey(ctx, monitor, pr, intent, prCount, headCount)
+	if err != nil {
+		return false, err
 	}
 	id := "policy-" + repositoryMonitorShortHash(key)
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)

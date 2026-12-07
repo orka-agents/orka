@@ -23,7 +23,9 @@ func TestClassifyPreStartFailure(t *testing.T) {
 		{name: "pending", edit: func(status *corev1alpha1.TaskStatus) { status.Phase = corev1alpha1.TaskPhasePending }},
 		{name: "cancelled", edit: func(status *corev1alpha1.TaskStatus) { status.Phase = corev1alpha1.TaskPhaseCancelled }},
 		{name: "succeeded", edit: func(status *corev1alpha1.TaskStatus) { status.Phase = corev1alpha1.TaskPhaseSucceeded }},
-		{name: "bound", edit: func(status *corev1alpha1.TaskStatus) { status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{} }, want: codexNativeToolRefusal},
+		{name: "bound", edit: func(status *corev1alpha1.TaskStatus) {
+			status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{}
+		}, want: codexNativeToolRefusal},
 		{name: "attempted", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.Attempt = 1 }},
 		{name: "runtime pool", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.RuntimePoolUID = "pool" }},
 		{name: "job created", edit: func(status *corev1alpha1.TaskStatus) { status.JobName = "job" }},

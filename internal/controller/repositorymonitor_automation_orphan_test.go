@@ -176,7 +176,7 @@ func TestRepositoryMonitorRepairPolicyCountsTerminalCommandsOnce(t *testing.T) {
 				if evidence == "legacy_refusal" {
 					require.NoError(t, db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{
 						ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
-						Operation: pushBranchAction, RequestDigest: repositoryMonitorRepairTaskDigest(task),
+						Operation: pushBranchAction,
 					}))
 					pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka"}
 					_, _, _, err := r.repositoryMonitorRepairPolicy(ctx, monitor, pr.HeadRepo, pr, "", repositoryMonitorCommandIntentFixCI)
@@ -302,7 +302,7 @@ func TestRepositoryMonitorReplacementTaskCannotRefundRepair(t *testing.T) {
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1alpha1.AddToScheme(scheme))
 			r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Store: db}
-			created, err := r.createOrRecoverRepositoryMonitorRepairTask(ctx, monitor, job, mutation, original, true)
+			created, err := r.createOrRecoverRepositoryMonitorRepairTask(ctx, monitor, job, mutation, original)
 			require.NoError(t, err)
 			require.Equal(t, 1, created)
 			assertCharged := func() {
@@ -320,8 +320,11 @@ func TestRepositoryMonitorReplacementTaskCannotRefundRepair(t *testing.T) {
 			assertCharged()
 			ingested, err := r.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor)
 			require.NoError(t, err)
-			require.False(t, ingested)
+			require.Equal(t, phase == repositoryMonitorRepairPhaseQueued, ingested)
 			assertCharged()
+			state, err := r.repositoryMonitorRepairStateForHead(ctx, monitor, pr.Number, pr.HeadSHA)
+			require.NoError(t, err)
+			require.Equal(t, repositoryMonitorRepairPhaseFailed, state)
 		})
 	}
 }
