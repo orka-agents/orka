@@ -241,11 +241,13 @@ func FormatOperationalNotesForPrompt(notes []OperationalNote) string {
 }
 
 func stripThreatModelOperationalNotes(content string) string {
-	_, start, end, ok := threatModelOperationalNotesBlock(content)
-	if !ok {
-		return content
+	for {
+		_, start, end, ok := threatModelOperationalNotesBlock(content)
+		if !ok {
+			return content
+		}
+		content = strings.TrimRight(content[:start], "\n") + "\n" + strings.TrimLeft(content[end:], "\n")
 	}
-	return strings.TrimRight(content[:start], "\n") + "\n" + strings.TrimLeft(content[end:], "\n")
 }
 
 func threatModelOperationalNotesBlock(content string) (block string, start, end int, ok bool) {

@@ -156,4 +156,12 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	if len(filtered) != 2 {
 		t.Fatalf("FilterOperationalNotesByTarget() = %#v, want 2 notes (repo|main| + unscoped)", filtered)
 	}
+
+	duplicatedBlocks := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", Summary: "First block"},
+	}) + "\n" + threatModelOperationalNotesMarker + "\n```json\n[{\"kind\":\"invariant\",\"summary\":\"Second block\"}]\n```\n"
+	cleaned := RenderThreatModelOperationalNotes(duplicatedBlocks, nil)
+	if strings.Contains(cleaned, threatModelOperationalNotesMarker) {
+		t.Fatalf("RenderThreatModelOperationalNotes(nil) left behind duplicate block: %q", cleaned)
+	}
 }
