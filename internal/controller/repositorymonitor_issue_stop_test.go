@@ -205,6 +205,68 @@ func TestRepositoryMonitorIssueStopIsNotRecordedBeforeTheItemIsStopped(t *testin
 	}
 }
 
+func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	issue := `{"number":90,"title":"Sticky","state":"open","labels":[]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/issues") {
+			_, _ = w.Write([]byte("[" + issue + "]"))
+			return
+		}
+		_, _ = w.Write([]byte(issue))
+	}))
+	t.Cleanup(server.Close)
+	monitorStore := setupControllerSQLiteStore(t)
+	monitor, secret := repositoryMonitorInventoryTestObjects("issue-sticky-block")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
+	if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, &store.MonitorRun{ID: "run-scheduled", MonitorNamespace: defaultNS, MonitorName: monitor.Name}, "orka-agents", "orka"); err != nil {
+		t.Fatalf("scheduled inventory error = %v", err)
+	}
+	item, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
+	if err != nil {
+		t.Fatalf("GetMonitorItem() error = %v", err)
+	}
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = repositoryMonitorReviewVerdictSecuritySensitive
+	item.LastVerdict = repositoryMonitorReviewVerdictSecuritySensitive
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	runCommand := func(id, intent string) {
+		t.Helper()
+		command := &store.CommandEvent{ID: id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 90, CommentID: id, Command: intent, Intent: intent, Status: "accepted", CreatedAt: time.Now()}
+		if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+			t.Fatalf("CreateCommandEvent() error = %v", err)
+		}
+		run := &store.MonitorRun{ID: "run-" + id, MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 90}
+		if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, run, "orka-agents", "orka"); err != nil {
+			t.Fatalf("processIssueInventoryRun(%s) error = %v", intent, err)
+		}
+	}
+	runCommand("cmd-sticky-stop", repositoryMonitorCommandIntentStop)
+	runCommand("cmd-sticky-resume", repositoryMonitorCommandIntentResume)
+	runCommand("cmd-sticky-plan", repositoryMonitorCommandIntentPlan)
+	stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
+	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || stored.SkipReason != repositoryMonitorReviewVerdictSecuritySensitive {
+		t.Fatalf("item = %#v err = %v, want the sticky block kept through stop and resume", stored, err)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("tasks = %d err = %v, want no task while the issue stays blocked", len(tasks.Items), err)
+	}
+}
+
 func TestRepositoryMonitorIssueCommandDoesNotReplaceAnActiveTaskInTheSamePhase(t *testing.T) {
 	for _, intent := range []string{repositoryMonitorCommandIntentPlan, repositoryMonitorCommandIntentImplement} {
 		t.Run(intent, func(t *testing.T) {

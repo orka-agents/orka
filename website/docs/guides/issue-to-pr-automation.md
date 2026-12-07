@@ -168,7 +168,10 @@ minimum is recorded as rejected and starts nothing.
 - A second comment asking for the same work, with the same context, while that work is
   active is coalesced into it. A comment with different context gets its own action, but
   while the issue's current task in that phase is still running, that action is blocked
-  with `issue_action_already_active`; post it again once the running task finishes.
+  with `issue_action_already_active` and is not retried. Once the running task finishes,
+  the issue moves on to the next phase, so repeating the same phase is refused until the
+  issue's workflow restarts: edit the issue, or stop and resume it, then post the command
+  again.
 - Comments on pull requests are ignored.
 
 Everything after the command word, including the following lines, is stored as command
@@ -189,7 +192,8 @@ with the rest of the prompt.
   reconciliation, not an approval or a replay of an old command.
 - **A `stop` command** cancels queued workflow actions and active monitor Tasks, and prevents
   stale Task results from mutating anything afterwards. It does not depend on label
-  propagation.
+  propagation. If the issue is already blocked for a reason that inventory never clears,
+  such as `security_sensitive`, stop keeps that reason, and a later `resume` does not lift it.
 - **`spec.suspend`** pauses background runs for the whole monitor. Queued and manual runs can
   still finish.
 

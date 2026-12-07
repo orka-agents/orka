@@ -116,10 +116,13 @@ var errRepositoryMonitorRuntimeAuthBindingInvalid = errors.New("repository monit
 
 func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
 	number := item.Number
+	keepsBlockReason := item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueBlockStopsCommands(item.SkipReason) && !repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason)
 	item.LastCommandID = command.ID
 	item.LastCommandIntent = command.Intent
 	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	if !keepsBlockReason {
+		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	}
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
 	}
