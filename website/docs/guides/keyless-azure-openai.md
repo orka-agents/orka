@@ -68,20 +68,6 @@ federated identity credential works the same way.
 
 ```bash
 RG=<resource group>
-ISSUER=<cluster OIDC issuer URL>
-RELEASE=<release name>
-# The controller ServiceAccount, whose name the chart derives from the release
-ORKA_DEPLOY=$(kubectl -n team-a get deploy -o name \
-  -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component=controller)
-[ "$(printf '%s\n' "$ORKA_DEPLOY" | grep -c .)" = 1 ] ||
-  { echo "expected exactly one controller Deployment for $RELEASE" >&2; exit 1; }
-ORKA_SA_NAME=$(kubectl -n team-a get "$ORKA_DEPLOY" -o jsonpath='{.spec.template.spec.serviceAccountName}')
-[ -n "$ORKA_SA_NAME" ] || { echo "$ORKA_DEPLOY names no ServiceAccount" >&2; exit 1; }
-kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath=\
-'{range .items[*]}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\n"}{end}' |
-  grep -qxF "'$ORKA_SA_NAME'" ||
-  { echo "no admission policy of $RELEASE protects $ORKA_SA_NAME" >&2; exit 1; }
-ORKA_SA=system:serviceaccount:team-a:$ORKA_SA_NAME
 MODELS=$(az cognitiveservices account show -g "$RG" -n <resource> --query id -o tsv)
 
 az identity create -g "$RG" -n orka-models
@@ -89,14 +75,13 @@ CLIENT_ID=$(az identity show -g "$RG" -n orka-models --query clientId -o tsv)
 TENANT_ID=$(az identity show -g "$RG" -n orka-models --query tenantId -o tsv)
 PRINCIPAL_ID=$(az identity show -g "$RG" -n orka-models --query principalId -o tsv)
 
-az identity federated-credential create -g "$RG" --identity-name orka-models \
-  --name orka-controller --issuer "$ISSUER" --subject "$ORKA_SA" \
-  --audiences api://AzureADTokenExchange
-
 az role assignment create --assignee-object-id "$PRINCIPAL_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Cognitive Services OpenAI User" --scope "$MODELS"
 ```
+
+The identity trusts no ServiceAccount yet. Federate it only after the chart
+protects the ServiceAccount, as described below.
 
 Role assignments can take a few minutes to apply.
 
@@ -133,6 +118,45 @@ match it:
   same value in `tokenAudience` and the federated credential.
 
 See [`--provider-identities`](../reference/configuration.md) for every field.
+
+### Federate the controller
+
+Apply the values to the release, then federate the identity with the
+controller's ServiceAccount. `protected_service_account` reads the
+ServiceAccount from the release's own Deployment and refuses unless exactly
+one Deployment matches, an admission policy of the release protects that
+ServiceAccount in `team-a`, and a binding enforces that policy with `Deny`:
+
+```bash
+ISSUER=<cluster OIDC issuer URL>
+RELEASE=<release name>
+
+protected_service_account() {
+  deploy=$(kubectl -n team-a get deploy -o name \
+    -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component="$1") || return 1
+  [ "$(printf '%s\n' "$deploy" | grep -c .)" = 1 ] ||
+    { echo "expected exactly one $1 Deployment for $RELEASE" >&2; return 1; }
+  sa=$(kubectl -n team-a get "$deploy" -o jsonpath='{.spec.template.spec.serviceAccountName}') || return 1
+  [ -n "$sa" ] || { echo "$deploy names no ServiceAccount" >&2; return 1; }
+  policy=$(kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\t"}{.spec.matchConditions[?(@.name=="controller-namespace")].expression}{"\n"}{end}' |
+    awk -F'\t' -v sa="'$sa'" -v ns="request.namespace == 'team-a'" '$2 == sa && $3 == ns {print $1}')
+  [ "$(printf '%s\n' "$policy" | grep -c .)" = 1 ] ||
+    { echo "no admission policy of $RELEASE protects $sa in team-a" >&2; return 1; }
+  kubectl get validatingadmissionpolicybinding -o jsonpath='{range .items[*]}{.spec.policyName}{"\t"}{.spec.validationActions}{"\n"}{end}' |
+    awk -F'\t' -v p="$policy" '$1 == p && $2 ~ /"Deny"/ {ok = 1} END {exit !ok}' ||
+    { echo "admission policy $policy is not bound with Deny" >&2; return 1; }
+  echo "system:serviceaccount:team-a:$sa"
+}
+```
+
+Then federate the controller:
+
+```bash
+ORKA_SA=$(protected_service_account controller) &&
+  az identity federated-credential create -g "$RG" --identity-name orka-models \
+    --name orka-controller --issuer "$ISSUER" --subject "$ORKA_SA" \
+    --audiences api://AzureADTokenExchange
+```
 
 ## Create the Provider
 
@@ -257,30 +281,22 @@ Before creating the federated credential:
    name, so anyone who can change its Pod template can run code with access to
    the projected token.
 
-Give the identity the `Cognitive Services OpenAI User` role on the resource,
-then federate it with the subject read from the proxy Deployment. In Entra
+Give the identity the `Cognitive Services OpenAI User` role on the resource.
+Install the release with these values, then federate the identity with the
+proxy's ServiceAccount. Define `ISSUER`, `RELEASE` and
+`protected_service_account` with the first block of
+[Federate the controller](#federate-the-controller); the function refuses unless the
+release's admission policy and its `Deny` binding protect it. In Entra
 mode the proxy forwards only the Responses, chat completions and model list
 operations the runtimes use, and answers `403` to any other method or path.
 If the identity issuer cannot issue a token, the proxy answers `503` and
 forwards nothing.
 
 ```bash
-RELEASE=<release name>
-PROXY_DEPLOY=$(kubectl -n team-a get deploy -o name \
-  -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component=provider-auth-proxy)
-[ "$(printf '%s\n' "$PROXY_DEPLOY" | grep -c .)" = 1 ] ||
-  { echo "expected exactly one provider auth proxy Deployment for $RELEASE" >&2; exit 1; }
-PROXY_SA_NAME=$(kubectl -n team-a get "$PROXY_DEPLOY" -o jsonpath='{.spec.template.spec.serviceAccountName}')
-[ -n "$PROXY_SA_NAME" ] || { echo "$PROXY_DEPLOY names no ServiceAccount" >&2; exit 1; }
-kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath=\
-'{range .items[*]}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\n"}{end}' |
-  grep -qxF "'$PROXY_SA_NAME'" ||
-  { echo "no admission policy of $RELEASE protects $PROXY_SA_NAME" >&2; exit 1; }
-PROXY_SA=system:serviceaccount:team-a:$PROXY_SA_NAME
-
-az identity federated-credential create -g "$RG" --identity-name orka-models \
-  --name orka-provider-auth-proxy --issuer "$ISSUER" --subject "$PROXY_SA" \
-  --audiences api://AzureADTokenExchange
+PROXY_SA=$(protected_service_account provider-auth-proxy) &&
+  az identity federated-credential create -g "$RG" --identity-name orka-models \
+    --name orka-provider-auth-proxy --issuer "$ISSUER" --subject "$PROXY_SA" \
+    --audiences api://AzureADTokenExchange
 ```
 
 The chart names that ServiceAccount after its fullname cut to 43 characters,
