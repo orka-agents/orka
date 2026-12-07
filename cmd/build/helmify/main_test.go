@@ -694,6 +694,32 @@ func TestStaticChartProviderProxyUsesOperatorGateway(t *testing.T) {
 	}
 }
 
+func TestStaticChartProviderProxyUpstreamRetryIsOptIn(t *testing.T) {
+	t.Parallel()
+	base := []string{
+		"--set", "providerProxy.enabled=true",
+		"--set-string", "providerProxy.upstreamBaseURL=https://example.openai.azure.com/openai",
+		"--set-json", `providerProxy.egress=[{"ports":[{"port":443,"protocol":"TCP"}]}]`,
+		"--show-only", "templates/provider-proxy-deployment.yaml",
+	}
+	if rendered := requireHelmRender(t, base...); strings.Contains(rendered, "--upstream-retry") {
+		t.Fatal("upstream retry must stay off unless enabled")
+	}
+	rendered := requireHelmRender(t, slices.Concat(base, []string{
+		"--set", "providerProxy.upstreamRetry.enabled=true",
+		"--set", "providerProxy.upstreamRetry.bufferBytes=16777216",
+	})...)
+	for _, marker := range []string{"--upstream-retry=true", "--upstream-retry-buffer-bytes=16777216"} {
+		if !strings.Contains(rendered, marker) {
+			t.Fatalf("enabled upstream retry is missing %q", marker)
+		}
+	}
+	rendered = requireHelmRender(t, slices.Concat(base, []string{"--set", "providerProxy.upstreamRetry.enabled=true"})...)
+	if !strings.Contains(rendered, "--upstream-retry-buffer-bytes=33554432") {
+		t.Fatal("enabled upstream retry lost the default buffer budget")
+	}
+}
+
 func TestStaticChartProviderProxyCanRemainDisabled(t *testing.T) {
 	t.Parallel()
 	rendered := requireHelmRender(t,
