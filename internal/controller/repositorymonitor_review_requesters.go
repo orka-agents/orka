@@ -832,6 +832,14 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 	case existing == nil || existing.LastReviewedHeadSHA != pr.HeadSHA:
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 	case existing.LastVerdict == repositoryMonitorRunPhaseQueued:
+		standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, existing)
+		if err != nil {
+			return err
+		}
+		if standing != nil {
+			item.LastVerdict, item.LastReviewID = standing.Verdict, standing.ID
+			break
+		}
 		records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Limit: 1})
 		if err != nil {
 			return err

@@ -185,6 +185,18 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 			return repositoryMonitorStatusPending, repositoryMonitorActiveActionDescription(*action), nil
 		}
 	}
+	status, description, err := r.repositoryMonitorReviewReadyOutcome(ctx, monitor, pr, item)
+	if err != nil {
+		return "", "", err
+	}
+	note, err := r.repositoryMonitorRereviewFailureNote(ctx, monitor, pr, item, time.Now())
+	if err != nil {
+		return "", "", err
+	}
+	return status, repositoryMonitorReadinessDescriptionWithNote(status, description, note), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewReadyOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
 	if item.RepairState == repositoryMonitorRepairPhaseFailed {
 		return repositoryMonitorStatusFailure, "Repair did not complete successfully.", nil
 	}
@@ -205,12 +217,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 			}
 			return repositoryMonitorStatusFailure, description, nil
 		}
-		failureState, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
-		if err != nil {
-			return "", "", err
-		}
-		if status, description, ok := repositoryMonitorReviewFailureReadiness(failureState, time.Now()); ok {
-			return status, description, nil
+		if status, description, ok, err := r.repositoryMonitorUnreviewedHeadFailureReadiness(ctx, monitor, pr, item); err != nil || ok {
+			return status, description, err
 		}
 		description, err := r.repositoryMonitorAwaitingReviewDescription(ctx, monitor, pr, item)
 		if err != nil {

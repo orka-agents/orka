@@ -168,7 +168,11 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 			}
 		}
 	}
-	return ingested, needsRequeue, nil
+	detached, err := r.ingestDetachedRepositoryMonitorReviewTasks(ctx, monitor)
+	if err != nil {
+		return ingested, needsRequeue, err
+	}
+	return ingested || detached, needsRequeue, nil
 }
 
 //nolint:gocyclo // Result validation, verdict downgrades, and durable review recording remain ordered.
@@ -324,6 +328,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		ValidationStatus:        validation.Status,
 		ValidationEvidence:      validation.Evidence,
 	}
+	if repositoryMonitorDetachedReviewSuperseded(item, task, record) {
+		return r.settleSupersededRepositoryMonitorReview(ctx, monitor, item, task, record)
+	}
 	if err := r.Store.CreateReviewRecord(ctx, record); err != nil {
 		return false, err
 	}
@@ -337,17 +344,16 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if record.Verdict == repositoryMonitorVerdictSkipped {
 		reason = repositoryMonitorVerdictSkipped
 	}
-	if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason); err != nil {
+	applied, err := r.applyRepositoryMonitorAcceptedReviewToItem(ctx, monitor, item, task, record, reason)
+	if err != nil {
 		return false, err
 	}
-	if commandID := strings.TrimSpace(task.Annotations[repositoryMonitorIssueAnnotationCommandID]); commandID != "" {
-		status := repositoryMonitorWorkActionStatusSucceeded
-		if reason != "" || record.Verdict == repositoryMonitorReviewVerdictFailed {
-			status = repositoryMonitorWorkActionStatusBlocked
-		}
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, &store.CommandEvent{ID: commandID, Intent: repositoryMonitorCommandIntentReview}, repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, "", "pr_review", status, record.Verdict, task.Name, reason); err != nil {
-			return false, err
-		}
+	status := repositoryMonitorWorkActionStatusSucceeded
+	if reason != "" || record.Verdict == repositoryMonitorReviewVerdictFailed {
+		status = repositoryMonitorWorkActionStatusBlocked
+	}
+	if _, err := r.settleRepositoryMonitorReviewTaskWorkActions(ctx, monitor, task, item.Number, record.HeadSHA, status, record.Verdict, reason); err != nil {
+		return false, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, "review_result_ingested", fmt.Sprintf("Pull request #%d review result ingested", item.Number), map[string]any{
 		eventReviewIDField: record.ID,
@@ -358,6 +364,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		"validationStatus": record.ValidationStatus,
 	}); err != nil {
 		return false, err
+	}
+	if !applied {
+		return true, nil
 	}
 	if err := r.publishRepositoryMonitorReview(ctx, monitor, item, task, record); err != nil {
 		return false, err
@@ -1001,13 +1010,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRejectedReviewRecor
 	if err != nil || !settled {
 		return false, err
 	}
-	if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason); err != nil {
+	applied, err := r.applyRepositoryMonitorRejectedReviewToItem(ctx, monitor, item, task, record, reason)
+	if err != nil {
 		return false, err
 	}
-	if commandID := strings.TrimSpace(task.Annotations[repositoryMonitorIssueAnnotationCommandID]); commandID != "" {
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, &store.CommandEvent{ID: commandID, Intent: repositoryMonitorCommandIntentReview}, repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, "", "pr_review", repositoryMonitorWorkActionStatusBlocked, record.Verdict, task.Name, reason); err != nil {
-			return false, err
-		}
+	if _, err := r.settleRepositoryMonitorReviewTaskWorkActions(ctx, monitor, task, item.Number, record.HeadSHA, repositoryMonitorRejectedReviewWorkActionStatus(record.Verdict), record.Verdict, reason); err != nil {
+		return false, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, "review_result_rejected", fmt.Sprintf("Pull request #%d review result rejected: %s", item.Number, reason), map[string]any{
 		eventReviewIDField: record.ID,
@@ -1016,6 +1024,9 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRejectedReviewRecor
 		eventReasonField:   reason,
 	}); err != nil {
 		return false, err
+	}
+	if !applied {
+		return true, nil
 	}
 	if err := r.publishRepositoryMonitorReview(ctx, monitor, item, task, record); err != nil {
 		return false, err
@@ -1028,9 +1039,6 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecord(ctx con
 	if cancelled, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview); err != nil || cancelled {
 		return false, err
 	}
-	if item.LastReviewID != task.Name || item.LastVerdict != repositoryMonitorRunPhaseQueued {
-		return false, nil
-	}
 	reason := ""
 	switch record.Verdict {
 	case repositoryMonitorReviewVerdictFailed:
@@ -1039,6 +1047,20 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecord(ctx con
 		reason = repositoryMonitorReviewSkipReasonStaleHead
 	case repositoryMonitorVerdictSkipped:
 		reason = repositoryMonitorVerdictSkipped
+	}
+	if !repositoryMonitorItemTracksReviewTask(item, task.Name) {
+		status := repositoryMonitorRejectedReviewWorkActionStatus(record.Verdict)
+		if reason == "" {
+			status = repositoryMonitorWorkActionStatusSucceeded
+		}
+		settled, err := r.settleRepositoryMonitorReviewTaskWorkActions(ctx, monitor, task, record.Number, record.HeadSHA, status, record.Verdict, reason)
+		return settled > 0, err
+	}
+	if kept, err := r.keepRepositoryMonitorStandingReview(ctx, monitor, item, record); err != nil {
+		return false, err
+	} else if kept {
+		_, err := r.settleRepositoryMonitorReviewTaskWorkActions(ctx, monitor, task, item.Number, record.HeadSHA, repositoryMonitorWorkActionStatusFailed, record.Verdict, reason)
+		return true, err
 	}
 	if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason); err != nil {
 		return false, err

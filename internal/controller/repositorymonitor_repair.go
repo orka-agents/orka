@@ -262,6 +262,11 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 		if cancelled, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, command.ID, repositoryMonitorCommandIntentReview); err != nil || cancelled {
 			return true, 0, err
 		}
+		if inFlight, err := r.repositoryMonitorInFlightReviewTask(ctx, monitor, item, pr); err != nil {
+			return true, 0, err
+		} else if inFlight != "" {
+			return true, 0, r.attachRepositoryMonitorReviewCommand(ctx, monitor, run, command, pr, inFlight)
+		}
 		if monitor.Spec.Review.RequireGreenCI {
 			ci, err := r.repositoryMonitorCheckCI(ctx, monitor, pr.HeadSHA)
 			if err != nil {
