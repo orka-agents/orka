@@ -592,18 +592,20 @@ func TestRepositoryMonitorAskSettlesAnUnfinishedCommandWithItsActionReason(t *te
 
 func TestRepositoryMonitorAskOnAStoppedTargetIsBlocked(t *testing.T) {
 	for name, tc := range map[string]struct {
-		kind   string
-		number int64
+		kind       string
+		number     int64
+		skipReason string
 	}{
-		"issue":        {repositoryMonitorIssueKind, 77},
-		"pull request": {repositoryMonitorPullRequestKind, 88},
+		"issue":                          {repositoryMonitorIssueKind, 77, repositoryMonitorIssueSkipStoppedByCommand},
+		"pull request":                   {repositoryMonitorPullRequestKind, 88, repositoryMonitorIssueSkipStoppedByCommand},
+		"issue with a sticky block kept": {repositoryMonitorIssueKind, 77, repositoryMonitorReviewVerdictSecuritySensitive},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newAskTestEnv(t)
 			if err := env.store.UpsertMonitorItem(context.Background(), &store.MonitorItem{
 				MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Kind: tc.kind,
 				ItemKey: strconv.FormatInt(tc.number, 10), Number: tc.number, State: repositoryMonitorItemStateOpen,
-				SkipReason: repositoryMonitorIssueSkipStoppedByCommand,
+				WorkflowPhase: repositoryMonitorIssuePhaseBlocked, SkipReason: tc.skipReason,
 			}); err != nil {
 				t.Fatalf("UpsertMonitorItem() error = %v", err)
 			}

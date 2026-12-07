@@ -398,6 +398,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 	if err == nil && item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
 		return nil, &errRepositoryMonitorAskTarget{reason: "target was stopped by a command"}
 	}
+	if err == nil && item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(item.SkipReason) {
+		return nil, &errRepositoryMonitorAskTarget{reason: "target is blocked: " + item.SkipReason}
+	}
 	switch command.Kind {
 	case repositoryMonitorPullRequestKind:
 		pr, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, command.Number)
