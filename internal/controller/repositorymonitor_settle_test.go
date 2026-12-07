@@ -292,6 +292,19 @@ func TestRepositoryMonitorSettleHoldsRepairUntilChecksFinishThenRepairsOnce(t *t
 		t.Fatalf("a repeated poll recorded %d settling events, want 1", len(again))
 	}
 
+	env.github.set(func(g *settleTestGitHub) { g.checks[0] = settleTestCheck{"build", "in_progress", ""} })
+	env.try(t)
+	if changed := repositoryMonitorTestEvents(t, env.store, env.monitor, repositoryMonitorEventItemSkipped); len(changed) != 2 {
+		t.Fatalf("a changed wait recorded %d settling events, want 2", len(changed))
+	}
+
+	env.github.set(func(g *settleTestGitHub) { g.checks[0] = settleTestCheck{"build", "completed", "failure"} })
+	env.try(t)
+	env.try(t)
+	if back := repositoryMonitorTestEvents(t, env.store, env.monitor, repositoryMonitorEventItemSkipped); len(back) != 3 {
+		t.Fatalf("a wait that returned to an earlier state recorded %d settling events, want 3", len(back))
+	}
+
 	env.github.set(func(g *settleTestGitHub) { g.checks[1] = settleTestCheck{"tests", "completed", "success"} })
 	if !env.try(t) {
 		t.Fatal("a settled head was not repaired")

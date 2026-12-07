@@ -363,9 +363,14 @@ func (r *RepositoryMonitorReconciler) holdRepositoryMonitorSettling(ctx context.
 		return err
 	}
 	if len(recent) == 0 || recent[0].ItemSHA != pr.HeadSHA || recent[0].Summary != summary {
+		previousID := ""
+		if len(recent) > 0 && recent[0].ItemSHA == pr.HeadSHA {
+			previousID = recent[0].ID
+		}
 		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventItemSkipped, summary, map[string]any{
 			eventReasonField: repositoryMonitorSkipReasonSettling,
 			repositoryMonitorSettleEventDeadlineField: state.deadline.UTC().Format(time.RFC3339),
+			"occurredAt": repositoryMonitorShortHash(previousID + "|" + summary + "|" + state.deadline.UTC().Format(time.RFC3339)),
 		}); err != nil {
 			return err
 		}
