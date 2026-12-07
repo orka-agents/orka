@@ -206,3 +206,16 @@ func TestAHPWorkspaceReportsAnUncheckableOutOfPolicyPod(t *testing.T) {
 	require.Zero(t, credentials.Load())
 	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}), "the workspace is kept")
 }
+
+func TestAHPWorkspaceDisposalKeepsAWorkspaceWhoseWorkCheckFails(t *testing.T) {
+	t.Parallel()
+	var credentials atomic.Int32
+	env, w := ahpIsolationTestWorkspaces(t, &credentials)
+	principal := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
+	pod := ahpRunningWorkspacePod(t, env, w, principal)
+	w.inspectWork = func(context.Context, *corev1.Pod) (bool, error) { return false, errors.New("exec unavailable") }
+
+	require.False(t, w.removeUnlessHoldsWork(context.Background(), principal))
+	require.NoError(t, env.kube.Get(context.Background(), client.ObjectKeyFromObject(pod), &corev1.Pod{}),
+		"a workspace that could not be checked is kept")
+}
