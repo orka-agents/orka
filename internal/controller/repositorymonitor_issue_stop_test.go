@@ -252,3 +252,37 @@ func TestRepositoryMonitorIssueCommandDoesNotReplaceAnActiveTaskInTheSamePhase(t
 		})
 	}
 }
+
+func TestRepositoryMonitorIssueImplementBlockedByPlanPhaseSettlesTheImplementAction(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	monitor, secret := repositoryMonitorInventoryTestObjects("issue-plan-ready-implement")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
+	item := &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "82", Number: 82, State: repositoryMonitorItemStateOpen,
+		WorkflowPhase: repositoryMonitorIssuePhasePlanReady, LastActionKind: repositoryMonitorIssueActionPlan, LastActionTaskName: "monissue-plan-ready"}
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	command := &store.CommandEvent{ID: "cmd-implement-plan-ready", MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 82, Intent: repositoryMonitorCommandIntentImplement, Status: "accepted", CreatedAt: time.Now()}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	run := &store.MonitorRun{ID: "run-implement-plan-ready", MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 82}
+	if _, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka"); err != nil {
+		t.Fatalf("processIssueCommandRun() error = %v", err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent)))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || !strings.HasPrefix(action.BlockedReason, "phase_transition_not_allowed:") {
+		t.Fatalf("implement action = %#v err = %v, want it blocked with the plan step", action, err)
+	}
+}
