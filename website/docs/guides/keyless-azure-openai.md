@@ -126,7 +126,11 @@ controller's ServiceAccount. `protected_service_account` reads the
 ServiceAccount from the release's own Deployment and refuses unless exactly
 one Deployment matches, an admission policy of the release protects that
 ServiceAccount in `team-a`, and a binding without `matchResources` enforces
-that policy with `Deny` on every request:
+that policy with `Deny` on every request. The helper confirms that this
+release's own admission policy and binding are installed; it does not compare
+their rules with the chart. Anyone who can edit cluster admission policies can
+already weaken that protection, so they are inside the trust boundary of this
+setup:
 
 ```bash
 ISSUER=<cluster OIDC issuer URL>
