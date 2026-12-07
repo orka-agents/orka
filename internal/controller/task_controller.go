@@ -1171,6 +1171,14 @@ func (r *TaskReconciler) acquireNamespaceAdmission(ctx context.Context, task *co
 	if validationTask {
 		return ctrl.Result{}, false, false, nil
 	}
+	prePushValidator, err := r.isVerifiedPrePushPatchVerifyTask(ctx, task)
+	if err != nil {
+		log.Error(err, "failed to verify pre-push patch validation provenance for namespace limit")
+		return ctrl.Result{}, true, false, err
+	}
+	if prePushValidator {
+		return ctrl.Result{}, false, false, nil
+	}
 	namespace := r.namespaceAdmissionScope(task.Namespace, r.MaxTasksPerNamespace)
 	children, isChild := r.coordinationChildAdmissionScope(ctx, task)
 	if isChild {
