@@ -206,6 +206,9 @@ func (h *Handlers) finishRepositoryMonitorCommandRecording(ctx context.Context, 
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to accept repository monitor command: %v", err))
 	}
 	metrics.RecordRepositoryMonitorCommand(command.Intent, command.Status)
+	if err := h.recordRepositoryMonitorCommandDecision(ctx, monitor, command, nil); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor command decision: %v", err))
+	}
 	return nil
 }
 

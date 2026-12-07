@@ -349,6 +349,10 @@ func TestRepositoryMonitorIssueCommandDoesNotReplaceAnActiveTaskInTheSamePhase(t
 			if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
 				t.Fatalf("tasks = %d err = %v, want no second plan task", len(tasks.Items), err)
 			}
+			blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventIssueActionBlocked)
+			if len(blocked) != 1 || !strings.Contains(blocked[0].MetadataJSON, `"reason":"issue_action_already_active"`) || !strings.Contains(blocked[0].MetadataJSON, command.ID) {
+				t.Fatalf("issue_action_blocked events = %+v, want one naming the reason and the command", blocked)
+			}
 		})
 	}
 }

@@ -251,13 +251,16 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	if item.WorkflowPhase == phase && repositoryMonitorIssuePhaseAwaitingTask(phase) && strings.TrimSpace(item.LastActionTaskName) != "" &&
 		item.LastActionTaskName != repositoryMonitorIssueActionTaskName(monitor, run, item, actionKind) {
 		reason := "issue_action_already_active:" + phase
+		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, "issue_action_already_active", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{eventTaskNameField: item.LastActionTaskName}); err != nil {
+			return 0, err
+		}
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
 		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, eventTaskNameField: item.LastActionTaskName})
+		return 0, nil
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, actionKind, phase, agent)
 	if err != nil {
