@@ -22,6 +22,8 @@ const (
 	repositoryMonitorGraphQLBeforeVariable = "before"
 )
 
+var errRepositoryMonitorMutationInFlight = errors.New("GitHub mutation is still in flight")
+
 var errRepositoryMonitorMarkerLookupTruncated = errors.New("GitHub comment lookup reached its page limit before the marker was found")
 
 func repositoryMonitorMutationGraceWindow(r *RepositoryMonitorReconciler) time.Duration {

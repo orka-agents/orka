@@ -253,7 +253,7 @@ func (r *RepositoryMonitorReconciler) beginRepositoryMonitorGitHubMutation(ctx c
 	case existing.Status == repositoryMonitorRunPhaseSucceeded:
 		return existing, false, nil
 	case existing.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, existing, now):
-		return nil, false, store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID)
+		return nil, false, errors.Join(store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID), errRepositoryMonitorMutationInFlight)
 	}
 	existing.Status = repositoryMonitorAutomergeStateStarted
 	existing.PendingAt = &now

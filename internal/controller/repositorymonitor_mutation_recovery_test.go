@@ -323,11 +323,15 @@ func TestRepositoryMonitorInFlightStartedMutationStillDefers(t *testing.T) {
 	mutation.PendingAt = &now
 	f.seedMutation(t, mutation)
 
-	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); !errors.Is(err, store.ErrConflict) {
+	err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
+	if !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("upsert error = %v, want conflict", err)
 	}
 	if f.github.posts != 0 || f.github.lookups != 0 {
 		t.Fatalf("contacted GitHub for an in-flight mutation: posts = %d, lookups = %d", f.github.posts, f.github.lookups)
+	}
+	if got := repositoryMonitorRunFailureState(err); got != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("run failure state for an in-flight mutation = %q, want %q", got, repositoryMonitorRunRetryScheduled)
 	}
 }
 
