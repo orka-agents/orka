@@ -192,6 +192,67 @@ func TestUpstreamFailureDetailRedactsCredentialsCutAtTheDetailLimit(t *testing.T
 	}
 }
 
+type cancelledAfterBodyReader struct {
+	body []byte
+}
+
+func (r *cancelledAfterBodyReader) Read(p []byte) (int, error) {
+	n := copy(p, r.body)
+	r.body = r.body[n:]
+	return n, context.Canceled
+}
+
+func (r *cancelledAfterBodyReader) Close() error { return nil }
+
+func TestInterruptedUpstreamErrorBodyKeepsDetailOnlyWhenItIsCompleteJSON(t *testing.T) {
+	proxy, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
+	})
+	defer session.close()
+	credential := string(session.credential)
+	const whole = `{"error":{"code":"rate_limit_exceeded","message":"quota window"}}`
+	cut := `{"error":{"message":"quota window ` + credential[:6]
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name, body, wantDetail string
+		retryBody, clipped     bool
+		disconnect             bool
+	}{
+		{name: "read interrupted after a complete JSON body", body: whole, retryBody: true, wantDetail: "quota window"},
+		{name: "read interrupted inside a credential", body: cut, retryBody: true},
+		{name: "clipped snapshot", body: whole, retryBody: true, clipped: true},
+		{name: "caller disconnect after a complete JSON body", body: whole, disconnect: true, wantDetail: "quota window"},
+		{name: "caller disconnect after a cut body", body: cut, disconnect: true},
+	} {
+		seq := testAllocateInferenceSeq(session)
+		if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		body := io.NopCloser(strings.NewReader(tc.body))
+		if tc.retryBody {
+			body = &codexRetryErrorBody{ReadCloser: &cancelledAfterBodyReader{body: []byte(tc.body)}, ctx: cancelled, clipped: tc.clipped}
+		}
+		response := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: body}
+		if tc.disconnect {
+			func() {
+				defer func() {
+					if recover() != http.ErrAbortHandler {
+						t.Fatalf("%s: expected relay to abort after downstream write failure", tc.name)
+					}
+				}()
+				proxy.relayUpstreamResponse(context.Background(), &prefixDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
+			}()
+		} else {
+			proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+		}
+		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
+		if !failed || failure.inferenceSeq != seq || failure.status != http.StatusTooManyRequests || failure.detail != tc.wantDetail {
+			t.Fatalf("%s: failure = %+v/%v, want request %d failed with 429 and detail %q", tc.name, failure, failed, seq, tc.wantDetail)
+		}
+	}
+}
+
 func TestUpstreamFailureDetailRedactsOverlappingCredentialsAcrossSets(t *testing.T) {
 	_, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
 		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,

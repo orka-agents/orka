@@ -906,6 +906,17 @@ func (c *prefixCapture) holdsWholeBody() bool {
 	return !c.truncated
 }
 
+func capturedWholeErrorBody(capture *prefixCapture, body io.Reader, relayErr error) bool {
+	retryBody, _ := body.(*codexRetryErrorBody)
+	if !capture.holdsWholeBody() || errors.Is(relayErr, providerproxy.ErrResponseTooLarge) || (retryBody != nil && retryBody.clipped) {
+		return false
+	}
+	if relayErr == nil && (retryBody == nil || !retryBody.interrupted) {
+		return true
+	}
+	return json.Valid(capture.buffer)
+}
+
 func requestHasCredential(r *http.Request, expected []byte) bool {
 	for _, value := range r.Header.Values(providerAuthorizationHeader) {
 		value = strings.TrimSpace(value)
@@ -1110,7 +1121,7 @@ func (s *providerProxySession) forwardProviderRequest(
 					timer := time.AfterFunc(time.Until(deadline), result.cancel)
 					defer timer.Stop()
 					result.Header.Del("Content-Length")
-					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, incomplete: result.incompleteSnapshot}
+					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, clipped: result.clippedSnapshot, interrupted: result.interruptedSnapshot}
 					writer := http.NewResponseController(w)
 					writeBudget := max(0, time.Until(deadline)) + codexErrorWriteGrace
 					_ = writer.SetWriteDeadline(time.Now().Add(writeBudget))
@@ -1263,11 +1274,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		if streamScanner == nil {
 			return false
 		}
-		if cutOff {
-			streamScanner.flushCutOff()
-		} else {
-			streamScanner.flush()
-		}
+		streamScanner.finish(cutOff)
 		return streamScanner.failed
 	}
 	recordStreamFailure := func() {
@@ -1276,8 +1283,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	recordIncompleteStream := func() {
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream ended before a terminal success event")
 	}
-	retryBody, _ := response.Body.(*codexRetryErrorBody)
-	if upstreamFailed && err == nil && capture.holdsWholeBody() && (retryBody == nil || !retryBody.incomplete) {
+	if upstreamFailed && capturedWholeErrorBody(capture, response.Body, err) {
 		session.attachInferenceFailureDetail(promptID, requestClass, seq, providerUpstreamErrorDetail(capture.buffer))
 	}
 	if err != nil {
@@ -1412,6 +1418,14 @@ func (c *sseTerminalErrorScanner) flush() {
 		c.finishLine()
 		c.resetLine()
 	}
+}
+
+func (c *sseTerminalErrorScanner) finish(cutOff bool) {
+	if cutOff {
+		c.flushCutOff()
+		return
+	}
+	c.flush()
 }
 
 func (c *sseTerminalErrorScanner) flushCutOff() {

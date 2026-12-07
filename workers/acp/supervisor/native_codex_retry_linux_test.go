@@ -240,11 +240,10 @@ func testPinnedCodexStalledRetryError(t *testing.T, data []byte, threadID string
 	select {
 	case resp := <-done:
 		f := s.terminal(t, resp).Failed
-		wantMessage := fmt.Sprintf("provider upstream returned HTTP %d for the final inference request", finalStatus)
 		if len(captured()) != wantPosts || f == nil || f.Code != providerUpstreamErrorCode || f.StopReason != harnessv2.ACPStopReasonRefusal ||
-			f.Retryable || f.Message != wantMessage ||
+			f.Retryable || !strings.Contains(f.Message, fmt.Sprintf("HTTP %d", finalStatus)) || !strings.Contains(f.Message, detail) ||
 			bytes.Contains(resp.Body.Bytes(), []byte(credential)) {
-			t.Errorf("stalled terminal HTTP %d did not produce a status-only, non-retryable failure: POSTs=%d, want %d", finalStatus, len(captured()), wantPosts)
+			t.Errorf("stalled terminal HTTP %d lost its bounded, sanitized failure: POSTs=%d, want %d", finalStatus, len(captured()), wantPosts)
 		}
 	case <-time.After(time.Until(start.Add(32 * time.Second))):
 		t.Fatalf("no terminal prompt after %s; final HTTP %d body still open, POSTs=%d", time.Since(start), finalStatus, len(captured()))
