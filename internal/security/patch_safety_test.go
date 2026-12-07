@@ -111,6 +111,14 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			name: "separate subprocess shell=False and configure shell=True allowed",
 			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,3 @@\n+subprocess.run([\"git\", \"status\"], shell=False)\n+configure(shell=True)\n",
 		},
+		{
+			name: "string literal shell=True inside argv with shell=False allowed",
+			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([\"echo\", \"shell=True\"], shell=False)\n",
+		},
+		{
+			name: "repo-root fixtures directory exempted",
+			diff: "diff --git a/fixtures/payload.py b/fixtures/payload.py\n--- a/fixtures/payload.py\n+++ b/fixtures/payload.py\n@@ -1,1 +1,2 @@\n+os.system(\"echo fixture\")\n",
+		},
 	}
 
 	for _, tc := range cases {

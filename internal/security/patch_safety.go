@@ -210,24 +210,35 @@ func spanOverlapsAny(start, end int, spans []byteSpan) bool {
 
 func findAddedSubprocessShellCall(text string, addedSpans []byteSpan) string {
 	for _, loc := range subprocessCallStartPattern.FindAllStringIndex(text, -1) {
-		callEnd := scanBalancedParenCall(text, loc[1]-1, true)
+		openIdx := loc[1] - 1
+		callEnd := scanBalancedParenCall(text, openIdx, true)
 		if callEnd <= loc[0] {
 			continue
 		}
-		callText := text[loc[0]:callEnd]
-		if !hasTruthyPythonShellKeyword(callText) {
+		argsEnd := callEnd
+		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
+			argsEnd--
+		}
+		if !hasTruthyPythonShellKeyword(text[openIdx+1 : argsEnd]) {
 			continue
 		}
 		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
-			return callText
+			return text[loc[0]:callEnd]
 		}
 	}
 	return ""
 }
 
-func hasTruthyPythonShellKeyword(callText string) bool {
-	matches := shellKeywordArgPattern.FindAllStringSubmatch(callText, -1)
-	for _, m := range matches {
+func hasTruthyPythonShellKeyword(argsText string) bool {
+	for _, arg := range splitTopLevelCallArgs(argsText, true) {
+		trimmed := strings.TrimSpace(arg)
+		m := shellKeywordArgPattern.FindStringSubmatch(trimmed)
+		if m == nil {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "shell") {
+			continue
+		}
 		val := strings.TrimSpace(m[1])
 		switch val {
 		case "False", "None", "0", `""`, "''":
@@ -258,13 +269,28 @@ func findAddedExecCommandContextShellCall(text string, addedSpans []byteSpan) st
 }
 
 func extractCallArgument(argsText string, targetIndex int) string {
+	args := splitTopLevelCallArgs(argsText, false)
+	if targetIndex < 0 || targetIndex >= len(args) {
+		return ""
+	}
+	return args[targetIndex]
+}
+
+func splitTopLevelCallArgs(argsText string, skipHashComments bool) []string {
+	var args []string
 	depth := 0
 	var quote byte
 	escaped := false
-	argIndex := 0
+	inLineComment := false
 	argStart := 0
 	for i := 0; i < len(argsText); i++ {
 		ch := argsText[i]
+		if inLineComment {
+			if ch == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
 		if quote != 0 {
 			if quote != '`' {
 				if escaped {
@@ -281,6 +307,14 @@ func extractCallArgument(argsText string, targetIndex int) string {
 			}
 			continue
 		}
+		if skipHashComments && ch == '#' {
+			inLineComment = true
+			continue
+		}
+		if !skipHashComments && ch == '/' && i+1 < len(argsText) && argsText[i+1] == '/' {
+			inLineComment = true
+			continue
+		}
 		switch ch {
 		case '"', '\'', '`':
 			quote = ch
@@ -292,18 +326,13 @@ func extractCallArgument(argsText string, targetIndex int) string {
 			}
 		case ',':
 			if depth == 0 {
-				if argIndex == targetIndex {
-					return argsText[argStart:i]
-				}
-				argIndex++
+				args = append(args, argsText[argStart:i])
 				argStart = i + 1
 			}
 		}
 	}
-	if argIndex == targetIndex {
-		return argsText[argStart:]
-	}
-	return ""
+	args = append(args, argsText[argStart:])
+	return args
 }
 
 func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool) int {
@@ -384,6 +413,8 @@ func isTestFileForPatchSafety(filePath string) bool {
 		strings.HasSuffix(base, ".test.ts") ||
 		strings.HasSuffix(base, ".test.tsx") ||
 		strings.HasSuffix(base, ".spec.ts") ||
+		strings.HasPrefix(lower, "testdata/") ||
 		strings.Contains(lower, "/testdata/") ||
+		strings.HasPrefix(lower, "fixtures/") ||
 		strings.Contains(lower, "/fixtures/")
 }
