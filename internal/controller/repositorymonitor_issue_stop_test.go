@@ -206,43 +206,49 @@ func TestRepositoryMonitorIssueStopIsNotRecordedBeforeTheItemIsStopped(t *testin
 }
 
 func TestRepositoryMonitorIssueCommandDoesNotReplaceAnActiveTaskInTheSamePhase(t *testing.T) {
-	ctx := context.Background()
-	monitorStore := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatalf("AddToScheme() error = %v", err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatalf("corev1 AddToScheme() error = %v", err)
-	}
-	monitor, secret := repositoryMonitorInventoryTestObjects("issue-active-plan")
-	monitor.Spec.Targets.Issues.Enabled = true
-	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
-	item := &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "81", Number: 81, State: repositoryMonitorItemStateOpen,
-		WorkflowPhase: repositoryMonitorIssuePhasePlanQueued, LastActionKind: repositoryMonitorIssueActionPlan, LastActionTaskName: "monissue-first-plan"}
-	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
-		t.Fatalf("UpsertMonitorItem() error = %v", err)
-	}
-	command := &store.CommandEvent{ID: "cmd-second-plan", MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 81, Intent: repositoryMonitorCommandIntentPlan, Status: "accepted", CreatedAt: time.Now()}
-	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
-		t.Fatalf("CreateCommandEvent() error = %v", err)
-	}
-	run := &store.MonitorRun{ID: "run-second-plan", MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 81}
-	if _, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka"); err != nil {
-		t.Fatalf("processIssueCommandRun() error = %v", err)
-	}
-	stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "81")
-	if err != nil || stored.LastActionTaskName != "monissue-first-plan" {
-		t.Fatalf("item = %#v err = %v, want the active plan task kept for result ingestion", stored, err)
-	}
-	action, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionPlan)))
-	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || !strings.HasPrefix(action.BlockedReason, "issue_action_already_active:") {
-		t.Fatalf("second plan action = %#v err = %v, want it blocked while the first plan is active", action, err)
-	}
-	var tasks corev1alpha1.TaskList
-	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
-		t.Fatalf("tasks = %d err = %v, want no second plan task", len(tasks.Items), err)
+	for _, intent := range []string{repositoryMonitorCommandIntentPlan, repositoryMonitorCommandIntentImplement} {
+		t.Run(intent, func(t *testing.T) {
+			ctx := context.Background()
+			monitorStore := setupControllerSQLiteStore(t)
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			monitor, secret := repositoryMonitorInventoryTestObjects("issue-active-plan")
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
+			item := &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "81", Number: 81, State: repositoryMonitorItemStateOpen,
+				WorkflowPhase: repositoryMonitorIssuePhasePlanQueued, LastActionKind: repositoryMonitorIssueActionPlan, LastActionTaskName: "monissue-first-plan"}
+			if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatalf("UpsertMonitorItem() error = %v", err)
+			}
+			command := &store.CommandEvent{ID: "cmd-second-" + intent, MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 81, Intent: intent, Status: "accepted", CreatedAt: time.Now()}
+			if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+				t.Fatalf("CreateCommandEvent() error = %v", err)
+			}
+			run := &store.MonitorRun{ID: "run-second-" + intent, MonitorNamespace: defaultNS, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 81}
+			if _, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka"); err != nil {
+				t.Fatalf("processIssueCommandRun() error = %v", err)
+			}
+			stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "81")
+			if err != nil || stored.LastActionTaskName != "monissue-first-plan" {
+				t.Fatalf("item = %#v err = %v, want the active plan task kept for result ingestion", stored, err)
+			}
+			for _, desired := range []string{store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorIssueActionPlan), store.RepositoryMonitorDesiredActionForIntent(intent)} {
+				action, err := monitorStore.GetWorkAction(ctx, defaultNS, store.RepositoryMonitorWorkActionID(command.ID, desired))
+				if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked || !strings.HasPrefix(action.BlockedReason, "issue_action_already_active:") {
+					t.Fatalf("%s action = %#v err = %v, want it blocked while the first plan is active", desired, action, err)
+				}
+			}
+			var tasks corev1alpha1.TaskList
+			if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
+				t.Fatalf("tasks = %d err = %v, want no second plan task", len(tasks.Items), err)
+			}
+		})
 	}
 }
