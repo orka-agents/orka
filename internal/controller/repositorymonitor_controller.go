@@ -739,18 +739,8 @@ func (r *RepositoryMonitorReconciler) enqueueScheduledRunIfDue(ctx context.Conte
 
 func (r *RepositoryMonitorReconciler) activeMonitorRunExists(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-			Namespace:   monitor.Namespace,
-			MonitorName: monitor.Name,
-			Phase:       phase,
-			OldestFirst: true,
-			Limit:       repositoryMonitorRunScanLimit,
-		})
-		if err != nil {
-			return false, err
-		}
-		if repositoryMonitorHasLiveRun(runs, time.Now()) {
-			return true, nil
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
+			return found, err
 		}
 	}
 	return false, nil
@@ -762,17 +752,7 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 		return staleRun, requeueAfter, err
 	}
 
-	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-		Namespace:   monitor.Namespace,
-		MonitorName: monitor.Name,
-		Phase:       repositoryMonitorRunPhaseQueued,
-		OldestFirst: true,
-		Limit:       repositoryMonitorRunScanLimit,
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-	run, found, err := r.nextLiveRepositoryMonitorRun(ctx, monitor, runs)
+	run, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, repositoryMonitorRunPhaseQueued, true)
 	if err != nil || !found {
 		return nil, 0, err
 	}

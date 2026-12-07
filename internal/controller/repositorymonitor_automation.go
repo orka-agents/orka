@@ -184,12 +184,8 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 	}
 	now := time.Now()
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, OldestFirst: true, Limit: repositoryMonitorRunScanLimit})
-		if err != nil {
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
 			return err
-		}
-		if repositoryMonitorHasLiveRun(runs, now) {
-			return nil
 		}
 	}
 	cursor := ""

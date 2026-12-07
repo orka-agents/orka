@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	neturl "net/url"
-	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -123,15 +123,43 @@ func repositoryMonitorSettleCount(count int, noun string) string {
 type repositoryMonitorSettleCacheKey struct{}
 
 type repositoryMonitorSettleCache struct {
+	mu           sync.Mutex
 	pushed       map[string]time.Time
 	observations map[string]repositoryMonitorHeadObservation
+}
+
+func newRepositoryMonitorSettleCache() *repositoryMonitorSettleCache {
+	return &repositoryMonitorSettleCache{pushed: map[string]time.Time{}, observations: map[string]repositoryMonitorHeadObservation{}}
+}
+
+func (c *repositoryMonitorSettleCache) observation(key string) (repositoryMonitorHeadObservation, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	obs, ok := c.observations[key]
+	return obs, ok
+}
+
+func (c *repositoryMonitorSettleCache) pushTime(key string) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pushed, ok := c.pushed[key]
+	return pushed, ok
+}
+
+func (c *repositoryMonitorSettleCache) store(key string, pushed time.Time, obs *repositoryMonitorHeadObservation) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pushed[key] = pushed
+	if obs != nil {
+		c.observations[key] = *obs
+	}
 }
 
 func withRepositoryMonitorSettleCache(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(repositoryMonitorSettleCacheKey{}).(*repositoryMonitorSettleCache); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, repositoryMonitorSettleCacheKey{}, &repositoryMonitorSettleCache{pushed: map[string]time.Time{}, observations: map[string]repositoryMonitorHeadObservation{}})
+	return context.WithValue(ctx, repositoryMonitorSettleCacheKey{}, newRepositoryMonitorSettleCache())
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorSettleState(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest) (repositoryMonitorSettleState, bool, error) {
@@ -149,17 +177,17 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleStateFor(ctx contex
 	}
 	cache, _ := ctx.Value(repositoryMonitorSettleCacheKey{}).(*repositoryMonitorSettleCache)
 	if cache == nil {
-		cache = &repositoryMonitorSettleCache{pushed: map[string]time.Time{}, observations: map[string]repositoryMonitorHeadObservation{}}
+		cache = newRepositoryMonitorSettleCache()
 	}
 	key := fmt.Sprintf("%s|%s|%d|%s", strings.ToLower(strings.TrimSpace(monitor.Spec.RepoURL)), monitor.Name, pr.Number, pr.HeadSHA)
-	if obs, ok := cache.observations[key]; ok {
+	if obs, ok := cache.observation(key); ok {
 		return evaluateRepositoryMonitorSettle(config, obs, time.Now()), true, nil
 	}
 	endpoint, err := r.repositoryMonitorSettleEndpoint(ctx, monitor)
 	if err != nil {
 		return repositoryMonitorSettleState{}, true, err
 	}
-	pushed, known := cache.pushed[key]
+	pushed, known := cache.pushTime(key)
 	if !known {
 		pushed = r.rememberedRepositoryMonitorPushTime(key)
 		known = !pushed.IsZero()
@@ -170,7 +198,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleStateFor(ctx contex
 		}
 		r.rememberRepositoryMonitorPushTime(key, pushed)
 	}
-	cache.pushed[key] = pushed
+	cache.store(key, pushed, nil)
 	if now := time.Now(); !needPending && !pushed.IsZero() && now.Sub(pushed) >= config.maxWait {
 		return repositoryMonitorSettleState{settled: true, reviewReady: true}, true, nil
 	}
@@ -178,7 +206,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleStateFor(ctx contex
 	if err != nil {
 		return repositoryMonitorSettleState{}, true, err
 	}
-	cache.observations[key] = obs
+	cache.store(key, pushed, &obs)
 	return evaluateRepositoryMonitorSettle(config, obs, time.Now()), true, nil
 }
 
@@ -462,22 +490,35 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleWakeupRequeue(ctx c
 
 const repositoryMonitorRunScanLimit = 200
 
-func repositoryMonitorHasLiveRun(runs []store.MonitorRun, now time.Time) bool {
-	return slices.ContainsFunc(runs, func(run store.MonitorRun) bool {
-		return !repositoryMonitorRunIsDormantWakeup(&run, now)
-	})
-}
-
-func (r *RepositoryMonitorReconciler) nextLiveRepositoryMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runs []store.MonitorRun) (store.MonitorRun, bool, error) {
-	for _, run := range runs {
-		if retired, err := r.retireStaleRepositoryMonitorSettleWakeup(ctx, monitor, &run); err != nil {
+func (r *RepositoryMonitorReconciler) firstLiveRepositoryMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, phase string, retireStale bool) (store.MonitorRun, bool, error) {
+	cursor := ""
+	for {
+		runs, next, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, OldestFirst: true, Limit: repositoryMonitorRunScanLimit, Cursor: cursor})
+		if err != nil {
 			return store.MonitorRun{}, false, err
-		} else if retired || repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
+		}
+		retiredAny := false
+		for _, run := range runs {
+			if retireStale {
+				if retired, err := r.retireStaleRepositoryMonitorSettleWakeup(ctx, monitor, &run); err != nil {
+					return store.MonitorRun{}, false, err
+				} else if retired {
+					retiredAny = true
+					continue
+				}
+			}
+			if !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
+				return run, true, nil
+			}
+		}
+		if retiredAny {
 			continue
 		}
-		return run, true, nil
+		if next == "" {
+			return store.MonitorRun{}, false, nil
+		}
+		cursor = next
 	}
-	return store.MonitorRun{}, false, nil
 }
 
 type repositoryMonitorRememberedPush struct {
