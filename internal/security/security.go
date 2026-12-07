@@ -178,6 +178,9 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
+	if strings.HasPrefix(strings.TrimSpace(string(raw.CounterevidenceChecks)), "{") {
+		return fmt.Errorf("validation.counterevidence_checked must be a list")
+	}
 	*a = ValidationArtifact(raw.plain)
 	a.Summary = string(raw.Summary)
 	a.Likelihood = string(raw.Likelihood)

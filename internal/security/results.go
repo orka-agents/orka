@@ -663,6 +663,9 @@ func validateValidationAttackTrace(trace *ValidationAttackTrace) error {
 	}
 	for i, hop := range trace.Hops {
 		hopPath := strings.TrimSpace(hop.Path)
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].path", i), hopPath, maxValidationItemBytes); err != nil {
+			return err
+		}
 		if hopPath == "" || !SafeRepoPath(hopPath) {
 			return fmt.Errorf("validation.attack_trace.hops[%d].path must be a safe repo-relative path", i)
 		}

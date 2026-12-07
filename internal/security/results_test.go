@@ -710,4 +710,24 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, badVerdict), expectation); err == nil || !strings.Contains(err.Error(), "unsupported validation.git_history_check.verdict") {
 		t.Fatalf("ParseValidationResult(bad verdict) error = %v, want unsupported verdict error", err)
 	}
+
+	nulPath := validEnvelope
+	nulPath.Validation.AttackTrace = &ValidationAttackTrace{
+		EntryPoint: "POST /api/v1/admin/reset",
+		Hops:       []ValidationTraceHop{{Path: "internal/\x00handler.go", Line: 1}},
+		Sink:       "store.ResetAll",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, nulPath), expectation); err == nil || !strings.Contains(err.Error(), "is not valid text") {
+		t.Fatalf("ParseValidationResult(nul hop path) error = %v, want invalid text error", err)
+	}
+
+	rawObj := strings.Replace(
+		string(mustMarshalSecurityResult(t, validEnvelope)),
+		`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+		`"counterevidence_checked":{"guard":"none"}`,
+		1,
+	)
+	if _, err := ParseValidationResult([]byte(rawObj), expectation); err == nil || !strings.Contains(err.Error(), "validation.counterevidence_checked must be a list") {
+		t.Fatalf("ParseValidationResult(object counterevidence_checked) error = %v, want list error", err)
+	}
 }
