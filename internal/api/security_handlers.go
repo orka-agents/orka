@@ -469,6 +469,7 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 	if err := authorizeAndStampTaskContext(ctx, h.uncachedReader(), h.clientset, contextTokenFromUserInfo(ui), h.contextTokenAuthorization, "createSecurityScanTask", ui, task); err != nil {
 		return nil, err
 	}
+	task.Spec.Workspace = repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, headCommit)
 	if err := security.EnsureRepositoryScanRunFinalizer(ctx, h.client, h.apiReader, scan); err != nil {
 		if errors.Is(err, store.ErrConflict) || apierrors.IsConflict(err) {
 			return nil, fiber.NewError(fiber.StatusConflict, "repository scan changed before run admission")
@@ -552,12 +553,10 @@ func (h *Handlers) createSecurityValidationTask(ctx context.Context, ui *UserInf
 		}
 	}
 	if pinnedCommit != "" && strings.TrimSpace(finding.TargetKey) != "" {
-		logicalBranch := security.EffectiveBranch(scan)
-		if ref := security.EffectiveRef(scan); ref != "" {
-			logicalBranch = "ref:" + ref
-		}
+		logicalBranch := security.LogicalTargetBranch(scan)
 		currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, logicalBranch, scan.Spec.SubPath)
-		if strings.TrimSpace(finding.TargetKey) != currentTargetKey {
+		pinnedTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "ref:"+pinnedCommit, scan.Spec.SubPath)
+		if strings.TrimSpace(finding.TargetKey) != currentTargetKey && strings.TrimSpace(finding.TargetKey) != pinnedTargetKey {
 			return fiber.NewError(fiber.StatusConflict, "finding belongs to a different scan target than the current RepositoryScan")
 		}
 	}
@@ -1304,17 +1303,151 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 	}
 	resp := fiber.Map{apiFieldItems: findings, apiFieldMetadata: fiber.Map{commandIntentContinue: next}}
 	if failOn != "" {
-		gateFindings := findings
-		if next != "" || filter.Cursor != "" {
-			allFindings, listErr := h.listAllMatchingSecurityFindings(c.Context(), filter)
-			if listErr != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
-			}
-			gateFindings = allFindings
+		gate, gateErr := h.evaluateSecurityFindingsGate(c.Context(), namespace, scan, filter, failOn, strings.TrimSpace(c.Query("commit")))
+		if gateErr != nil {
+			return gateErr
 		}
-		resp["gate"] = security.EvaluateFindingsGate(gateFindings, failOn)
+		resp["gate"] = gate
 	}
 	return c.JSON(resp)
+}
+
+func (h *Handlers) evaluateSecurityFindingsGate(
+	ctx context.Context,
+	namespace string,
+	scan *corev1alpha1.RepositoryScan,
+	filter store.FindingFilter,
+	failOn string,
+	requestedCommit string,
+) (security.GateResult, error) {
+	gateCtx := security.GateScanContext{
+		RequestedCommit: requestedCommit,
+	}
+	runs, nextCursor, runErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, "")
+	if runErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load scan run for findings gate: %v", runErr))
+	}
+	if len(runs) > 0 && security.ScanRunMatchesRepositoryScan(&runs[0], scan) {
+		latest := runs[0]
+		gateCtx.LatestRun = &latest
+		capped, capErr := h.scanRunChainHasCapDiagnostics(ctx, namespace, scan, runs, nextCursor)
+		if capErr != nil {
+			return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to load cap diagnostics for findings gate: %v", capErr))
+		}
+		gateCtx.CappedFindings = capped
+	}
+	gateFindings, listErr := h.listAllMatchingSecurityFindings(ctx, filter)
+	if listErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to evaluate findings gate: %v", listErr))
+	}
+	recheckRuns, _, recheckErr := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 1, "")
+	if recheckErr != nil {
+		return security.GateResult{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to verify scan run snapshot for findings gate: %v", recheckErr))
+	}
+	var currentLatest *store.ScanRun
+	if len(recheckRuns) > 0 && security.ScanRunMatchesRepositoryScan(&recheckRuns[0], scan) {
+		latest := recheckRuns[0]
+		currentLatest = &latest
+	}
+	if !scanRunSnapshotUnchanged(gateCtx.LatestRun, currentLatest) {
+		res := security.EvaluateFindingsGateForRun(nil, failOn, gateCtx)
+		res.Passed = false
+		res.State = security.GateStateIncomplete
+		res.Reason = "latest scan run changed while evaluating findings gate"
+		return res, nil
+	}
+	gateFindings = filterGateFindingsForTarget(scan, gateCtx.LatestRun, gateFindings)
+	return security.EvaluateFindingsGateForRun(gateFindings, failOn, gateCtx), nil
+}
+
+func scanRunSnapshotUnchanged(before, after *store.ScanRun) bool {
+	if before == nil || after == nil {
+		return before == nil && after == nil
+	}
+	return before.ID == after.ID &&
+		before.Phase == after.Phase &&
+		before.HeadCommit == after.HeadCommit &&
+		before.SliceCount == after.SliceCount &&
+		before.ReviewedSliceCount == after.ReviewedSliceCount &&
+		before.SkippedSliceCount == after.SkippedSliceCount
+}
+
+func (h *Handlers) scanRunChainHasCapDiagnostics(
+	ctx context.Context,
+	namespace string,
+	scan *corev1alpha1.RepositoryScan,
+	initialPage []store.ScanRun,
+	initialCursor string,
+) (bool, error) {
+	page := initialPage
+	cursor := initialCursor
+	for {
+		for i := range page {
+			run := &page[i]
+			if !security.ScanRunMatchesRepositoryScan(run, scan) {
+				return false, nil
+			}
+			droppedCap, _, err := h.securityStore.ListDroppedFindings(ctx, store.DroppedFindingFilter{
+				Namespace:      namespace,
+				RepositoryScan: scan.Name,
+				ScanRunID:      run.ID,
+				Layer:          "cap",
+				Limit:          1,
+			})
+			if err != nil {
+				return false, err
+			}
+			if len(droppedCap) > 0 {
+				return true, nil
+			}
+			if scanRunClearsInheritedCapDiagnostics(run) {
+				return false, nil
+			}
+		}
+		if cursor == "" {
+			return false, nil
+		}
+		nextPage, nextCursor, err := h.securityStore.ListScanRuns(ctx, namespace, scan.Name, 50, cursor)
+		if err != nil {
+			return false, err
+		}
+		page = nextPage
+		cursor = nextCursor
+	}
+}
+
+func scanRunClearsInheritedCapDiagnostics(run *store.ScanRun) bool {
+	if run == nil || !strings.EqualFold(strings.TrimSpace(run.Phase), "succeeded") {
+		return false
+	}
+	if run.SkippedSliceCount != 0 || (run.SliceCount > 0 && run.ReviewedSliceCount < run.SliceCount) {
+		return false
+	}
+	mode := strings.ToLower(strings.TrimSpace(run.Mode))
+	if mode == "incremental" || (mode == "manual" && strings.TrimSpace(run.BaseCommit) != "") {
+		return false
+	}
+	return true
+}
+
+func filterGateFindingsForTarget(scan *corev1alpha1.RepositoryScan, latestRun *store.ScanRun, findings []store.Finding) []store.Finding {
+	targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.LogicalTargetBranch(scan), scan.Spec.SubPath)
+	pinnedTargetKey := ""
+	if latestRun != nil && strings.TrimSpace(latestRun.HeadCommit) != "" {
+		pinnedTargetKey = security.FindingV2TargetKey(scan.Spec.RepoURL, "ref:"+strings.TrimSpace(latestRun.HeadCommit), scan.Spec.SubPath)
+	}
+	if targetKey == "" {
+		return findings
+	}
+	filtered := make([]store.Finding, 0, len(findings))
+	for i := range findings {
+		tk := strings.TrimSpace(findings[i].TargetKey)
+		sameLatestRun := latestRun != nil && strings.TrimSpace(findings[i].ScanRunID) == latestRun.ID
+		if tk == "" || tk == targetKey || (pinnedTargetKey != "" && tk == pinnedTargetKey) || sameLatestRun {
+			filtered = append(filtered, findings[i])
+		}
+	}
+	return filtered
 }
 
 func (h *Handlers) listAllMatchingSecurityFindings(ctx context.Context, base store.FindingFilter) ([]store.Finding, error) {

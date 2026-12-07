@@ -83,12 +83,74 @@ func TestBuildSARIFLogAndGate(t *testing.T) {
 	}
 
 	gateHigh := EvaluateFindingsGate(findings, "high")
-	if gateHigh.Passed || gateHigh.MatchedCount != 1 || gateHigh.TotalOpen != 1 {
+	if gateHigh.Passed || gateHigh.State != GateStateFailed || gateHigh.MatchedCount != 1 || gateHigh.TotalOpen != 1 {
 		t.Fatalf("EvaluateFindingsGate(high) = %#v, want fail with 1 matched open finding", gateHigh)
 	}
 	gateCritical := EvaluateFindingsGate(findings, "critical")
-	if !gateCritical.Passed || gateCritical.MatchedCount != 0 {
+	if !gateCritical.Passed || gateCritical.State != GateStateClean || gateCritical.MatchedCount != 0 {
 		t.Fatalf("EvaluateFindingsGate(critical) = %#v, want pass (dismissed critical excluded)", gateCritical)
+	}
+	assertGateRunStates(t)
+}
+
+func assertGateRunStates(t *testing.T) {
+	t.Helper()
+	gateNoRunNoCommit := EvaluateFindingsGateForRun(nil, "high", GateScanContext{})
+	if gateNoRunNoCommit.Passed || gateNoRunNoCommit.State != GateStateNotEvaluated {
+		t.Fatalf("EvaluateFindingsGateForRun(no run, no commit) = %#v, want not_evaluated", gateNoRunNoCommit)
+	}
+	gateNotEval := EvaluateFindingsGateForRun(nil, "high", GateScanContext{RequestedCommit: "1111111111111111111111111111111111111111"})
+	if gateNotEval.Passed || gateNotEval.State != GateStateNotEvaluated {
+		t.Fatalf("EvaluateFindingsGateForRun(no run) = %#v, want not_evaluated", gateNotEval)
+	}
+	gateIncomplete := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun:       &store.ScanRun{Phase: "running", HeadCommit: "1111111111111111111111111111111111111111"},
+	})
+	if gateIncomplete.Passed || gateIncomplete.State != GateStateIncomplete {
+		t.Fatalf("EvaluateFindingsGateForRun(running) = %#v, want incomplete", gateIncomplete)
+	}
+	gatePartialSlices := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun: &store.ScanRun{
+			Phase:              "succeeded",
+			HeadCommit:         "1111111111111111111111111111111111111111",
+			SliceCount:         4,
+			ReviewedSliceCount: 2,
+			SkippedSliceCount:  1,
+		},
+	})
+	if gatePartialSlices.Passed || gatePartialSlices.State != GateStateIncomplete {
+		t.Fatalf("EvaluateFindingsGateForRun(partial slices) = %#v, want incomplete", gatePartialSlices)
+	}
+	gateWrongSHA := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "2222222222222222222222222222222222222222",
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111"},
+	})
+	if gateWrongSHA.Passed || gateWrongSHA.State != GateStateNotEvaluated {
+		t.Fatalf("EvaluateFindingsGateForRun(mismatch sha) = %#v, want not_evaluated", gateWrongSHA)
+	}
+	gateWrongSHAWithFindings := EvaluateFindingsGateForRun([]store.Finding{{ID: "f1", Severity: "high", State: "open"}}, "high", GateScanContext{
+		RequestedCommit: "2222222222222222222222222222222222222222",
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111"},
+	})
+	if gateWrongSHAWithFindings.Passed || gateWrongSHAWithFindings.State != GateStateNotEvaluated {
+		t.Fatalf("EvaluateFindingsGateForRun(mismatch sha with findings) = %#v, want not_evaluated", gateWrongSHAWithFindings)
+	}
+	gateCapped := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111", SliceCount: 2, ReviewedSliceCount: 2},
+		CappedFindings:  true,
+	})
+	if gateCapped.Passed || gateCapped.State != GateStateIncomplete {
+		t.Fatalf("EvaluateFindingsGateForRun(capped) = %#v, want incomplete", gateCapped)
+	}
+	gateClean := EvaluateFindingsGateForRun(nil, "high", GateScanContext{
+		RequestedCommit: "1111111111111111111111111111111111111111",
+		LatestRun:       &store.ScanRun{Phase: "succeeded", HeadCommit: "1111111111111111111111111111111111111111", SliceCount: 2, ReviewedSliceCount: 2},
+	})
+	if !gateClean.Passed || gateClean.State != GateStateClean {
+		t.Fatalf("EvaluateFindingsGateForRun(matching succeeded) = %#v, want clean", gateClean)
 	}
 }
 

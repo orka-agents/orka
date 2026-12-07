@@ -468,6 +468,14 @@ func TestRepositoryMonitorMutationsRejectInvalidValues(t *testing.T) {
 		want  string
 	}{
 		{name: "negative stale review TTL", field: `"review":{"staleReviewTTL":"-1h"}`, want: "spec.review.staleReviewTTL must not be negative"},
+		{name: "zero max failed attempts", field: `"review":{"maxFailedAttempts":0}`, want: "spec.review.maxFailedAttempts must be between 1 and 20"},
+		{name: "too many max failed attempts", field: `"review":{"maxFailedAttempts":21}`, want: "spec.review.maxFailedAttempts must be between 1 and 20"},
+		{name: "zero failed attempt backoff", field: `"review":{"failedAttemptBackoff":"0s"}`, want: "spec.review.failedAttemptBackoff must be positive and at most 168h"},
+		{name: "failed attempt backoff above limit", field: `"review":{"failedAttemptBackoff":"169h","maxFailedAttemptBackoff":"168h"}`, want: "spec.review.failedAttemptBackoff must be positive and at most 168h"},
+		{name: "negative max failed attempt backoff", field: `"review":{"maxFailedAttemptBackoff":"-1m"}`, want: "spec.review.maxFailedAttemptBackoff must be positive and at most 168h"},
+		{name: "failed attempt backoff cap below base", field: `"review":{"failedAttemptBackoff":"10m","maxFailedAttemptBackoff":"1m"}`, want: "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)"},
+		{name: "failed attempt backoff cap below default base", field: `"review":{"maxFailedAttemptBackoff":"30s"}`, want: "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)"},
+		{name: "failed attempt backoff base above default cap", field: `"review":{"failedAttemptBackoff":"2h"}`, want: "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)"},
 		{name: "not a cron expression", field: `"schedule":"every day"`, want: "spec.schedule is invalid"},
 		{name: "minute out of range", field: `"schedule":"61 * * * *"`, want: "spec.schedule is invalid"},
 		{name: "unknown time zone", field: `"schedule":"0 * * * *","timeZone":"Mars/Olympus"`, want: "spec.schedule is invalid"},
