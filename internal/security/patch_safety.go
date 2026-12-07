@@ -52,7 +52,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
+		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|read|open|ReadFile|Open)\b)`),
 	},
 	{
 		name:    "network-exfil-pipe",
@@ -117,6 +117,10 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 		}
 		for _, rule := range patchSafetyRules {
 			for _, loc := range rule.pattern.FindAllStringIndex(joined, -1) {
+				if (rule.name == patchSafetyRuleShellExec || rule.name == "python-dynamic-exec") &&
+					!isOutsideStringOrComment(joined, loc[0]) {
+					continue
+				}
 				if spanOverlapsAny(loc[0], loc[1], addedSpans) {
 					violations = append(violations, PatchSafetyViolation{
 						Rule:   rule.name,
@@ -590,6 +594,66 @@ func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool)
 		}
 	}
 	return len(text)
+}
+
+func isOutsideStringOrComment(text string, targetIdx int) bool {
+	var quote byte
+	escaped := false
+	inLineComment := false
+	inBlockComment := false
+	limit := min(targetIdx, len(text))
+	for i := 0; i < limit; i++ {
+		ch := text[i]
+		if inLineComment {
+			if ch == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			if ch == '*' && i+1 < len(text) && text[i+1] == '/' {
+				inBlockComment = false
+				i++
+			}
+			continue
+		}
+		if quote != 0 {
+			if quote != '`' {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+					continue
+				}
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '#' {
+			inLineComment = true
+			continue
+		}
+		if ch == '/' && i+1 < len(text) {
+			if text[i+1] == '/' {
+				inLineComment = true
+				i++
+				continue
+			}
+			if text[i+1] == '*' {
+				inBlockComment = true
+				i++
+				continue
+			}
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			quote = ch
+		}
+	}
+	return quote == 0 && !inLineComment && !inBlockComment
 }
 
 func FormatPatchSafetyFailure(violations []PatchSafetyViolation) string {

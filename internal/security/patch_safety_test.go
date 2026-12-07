@@ -147,6 +147,15 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+raise ValueError(\"os.system is forbidden\")\n",
 		},
 		{
+			name: "os.system(...) inside string literal allowed",
+			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+raise ValueError(\"os.system(...) is forbidden\")\n",
+		},
+		{
+			name:     "open(Path.home() / .aws / credentials).read() caught",
+			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+data = open(Path.home() / \".aws\" / \"credentials\").read()\n",
+			wantRule: "sensitive-host-path",
+		},
+		{
 			name:     "subprocess compound shell expression False or True",
 			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(cmd, shell=False or True)\n",
 			wantRule: patchSafetyRuleShellExec,
