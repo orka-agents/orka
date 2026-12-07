@@ -260,7 +260,7 @@ func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
 		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger,
 		Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}},
 	})
-	for _, want := range []string{"Orka last reviewed this pull request at commit reviewed", `"id": "f-open"`, `"baseSHA": "reviewed"`, `"path": "a.go"`, `"previousFindings": [{"id": "f-...", "status": "fixed|open"}],`} {
+	for _, want := range []string{"Orka last reviewed this pull request at commit reviewed", `"id": "f-open"`, `"baseSHA": "reviewed"`, `"path": "a.go"`, `"previousFindings": [{"id": "f-...", "status": "fixed|open"}]`} {
 		if !strings.Contains(incremental, want) {
 			t.Fatalf("incremental prompt missing %q:\n%s", want, incremental)
 		}
