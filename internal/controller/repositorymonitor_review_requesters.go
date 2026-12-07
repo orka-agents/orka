@@ -212,7 +212,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 		return repositoryMonitorReviewRequestDecision{}, nil
 	}
 	reviewLabels := repositoryMonitorPresentLabels(pr.Labels, monitor.Spec.Targets.PullRequests.IncludeLabels)
-	present := repositoryMonitorPresentLabels(pr.Labels, monitor.Spec.Repair.IncludeLabels)
+	repairLabels := repositoryMonitorPresentLabels(pr.Labels, monitor.Spec.Repair.IncludeLabels)
+	present := maps.Clone(repairLabels)
 	maps.Copy(present, reviewLabels)
 	if len(present) == 0 {
 		return repositoryMonitorReviewRequestDecision{}, nil
@@ -255,7 +256,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestDecision(ctx
 		if problem != nil && firstProblem == nil {
 			firstProblem = problem
 		}
-		if _, ordinary := reviewLabels[label]; admitted && !ordinary {
+		if _, repairLabel := repairLabels[label]; admitted && repairLabel {
 			permission, problem, err := r.repositoryMonitorRequesterRepositoryRole(ctx, baseURL, token, owner, repo, request.actor)
 			if err != nil {
 				return decision, err

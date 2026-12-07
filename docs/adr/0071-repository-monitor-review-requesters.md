@@ -92,7 +92,8 @@ ask for another review.
   queued. The item is still refreshed, and later heads follow the new labeller. If
   that Task is gone or failed, the pull request is refused like any other.
 - Repair labels that cause reviews (`repair.includeLabels`) must pass both the
-  existing permission check and the requester gate. `repair.ciOnlyLabels` do not
+  existing permission check and the requester gate, including a label that is
+  also listed in `targets.pullRequests.includeLabels`. `repair.ciOnlyLabels` do not
   review, so only the permission check applies to them. When automatic repair
   covers a pull request only because of its review label, the requester gate
   runs before any repair is considered, and again before a queued repair runs. A

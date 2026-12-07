@@ -413,6 +413,32 @@ func TestRepositoryMonitorReviewRequestersFreshRequestLetsCIRepairUnblockAGreenC
 	}
 }
 
+func TestRepositoryMonitorReviewRequestersLabelInBothListsNeedsTheRepairPermission(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		role      string
+		wantTasks int
+	}{
+		{name: "a team member below the repair permission is refused", role: "read"},
+		{name: "a team member with the repair permission is admitted", role: "write", wantTasks: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			github := (&repositoryMonitorRequestersGitHub{
+				codeOwners:    repositoryMonitorRequestersOwners("* @maintainer\n"),
+				teams:         map[string]map[string]string{"orka-agents/reviewers": {"reviewer": "active"}},
+				collaborators: map[string]string{"reviewer": tt.role},
+			}).labeled("reviewer", time.Now().Add(-time.Hour))
+			h := newRepositoryMonitorRequestersHarness(t, "label-in-both-lists", github, func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Repair.IncludeLabels = []string{"orka:review"}
+				m.Spec.Review.Requesters.Teams = []string{"orka-agents/reviewers"}
+			})
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != tt.wantTasks {
+				t.Fatalf("review tasks = %d, want %d", created, tt.wantTasks)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorReviewRequestersRefusedRepairLabelLookupLeavesAnAdmittedReview(t *testing.T) {
 	for _, repair := range []bool{false, true} {
 		t.Run(map[bool]string{false: "review only", true: "with automatic repair and a fresh request"}[repair], func(t *testing.T) {
