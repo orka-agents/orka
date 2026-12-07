@@ -1015,7 +1015,7 @@ func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackC
 		case patchReattackOutcomeBypassed:
 			return nil, fmt.Errorf("patch reattackChecks[%d] reported outcome=bypassed; patch does not close the vulnerability class", i)
 		default:
-			return nil, fmt.Errorf("patch reattackChecks[%d].outcome %q must be blocked or control_passed", i, check.Outcome)
+			return nil, fmt.Errorf("patch reattackChecks[%d].outcome must be blocked or control_passed", i)
 		}
 		note := strings.TrimSpace(stripUnsafeTextRunes(check.Note))
 		if len(note) > maxValidationItemBytes {

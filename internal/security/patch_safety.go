@@ -909,7 +909,5 @@ func isTestFileForPatchSafety(filePath string) bool {
 		strings.HasSuffix(base, ".test.js") ||
 		strings.HasSuffix(base, ".spec.js") ||
 		strings.HasPrefix(lower, "testdata/") ||
-		strings.Contains(lower, "/testdata/") ||
-		strings.HasPrefix(lower, "fixtures/") ||
-		strings.Contains(lower, "/fixtures/")
+		strings.Contains(lower, "/testdata/")
 }

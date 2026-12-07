@@ -257,8 +257,10 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			diff: "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run([\"echo\", \"shell=True\"], shell=False)\n",
 		},
 		{
-			name: "repo-root fixtures directory exempted",
-			diff: "diff --git a/fixtures/payload.py b/fixtures/payload.py\n--- a/fixtures/payload.py\n+++ b/fixtures/payload.py\n@@ -1,1 +1,2 @@\n+os.system(\"echo fixture\")\n",
+			name:     "repo-root fixtures directory is not exempted",
+			diff:     "diff --git a/fixtures/payload.py b/fixtures/payload.py\n--- a/fixtures/payload.py\n+++ b/fixtures/payload.py\n@@ -1,1 +1,2 @@\n+os.system(\"echo fixture\")\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "fixtures/payload.py",
 		},
 		{
 			name: "defensive denylist check against /etc/shadow allowed",
