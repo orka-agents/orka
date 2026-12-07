@@ -171,7 +171,7 @@ func settleTestSpec(quiet, grace, maxWait time.Duration) *corev1alpha1.Repositor
 func (e *settleTestEnv) try(t *testing.T) bool {
 	t.Helper()
 	run := &store.MonitorRun{ID: "poll", MonitorNamespace: e.monitor.Namespace, MonitorName: e.monitor.Name, Trigger: "workflow", StartedAt: time.Now()}
-	handled, err := e.reconciler.tryRepositoryMonitorAutomaticRepair(context.Background(), e.monitor, run, "orka-agents", "orka", e.pr, e.item)
+	handled, err := e.reconciler.tryRepositoryMonitorAutomaticRepair(context.Background(), e.monitor, run, "orka-agents", "orka", e.pr, e.item, false)
 	if err != nil {
 		t.Fatalf("tryRepositoryMonitorAutomaticRepair() error = %v", err)
 	}
