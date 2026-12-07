@@ -511,10 +511,10 @@ func main() {
 		"Enable fail-closed Task and Tool admission checks for ExecutionWorkspaceClass use.")
 	flag.BoolVar(&podUserNamespacesEnabled, "pod-user-namespaces-enabled",
 		envBool("ORKA_POD_USER_NAMESPACES_ENABLED"),
-		"Set spec.hostUsers=false on controller-managed RuntimePool, Task, AgentHost, and AHP workspace Pods. Requires Kubernetes 1.33+ and Linux kernel 6.3+ with idmap-capable container runtime on worker nodes.")
+		"Set spec.hostUsers=false on controller-managed RuntimePool, Task, AgentHost, and AHP workspace Pods. Requires Kubernetes 1.33+ and Linux kernel 6.3+ with idmap-capable container runtime on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+. Native-process workspace workloads are not Pods and do not receive this setting.")
 	flag.BoolVar(&podSupplementalGroupsStrictEnabled, "pod-supplemental-groups-strict-enabled",
 		envBool("ORKA_POD_SUPPLEMENTAL_GROUPS_STRICT_ENABLED"),
-		"Set spec.securityContext.supplementalGroupsPolicy=Strict on controller-managed Pods. Requires Kubernetes 1.33+ and container runtime support (containerd 2.0+ or CRI-O 1.31+) on worker nodes.")
+		"Set spec.securityContext.supplementalGroupsPolicy=Strict on controller-managed Pods. Requires Kubernetes 1.33+ and container runtime support (containerd 2.0+ or CRI-O 1.31+) on worker nodes. The manager refuses to start if it cannot confirm Kubernetes 1.33+. Native-process workspace workloads are not Pods and do not receive this setting.")
 	flag.StringVar(&agentIdentityEntraTenantID, "agent-identity-entra-tenant-id",
 		os.Getenv("ORKA_AGENT_IDENTITY_ENTRA_TENANT_ID"),
 		"Entra tenant ID of the agent identity blueprint that Agent.spec.identity.entra identities belong to.")
@@ -1386,7 +1386,12 @@ func main() {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
 	}
-	clusterCaps := detectClusterCapabilities(restConfig, podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled)
+	clusterCaps, err := detectClusterCapabilities(processCtx, startupRetries, restConfig,
+		podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled)
+	if err != nil {
+		setupLog.Error(err, "unable to apply the requested Pod isolation settings")
+		os.Exit(1)
+	}
 	acpToolboxPolicy = checkACPToolboxImageVolumeSupport(restConfig, acpToolboxPolicy)
 	leaderLease, err := agentUseLeaderLease(enableLeaderElection, watchNamespace)
 	if err != nil {
@@ -2831,32 +2836,26 @@ func resolveACPToolboxPolicy(
 	return policy, nil
 }
 
-func detectClusterCapabilities(restConfig *rest.Config, podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled bool) k8scaps.Capabilities {
+func detectClusterCapabilities(
+	ctx context.Context, retry startupRetry, restConfig *rest.Config,
+	podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled bool,
+) (k8scaps.Capabilities, error) {
+	isolationRequested := podUserNamespacesEnabled || podSupplementalGroupsStrictEnabled
 	discoveryClient, err := discovery.NewDiscoveryClientForConfig(restConfig)
 	if err != nil {
+		if isolationRequested {
+			return k8scaps.Capabilities{}, fmt.Errorf("create discovery client for requested Pod isolation: %w", err)
+		}
 		setupLog.Error(err, "failed to create discovery client for Kubernetes capability detection; defaulting to minimum-compatible feature set")
-		return k8scaps.Capabilities{}
+		return k8scaps.Capabilities{}, nil
 	}
-	caps, err := k8scaps.Detect(discoveryClient)
+	detected, detectErr := retryStartupStep(ctx, retry, "Kubernetes discovery", isTransientConnectError,
+		func() (k8scaps.Capabilities, error) {
+			return k8scaps.Detect(discoveryClient)
+		})
+	caps, err := resolveClusterCapabilities(detected, detectErr, podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled)
 	if err != nil {
-		setupLog.Error(err, "failed to detect Kubernetes cluster capabilities; defaulting to minimum-compatible feature set")
-		return k8scaps.Capabilities{}
-	}
-	if podUserNamespacesEnabled {
-		if caps.MeetsVersion(k8scaps.MinSupportedServerVersion) {
-			caps = caps.WithPodUserNamespaces(true)
-		} else {
-			setupLog.Info("ignoring --pod-user-namespaces-enabled on Kubernetes version older than minimum supported",
-				"serverVersion", caps.ServerVersion, "minimumVersion", k8scaps.MinSupportedServerVersion)
-		}
-	}
-	if podSupplementalGroupsStrictEnabled {
-		if caps.MeetsVersion(k8scaps.MinSupportedServerVersion) {
-			caps = caps.WithSupplementalGroupsStrict(true)
-		} else {
-			setupLog.Info("ignoring --pod-supplemental-groups-strict-enabled on Kubernetes version older than minimum supported",
-				"serverVersion", caps.ServerVersion, "minimumVersion", k8scaps.MinSupportedServerVersion)
-		}
+		return k8scaps.Capabilities{}, err
 	}
 	setupLog.Info("detected Kubernetes cluster capabilities",
 		"serverVersion", caps.ServerVersion,
@@ -2867,7 +2866,36 @@ func detectClusterCapabilities(restConfig *rest.Config, podUserNamespacesEnabled
 		"imageVolumes", caps.ImageVolumes,
 		"podUserNamespaces", caps.PodUserNamespaces,
 	)
-	return caps
+	return caps, nil
+}
+
+func resolveClusterCapabilities(
+	detected k8scaps.Capabilities, detectErr error,
+	podUserNamespacesEnabled, podSupplementalGroupsStrictEnabled bool,
+) (k8scaps.Capabilities, error) {
+	var requested []string
+	if podUserNamespacesEnabled {
+		requested = append(requested, "--pod-user-namespaces-enabled")
+	}
+	if podSupplementalGroupsStrictEnabled {
+		requested = append(requested, "--pod-supplemental-groups-strict-enabled")
+	}
+	if detectErr != nil {
+		if len(requested) > 0 {
+			return k8scaps.Capabilities{}, fmt.Errorf(
+				"%s requires Kubernetes capability detection, which failed: %w", strings.Join(requested, " and "), detectErr)
+		}
+		setupLog.Error(detectErr, "failed to detect Kubernetes cluster capabilities; defaulting to minimum-compatible feature set")
+		return k8scaps.Capabilities{}, nil
+	}
+	if len(requested) > 0 && !detected.MeetsVersion(k8scaps.MinSupportedServerVersion) {
+		return k8scaps.Capabilities{}, fmt.Errorf(
+			"%s requires Kubernetes %s or newer; the API server reports %q",
+			strings.Join(requested, " and "), k8scaps.MinSupportedServerVersion, detected.ServerVersion)
+	}
+	return detected.
+		WithPodUserNamespaces(podUserNamespacesEnabled).
+		WithSupplementalGroupsStrict(podSupplementalGroupsStrictEnabled), nil
 }
 
 func checkACPToolboxImageVolumeSupport(

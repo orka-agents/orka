@@ -228,9 +228,17 @@ rm -f "$roots" "$found"
 echo done`
 
 func (w *ahpWorkspaces) holdsWork(ctx context.Context, pod *corev1.Pod) bool {
+	holds, err := w.checkWork(ctx, pod)
+	return holds || err != nil
+}
+
+func (w *ahpWorkspaces) checkWork(ctx context.Context, pod *corev1.Pod) (bool, error) {
+	if w.inspectWork != nil {
+		return w.inspectWork(ctx, pod)
+	}
 	out, err := w.output(ctx, pod, 64<<10, ahpShell, "-c", ahpHoldsWorkScript, "sh", ahpWorkspaceRoot)
 	if err != nil {
-		return true
+		return false, err
 	}
-	return strings.TrimSpace(string(out)) != "done"
+	return strings.TrimSpace(string(out)) != "done", nil
 }
