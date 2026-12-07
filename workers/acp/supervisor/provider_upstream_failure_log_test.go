@@ -20,6 +20,7 @@ import (
 
 	"github.com/orka-agents/orka/internal/acp"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/providerproxy"
 )
 
 func TestSessionUpstreamDetailRedactsEverySessionSecretBeforeTruncation(t *testing.T) {
@@ -249,6 +250,55 @@ func TestInterruptedUpstreamErrorBodyKeepsDetailOnlyWhenItIsCompleteJSON(t *test
 		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
 		if !failed || failure.inferenceSeq != seq || failure.status != http.StatusTooManyRequests || failure.detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d failed with 429 and detail %q", tc.name, failure, failed, seq, tc.wantDetail)
+		}
+	}
+}
+
+func TestUpstreamErrorDetailKeepsNoFragmentOfASplitOrCappedCredential(t *testing.T) {
+	proxy, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
+	})
+	defer session.close()
+	credential := string(session.credential)
+	head, tail := credential[:6], credential[6:]
+	live, stop := context.WithCancel(context.Background())
+	defer stop()
+	for _, tc := range []struct {
+		name, body, wantDetail string
+		stream, retryBody      bool
+	}{
+		{name: "stream error line split by a newline", stream: true,
+			body: "data: {\"type\":\"error\",\"error\":{\"message\":\"rejected " + head + "\n" + tail + "\"}}\n\n", wantDetail: "provider stream reported a terminal error: \"type\":\"error\""},
+		{name: "plain-text error event split by a newline", stream: true,
+			body: "event: error\ndata: rejected " + head + "\n" + tail + "\n\n", wantDetail: "provider stream reported a terminal error: event:error"},
+		{name: "error event split across two JSON string data lines", stream: true,
+			body: "event: error\ndata: \"rejected " + head + "\"\ndata: \"" + tail + "\"\n\n", wantDetail: "provider stream reported a terminal error: event:error"},
+		{name: "stream response.failed message split by a JSON escape", stream: true,
+			body: "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"rejected " + head + "\\n" + tail + "\"}}}\n\n", wantDetail: "provider stream reported a terminal error: rejected [REDACTED]"},
+		{name: "error body of another shape split by a JSON escape", body: `{"detail":"rejected ` + head + `\n` + tail + `"}`, wantDetail: "detail rejected [REDACTED]"},
+		{name: "confirmed rejection capped inside a credential", retryBody: true,
+			body: strings.Repeat(" ", providerproxy.Codex429RejectionDetailBytes-len(head)) + head},
+		{name: "confirmed rejection cut short inside a credential", retryBody: true, body: "rejected " + head},
+	} {
+		seq := testAllocateInferenceSeq(session)
+		if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		response := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body))}
+		if tc.retryBody {
+			response.Body = &codexRetryErrorBody{ReadCloser: response.Body, ctx: live}
+		}
+		if tc.stream {
+			response.StatusCode = http.StatusOK
+			response.Header.Set("Content-Type", "text/event-stream")
+		}
+		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
+		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
+		if !failed || failure.inferenceSeq != seq || failure.detail != tc.wantDetail {
+			t.Fatalf("%s: failure = %+v/%v, want request %d with detail %q", tc.name, failure, failed, seq, tc.wantDetail)
+		}
+		if strings.Contains(failure.detail, head) || strings.Contains(failure.detail, tail[:6]) {
+			t.Fatalf("%s: detail %q keeps a credential fragment", tc.name, failure.detail)
 		}
 	}
 }

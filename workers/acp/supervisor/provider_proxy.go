@@ -847,22 +847,58 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 }
 
 func providerUpstreamErrorDetail(prefix []byte) string {
+	trimmed := bytes.TrimSpace(prefix)
+	if !json.Valid(trimmed) {
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+			return ""
+		}
+		return string(trimmed)
+	}
 	var payload struct {
-		Error json.RawMessage `json:"error"`
+		Error    json.RawMessage `json:"error"`
+		Response struct {
+			Error json.RawMessage `json:"error"`
+		} `json:"response"`
 	}
-	if err := json.Unmarshal(prefix, &payload); err == nil && len(payload.Error) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(payload.Error, &nested); err == nil && strings.TrimSpace(nested.Message) != "" {
-			return nested.Message
-		}
-		var message string
-		if err := json.Unmarshal(payload.Error, &message); err == nil && strings.TrimSpace(message) != "" {
-			return message
+	if err := json.Unmarshal(trimmed, &payload); err == nil {
+		for _, candidate := range []json.RawMessage{payload.Error, payload.Response.Error} {
+			if message := providerErrorMessage(candidate); message != "" {
+				return message
+			}
 		}
 	}
-	return strings.TrimSpace(string(prefix))
+	return strings.Join(decodedJSONStrings(trimmed), " ")
+}
+
+func providerErrorMessage(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var nested struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &nested); err == nil && strings.TrimSpace(nested.Message) != "" {
+		return nested.Message
+	}
+	var message string
+	if err := json.Unmarshal(raw, &message); err == nil && strings.TrimSpace(message) != "" {
+		return message
+	}
+	return ""
+}
+
+func decodedJSONStrings(document []byte) []string {
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	var values []string
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return values
+		}
+		if value, ok := token.(string); ok && strings.TrimSpace(value) != "" {
+			values = append(values, value)
+		}
+	}
 }
 
 type countingWriter struct {
@@ -911,7 +947,7 @@ func capturedWholeErrorBody(capture *prefixCapture, body io.Reader, relayErr err
 	if !capture.holdsWholeBody() || errors.Is(relayErr, providerproxy.ErrResponseTooLarge) || (retryBody != nil && retryBody.clipped) {
 		return false
 	}
-	if relayErr == nil && (retryBody == nil || !retryBody.interrupted) {
+	if relayErr == nil && retryBody == nil {
 		return true
 	}
 	return json.Valid(capture.buffer)
@@ -1121,7 +1157,7 @@ func (s *providerProxySession) forwardProviderRequest(
 					timer := time.AfterFunc(time.Until(deadline), result.cancel)
 					defer timer.Stop()
 					result.Header.Del("Content-Length")
-					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, clipped: result.clippedSnapshot, interrupted: result.interruptedSnapshot}
+					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, clipped: result.clippedSnapshot}
 					writer := http.NewResponseController(w)
 					writeBudget := max(0, time.Until(deadline)) + codexErrorWriteGrace
 					_ = writer.SetWriteDeadline(time.Now().Add(writeBudget))
@@ -1270,11 +1306,11 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
-	streamFailed := func(cutOff bool) bool {
+	streamFailed := func() bool {
 		if streamScanner == nil {
 			return false
 		}
-		streamScanner.finish(cutOff)
+		streamScanner.flush()
 		return streamScanner.failed
 	}
 	recordStreamFailure := func() {
@@ -1289,7 +1325,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	if err != nil {
 		if !upstreamFailed {
 			if errors.Is(err, providerproxy.ErrDestinationWrite) || ctx.Err() != nil {
-				if streamFailed(true) {
+				if streamFailed() {
 					recordStreamFailure()
 				} else if relayed.n > 0 && streamScanner != nil {
 					if !streamScanner.completed {
@@ -1308,7 +1344,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		panic(http.ErrAbortHandler)
 	}
 	if !upstreamFailed {
-		if streamFailed(false) {
+		if streamFailed() {
 			recordStreamFailure()
 			return
 		}
@@ -1325,7 +1361,7 @@ func providerResponseCanWaitForCancellation(err error, upstreamFailed bool, stre
 		return false
 	}
 	if streamScanner != nil {
-		streamScanner.flushCutOff()
+		streamScanner.flush()
 		return !streamScanner.failed && !streamScanner.completed
 	}
 	return true
@@ -1340,7 +1376,6 @@ type sseTerminalErrorScanner struct {
 	awaitingErrorData bool
 	eventMarker       []byte
 	completed         bool
-	lineCutOff        bool
 	detail            string
 }
 
@@ -1420,19 +1455,6 @@ func (c *sseTerminalErrorScanner) flush() {
 	}
 }
 
-func (c *sseTerminalErrorScanner) finish(cutOff bool) {
-	if cutOff {
-		c.flushCutOff()
-		return
-	}
-	c.flush()
-}
-
-func (c *sseTerminalErrorScanner) flushCutOff() {
-	c.lineCutOff = true
-	c.flush()
-}
-
 func (c *sseTerminalErrorScanner) scanWindow() {
 	for _, marker := range sseTerminalErrorPayloadMarkers {
 		if bytes.HasSuffix(c.lineWindow, marker) {
@@ -1491,7 +1513,7 @@ func (c *sseTerminalErrorScanner) markFailure(marker []byte) {
 		if rest, ok := bytes.CutPrefix(payload, sseDataFieldPrefix); ok {
 			payload = bytes.TrimSpace(rest)
 		}
-		if !c.lineCutOff || json.Valid(payload) {
+		if bytes.HasPrefix(payload, []byte("{")) && json.Valid(payload) {
 			c.detail = providerUpstreamErrorDetail(payload)
 		}
 	}

@@ -139,7 +139,7 @@ func TestProviderProxy429RetryBudget(t *testing.T) {
 		{name: "rejection larger than relay cap is drained before retry", qualify: true, firstDetail: strings.Repeat("x", 2048), wantStatus: 200, wantRoundTrips: 2, wantBody: "accepted"},
 		{name: "confirmed retry 429 survives a body past the deadline", qualify: true, retryHeaders: 29 * time.Second, bodyAt: 31 * time.Second, retryRejects: true, wantStatus: 429, wantRoundTrips: 2, wantBody: "retry was rate limited"},
 		{name: "late retry headers never relay partial success", qualify: true, retryHeaders: 31 * time.Second, bodyAt: 32 * time.Second, wantStatus: 502, wantRoundTrips: 2},
-		{name: "close cancels retry awaiting headers", qualify: true, closeAdmission: "during retry", wantStatus: 429, wantRoundTrips: 2, wantBody: "rate limited", wantDetail: "rate limited"},
+		{name: "close cancels retry awaiting headers", qualify: true, closeAdmission: "during retry", wantStatus: 429, wantRoundTrips: 2, wantBody: "rate limited"},
 		{name: "accepted retry can drain", qualify: true, closeAdmission: "after headers", bodyAt: time.Second, wantStatus: 200, wantRoundTrips: 2, wantBody: "accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
