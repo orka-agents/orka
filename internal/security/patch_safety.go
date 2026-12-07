@@ -56,7 +56,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n]*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b(?:\\\n|[^\n])*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)["']?@|-d\s*["']?@|-F\s+["']?[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 
@@ -418,12 +418,20 @@ func splitTopLevelCallArgs(argsText string, skipHashComments bool) []string {
 	var quote byte
 	escaped := false
 	inLineComment := false
+	inBlockComment := false
 	argStart := 0
 	for i := 0; i < len(argsText); i++ {
 		ch := argsText[i]
 		if inLineComment {
 			if ch == '\n' {
 				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			if ch == '*' && i+1 < len(argsText) && argsText[i+1] == '/' {
+				inBlockComment = false
+				i++
 			}
 			continue
 		}
@@ -447,9 +455,17 @@ func splitTopLevelCallArgs(argsText string, skipHashComments bool) []string {
 			inLineComment = true
 			continue
 		}
-		if !skipHashComments && ch == '/' && i+1 < len(argsText) && argsText[i+1] == '/' {
-			inLineComment = true
-			continue
+		if !skipHashComments && ch == '/' && i+1 < len(argsText) {
+			if argsText[i+1] == '/' {
+				inLineComment = true
+				i++
+				continue
+			}
+			if argsText[i+1] == '*' {
+				inBlockComment = true
+				i++
+				continue
+			}
 		}
 		switch ch {
 		case '"', '\'', '`':
@@ -479,11 +495,19 @@ func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool)
 	var quote byte
 	escaped := false
 	inLineComment := false
+	inBlockComment := false
 	for i := openParenIdx; i < len(text); i++ {
 		ch := text[i]
 		if inLineComment {
 			if ch == '\n' {
 				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			if ch == '*' && i+1 < len(text) && text[i+1] == '/' {
+				inBlockComment = false
+				i++
 			}
 			continue
 		}
@@ -507,9 +531,17 @@ func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool)
 			inLineComment = true
 			continue
 		}
-		if !skipHashComments && ch == '/' && i+1 < len(text) && text[i+1] == '/' {
-			inLineComment = true
-			continue
+		if !skipHashComments && ch == '/' && i+1 < len(text) {
+			if text[i+1] == '/' {
+				inLineComment = true
+				i++
+				continue
+			}
+			if text[i+1] == '*' {
+				inBlockComment = true
+				i++
+				continue
+			}
 		}
 		switch ch {
 		case '"', '\'', '`':
