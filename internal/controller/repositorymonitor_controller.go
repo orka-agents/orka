@@ -993,7 +993,7 @@ func repositoryMonitorRunFailureState(err error) string {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
-		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body)) {
+		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && (ghErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body))) {
 			return "github_rate_limited"
 		}
 		if ghErr.StatusCode == http.StatusRequestTimeout {

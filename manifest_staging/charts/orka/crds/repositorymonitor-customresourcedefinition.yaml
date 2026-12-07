@@ -637,8 +637,9 @@ spec:
                       was cancelled, or produced no usable result. After this many, Orka
                       records needs_human with reason review_failed_repeatedly, reports it in
                       the readiness status, and stops starting reviews of that head
-                      automatically. A new head or an explicit review command starts the
-                      count again. Defaults to 3; at most 20.
+                      automatically. A new head, an explicit review command, or a fresh
+                      admitted review request starts the count again. Defaults to 3; at
+                      most 20.
                     format: int32
                     maximum: 20
                     minimum: 1
@@ -733,6 +734,48 @@ spec:
                         - update
                         type: string
                     type: object
+                  requesters:
+                    description: |-
+                      Requesters limits who may request a pull request review by applying a
+                      spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
+                      label. When set, a labelled pull request is reviewed only while the
+                      account that last applied one of its present labels is admitted by
+                      CodeOwners or Teams, and that account applying the label again reviews
+                      the current head once more. Orka reads labellers from the GitHub issue
+                      events API and checks them on every run, so a webhook sender is never
+                      trusted. Lookups that fail or are refused admit nobody and are reported
+                      in the ReviewRequestersReady condition. It requires
+                      spec.targets.pullRequests.includeLabels, because without review labels
+                      every pull request is reviewed. Unset keeps label-only review selection.
+                    properties:
+                      codeOwners:
+                        description: |-
+                          CodeOwners admits code owners from the CODEOWNERS file on the pull
+                          request's base branch (.github/CODEOWNERS, CODEOWNERS, then
+                          docs/CODEOWNERS). Repository admits an account named as an owner on any
+                          rule, or an active member of a team named as an owner on any rule, when
+                          that account has write, maintain or admin permission on the repository.
+                          Email owners are ignored. Reading the file requires Contents read
+                          permission, and team owners require organization Members read permission.
+                        enum:
+                        - Repository
+                        type: string
+                      teams:
+                        description: |-
+                          Teams admits active members of these GitHub teams, written as
+                          org/team-slug. Membership checks require organization Members read
+                          permission, and the team must be visible to the monitor credential.
+                        items:
+                          pattern: ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
+                    type: object
+                    x-kubernetes-validations:
+                    - message: requesters must set codeOwners or at least one team
+                      rule: has(self.codeOwners) || (has(self.teams) && size(self.teams)
+                        > 0)
                   requireGreenCI:
                     description: RequireGreenCI requires acceptable CI before background
                       review selection.
@@ -748,9 +791,10 @@ spec:
                       push reviews every new head: after a pull request's first review, a head
                       that builds on the last reviewed head gets a follow-up review of the new
                       changes and the open findings, and any other head a full review. open
-                      reviews each pull request once and later heads only on a review command;
-                      pull requests that automatic repair may fix are still reviewed on every
-                      push. Defaults to push.
+                      reviews each pull request once and later heads only on a review command
+                      or, with Requesters set, when an admitted account applies a review label
+                      again; pull requests that automatic repair may fix are still reviewed on
+                      every push. Defaults to push.
                     enum:
                     - open
                     - push
@@ -1019,6 +1063,13 @@ spec:
             required:
             - repoURL
             type: object
+            x-kubernetes-validations:
+            - message: spec.review.requesters needs spec.targets.pullRequests.includeLabels;
+                without review labels every pull request is reviewed and no request
+                can be gated
+              rule: '!has(self.review) || !has(self.review.requesters) || (has(self.targets)
+                && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels)
+                && size(self.targets.pullRequests.includeLabels) > 0)'
           status:
             description: RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
             properties:

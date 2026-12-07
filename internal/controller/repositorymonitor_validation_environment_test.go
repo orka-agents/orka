@@ -124,7 +124,8 @@ func TestRepositoryMonitorReadinessKeepsGenericMessageForOtherNeedsHumanReviews(
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
 	downgraded := "Verdict downgraded from passed to needs_human. " + repositoryMonitorValidationEnvFailedSummary
-	generic := "Review did not establish readiness."
+	needsHuman := repositoryMonitorReviewOutcomeDescription(repositoryMonitorReviewVerdictNeedsHuman)
+	securitySensitive := repositoryMonitorReviewOutcomeDescription(repositoryMonitorReviewVerdictSecuritySensitive)
 	for _, tt := range []struct {
 		status  string
 		headSHA string
@@ -132,10 +133,10 @@ func TestRepositoryMonitorReadinessKeepsGenericMessageForOtherNeedsHumanReviews(
 		summary string
 		want    string
 	}{
-		{status: repositoryMonitorValidationStatusUnavailable, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictNeedsHuman, want: generic},
-		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: "older-head", verdict: repositoryMonitorReviewVerdictNeedsHuman, summary: downgraded, want: generic},
-		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictSecuritySensitive, summary: "Security finding.", want: generic},
-		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictNeedsHuman, summary: "Reviewer asked for a human.", want: generic},
+		{status: repositoryMonitorValidationStatusUnavailable, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictNeedsHuman, want: needsHuman},
+		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: "older-head", verdict: repositoryMonitorReviewVerdictNeedsHuman, summary: downgraded, want: needsHuman},
+		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictSecuritySensitive, summary: "Security finding.", want: securitySensitive},
+		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictNeedsHuman, summary: "Reviewer asked for a human.", want: needsHuman},
 		{status: repositoryMonitorValidationStatusEnvFailed, headSHA: repositoryMonitorTestHeadSHA, verdict: repositoryMonitorReviewVerdictNeedsHuman, summary: downgraded, want: repositoryMonitorReadinessValidationEnvFailed},
 	} {
 		record := &store.ReviewRecord{
