@@ -1034,6 +1034,11 @@ func TestRepositoryMonitorAskRecoversATaskTheRuntimeAlreadyClaimed(t *testing.T)
 			task.Annotations[acpExecutionWorkspaceUIDAnnotation] = "ws-uid"
 			task.Annotations[acpTaskAttachmentEpochAnnotation] = "1"
 		},
+		"workspace settled": func(task *corev1alpha1.Task) {
+			task.Labels[acpExecutionWorkspaceLinkLabel] = "ws-ask"
+			task.Annotations[acpExecutionWorkspaceUIDAnnotation] = "ws-uid"
+			task.Annotations[acpTaskWorkspaceSettledAnnotation] = booleanTrueValue
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newAskTestEnv(t)

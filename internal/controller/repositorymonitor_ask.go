@@ -356,6 +356,7 @@ var repositoryMonitorAskRuntimeManagedTaskKeys = []string{
 	acpExecutionWorkspaceLinkLabel,
 	acpExecutionWorkspaceUIDAnnotation,
 	acpTaskAttachmentEpochAnnotation,
+	acpTaskWorkspaceSettledAnnotation,
 }
 
 func repositoryMonitorAskTaskKeepsContract(monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string, task *corev1alpha1.Task) bool {
