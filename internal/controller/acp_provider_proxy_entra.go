@@ -92,12 +92,18 @@ func (d *ACPDispatcher) settleProviderProxyIncompatibleTask(ctx context.Context,
 	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "provider-proxy-incompatible", acpInvalidRuntimeProfileReason, message); err != nil {
 		return err
 	}
-	if task.Spec.SessionRef == nil {
-		return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+	attempt, err = d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		return err
 	}
-	if err := d.failTaskBeforeRuntimeAdmission(
-		ctx, task, attemptID, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpInvalidRuntimeProfileReason, message,
-	); err != nil {
+	if task.Spec.SessionRef == nil || !promptAttemptHasRuntimeOrSessionBinding(attempt) {
+		err = d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+	} else {
+		err = d.failTaskBeforeRuntimeAdmission(
+			ctx, task, attemptID, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpInvalidRuntimeProfileReason, message,
+		)
+	}
+	if err != nil {
 		return err
 	}
 	return d.finalizeRecoveredTaskSessionAfterTerminal(ctx, task, fence, recoveredSession, errors.New(message))

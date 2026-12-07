@@ -304,3 +304,54 @@ func TestACPDispatcherFinishesAnEntraRefusalInterruptedAfterTheAttemptFailed(t *
 		})
 	}
 }
+
+func TestEntraRefusalOfAnUnboundAttemptHasOneTerminalProjection(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		sessionRef      bool
+		reconcilerFirst bool
+	}{
+		{"session-dispatcher-first", true, false}, {"session-reconciler-first", true, true},
+		{"task-scoped-dispatcher-first", false, false}, {"task-scoped-reconciler-first", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := runtimePoolReservationTestTask("entra-projection-"+tc.name, "entra-projection-"+tc.name+"-uid", "")
+			task.Status.Execution.RuntimePoolName = ""
+			task.Spec.Prompt = "review the change"
+			if tc.sessionRef {
+				task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "entra-projection-" + tc.name, Create: true, Append: true}
+			}
+			fixture := newEntraReservedFixture(t, task)
+			fixture.dispatcher.Sessions = newACPSessionTestContinuity(t, fixture.store, ACPBootstrapLimits{})
+			refusal := checkBoundRuntimeServedByProviderProxy("models", task.Status.AgentExecutionBinding)
+			reconciler := &TaskReconciler{
+				Client: fixture.kubeClient, APIReader: fixture.kubeClient,
+				DurableControlStore: fixture.store, ControllerEpochManager: fixture.epochs,
+				ACPProviderProxyEntraIdentity: "models",
+			}
+			if tc.reconcilerFirst {
+				if err := fixture.dispatcher.transitionAttemptToFailed(
+					fixture.ctx, fixture.attemptID, fixture.fence, "provider-proxy-incompatible", acpInvalidRuntimeProfileReason, refusal.Error(),
+				); err != nil {
+					t.Fatal(err)
+				}
+				attempt, err := fixture.store.GetPromptAttempt(fixture.ctx, fixture.attemptID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := reconciler.enqueueACPPlanningFailureProjection(
+					fixture.ctx, task.DeepCopy(), attempt, acpInvalidRuntimeProfileReason, refusal.Error(),
+				); err != nil {
+					t.Fatal(err)
+				}
+				fixture.dispatchTwiceAndRequireFailure(t)
+				return
+			}
+			stale := task.DeepCopy()
+			fixture.dispatchTwiceAndRequireFailure(t)
+			if _, err := reconciler.failACPPlanningTask(fixture.ctx, stale, acpInvalidRuntimeProfileReason, refusal.Error()); err != nil {
+				t.Fatalf("Task reconciler settling the dispatcher's refusal: %v", err)
+			}
+		})
+	}
+}
