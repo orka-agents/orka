@@ -164,6 +164,30 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	if ttl := spec.Review.StaleReviewTTL; ttl != nil && ttl.Duration < 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.review.staleReviewTTL must not be negative")
 	}
+	return validateRepositoryMonitorReviewRetry(spec.Review)
+}
+
+func validateRepositoryMonitorReviewRetry(review corev1alpha1.RepositoryMonitorReviewSpec) error {
+	if attempts := review.MaxFailedAttempts; attempts != nil && (*attempts < 1 || *attempts > 20) {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttempts must be between 1 and 20")
+	}
+	const backoffLimit = 168 * time.Hour
+	base, ceiling := time.Minute, time.Hour
+	if backoff := review.FailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.failedAttemptBackoff must be positive and at most 168h")
+		}
+		base = backoff.Duration
+	}
+	if backoff := review.MaxFailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff must be positive and at most 168h")
+		}
+		ceiling = backoff.Duration
+	}
+	if ceiling < base {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)")
+	}
 	return nil
 }
 

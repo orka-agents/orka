@@ -242,9 +242,36 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventoryRun(ctx context
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
 			}
 		}
+		var failureState repositoryMonitorReviewFailureState
+		if skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit {
+			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			if failureSkip := repositoryMonitorReviewFailureSkipReason(failureState, time.Now()); failureSkip != "" {
+				skipReason = failureSkip
+			}
+		}
 		if skipReason != "" {
 			skipped++
 			switch skipReason {
+			case repositoryMonitorSkipReasonReviewBackoff:
+				item.LastVerdict = repositoryMonitorReviewVerdictFailed
+			case repositoryMonitorSkipReasonReviewFailedRepeatedly:
+				item.LastVerdict = repositoryMonitorReviewVerdictNeedsHuman
+				announced, err := r.repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx, monitor, pr.Number, pr.HeadSHA, failureState.LastFailureAt)
+				if err != nil {
+					return selected, createdTasks, skipped, err
+				}
+				if !announced {
+					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failures), map[string]any{
+						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
+						"failedAttempts":    failureState.Failures,
+						"maxFailedAttempts": failureState.MaxAttempts,
+					}); err != nil {
+						return selected, createdTasks, skipped, err
+					}
+				}
 			case repositoryMonitorSkipReasonPending:
 				item.LastVerdict = repositoryMonitorRunPhaseQueued
 			case repositoryMonitorSkipReasonReviewed:

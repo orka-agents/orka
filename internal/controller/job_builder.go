@@ -610,6 +610,9 @@ func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, tas
 			return err
 		}
 	}
+	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
+		return err
+	}
 	if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
 		return err
 	}
@@ -2295,6 +2298,58 @@ func (b *JobBuilder) addWorkspaceInitContainer(job *batchv1.Job, task *corev1alp
 		})
 	}
 	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, initContainer)
+}
+
+func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *corev1alpha1.Task) error {
+	if task == nil || task.Annotations == nil {
+		return nil
+	}
+	deltaDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaDigest])
+	if deltaDigest == "" {
+		return nil
+	}
+	deltaSize := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaSize])
+	requestDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRequestDigest])
+	capabilitySecret := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaCapabilitySecret])
+	if deltaSize == "" || requestDigest == "" || capabilitySecret == "" {
+		return fmt.Errorf("validation workspace delta annotations are incomplete")
+	}
+	if strings.TrimSpace(b.ControllerURL) == "" {
+		return fmt.Errorf("controller URL is required to download validation workspace delta")
+	}
+	mode := int32(0o400)
+	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: repositoryMonitorValidationDeltaCapabilityVolume,
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  capabilitySecret,
+			DefaultMode: &mode,
+			Items: []corev1.KeyToPath{{
+				Key:  repositoryMonitorValidationDeltaCapabilityKey,
+				Path: repositoryMonitorValidationDeltaCapabilityKey,
+			}},
+		}},
+	})
+	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
+		Name:            repositoryMonitorValidationDeltaApplyContainer,
+		Image:           b.GeneralWorkerImage,
+		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
+		SecurityContext: b.buildContainerSecurityContext(),
+		Command:         []string{workerBinaryPath},
+		Args:            []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath},
+		Env: []corev1.EnvVar{
+			{Name: "ORKA_DELTA_ARTIFACT_API_URL", Value: b.ControllerURL},
+			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: deltaDigest},
+			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: deltaSize},
+			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: requestDigest},
+			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot])},
+			{Name: "ORKA_DELTA_CAPABILITY_FILE", Value: path.Join(repositoryMonitorValidationDeltaCapabilityMount, repositoryMonitorValidationDeltaCapabilityKey)},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: taskWorkspaceVolume, MountPath: workspaceRootPath},
+			{Name: repositoryMonitorValidationDeltaCapabilityVolume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
+		},
+	})
+	return nil
 }
 
 func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job, task *corev1alpha1.Task) error {
