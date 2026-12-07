@@ -23,6 +23,7 @@ type OperationalNote struct {
 	FilePath  string `json:"file_path,omitempty"`
 	Summary   string `json:"summary"`
 	FindingID string `json:"finding_id,omitempty"`
+	TargetKey string `json:"target_key,omitempty"`
 }
 
 func RenderThreatModelOperationalNotes(content string, notes []OperationalNote) string {
@@ -59,6 +60,21 @@ func ThreatModelOperationalNotes(content string) []OperationalNote {
 	return SanitizeOperationalNotes(notes)
 }
 
+func FilterOperationalNotesByTarget(notes []OperationalNote, targetKey string) []OperationalNote {
+	targetKey = strings.TrimSpace(targetKey)
+	if targetKey == "" {
+		return SanitizeOperationalNotes(notes)
+	}
+	filtered := make([]OperationalNote, 0, len(notes))
+	for _, note := range notes {
+		if note.TargetKey != "" && note.TargetKey != targetKey {
+			continue
+		}
+		filtered = append(filtered, note)
+	}
+	return SanitizeOperationalNotes(filtered)
+}
+
 func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 	out := make([]OperationalNote, 0, min(len(notes), MaxThreatModelOperationalNotes))
 	seen := map[string]struct{}{}
@@ -82,7 +98,17 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 			filePath = ""
 		}
 		findingID := truncateUTF8(singleLine(note.FindingID), 80)
+		if LooksLikeSecret(note.FindingID) || LooksLikeSecret(findingID) {
+			findingID = ""
+		}
+		targetKey := truncateUTF8(singleLine(note.TargetKey), 256)
+		if LooksLikeSecret(note.TargetKey) || LooksLikeSecret(targetKey) {
+			targetKey = ""
+		}
 		key := kind + "|" + strings.ToLower(filePath) + "|" + strings.ToLower(summary)
+		if findingID != "" {
+			key = "finding:" + strings.ToLower(findingID)
+		}
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -93,6 +119,7 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 			FilePath:  filePath,
 			Summary:   summary,
 			FindingID: findingID,
+			TargetKey: targetKey,
 		})
 		if len(out) == MaxThreatModelOperationalNotes {
 			break
@@ -108,22 +135,20 @@ func MergeOperationalNotes(existing, added []OperationalNote) []OperationalNote 
 	return SanitizeOperationalNotes(combined)
 }
 
-func BuildOperationalNotesFromFindings(findings []store.Finding) []OperationalNote {
+func BuildOperationalNotesFromFindings(findings []store.Finding, targetKey ...string) []OperationalNote {
+	key := ""
+	if len(targetKey) > 0 {
+		key = strings.TrimSpace(targetKey[0])
+	}
 	notes := make([]OperationalNote, 0, min(len(findings), MaxThreatModelOperationalNotes))
 	for i := range findings {
 		f := &findings[i]
-		kind := ""
-		switch strings.ToLower(strings.TrimSpace(f.State)) {
-		case "false_positive", "dismissed", "wont_fix", "suppressed":
-			kind = "dismissed_pattern"
-		case "fixed":
-			kind = "fixed_pattern"
-		default:
-			if strings.EqualFold(strings.TrimSpace(f.ValidationStatus), validationStatusValidated) {
-				kind = "validated_finding"
-			}
-		}
+		kind := operationalNoteKindForFinding(f)
 		if kind == "" {
+			continue
+		}
+		if LooksLikeSecret(f.Title) || LooksLikeSecret(f.Category) || LooksLikeSecret(f.FilePath) ||
+			LooksLikeSecret(f.RootCause) || LooksLikeSecret(f.Remediation) || LooksLikeSecret(f.ID) {
 			continue
 		}
 		title := truncateUTF8(singleLine(f.Title), 140)
@@ -142,9 +167,26 @@ func BuildOperationalNotesFromFindings(findings []store.Finding) []OperationalNo
 			FilePath:  f.FilePath,
 			Summary:   summary,
 			FindingID: f.ID,
+			TargetKey: key,
 		})
 	}
 	return SanitizeOperationalNotes(notes)
+}
+
+func operationalNoteKindForFinding(f *store.Finding) string {
+	state := strings.ToLower(strings.TrimSpace(f.State))
+	if isSuppressedFindingState(state) {
+		return "dismissed_pattern"
+	}
+	switch state {
+	case "fixed", "resolved":
+		return "fixed_pattern"
+	default:
+		if strings.EqualFold(strings.TrimSpace(f.ValidationStatus), validationStatusValidated) {
+			return "validated_finding"
+		}
+		return ""
+	}
 }
 
 func FormatOperationalNotesForPrompt(notes []OperationalNote) string {

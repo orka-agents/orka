@@ -108,3 +108,52 @@ func TestBuildAndFormatOperationalNotesFromFindings(t *testing.T) {
 		t.Fatalf("prompt missing fenced operational notes: %q", prompt.String())
 	}
 }
+
+func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
+	t.Parallel()
+	secretInLongField := strings.Repeat("x", 130) + ` client_secret="` + strings.Repeat("s", 32) + `"`
+	findings := []store.Finding{
+		{
+			ID:        "fnd_secret",
+			Title:     "Leaked assignment",
+			RootCause: secretInLongField,
+			State:     "false_positive",
+		},
+		{
+			ID:               "fnd_resolved",
+			Title:            "Merged fix",
+			Category:         "authz",
+			FilePath:         "internal/api/auth.go",
+			State:            "resolved",
+			ValidationStatus: validationStatusValidated,
+		},
+	}
+	notes := BuildOperationalNotesFromFindings(findings, "repo|main|")
+	if len(notes) != 1 || notes[0].Kind != "fixed_pattern" || notes[0].FindingID != "fnd_resolved" || notes[0].TargetKey != "repo|main|" {
+		t.Fatalf("BuildOperationalNotesFromFindings() = %#v, want single fixed_pattern for fnd_resolved", notes)
+	}
+
+	existing := []OperationalNote{
+		{Kind: "validated_finding", FindingID: "fnd_1", Summary: "Old validated", TargetKey: "repo|main|"},
+		{Kind: "dismissed_pattern", FindingID: "fnd_other", Summary: "Other branch note", TargetKey: "repo|release|"},
+		{Kind: "invariant", FindingID: "ghp_" + strings.Repeat("a", 36), Summary: "Safe summary"},
+	}
+	added := []OperationalNote{
+		{Kind: "fixed_pattern", FindingID: "fnd_1", Summary: "Updated fixed", TargetKey: "repo|main|"},
+	}
+	merged := MergeOperationalNotes(existing, added)
+	if len(merged) != 3 {
+		t.Fatalf("MergeOperationalNotes() len = %d, want 3 (fnd_1 deduplicated): %#v", len(merged), merged)
+	}
+	if merged[0].FindingID != "fnd_1" || merged[0].Kind != "fixed_pattern" {
+		t.Fatalf("merged[0] = %#v, want updated fixed_pattern for fnd_1", merged[0])
+	}
+	if merged[2].FindingID != "" {
+		t.Fatalf("secret-shaped FindingID was not cleared: %#v", merged[2])
+	}
+
+	filtered := FilterOperationalNotesByTarget(merged, "repo|main|")
+	if len(filtered) != 2 {
+		t.Fatalf("FilterOperationalNotesByTarget() = %#v, want 2 notes (repo|main| + unscoped)", filtered)
+	}
+}

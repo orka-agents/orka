@@ -1299,7 +1299,11 @@ func (r *RepositoryScanReconciler) buildReviewTask(
 	metrics.RecordSecurityReviewContextBytes(manifest.PromptBytes)
 	promptPolicy := policy.PromptPolicy()
 	promptPolicy.DismissedFeedback = manifest.DismissedFeedback
-	promptPolicy.OperationalNotes = security.FormatOperationalNotesForPrompt(security.ThreatModelOperationalNotes(threatModel))
+	target := trustedFindingsRepository(scan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	promptPolicy.OperationalNotes = security.FormatOperationalNotesForPrompt(
+		security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(threatModel), targetKey),
+	)
 	prompt := security.BuildReviewResultPrompt(
 		scan, run.Mode, run.BaseCommit, run.HeadCommit, threatModel, reviewSlice,
 		resultBinding, *manifest, trustedFindingsRepository(scan, run), promptPolicy,
@@ -3107,10 +3111,7 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 			return err
 		}
 	}
-	validationPromptPolicy := policy.PromptPolicy()
-	if model, err := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name); err == nil && model != nil {
-		validationPromptPolicy.OperationalNotes = security.FormatOperationalNotesForPrompt(security.ThreatModelOperationalNotes(model.Content))
-	}
+	validationPromptPolicy := r.validationPromptPolicyForFinding(ctx, scan, policy.PromptPolicy(), finding)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      taskName,
@@ -4288,7 +4289,7 @@ func (r *RepositoryScanReconciler) ingestThreatModelTask(ctx context.Context, sc
 			}
 		}
 		var err error
-		if content, err = tx.keepThreatModelOperationalNotes(ctx, scan, content); err != nil {
+		if content, err = tx.keepThreatModelOperationalNotes(ctx, scan, current, content); err != nil {
 			return err
 		}
 		saved, err := tx.persistThreatModelIfChanged(ctx, scan, current.ID, current.StartedAt, content)
@@ -4324,7 +4325,33 @@ func (r *RepositoryScanReconciler) keepThreatModelInvestigations(ctx context.Con
 	return security.RenderThreatModelInvestigations(content, investigations), nil
 }
 
-func (r *RepositoryScanReconciler) keepThreatModelOperationalNotes(ctx context.Context, scan *corev1alpha1.RepositoryScan, content string) (string, error) {
+func (r *RepositoryScanReconciler) validationPromptPolicyForFinding(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	promptPolicy security.PromptPolicy,
+	finding *store.Finding,
+) security.PromptPolicy {
+	if r.SecurityStore == nil || scan == nil {
+		return promptPolicy
+	}
+	model, err := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name)
+	if err != nil || model == nil {
+		return promptPolicy
+	}
+	targetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.EffectiveBranch(scan), scan.Spec.SubPath)
+	if finding != nil && strings.TrimSpace(finding.ScanRunID) != "" {
+		if run, runErr := r.SecurityStore.GetScanRun(ctx, scan.Namespace, finding.ScanRunID); runErr == nil && run != nil {
+			target := trustedFindingsRepository(scan, run)
+			targetKey = security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+		}
+	}
+	promptPolicy.OperationalNotes = security.FormatOperationalNotesForPrompt(
+		security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(model.Content), targetKey),
+	)
+	return promptPolicy
+}
+
+func (r *RepositoryScanReconciler) keepThreatModelOperationalNotes(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, content string) (string, error) {
 	saved, err := r.SecurityStore.GetLatestThreatModel(ctx, scan.Namespace, scan.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		return content, nil
@@ -4332,15 +4359,32 @@ func (r *RepositoryScanReconciler) keepThreatModelOperationalNotes(ctx context.C
 	if err != nil {
 		return "", err
 	}
-	existing := security.ThreatModelOperationalNotes(saved.Content)
+	targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run)
+	if err != nil {
+		targetScan = scan
+	}
+	target := trustedFindingsRepository(targetScan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	existing := security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(saved.Content), targetKey)
 	if len(existing) == 0 {
 		return content, nil
 	}
-	merged := security.MergeOperationalNotes(existing, security.ThreatModelOperationalNotes(content))
+	merged := security.MergeOperationalNotes(existing, security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(content), targetKey))
 	if len(merged) == 0 {
 		return content, nil
 	}
 	return security.RenderThreatModelOperationalNotes(content, merged), nil
+}
+
+func (r *RepositoryScanReconciler) reflectOperationalNotesAfterValidation(ctx context.Context, scan *corev1alpha1.RepositoryScan, scanRunID string) error {
+	if r.SecurityStore == nil || scan == nil || strings.TrimSpace(scanRunID) == "" {
+		return nil
+	}
+	run, err := r.SecurityStore.GetScanRun(ctx, scan.Namespace, scanRunID)
+	if err != nil || run == nil || run.Phase != scanRunPhaseSucceeded {
+		return nil
+	}
+	return r.reflectOperationalNotesIntoThreatModel(ctx, scan, run)
 }
 
 func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx context.Context, scan *corev1alpha1.RepositoryScan, run *store.ScanRun) error {
@@ -4354,19 +4398,50 @@ func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx co
 	if err != nil {
 		return err
 	}
-	findings, _, err := r.SecurityStore.ListFindings(ctx, store.FindingFilter{
-		Namespace:      scan.Namespace,
-		RepositoryScan: scan.Name,
-		Limit:          100,
-	})
+	targetScan, err := r.repositoryScanWithFrozenRunTarget(ctx, scan, run)
 	if err != nil {
-		return err
+		targetScan = scan
 	}
-	distilled := security.BuildOperationalNotesFromFindings(findings)
+	target := trustedFindingsRepository(targetScan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+	targetKeysByRun := make(map[string]findingRunTargetKey)
+
+	var distilled []security.OperationalNote
+	cursor := ""
+	for len(distilled) < security.MaxThreatModelOperationalNotes {
+		page, next, listErr := r.SecurityStore.ListFindings(ctx, store.FindingFilter{
+			Namespace:      scan.Namespace,
+			RepositoryScan: scan.Name,
+			Limit:          100,
+			Cursor:         cursor,
+		})
+		if listErr != nil {
+			return listErr
+		}
+		matched := make([]store.Finding, 0, len(page))
+		for i := range page {
+			candidate := page[i]
+			ok, matchErr := r.findingTargetKeyMatches(ctx, targetScan, target, targetKey, &candidate, targetKeysByRun)
+			if matchErr != nil {
+				return matchErr
+			}
+			if ok {
+				matched = append(matched, candidate)
+			}
+		}
+		if len(matched) > 0 {
+			distilled = security.MergeOperationalNotes(distilled, security.BuildOperationalNotesFromFindings(matched, targetKey))
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
 	if len(distilled) == 0 {
 		return nil
 	}
-	merged := security.MergeOperationalNotes(security.ThreatModelOperationalNotes(saved.Content), distilled)
+	existing := security.FilterOperationalNotesByTarget(security.ThreatModelOperationalNotes(saved.Content), targetKey)
+	merged := security.MergeOperationalNotes(existing, distilled)
 	updated := security.RenderThreatModelOperationalNotes(saved.Content, merged)
 	if updated == saved.Content {
 		return nil
@@ -5757,7 +5832,7 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
 			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
 		}
-		return nil
+		return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
 	}
 	recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
 	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
