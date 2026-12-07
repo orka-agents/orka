@@ -146,10 +146,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckReportedCI(ctx conte
 	}
 	failed = append(failed, status.failed...)
 	if len(failed) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, pending: pending, incomplete: status.incomplete || status.reason == repositoryMonitorCIChecksIncomplete}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, pending: pending, statusPending: status.statusPending, incomplete: status.incomplete || status.reason == repositoryMonitorCIChecksIncomplete}, nil
 	}
 	if len(pending) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending, pending: pending, statusPending: status.statusPending}, nil
 	}
 	if status.reason == "ci_checks_missing" && considered > 0 {
 		return repositoryMonitorCIResult{passed: true}, nil
@@ -171,8 +171,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 	if err != nil {
 		return repositoryMonitorCIResult{}, err
 	}
-	considered, pending, incomplete := 0, false, false
-	var failed []repositoryMonitorCIFailure
+	considered, incomplete := 0, false
+	var failed, pending []repositoryMonitorCIFailure
 	for page := 1; ; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/commits/%s/status?per_page=100&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha), page)
 		var response struct {
@@ -190,7 +190,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 			switch status.State {
 			case repositoryMonitorStatusSuccess:
 			case repositoryMonitorStatusPending:
-				pending = true
+				pending = append(pending, repositoryMonitorCIFailure{name: status.Context, source: repositoryMonitorCIFailureSourceStatus, id: status.ID, conclusion: status.State, description: status.Description, url: status.TargetURL})
 			default:
 				failed = append(failed, repositoryMonitorCIFailure{name: status.Context, source: repositoryMonitorCIFailureSourceStatus, id: status.ID, conclusion: status.State, description: status.Description, url: status.TargetURL})
 			}
@@ -201,13 +201,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 		}
 	}
 	if len(failed) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, incomplete: incomplete}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, statusPending: pending, incomplete: incomplete}, nil
 	}
 	if incomplete {
 		return repositoryMonitorCIResult{reason: repositoryMonitorCIChecksIncomplete}, nil
 	}
-	if pending {
-		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending}, nil
+	if len(pending) > 0 {
+		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending, statusPending: pending}, nil
 	}
 	if considered == 0 {
 		return repositoryMonitorCIResult{reason: "ci_checks_missing"}, nil

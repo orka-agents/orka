@@ -299,6 +299,20 @@ The image is repository-specific, not language-specific. It must contain `/bin/s
 
 Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
+An executed validation command that exits non-zero ends in one of two states:
+
+- `failed`: the change broke validation. A `passed` review becomes `needs_changes`, and repair can address it.
+- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes, with two bounded exceptions: when `spec.review.staleReviewTTL` is set it becomes eligible again after the TTL, and when `spec.review.exhaustive` is on a review that added findings can take up to two more passes, as for any head. Readiness reports `Validation environment failed; the validation image needs attention.`
+
+```yaml
+spec:
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    unavailableExitCodes: [3, 4]
+```
+
+Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. 125 can't be listed either: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. When the command executed and failed, the validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
+
 ## Review results
 
 Review tasks must return a JSON object with schema version `orka.prReview.v1`. The controller validates the repository, PR number, and exact head SHA before accepting the result. When validation is configured, the controller also verifies the child validation Task independently of the reviewer's reported test status. Accepted results are stored as immutable review records and copied onto the current monitor item.
@@ -363,6 +377,8 @@ orka monitor issues list orka-main --namespace orka-system
 
 Label commands — `orka:implement` to start the workflow and `orka:pause` to hold an item —
 are covered in [Issue-to-PR automation](issue-to-pr-automation.md#start-from-a-github-label).
+Maintainers can start the same issue intents with a comment such as `/orka plan`; see
+[Start from a comment](issue-to-pr-automation.md#start-from-a-comment).
 Guard labels from `spec.policy.protectedLabels` and `spec.policy.pauseLabels` record blocked
 commands and do not queue work.
 
@@ -508,6 +524,29 @@ spec:
 - Bot accounts are admitted only when explicitly listed in `allowedBots`.
 - After the repair commit is verified (`VerifiedExact`), Orka posts an idempotent reply referencing the pushed commit SHA on each addressed thread, and resolves threads only when allowed (`resolveBots` for allowlisted bots, `resolveOnFix` for human reviewers).
 - For immediate pickup without waiting for the polling interval, also subscribe your GitHub webhook to `Pull request reviews` (`pull_request_review`) and `Pull request review comments` (`pull_request_review_comment`) events.
+
+### Let a head settle before repair
+
+By default Orka acts on whatever has arrived at each poll, so a `fix` repair can start while checks are still running, and findings and CI failures go to separate repair rounds. Set `spec.repair.settle` to wait for the head to settle and then repair everything in one round:
+
+```yaml
+spec:
+  repair:
+    enabled: true
+    settle:
+      quietPeriod: 2m
+      reviewerGrace: 10m
+      maxWait: 45m
+```
+
+A head is settled when no new head has been pushed for `quietPeriod`, every check run and commit status on it has completed (the monitor's own readiness status never counts), and every login in `spec.repair.externalComments.allowedBots` has submitted a review on it or `reviewerGrace` has passed since the push. A head is also settled once `maxWait` has passed since the push, and Orka then goes ahead with whatever has arrived; checks still running are listed as `pendingChecks` in the repair prompt. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off.
+
+- Reviews wait for the quiet period and the reviewer grace, not for CI.
+- A settled head with review findings or unresolved external threads gets one `fix` repair whose prompt also carries the checks the pull request broke. `fix_ci` alone is used only when there are no findings or threads. `update_branch` still comes first and is not delayed.
+- While a head settles, the item's skip reason is `settling`, the readiness status description says what it waits for (for example "Waiting for 3 checks and 1 reviewer"), and an `item_skipped` event records the earliest deadline. The controller queues a run for that deadline, so a setup that relies on webhooks never waits for an event that may not come.
+- The push time comes from GitHub's own timestamps: the earliest check suite on the head, or a force-push event on the pull request timeline when the head has no check suite. When GitHub reports neither, Orka falls back to the head commit's date only if it is within the last `maxWait`, so a commit date can shorten a wait but never extend it; with no usable time, for example a repository without CI, Orka acts as it does without settling. A timestamp in the future counts as now.
+- Settling applies only to pull requests in the repair scope (all pull requests, or those with `repair.includeLabels` or `repair.ciOnlyLabels`). Once a head is past `maxWait`, deciding whether to act on it makes no extra GitHub reads; building a repair prompt still reads the checks so it can list the ones still running.
+- `fix`, `fix_ci` and `review` commands sent through the API run straight away.
 
 ### Clean-room rebase for `update_branch`
 

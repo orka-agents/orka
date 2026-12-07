@@ -374,6 +374,14 @@ model IDs use literal `provider/model` form, for example `openai/gpt-6-astra`, a
 ceilings, with `contextWindow > maxTokens`. They are part of the immutable runtime
 profile; Orka does not discover or guess them from a mutable model catalog.
 
+`spec.model.toolOutputTokenLimit` (256–32768) caps the tokens of each tool result that
+enters the model context, which the runtime otherwise resends on every later model call.
+Omit it to keep the runtime default. A runtime accepts it only when its supervisor
+advertises `supportsToolOutputTokenLimit` in `/v2/capabilities`; Codex does, and it
+projects the value to its `tool_output_token_limit` setting. Admission rejects an Agent
+that sets the field for a runtime that does not, because a cap that is silently ignored
+is worse than none.
+
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,
 strict-governed registration can be selected through `runtime.runtimeRef`;
@@ -933,7 +941,7 @@ spec:
 | `readCredentialRef` | LocalObjectReference | No | Source clone/read Secret, used only by the clean-room workspace boundary. |
 | `publicationReadCredentialRef` | LocalObjectReference | For write workflows | Target-repository read Secret used only for publication preflight and independent verification. |
 | `publicationCredentialRef` | LocalObjectReference | For write workflows | Target-repository write Secret used only for the exact compare-and-swap branch push. |
-| `forgeCredentialRef` | LocalObjectReference | For write workflows, label triggers, and review publishing | GitHub API Secret used only for controller-owned forge reads and mutations. The four roles must reference pairwise-distinct Secrets. |
+| `forgeCredentialRef` | LocalObjectReference | For write workflows, label and comment triggers, and review publishing | GitHub API Secret used only for controller-owned forge reads and mutations. The four roles must reference pairwise-distinct Secrets. |
 | `schedule` | string | No | Cron expression for scheduled monitor runs. |
 | `timeZone` | string | No | IANA time zone used by `schedule`. |
 | `suspend` | bool | No | Pauses scheduled monitor runs while preserving the monitor configuration. |
@@ -948,6 +956,10 @@ spec:
 | `triggers.github.labels.consumeCommandLabels` | bool | No | Remove an accepted command label after durable intake. |
 | `triggers.github.labels.requireActorPermission` | string | No | Minimum GitHub permission of the person applying a command label: `write` (default), `maintain`, or `admin`. |
 | `triggers.github.labels.issues.implement` | string | No | Label that starts the issue workflow. Defaults to `orka:implement`. |
+| `triggers.github.comments.enabled` | bool | No | Accept issue comment commands from signed GitHub webhooks. Requires `forgeCredentialRef`. |
+| `triggers.github.comments.prefix` | string | When comments are enabled | First word of a command comment, such as `/orka`. Matched case-insensitively. |
+| `triggers.github.comments.requireActorPermission` | string | No | Minimum GitHub permission of the comment author for every comment command: `write`, `maintain` (default), or `admin`. |
+| `triggers.github.comments.commands` | list | No | Command words (`name`) and the issue intents they start (`intent`: `triage`, `research`, `plan`, `implement`, `decompose`, `stop`, or `resume`). When empty, each intent is its own word. |
 | `agents.reviewer` | AgentReference | When PR monitoring is enabled | Agent for read-only pull request review. It must use a built-in `claude`, `codex`, or `opencode` runtime and omit `spec.secretRef`; the runtime proxy supplies model credentials. |
 | `agents.triager`, `agents.researcher`, `agents.planner` | AgentReference | No | Agents for read-only issue triage, research, and planning. |
 | `agents.implementer` | AgentReference | No | Agent for issue implementation, a write workflow. |
@@ -966,6 +978,7 @@ spec:
 | `repair.includeLabels` | list | No | Limit automatic repair to pull requests with any of these labels. They are also reviewed, and each head is reviewed before it is repaired. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciOnlyLabels` | list | No | Repair only the CI that pull requests with any of these labels broke, without reviewing them. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciEvidence.text` | bool | No | Add CI free text (check run output titles and summaries, annotation titles and messages, commit status descriptions) to `fix_ci` repair prompts, redacted on a best-effort basis. It can expose credentials GitHub does not mask to anyone who can read Tasks in the namespace and to the model provider. Defaults to `false`: evidence is structured only. |
+| `repair.settle.quietPeriod` / `reviewerGrace` / `maxWait` | duration | No | Wait for a pull request head to settle, then repair findings, external threads and broken CI in one round. A head is settled when no push has arrived for `quietPeriod` (default `2m`), every check and commit status has completed, and each `externalComments.allowedBots` login has reviewed it or `reviewerGrace` (default `10m`) has passed; `maxWait` (default `45m`) bounds the whole wait. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off. Commands skip settling. |
 | `review.requireGreenCI` | bool | No | Wait for green CI before selecting a pull request for review. |
 | `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command or, with `review.requesters`, a re-applied review label, except pull requests automatic repair may fix. |
 | `review.blockingPriority` | string | No | Lowest open finding priority (`P0`–`P3`) that makes the verdict `needs_changes`. Defaults to `P1`. Findings outside a follow-up review's changes block only at `P1` or above. |
@@ -993,6 +1006,7 @@ spec:
 | `policy.protectedLabels` | list | No | PR labels that block automated review selection. |
 | `policy.pauseLabels` | list | No | PR labels that pause monitor automation for that item. |
 | `validation.image` | string | No | Container image for isolated pull request validation. The reviewer inspects the checked-out code and selects one shell command; Orka fixes the image and exact read-only PR head. The image must contain `/bin/sh` and every tool the repository may require. |
+| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. It isn't repeated until the head or `validation.image` changes, except after `review.staleReviewTTL` expires or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
 
 When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration.
 

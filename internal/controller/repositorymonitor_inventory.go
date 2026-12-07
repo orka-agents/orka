@@ -95,6 +95,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventoryRun(ctx context
 //nolint:gocyclo // Pull request inventory combines selection, CI gating, and audit decisions.
 func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string) (int, int, int, error) {
 	ctx = withRepositoryMonitorBaseCICache(ctx)
+	ctx = withRepositoryMonitorSettleCache(ctx)
 	if err := validateRepositoryMonitorRunTargetKind(run); err != nil {
 		return 0, 0, 0, err
 	}
@@ -348,6 +349,20 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		continuation, err := r.repositoryMonitorHeadExhaustivePassPending(ctx, monitor, pr)
 		if err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		if !continuation && run.CommandEventID == "" {
+			settle, enabled, err := r.repositoryMonitorSettleState(ctx, monitor, pr)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			if enabled && !settle.reviewReady {
+				skipped++
+				item.LastVerdict = repositoryMonitorVerdictSkipped
+				if err := r.holdRepositoryMonitorSettling(ctx, monitor, run, pr, item, settle); err != nil {
+					return selected, createdTasks, skipped, err
+				}
+				continue
+			}
 		}
 		if monitor.Spec.Review.RequireGreenCI && !continuation {
 			ci, err := r.repositoryMonitorCheckCI(ctx, monitor, pr.HeadSHA)

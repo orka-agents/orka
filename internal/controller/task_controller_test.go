@@ -527,6 +527,9 @@ var _ = Describe("Task Controller", func() {
 			Expect(task.Status.Message).To(ContainSubstring("OOMKilled"))
 			Expect(task.Status.Message).To(ContainSubstring("512Mi"))
 			Expect(task.Status.Message).To(ContainSubstring("resources.limits.memory"))
+			Expect(task.Status.ExecutionOutcome).NotTo(BeNil())
+			Expect(task.Status.ExecutionOutcome.ExitCode).To(BeNil())
+			Expect(task.Status.ExecutionOutcome.TerminationReason).To(BeEmpty())
 		})
 
 		It("should surface non-zero exit code in Status.Message when Job fails", func() {
