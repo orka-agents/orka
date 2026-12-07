@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -562,6 +563,76 @@ func TestRepositoryMonitorAskRechecksTheTargetBeforeReplying(t *testing.T) {
 				t.Fatalf("action = %#v, want blocked", action)
 			}
 		})
+	}
+}
+
+func recordSensitivePullRequestReview(t *testing.T, env *askTestEnv, id string) {
+	t.Helper()
+	if err := env.store.CreateReviewRecord(context.Background(), &store.ReviewRecord{
+		ID: id, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 88, HeadSHA: "head-sha", Verdict: repositoryMonitorReviewVerdictSecuritySensitive, ValidationStatus: repositoryMonitorValidationStatusNotRun,
+	}); err != nil {
+		t.Fatalf("CreateReviewRecord() error = %v", err)
+	}
+}
+
+func TestRepositoryMonitorAskRefusesAPullRequestHeadReviewedAsSensitive(t *testing.T) {
+	t.Run("at start", func(t *testing.T) {
+		env := newAskTestEnv(t)
+		recordSensitivePullRequestReview(t, env, "review-sensitive-start")
+		env.addAsk(t, "cmd-ask-sensitive", repositoryMonitorPullRequestKind, 88, "summarize")
+		env.reconcile(t)
+		if len(env.tasks(t)) != 0 {
+			t.Fatal("a pull request head reviewed as sensitive must not get an ask Task")
+		}
+		if action := env.action(t, "cmd-ask-sensitive"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+			t.Fatalf("action = %#v, want blocked", action)
+		}
+	})
+	t.Run("at reply", func(t *testing.T) {
+		env := newAskTestEnv(t)
+		env.addAsk(t, "cmd-ask-sensitive-reply", repositoryMonitorPullRequestKind, 88, "summarize")
+		env.reconcile(t)
+		tasks := env.tasks(t)
+		if len(tasks) != 1 {
+			t.Fatalf("tasks = %d, want one ask Task", len(tasks))
+		}
+		result, _ := json.Marshal(map[string]string{"answer": "an answer"})
+		env.finishTask(t, tasks[0].Name, corev1alpha1.TaskPhaseSucceeded, string(result))
+		recordSensitivePullRequestReview(t, env, "review-sensitive-reply")
+		env.reconcile(t)
+		if replies := env.github.replyBodies(); len(replies) != 0 {
+			t.Fatalf("replies = %#v, want none once the head is reviewed as sensitive", replies)
+		}
+		if action := env.action(t, "cmd-ask-sensitive-reply"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+			t.Fatalf("action = %#v, want blocked", action)
+		}
+	})
+}
+
+type failReviewRecordListStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (failReviewRecordListStore) ListReviewRecords(context.Context, store.ReviewRecordFilter) ([]store.ReviewRecord, string, error) {
+	return nil, "", errors.New("database is locked")
+}
+
+func TestRepositoryMonitorAskRetriesWhenTheReviewLookupFails(t *testing.T) {
+	env := newAskTestEnv(t)
+	env.reconciler.Store = failReviewRecordListStore{RepositoryMonitorStore: env.store}
+	env.addAsk(t, "cmd-ask-lookup", repositoryMonitorPullRequestKind, 88, "summarize")
+	env.reconcile(t)
+	if len(env.tasks(t)) != 0 {
+		t.Fatal("an ask must not start while the review lookup fails")
+	}
+	if action := env.action(t, "cmd-ask-lookup"); !store.IsRepositoryMonitorWorkActionActive(action.Status) {
+		t.Fatalf("action = %#v, want it left for a retry", action)
+	}
+	env.reconciler.Store = env.store
+	env.reconcile(t)
+	if len(env.tasks(t)) != 1 {
+		t.Fatal("the ask should start once the review lookup succeeds")
 	}
 }
 

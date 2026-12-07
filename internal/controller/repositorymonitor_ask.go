@@ -390,6 +390,28 @@ func (r *RepositoryMonitorReconciler) countUnrecordedRepositoryMonitorAskTasks(c
 	return count, nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadReviewedSensitive(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (bool, error) {
+	cursor := ""
+	for {
+		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+			Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, HeadSHA: headSHA, Limit: 50, Cursor: cursor,
+		})
+		if err != nil {
+			return false, err
+		}
+		for i := range records {
+			if strings.TrimSpace(records[i].Verdict) == repositoryMonitorReviewVerdictSecuritySensitive ||
+				strings.TrimSpace(records[i].SecurityStatus) == repositoryMonitorReviewVerdictSecuritySensitive {
+				return true, nil
+			}
+		}
+		if next == "" {
+			return false, nil
+		}
+		cursor = next
+	}
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) (*repositoryMonitorAskTarget, error) {
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, command.Kind, strconv.FormatInt(command.Number, 10))
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -422,6 +444,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request is not in the monitor's scope"}
 		case strings.TrimSpace(pr.HeadSHA) == "":
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request has no head commit"}
+		}
+		sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, pr.Number, pr.HeadSHA)
+		if err != nil {
+			return nil, err
+		}
+		if sensitive {
+			return nil, &errRepositoryMonitorAskTarget{reason: "pull request head is blocked: " + repositoryMonitorReviewVerdictSecuritySensitive}
 		}
 		gitRepo, _ := repositoryMonitorReviewTaskGitSource(monitor, owner, repository, *pr)
 		return &repositoryMonitorAskTarget{

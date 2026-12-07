@@ -191,6 +191,10 @@ with the rest of the prompt.
 
 - The controller reads the issue or pull request and checks that it is open and in the
   monitor's scope (for a pull request: base branch, draft setting, and include labels).
+  It refuses a target that was stopped, is held by a block that `resume` does not lift
+  (such as `security_sensitive`), carries a pause or protected label, or, for a pull
+  request, whose current head has an Orka review marked `security_sensitive`. The same
+  checks run again before the answer is posted.
 - It starts one read-only Task with `spec.agents.researcher`: a read workspace at the
   default branch for an issue or at the head commit for a pull request, read-only tools,
   and no publication or forge credential. The question is its untrusted `commandContext`.
