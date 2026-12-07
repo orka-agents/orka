@@ -183,7 +183,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			skipped++
 			item.LastVerdict = repositoryMonitorVerdictSkipped
 			item.SkipReason = skipReason
-			if existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueBlockStopsCommands(existing.SkipReason) && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason) {
+			if existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(existing.SkipReason) {
 				item.SkipReason = existing.SkipReason
 			}
 			item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
@@ -324,16 +324,17 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		if _, ok := seenKeys[item.ItemKey]; ok {
 			continue
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope && (item.SkipReason == repositoryMonitorSkipReasonMissing || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand) {
+		if item.State == repositoryMonitorItemStateOutOfScope && (item.SkipReason == repositoryMonitorSkipReasonMissing || repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
 			continue
 		}
 		if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, &item, repositoryMonitorSkipReasonMissing); err != nil {
 			return err
 		}
+		keepsSkipReason := item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(item.SkipReason)
 		item.State = repositoryMonitorItemStateOutOfScope
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		if item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+		if !keepsSkipReason && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
 			item.SkipReason = repositoryMonitorSkipReasonMissing
 		}
 		if err := r.Store.UpsertMonitorItem(ctx, &item); err != nil {
@@ -374,6 +375,10 @@ func repositoryMonitorIssueRetainWorkflowUnderRunLimit(item, existing *store.Mon
 	item.LabelsJSON = existing.LabelsJSON
 	item.GitHubUpdatedAt = existing.GitHubUpdatedAt
 	return true
+}
+
+func repositoryMonitorIssueSkipReasonSticky(reason string) bool {
+	return repositoryMonitorIssueBlockStopsCommands(reason) && !repositoryMonitorIssueInventoryBlockCanClear(reason)
 }
 
 func repositoryMonitorIssueInventoryBlockCanClear(reason string) bool {

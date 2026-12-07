@@ -215,7 +215,7 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
-	var excluded atomic.Bool
+	var excluded, closed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		labels := `[]`
@@ -224,6 +224,10 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 		}
 		issue := `{"number":90,"title":"Sticky","state":"open","labels":` + labels + `}`
 		if strings.HasSuffix(r.URL.Path, "/issues") {
+			if closed.Load() {
+				_, _ = w.Write([]byte("[]"))
+				return
+			}
 			_, _ = w.Write([]byte("[" + issue + "]"))
 			return
 		}
@@ -270,6 +274,11 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	scheduled("run-labelled")
 	excluded.Store(false)
 	scheduled("run-unlabelled")
+	closed.Store(true)
+	scheduled("run-closed")
+	scheduled("run-still-closed")
+	closed.Store(false)
+	scheduled("run-reopened")
 	runCommand("cmd-sticky-resume", repositoryMonitorCommandIntentResume)
 	runCommand("cmd-sticky-plan", repositoryMonitorCommandIntentPlan)
 	stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
@@ -279,6 +288,19 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	var tasks corev1alpha1.TaskList
 	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("tasks = %d err = %v, want no task while the issue stays blocked", len(tasks.Items), err)
+	}
+	events, _, err := monitorStore.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: defaultNS, MonitorName: monitor.Name, Limit: 200})
+	if err != nil {
+		t.Fatalf("ListMonitorEvents() error = %v", err)
+	}
+	retired := 0
+	for _, event := range events {
+		if event.EventType == "item_retired" {
+			retired++
+		}
+	}
+	if retired != 1 {
+		t.Fatalf("item_retired events = %d, want one while the issue stays closed", retired)
 	}
 }
 
