@@ -378,6 +378,17 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 			}
 			return true, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_blocked", fmt.Sprintf("Pull request #%d repair blocked: %s", pr.Number, reason), map[string]any{intentField: command.Intent, eventReasonField: reason})
 		}
+		settled, err := r.Store.GetRepairJob(ctx, monitor.Namespace, currentRepairJobID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return true, 0, err
+		}
+		if err == nil && strings.TrimSpace(settled.Phase) != repositoryMonitorRepairPhaseQueued {
+			workStatus := repositoryMonitorWorkActionStatusFailed
+			if settled.Phase == repositoryMonitorRepairPhaseSucceeded {
+				workStatus = repositoryMonitorWorkActionStatusSucceeded
+			}
+			return true, 0, r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), workStatus, settled.Phase, settled.TaskName, settled.LastError)
+		}
 		created, ciInput, err := r.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, owner, repository, pr, item, repairCountPR+1, repairCountHead+1)
 		if err != nil {
 			return true, created, err
