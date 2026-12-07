@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -229,7 +230,79 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 		secretCommand      string
 		wantCommandDigest  string
 		wantFresh          bool
+		unavailableCodes   []int32
 	}{
+		{
+			name:              "executed exit 1 is a failed change",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(1, "Error"),
+			unavailableCodes:  []int32{10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:        repositoryMonitorValidationStatusFailed,
+			wantEvidence:      "status 1",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "declared environment exit code is environment_failed",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(10, "Error"),
+			unavailableCodes:  []int32{3, 10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusEnvFailed,
+			wantEvidence:      "Validation environment failed: exit code 10 is declared environmental by spec.validation.unavailableExitCodes.\ncommand exited",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "undeclared exit code stays failed",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(10, "Error"),
+			unavailableCodes:  []int32{3},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:        repositoryMonitorValidationStatusFailed,
+			wantEvidence:      "command exited",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "OOMKilled validation is environment_failed without declared codes",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(137, repositoryMonitorValidationOOMKilledReason),
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusEnvFailed,
+			wantEvidence:      "Validation environment failed: the validation container was OOMKilled.",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name: "declared code without execution outcome stays unavailable",
+			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+				task := repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseFailed, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])
+				task.Status.Message = "job failed: container exited with code 125 (reason=Error)"
+				return task
+			},
+			unavailableCodes:  []int32{10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusUnavailable,
+			wantEvidence:      "code 125",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+		},
+		{
+			name: "image mismatch stays failed with declared codes",
+			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+				task := repositoryMonitorExecutedValidationTaskForTest(10, repositoryMonitorValidationOOMKilledReason)(monitor, reviewTask)
+				task.Annotations[labels.AnnotationRepositoryValidationImage] = "ghcr.io/example/other-validation@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+				return task
+			},
+			unavailableCodes: []int32{10},
+			wantHandled:      true,
+			wantVerdict:      repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:       repositoryMonitorValidationStatusFailed,
+			wantEvidence:     "repository-validation-image",
+			wantFresh:        true,
+		},
 		{
 			name: "passing validation preserves passed verdict",
 			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
@@ -386,6 +459,7 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 
 			monitor := repositoryMonitorReviewIngestTestMonitor("validation-" + repositoryMonitorShortHash(tt.name))
 			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			monitor.Spec.Validation.UnavailableExitCodes = tt.unavailableCodes
 			reviewTask := repositoryMonitorReviewIngestTestTask("review-"+repositoryMonitorShortHash(tt.name), monitor.Name, 1, repositoryMonitorTestHeadSHA)
 			repositoryMonitorBindValidationForTest(reviewTask)
 			objects := []client.Object{monitor, reviewTask}
@@ -1231,4 +1305,15 @@ func repositoryMonitorValidationAllowsAutomergeForTest(t *testing.T, reconciler 
 		t.Fatalf("repositoryMonitorValidationAllowsAutomerge() error = %v", err)
 	}
 	return allowed
+}
+
+func repositoryMonitorExecutedValidationTaskForTest(exitCode int32, reason string) func(*corev1alpha1.RepositoryMonitor, *corev1alpha1.Task) *corev1alpha1.Task {
+	return func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+		task := repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseFailed, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])
+		task.Status.Message = fmt.Sprintf("command exited with status %d", exitCode)
+		task.Status.ExecutionOutcome = &corev1alpha1.TaskWorkloadExecutionOutcome{
+			Phase: corev1alpha1.TaskPhaseFailed, Attempt: 1, ExitCode: new(exitCode), TerminationReason: reason,
+		}
+		return task
+	}
 }

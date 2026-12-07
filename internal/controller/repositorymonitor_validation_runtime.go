@@ -571,13 +571,13 @@ func (r *TaskReconciler) repositoryMonitorValidationPod(ctx context.Context, tas
 	return matched, nil
 }
 
-func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (bool, error) {
+func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (*taskWorkloadTermination, error) {
 	pod, err := r.repositoryMonitorValidationPod(ctx, task, job)
 	if err != nil || pod == nil {
-		return false, err
+		return nil, err
 	}
 	if repositoryMonitorValidationPodDisrupted(pod) {
-		return false, nil
+		return nil, nil
 	}
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
@@ -589,11 +589,11 @@ func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Co
 			terminated = status.LastTerminationState.Terminated
 		}
 		if terminated == nil || terminated.ExitCode == 0 || !repositoryMonitorValidationTerminationExecuted(terminated) {
-			return false, nil
+			return nil, nil
 		}
-		return true, nil
+		return newTaskWorkloadTermination(terminated), nil
 	}
-	return false, nil
+	return nil, nil
 }
 
 func repositoryMonitorValidationPodDisrupted(pod *corev1.Pod) bool {
