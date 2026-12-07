@@ -265,6 +265,24 @@ func TestACPDispatcherFinishesAnEntraRefusalInterruptedAfterTheAttemptFailed(t *
 				t.Fatal(err)
 			}
 
+			reconciler := &TaskReconciler{
+				Client: fixture.kubeClient, APIReader: fixture.kubeClient,
+				DurableControlStore: fixture.store, ControllerEpochManager: fixture.epochs,
+				ACPProviderProxyEntraIdentity: "models",
+			}
+			if _, err := reconciler.failACPPlanningTask(fixture.ctx, task.DeepCopy(), acpInvalidRuntimeProfileReason, refusal.Error()); err != nil {
+				t.Fatal(err)
+			}
+			if bound {
+				projected := &corev1alpha1.Task{}
+				if err := fixture.kubeClient.Get(fixture.ctx, client.ObjectKeyFromObject(task), projected); err != nil {
+					t.Fatal(err)
+				}
+				if projected.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved {
+					t.Fatalf("Task reconciler projected a session-bound refusal before the dispatcher closed its turn: %s", projected.Status.Execution.State)
+				}
+			}
+
 			fixture.dispatchTwiceAndRequireFailure(t)
 
 			if bound {

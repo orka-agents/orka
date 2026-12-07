@@ -1223,6 +1223,9 @@ func (r *TaskReconciler) settleACPPlanningFailureAttempt(
 			return nil, fmt.Errorf("%w: durable PromptAttempt does not match the Task planning-failure projection", store.ErrConflict)
 		}
 		if attempt.ExecutionState == store.PromptExecutionFailed && attempt.TerminalReason == string(reason) {
+			if promptAttemptHasRuntimeOrSessionBinding(attempt) {
+				return nil, fmt.Errorf("%w: the dispatcher settles a runtime- or session-bound ACP planning failure", store.ErrNotReady)
+			}
 			return attempt, nil
 		}
 		if attempt.ExecutionState != store.PromptExecutionQueued && attempt.ExecutionState != store.PromptExecutionReserved {
