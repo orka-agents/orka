@@ -4452,7 +4452,7 @@ func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx co
 	nextModel := *saved
 	nextModel.Version = 0
 	nextModel.Content = updated
-	if saved.Source != "edited" {
+	if saved.Source == "generated" {
 		nextModel.Source = "reflected"
 	}
 	if err := r.SecurityStore.SaveThreatModelIfVersion(ctx, &nextModel, saved.Version); err != nil {
