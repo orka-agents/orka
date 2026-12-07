@@ -24,7 +24,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "shell-exec-wrapper",
 		reason:  "newly added code invokes a shell interpreter directly",
-		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|subprocess\.(Popen|run|call|check_output|check_call)\s*\([^;{}]*?\bshell\s*=\s*True|exec\.Command\s*\(\s*"(?:sh|bash|/bin/sh|/bin/bash)"|child_process\.exec\s*\()`),
+		pattern: regexp.MustCompile(`\b(os\.system|os\.popen|subprocess\.(Popen|run|call|check_output|check_call)\s*\([^;{}]*?\bshell\s*=\s*True|exec\.Command\s*\(\s*"(?:sh|bash|/bin/sh|/bin/bash)"|exec\.CommandContext\s*\([^,]+,\s*"(?:sh|bash|/bin/sh|/bin/bash)"|child_process\.exec\s*\()`),
 	},
 	{
 		name:    "python-dynamic-exec",
@@ -39,7 +39,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "network-exfil-pipe",
 		reason:  "newly added code pipes remote content into a shell or posts local files over curl/wget",
-		pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n]*(\|\s*(sh|bash)\b|--data-binary\s+@|-d\s+@|-F\s+[^=]+=@)`),
+		pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n]*(\|\s*(sh|bash)\b|--data(?:-(?:binary|ascii|urlencode))?(?:\s+|=)@|-d\s*@|-F\s+[^=\s]+=@|--upload-file\b|--post-file(?:\s+|=))`),
 	},
 }
 

