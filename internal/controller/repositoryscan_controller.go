@@ -4401,7 +4401,7 @@ func (r *RepositoryScanReconciler) reflectOperationalNotesIntoThreatModel(ctx co
 	}
 	target := trustedFindingsRepository(targetScan, run)
 	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
-	currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.EffectiveBranch(scan), scan.Spec.SubPath)
+	currentTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, security.LogicalTargetBranch(scan), scan.Spec.SubPath)
 	if targetKey != currentTargetKey {
 		return nil
 	}
