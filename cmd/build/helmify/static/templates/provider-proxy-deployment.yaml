@@ -58,6 +58,12 @@ spec:
             - {{ printf "--upstream-entra-identity=%s" . | quote }}
             - --upstream-entra-token-file=/var/run/secrets/orka.ai/upstream-identity/token
             {{- end }}
+            {{- with .Values.providerProxy.upstreamRetry }}
+            {{- if .enabled }}
+            - --upstream-retry=true
+            - {{ printf "--upstream-retry-buffer-bytes=%d" (int64 (.bufferBytes | default 33554432)) | quote }}
+            {{- end }}
+            {{- end }}
           ports: [{name: http, containerPort: 8080}]
           securityContext:
             allowPrivilegeEscalation: false
