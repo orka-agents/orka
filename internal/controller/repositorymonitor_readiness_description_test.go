@@ -326,7 +326,14 @@ func TestRepositoryMonitorReadinessSharedHeadDoesNotFlapBetweenReviewLinks(t *te
 			ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 			Kind: repositoryMonitorPullRequestKind, Number: number, HeadSHA: sha,
 			Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun,
-			GitHubCommentURL: "https://github.com/orka-agents/orka/pull/" + n + "#issuecomment-" + n,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateReviewPublishRecord(ctx, &store.ReviewPublishRecord{
+			ID: "publish-shared-" + n, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+			ItemKind: repositoryMonitorPullRequestKind, ItemNumber: number, HeadSHA: sha,
+			ReviewRecordID: id, Phase: repositoryMonitorPublishPhaseSucceeded, Event: repositoryMonitorPublishEventComment,
+			GitHubReviewURL: "https://github.com/orka-agents/orka/pull/" + n + "#pullrequestreview-" + n,
 		}); err != nil {
 			t.Fatal(err)
 		}
