@@ -192,8 +192,9 @@ with the rest of the prompt.
   reconciliation, not an approval or a replay of an old command.
 - **A `stop` command** cancels queued workflow actions and active monitor Tasks, and prevents
   stale Task results from mutating anything afterwards. It does not depend on label
-  propagation. If the issue is already blocked for a reason that inventory never clears,
-  such as `security_sensitive`, stop keeps that reason, and a later `resume` does not lift it.
+  propagation. If the issue is already blocked for a reason that refuses commands and that
+  inventory never clears, such as `security_sensitive`, stop keeps that reason. Label changes
+  and a later `resume` do not lift it.
 - **`spec.suspend`** pauses background runs for the whole monitor. Queued and manual runs can
   still finish.
 

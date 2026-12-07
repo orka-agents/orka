@@ -183,6 +183,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			skipped++
 			item.LastVerdict = repositoryMonitorVerdictSkipped
 			item.SkipReason = skipReason
+			if existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueBlockStopsCommands(existing.SkipReason) && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason) {
+				item.SkipReason = existing.SkipReason
+			}
 			item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 			if existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
 				(repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||

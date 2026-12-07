@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,9 +215,14 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
-	issue := `{"number":90,"title":"Sticky","state":"open","labels":[]}`
+	var excluded atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		labels := `[]`
+		if excluded.Load() {
+			labels = `[{"name":"wontfix"}]`
+		}
+		issue := `{"number":90,"title":"Sticky","state":"open","labels":` + labels + `}`
 		if strings.HasSuffix(r.URL.Path, "/issues") {
 			_, _ = w.Write([]byte("[" + issue + "]"))
 			return
@@ -227,12 +233,17 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("issue-sticky-block")
 	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Targets.Issues.ExcludeLabels = []string{"wontfix"}
 	monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
 	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
-	if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, &store.MonitorRun{ID: "run-scheduled", MonitorNamespace: defaultNS, MonitorName: monitor.Name}, "orka-agents", "orka"); err != nil {
-		t.Fatalf("scheduled inventory error = %v", err)
+	scheduled := func(id string) {
+		t.Helper()
+		if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, &store.MonitorRun{ID: id, MonitorNamespace: defaultNS, MonitorName: monitor.Name}, "orka-agents", "orka"); err != nil {
+			t.Fatalf("scheduled inventory %s error = %v", id, err)
+		}
 	}
+	scheduled("run-scheduled")
 	item, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
 	if err != nil {
 		t.Fatalf("GetMonitorItem() error = %v", err)
@@ -255,6 +266,10 @@ func TestRepositoryMonitorIssueStopKeepsStickyBlockReasons(t *testing.T) {
 		}
 	}
 	runCommand("cmd-sticky-stop", repositoryMonitorCommandIntentStop)
+	excluded.Store(true)
+	scheduled("run-labelled")
+	excluded.Store(false)
+	scheduled("run-unlabelled")
 	runCommand("cmd-sticky-resume", repositoryMonitorCommandIntentResume)
 	runCommand("cmd-sticky-plan", repositoryMonitorCommandIntentPlan)
 	stored, err := monitorStore.GetMonitorItem(ctx, defaultNS, monitor.Name, repositoryMonitorIssueKind, "90")
