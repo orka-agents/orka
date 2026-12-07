@@ -38,6 +38,7 @@ type askTestGitHub struct {
 	prBase      string
 	prState     string
 	prDraft     bool
+	prHead      string
 }
 
 func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
@@ -55,14 +56,17 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/issues/77"):
 			_, _ = fmt.Fprintf(w, `{"number":77,"title":"Parser drops fields","body":"The parser drops the last field.","state":"open","html_url":"https://github.com/orka-agents/orka/issues/77","labels":%s}`, labelsJSON)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/orka-agents/orka/pulls/88"):
-			base, state := g.prBase, g.prState
+			base, state, head := g.prBase, g.prState, g.prHead
 			if base == "" {
 				base = "main"
 			}
 			if state == "" {
 				state = "open"
 			}
-			_, _ = fmt.Fprintf(w, `{"number":88,"title":"Fix the parser","body":"Keeps the last field when the line ends early.","changed_files":1,"state":%q,"draft":%t,"labels":%s,"base":{"ref":%q,"sha":"base-sha","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"fix","sha":"head-sha","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}}}`, state, g.prDraft, labelsJSON, base)
+			if head == "" {
+				head = "head-sha"
+			}
+			_, _ = fmt.Fprintf(w, `{"number":88,"title":"Fix the parser","body":"Keeps the last field when the line ends early.","changed_files":1,"state":%q,"draft":%t,"labels":%s,"base":{"ref":%q,"sha":"base-sha","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"fix","sha":%q,"repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}}}`, state, g.prDraft, labelsJSON, base, head)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/compare/base-sha...head-sha":
 			_, _ = w.Write([]byte(`{"files":[{"filename":"internal/parser/fields.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-return fields[:n-1]\n+return fields[:n]"}]}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
@@ -605,6 +609,26 @@ func TestRepositoryMonitorAskRefusesAPullRequestHeadReviewedAsSensitive(t *testi
 			t.Fatalf("replies = %#v, want none once the head is reviewed as sensitive", replies)
 		}
 		if action := env.action(t, "cmd-ask-sensitive-reply"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+			t.Fatalf("action = %#v, want blocked", action)
+		}
+	})
+	t.Run("at reply after the head moved", func(t *testing.T) {
+		env := newAskTestEnv(t)
+		env.addAsk(t, "cmd-ask-sensitive-moved", repositoryMonitorPullRequestKind, 88, "summarize")
+		env.reconcile(t)
+		tasks := env.tasks(t)
+		if len(tasks) != 1 {
+			t.Fatalf("tasks = %d, want one ask Task", len(tasks))
+		}
+		result, _ := json.Marshal(map[string]string{"answer": "an answer"})
+		env.finishTask(t, tasks[0].Name, corev1alpha1.TaskPhaseSucceeded, string(result))
+		recordSensitivePullRequestReview(t, env, "review-sensitive-moved")
+		env.github.prHead = "new-head-sha"
+		env.reconcile(t)
+		if replies := env.github.replyBodies(); len(replies) != 0 {
+			t.Fatalf("replies = %#v, want none for an answer read at a head reviewed as sensitive", replies)
+		}
+		if action := env.action(t, "cmd-ask-sensitive-moved"); action.Status != repositoryMonitorWorkActionStatusBlocked {
 			t.Fatalf("action = %#v, want blocked", action)
 		}
 	})

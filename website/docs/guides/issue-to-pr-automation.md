@@ -194,7 +194,8 @@ with the rest of the prompt.
   It refuses a target that was stopped, is held by a block that `resume` does not lift
   (such as `security_sensitive`), carries a pause or protected label, or, for a pull
   request, whose current head has an Orka review marked `security_sensitive`. The same
-  checks run again before the answer is posted.
+  checks run again before the answer is posted, and for a pull request the head the answer
+  was read at is checked too.
 - It starts one read-only Task with `spec.agents.researcher`: a read workspace at the
   default branch for an issue or at the head commit for a pull request, read-only tools,
   and no publication or forge credential. The question is its untrusted `commandContext`.

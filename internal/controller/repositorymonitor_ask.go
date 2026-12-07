@@ -634,6 +634,15 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		}
 		return false, err
 	}
+	if command.Kind == repositoryMonitorPullRequestKind && strings.TrimSpace(action.TargetSHA) != "" {
+		sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, command.Number, action.TargetSHA)
+		if err != nil {
+			return false, err
+		}
+		if sensitive {
+			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, "pull request head is blocked: "+repositoryMonitorReviewVerdictSecuritySensitive)
+		}
+	}
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
 	if err != nil {
 		return false, err
