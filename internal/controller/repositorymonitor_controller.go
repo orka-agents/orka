@@ -971,7 +971,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
 		return repositoryMonitorRunRetryScheduled
 	}
-	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorMutationInFlight) {
+	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {

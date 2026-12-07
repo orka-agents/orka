@@ -3,6 +3,8 @@ package controller
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -30,6 +32,7 @@ type mutationRecoveryGitHub struct {
 	posts        int
 	patches      int
 	patchPaths   []string
+	patchStatus  int
 	replies      int
 	lookups      int
 	postBody     string
@@ -88,6 +91,11 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 		case req.Method == http.MethodPatch:
 			g.patches++
 			g.patchPaths = append(g.patchPaths, req.URL.Path)
+			if g.patchStatus != 0 {
+				w.WriteHeader(g.patchStatus)
+				_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"id":9001,"html_url":"https://github.com/orka-agents/orka/issues/44#issuecomment-9001"}`))
 		default:
 			t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
@@ -228,8 +236,8 @@ func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t
 			if err != nil {
 				t.Fatal(err)
 			}
-			if current.StatusCommentID != "9001" && current.StatusCommentID != "5005" {
-				t.Fatalf("status comment ID = %q, want the adopted comment", current.StatusCommentID)
+			if current.StatusCommentID != "9001" {
+				t.Fatalf("status comment ID = %q, want the PATCH response ID 9001", current.StatusCommentID)
 			}
 		})
 	}
@@ -425,6 +433,42 @@ func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t 
 	}
 	if f.github.posts != 0 {
 		t.Fatalf("posted %d status comments for a later action record, want the existing comment patched", f.github.posts)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentAdoptedCommentGoneStopsAfterOneRecreate(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopted-gone")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+	f.github.patchStatus = http.StatusNotFound
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.lookups != 1 || f.github.patches != 1 || f.github.posts != 1 {
+		t.Fatalf("lookups = %d, patches = %d, posts = %d, want 1, 1, 1", f.github.lookups, f.github.patches, f.github.posts)
+	}
+}
+
+func TestRepositoryMonitorSafeLookupErrorKeepsTransientClassification(t *testing.T) {
+	for name, cause := range map[string]error{
+		"eof":              io.EOF,
+		"unexpected eof":   io.ErrUnexpectedEOF,
+		"connection reset": errors.New("read tcp: connection reset by peer " + mutationRecoverySentinel),
+	} {
+		t.Run(name, func(t *testing.T) {
+			safe := repositoryMonitorSafeLookupError(fmt.Errorf("GitHub GraphQL request failed: %w", cause))
+			if got := repositoryMonitorRunFailureState(safe); got != repositoryMonitorRunRetryScheduled {
+				t.Fatalf("failure state = %q, want %q", got, repositoryMonitorRunRetryScheduled)
+			}
+			if strings.Contains(safe.Error(), mutationRecoverySentinel) {
+				t.Fatalf("error leaks upstream detail: %v", safe)
+			}
+		})
+	}
+	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(errors.New("GitHub GraphQL error: " + mutationRecoverySentinel))); got != repositoryMonitorRunFailurePermanent {
+		t.Fatalf("failure state for a non-transient lookup error = %q, want permanent", got)
 	}
 }
 

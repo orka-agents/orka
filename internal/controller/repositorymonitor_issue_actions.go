@@ -2599,7 +2599,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	if strings.TrimSpace(item.StatusCommentID) == "" {
+	if strings.TrimSpace(item.StatusCommentID) == "" && ctx.Value(repositoryMonitorSkipStatusAdoptionKey{}) == nil {
 		unsettled, err := r.repositoryMonitorIssueStatusCreateUnsettled(ctx, monitor, item.Number)
 		if err != nil {
 			return err
@@ -2666,7 +2666,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 				return err
 			}
-			return r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record)
+			return r.upsertRepositoryMonitorIssueStatusComment(context.WithValue(ctx, repositoryMonitorSkipStatusAdoptionKey{}, true), monitor, item, record)
 		}
 		return &repositoryMonitorGitHubAPIError{Operation: operation, StatusCode: resp.StatusCode, Body: string(respBody)}
 	}

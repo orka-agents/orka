@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -128,6 +130,21 @@ func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context,
 	return comment, repositoryMonitorSafeLookupError(err)
 }
 
+type repositoryMonitorSkipStatusAdoptionKey struct{}
+
+var errRepositoryMonitorLookupTransient = errors.New("GitHub marker lookup failed transiently")
+
+type repositoryMonitorSafeLookupFailure struct {
+	message   string
+	transient bool
+}
+
+func (e *repositoryMonitorSafeLookupFailure) Error() string { return e.message }
+
+func (e *repositoryMonitorSafeLookupFailure) Is(target error) bool {
+	return e.transient && target == errRepositoryMonitorLookupTransient
+}
+
 func repositoryMonitorSafeLookupError(err error) error {
 	if err == nil || errors.Is(err, errRepositoryMonitorMarkerLookupTruncated) {
 		return err
@@ -139,7 +156,21 @@ func repositoryMonitorSafeLookupError(err error) error {
 		}
 		return safe
 	}
-	return fmt.Errorf("GitHub marker lookup failed (%s)", repositoryMonitorRunErrorCategory(err))
+	return &repositoryMonitorSafeLookupFailure{
+		message:   fmt.Sprintf("GitHub marker lookup failed (%s)", repositoryMonitorRunErrorCategory(err)),
+		transient: repositoryMonitorLookupErrorIsTransient(err),
+	}
+}
+
+func repositoryMonitorLookupErrorIsTransient(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "connection reset") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "temporarily unavailable")
 }
 
 func repositoryMonitorNilIfEmpty(value string) any {
