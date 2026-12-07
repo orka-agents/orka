@@ -34,6 +34,7 @@ const (
 )
 
 func TestACPE2EPromptWriteFaultRecordSurvivesRuntimeAndServerReplacement(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -161,6 +162,7 @@ func TestACPE2EPromptWriteFaultRecordSurvivesRuntimeAndServerReplacement(t *test
 }
 
 func TestMatchesE2EPromptOperationID(t *testing.T) {
+	t.Parallel()
 	promptID := harnessv2.PromptID("prompt-1")
 	for operationID, want := range map[harnessv2.OperationID]bool{
 		"start-prompt-prompt-1":          true,

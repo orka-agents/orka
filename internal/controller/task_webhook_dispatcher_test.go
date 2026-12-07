@@ -91,6 +91,7 @@ func completedWebhookTask(name, webhookURL string) *corev1alpha1.Task {
 }
 
 func TestHangingWebhookReceiverDoesNotBlockOtherTasks(t *testing.T) {
+	t.Parallel()
 	hanging := newHangingWebhookReceiver(t)
 	fast := newWebhookReceiver(t, http.StatusOK)
 	slowTask := completedWebhookTask("slow", hanging.server.URL+"/hook")
@@ -230,6 +231,7 @@ func (h *concurrentWriteHarness) afterLease(stale *corev1alpha1.Task) *corev1alp
 }
 
 func TestWebhookAttemptResultSurvivesAnUnrelatedStatusWrite(t *testing.T) {
+	t.Parallel()
 	h := newConcurrentWriteHarness(t)
 	current := h.attemptDuring(func(ctx context.Context, task *corev1alpha1.Task) error {
 		task.Status.Conditions = append(task.Status.Conditions, metav1.Condition{
@@ -245,6 +247,7 @@ func TestWebhookAttemptResultSurvivesAnUnrelatedStatusWrite(t *testing.T) {
 }
 
 func TestWebhookAttemptResultIsNotRecordedForAChangedTerminalState(t *testing.T) {
+	t.Parallel()
 	h := newConcurrentWriteHarness(t)
 	stale := h.attemptDuring(func(ctx context.Context, task *corev1alpha1.Task) error {
 		task.Status.Message = "updated by the reconciler"
@@ -264,6 +267,7 @@ func TestWebhookAttemptResultIsNotRecordedForAChangedTerminalState(t *testing.T)
 }
 
 func TestWebhookAttemptResultIsNotRecordedForAMovedReceiver(t *testing.T) {
+	t.Parallel()
 	h := newConcurrentWriteHarness(t)
 	stale := h.attemptDuring(func(ctx context.Context, task *corev1alpha1.Task) error {
 		task.Spec.WebhookURL = h.moved.server.URL + "/hook"
@@ -306,6 +310,7 @@ func reconcileThenDeliver(ctx context.Context, r *TaskReconciler, request ctrl.R
 }
 
 func TestWebhookDeliveryStopsAfterObservingDeletion(t *testing.T) {
+	t.Parallel()
 	var r *TaskReconciler
 	var task *corev1alpha1.Task
 	var receipts []string

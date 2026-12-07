@@ -27,6 +27,7 @@ import (
 )
 
 func TestListAgentIdentityAuditFiltersAndScopesNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -158,6 +159,7 @@ func TestListAgentIdentityAuditFiltersAndScopesNamespace(t *testing.T) {
 }
 
 func TestListAgentIdentityAuditEnforcesContextTokenTaskScope(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -230,6 +232,7 @@ func TestListAgentIdentityAuditEnforcesContextTokenTaskScope(t *testing.T) {
 }
 
 func TestListAgentIdentityAuditReturns404ForOtherUsersPrivateAHPTask(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 
@@ -273,6 +276,7 @@ func TestListAgentIdentityAuditReturns404ForOtherUsersPrivateAHPTask(t *testing.
 }
 
 func TestAgentIdentityAuditBufferRedactionFromResolver(t *testing.T) {
+	t.Parallel()
 	buf := outboundaccess.NewAgentIdentityAuditBuffer(10)
 	buf.Record(outboundaccess.AgentIdentityAuditRecord{
 		Timestamp:       time.Now().UTC(),

@@ -85,6 +85,7 @@ func journaledPromptTerminal(
 }
 
 func TestACPDispatcherSettlesWorkspaceValidationBeforeClosingThePromptJournal(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := acknowledgedValidationHold(t, fixture)
@@ -108,6 +109,7 @@ func TestACPDispatcherSettlesWorkspaceValidationBeforeClosingThePromptJournal(t 
 }
 
 func TestACPDispatcherSettlesWorkspaceValidationAfterAJournaledRecoveryTerminal(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := acknowledgedValidationHold(t, fixture)

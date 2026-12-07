@@ -43,6 +43,7 @@ func countPendingApprovalNotices(state *corev1alpha1.TaskApprovalWebhooks) int {
 }
 
 func TestApprovalWebhooksSigningOutageRetiresStaleNoticeUnsent(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalRequested))
 	h.signingUnavailable = true
 	queued := h.now
@@ -102,6 +103,7 @@ func TestApprovalWebhooksSigningOutageRetiresStaleNoticeUnsent(t *testing.T) {
 }
 
 func TestApprovalWebhooksSigningOutageRetiresEveryStaleNoticeInOnePass(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	h.signingUnavailable = true
 	for i := range 4 {
@@ -125,6 +127,7 @@ func TestApprovalWebhooksSigningOutageRetiresEveryStaleNoticeInOnePass(t *testin
 }
 
 func TestApprovalWebhooksSigningOutageDoesNotLatchOverflow(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalRequested))
 	h.signingUnavailable = true
 	limit := corev1alpha1.MaxTaskApprovalWebhookNotices - 1
@@ -176,6 +179,7 @@ func TestApprovalWebhooksSigningOutageDoesNotLatchOverflow(t *testing.T) {
 }
 
 func TestApprovalWebhooksSigningDeadlineIsBackfilledOnce(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalRequested))
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.signingUnavailable = true
@@ -207,6 +211,7 @@ func TestApprovalWebhooksSigningDeadlineIsBackfilledOnce(t *testing.T) {
 }
 
 func TestApprovalWebhooksSigningOutageLeavesTerminalNoticePending(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded, bothApprovalEvents...))
 	h.signingUnavailable = true
 	h.request(approvalWebhookTestUID, "approval-1")
@@ -238,6 +243,7 @@ func TestApprovalWebhooksSigningOutageLeavesTerminalNoticePending(t *testing.T) 
 }
 
 func TestApprovalWebhooksSigningOutageRetiresStaleNoticesBeforeProjection(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalRequested))
 	h.signingUnavailable = true
 	limit := corev1alpha1.MaxTaskApprovalWebhookNotices - 1

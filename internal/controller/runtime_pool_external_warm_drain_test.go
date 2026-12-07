@@ -9,6 +9,7 @@ import (
 )
 
 func TestRuntimeDrainEndsAWarmWindowAndSuspendsAtOnce(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		drain func(*testing.T, *externalRuntimePoolFixture, *workspacev1alpha1.ExecutionWorkspace)
@@ -69,6 +70,7 @@ func TestRuntimeDrainEndsAWarmWindowAndSuspendsAtOnce(t *testing.T) {
 }
 
 func TestRuntimeDrainLeavesAttachedAndColdWorkspacesAlone(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*workspacev1alpha1.ExecutionWorkspace)

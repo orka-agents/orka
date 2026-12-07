@@ -20,6 +20,7 @@ import (
 )
 
 func TestJobBuilder_Build_NativeWorkerImagePullPolicies(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	tests := []struct {
 		name  string
@@ -69,6 +70,7 @@ func TestJobBuilder_Build_NativeWorkerImagePullPolicies(t *testing.T) {
 }
 
 func TestJobBuilder_Build_PlatformHelperImagePullPolicies(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("b", 64)
 	tests := []struct {
 		name   string
@@ -145,6 +147,7 @@ func TestJobBuilder_Build_PlatformHelperImagePullPolicies(t *testing.T) {
 }
 
 func TestJobBuilder_Build_UserTaskImagePullPolicyUnchanged(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("c", 64)
 	for _, image := range []string{
 		"user/task:latest",

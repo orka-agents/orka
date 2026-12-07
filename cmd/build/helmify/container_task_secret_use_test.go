@@ -13,6 +13,7 @@ import (
 )
 
 func TestStaticChartContainerTaskSecretUse(t *testing.T) {
+	t.Parallel()
 	t.Run("off by default", func(t *testing.T) {
 		deployment, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 		require.NoError(t, err, "%s", deployment)
