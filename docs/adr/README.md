@@ -147,6 +147,7 @@ How monitors review and repair pull requests.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
+| [0078](0078-pull-not-push-agent-context.md) | Pull, not push: agent context for repository monitor Tasks | Proposed |
 
 ### Repository security scans
 
