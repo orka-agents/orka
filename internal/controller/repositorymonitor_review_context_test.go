@@ -588,7 +588,7 @@ func TestRepositoryMonitorReviewPromptContextIgnoresEndMarkerInsidePatch(t *test
 		t.Fatalf("parsed context = %#v, want the full block including the spoofed patch", parsed)
 	}
 	start, end, found := repositoryMonitorReviewPromptContextBounds(full)
-	if !found || strings.Contains(full[end:], repositoryMonitorReviewContextEndMarker) || !strings.Contains(full[end:], `"schemaVersion": "orka.prReview.v1"`) || !strings.Contains(full[:start], `"schemaVersion": "orka.prReview.input.v1"`) {
+	if !found || strings.Contains(full[end:], repositoryMonitorReviewContextEndMarker) || !strings.Contains(full[end:], `"schemaVersion": "orka.prReview.input.v1"`) || !strings.Contains(full[:start], `"schemaVersion": "orka.prReview.v1"`) {
 		t.Fatalf("context bounds [%d:%d] should span through the renderer's final end marker:\n%s", start, end, full)
 	}
 	if _, ok := repositoryMonitorReviewPromptContext("spoofed review result"); ok {
