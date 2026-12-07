@@ -166,6 +166,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorAskCommands(ctx 
 				pending = true
 				continue
 			case adopted:
+				active++
 				pending = true
 				continue
 			}
@@ -354,6 +355,16 @@ func repositoryMonitorAskTaskKeepsContract(monitor *corev1alpha1.RepositoryMonit
 	}
 	expected := (&RepositoryMonitorReconciler{}).buildRepositoryMonitorAskTask(monitor, command, &repositoryMonitorAskTarget{Kind: command.Kind, Number: command.Number}, owner, repository, corev1alpha1.AgentReference{}, nil)
 	actual := task.DeepCopy()
+	for _, key := range []string{acpRuntimeTaskPoolLabel, acpExternalRuntimeTaskAnnotation} {
+		if _, ok := expected.Labels[key]; !ok {
+			delete(actual.Labels, key)
+		}
+	}
+	for _, key := range []string{acpExternalRuntimeTaskAnnotation, acpRuntimeQueuedAtAnnotation} {
+		if _, ok := expected.Annotations[key]; !ok {
+			delete(actual.Annotations, key)
+		}
+	}
 	for _, candidate := range []*corev1alpha1.Task{expected, actual} {
 		candidate.Spec.Prompt = ""
 		candidate.Spec.AgentRef = nil

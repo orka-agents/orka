@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,14 +102,20 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 		if !ok {
 			continue
 		}
-		intent, ok := repositoryMonitorCommentIntent(monitor, parsed.Word)
-		if !ok {
-			ignoredReason = fmt.Sprintf("unknown comment command %q", parsed.Word)
-			continue
+		intent, recorded, err := h.recordedRepositoryMonitorCommentIntent(c, monitor, payload.Repository, payload.Comment.ID)
+		if err != nil {
+			return err
 		}
-		if target.IsPR && intent != commandIntentAsk {
-			ignoredReason = fmt.Sprintf("comment command %q is not supported on pull requests", parsed.Word)
-			continue
+		if !recorded {
+			intent, ok = repositoryMonitorCommentIntent(monitor, parsed.Word)
+			if !ok {
+				ignoredReason = fmt.Sprintf("unknown comment command %q", parsed.Word)
+				continue
+			}
+			if target.IsPR && intent != commandIntentAsk {
+				ignoredReason = fmt.Sprintf("comment command %q is not supported on pull requests", parsed.Word)
+				continue
+			}
 		}
 		if !repositoryMonitorAcceptsCommentTarget(monitor, payload.Repository, target, intent) {
 			continue
@@ -316,6 +323,18 @@ func repositoryMonitorCommentPermissionAllowed(monitor *corev1alpha1.RepositoryM
 	}
 	policyAllowed := monitor.Spec.Policy.AllowedRepositoryPermissions
 	return len(policyAllowed) == 0 || repositoryMonitorPermissionInList(permission, policyAllowed)
+}
+
+func (h *Handlers) recordedRepositoryMonitorCommentIntent(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, commentID int64) (string, bool, error) {
+	commandID := repositoryMonitorCommandID(repositoryMonitorCommentCommandDedupeKey(monitor, repo, strconv.FormatInt(commentID, 10)))
+	existing, err := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, commandID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command: %v", err))
+	}
+	return existing.Intent, true, nil
 }
 
 func repositoryMonitorCommentCommandDedupeKey(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, commentID string) string {

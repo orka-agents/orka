@@ -784,6 +784,41 @@ func TestGitHubCommentCommand_RedeliveredAskKeepsItsRecordedIntent(t *testing.T)
 	}
 }
 
+func TestGitHubCommentCommand_RedeliveryFinishesAnInterruptedPullRequestAskAfterItsWordIsRemapped(t *testing.T) {
+	env := newCommentTestEnv(t, func(monitor *corev1alpha1.RepositoryMonitor) {
+		withResearcher(monitor)
+		pullRequestsEnabled := true
+		monitor.Spec.Targets.PullRequests.Enabled = &pullRequestsEnabled
+		monitor.Spec.Triggers.GitHub.Comments.Commands = []corev1alpha1.RepositoryMonitorGitHubCommentCommand{{Name: "help", Intent: commandIntentPlan}}
+	})
+	payload := commentTestPayload{commentID: 902, pullRequest: true, body: "/orka help why"}
+	commentID := "902"
+	dedupe := repositoryMonitorCommentCommandDedupeKey(env.monitor, githubWebhookRepository{FullName: "sozercan/vekil"}, commentID)
+	now := time.Now()
+	if err := env.store.CreateCommandEvent(t.Context(), &store.CommandEvent{
+		ID: repositoryMonitorCommandID(dedupe), MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Repo: "sozercan/vekil",
+		Kind: repositoryMonitorTargetKindPullRequest, Number: commentTestIssue, Source: githubCommandEventSourceComment, CommentID: commentID,
+		Author: commentTestAuthor, Command: "help", Intent: commandIntentAsk, DedupeKey: dedupe, IdempotencyKey: dedupe,
+		Status: githubCommandStatusRecording, CreatedAt: now, ProcessedAt: &now,
+	}); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	if status, response := env.deliver(t, "delivery-help-ask-retry", payload); status != http.StatusAccepted || response["matchedMonitors"] != float64(1) {
+		t.Fatalf("status = %d response = %#v, want the redelivery matched to the interrupted ask", status, response)
+	}
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Intent != commandIntentAsk || commands[0].Status != githubCommandStatusAccepted {
+		t.Fatalf("commands = %#v, want the recorded ask accepted", commands)
+	}
+	action, err := env.store.GetWorkAction(t.Context(), env.monitor.Namespace, store.RepositoryMonitorWorkActionID(commands[0].ID, commandIntentAsk))
+	if err != nil || action.Status != store.RepositoryMonitorWorkActionStatusQueued {
+		t.Fatalf("work action = %#v err = %v, want a queued ask", action, err)
+	}
+	if runs := env.runs(t); len(runs) != 0 {
+		t.Fatalf("runs = %#v, want none", runs)
+	}
+}
+
 func TestGitHubCommentCommand_AskNeedsResearcherAndPullRequestMonitoring(t *testing.T) {
 	env := newCommentTestEnv(t, nil)
 	status, response := env.deliver(t, "delivery-ask-no-agent", commentTestPayload{body: "/orka ask what is this"})

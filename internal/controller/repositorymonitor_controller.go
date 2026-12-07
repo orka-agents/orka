@@ -521,12 +521,11 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to enqueue accepted repository monitor commands")
 		return ctrl.Result{}, err
 	}
-	pendingAsks, err := r.reconcileRepositoryMonitorAskCommands(ctx, monitor, state.owner, state.repository)
-	if err != nil {
-		logger.Error(err, "failed to reconcile repository monitor ask commands")
-		return ctrl.Result{}, err
+	pendingAsks, askErr := r.reconcileRepositoryMonitorAskCommands(ctx, monitor, state.owner, state.repository)
+	if askErr != nil {
+		logger.Error(askErr, "failed to reconcile repository monitor ask commands")
+		pendingAsks = true
 	}
-	pendingReviews = pendingReviews || pendingAsks
 
 	processedRun, runningRunRequeueAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)
 	if err != nil {
@@ -544,12 +543,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		runningRunRequeueAfter = repositoryMonitorValidationRetry
 	}
 	if runningRunRequeueAfter > 0 {
+		if pendingAsks && repositoryMonitorValidationRetry < runningRunRequeueAfter {
+			runningRunRequeueAfter = repositoryMonitorValidationRetry
+		}
 		return ctrl.Result{RequeueAfter: runningRunRequeueAfter}, nil
 	}
 
 	var queuedRun *store.MonitorRun
 	requeueAfter := time.Duration(0)
-	if pendingReviews || publishedReviews {
+	if pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = repositoryMonitorValidationRetry
 	}
 	if state.suspended {

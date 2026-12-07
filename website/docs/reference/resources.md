@@ -956,7 +956,7 @@ spec:
 | `triggers.github.labels.consumeCommandLabels` | bool | No | Remove an accepted command label after durable intake. |
 | `triggers.github.labels.requireActorPermission` | string | No | Minimum GitHub permission of the person applying a command label: `write` (default), `maintain`, or `admin`. |
 | `triggers.github.labels.issues.implement` | string | No | Label that starts the issue workflow. Defaults to `orka:implement`. |
-| `triggers.github.comments.enabled` | bool | No | Accept issue and pull request comment commands from signed GitHub webhooks. Requires `forgeCredentialRef`. |
+| `triggers.github.comments.enabled` | bool | No | Accept issue and pull request comment commands from signed GitHub webhooks. Requires `forgeCredentialRef`. Pull request comments can start only `ask`, and only when pull request monitoring is enabled. |
 | `triggers.github.comments.prefix` | string | When comments are enabled | First word of a command comment, such as `/orka`. Matched case-insensitively. |
 | `triggers.github.comments.requireActorPermission` | string | No | Minimum GitHub permission of the comment author for every comment command: `write`, `maintain` (default), or `admin`. |
 | `triggers.github.comments.commands` | list | No | Command words (`name`) and the intents they start (`intent`: `ask`, `triage`, `research`, `plan`, `implement`, `decompose`, `stop`, or `resume`). When empty, each intent is its own word; `ask` needs `agents.researcher`. |

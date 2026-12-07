@@ -197,7 +197,8 @@ with the rest of the prompt.
   checks run again before the answer is posted, and for a pull request the head the answer
   was read at is checked too.
 - It starts one read-only Task with `spec.agents.researcher`: a read workspace at the
-  default branch for an issue or at the head commit for a pull request, read-only tools,
+  monitor's `spec.branch` (default `main`) for an issue or at the head commit for a pull
+  request, read-only tools,
   and no publication or forge credential. The question is its untrusted `commandContext`.
   An ask with no text asks for a summary.
 - When the Task succeeds, the controller posts its answer once as a reply comment, using

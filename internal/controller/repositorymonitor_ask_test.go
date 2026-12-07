@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -69,7 +70,7 @@ func (g *askTestGitHub) serve(t *testing.T) *httptest.Server {
 			_, _ = fmt.Fprintf(w, `{"number":88,"title":"Fix the parser","body":"Keeps the last field when the line ends early.","changed_files":1,"state":%q,"draft":%t,"labels":%s,"base":{"ref":%q,"sha":"base-sha","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"fix","sha":%q,"repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}}}`, state, g.prDraft, labelsJSON, base, head)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/compare/base-sha...head-sha":
 			_, _ = w.Write([]byte(`{"files":[{"filename":"internal/parser/fields.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-return fields[:n-1]\n+return fields[:n]"}]}`))
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+		case r.Method == http.MethodPost && (r.URL.Path == "/repos/orka-agents/orka/issues/77/comments" || r.URL.Path == "/repos/orka-agents/orka/issues/88/comments"):
 			var payload struct {
 				Body string `json:"body"`
 			}
@@ -254,6 +255,9 @@ func TestRepositoryMonitorAskIssueRunsReadOnlyTaskAndRepliesOnce(t *testing.T) {
 	}
 	if strings.Contains(reply, "evil.example") || !strings.Contains(reply, "@octocat") {
 		t.Fatalf("reply = %q, want URLs removed and the answer kept as text", reply)
+	}
+	if !strings.HasSuffix(reply, "\n````\n") {
+		t.Fatalf("reply = %q, want the answer closed by its fence", reply)
 	}
 	fenced := strings.TrimSuffix(strings.SplitN(reply, "````text\n", 2)[1], "\n````\n")
 	if strings.Contains(fenced, "````") {
@@ -478,6 +482,10 @@ func TestRepositoryMonitorReadinessIgnoresRunningAsks(t *testing.T) {
 	ctx := context.Background()
 	pr := repositoryMonitorPullRequest{Number: 88, HeadSHA: "head-sha", BaseBranch: "main", State: repositoryMonitorItemStateOpen}
 	item := repositoryMonitorItemFromPullRequest(env.monitor, pr, nil)
+	wantState, wantDescription, err := env.reconciler.repositoryMonitorReadyOutcome(ctx, env.monitor, pr, item)
+	if err != nil {
+		t.Fatalf("readiness before the ask: %v", err)
+	}
 	env.addAsk(t, "cmd-ask-ready", repositoryMonitorPullRequestKind, 88, "summarize")
 	ask := env.action(t, "cmd-ask-ready")
 	ask.Status = repositoryMonitorWorkActionStatusRunning
@@ -485,8 +493,8 @@ func TestRepositoryMonitorReadinessIgnoresRunningAsks(t *testing.T) {
 	if err := env.store.UpdateWorkAction(ctx, ask); err != nil {
 		t.Fatalf("UpdateWorkAction() error = %v", err)
 	}
-	if state, description, err := env.reconciler.repositoryMonitorReadyOutcome(ctx, env.monitor, pr, item); err != nil || description == repositoryMonitorActiveActionDescription(*ask) {
-		t.Fatalf("readiness = %q %q err = %v, want a running ask not to hold the pull request pending", state, description, err)
+	if state, description, err := env.reconciler.repositoryMonitorReadyOutcome(ctx, env.monitor, pr, item); err != nil || state != wantState || description != wantDescription {
+		t.Fatalf("readiness = %q %q err = %v, want %q %q: a running ask must not change readiness", state, description, err, wantState, wantDescription)
 	}
 	repair := &store.WorkAction{
 		ID: "wa-repair-ready", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, TargetKind: repositoryMonitorPullRequestKind,
@@ -844,6 +852,46 @@ func TestRepositoryMonitorAskAdoptsUnrecordedTasksBehindNewerAsks(t *testing.T) 
 	}
 }
 
+func TestRepositoryMonitorAskCountsAnAdoptedTaskTheCacheMissed(t *testing.T) {
+	env := newAskTestEnv(t)
+	env.addAsk(t, "cmd-ask-hidden", repositoryMonitorIssueKind, 77, "first question")
+	command := env.command(t, "cmd-ask-hidden")
+	hidden := env.reconciler.buildRepositoryMonitorAskTask(env.monitor, command, &repositoryMonitorAskTarget{Kind: repositoryMonitorIssueKind, Number: 77, BaseBranch: "main"}, "orka-agents", "orka", corev1alpha1.AgentReference{Name: "researcher"}, nil)
+	if err := controllerutil.SetControllerReference(env.monitor, hidden, env.reconciler.Scheme); err != nil {
+		t.Fatalf("SetControllerReference() error = %v", err)
+	}
+	if err := env.reconciler.Create(context.Background(), hidden); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	for i := range repositoryMonitorAskMaxActive {
+		env.addAsk(t, fmt.Sprintf("cmd-ask-later-%d", i), repositoryMonitorIssueKind, 77, fmt.Sprintf("later question %d", i))
+	}
+	underlying := env.reconciler.Client
+	env.reconciler.Client = interceptor.NewClient(underlying.(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if err := c.List(ctx, list, opts...); err != nil {
+				return err
+			}
+			if tasks, ok := list.(*corev1alpha1.TaskList); ok {
+				kept := tasks.Items[:0]
+				for _, task := range tasks.Items {
+					if task.Name != hidden.Name {
+						kept = append(kept, task)
+					}
+				}
+				tasks.Items = kept
+			}
+			return nil
+		},
+	})
+	env.reconcile(t)
+	env.reconciler.Client = underlying
+	if got := len(env.tasks(t)); got > repositoryMonitorAskMaxActive {
+		t.Fatalf("tasks = %d, want at most %d even when the cache missed the adopted Task", got, repositoryMonitorAskMaxActive)
+	}
+}
+
 func TestRepositoryMonitorAskRejectsResearcherThatIsNotReadOnly(t *testing.T) {
 	for name, configure := range map[string]func(*corev1alpha1.Agent){
 		"copilot": func(a *corev1alpha1.Agent) { a.Spec.Runtime.Type = corev1alpha1.AgentRuntimeCopilot },
@@ -936,6 +984,28 @@ func TestRepositoryMonitorAskRecoversItsTaskFromFrozenInput(t *testing.T) {
 	}
 	if action := env.action(t, "cmd-ask-recover"); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName != task.Name || action.TargetSHA != "old-head-sha" {
 		t.Fatalf("action = %#v, want running on the recovered Task at its frozen head", action)
+	}
+}
+
+func TestRepositoryMonitorAskRecoversATaskTheRuntimeQueueAlreadyClaimed(t *testing.T) {
+	env := newAskTestEnv(t)
+	env.addAsk(t, "cmd-ask-queued", repositoryMonitorIssueKind, 77, "what changed?")
+	command := env.command(t, "cmd-ask-queued")
+	task := env.reconciler.buildRepositoryMonitorAskTask(env.monitor, command, &repositoryMonitorAskTarget{Kind: repositoryMonitorIssueKind, Number: 77, BaseBranch: "main"}, "orka-agents", "orka", corev1alpha1.AgentReference{Name: "researcher"}, nil)
+	task.Labels[acpRuntimeTaskPoolLabel] = "default-pool"
+	task.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := controllerutil.SetControllerReference(env.monitor, task, env.reconciler.Scheme); err != nil {
+		t.Fatalf("SetControllerReference() error = %v", err)
+	}
+	if err := env.reconciler.Create(context.Background(), task); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	env.reconcile(t)
+	if tasks := env.tasks(t); len(tasks) != 1 || tasks[0].UID != task.UID {
+		t.Fatalf("tasks = %#v, want the queued Task kept", tasks)
+	}
+	if action := env.action(t, "cmd-ask-queued"); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName != task.Name {
+		t.Fatalf("action = %#v, want running on the queued Task", action)
 	}
 }
 
