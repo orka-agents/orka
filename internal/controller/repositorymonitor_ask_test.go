@@ -1022,25 +1022,39 @@ func TestRepositoryMonitorAskRecoversItsTaskFromFrozenInput(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorAskRecoversATaskTheRuntimeQueueAlreadyClaimed(t *testing.T) {
-	env := newAskTestEnv(t)
-	env.addAsk(t, "cmd-ask-queued", repositoryMonitorIssueKind, 77, "what changed?")
-	command := env.command(t, "cmd-ask-queued")
-	task := env.reconciler.buildRepositoryMonitorAskTask(env.monitor, command, &repositoryMonitorAskTarget{Kind: repositoryMonitorIssueKind, Number: 77, BaseBranch: "main"}, "orka-agents", "orka", corev1alpha1.AgentReference{Name: "researcher"}, nil)
-	task.Labels[acpRuntimeTaskPoolLabel] = "default-pool"
-	task.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := controllerutil.SetControllerReference(env.monitor, task, env.reconciler.Scheme); err != nil {
-		t.Fatalf("SetControllerReference() error = %v", err)
-	}
-	if err := env.reconciler.Create(context.Background(), task); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
-	env.reconcile(t)
-	if tasks := env.tasks(t); len(tasks) != 1 || tasks[0].UID != task.UID {
-		t.Fatalf("tasks = %#v, want the queued Task kept", tasks)
-	}
-	if action := env.action(t, "cmd-ask-queued"); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName != task.Name {
-		t.Fatalf("action = %#v, want running on the queued Task", action)
+func TestRepositoryMonitorAskRecoversATaskTheRuntimeAlreadyClaimed(t *testing.T) {
+	for name, claim := range map[string]func(*corev1alpha1.Task){
+		"queued": func(task *corev1alpha1.Task) {
+			task.Labels[acpRuntimeTaskPoolLabel] = "default-pool"
+			task.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+		},
+		"workspace attached": func(task *corev1alpha1.Task) {
+			task.Labels[acpRuntimeTaskPoolLabel] = "default-pool"
+			task.Labels[acpExecutionWorkspaceLinkLabel] = "ws-ask"
+			task.Annotations[acpExecutionWorkspaceUIDAnnotation] = "ws-uid"
+			task.Annotations[acpTaskAttachmentEpochAnnotation] = "1"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newAskTestEnv(t)
+			env.addAsk(t, "cmd-ask-queued", repositoryMonitorIssueKind, 77, "what changed?")
+			command := env.command(t, "cmd-ask-queued")
+			task := env.reconciler.buildRepositoryMonitorAskTask(env.monitor, command, &repositoryMonitorAskTarget{Kind: repositoryMonitorIssueKind, Number: 77, BaseBranch: "main"}, "orka-agents", "orka", corev1alpha1.AgentReference{Name: "researcher"}, nil)
+			claim(task)
+			if err := controllerutil.SetControllerReference(env.monitor, task, env.reconciler.Scheme); err != nil {
+				t.Fatalf("SetControllerReference() error = %v", err)
+			}
+			if err := env.reconciler.Create(context.Background(), task); err != nil {
+				t.Fatalf("create task: %v", err)
+			}
+			env.reconcile(t)
+			if tasks := env.tasks(t); len(tasks) != 1 || tasks[0].UID != task.UID {
+				t.Fatalf("tasks = %#v, want the claimed Task kept", tasks)
+			}
+			if action := env.action(t, "cmd-ask-queued"); action.Status != repositoryMonitorWorkActionStatusRunning || action.TaskName != task.Name {
+				t.Fatalf("action = %#v, want running on the claimed Task", action)
+			}
+		})
 	}
 }
 

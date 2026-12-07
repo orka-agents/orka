@@ -349,18 +349,25 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorAskTask(ctx contex
 	return nil, fmt.Errorf("ask Task %s/%s does not keep the ask's read-only contract; retrying after it is deleted", existing.Namespace, existing.Name)
 }
 
+var repositoryMonitorAskRuntimeManagedTaskKeys = []string{
+	acpRuntimeTaskPoolLabel,
+	acpExternalRuntimeTaskAnnotation,
+	acpRuntimeQueuedAtAnnotation,
+	acpExecutionWorkspaceLinkLabel,
+	acpExecutionWorkspaceUIDAnnotation,
+	acpTaskAttachmentEpochAnnotation,
+}
+
 func repositoryMonitorAskTaskKeepsContract(monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository string, task *corev1alpha1.Task) bool {
 	if task.Spec.AgentRef == nil || strings.TrimSpace(task.Spec.AgentRef.Name) == "" || task.Spec.Workspace == nil {
 		return false
 	}
 	expected := (&RepositoryMonitorReconciler{}).buildRepositoryMonitorAskTask(monitor, command, &repositoryMonitorAskTarget{Kind: command.Kind, Number: command.Number}, owner, repository, corev1alpha1.AgentReference{}, nil)
 	actual := task.DeepCopy()
-	for _, key := range []string{acpRuntimeTaskPoolLabel, acpExternalRuntimeTaskAnnotation} {
+	for _, key := range repositoryMonitorAskRuntimeManagedTaskKeys {
 		if _, ok := expected.Labels[key]; !ok {
 			delete(actual.Labels, key)
 		}
-	}
-	for _, key := range []string{acpExternalRuntimeTaskAnnotation, acpRuntimeQueuedAtAnnotation} {
 		if _, ok := expected.Annotations[key]; !ok {
 			delete(actual.Annotations, key)
 		}
