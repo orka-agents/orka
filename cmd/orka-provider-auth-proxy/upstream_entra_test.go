@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orka-agents/orka/internal/provideridentity"
 )
@@ -34,6 +35,7 @@ const (
 type fakeAzureResource struct {
 	mu                  sync.Mutex
 	issuerFailureStatus int
+	throttleFirst       int
 	tokenForms          []map[string]string
 	modelCalls          []modelCall
 }
@@ -72,7 +74,13 @@ func (f *fakeAzureResource) handler(t *testing.T) http.Handler {
 		f.modelCalls = append(f.modelCalls, modelCall{
 			path: r.URL.Path, authorization: r.Header.Get("Authorization"), apiKey: r.Header.Get("Api-Key"), model: body.Model,
 		})
+		throttled := len(f.modelCalls) <= f.throttleFirst
 		f.mu.Unlock()
+		if throttled {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"resp_1","status":"completed"}`)
 	})
@@ -169,6 +177,32 @@ func TestUpstreamEntraAuthenticatesTheUpstreamWithTheProxysIdentity(t *testing.T
 	}
 }
 
+func TestUpstreamEntraRetriesAThrottledRequestWithTheProxysIdentity(t *testing.T) {
+	fake := &fakeAzureResource{throttleFirst: 1}
+	server := httptest.NewTLSServer(fake.handler(t))
+	t.Cleanup(server.Close)
+	proxy := newEntraTestProxy(t, server)
+	proxy.upstreamRetry = newUpstreamRetry(true, 0)
+	proxy.upstreamRetry.sleep = func(context.Context, time.Duration) bool { return true }
+
+	response := sendThroughProxy(proxy, "gpt-6.2-sol")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", response.Code, response.Body.String())
+	}
+	forms, calls := fake.calls()
+	if len(calls) != 2 {
+		t.Fatalf("model calls = %+v, want the throttled send and one retry", calls)
+	}
+	for _, call := range calls {
+		if call.authorization != "Bearer "+testUpstreamToken || call.apiKey != "" || call.model != "gpt-6.2-sol" {
+			t.Fatalf("upstream call = %+v, want every send to carry only the proxy's Entra token", call)
+		}
+	}
+	if len(forms) != 1 {
+		t.Fatalf("token requests = %d, want the retry to reuse the cached token", len(forms))
+	}
+}
+
 func TestUpstreamEntraTokenFailureFailsClosedAndRecovers(t *testing.T) {
 	for name, status := range map[string]int{"refused": http.StatusUnauthorized, "unavailable": http.StatusServiceUnavailable} {
 		t.Run(name, func(t *testing.T) {
@@ -176,10 +210,17 @@ func TestUpstreamEntraTokenFailureFailsClosedAndRecovers(t *testing.T) {
 			server := httptest.NewTLSServer(fake.handler(t))
 			t.Cleanup(server.Close)
 			proxy := newEntraTestProxy(t, server)
+			proxy.upstreamRetry = newUpstreamRetry(true, 0)
 
 			response := sendThroughProxy(proxy, "gpt-6-luna")
 			if response.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503", response.Code)
+			}
+			proxy.upstreamRetry.budget.mu.Lock()
+			held := proxy.upstreamRetry.budget.used
+			proxy.upstreamRetry.budget.mu.Unlock()
+			if held != 0 {
+				t.Fatalf("retry buffer budget holds %d bytes after the token failure, want 0", held)
 			}
 			if strings.Contains(response.Body.String(), testProxyCredential) {
 				t.Fatal("the proxy's credential reached the caller")
