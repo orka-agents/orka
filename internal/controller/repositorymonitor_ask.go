@@ -606,7 +606,7 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil {
 		return false, err
 	}
-	body := renderRepositoryMonitorAskReply(command, owner, repository, answer, truncated)
+	body := renderRepositoryMonitorAskReply(command, owner, repository, action.TargetSHA, answer, truncated)
 	mutation, err = r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{
 		ID: repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
 		TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: action.TargetSHA, Reason: repositoryMonitorAskReplyReason,
@@ -652,7 +652,7 @@ func repositoryMonitorAskAnswer(raw string) (string, bool) {
 	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
 }
 
-func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, answer string, truncated bool) string {
+func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
 	b.WriteString(repositoryMonitorAskReplyMarkerPrefix + command.ID + " -->\n")
@@ -660,11 +660,26 @@ func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, reposit
 	if commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository); commentURL != "" {
 		b.WriteString(" to " + commentURL)
 	}
+	if isRepositoryMonitorCommitSHA(targetSHA) {
+		b.WriteString(", read at commit `" + targetSHA + "`")
+	}
 	b.WriteString("\n\n" + fence + "text\n" + answer + "\n" + fence + "\n")
 	if truncated {
 		b.WriteString("\nThe answer was shortened to fit the reply limit.\n")
 	}
 	return b.String()
+}
+
+func isRepositoryMonitorCommitSHA(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func repositoryMonitorAskCommentURL(raw, owner, repository string) string {

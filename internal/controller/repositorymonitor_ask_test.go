@@ -417,9 +417,19 @@ func TestRepositoryMonitorAskIsNotQueuedAsMonitorRun(t *testing.T) {
 
 func TestRenderRepositoryMonitorAskReply(t *testing.T) {
 	command := &store.CommandEvent{ID: "cmd-1", CommentURL: "https://github.com/orka-agents/orka/pull/9#issuecomment-1"}
-	reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "a ```` b", true)
+	reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "", "a ```` b", true)
 	if !strings.Contains(reply, "`````text\na ```` b\n`````\n") || !strings.Contains(reply, "shortened") {
 		t.Fatalf("reply = %q, want a fence longer than the answer's backticks and a truncation note", reply)
+	}
+	if strings.Contains(reply, "read at commit") {
+		t.Fatalf("reply = %q, want no commit for an issue ask", reply)
+	}
+	head := strings.Repeat("ab12", 10)
+	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, ", read at commit `"+head+"`\n") {
+		t.Fatalf("reply = %q, want it to name the pull request head the answer read", reply)
+	}
+	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "main` @octocat", "answer", false); strings.Contains(reply, "read at commit") {
+		t.Fatalf("reply = %q, want a value that is not a commit SHA left out", reply)
 	}
 	if strings.HasPrefix(strings.TrimSpace(strings.SplitN(reply, "\n", 3)[1]), "/") {
 		t.Fatalf("reply = %q, its first visible line must be controller text", reply)
