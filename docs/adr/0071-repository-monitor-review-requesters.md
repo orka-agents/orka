@@ -120,7 +120,10 @@ ask for another review.
   creation time of the last review Task. The newest review record's time is used
   only when that Task no longer exists, because a record is written when the
   review finishes. A fresh request reviews the current head once, even if that
-  head is already reviewed or `trigger: open` would skip it. Every gated review
+  head is already reviewed or `trigger: open` would skip it. It also starts that
+  head's `review.maxFailedAttempts` count again. When a requested review of a
+  later head fails, `trigger: open` does not stop its retries; they follow
+  `review.failedAttemptBackoff` like any other failed review. Every gated review
   Orka starts records a `review_request_accepted` monitor event, written after the
   item records the review. The event's ID is derived from the admitted label event,
   so that label is consumed, the first label included. A cluster clock running

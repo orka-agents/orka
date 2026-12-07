@@ -162,6 +162,20 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx 
 			}
 		}
 	}
+	accepted, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace:   monitor.Namespace,
+		MonitorName: monitor.Name,
+		ItemKind:    repositoryMonitorPullRequestKind,
+		ItemNumber:  number,
+		EventType:   repositoryMonitorEventReviewRequestAccepted,
+		Limit:       1,
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	if len(accepted) > 0 && accepted[0].CreatedAt.After(resetAt) {
+		resetAt = accepted[0].CreatedAt
+	}
 	return resetAt, nil
 }
 

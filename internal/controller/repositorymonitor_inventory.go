@@ -281,10 +281,17 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			}
 			if earlier != nil && earlier.HeadSHA != pr.HeadSHA {
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
+				retrying, err := r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
+				if err != nil {
+					return selected, createdTasks, skipped, err
+				}
+				if retrying {
+					skipReason = ""
+				}
 			}
 		}
 		var failureState repositoryMonitorReviewFailureState
-		if skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit {
+		if (skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit) && !requestFresh {
 			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
 			if err != nil {
 				return selected, createdTasks, skipped, err
@@ -1277,6 +1284,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 		}
 	}
 	return false, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+	if !decision.gated || !decision.admitted {
+		return false, nil
+	}
+	state, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
+	return state.Failures > 0, err
 }
 
 func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {

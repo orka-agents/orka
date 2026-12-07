@@ -429,8 +429,9 @@ type RepositoryMonitorReviewSpec struct {
 	// was cancelled, or produced no usable result. After this many, Orka
 	// records needs_human with reason review_failed_repeatedly, reports it in
 	// the readiness status, and stops starting reviews of that head
-	// automatically. A new head or an explicit review command starts the
-	// count again. Defaults to 3; at most 20.
+	// automatically. A new head, an explicit review command, or a fresh
+	// admitted review request starts the count again. Defaults to 3; at
+	// most 20.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=20
 	// +optional
