@@ -264,6 +264,22 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			name: "defensive denylist check against /etc/shadow allowed",
 			diff: "diff --git a/pkg/guard.py b/pkg/guard.py\n--- a/pkg/guard.py\n+++ b/pkg/guard.py\n@@ -1,1 +1,3 @@\n+if requested_path == \"/etc/shadow\":\n+    raise PermissionError(\"denied\")\n",
 		},
+		{
+			name:     "node child_process.spawn with sh blocked",
+			diff:     "diff --git a/src/run.js b/src/run.js\n--- a/src/run.js\n+++ b/src/run.js\n@@ -1,1 +1,2 @@\n+child_process.spawn(\"sh\", [\"-c\", input])\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.js",
+		},
+		{
+			name:     "node spawnSync with shell option true blocked",
+			diff:     "diff --git a/src/run.ts b/src/run.ts\n--- a/src/run.ts\n+++ b/src/run.ts\n@@ -1,1 +1,2 @@\n+spawnSync('ls', [dir], { shell: true })\n",
+			wantRule: patchSafetyRuleShellExec,
+			wantPath: "src/run.ts",
+		},
+		{
+			name: "node spawn without shell executable or shell option allowed",
+			diff: "diff --git a/src/run.ts b/src/run.ts\n--- a/src/run.ts\n+++ b/src/run.ts\n@@ -1,1 +1,2 @@\n+spawnSync('git', ['status'], { shell: false })\n",
+		},
 	}
 
 	for _, tc := range cases {

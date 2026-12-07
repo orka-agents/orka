@@ -33,6 +33,7 @@ var (
 	subprocessCallStartPattern = regexp.MustCompile(`\bsubprocess\.(?:Popen|run|call|check_output|check_call)\s*\(`)
 	execCommandPattern         = regexp.MustCompile(`\bexec\.Command\s*\(`)
 	execCommandContextPattern  = regexp.MustCompile(`\bexec\.CommandContext\s*\(`)
+	nodeSpawnPattern           = regexp.MustCompile(`\b(?:child_process\.)?(?:spawn|spawnSync|execFile|execFileSync)\s*\(`)
 	patchHunkHeaderPattern     = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+\d+(?:,(\d+))? @@`)
 )
 
@@ -105,6 +106,15 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			return
 		}
 		if match := findAddedExecShellCall(joined, addedSpans, execCommandContextPattern, 1); match != "" {
+			violations = append(violations, PatchSafetyViolation{
+				Rule:   patchSafetyRuleShellExec,
+				Path:   currentPath,
+				Line:   truncateUTF8(singleLine(match), 200),
+				Reason: patchSafetyReasonShellExec,
+			})
+			return
+		}
+		if match := findAddedNodeSpawnShellCall(joined, addedSpans); match != "" {
 			violations = append(violations, PatchSafetyViolation{
 				Rule:   patchSafetyRuleShellExec,
 				Path:   currentPath,
@@ -479,6 +489,62 @@ func isGoShellExecutableLiteral(expr string) bool {
 		return false
 	}
 	return isShellExecutableName(decoded)
+}
+
+var nodeShellOptionTruthyPattern = regexp.MustCompile(`\bshell\s*:\s*(?:true|['"` + "`" + `][^'"` + "`" + `]+['"` + "`" + `])`)
+
+func findAddedNodeSpawnShellCall(text string, addedSpans []byteSpan) string {
+	for _, loc := range nodeSpawnPattern.FindAllStringIndex(text, -1) {
+		if !isOutsideStringOrComment(text, loc[0], false) {
+			continue
+		}
+		openIdx := loc[1] - 1
+		callEnd := scanBalancedParenCall(text, openIdx, false)
+		if callEnd <= loc[0] {
+			continue
+		}
+		argsEnd := callEnd
+		if argsEnd > openIdx+1 && text[argsEnd-1] == ')' {
+			argsEnd--
+		}
+		args := splitTopLevelCallArgs(text[openIdx+1:argsEnd], false)
+		if len(args) == 0 {
+			continue
+		}
+		firstArg := strings.TrimSpace(stripGoComments(args[0]))
+		targetsShell := isJSShellExecutableLiteral(firstArg)
+		if !targetsShell {
+			for _, arg := range args[1:] {
+				cleaned := strings.TrimSpace(stripGoComments(arg))
+				if strings.HasPrefix(cleaned, "{") && nodeShellOptionTruthyPattern.MatchString(cleaned) {
+					targetsShell = true
+					break
+				}
+			}
+		}
+		if !targetsShell {
+			continue
+		}
+		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
+			return text[loc[0]:callEnd]
+		}
+	}
+	return ""
+}
+
+func isJSShellExecutableLiteral(expr string) bool {
+	if isGoShellExecutableLiteral(expr) {
+		return true
+	}
+	if len(expr) >= 2 && expr[0] == '\'' && expr[len(expr)-1] == '\'' {
+		inner := expr[1 : len(expr)-1]
+		escapedDouble := strings.ReplaceAll(inner, `"`, `\"`)
+		unquoted, err := strconv.Unquote(`"` + escapedDouble + `"`)
+		if err == nil && isShellExecutableName(unquoted) {
+			return true
+		}
+	}
+	return false
 }
 
 func extractCallArgument(argsText string, targetIndex int) string {
