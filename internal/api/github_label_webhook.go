@@ -154,6 +154,7 @@ type githubLabelTarget struct {
 type githubRepositoryMonitorEventResult struct {
 	Matched       int
 	Queued        int
+	AsksQueued    int
 	Duplicate     int
 	SkippedActive int
 	RunIDs        []string
@@ -585,13 +586,14 @@ func (h *Handlers) createRepositoryMonitorEventRunAudit(c fiber.Ctx, monitor *co
 func githubRepositoryMonitorEventResponse(c fiber.Ctx, result githubRepositoryMonitorEventResult) error {
 	status := fiber.StatusAccepted
 	responseStatus := "accepted"
-	if result.Queued > 0 {
+	if result.Queued > 0 || result.AsksQueued > 0 {
 		status = fiber.StatusCreated
 		responseStatus = "created"
 	}
 	return c.Status(status).JSON(fiber.Map{
 		apiFieldStatus:       responseStatus,
 		"monitorRunsQueued":  result.Queued,
+		"asksQueued":         result.AsksQueued,
 		"monitorRunsCached":  result.Duplicate,
 		"monitorRunsSkipped": result.SkippedActive,
 		"matchedMonitors":    result.Matched,
@@ -604,6 +606,7 @@ func mergeGitHubRepositoryMonitorEventResults(a, b githubRepositoryMonitorEventR
 	return githubRepositoryMonitorEventResult{
 		Matched:       a.Matched + b.Matched,
 		Queued:        a.Queued + b.Queued,
+		AsksQueued:    a.AsksQueued + b.AsksQueued,
 		Duplicate:     a.Duplicate + b.Duplicate,
 		SkippedActive: a.SkippedActive + b.SkippedActive,
 		RunIDs:        append(append([]string{}, a.RunIDs...), b.RunIDs...),

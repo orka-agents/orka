@@ -150,6 +150,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidationEnvironme
 		strings.Contains(record.Summary, repositoryMonitorValidationEnvFailedSummary), nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorActiveNonAskWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, status string) (*store.WorkAction, error) {
+	cursor := ""
+	for {
+		actions, next, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Status: status, Limit: 50, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		for i := range actions {
+			if actions[i].DesiredAction != repositoryMonitorCommandIntentAsk {
+				return &actions[i], nil
+			}
+		}
+		if strings.TrimSpace(next) == "" || len(actions) == 0 {
+			return nil, nil
+		}
+		cursor = next
+	}
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
 	if label := repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels); label != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
 		return repositoryMonitorStatusFailure, repositoryMonitorBlockedDescription(item, label), nil
@@ -158,12 +177,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 		return repositoryMonitorStatusFailure, "The pull request is a draft.", nil
 	}
 	for _, phase := range store.RepositoryMonitorWorkActionActiveStatuses() {
-		actions, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Status: phase, Limit: 1})
+		action, err := r.repositoryMonitorActiveNonAskWorkAction(ctx, monitor, pr, phase)
 		if err != nil {
 			return "", "", err
 		}
-		if len(actions) > 0 {
-			return repositoryMonitorStatusPending, repositoryMonitorActiveActionDescription(actions[0]), nil
+		if action != nil {
+			return repositoryMonitorStatusPending, repositoryMonitorActiveActionDescription(*action), nil
 		}
 	}
 	if item.RepairState == repositoryMonitorRepairPhaseFailed {

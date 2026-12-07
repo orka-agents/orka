@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,10 +26,12 @@ const (
 	githubCommandEventSourceComment    = "github_comment"
 	githubWebhookUserTypeBot           = "Bot"
 	githubCommentCommandMaxCommandWord = 32
+	commandIntentAsk                   = "ask"
 	githubInstallationTokenPrefix      = "ghs_"
 )
 
 var repositoryMonitorCommentIntents = []string{
+	commandIntentAsk,
 	githubActionTriage,
 	githubActionResearch,
 	commandIntentPlan,
@@ -71,9 +74,6 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 	if payload.Issue == nil || payload.Comment.ID <= 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "GitHub issue_comment payload has no issue or comment")
 	}
-	if payload.Issue.PullRequest != nil {
-		return githubWebhookIgnored(c, "comment commands on pull requests are not supported")
-	}
 	if githubCommentFromBot(payload) {
 		return githubWebhookIgnored(c, "comment author is a bot")
 	}
@@ -102,12 +102,22 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 		if !ok {
 			continue
 		}
-		intent, ok := repositoryMonitorCommentIntent(monitor, parsed.Word)
-		if !ok {
-			ignoredReason = fmt.Sprintf("unknown comment command %q", parsed.Word)
-			continue
+		intent, recorded, err := h.recordedRepositoryMonitorCommentIntent(c, monitor, payload.Repository, payload.Comment.ID)
+		if err != nil {
+			return err
 		}
-		if !repositoryMonitorAcceptsCommandTarget(monitor, payload.Repository, target, intent) {
+		if !recorded {
+			intent, ok = repositoryMonitorCommentIntent(monitor, parsed.Word)
+			if !ok {
+				ignoredReason = fmt.Sprintf("unknown comment command %q", parsed.Word)
+				continue
+			}
+			if target.IsPR && intent != commandIntentAsk {
+				ignoredReason = fmt.Sprintf("comment command %q is not supported on pull requests", parsed.Word)
+				continue
+			}
+		}
+		if !repositoryMonitorAcceptsCommentTarget(monitor, payload.Repository, target, intent) {
 			continue
 		}
 		self, err := h.repositoryMonitorCommentFromMonitorIdentity(c.Context(), monitor, payload.Comment.User.Login)
@@ -170,6 +180,15 @@ func (h *Handlers) recordRepositoryMonitorCommentCommand(c fiber.Ctx, monitor *c
 	}
 	if command.Status != githubCommandStatusAccepted {
 		return result, h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command)
+	}
+	if command.Intent == commandIntentAsk {
+		if err := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: command.ID}); err != nil {
+			return result, err
+		}
+		if !duplicate {
+			result.AsksQueued++
+		}
+		return result, nil
 	}
 	run, queued, err := h.queueRepositoryMonitorCommandRunWithMetadata(c, monitor, command, target, metadata)
 	if err != nil {
@@ -252,7 +271,7 @@ func repositoryMonitorCommentIntent(monitor *corev1alpha1.RepositoryMonitor, wor
 	if len(commands) == 0 {
 		for _, intent := range repositoryMonitorCommentIntents {
 			if word == intent {
-				return intent, true
+				return intent, repositoryMonitorCommentIntentSupported(monitor, intent)
 			}
 		}
 		return "", false
@@ -260,14 +279,34 @@ func repositoryMonitorCommentIntent(monitor *corev1alpha1.RepositoryMonitor, wor
 	for _, command := range commands {
 		if strings.EqualFold(strings.TrimSpace(command.Name), word) {
 			intent := strings.TrimSpace(command.Intent)
-			return intent, repositoryMonitorCommentIntentSupported(intent)
+			return intent, repositoryMonitorCommentIntentSupported(monitor, intent)
 		}
 	}
 	return "", false
 }
 
-func repositoryMonitorCommentIntentSupported(intent string) bool {
-	return slices.Contains(repositoryMonitorCommentIntents, intent)
+func repositoryMonitorCommentIntentSupported(monitor *corev1alpha1.RepositoryMonitor, intent string) bool {
+	if !slices.Contains(repositoryMonitorCommentIntents, intent) {
+		return false
+	}
+	if intent == commandIntentAsk {
+		researcher := monitor.Spec.Agents.Researcher
+		return researcher != nil && strings.TrimSpace(researcher.Name) != ""
+	}
+	return true
+}
+
+func repositoryMonitorAcceptsCommentTarget(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, target githubLabelTarget, intent string) bool {
+	if intent != commandIntentAsk || !target.IsPR {
+		return repositoryMonitorAcceptsCommandTarget(monitor, repo, target, intent)
+	}
+	if monitor == nil || repositoryMonitorWebhookSuspended(monitor) || !repositoryMonitorWebhookRepositoryMatches(monitor, repo) {
+		return false
+	}
+	if strings.TrimSpace(target.State) != "" && !strings.EqualFold(strings.TrimSpace(target.State), "open") {
+		return false
+	}
+	return repositoryMonitorPullRequestsEnabled(monitor.Spec)
 }
 
 func repositoryMonitorCommentPermissionAllowed(monitor *corev1alpha1.RepositoryMonitor, permission string) bool {
@@ -284,6 +323,18 @@ func repositoryMonitorCommentPermissionAllowed(monitor *corev1alpha1.RepositoryM
 	}
 	policyAllowed := monitor.Spec.Policy.AllowedRepositoryPermissions
 	return len(policyAllowed) == 0 || repositoryMonitorPermissionInList(permission, policyAllowed)
+}
+
+func (h *Handlers) recordedRepositoryMonitorCommentIntent(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, commentID int64) (string, bool, error) {
+	commandID := repositoryMonitorCommandID(repositoryMonitorCommentCommandDedupeKey(monitor, repo, strconv.FormatInt(commentID, 10)))
+	existing, err := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, commandID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command: %v", err))
+	}
+	return existing.Intent, true, nil
 }
 
 func repositoryMonitorCommentCommandDedupeKey(monitor *corev1alpha1.RepositoryMonitor, repo githubWebhookRepository, commentID string) string {
