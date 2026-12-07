@@ -375,6 +375,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		requestKey := ""
 		if requestFresh {
 			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
+			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		taskName, created, err := r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark)
 		if err != nil {
@@ -1289,6 +1292,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision) (bool, error) {
 	if !decision.gated || !decision.admitted {
 		return false, nil
+	}
+	_, requested, err := r.repositoryMonitorRequestedReviewResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
+	if err != nil || !requested {
+		return false, err
 	}
 	state, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
 	return state.Failures > 0, err

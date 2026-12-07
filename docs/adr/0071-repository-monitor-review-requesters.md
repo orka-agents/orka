@@ -112,18 +112,25 @@ ask for another review.
   when a review label puts the pull request in full repair scope, and before
   review selection. A refused permission lookup for a repair label is reported
   without blocking a review that an ordinary review label admits.
-- A fresh request defers automatic repair so the requested review runs first.
-  When `review.requireGreenCI` would hold that review back, only a CI repair may
-  run, so a red head does not stall both.
+- A fresh request defers automatic repair that has not been queued, so the
+  requested review runs first. A repair already queued runs first, and the
+  request then reviews the repaired head. When `review.requireGreenCI` would
+  hold that review back, only a CI repair may run, so a red head does not stall
+  both.
 - Re-label: an admitted `labeled` event is a fresh request when it is newer than
   the start of the PR's last review and has not been consumed. The start is the
   creation time of the last review Task. The newest review record's time is used
   only when that Task no longer exists, because a record is written when the
   review finishes. A fresh request reviews the current head once, even if that
-  head is already reviewed or `trigger: open` would skip it. It also starts that
-  head's `review.maxFailedAttempts` count again. When a requested review of a
-  later head fails, `trigger: open` does not stop its retries; they follow
-  `review.failedAttemptBackoff` like any other failed review. Every gated review
+  head is already reviewed or `trigger: open` would skip it. Before its Task is
+  created, Orka records a `review_failures_reset` monitor event for that head,
+  which starts the head's `review.maxFailedAttempts` count again. Only that
+  event resets the count for a label request, and only for the head it names,
+  so consuming an older standing label or a request on another head leaves the
+  count alone. When the requested review of a later head fails, `trigger: open`
+  does not stop its retries while an admitted label stands; they follow
+  `review.failedAttemptBackoff` like any other failed review. A later head with
+  no such event stays skipped under `trigger: open`. Every gated review
   Orka starts records a `review_request_accepted` monitor event, written after the
   item records the review. The event's ID is derived from the admitted label event,
   so that label is consumed, the first label included. A cluster clock running

@@ -27,6 +27,7 @@ const (
 	repositoryMonitorSkipReasonRequesterNotAuthorized = "review_requester_not_authorized"
 	repositoryMonitorSkipReasonRequestersUnavailable  = "review_requesters_unavailable"
 	repositoryMonitorEventReviewRequestAccepted       = "review_request_accepted"
+	repositoryMonitorEventReviewFailuresReset         = "review_failures_reset"
 
 	repositoryMonitorReviewRequestersConditionType = "ReviewRequestersReady"
 	repositoryMonitorRequestersReasonReady         = "RequestersReadable"
@@ -773,6 +774,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 
 func repositoryMonitorReviewRequestEventID(monitor *corev1alpha1.RepositoryMonitor, number int64, request repositoryMonitorLabelRequest) string {
 	return "mevt-review-request-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d", monitor.UID, number, request.id))
+}
+
+func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
+	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+		ID:               "mevt-review-reset-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d|%s", monitor.UID, pr.Number, request.id, pr.HeadSHA)),
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		RunID:            runID,
+		ItemKind:         repositoryMonitorPullRequestKind,
+		ItemNumber:       pr.Number,
+		ItemSHA:          pr.HeadSHA,
+		EventType:        repositoryMonitorEventReviewFailuresReset,
+		Actor:            request.actor,
+		Summary:          fmt.Sprintf("Pull request #%d review failures reset by %s applying %q", pr.Number, request.actor, request.label),
+		MetadataJSON:     fmt.Sprintf(`{"label":%q,"githubEventID":%d}`, request.label, request.id),
+	})
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
 }
 
 func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {

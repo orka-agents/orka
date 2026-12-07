@@ -179,26 +179,73 @@ func TestRepositoryMonitorReviewRequestersFreshRequestRestartsAnExhaustedHead(t 
 		t.Fatalf("review tasks = %d, want 1: a fresh admitted re-label reviews an exhausted head once more", created)
 	}
 	h.seedReviewRecord("failed-after-request", "head7", repositoryMonitorReviewVerdictFailed, time.Now().Add(time.Second))
-	state, err := h.reconciler.repositoryMonitorReviewFailureStateFor(h.ctx, h.monitor, 7, "head7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Failures != 1 || state.exhausted() {
-		t.Fatalf("failure state = %+v, want the count restarted at the accepted request", state)
+	if state := h.failureState("head7"); state.Failures != 1 || state.exhausted() {
+		t.Fatalf("failure state = %+v, want the count restarted at the fresh request", state)
 	}
 }
 
+func (h *repositoryMonitorRequestersHarness) seedMonitorEvent(id, eventType, head string, at time.Time) {
+	h.t.Helper()
+	if err := h.store.CreateMonitorEvent(h.ctx, &store.MonitorEvent{
+		ID: id, MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, RunID: "seed",
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: 7, ItemSHA: head, EventType: eventType, CreatedAt: at,
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *repositoryMonitorRequestersHarness) failureState(head string) repositoryMonitorReviewFailureState {
+	h.t.Helper()
+	state, err := h.reconciler.repositoryMonitorReviewFailureStateFor(h.ctx, h.monitor, 7, head)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return state
+}
+
 func TestRepositoryMonitorReviewRequestersFailedRequestedReviewOfALaterHeadIsRetried(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested bool
+		want      int
+	}{
+		{name: "label-requested failure is retried", requested: true, want: 1},
+		{name: "failure without a request for that head stays under trigger open", want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", now.Add(-30*time.Minute))
+			h := newRepositoryMonitorRequestersHarness(t, "later-head-retry", github, func(m *corev1alpha1.RepositoryMonitor) {
+				m.Spec.Review.Trigger = "open"
+			})
+			h.seedReviewRecord("passed-6", "head6", repositoryMonitorReviewVerdictPassed, now.Add(-time.Hour))
+			if tc.requested {
+				h.seedMonitorEvent("reset-7", repositoryMonitorEventReviewFailuresReset, "head7", now.Add(-20*time.Minute))
+			}
+			h.seedReviewRecord("failed-7", "head7", repositoryMonitorReviewVerdictFailed, now.Add(-10*time.Minute))
+			h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "failed-7", LastVerdict: repositoryMonitorReviewVerdictFailed})
+			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != tc.want {
+				t.Fatalf("review tasks = %d, want %d", created, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersFailureResetIsScopedToARequestedHead(t *testing.T) {
 	now := time.Now()
-	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", now.Add(-30*time.Minute))
-	h := newRepositoryMonitorRequestersHarness(t, "later-head-retry", github, func(m *corev1alpha1.RepositoryMonitor) {
-		m.Spec.Review.Trigger = "open"
-	})
-	h.seedReviewRecord("passed-6", "head6", repositoryMonitorReviewVerdictPassed, now.Add(-time.Hour))
-	h.seedReviewRecord("failed-7", "head7", repositoryMonitorReviewVerdictFailed, now.Add(-10*time.Minute))
-	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "failed-7", LastVerdict: repositoryMonitorReviewVerdictFailed})
-	if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != 1 {
-		t.Fatalf("review tasks = %d, want 1: a failed requested review of a later head is retried after its backoff", created)
+	github := &repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}
+	h := newRepositoryMonitorRequestersHarness(t, "reset-scope", github, nil)
+	for i := range 3 {
+		h.seedReviewRecord(fmt.Sprintf("failed-%d", i), "head7", repositoryMonitorReviewVerdictFailed, now.Add(time.Duration(i-60)*time.Minute))
+	}
+	h.seedMonitorEvent("reset-8", repositoryMonitorEventReviewFailuresReset, "head8", now.Add(-30*time.Minute))
+	h.seedMonitorEvent("accepted-7", repositoryMonitorEventReviewRequestAccepted, "head7", now.Add(-20*time.Minute))
+	if state := h.failureState("head7"); !state.exhausted() {
+		t.Fatalf("failure state = %+v, want head7 still exhausted: neither another head's reset nor a consumed label resets it", state)
+	}
+	h.seedMonitorEvent("reset-7", repositoryMonitorEventReviewFailuresReset, "head7", now.Add(-10*time.Minute))
+	if state := h.failureState("head7"); state.Failures != 0 {
+		t.Fatalf("failure state = %+v, want the count restarted by the reset for head7", state)
 	}
 }
 
