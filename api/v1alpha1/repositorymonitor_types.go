@@ -600,6 +600,37 @@ type RepositoryMonitorRepairSpec struct {
 	// +kubebuilder:default=merge
 	// +optional
 	UpdateBranchStrategy string `json:"updateBranchStrategy,omitempty"`
+
+	// Settle makes automatic repair wait for a pull request head to settle
+	// and then repair findings, external threads and broken CI in one round.
+	// Unset, or with maxWait 0, repairs and reviews act on whatever has
+	// arrived, as before. Commands sent through the API skip settling.
+	// +optional
+	Settle *RepositoryMonitorRepairSettleSpec `json:"settle,omitempty"`
+}
+
+// RepositoryMonitorRepairSettleSpec configures when a pull request head has
+// settled. A head is settled when no new head has been pushed for QuietPeriod,
+// every check run and commit status on it has completed (not counting the
+// monitor's own readiness status), and every login in
+// spec.repair.externalComments.allowedBots has submitted a review on it or
+// ReviewerGrace has passed since the push. A head is also settled once MaxWait
+// has passed since the push, and Orka then goes ahead with whatever has
+// arrived. Reviews wait for the quiet period and reviewer grace, not for CI.
+type RepositoryMonitorRepairSettleSpec struct {
+	// QuietPeriod is how long a head must go without a new push. Defaults to 2m.
+	// +optional
+	QuietPeriod *metav1.Duration `json:"quietPeriod,omitempty"`
+
+	// ReviewerGrace is how long after a push Orka waits for the allowlisted
+	// review bots to review the head. Defaults to 10m.
+	// +optional
+	ReviewerGrace *metav1.Duration `json:"reviewerGrace,omitempty"`
+
+	// MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+	// settling off.
+	// +optional
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
 // RepositoryMonitorRepairExternalCommentsSpec configures trust-gated ingestion

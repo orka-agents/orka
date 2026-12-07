@@ -499,6 +499,29 @@ spec:
 - After the repair commit is verified (`VerifiedExact`), Orka posts an idempotent reply referencing the pushed commit SHA on each addressed thread, and resolves threads only when allowed (`resolveBots` for allowlisted bots, `resolveOnFix` for human reviewers).
 - For immediate pickup without waiting for the polling interval, also subscribe your GitHub webhook to `Pull request reviews` (`pull_request_review`) and `Pull request review comments` (`pull_request_review_comment`) events.
 
+### Let a head settle before repair
+
+By default Orka acts on whatever has arrived at each poll, so a `fix` repair can start while checks are still running, and findings and CI failures go to separate repair rounds. Set `spec.repair.settle` to wait for the head to settle and then repair everything in one round:
+
+```yaml
+spec:
+  repair:
+    enabled: true
+    settle:
+      quietPeriod: 2m
+      reviewerGrace: 10m
+      maxWait: 45m
+```
+
+A head is settled when no new head has been pushed for `quietPeriod`, every check run and commit status on it has completed (the monitor's own readiness status never counts), and every login in `spec.repair.externalComments.allowedBots` has submitted a review on it or `reviewerGrace` has passed since the push. A head is also settled once `maxWait` has passed since the push, and Orka then goes ahead with whatever has arrived; checks still running are listed as `pendingChecks` in the repair prompt. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off.
+
+- Reviews wait for the quiet period and the reviewer grace, not for CI.
+- A settled head with review findings or unresolved external threads gets one `fix` repair whose prompt also carries the checks the pull request broke. `fix_ci` alone is used only when there are no findings or threads. `update_branch` still comes first and is not delayed.
+- While a head settles, the item's skip reason is `settling`, the readiness status description says what it waits for (for example "Waiting for 3 checks and 1 reviewer"), and an `item_skipped` event records the earliest deadline. The controller queues a run for that deadline, so a setup that relies on webhooks never waits for an event that may not come.
+- The push time comes from GitHub's own timestamps: the earliest check suite on the head, or a force-push event on the pull request timeline when the head has no check suite. When GitHub reports neither, Orka falls back to the head commit's date only if it is within the last `maxWait`, so a commit date can shorten a wait but never extend it; with no usable time, for example a repository without CI, Orka acts as it does without settling. A timestamp in the future counts as now.
+- Settling applies only to pull requests in the repair scope (all pull requests, or those with `repair.includeLabels` or `repair.ciOnlyLabels`). Once a head is past `maxWait`, deciding whether to act on it makes no extra GitHub reads; building a repair prompt still reads the checks so it can list the ones still running.
+- `fix`, `fix_ci` and `review` commands sent through the API run straight away.
+
 ### Clean-room rebase for `update_branch`
 
 By default, `update_branch` calls GitHub's `PUT /pulls/{number}/update-branch` endpoint (`spec.repair.updateBranchStrategy: merge`). For repositories that require linear history without merge commits, set `spec.repair.updateBranchStrategy: rebase`:
