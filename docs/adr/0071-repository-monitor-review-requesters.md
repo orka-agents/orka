@@ -122,17 +122,19 @@ ask for another review.
   creation time of the last review Task. The newest review record's time is used
   only when that Task no longer exists, because a record is written when the
   review finishes. A fresh request reviews the current head once, even if that
-  head is already reviewed or `trigger: open` would skip it. Before its Task is
-  created, Orka records a `review_failures_reset` monitor event for that head,
-  which starts the head's `review.maxFailedAttempts` count again. Only that
-  event resets the count for a label request, and only for the head it names,
-  so consuming an older standing label or a request on another head leaves the
-  count alone. When the requested review of a later head fails, `trigger: open`
-  does not stop its retries while an admitted label stands; they follow
-  `review.failedAttemptBackoff` like any other failed review. A later head with
-  no such event stays skipped under `trigger: open`. Every gated review
-  Orka starts records a `review_request_accepted` monitor event, written after the
-  item records the review. The event's ID is derived from the admitted label event,
+  head is already reviewed or `trigger: open` would skip it. Once its Task is
+  created or recovered, Orka records a `review_failures_reset` monitor event for
+  that head, dated at the Task's creation, which starts the head's
+  `review.maxFailedAttempts` count again. A request whose Task was never created
+  resets nothing. Only that event resets the count for a label request, and only
+  for the head it names, so consuming an older standing label or a request on
+  another head leaves the count alone. When the requested review of a later head
+  fails, `trigger: open` does not stop its retries while an admitted label
+  stands; they follow `review.failedAttemptBackoff` like any other failed review.
+  A later head with no such event stays skipped under `trigger: open`. Every
+  gated review Orka starts records a `review_request_accepted` monitor event,
+  written after the item records the review. The event's ID is derived from the
+  admitted label event,
   so that label is consumed, the first label included. A cluster clock running
   behind GitHub therefore cannot make the label that caused a review look like a
   new request. Labels that predate the last review do not trigger anything, so

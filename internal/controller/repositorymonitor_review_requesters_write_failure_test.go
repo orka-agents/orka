@@ -58,4 +58,11 @@ func TestRepositoryMonitorReviewRequestersKeepTheRequestWhenTheItemWriteFails(t 
 	if err != nil || len(events) != 1 {
 		t.Fatalf("accepted review requests = %+v err=%v, want one after recovery", events, err)
 	}
+	resets, _, err := h.store.ListMonitorEvents(h.ctx, store.MonitorEventFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, EventType: repositoryMonitorEventReviewFailuresReset, Limit: 5})
+	if err != nil || len(resets) != 1 || resets[0].ItemSHA != "head7" {
+		t.Fatalf("failure resets = %+v err=%v, want one for head7 across the failed write and the recovery", resets, err)
+	}
+	if created := tasks.Items[0].CreationTimestamp; !created.IsZero() && !resets[0].CreatedAt.Equal(created.UTC()) {
+		t.Fatalf("failure reset at %s, want the requested Task's creation time %s", resets[0].CreatedAt, created.UTC())
+	}
 }

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func (h *repositoryMonitorRequestersHarness) seedItem(item store.MonitorItem) {
@@ -179,7 +182,7 @@ func TestRepositoryMonitorReviewRequestersFreshRequestRestartsAnExhaustedHead(t 
 		t.Fatalf("review tasks = %d, want 1: a fresh admitted re-label reviews an exhausted head once more", created)
 	}
 	h.seedReviewRecord("failed-after-request", "head7", repositoryMonitorReviewVerdictFailed, time.Now().Add(time.Second))
-	if state := h.failureState("head7"); state.Failures != 1 || state.exhausted() {
+	if state := h.failureState(); state.Failures != 1 || state.exhausted() {
 		t.Fatalf("failure state = %+v, want the count restarted at the fresh request", state)
 	}
 }
@@ -194,13 +197,47 @@ func (h *repositoryMonitorRequestersHarness) seedMonitorEvent(id, eventType, hea
 	}
 }
 
-func (h *repositoryMonitorRequestersHarness) failureState(head string) repositoryMonitorReviewFailureState {
+func (h *repositoryMonitorRequestersHarness) failureState() repositoryMonitorReviewFailureState {
 	h.t.Helper()
-	state, err := h.reconciler.repositoryMonitorReviewFailureStateFor(h.ctx, h.monitor, 7, head)
+	state, err := h.reconciler.repositoryMonitorReviewFailureStateFor(h.ctx, h.monitor, 7, "head7")
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	return state
+}
+
+func TestRepositoryMonitorReviewRequestersRequestThatNeverQueuesKeepsTheFailureCount(t *testing.T) {
+	now := time.Now()
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", now.Add(-10*time.Minute))
+	h := newRepositoryMonitorRequestersHarness(t, "never-queued", github, nil)
+	for i := range 3 {
+		h.seedReviewRecord(fmt.Sprintf("failed-%d", i), "head7", repositoryMonitorReviewVerdictFailed, now.Add(time.Duration(i-120)*time.Minute))
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "failed-2", LastVerdict: repositoryMonitorReviewVerdictFailed})
+	working := h.reconciler.Client
+	h.reconciler.Client = interceptor.NewClient(working.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1alpha1.Task); ok {
+				return errors.New("task create refused")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	run := repositoryMonitorRequestersPollRun("refused")
+	run.MonitorNamespace, run.MonitorName = h.monitor.Namespace, h.monitor.Name
+	if _, _, _, err := h.reconciler.processPullRequestInventoryRun(h.ctx, h.monitor, run, "orka-agents", "orka"); err == nil {
+		t.Fatal("processPullRequestInventoryRun() error = nil, want the refused Task create")
+	}
+	if state := h.failureState(); !state.exhausted() {
+		t.Fatalf("failure state = %+v, want head7 still exhausted when the requested review never queued", state)
+	}
+	h.reconciler.Client = working
+	if created := h.run(repositoryMonitorRequestersPollRun("retry")); created != 1 {
+		t.Fatalf("review tasks = %d, want 1 once the Task can be created", created)
+	}
+	if state := h.failureState(); state.Failures != 0 {
+		t.Fatalf("failure state = %+v, want the count restarted once the requested review queued", state)
+	}
 }
 
 func TestRepositoryMonitorReviewRequestersFailedRequestedReviewOfALaterHeadIsRetried(t *testing.T) {
@@ -240,11 +277,11 @@ func TestRepositoryMonitorReviewRequestersFailureResetIsScopedToARequestedHead(t
 	}
 	h.seedMonitorEvent("reset-8", repositoryMonitorEventReviewFailuresReset, "head8", now.Add(-30*time.Minute))
 	h.seedMonitorEvent("accepted-7", repositoryMonitorEventReviewRequestAccepted, "head7", now.Add(-20*time.Minute))
-	if state := h.failureState("head7"); !state.exhausted() {
+	if state := h.failureState(); !state.exhausted() {
 		t.Fatalf("failure state = %+v, want head7 still exhausted: neither another head's reset nor a consumed label resets it", state)
 	}
 	h.seedMonitorEvent("reset-7", repositoryMonitorEventReviewFailuresReset, "head7", now.Add(-10*time.Minute))
-	if state := h.failureState("head7"); state.Failures != 0 {
+	if state := h.failureState(); state.Failures != 0 {
 		t.Fatalf("failure state = %+v, want the count restarted by the reset for head7", state)
 	}
 }

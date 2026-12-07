@@ -375,13 +375,16 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		requestKey := ""
 		if requestFresh {
 			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
-			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy); err != nil {
-				return selected, createdTasks, skipped, err
-			}
 		}
-		taskName, created, err := r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark)
+		var taskCreatedAt time.Time
+		taskName, created, err := r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt)
 		if err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		if requestFresh && !taskCreatedAt.IsZero() {
+			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy, taskName, taskCreatedAt); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		if created {
 			createdTasks++
@@ -497,10 +500,10 @@ func repositoryMonitorRunCoversFullInventory(run *store.MonitorRun) bool {
 }
 
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest) (string, bool, error) {
-	return r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, "", 0)
+	return r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, "", 0, nil)
 }
 
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64) (string, bool, error) {
+func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, createdAt *time.Time) (string, bool, error) {
 	taskName := repositoryMonitorReviewTaskName(monitor, run, pr)
 	if requestKey != "" {
 		requestRun := *run
@@ -509,6 +512,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		var existing corev1alpha1.Task
 		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &existing)
 		if err == nil {
+			repositoryMonitorNoteTaskCreatedAt(createdAt, &existing)
 			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, owner+"/"+repository, pr, requestKey, &existing)
 		}
 		if !apierrors.IsNotFound(err) {
@@ -611,6 +615,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 				return "", false, getErr
 			}
 			if requestKey != "" {
+				repositoryMonitorNoteTaskCreatedAt(createdAt, &existing)
 				return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, &existing)
 			}
 			if bindingErr := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, task, monitor, run, owner, repository, pr, plan); bindingErr != nil {
@@ -620,7 +625,17 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		}
 		return "", false, err
 	}
+	if createdAt != nil {
+		*createdAt = time.Now().UTC()
+		repositoryMonitorNoteTaskCreatedAt(createdAt, task)
+	}
 	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+}
+
+func repositoryMonitorNoteTaskCreatedAt(createdAt *time.Time, task *corev1alpha1.Task) {
+	if createdAt != nil && !task.CreationTimestamp.IsZero() {
+		*createdAt = task.CreationTimestamp.UTC()
+	}
 }
 
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task) error {

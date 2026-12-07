@@ -776,7 +776,7 @@ func repositoryMonitorReviewRequestEventID(monitor *corev1alpha1.RepositoryMonit
 	return "mevt-review-request-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d", monitor.UID, number, request.id))
 }
 
-func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
+func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest, taskName string, taskCreatedAt time.Time) error {
 	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
 		ID:               "mevt-review-reset-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d|%s", monitor.UID, pr.Number, request.id, pr.HeadSHA)),
 		MonitorNamespace: monitor.Namespace,
@@ -788,7 +788,8 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx c
 		EventType:        repositoryMonitorEventReviewFailuresReset,
 		Actor:            request.actor,
 		Summary:          fmt.Sprintf("Pull request #%d review failures reset by %s applying %q", pr.Number, request.actor, request.label),
-		MetadataJSON:     fmt.Sprintf(`{"label":%q,"githubEventID":%d}`, request.label, request.id),
+		MetadataJSON:     fmt.Sprintf(`{"label":%q,"githubEventID":%d,"taskName":%q}`, request.label, request.id, taskName),
+		CreatedAt:        taskCreatedAt,
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return nil
