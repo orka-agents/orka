@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -56,20 +57,30 @@ func (d *ACPDispatcher) settleProviderProxyIncompatibleTask(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) {
+	refusedBefore := attempt.ExecutionState == store.PromptExecutionFailed &&
+		attempt.TerminalReason == string(acpInvalidRuntimeProfileReason) && attempt.OutcomeMarker == message
+	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) && (task.Spec.SessionRef == nil || !refusedBefore) {
 		return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
 	}
-	if !acpTaskExecutionBeforeSubmission(corev1alpha1.TaskExecutionState(attempt.ExecutionState)) {
+	if !refusedBefore && !acpTaskExecutionBeforeSubmission(corev1alpha1.TaskExecutionState(attempt.ExecutionState)) {
 		return fmt.Errorf("%w: prompt attempt %s is past pre-admission", store.ErrConflict, attemptID)
 	}
-	_, complete, err := d.prepareReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	recoveredSession, complete, err := d.prepareReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
 	if err != nil || !complete {
 		return err
 	}
 	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "provider-proxy-incompatible", acpInvalidRuntimeProfileReason, message); err != nil {
 		return err
 	}
-	return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+	if task.Spec.SessionRef == nil {
+		return d.projectProviderProxyAdmissionFailure(ctx, task, fence)
+	}
+	if err := d.failTaskBeforeRuntimeAdmission(
+		ctx, task, attemptID, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpInvalidRuntimeProfileReason, message,
+	); err != nil {
+		return err
+	}
+	return d.finalizeRecoveredTaskSessionAfterTerminal(ctx, task, fence, recoveredSession, errors.New(message))
 }
 
 func (d *ACPDispatcher) projectProviderProxyAdmissionFailure(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {
