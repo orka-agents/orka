@@ -180,7 +180,16 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	}
 	var counterevidenceChecks []string
 	if trimmed := bytes.TrimSpace(raw.CounterevidenceChecks); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := json.Unmarshal(trimmed, &counterevidenceChecks); err != nil {
+		var items []*string
+		if err := json.Unmarshal(trimmed, &items); err == nil {
+			counterevidenceChecks = make([]string, 0, len(items))
+			for _, item := range items {
+				if item == nil {
+					return fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+				}
+				counterevidenceChecks = append(counterevidenceChecks, *item)
+			}
+		} else {
 			var single string
 			if singleErr := json.Unmarshal(trimmed, &single); singleErr != nil {
 				return fmt.Errorf("validation.counterevidence_checked must be a list of strings")

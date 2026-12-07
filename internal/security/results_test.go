@@ -721,7 +721,7 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 		t.Fatalf("ParseValidationResult(nul hop path) error = %v, want invalid text error", err)
 	}
 
-	for _, malformed := range []string{`{"guard":"none"}`, `42`, `[{"guard":"none"}]`} {
+	for _, malformed := range []string{`{"guard":"none"}`, `42`, `[{"guard":"none"}]`, `[null]`, `["checked guard", null]`} {
 		rawBad := strings.Replace(
 			string(mustMarshalSecurityResult(t, validEnvelope)),
 			`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
