@@ -232,6 +232,9 @@ func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t
 			if !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/5005") {
 				t.Fatalf("patched %q, want the adopted comment", f.github.patchPaths[0])
 			}
+			if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" || got.GitHubURL == "" {
+				t.Fatalf("original create row = (%q, %q, %q), want succeeded with the adopted ID and URL", got.Status, got.ExternalID, got.GitHubURL)
+			}
 			current, err := f.db.GetMonitorItem(t.Context(), f.monitor.Namespace, f.monitor.Name, item.Kind, item.ItemKey)
 			if err != nil {
 				t.Fatal(err)
@@ -434,11 +437,56 @@ func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t 
 	if f.github.posts != 0 {
 		t.Fatalf("posted %d status comments for a later action record, want the existing comment patched", f.github.posts)
 	}
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" || got.GitHubURL == "" {
+		t.Fatalf("original create row = (%q, %q, %q), want succeeded with the adopted ID and URL", got.Status, got.ExternalID, got.GitHubURL)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentAdoptionLeavesInFlightCreateAlone(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-in-flight-sibling")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	now := time.Now()
+	inFlight := abandonedMutation("ghmut-live-attempt", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item)
+	inFlight.PendingAt = &now
+	f.seedMutation(t, inFlight)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if got := f.mutation(t, "ghmut-live-attempt"); got.Status != repositoryMonitorAutomergeStateStarted {
+		t.Fatalf("in-flight create row status = %q, want it left started", got.Status)
+	}
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseSucceeded {
+		t.Fatalf("abandoned create row status = %q, want succeeded", got.Status)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentAdoptionPersistsIDWhenUpdateFails(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "adopt-update-fails")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedUnsettledCreate(t, item)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+	f.github.patchStatus = http.StatusInternalServerError
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
+		t.Fatal("upsert succeeded despite a failed update")
+	}
+	f.github.patchStatus = 0
+	retryItem := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, retryItem, record); err != nil {
+		t.Fatalf("retry upsert error = %v", err)
+	}
+	if f.github.posts != 0 {
+		t.Fatalf("posted %d status comments after a failed update of an adopted comment, want 0", f.github.posts)
+	}
 }
 
 func TestRepositoryMonitorStatusCommentAdoptedCommentGoneStopsAfterOneRecreate(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "adopted-gone")
-	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
 	f.seedUnsettledCreate(t, item)
 	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
 	f.github.patchStatus = http.StatusNotFound
@@ -448,6 +496,12 @@ func TestRepositoryMonitorStatusCommentAdoptedCommentGoneStopsAfterOneRecreate(t
 	}
 	if f.github.lookups != 1 || f.github.patches != 1 || f.github.posts != 1 {
 		t.Fatalf("lookups = %d, patches = %d, posts = %d, want 1, 1, 1", f.github.lookups, f.github.patches, f.github.posts)
+	}
+	if item.StatusCommentID != "7001" {
+		t.Fatalf("status comment ID = %q, want the recreated comment 7001 and not the adopted deleted one", item.StatusCommentID)
+	}
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.ExternalID != "5005" || got.Status != repositoryMonitorRunPhaseSucceeded {
+		t.Fatalf("original create row = (%q, %q), want settled with the adopted ID", got.Status, got.ExternalID)
 	}
 }
 

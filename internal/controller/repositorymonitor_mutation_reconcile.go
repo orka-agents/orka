@@ -130,7 +130,7 @@ func (r *RepositoryMonitorReconciler) findOwnedIssueComment(ctx context.Context,
 	return comment, repositoryMonitorSafeLookupError(err)
 }
 
-type repositoryMonitorSkipStatusAdoptionKey struct{}
+type repositoryMonitorRecreateStatusCommentKey struct{}
 
 var errRepositoryMonitorLookupTransient = errors.New("GitHub marker lookup failed transiently")
 
