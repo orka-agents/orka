@@ -41,6 +41,7 @@ import (
 )
 
 func TestRepositoryMonitorValidationShellWrapperSuppressesOutputWithoutBreakingCommand(t *testing.T) {
+	t.Parallel()
 	payload := `printf visible; printf hidden >&2`
 	if gorruntime.GOOS == "linux" {
 		payload += `; printf parent-stdout >"/proc/$PPID/fd/1"; printf parent-stderr >"/proc/$PPID/fd/2"`
@@ -77,6 +78,7 @@ func TestRepositoryMonitorValidationShellWrapperSuppressesOutputWithoutBreakingC
 }
 
 func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	task.Annotations[labels.AnnotationTransactionTokenSecret] = "injected-token-secret"
 	job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
@@ -93,6 +95,7 @@ func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationJobRequiresTaskUIDForProcessIsolation(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	task.UID = ""
 	if _, err := setupJobBuilder().Build(context.Background(), task, nil, nil); err == nil || !strings.Contains(err.Error(), "task UID is required") {
@@ -101,6 +104,7 @@ func TestRepositoryMonitorValidationJobRequiresTaskUIDForProcessIsolation(t *tes
 }
 
 func TestRepositoryMonitorValidationRunAsUserIsTaskScoped(t *testing.T) {
+	t.Parallel()
 	first := repositoryMonitorValidationRuntimeTask()
 	second := repositoryMonitorValidationRuntimeTask()
 	second.UID = types.UID("different-validation-task-uid")
@@ -322,6 +326,7 @@ func assertRepositoryMonitorValidationOutputAndStorage(t *testing.T, job *batchv
 }
 
 func TestRepositoryMonitorValidationUsesDurableProvenanceAfterMetadataMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
@@ -351,6 +356,7 @@ func TestRepositoryMonitorValidationUsesDurableProvenanceAfterMetadataMutation(t
 }
 
 func TestRepositoryMonitorValidationBoundOwnerReadErrorsRemainRetryable(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"monitor", "review-task"} {
 		t.Run(target, func(t *testing.T) {
 			ctx := context.Background()
@@ -395,6 +401,7 @@ func TestRepositoryMonitorValidationBoundOwnerReadErrorsRemainRetryable(t *testi
 }
 
 func TestRepositoryMonitorValidationHeuristicLookupErrorRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingErr := errors.New("validation binding store unavailable")
 	task := &corev1alpha1.Task{
@@ -433,6 +440,7 @@ func TestRepositoryMonitorValidationHeuristicLookupErrorRemainsRetryable(t *test
 }
 
 func TestRepositoryMonitorValidationBypassesNamespaceTaskLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-namespace-limit")
@@ -461,6 +469,7 @@ func TestRepositoryMonitorValidationBypassesNamespaceTaskLimit(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingErr := errors.New("validation binding store unavailable")
 	task := &corev1alpha1.Task{
@@ -511,6 +520,7 @@ func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompl
 }
 
 func TestRepositoryMonitorValidationDeletionWaitsForForegroundJobCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
@@ -537,6 +547,7 @@ func TestRepositoryMonitorValidationDeletionWaitsForForegroundJobCleanup(t *test
 }
 
 func TestRepositoryMonitorValidationResultCollectionSuppressesOutput(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	resultStore := &repositoryMonitorValidationResultStoreProbe{}
 	reconciler := &TaskReconciler{ResultStore: resultStore}
@@ -570,6 +581,7 @@ func (s *repositoryMonitorValidationResultStoreProbe) DeleteResult(context.Conte
 }
 
 func TestRepositoryMonitorValidationJobRequiresExactOwnerAndSpec(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	builder := setupJobBuilder()
@@ -626,6 +638,7 @@ func TestRepositoryMonitorValidationJobRequiresExactOwnerAndSpec(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	expected, err := setupJobBuilder().BuildWithOptions(context.Background(), task, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true})
@@ -676,6 +689,7 @@ func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing
 }
 
 func TestRepositoryMonitorValidationPodRequiresExactJobOwnerAndSpec(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, setupJobBuilder())
@@ -764,6 +778,7 @@ func TestRepositoryMonitorValidationPodRequiresExactJobOwnerAndSpec(t *testing.T
 }
 
 func TestRepositoryMonitorValidationConfinementLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-confinement")
@@ -862,6 +877,7 @@ func TestRepositoryMonitorValidationConfinementLifecycle(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name              string
 		workerFailed      bool

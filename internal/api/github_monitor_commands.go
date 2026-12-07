@@ -82,7 +82,7 @@ func (h *Handlers) handleRepositoryMonitorLabelCommand(c fiber.Ctx, body []byte,
 		}
 		result.CommandIDs = append(result.CommandIDs, command.ID)
 		if command.Status != githubCommandStatusAccepted {
-			if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command, ""); err != nil {
+			if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, command); err != nil {
 				return result, true, err
 			}
 			if err := h.ensureRepositoryMonitorCommandLabelConsumed(c, monitor, command, payload, target); err != nil {
@@ -662,8 +662,8 @@ func slicesSortStringsFold(values []string) {
 
 func osGetenv(key string) string { return strings.TrimSpace(os.Getenv(key)) }
 
-func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, runID string) error {
-	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, runID, nil)
+func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
+	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, "", nil)
 }
 
 //nolint:gocyclo // Durable command/action coalescing keeps each terminal and race outcome explicit.
@@ -700,6 +700,9 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	}
 	id := store.RepositoryMonitorWorkActionID(command.ID, desiredAction)
 	if existing, err := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id); err == nil {
+		if repositoryMonitorCommandRecordingWasInterrupted(existing) {
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCompleted && existing.Phase == "coalesced" {
 			command.Status = githubCommandStatusCompleted
 			command.Error = store.RepositoryMonitorCoalescedCommandError(existing.DependsOnActionID)
@@ -736,12 +739,7 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	snapshot := command.IssueSnapshotDigest
-	if command.Intent == commandIntentAsk {
-		digest, _ := extra[controller.RepositoryMonitorCommandContextDigestMetadataKey].(string)
-		snapshot += "|ask:" + digest
-	}
-	dedupe := store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, command.Kind, command.Number, command.HeadSHA, snapshot, desiredAction)
+	dedupe := repositoryMonitorCommandContextDedupeKey(store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, command.Kind, command.Number, command.HeadSHA, command.IssueSnapshotDigest, desiredAction), extra)
 	if command.Status == githubCommandStatusAccepted && desiredAction != commandIntentStop && desiredAction != commandIntentResume {
 		candidate, err := h.repositoryMonitorActiveWorkActionByDedupe(ctx, monitor, dedupe)
 		if err != nil {
@@ -780,8 +778,11 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 		CreatedAt:            command.CreatedAt,
 		CompletedAt:          completedAt,
 	}); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if store.IsDuplicateCreate(err) {
 			existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
+			if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
+				return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			}
 			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
 				return nil
 			}
@@ -818,6 +819,9 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	action := &store.WorkAction{ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: command.ID, MonitorGeneration: monitor.Generation, TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: command.HeadSHA, TargetSnapshotDigest: command.IssueSnapshotDigest, Intent: command.Intent, DesiredAction: desiredAction, DependsOnActionID: candidate.ID, DedupeKey: dedupe, IdempotencyKey: command.IdempotencyKey, Status: store.RepositoryMonitorWorkActionStatusCompleted, Phase: "coalesced", MetadataJSON: string(metadata), CreatedAt: command.CreatedAt, CompletedAt: &now}
 	if err := h.repositoryMonitorStore.CreateWorkAction(ctx, action); err != nil {
 		existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
+		if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+		}
 		if getErr != nil || existing.DependsOnActionID != candidate.ID || existing.Status != store.RepositoryMonitorWorkActionStatusCompleted {
 			return err
 		}
@@ -825,6 +829,16 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	metrics.RecordRepositoryMonitorWorkAction(desiredAction, store.RepositoryMonitorWorkActionStatusCompleted)
 	command.Status = githubCommandStatusCompleted
 	command.Error = store.RepositoryMonitorCoalescedCommandError(candidate.ID)
+	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+}
+
+func repositoryMonitorCommandRecordingWasInterrupted(action *store.WorkAction) bool {
+	return action.Status == store.RepositoryMonitorWorkActionStatusFailed && action.BlockedReason == controller.RepositoryMonitorCommandRecordingInterrupted
+}
+
+func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, command *store.CommandEvent) error {
+	command.Status = githubCommandStatusRejected
+	command.Error = controller.RepositoryMonitorCommandRecordingInterrupted
 	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
 }
 
@@ -863,7 +877,7 @@ func (h *Handlers) recordRepositoryMonitorGitHubMutation(ctx context.Context, mo
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := h.repositoryMonitorStore.CreateGitHubMutationRecord(ctx, record); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+	if err := h.repositoryMonitorStore.CreateGitHubMutationRecord(ctx, record); err != nil && !store.IsDuplicateCreate(err) {
 		return err
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)

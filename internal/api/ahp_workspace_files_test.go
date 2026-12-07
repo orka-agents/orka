@@ -23,6 +23,7 @@ import (
 )
 
 func TestAHPWorkspacePath(t *testing.T) {
+	t.Parallel()
 	for uri, want := range map[string]string{
 		"file:///workspace/src/a/b/README.md": "/workspace/src/a/b/README.md",
 		"file:///workspace":                   "/workspace",
@@ -39,6 +40,7 @@ func TestAHPWorkspacePath(t *testing.T) {
 }
 
 func TestAHPWorkspaceReadsStayInTheWorkspace(t *testing.T) {
+	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	root, outside := filepath.Join(base, "workspace"), filepath.Join(base, "tmp")
@@ -67,6 +69,7 @@ func TestAHPWorkspaceReadsStayInTheWorkspace(t *testing.T) {
 }
 
 func TestAHPMatchAny(t *testing.T) {
+	t.Parallel()
 	require.True(t, ahpMatchAny([]string{".github/app.yml"}, ".github/app.yml"))
 	require.True(t, ahpMatchAny([]string{"pkg"}, "pkg/a.go"))
 	require.True(t, ahpMatchAny([]string{"*.go"}, "a.go"))
@@ -89,6 +92,7 @@ func TestAHPMatchAny(t *testing.T) {
 }
 
 func TestAHPResolveSessionConfig(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	c := env.connect("alice")
 	env.setUpSession(c, "manual")
@@ -109,6 +113,7 @@ func TestAHPResolveSessionConfig(t *testing.T) {
 }
 
 func TestAHPSelectBlobsBoundsTheTotalRead(t *testing.T) {
+	t.Parallel()
 	objects := make([]string, 0, 62)
 	objects = append(objects, "huge", "missing")
 	sizes := map[string]int{"huge": ahpChangeContentMax + 1}
@@ -130,6 +135,7 @@ func TestAHPSelectBlobsBoundsTheTotalRead(t *testing.T) {
 }
 
 func TestAHPParseStamps(t *testing.T) {
+	t.Parallel()
 	raw := strings.Join([]string{
 		"12/2026-10-28 12:00:00.123456789 +0000//workspace/src/a b.go",
 		"12/2026-10-28 12:00:00.987654321 +0000//workspace/src/c.go",
@@ -145,6 +151,7 @@ func TestAHPParseStamps(t *testing.T) {
 }
 
 func TestAHPStampsSeeASameSecondRewrite(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "a b.txt")
 	stamp := func() string {
 		out, err := exec.Command("stat", "-c", "%s/%y/%n", "--", file).Output()
@@ -165,6 +172,7 @@ func TestAHPStampsSeeASameSecondRewrite(t *testing.T) {
 }
 
 func TestAHPStampsFollowAWatchedSymlink(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("find"); err != nil {
 		t.Skip("find is not installed")
 	}
@@ -188,6 +196,7 @@ func TestAHPStampsFollowAWatchedSymlink(t *testing.T) {
 }
 
 func TestAHPStampsFailAnIncompleteScan(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("find"); err != nil {
 		t.Skip("find is not installed")
 	}
@@ -218,6 +227,7 @@ func TestAHPStampsFailAnIncompleteScan(t *testing.T) {
 }
 
 func TestAHPRedactWholeTokens(t *testing.T) {
+	t.Parallel()
 	const token = "ghu_0123456789abcdefghijklmnopqrstuvwx"
 	tokens := []string{"ghu_olderolderolderolder", token}
 	for name, tc := range map[string]struct{ data, want string }{
@@ -238,6 +248,7 @@ func TestAHPRedactWholeTokens(t *testing.T) {
 }
 
 func TestAHPRedactGitChanges(t *testing.T) {
+	t.Parallel()
 	const token = "ghu_0123456789abcdefghijklmnopqrstuvwx"
 	before, after := "old\n", "t="+token+"\n"
 	changed := map[string]ahpGitChange{

@@ -33,6 +33,7 @@ func ceilingTestTask(allowed []string, allowBash *bool) *corev1alpha1.Task {
 }
 
 func TestValidateAgentRuntimeCeiling(t *testing.T) {
+	t.Parallel()
 	yes, no := new(bool), new(bool)
 	*yes = true
 	turns := func(n int32) *int32 { return &n }
@@ -366,6 +367,7 @@ func TestValidateAgentRuntimeCeiling(t *testing.T) {
 }
 
 func TestValidateAgentRuntimeCeilingAgentDefaultsOnly(t *testing.T) {
+	t.Parallel()
 	no := new(bool)
 	tight := &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read"}, AllowBash: no, MaxTurns: func() *int32 { n := int32(20); return &n }()}
 
@@ -409,6 +411,7 @@ func TestValidateAgentRuntimeCeilingAgentDefaultsOnly(t *testing.T) {
 }
 
 func TestValidateAgentRuntimeTaskCompatibilityEnforcesCeiling(t *testing.T) {
+	t.Parallel()
 	agent := ceilingTestAgent(corev1alpha1.AgentRuntimeClaude, &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read"}})
 	reconciler := &TaskReconciler{}
 	if err := reconciler.validateAgentRuntimeTaskCompatibility(ceilingTestTask([]string{"Read"}, nil), agent); err != nil {
@@ -421,6 +424,7 @@ func TestValidateAgentRuntimeTaskCompatibilityEnforcesCeiling(t *testing.T) {
 }
 
 func TestAgentRuntimeCeilingJSONPreservesExplicitEmptyTools(t *testing.T) {
+	t.Parallel()
 	runtime := corev1alpha1.AgentCLIRuntime{
 		Type:    corev1alpha1.AgentRuntimeClaude,
 		Ceiling: &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{}},
@@ -450,6 +454,7 @@ func TestAgentRuntimeCeilingJSONPreservesExplicitEmptyTools(t *testing.T) {
 }
 
 func TestRuntimeRefCeilingJudgesRegisteredPolicy(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "fibey", Namespace: "team-a"},
 		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
@@ -482,6 +487,7 @@ func TestRuntimeRefCeilingJudgesRegisteredPolicy(t *testing.T) {
 }
 
 func TestCeilingCoversForwardingWriteTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "fibey", Namespace: "team-a"},
 		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{

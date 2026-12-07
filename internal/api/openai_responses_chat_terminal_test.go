@@ -17,6 +17,7 @@ import (
 )
 
 func TestResponsesProductionChatTerminalToolCalls(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		for _, outcome := range []string{"length", "missing_finish", "transport_error", "refusal", "malformed_arguments", "tool_calls", "stop"} {
 			t.Run(fmt.Sprintf("legacy=%t/%s", legacy, outcome), func(t *testing.T) {

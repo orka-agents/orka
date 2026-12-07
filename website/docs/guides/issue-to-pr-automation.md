@@ -158,8 +158,21 @@ minimum is recorded as rejected and starts nothing.
 - Only newly created comments count. Edited and deleted comments are ignored, so an edit can
   never turn a comment into a command or change one.
 - Comments from bots, GitHub Apps, and the account behind `forgeCredentialRef` are ignored.
-- The command ID is derived from the comment ID, so a redelivered webhook is a no-op. A second
-  comment asking for the same work while it is active is coalesced into it.
+- The command ID is derived from the comment ID, so a redelivered webhook never creates a
+  second command or run. Intake wakes the controller before it stores the command context, and
+  accepts the command only once the context is stored, so a delivery that fails after that
+  point is finished by the controller: it queues the command's run, or reuses the run if one
+  already exists. If a delivery stops before the context is stored, redelivering it within two
+  minutes finishes the command; after that the controller rejects the command as interrupted,
+  a later redelivery is rejected too, and the comment has to be posted again. GitHub does not
+  redeliver failed webhooks on its own.
+- A second comment asking for the same work, with the same context, while that work is
+  active is coalesced into it. A comment with different context gets its own action, but
+  while the issue's current task in that phase is still running, that action is blocked
+  with `issue_action_already_active` and is not retried. Once the running task finishes,
+  the issue moves on to the next phase, so repeating the same phase is refused until the
+  issue's workflow restarts: edit the issue, or stop and resume it, then post the command
+  again.
 - On pull requests, only `ask` is accepted, and only when the monitor watches pull requests.
 
 Everything after the command word, including the following lines, is stored as command
@@ -200,7 +213,10 @@ with different text run separately; an identical ask while one is active is coal
   reconciliation, not an approval or a replay of an old command.
 - **A `stop` command** cancels queued workflow actions and active monitor Tasks, and prevents
   stale Task results from mutating anything afterwards. It does not depend on label
-  propagation.
+  propagation. If the issue is already blocked for a reason that refuses commands and that
+  inventory never clears, such as `security_sensitive`, stop keeps that reason. Label changes,
+  closing and reopening the issue, a command made stale by an issue edit, and a later
+  `resume` do not lift it.
 - **`spec.suspend`** pauses background runs for the whole monitor. Queued and manual runs can
   still finish.
 

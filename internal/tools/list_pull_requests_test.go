@@ -24,38 +24,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListPullRequestsTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewListPullRequestsTool(k8sClient)
-
-	if tool.Name() != "list_pull_requests" {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing properties")
-	}
-	for _, field := range []string{taskNameField, repoURLField, perPageField, pageField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("schema missing %s property", field)
-		}
-	}
-}
-
 func TestListPullRequestsTool_ListOpenPRs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

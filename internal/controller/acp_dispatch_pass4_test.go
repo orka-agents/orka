@@ -29,6 +29,7 @@ func reservedWriteTestTask(poolName, poolUID string) *corev1alpha1.Task {
 }
 
 func TestPatchReservedExecutionForPoolChecksTheBindingItWritesOn(t *testing.T) {
+	t.Parallel()
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pool", UID: "pool-uid"}}
 	reserve := func(status *corev1alpha1.TaskExecutionStatus) { status.State = corev1alpha1.TaskExecutionStateReserved }
 
@@ -59,6 +60,7 @@ func TestPatchReservedExecutionForPoolChecksTheBindingItWritesOn(t *testing.T) {
 }
 
 func TestDispatcherWakeRecordsTheFirstPendingWakeup(t *testing.T) {
+	t.Parallel()
 	d := &ACPDispatcher{}
 	d.Wake()
 	first := d.wokenAt.Load()
@@ -73,6 +75,7 @@ func TestDispatcherWakeRecordsTheFirstPendingWakeup(t *testing.T) {
 }
 
 func TestMarkACPStepUsesTheContextTimer(t *testing.T) {
+	t.Parallel()
 	markACPStep(context.Background(), "ignored")
 	steps := newACPDispatchScanTimer(time.Now, false)
 	ctx := withACPSteps(context.Background(), steps)
@@ -83,6 +86,7 @@ func TestMarkACPStepUsesTheContextTimer(t *testing.T) {
 }
 
 func TestRuntimeAdmissionTimingsRecordOnlyRealAdmissions(t *testing.T) {
+	t.Parallel()
 	clock := &steppingClock{now: time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)}
 	timings := &acpRuntimeAdmissionTimings{now: clock.Now, records: map[acpRuntimeAdmissionKey]*acpRuntimeAdmissionRecord{}}
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pool", UID: "pool-uid"}}
@@ -124,6 +128,7 @@ func setRuntimePoolAdmitting(t *testing.T, c client.Client, pool *corev1alpha1.R
 }
 
 func TestRuntimeAdmissionTimingsWaitForThePersistedStatus(t *testing.T) {
+	t.Parallel()
 	clock := &steppingClock{now: time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)}
 	timings := &acpRuntimeAdmissionTimings{now: clock.Now, records: map[acpRuntimeAdmissionKey]*acpRuntimeAdmissionRecord{}}
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pool", UID: "pool-uid"}}
@@ -152,6 +157,7 @@ func TestRuntimeAdmissionTimingsWaitForThePersistedStatus(t *testing.T) {
 }
 
 func TestRuntimeAdmissionTimingsMarkReadmissions(t *testing.T) {
+	t.Parallel()
 	timings := &acpRuntimeAdmissionTimings{now: time.Now, records: map[acpRuntimeAdmissionKey]*acpRuntimeAdmissionRecord{}}
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pool", UID: "pool-uid"}}
 	pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting

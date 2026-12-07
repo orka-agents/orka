@@ -13,7 +13,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
@@ -406,6 +408,28 @@ func TestGitHubCommentCommand_InstallationTokenSkipsTheIdentityLookup(t *testing
 	}
 }
 
+func TestGitHubCommentCommand_IdentityFailureOnOneMonitorDoesNotBlockOthers(t *testing.T) {
+	env := newCommentTestEnv(t, nil)
+	broken := env.monitor.DeepCopy()
+	broken.ObjectMeta = metav1.ObjectMeta{Name: "aaa-broken-identity", Namespace: env.monitor.Namespace}
+	broken.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: "missing-forge-secret"}
+	if err := env.client.Create(t.Context(), broken); err != nil {
+		t.Fatalf("create second monitor: %v", err)
+	}
+	status, _ := env.deliver(t, "delivery-two-monitors", commentTestPayload{body: "/orka plan"})
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want the unverified monitor reported", status)
+	}
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].MonitorName != env.monitor.Name || commands[0].Status != githubCommandStatusAccepted {
+		t.Fatalf("commands = %#v, want the healthy monitor's command accepted", commands)
+	}
+	brokenCommands, _, err := env.store.ListCommandEvents(t.Context(), store.CommandEventFilter{Namespace: broken.Namespace, MonitorName: broken.Name, Limit: 10})
+	if err != nil || len(brokenCommands) != 0 {
+		t.Fatalf("unverified monitor commands = %#v err = %v, want none recorded", brokenCommands, err)
+	}
+}
+
 func TestGitHubCommentCommand_EditedAndDeletedCommentsAreIgnored(t *testing.T) {
 	for _, action := range []string{"edited", "deleted"} {
 		t.Run(action, func(t *testing.T) {
@@ -450,6 +474,37 @@ func TestGitHubCommentCommand_RedeliveryAndDuplicateCommentsAreNoOps(t *testing.
 	}
 	if runs := env.runs(t); len(runs) != 1 {
 		t.Fatalf("runs = %#v, want only the first comment's run", runs)
+	}
+}
+
+func TestGitHubCommentCommand_DifferentContextIsNotCoalesced(t *testing.T) {
+	env := newCommentTestEnv(t, nil)
+	if status, response := env.deliver(t, "delivery-api", commentTestPayload{commentID: 601, body: "/orka plan cover the API"}); status != http.StatusCreated {
+		t.Fatalf("first comment status = %d response = %#v", status, response)
+	}
+	if status, response := env.deliver(t, "delivery-api-again", commentTestPayload{commentID: 602, body: "/orka plan cover the API"}); status != http.StatusAccepted || response["monitorRunsQueued"] != float64(0) {
+		t.Fatalf("same-context comment status = %d response = %#v, want it coalesced", status, response)
+	}
+	if status, response := env.deliver(t, "delivery-migration", commentTestPayload{commentID: 603, body: "/orka plan cover the database migration"}); status != http.StatusCreated {
+		t.Fatalf("different-context comment status = %d response = %#v, want its own run", status, response)
+	}
+	for _, command := range env.commands(t) {
+		switch command.CommentID {
+		case "602":
+			if command.Status != githubCommandStatusCompleted || !strings.Contains(command.Error, "coalesced") {
+				t.Fatalf("same-context command = %#v, want it coalesced", command)
+			}
+		case "603":
+			if command.Status != githubCommandStatusAccepted {
+				t.Fatalf("different-context command = %#v, want it accepted", command)
+			}
+			if text := env.workActionMetadata(t, command)[controller.RepositoryMonitorCommandContextMetadataKey]; text != "cover the database migration" {
+				t.Fatalf("different-context command context = %q, want its own instructions stored", text)
+			}
+		}
+	}
+	if runs := env.runs(t); len(runs) != 2 {
+		t.Fatalf("runs = %#v, want one run per distinct instruction", runs)
 	}
 }
 
@@ -557,6 +612,13 @@ func TestParseRepositoryMonitorCommentCommand(t *testing.T) {
 	}
 	if _, ok := parseRepositoryMonitorCommentCommand("/orka plan", ""); ok {
 		t.Fatal("an empty prefix must never match")
+	}
+	kelvinPrefix := "/K"
+	if got, ok := parseRepositoryMonitorCommentCommand("/k plan", kelvinPrefix); !ok || got.Word != "plan" {
+		t.Fatalf("parse with a prefix whose case fold changes its byte length = %#v, %v; want plan", got, ok)
+	}
+	if _, ok := parseRepositoryMonitorCommentCommand("/kplan", kelvinPrefix); ok {
+		t.Fatal("a prefix must be a whole token")
 	}
 }
 
@@ -751,6 +813,68 @@ func TestGitHubCommentCommand_AsksCoalesceOnlyWhenIdentical(t *testing.T) {
 	}
 }
 
+type claimAfterReadStore struct {
+	store.RepositoryMonitorStore
+	claim func()
+}
+
+func (s claimAfterReadStore) GetWorkAction(ctx context.Context, namespace, id string) (*store.WorkAction, error) {
+	action, err := s.RepositoryMonitorStore.GetWorkAction(ctx, namespace, id)
+	s.claim()
+	return action, err
+}
+
+func TestGitHubCommentCommand_RedeliveryAfterRecoveryClaimedTheCommandIsRejected(t *testing.T) {
+	for _, claimDuringIntake := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimDuringIntake=%v", claimDuringIntake), func(t *testing.T) {
+			var claim func()
+			claimed := false
+			env := newCommentTestEnvWithStore(t, nil, func(inner store.RepositoryMonitorStore) store.RepositoryMonitorStore {
+				return claimAfterReadStore{RepositoryMonitorStore: inner, claim: func() {
+					if claimDuringIntake && !claimed {
+						claimed = true
+						claim()
+					}
+				}}
+			})
+			commentID := "909"
+			dedupe := repositoryMonitorCommentCommandDedupeKey(env.monitor, githubWebhookRepository{FullName: "sozercan/vekil"}, commentID)
+			commandID := repositoryMonitorCommandID(dedupe)
+			created := time.Now().Add(-time.Hour)
+			if err := env.store.CreateCommandEvent(t.Context(), &store.CommandEvent{
+				ID: commandID, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Repo: "sozercan/vekil",
+				Kind: repositoryMonitorTargetKindIssue, Number: commentTestIssue, Source: githubCommandEventSourceComment, CommentID: commentID,
+				Author: commentTestAuthor, Command: commandIntentPlan, Intent: commandIntentPlan, DedupeKey: dedupe, IdempotencyKey: dedupe,
+				Status: githubCommandStatusRecording, CreatedAt: created, ProcessedAt: &created,
+			}); err != nil {
+				t.Fatalf("CreateCommandEvent() error = %v", err)
+			}
+			claim = func() {
+				now := time.Now()
+				if err := env.store.CreateWorkAction(t.Context(), &store.WorkAction{
+					ID: store.RepositoryMonitorWorkActionID(commandID, commandIntentPlan), MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
+					CommandEventID: commandID, TargetKind: repositoryMonitorTargetKindIssue, TargetNumber: commentTestIssue, Intent: commandIntentPlan, DesiredAction: commandIntentPlan,
+					Status: store.RepositoryMonitorWorkActionStatusFailed, Phase: githubCommandStatusRejected, BlockedReason: controller.RepositoryMonitorCommandRecordingInterrupted,
+					CreatedAt: now, CompletedAt: &now,
+				}); err != nil {
+					t.Fatalf("claim work action: %v", err)
+				}
+			}
+			if !claimDuringIntake {
+				claim()
+			}
+			env.deliver(t, "delivery-late", commentTestPayload{commentID: 909, body: "/orka plan keep the API stable"})
+			commands := env.commands(t)
+			if len(commands) != 1 || commands[0].Status != githubCommandStatusRejected || commands[0].Error != controller.RepositoryMonitorCommandRecordingInterrupted {
+				t.Fatalf("commands = %#v, want the claimed command rejected as interrupted", commands)
+			}
+			if runs := env.runs(t); len(runs) != 0 {
+				t.Fatalf("runs = %#v, want no run for a command recovery already rejected", runs)
+			}
+		})
+	}
+}
+
 type advanceAfterReadStore struct {
 	store.RepositoryMonitorStore
 	actionID string
@@ -802,7 +926,9 @@ func TestGitHubCommentCommand_RedeliveryDoesNotRewindAnAdvancedWorkAction(t *tes
 	}
 	advancing.actionID = actionID
 
-	env.deliver(t, "delivery-retry-advanced", payload)
+	if status, response := env.deliver(t, "delivery-retry-advanced", payload); status != http.StatusCreated {
+		t.Fatalf("status = %d response = %#v, want the interrupted command finished and queued", status, response)
+	}
 	if !advancing.advanced {
 		t.Fatal("the redelivery never read the work action")
 	}
@@ -812,6 +938,9 @@ func TestGitHubCommentCommand_RedeliveryDoesNotRewindAnAdvancedWorkAction(t *tes
 	}
 	if action.Status != store.RepositoryMonitorWorkActionStatusRunning || action.TaskName != "plan-task" {
 		t.Fatalf("action = %#v, want the controller's running state and task kept", action)
+	}
+	if runs := env.runs(t); len(runs) != 1 || runs[0].ID != repositoryMonitorCommandRunID(command) {
+		t.Fatalf("runs = %#v, want the command's run queued", runs)
 	}
 }
 
@@ -823,7 +952,9 @@ func TestGitHubCommentCommand_RunLinkDoesNotRewindAnAdvancedWorkAction(t *testin
 	})
 	dedupe := repositoryMonitorCommentCommandDedupeKey(env.monitor, githubWebhookRepository{FullName: "sozercan/vekil"}, "810")
 	advancing.actionID = store.RepositoryMonitorWorkActionID(repositoryMonitorCommandID(dedupe), commandIntentPlan)
-	env.deliver(t, "delivery-run-link", commentTestPayload{commentID: 810, body: "/orka plan keep the API stable"})
+	if status, response := env.deliver(t, "delivery-run-link", commentTestPayload{commentID: 810, body: "/orka plan keep the API stable"}); status != http.StatusCreated {
+		t.Fatalf("status = %d response = %#v, want the command accepted and its run queued", status, response)
+	}
 	if !advancing.advanced {
 		t.Fatal("intake never read the work action back")
 	}
@@ -831,8 +962,31 @@ func TestGitHubCommentCommand_RunLinkDoesNotRewindAnAdvancedWorkAction(t *testin
 	if err != nil {
 		t.Fatalf("GetWorkAction() error = %v", err)
 	}
-	if action.Status != store.RepositoryMonitorWorkActionStatusRunning || action.TaskName != "plan-task" || action.RunID == "" {
-		t.Fatalf("action = %#v, want the controller's running state and task kept with the run linked", action)
+	if action.Status != store.RepositoryMonitorWorkActionStatusRunning || action.TaskName != "plan-task" {
+		t.Fatalf("action = %#v, want the controller's running state and task kept", action)
+	}
+	if runs := env.runs(t); len(runs) != 1 || action.RunID != runs[0].ID {
+		t.Fatalf("runs = %#v action run = %q, want the action linked to the one queued run", runs, action.RunID)
+	}
+}
+
+func TestGitHubCommentCommand_FailedWakeStillStoresTheCommandContext(t *testing.T) {
+	env := newCommentTestEnv(t, nil)
+	refusing := interceptor.NewClient(env.client.(crclient.WithWatch), interceptor.Funcs{
+		Patch: func(context.Context, crclient.WithWatch, crclient.Object, crclient.Patch, ...crclient.PatchOption) error {
+			return errors.New("monitor patch refused")
+		},
+	})
+	env.server = NewServer(refusing, nil, ServerConfig{RepositoryMonitorStore: env.store})
+	if status, _ := env.deliver(t, "delivery-wake-refused", commentTestPayload{body: "/orka plan keep the API stable"}); status < http.StatusInternalServerError {
+		t.Fatalf("status = %d, want the failed wake reported", status)
+	}
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Status != githubCommandStatusAccepted {
+		t.Fatalf("commands = %#v, want the command accepted before any wake can fail", commands)
+	}
+	if text := env.workActionMetadata(t, commands[0])[controller.RepositoryMonitorCommandContextMetadataKey]; text != "keep the API stable" {
+		t.Fatalf("command context = %q, want it stored before any wake can fail", text)
 	}
 }
 
@@ -842,6 +996,39 @@ type failWorkActionCreateStore struct {
 
 func (s failWorkActionCreateStore) CreateWorkAction(context.Context, *store.WorkAction) error {
 	return errors.New("injected work action create failure")
+}
+
+type wakeObservingWorkActionStore struct {
+	store.RepositoryMonitorStore
+	client     *crclient.Client
+	monitor    crclient.ObjectKey
+	wakeAtSave *string
+}
+
+func (s wakeObservingWorkActionStore) CreateWorkAction(ctx context.Context, _ *store.WorkAction) error {
+	var monitor corev1alpha1.RepositoryMonitor
+	if err := (*s.client).Get(ctx, s.monitor, &monitor); err != nil {
+		return err
+	}
+	*s.wakeAtSave = monitor.Annotations[repositoryMonitorRunRequestAnnotation]
+	return errors.New("intake stopped while saving the work action")
+}
+
+func TestGitHubCommentCommand_ControllerIsWokenBeforeTheWorkActionIsSaved(t *testing.T) {
+	var client crclient.Client
+	var wakeAtSave string
+	env := newCommentTestEnvWithStore(t, nil, func(inner store.RepositoryMonitorStore) store.RepositoryMonitorStore {
+		return wakeObservingWorkActionStore{RepositoryMonitorStore: inner, client: &client, monitor: crclient.ObjectKey{Namespace: "default", Name: commentTestMonitor}, wakeAtSave: &wakeAtSave}
+	})
+	client = env.client
+	env.deliver(t, "delivery-stopped-intake", commentTestPayload{body: "/orka plan"})
+	commands := env.commands(t)
+	if len(commands) != 1 || commands[0].Status != githubCommandStatusRecording {
+		t.Fatalf("commands = %#v, want one command left recording", commands)
+	}
+	if wakeAtSave != commands[0].ID {
+		t.Fatalf("run request when the work action was saved = %q, want %q so recovery runs even if intake never returns", wakeAtSave, commands[0].ID)
+	}
 }
 
 func TestGitHubCommentCommand_InterruptedIntakeStillWakesTheController(t *testing.T) {

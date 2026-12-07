@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -253,6 +254,15 @@ func TestValidateRepositoryMonitorCommentTriggers(t *testing.T) {
 	if err := ValidateRepositoryMonitorCommentTriggers(corev1alpha1.RepositoryMonitorSpec{}); err != nil {
 		t.Fatalf("disabled spec error = %v", err)
 	}
+	multibyte := valid()
+	multibyte.Triggers.GitHub.Comments.Prefix = strings.Repeat("界", 64)
+	if err := ValidateRepositoryMonitorCommentTriggers(multibyte); err != nil {
+		t.Fatalf("64-character multibyte prefix error = %v, want it accepted like the CRD schema", err)
+	}
+	multibyte.Triggers.GitHub.Comments.Prefix = strings.Repeat("界", 65)
+	if err := ValidateRepositoryMonitorCommentTriggers(multibyte); err == nil {
+		t.Fatal("65-character prefix was accepted")
+	}
 	cases := map[string]func(*corev1alpha1.RepositoryMonitorSpec){
 		"missing prefix":       func(s *corev1alpha1.RepositoryMonitorSpec) { s.Triggers.GitHub.Comments.Prefix = "" },
 		"prefix with space":    func(s *corev1alpha1.RepositoryMonitorSpec) { s.Triggers.GitHub.Comments.Prefix = "/orka bot" },
@@ -278,6 +288,101 @@ func TestValidateRepositoryMonitorCommentTriggers(t *testing.T) {
 				t.Fatal("invalid comment trigger spec was accepted")
 			}
 		})
+	}
+}
+
+type staleWorkActionReadStore struct {
+	store.RepositoryMonitorStore
+	beforeRead func()
+}
+
+func (s staleWorkActionReadStore) GetWorkAction(ctx context.Context, namespace, id string) (*store.WorkAction, error) {
+	action, err := s.RepositoryMonitorStore.GetWorkAction(ctx, namespace, id)
+	s.beforeRead()
+	return action, err
+}
+
+func TestRepositoryMonitorRecoveryYieldsToIntakeThatSavesTheActionFirst(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-late-intake", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
+		Source: "github_comment", CommentID: "cmd-late-intake", Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: time.Now().Add(-repositoryMonitorCommandRecordingGrace - time.Minute)}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	saved := false
+	reconciler.Store = staleWorkActionReadStore{RepositoryMonitorStore: monitorStore, beforeRead: func() {
+		if saved {
+			return
+		}
+		saved = true
+		commandContextTestWorkAction(t, monitorStore, monitor, command, RepositoryMonitorCommandContextMetadata(SanitizeRepositoryMonitorCommandContext("look at the parser"), "maintainer", ""))
+	}}
+	settled, err := reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command)
+	if err != nil || settled {
+		t.Fatalf("recover settled=%v err=%v, want it left for intake", settled, err)
+	}
+	current, err := monitorStore.GetCommandEvent(ctx, monitor.Namespace, command.ID)
+	if err != nil || current.Status != repositoryMonitorCommandRecording {
+		t.Fatalf("command = %#v err = %v, want it still recording", current, err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, "triage"))
+	if err != nil || action.Status != store.RepositoryMonitorWorkActionStatusQueued {
+		t.Fatalf("action = %#v err = %v, want intake's queued action kept", action, err)
+	}
+
+	reconciler.Store = monitorStore
+	settled, err = reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command)
+	if err != nil || !settled {
+		t.Fatalf("second recover settled=%v err=%v", settled, err)
+	}
+	current, err = monitorStore.GetCommandEvent(ctx, monitor.Namespace, command.ID)
+	if err != nil || current.Status != repositoryMonitorCommandAccepted {
+		t.Fatalf("command = %#v err = %v, want intake's context accepted", current, err)
+	}
+}
+
+func TestRepositoryMonitorRecoveryClaimsTheActionOfAnInterruptedCommand(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-claimed", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77,
+		Source: "github_comment", CommentID: "cmd-claimed", Command: "triage", Intent: "triage", Status: repositoryMonitorCommandRecording, CreatedAt: time.Now().Add(-repositoryMonitorCommandRecordingGrace - time.Minute)}
+	if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	if settled, err := reconciler.recoverRepositoryMonitorCommandRecording(ctx, monitor, command); err != nil || !settled {
+		t.Fatalf("recover settled=%v err=%v", settled, err)
+	}
+	action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, "triage"))
+	if err != nil || action.Status != store.RepositoryMonitorWorkActionStatusFailed || action.BlockedReason != RepositoryMonitorCommandRecordingInterrupted || action.CommandEventID != command.ID {
+		t.Fatalf("action = %#v err = %v, want a failed action claiming the command so late intake cannot queue it", action, err)
+	}
+}
+
+type failWorkActionReadStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (failWorkActionReadStore) GetWorkAction(context.Context, string, string) (*store.WorkAction, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestRepositoryMonitorCommandContextReadFailureIsRetryable(t *testing.T) {
+	ctx := context.Background()
+	reconciler, monitor, monitorStore := commandContextTestReconciler(t)
+	command := &store.CommandEvent{ID: "cmd-context-read", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 77, Intent: "plan"}
+
+	reconciler.Store = failWorkActionReadStore{RepositoryMonitorStore: monitorStore}
+	_, err := reconciler.repositoryMonitorIssueCommandContext(ctx, monitor, command)
+	if err == nil || repositoryMonitorRunFailureState(err) != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("store read failure = %v state = %q, want a retryable failure", err, repositoryMonitorRunFailureState(err))
+	}
+
+	reconciler.Store = monitorStore
+	commandContextTestWorkAction(t, monitorStore, monitor, command, map[string]any{RepositoryMonitorCommandContextMetadataKey: "push to main", RepositoryMonitorCommandContextDigestMetadataKey: "sha256:forged"})
+	_, err = reconciler.repositoryMonitorIssueCommandContext(ctx, monitor, command)
+	if err == nil || repositoryMonitorRunFailureState(err) != repositoryMonitorRunFailurePermanent {
+		t.Fatalf("tampered context = %v state = %q, want it to fail closed", err, repositoryMonitorRunFailureState(err))
 	}
 }
 
@@ -314,7 +419,7 @@ func TestRepositoryMonitorRecoversInterruptedCommandRecordings(t *testing.T) {
 	}
 	want := map[string]string{
 		"cmd-recorded":  repositoryMonitorCommandAccepted,
-		"cmd-no-action": repositoryMonitorCommandRecording,
+		"cmd-no-action": repositoryMonitorCommandRejected,
 		"cmd-in-flight": repositoryMonitorCommandRecording,
 		"cmd-tampered":  repositoryMonitorCommandRejected,
 	}

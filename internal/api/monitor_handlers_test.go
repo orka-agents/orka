@@ -108,6 +108,7 @@ func repositoryMonitorHandlerTestOpenCodeAgent(name string) *corev1alpha1.Agent 
 }
 
 func TestRepositoryMonitorHandlers_CRUDAndManualRun(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{
 		"name":"repo-monitor",
@@ -172,6 +173,7 @@ func TestRepositoryMonitorHandlers_CRUDAndManualRun(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorRun_RejectsMonitorInConfigurationError(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name               string
 		phase              string
@@ -222,6 +224,7 @@ func TestCreateRepositoryMonitorRun_RejectsMonitorInConfigurationError(t *testin
 }
 
 func TestRepositoryMonitorHandlers_ListSubresourcesAcceptContinueToken(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	createRepositoryMonitorForHandlerTest(t, app)
 
@@ -261,6 +264,7 @@ func TestRepositoryMonitorHandlers_ListSubresourcesAcceptContinueToken(t *testin
 }
 
 func TestCreateRepositoryMonitor_DerivesRepositoryIdentityFromURL(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{
 		"name":"repo-monitor",
@@ -286,6 +290,7 @@ func TestCreateRepositoryMonitor_DerivesRepositoryIdentityFromURL(t *testing.T) 
 }
 
 func TestRepositoryMonitorHandlersRejectMutableValidationImage(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		method string
@@ -326,6 +331,7 @@ func TestRepositoryMonitorHandlersRejectMutableValidationImage(t *testing.T) {
 }
 
 func TestRepositoryMonitorHandlersRejectLegacyValidationCommands(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		method string
@@ -366,6 +372,7 @@ func TestRepositoryMonitorHandlersRejectLegacyValidationCommands(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_RejectsUnsupportedTargets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		targets string
@@ -397,6 +404,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedTargets(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_AllowsRequireGreenCI(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{
 		"name":"repo-monitor",
@@ -415,6 +423,7 @@ func TestCreateRepositoryMonitor_AllowsRequireGreenCI(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_RejectsUnsupportedPublishConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		publish string
@@ -452,6 +461,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedPublishConfig(t *testing.T) {
 }
 
 func TestRepositoryMonitorMutationsRejectInvalidValues(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		field string
@@ -491,6 +501,7 @@ func TestRepositoryMonitorMutationsRejectInvalidValues(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_AcceptsStandardSchedules(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	for i, schedule := range []string{"*/15 * * * *", "@hourly", "@every 5m"} {
 		body := fmt.Sprintf(`{"name":"monitor-%d","namespace":"demo","spec":{"repoURL":%q,"schedule":%q,"timeZone":"America/Los_Angeles","agents":{"reviewer":{"name":"reviewer"}}}}`, i, monitorTestRepoURL, schedule)
@@ -503,6 +514,7 @@ func TestCreateRepositoryMonitor_AcceptsStandardSchedules(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_AcceptsSafePublishConfig(t *testing.T) {
+	t.Parallel()
 	forgeSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "forge", Namespace: "demo"},
 		Data:       map[string][]byte{"token": []byte("test-token")},
@@ -540,6 +552,7 @@ func TestCreateRepositoryMonitor_AcceptsSafePublishConfig(t *testing.T) {
 }
 
 func TestRepositoryMonitorHandlers_ControllerMutationsRequireForgeCredential(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		enabled bool
@@ -604,6 +617,7 @@ func TestRepositoryMonitorHandlers_ControllerMutationsRequireForgeCredential(t *
 }
 
 func TestCreateRepositoryMonitor_RejectsUnsupportedReviewerAgent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		agent    *corev1alpha1.Agent
@@ -652,6 +666,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedReviewerAgent(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_AllowsCodexReviewer(t *testing.T) {
+	t.Parallel()
 	reviewer := repositoryMonitorHandlerTestAgent("codex-reviewer", corev1alpha1.AgentRuntimeCodex)
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, reviewer)
 	body := fmt.Sprintf(`{
@@ -671,6 +686,7 @@ func TestCreateRepositoryMonitor_AllowsCodexReviewer(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_AllowsOpenCodeReadOnlyAgents(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		role                string
 		pullRequestsEnabled bool
@@ -706,6 +722,7 @@ func TestCreateRepositoryMonitor_AllowsOpenCodeReadOnlyAgents(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_RejectsInvalidOpenCodeReadOnlyAgent(t *testing.T) {
+	t.Parallel()
 	reviewer := repositoryMonitorHandlerTestOpenCodeAgent("invalid-opencode-reviewer")
 	reviewer.Spec.Model.Name = "openai/"
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, reviewer)
@@ -727,6 +744,7 @@ func TestCreateRepositoryMonitor_RejectsInvalidOpenCodeReadOnlyAgent(t *testing.
 }
 
 func TestCreateRepositoryMonitor_RejectsCodexIssueReadOnlyAgent(t *testing.T) {
+	t.Parallel()
 	triager := repositoryMonitorHandlerTestAgent("codex-triager", corev1alpha1.AgentRuntimeCodex)
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, triager)
 	body := fmt.Sprintf(`{
@@ -748,6 +766,7 @@ func TestCreateRepositoryMonitor_RejectsCodexIssueReadOnlyAgent(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_RejectsBuiltInReviewerSecretRef(t *testing.T) {
+	t.Parallel()
 	reviewer := repositoryMonitorHandlerTestAgent("secret-reviewer", corev1alpha1.AgentRuntimeClaude)
 	reviewer.Spec.SecretRef = &corev1.LocalObjectReference{Name: "provider-credential"}
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, reviewer)
@@ -786,6 +805,7 @@ func createRepositoryMonitorForHandlerTest(t *testing.T, app *fiber.App) {
 }
 
 func TestCreateRepositoryMonitor_RejectsNonGitHubAndCredentialURLs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		repoURL string
@@ -817,6 +837,7 @@ func TestCreateRepositoryMonitor_RejectsNonGitHubAndCredentialURLs(t *testing.T)
 }
 
 func TestRepositoryMonitorActions_ContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	createBody := fmt.Sprintf(`{
@@ -883,6 +904,7 @@ func TestRepositoryMonitorActions_ContextTokenAuthorization(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_ContextTokenAgentScopeRejectsExtraAgents(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	createBody := fmt.Sprintf(`{
@@ -938,6 +960,7 @@ func TestCreateRepositoryMonitor_ContextTokenAgentScopeRejectsExtraAgents(t *tes
 }
 
 func TestCreateRepositoryMonitor_ContextTokenAgentScopeAuthorizesBeforeReviewerLookup(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	app, _ := setupRepositoryMonitorHandlers(t, ctxTokenConfig, ContextTokenAuthorizationModeEnforce)
@@ -966,6 +989,7 @@ func TestCreateRepositoryMonitor_ContextTokenAgentScopeAuthorizesBeforeReviewerL
 }
 
 func TestCreateRepositoryMonitor_RejectsUnsupportedIssueReadOnlyAgent(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
 		repositoryMonitorHandlerTestAgent("codex-planner", corev1alpha1.AgentRuntimeCodex),
 	)
@@ -989,6 +1013,7 @@ func TestCreateRepositoryMonitor_RejectsUnsupportedIssueReadOnlyAgent(t *testing
 }
 
 func TestRepositoryMonitorPullRequestCommandTargetSHARequirement(t *testing.T) {
+	t.Parallel()
 	for _, intent := range []string{finishReasonStop, commandIntentResume} {
 		if repositoryMonitorPullRequestCommandRequiresTargetSHA(CreateRepositoryMonitorCommandRequest{Kind: repositoryMonitorTargetKindPullRequest, Intent: intent}) {
 			t.Fatalf("%s unexpectedly requires targetSHA", intent)
@@ -1000,6 +1025,7 @@ func TestRepositoryMonitorPullRequestCommandTargetSHARequirement(t *testing.T) {
 }
 
 func TestGetRepositoryMonitorImplementationPatchPreview(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1032,6 +1058,7 @@ func TestGetRepositoryMonitorImplementationPatchPreview(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorCommandEventRejectsIssueTargetSHA(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1049,6 +1076,7 @@ func TestCreateRepositoryMonitorCommandEventRejectsIssueTargetSHA(t *testing.T) 
 }
 
 func TestCreateRepositoryMonitorCommandEventQueuesRun(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1099,6 +1127,7 @@ func TestCreateRepositoryMonitorCommandEventQueuesRun(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorCommandEventAcceptsSameHeadFixCIRequests(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name              string
 		nextNumber        int64
@@ -1197,6 +1226,7 @@ func TestCreateRepositoryMonitorCommandEventAcceptsSameHeadFixCIRequests(t *test
 }
 
 func TestCreateRepositoryMonitorCommandEventRequiresInventoryForIssuePlan(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1214,6 +1244,7 @@ func TestCreateRepositoryMonitorCommandEventRequiresInventoryForIssuePlan(t *tes
 }
 
 func TestCreateRepositoryMonitorCommandEventBlocksGuardedTarget(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"policy":{"protectedLabels":["security-sensitive"]},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1251,6 +1282,7 @@ func TestCreateRepositoryMonitorCommandEventBlocksGuardedTarget(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorCommandEventRejectsIssueOutsideLabelScope(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true,"excludeLabels":["blocked"]}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1277,7 +1309,41 @@ func TestCreateRepositoryMonitorCommandEventRejectsIssueOutsideLabelScope(t *tes
 	require.Contains(t, readRespBody(t, resp), "outside issue label scope")
 }
 
+func TestCreateRepositoryMonitorCommandEventResumesAnUninventoriedStoppedIssue(t *testing.T) {
+	t.Parallel()
+	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true,"includeLabels":["orka"]}},"agents":{}}}`, monitorTestRepoURL)
+	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp, err := app.Test(createReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	require.NoError(t, handlers.repositoryMonitorStore.UpsertMonitorItem(t.Context(), &store.MonitorItem{
+		MonitorNamespace: "demo",
+		MonitorName:      "repo-monitor",
+		Kind:             repositoryMonitorTargetKindIssue,
+		ItemKey:          "12",
+		Number:           12,
+		WorkflowPhase:    "blocked",
+		SkipReason:       "stopped_by_command",
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"implement"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, readRespBody(t, resp), "command target must be open")
+
+	req = httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"resume"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Less(t, resp.StatusCode, http.StatusBadRequest, readRespBody(t, resp))
+}
+
 func TestCreateRepositoryMonitorCommandEventRejectsClosedTarget(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1307,6 +1373,7 @@ func TestCreateRepositoryMonitorCommandEventRejectsClosedTarget(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorCommandEventRequiresPRTargetSHA(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1336,6 +1403,7 @@ func TestCreateRepositoryMonitorCommandEventRequiresPRTargetSHA(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitorCommandEventRequiresForgeCredentialForUpdateBranch(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1365,6 +1433,7 @@ func TestCreateRepositoryMonitorCommandEventRequiresForgeCredentialForUpdateBran
 }
 
 func TestCreateRepositoryMonitorCommandEventRejectsStalePRTargetSHA(t *testing.T) {
+	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1391,6 +1460,7 @@ func TestCreateRepositoryMonitorCommandEventRejectsStalePRTargetSHA(t *testing.T
 }
 
 func TestCreateRepositoryMonitorCommandEventRequiresInventoryForPR(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL)
 	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
@@ -1408,6 +1478,7 @@ func TestCreateRepositoryMonitorCommandEventRequiresInventoryForPR(t *testing.T)
 }
 
 func TestCreateRepositoryMonitor_IgnoresReviewerWhenPullRequestsDisabled(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	body := fmt.Sprintf(`{
 		"name":"issue-only",
@@ -1426,6 +1497,7 @@ func TestCreateRepositoryMonitor_IgnoresReviewerWhenPullRequestsDisabled(t *test
 }
 
 func TestCreateRepositoryMonitor_RejectsCopilotImplementer(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
 		repositoryMonitorHandlerTestAgent("copilot-implementer", corev1alpha1.AgentRuntimeCopilot),
 	)
@@ -1447,6 +1519,7 @@ func TestCreateRepositoryMonitor_RejectsCopilotImplementer(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_IgnoresPlannerWhenPlanningDisabled(t *testing.T) {
+	t.Parallel()
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff,
 		repositoryMonitorHandlerTestAgent("disabled-codex-planner", corev1alpha1.AgentRuntimeCodex),
 	)
@@ -1468,6 +1541,7 @@ func TestCreateRepositoryMonitor_IgnoresPlannerWhenPlanningDisabled(t *testing.T
 }
 
 func TestCreateRepositoryMonitor_RejectsRuntimeRefImplementer(t *testing.T) {
+	t.Parallel()
 	custom := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "custom-implementer", Namespace: "demo"},
 		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
@@ -1493,6 +1567,7 @@ func TestCreateRepositoryMonitor_RejectsRuntimeRefImplementer(t *testing.T) {
 }
 
 func TestCreateRepositoryMonitor_RejectsRuntimeRefReadOnlyAgent(t *testing.T) {
+	t.Parallel()
 	custom := repositoryMonitorHandlerTestAgent("custom-planner", corev1alpha1.AgentRuntimeClaude)
 	custom.Spec.Runtime.RuntimeRef = &corev1alpha1.AgentRuntimeReference{Name: "external-runtime"}
 	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff, custom)

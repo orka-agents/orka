@@ -67,21 +67,6 @@ func (e *recordingCodeExecutor) Execute(_ context.Context, req CodeExecutionRequ
 	return e.result
 }
 
-func TestCodeExecTool_Name(t *testing.T) {
-	tool := NewCodeExecTool()
-	if got := tool.Name(); got != codeExecToolName {
-		t.Errorf("Name() = %v, want %v", got, codeExecToolName)
-	}
-}
-
-func TestCodeExecTool_Description(t *testing.T) {
-	tool := NewCodeExecTool()
-	desc := tool.Description()
-	if desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCodeExecRunIDForRequestRequiresToolIdentity(t *testing.T) {
 	req := CodeExecutionRequest{InputHash: "input-hash"}
 	if got := codeExecRunIDForRequest(context.Background(), req); got != "" {

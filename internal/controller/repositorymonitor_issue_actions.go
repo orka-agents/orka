@@ -116,6 +116,16 @@ var errRepositoryMonitorRuntimeAuthBindingInvalid = errors.New("repository monit
 
 func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
 	number := item.Number
+	keepsBlockReason := item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(item.SkipReason)
+	item.LastCommandID = command.ID
+	item.LastCommandIntent = command.Intent
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	if !keepsBlockReason {
+		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	}
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		return err
+	}
 	if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorIssueKind, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
@@ -126,14 +136,7 @@ func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueTarget(ctx conte
 	if err := r.cancelRepositoryMonitorImplementationJobs(ctx, monitor, number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 		return err
 	}
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand); err != nil {
-		return err
-	}
-	item.LastCommandID = command.ID
-	item.LastCommandIntent = command.Intent
-	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
-	return r.Store.UpsertMonitorItem(ctx, item)
+	return r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, number, "", item.SnapshotDigest, repositoryMonitorCommandIntentStop, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorIssuePhaseBlocked, "", repositoryMonitorIssueSkipStoppedByCommand)
 }
 
 //nolint:gocyclo // Command state transitions are intentionally explicit and auditable.
@@ -154,7 +157,8 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	item.LastCommandID = command.ID
 	item.LastCommandIntent = command.Intent
 	if strings.TrimSpace(command.IssueSnapshotDigest) != "" && command.IssueSnapshotDigest != item.SnapshotDigest &&
-		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop {
+		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop &&
+		(item.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || !repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 		item.SkipReason = "stale_command_snapshot"
 		item.LastVerdict = repositoryMonitorReviewVerdictStale
@@ -214,6 +218,9 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
+		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+			return 0, err
+		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, "fromPhase": item.WorkflowPhase, "toPhase": phase})
 	}
 	if !repositoryMonitorIssuePhaseEnabled(monitor, actionKind) {
@@ -252,6 +259,17 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 			return 0, err
 		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d blocked: no agent configured for %s", item.Number, actionKind), map[string]any{repositoryMonitorEventActionKindKey: actionKind})
+	}
+	if item.WorkflowPhase == phase && repositoryMonitorIssuePhaseAwaitingTask(phase) && strings.TrimSpace(item.LastActionTaskName) != "" &&
+		item.LastActionTaskName != repositoryMonitorIssueActionTaskName(monitor, run, item, actionKind) {
+		reason := "issue_action_already_active:" + phase
+		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+			return 0, err
+		}
+		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+			return 0, err
+		}
+		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, eventTaskNameField: item.LastActionTaskName})
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, actionKind, phase, agent)
 	if err != nil {
@@ -886,7 +904,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 	}
 	record := repositoryMonitorActionRecordFromTask(monitor, item, task, actionKind, raw)
 	if err := r.Store.CreateActionRecord(ctx, record); err != nil {
-		if !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if !store.IsDuplicateCreate(err) {
 			return false, err
 		}
 	}
@@ -1938,7 +1956,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		PayloadJSON:       string(payloadJSON),
 		CreatedAt:         time.Now(),
 	}
-	if err := r.Store.CreateActionRecord(ctx, mutationRecord); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+	if err := r.Store.CreateActionRecord(ctx, mutationRecord); err != nil && !store.IsDuplicateCreate(err) {
 		return "", 0, "", err
 	}
 	return repositoryMonitorIssuePhasePROpened, prNumber, "", nil

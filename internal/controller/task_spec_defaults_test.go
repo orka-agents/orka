@@ -16,6 +16,7 @@ import (
 )
 
 func TestTaskSpecWithServerDefaultsMatchesCRD(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "crd", "bases", "core.orka.ai_tasks.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +127,7 @@ func isZeroDefault(value any) bool {
 }
 
 func TestTaskSpecWithServerDefaultsPreservesExplicitValues(t *testing.T) {
+	t.Parallel()
 	priority := int32(700)
 	timeout := metav1.Duration{Duration: 2}
 	spec := corev1alpha1.TaskSpec{
@@ -152,6 +154,7 @@ func TestTaskSpecWithServerDefaultsPreservesExplicitValues(t *testing.T) {
 }
 
 func TestMatchingReviewRetryTaskToleratesServerDefaults(t *testing.T) {
+	t.Parallel()
 	priority := int32(700)
 	timeout := metav1.Duration{Duration: 2}
 	build := func() *corev1alpha1.Task {
