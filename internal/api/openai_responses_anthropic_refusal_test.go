@@ -18,6 +18,7 @@ import (
 )
 
 func TestResponsesProductionAnthropicTerminalRefusal(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"refusal", "end_turn", "max_tokens"} {
 		for _, disabled := range []bool{false, true} {
 			for _, streamMode := range []string{"both", "required"} {

@@ -18,6 +18,7 @@ func allowTaskData(context.Context) ([]store.TaskJobIdentity, error) { return ni
 func accessNothing(context.Context) error { return nil }
 
 func TestTaskDataTransactionSerializesCleanupAcrossConnections(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "task-data.db")
 	writerDB, err := NewDB(dbPath)
@@ -74,6 +75,7 @@ func TestTaskDataTransactionSerializesCleanupAcrossConnections(t *testing.T) {
 }
 
 func TestTaskDataAuthorizationDetectsCleanupAcrossConnections(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		cleanup func(context.Context, *Store) error
@@ -113,6 +115,7 @@ func TestTaskDataAuthorizationDetectsCleanupAcrossConnections(t *testing.T) {
 }
 
 func TestTaskDataAuthorizationAllowsUnrelatedWork(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	err := orkaClient(t, s).WithAuthorizedTaskDataAccess(t.Context(), "ns", "", func(ctx context.Context) ([]store.TaskJobIdentity, error) {
 		if err := s.SaveResult(ctx, "ns", "other-task", []byte("unrelated write")); err != nil {
@@ -129,6 +132,7 @@ func TestTaskDataAuthorizationAllowsUnrelatedWork(t *testing.T) {
 }
 
 func TestTaskGenerationRegistrationRequiresAuthorization(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	client := orkaClient(t, s)
 	denied := errors.New("task identity unavailable")
@@ -147,6 +151,7 @@ func TestTaskGenerationRegistrationRequiresAuthorization(t *testing.T) {
 }
 
 func TestTaskGenerationRegistrationIsRemovedAfterRejectedAccess(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"authorization", "cancellation", "data access"} {
 		t.Run(failure, func(t *testing.T) {
 			s := newAgentExecutionTestStore(t)
@@ -174,6 +179,7 @@ func TestTaskGenerationRegistrationIsRemovedAfterRejectedAccess(t *testing.T) {
 }
 
 func TestTaskDataTransactionRollsBackRejectedMutation(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	ctx := context.Background()
 	denied := errors.New("task identity changed")
@@ -189,6 +195,7 @@ func TestTaskDataTransactionRollsBackRejectedMutation(t *testing.T) {
 }
 
 func TestTaskDataTransactionEventAndInboxCommitRollback(t *testing.T) {
+	t.Parallel()
 	for _, commit := range []bool{false, true} {
 		name := "rollback"
 		if commit {
@@ -263,6 +270,7 @@ func TestTaskDataTransactionEventAndInboxCommitRollback(t *testing.T) {
 }
 
 func TestCheckTaskDataFenceReadsInOneTransaction(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	fence, _, err := s.RegisterTaskDataFence(ctx, "tenant", "task")

@@ -19,6 +19,7 @@ import (
 )
 
 func TestBuildACPAgentSessionConfigurationRejectsUnsupportedModelControls(t *testing.T) {
+	t.Parallel()
 	temperature := 0.2
 	contextWindow := int32(32768)
 	maxTokens := int32(128)
@@ -101,6 +102,7 @@ func TestBuildACPAgentSessionConfigurationRejectsUnsupportedModelControls(t *tes
 }
 
 func TestBuildACPAgentSessionConfigurationAcceptsOpenCodeTokenLimits(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},
@@ -115,6 +117,7 @@ func TestBuildACPAgentSessionConfigurationAcceptsOpenCodeTokenLimits(t *testing.
 }
 
 func TestBuildACPAgentSessionConfigurationDefaultsMaxTurnsTo50(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{UID: types.UID("agent-uid"), Generation: 1},
@@ -134,6 +137,7 @@ func TestBuildACPAgentSessionConfigurationDefaultsMaxTurnsTo50(t *testing.T) {
 }
 
 func TestResolveACPAgentSessionConfigurationInlineAndConfigMap(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -172,6 +176,7 @@ func TestResolveACPAgentSessionConfigurationInlineAndConfigMap(t *testing.T) {
 }
 
 func TestResolveACPAgentSessionConfigurationFailsClosed(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -200,6 +205,7 @@ func TestResolveACPAgentSessionConfigurationFailsClosed(t *testing.T) {
 }
 
 func TestResolveACPAgentSessionConfigurationPreservesTransientReadErrors(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -228,6 +234,7 @@ func TestResolveACPAgentSessionConfigurationPreservesTransientReadErrors(t *test
 }
 
 func TestACPAgentConfigurationAndNativePolicyRotateOrReject(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -326,6 +333,7 @@ func TestACPAgentConfigurationAndNativePolicyRotateOrReject(t *testing.T) {
 }
 
 func TestResolvedACPAgentConfigurationDigestMatchesProfile(t *testing.T) {
+	t.Parallel()
 	maxTurns := int32(9)
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	agent := &corev1alpha1.Agent{
@@ -362,6 +370,7 @@ func TestResolvedACPAgentConfigurationDigestMatchesProfile(t *testing.T) {
 }
 
 func TestBuildACPAgentSessionConfigurationAcceptsLegacyDefaultTemperature(t *testing.T) {
+	t.Parallel()
 	temperature := legacyDefaultACPTemperature
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	agent := &corev1alpha1.Agent{

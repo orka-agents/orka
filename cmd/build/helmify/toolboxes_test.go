@@ -6,6 +6,7 @@ import (
 )
 
 func TestStaticChartRendersToolboxFlags(t *testing.T) {
+	t.Parallel()
 	t.Run("off by default", func(t *testing.T) {
 		output, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 		if err != nil {
@@ -66,6 +67,7 @@ func TestStaticChartRendersToolboxFlags(t *testing.T) {
 }
 
 func TestStaticChartRendersSkillFlag(t *testing.T) {
+	t.Parallel()
 	t.Run("off by default", func(t *testing.T) {
 		output, err := helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml")
 		if err != nil {

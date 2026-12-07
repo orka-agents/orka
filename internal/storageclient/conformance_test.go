@@ -19,11 +19,11 @@ func newEmbeddedClient(t *testing.T) *storageclient.Client {
 func TestClientStateConformance(t *testing.T) {
 	storagetest.RunState(t, func(t *testing.T) storagev1.StateProvider {
 		return newEmbeddedClient(t)
-	}, storagetest.ProviderAttachesEnvelopes())
+	}, storagetest.Parallel(), storagetest.ProviderAttachesEnvelopes())
 }
 
 func TestClientArtifactConformance(t *testing.T) {
 	storagetest.RunArtifacts(t, func(t *testing.T) storagev1.ArtifactProvider {
 		return newEmbeddedClient(t)
-	}, storagetest.ProviderAttachesEnvelopes())
+	}, storagetest.Parallel(), storagetest.ProviderAttachesEnvelopes())
 }

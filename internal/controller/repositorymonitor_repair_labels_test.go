@@ -31,6 +31,7 @@ func repositoryMonitorRepairLabelsTestSpec() corev1alpha1.RepositoryMonitorSpec 
 }
 
 func TestRepositoryMonitorPullRequestRepairLabelScope(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                                   string
 		mutate                                 func(*corev1alpha1.RepositoryMonitorSpec)
@@ -84,6 +85,7 @@ func TestRepositoryMonitorPullRequestRepairLabelScope(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairLabelsRejectIssueImplementation(t *testing.T) {
+	t.Parallel()
 	for field, mutate := range map[string]func(*corev1alpha1.RepositoryMonitorSpec){
 		"spec.repair.includeLabels": func(spec *corev1alpha1.RepositoryMonitorSpec) { spec.Repair.IncludeLabels = []string{"orka:fix"} },
 		"spec.repair.ciOnlyLabels":  func(spec *corev1alpha1.RepositoryMonitorSpec) { spec.Repair.CIOnlyLabels = []string{"orka:fix-ci"} },
@@ -227,6 +229,7 @@ func (g *repositoryMonitorRepairLabelsGitHub) ServeHTTP(w http.ResponseWriter, r
 
 //nolint:gocyclo // One table covers every label, review, and CI combination the policy distinguishes.
 func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		labels      []string
@@ -503,6 +506,7 @@ func withoutRepositoryMonitorRepairLabelsAndBudget(m *corev1alpha1.RepositoryMon
 }
 
 func TestRepositoryMonitorInventorySkipsReviewForCIOnlyPullRequests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -546,6 +550,7 @@ func TestRepositoryMonitorInventorySkipsReviewForCIOnlyPullRequests(t *testing.T
 }
 
 func TestRepositoryMonitorInventoryReviewsHeadAfterRepairRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -591,6 +596,7 @@ func TestRepositoryMonitorInventoryReviewsHeadAfterRepairRefusal(t *testing.T) {
 }
 
 func TestRepositoryMonitorCheckCIReportsHeldWorkflowRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	actionsStatus := http.StatusOK
 	held := 1
@@ -650,6 +656,7 @@ func TestRepositoryMonitorCheckCIReportsHeldWorkflowRuns(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairPromptNamesTheChecksThePullRequestBroke(t *testing.T) {
+	t.Parallel()
 	github := &repositoryMonitorRepairLabelsGitHub{
 		checks:   map[string]map[string]string{"head31": {"tests": "failure", "lint": "failure"}, "base31": {"tests": "failure", "lint": "success"}},
 		statuses: map[string]map[string]string{"head31": {"jenkins": "failure"}},
@@ -704,6 +711,7 @@ func TestRepositoryMonitorCIRepairPromptNamesTheChecksThePullRequestBroke(t *tes
 }
 
 func TestRepositoryMonitorReadinessRepairEligibilityFollowsRepairLabels(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{Spec: repositoryMonitorRepairLabelsTestSpec()}
 	monitor.Spec.Repair.Enabled = true
 	for _, labels := range [][]string{{"orka:review"}, {"orka:review", "orka:fix-ci"}} {
@@ -716,6 +724,7 @@ func TestRepositoryMonitorReadinessRepairEligibilityFollowsRepairLabels(t *testi
 }
 
 func TestRepositoryMonitorReadinessNamesHeldCIForAnUnreviewedHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	held := 1
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -763,6 +772,7 @@ func TestRepositoryMonitorReadinessNamesHeldCIForAnUnreviewedHead(t *testing.T) 
 }
 
 func TestRepositoryMonitorQueuedPolicyRepairRechecksItsGrantBeforeRunning(t *testing.T) {
+	t.Parallel()
 	failingHead := func() *repositoryMonitorRepairLabelsGitHub {
 		return (&repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{"head31": {"tests": "failure"}, "base31": {"tests": "success"}}}).labeled("maintainer", "orka:fix-ci")
 	}
@@ -889,6 +899,7 @@ func TestRepositoryMonitorQueuedPolicyRepairRechecksItsGrantBeforeRunning(t *tes
 }
 
 func TestRepositoryMonitorPolicyRepairRecheckLeavesExplicitCommandsAlone(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{Spec: repositoryMonitorRepairLabelsTestSpec()}
 	pr := repositoryMonitorPullRequest{Number: 31, State: "open", BaseBranch: "main", HeadSHA: "head31", Labels: []string{"orka:review"}}
 	command := &store.CommandEvent{Source: "api", Intent: repositoryMonitorCommandIntentFixCI}
@@ -899,6 +910,7 @@ func TestRepositoryMonitorPolicyRepairRecheckLeavesExplicitCommandsAlone(t *test
 }
 
 func TestRepositoryMonitorCIRepairPromptQualifiesChecksSharingAName(t *testing.T) {
+	t.Parallel()
 	github := &repositoryMonitorRepairLabelsGitHub{
 		checks:   map[string]map[string]string{"head32": {"tests": "failure"}, "base32": {"tests": "failure"}},
 		statuses: map[string]map[string]string{"head32": {"tests": "failure"}},
@@ -930,6 +942,7 @@ func TestRepositoryMonitorCIRepairPromptQualifiesChecksSharingAName(t *testing.T
 }
 
 func TestRepositoryMonitorReadinessRepairEligibilityIgnoresInheritedCIFailures(t *testing.T) {
+	t.Parallel()
 	github := &repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{"head33": {"tests": "failure"}, "base33": {"tests": "failure"}}}
 	server := httptest.NewServer(github)
 	t.Cleanup(server.Close)
@@ -954,6 +967,7 @@ func TestRepositoryMonitorReadinessRepairEligibilityIgnoresInheritedCIFailures(t
 }
 
 func TestRepositoryMonitorCIFailuresWaitForCompleteResultsAndShareBaseLookups(t *testing.T) {
+	t.Parallel()
 	github := &repositoryMonitorRepairLabelsGitHub{checks: map[string]map[string]string{
 		"head41": {"tests": "failure"}, "head42": {"tests": "failure"}, "base4": {"tests": "failure"},
 	}}
@@ -984,6 +998,7 @@ func TestRepositoryMonitorCIFailuresWaitForCompleteResultsAndShareBaseLookups(t 
 }
 
 func TestRepositoryMonitorCIFailuresDeferOnPartialFailingBaseStatuses(t *testing.T) {
+	t.Parallel()
 	github := &repositoryMonitorRepairLabelsGitHub{
 		statuses:        map[string]map[string]string{"head43": {"tests": "failure"}, "base43": {"lint": "failure"}},
 		partialStatuses: map[string]bool{"base43": true},
@@ -1007,6 +1022,7 @@ func TestRepositoryMonitorCIFailuresDeferOnPartialFailingBaseStatuses(t *testing
 }
 
 func TestRepositoryMonitorIncompleteCIRetriesTheCommandRun(t *testing.T) {
+	t.Parallel()
 	state := repositoryMonitorRunFailureState(fmt.Errorf("dispatch: %w", errRepositoryMonitorCIIncomplete))
 	if state != repositoryMonitorRunRetryScheduled || !repositoryMonitorFailedCommandRunRetryable("["+state+"] dispatch") {
 		t.Fatalf("failure state = %q, want a retryable state so the repair waits", state)
@@ -1014,6 +1030,7 @@ func TestRepositoryMonitorIncompleteCIRetriesTheCommandRun(t *testing.T) {
 }
 
 func TestRepositoryMonitorPendingReviewSurvivesBecomingCIOnly(t *testing.T) {
+	t.Parallel()
 	spec := repositoryMonitorRepairLabelsTestSpec()
 	pr := repositoryMonitorPullRequest{Number: 44, State: "open", BaseBranch: "main", HeadSHA: "head44", Labels: []string{"orka:fix-ci"}}
 	pending := &store.MonitorItem{HeadSHA: "head44", LastReviewID: "review-task-44", LastVerdict: repositoryMonitorRunPhaseQueued}
@@ -1026,6 +1043,7 @@ func TestRepositoryMonitorPendingReviewSurvivesBecomingCIOnly(t *testing.T) {
 }
 
 func TestRepositoryMonitorDepartedHeadWithoutReadinessSkipsTheInventory(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
 		http.Error(w, "unexpected", http.StatusInternalServerError)

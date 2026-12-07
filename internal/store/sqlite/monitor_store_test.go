@@ -15,6 +15,7 @@ const (
 )
 
 func TestMonitorItemDefaultsGitHubUpdatedAtOnWrite(t *testing.T) {
+	t.Parallel()
 	for _, supplied := range []time.Time{{}, time.Date(2026, 6, 1, 12, 34, 56, 0, time.UTC)} {
 		s := setupTestStore(t)
 		item := &store.MonitorItem{
@@ -39,6 +40,7 @@ func TestMonitorItemDefaultsGitHubUpdatedAtOnWrite(t *testing.T) {
 }
 
 func TestRepositoryMonitorStoreCRUD(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	monitor := &store.RepositoryMonitorRecord{
@@ -71,6 +73,7 @@ func TestRepositoryMonitorStoreCRUD(t *testing.T) {
 
 //nolint:gocyclo // This store smoke test intentionally covers related monitor tables together.
 func TestMonitorStoreRunsItemsReviewsRepairsAndEvents(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -239,6 +242,7 @@ func TestMonitorStoreRunsItemsReviewsRepairsAndEvents(t *testing.T) {
 }
 
 func TestCreateMonitorRunRejectsDuplicateActiveRun(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -290,6 +294,7 @@ func TestCreateMonitorRunRejectsDuplicateActiveRun(t *testing.T) {
 }
 
 func TestUpsertRepositoryMonitorBranchChangeClearsDependentState(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -356,6 +361,7 @@ func TestUpsertRepositoryMonitorBranchChangeClearsDependentState(t *testing.T) {
 }
 
 func TestDeleteRepositoryMonitorCleansDependentStateWithoutMetadata(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -392,6 +398,7 @@ func TestDeleteRepositoryMonitorCleansDependentStateWithoutMetadata(t *testing.T
 }
 
 func TestUpsertRepositoryMonitorIdentityChangeClearsDependentState(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -504,6 +511,7 @@ func TestUpsertRepositoryMonitorIdentityChangeClearsDependentState(t *testing.T)
 }
 
 func TestDeleteRepositoryMonitorCascadesMonitorState(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -601,6 +609,7 @@ func TestDeleteRepositoryMonitorCascadesMonitorState(t *testing.T) {
 
 //nolint:gocyclo // This integration-style store test intentionally exercises the full workflow schema.
 func TestMonitorWorkflowStoresActionsJobsAndMutations(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -727,6 +736,7 @@ func TestMonitorWorkflowStoresActionsJobsAndMutations(t *testing.T) {
 }
 
 func TestGitHubMutationCrossNamespaceLookupRequiresExplicitOptIn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	for _, ns := range []string{"one", "two"} {

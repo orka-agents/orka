@@ -726,7 +726,7 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context,
 		CreatedAt:            command.CreatedAt,
 		CompletedAt:          completedAt,
 	}); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if store.IsDuplicateCreate(err) {
 			existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
 			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
 				return nil
@@ -809,7 +809,7 @@ func (h *Handlers) recordRepositoryMonitorGitHubMutation(ctx context.Context, mo
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := h.repositoryMonitorStore.CreateGitHubMutationRecord(ctx, record); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+	if err := h.repositoryMonitorStore.CreateGitHubMutationRecord(ctx, record); err != nil && !store.IsDuplicateCreate(err) {
 		return err
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)

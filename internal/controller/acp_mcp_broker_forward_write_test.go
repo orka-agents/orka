@@ -46,6 +46,7 @@ func testMCPBrokerForwardWriteRequest(t *testing.T) (harnessv2.MCPBrokerCallRequ
 }
 
 func TestACPMCPBrokerForwardedWriteRefusedBeforeSendingIsADefiniteFailure(t *testing.T) {
+	t.Parallel()
 	effects, fence := newMCPBrokerControlStore(t)
 	request, profile := testMCPBrokerForwardWriteRequest(t)
 	bearer := strings.Repeat("b", 32)
@@ -84,6 +85,7 @@ func TestACPMCPBrokerForwardedWriteRefusedBeforeSendingIsADefiniteFailure(t *tes
 }
 
 func TestACPMCPBrokerForwardedActionAnswerIsNotKept(t *testing.T) {
+	t.Parallel()
 	effects, fence := newMCPBrokerControlStore(t)
 	request, profile := testMCPBrokerForwardWriteRequest(t)
 	request.Call.Arguments = json.RawMessage(`{"method":"POST","path":"/subscriptions/s1/resourcegroups/rg1/providers/Microsoft.Storage/storageAccounts/a/listKeys"}`)
@@ -142,6 +144,7 @@ func TestACPMCPBrokerForwardedActionAnswerIsNotKept(t *testing.T) {
 }
 
 func TestForwardedWriteKeptResultKeepsNoAnswer(t *testing.T) {
+	t.Parallel()
 	request, _ := testMCPBrokerForwardWriteRequest(t)
 	descriptor := request.Authorization.ToolPolicy.Tools[0]
 	failure := json.RawMessage(`{"isError":true,"code":"tool_execution_failed","error":"MCP tool execution failed"}`)
@@ -163,6 +166,7 @@ func TestForwardedWriteKeptResultKeepsNoAnswer(t *testing.T) {
 }
 
 func TestMaskForwardedWriteArgumentsKeepsOnlyTheShape(t *testing.T) {
+	t.Parallel()
 	aks := "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/aks1"
 	masked := string(maskForwardedWriteArguments(json.RawMessage(
 		`{"method":"PUT","path":"` + aks + `","body":{"location":"westus2","sku":{"name":"Base","tier":"Free"},` +
@@ -225,6 +229,7 @@ func TestMaskForwardedWriteArgumentsKeepsOnlyTheShape(t *testing.T) {
 }
 
 func TestMCPApprovalForwardedWriteAnswerIsNotKept(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	request, profile := testMCPBrokerForwardWriteRequest(t)
 	request.Call.Arguments = json.RawMessage(`{"method":"POST","path":"/subscriptions/s1/resourcegroups/rg1/providers/Microsoft.Storage/storageAccounts/a/listKeys"}`)

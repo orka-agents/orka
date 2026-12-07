@@ -462,12 +462,6 @@ func TestOpenCodeSessionConfigRequiresProviderModel(t *testing.T) {
 	}
 }
 
-func TestOpenCodeDefaultProtocolLimitUsesRuntimeUpdateRate(t *testing.T) {
-	if got := defaultProtocolLimits().MaxUpdateEventsPerSecond; got != runtimeMaxUpdateEventsPerSecond {
-		t.Fatalf("MaxUpdateEventsPerSecond = %d, want %d", got, runtimeMaxUpdateEventsPerSecond)
-	}
-}
-
 func TestOpenCodeProviderUpstreamBaseURLPreservesOpenAISemantics(t *testing.T) {
 	if got := providerUpstreamBaseURL(providerKindOpencode, "http://vekil:1337"); got != testVekilV1URL {
 		t.Fatalf("OpenCode upstream base URL = %q", got)

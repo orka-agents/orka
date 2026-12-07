@@ -843,7 +843,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 	}
 	record := repositoryMonitorActionRecordFromTask(monitor, item, task, actionKind, raw)
 	if err := r.Store.CreateActionRecord(ctx, record); err != nil {
-		if !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if !store.IsDuplicateCreate(err) {
 			return false, err
 		}
 	}
@@ -1895,7 +1895,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		PayloadJSON:       string(payloadJSON),
 		CreatedAt:         time.Now(),
 	}
-	if err := r.Store.CreateActionRecord(ctx, mutationRecord); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
+	if err := r.Store.CreateActionRecord(ctx, mutationRecord); err != nil && !store.IsDuplicateCreate(err) {
 		return "", 0, "", err
 	}
 	return repositoryMonitorIssuePhasePROpened, prNumber, "", nil

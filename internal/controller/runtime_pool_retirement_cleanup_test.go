@@ -22,6 +22,7 @@ import (
 )
 
 func TestRuntimePoolDrainPreservesSessionTaskCleanupBeforeReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolTestObject(1)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
@@ -69,6 +70,7 @@ func TestRuntimePoolDrainPreservesSessionTaskCleanupBeforeReplacement(t *testing
 }
 
 func TestRuntimePoolDrainPreservesDeletingStandaloneTaskCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolTestObject(1)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
@@ -111,6 +113,7 @@ func TestRuntimePoolDrainPreservesDeletingStandaloneTaskCleanup(t *testing.T) {
 }
 
 func TestRuntimePoolReplacementRetainsSessionCleanupProof(t *testing.T) {
+	t.Parallel()
 	for _, replacement := range []string{"profile", "identity capacity"} {
 		t.Run(replacement, func(t *testing.T) {
 			ctx := context.Background()
@@ -210,6 +213,7 @@ func TestRuntimePoolReplacementRetainsSessionCleanupProof(t *testing.T) {
 }
 
 func TestRuntimePoolRetirementRejectsIncompleteQuiescenceOrIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*harnessv2.StatusResponse, *corev1alpha1.Task)
