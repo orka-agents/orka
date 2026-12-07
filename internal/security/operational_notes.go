@@ -16,6 +16,7 @@ const (
 
 	MaxThreatModelOperationalNotes = 16
 	maxOperationalNoteTextBytes    = 320
+	maxOperationalNotePathBytes    = 256
 	maxOperationalNotesSectionSize = 32 << 10
 )
 
@@ -119,7 +120,7 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 			continue
 		}
 		filePath := strings.TrimSuffix(strings.TrimSpace(note.FilePath), "/")
-		if filePath != "" && (!SafeRepoPath(filePath) || LooksLikeSecret(filePath)) {
+		if filePath != "" && (len(filePath) > maxOperationalNotePathBytes || !SafeRepoPath(filePath) || LooksLikeSecret(filePath)) {
 			filePath = ""
 		}
 		findingID := truncateUTF8(singleLine(note.FindingID), 80)

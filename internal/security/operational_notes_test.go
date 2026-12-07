@@ -175,4 +175,13 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	if strings.Contains(strippedDangling, "Earlier valid block") {
 		t.Fatalf("RenderThreatModelOperationalNotes(dangling trailing marker, nil) kept earlier block: %q", strippedDangling)
 	}
+
+	oversizedPath := strings.Repeat("a/", 20000) + "file.go"
+	renderedOversized := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", FilePath: oversizedPath, Summary: "Keep note even when path is oversized"},
+	})
+	parsedOversized := ThreatModelOperationalNotes(renderedOversized)
+	if len(parsedOversized) != 1 || parsedOversized[0].FilePath != "" || parsedOversized[0].Summary != "Keep note even when path is oversized" {
+		t.Fatalf("ThreatModelOperationalNotes(oversized path) = %#v, want note preserved with cleared FilePath", parsedOversized)
+	}
 }
