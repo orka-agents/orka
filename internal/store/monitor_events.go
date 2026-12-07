@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -157,7 +156,7 @@ type RepositoryMonitorEventWriter interface {
 }
 
 func RecordRepositoryMonitorEvent(ctx context.Context, writer RepositoryMonitorEventWriter, event *MonitorEvent) error {
-	if err := writer.CreateMonitorEvent(ctx, event); err != nil && !errors.Is(err, ErrConflict) {
+	if err := writer.CreateMonitorEvent(ctx, event); err != nil && !IsDuplicateCreate(err) {
 		return err
 	}
 	return nil

@@ -134,3 +134,16 @@ func TestRecordRepositoryMonitorEventTreatsConflictAsRecorded(t *testing.T) {
 		t.Fatalf("write error = %v, want %v", err, failure)
 	}
 }
+
+func TestRecordRepositoryMonitorEventSurfacesFencedAndPreconditionConflicts(t *testing.T) {
+	for name, sentinel := range map[string]error{"fenced": ErrFenced, "precondition": ErrPreconditionFailed} {
+		t.Run(name, func(t *testing.T) {
+			writer := monitorEventWriterFunc(func(context.Context, *MonitorEvent) error {
+				return fmt.Errorf("insert: %w", errors.Join(ErrConflict, sentinel))
+			})
+			if err := RecordRepositoryMonitorEvent(t.Context(), writer, &MonitorEvent{}); !errors.Is(err, sentinel) {
+				t.Fatalf("write error = %v, want %v", err, sentinel)
+			}
+		})
+	}
+}
