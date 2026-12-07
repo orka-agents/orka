@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -978,12 +979,12 @@ func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, mo
 			MonitorName: monitorName,
 			Phase:       phase,
 			OldestFirst: true,
-			Limit:       1,
+			Limit:       200,
 		})
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list active monitor runs: %v", err))
 		}
-		if len(runs) > 0 && !repositoryMonitorRunIsDormantWakeup(&runs[0], time.Now()) {
+		if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
 			return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
 		}
 	}

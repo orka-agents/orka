@@ -184,11 +184,11 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 	}
 	now := time.Now()
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, OldestFirst: true, Limit: 1})
+		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, OldestFirst: true, Limit: repositoryMonitorRunScanLimit})
 		if err != nil {
 			return err
 		}
-		if len(runs) > 0 && !repositoryMonitorRunIsDormantWakeup(&runs[0], now) {
+		if repositoryMonitorHasLiveRun(runs, now) {
 			return nil
 		}
 	}

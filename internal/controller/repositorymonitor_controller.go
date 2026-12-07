@@ -87,7 +87,7 @@ type RepositoryMonitorReconciler struct {
 	activeRuns   map[string]struct{}
 
 	settlePushedMu sync.Mutex
-	settlePushed   map[string]time.Time
+	settlePushed   map[string]repositoryMonitorRememberedPush
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -744,12 +744,12 @@ func (r *RepositoryMonitorReconciler) activeMonitorRunExists(ctx context.Context
 			MonitorName: monitor.Name,
 			Phase:       phase,
 			OldestFirst: true,
-			Limit:       1,
+			Limit:       repositoryMonitorRunScanLimit,
 		})
 		if err != nil {
 			return false, err
 		}
-		if len(runs) > 0 && !repositoryMonitorRunIsDormantWakeup(&runs[0], time.Now()) {
+		if repositoryMonitorHasLiveRun(runs, time.Now()) {
 			return true, nil
 		}
 	}
@@ -767,18 +767,14 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 		MonitorName: monitor.Name,
 		Phase:       repositoryMonitorRunPhaseQueued,
 		OldestFirst: true,
-		Limit:       1,
+		Limit:       repositoryMonitorRunScanLimit,
 	})
-	if err != nil || len(runs) == 0 {
+	if err != nil {
 		return nil, 0, err
 	}
-
-	run := runs[0]
-	if retired, err := r.retireStaleRepositoryMonitorSettleWakeup(ctx, monitor, &run); err != nil || retired {
+	run, found, err := r.nextLiveRepositoryMonitorRun(ctx, monitor, runs)
+	if err != nil || !found {
 		return nil, 0, err
-	}
-	if repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
-		return nil, 0, nil
 	}
 	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
 		return nil, requeueAfter, nil

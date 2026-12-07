@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	neturl "net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -253,7 +254,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckSuitePushTime(ctx co
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorTimelinePushTime(ctx context.Context, endpoint repositoryMonitorSettleEndpoint, pr repositoryMonitorPullRequest, window time.Duration) (time.Time, error) {
-	var latest time.Time
+	var forcePushed, committed time.Time
 	now := time.Now()
 	for page := 1; page <= repositoryMonitorSettleTimelinePageLimit; page++ {
 		url := fmt.Sprintf("%s/repos/%s/%s/issues/%d/timeline?per_page=%d&page=%d", endpoint.baseURL, neturl.PathEscape(endpoint.owner), neturl.PathEscape(endpoint.repo), pr.Number, repositoryMonitorGitHubPerPage, page)
@@ -270,22 +271,21 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorTimelinePushTime(ctx cont
 			return time.Time{}, err
 		}
 		for _, event := range events {
-			at := time.Time{}
 			switch {
-			case event.Event == "head_ref_force_pushed" && event.CommitID == pr.HeadSHA:
-				at = event.CreatedAt
-			case event.Event == "committed" && event.SHA == pr.HeadSHA && !event.Committer.Date.After(now) && now.Sub(event.Committer.Date) < window:
-				at = event.Committer.Date
-			}
-			if at.After(latest) {
-				latest = at
+			case event.Event == "head_ref_force_pushed" && event.CommitID == pr.HeadSHA && event.CreatedAt.After(forcePushed):
+				forcePushed = event.CreatedAt
+			case event.Event == "committed" && event.SHA == pr.HeadSHA && !event.Committer.Date.After(now) && now.Sub(event.Committer.Date) < window && event.Committer.Date.After(committed):
+				committed = event.Committer.Date
 			}
 		}
 		if len(events) < repositoryMonitorGitHubPerPage {
 			break
 		}
 	}
-	return latest, nil
+	if !forcePushed.IsZero() {
+		return forcePushed, nil
+	}
+	return committed, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorMissingReviewers(ctx context.Context, endpoint repositoryMonitorSettleEndpoint, pr repositoryMonitorPullRequest, allowed []string) ([]string, error) {
@@ -412,12 +412,19 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCIWaitDescription(ctx con
 	return "Waiting for repository CI to pass."
 }
 
-const repositoryMonitorSettlePushCacheLimit = 4096
+const (
+	repositoryMonitorSettlePushCacheLimit = 4096
+	repositoryMonitorSettlePushCacheTTL   = 5 * time.Minute
+)
 
 func (r *RepositoryMonitorReconciler) rememberedRepositoryMonitorPushTime(key string) time.Time {
 	r.settlePushedMu.Lock()
 	defer r.settlePushedMu.Unlock()
-	return r.settlePushed[key]
+	remembered, ok := r.settlePushed[key]
+	if !ok || time.Since(remembered.at) > repositoryMonitorSettlePushCacheTTL {
+		return time.Time{}
+	}
+	return remembered.pushed
 }
 
 func (r *RepositoryMonitorReconciler) rememberRepositoryMonitorPushTime(key string, pushed time.Time) {
@@ -427,9 +434,9 @@ func (r *RepositoryMonitorReconciler) rememberRepositoryMonitorPushTime(key stri
 	r.settlePushedMu.Lock()
 	defer r.settlePushedMu.Unlock()
 	if r.settlePushed == nil || len(r.settlePushed) >= repositoryMonitorSettlePushCacheLimit {
-		r.settlePushed = map[string]time.Time{}
+		r.settlePushed = map[string]repositoryMonitorRememberedPush{}
 	}
-	r.settlePushed[key] = pushed
+	r.settlePushed[key] = repositoryMonitorRememberedPush{pushed: pushed, at: time.Now()}
 }
 
 func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorSettleWakeup(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) (bool, error) {
@@ -451,4 +458,29 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSettleWakeupRequeue(ctx c
 		return 0, err
 	}
 	return max(time.Until(runs[0].StartedAt), time.Second), nil
+}
+
+const repositoryMonitorRunScanLimit = 200
+
+func repositoryMonitorHasLiveRun(runs []store.MonitorRun, now time.Time) bool {
+	return slices.ContainsFunc(runs, func(run store.MonitorRun) bool {
+		return !repositoryMonitorRunIsDormantWakeup(&run, now)
+	})
+}
+
+func (r *RepositoryMonitorReconciler) nextLiveRepositoryMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runs []store.MonitorRun) (store.MonitorRun, bool, error) {
+	for _, run := range runs {
+		if retired, err := r.retireStaleRepositoryMonitorSettleWakeup(ctx, monitor, &run); err != nil {
+			return store.MonitorRun{}, false, err
+		} else if retired || repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
+			continue
+		}
+		return run, true, nil
+	}
+	return store.MonitorRun{}, false, nil
+}
+
+type repositoryMonitorRememberedPush struct {
+	pushed time.Time
+	at     time.Time
 }
