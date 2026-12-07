@@ -221,6 +221,11 @@ func TestACPMCPBrokerRecordsRunValidationRefusals(t *testing.T) {
 			result: `{"success":true,"data":{"task":"child"}}`},
 		{name: "other tool refusal", tool: acpMCPTestToolName, prompt: false},
 		{name: "outcome unknown after execution", tool: tools.RunValidationToolName, prompt: true, execErr: true},
+		{name: "registry argument refusal", tool: tools.RunValidationToolName, prompt: true,
+			result:   `{"isError":true,"code":"invalid_arguments","error":"command must be a string"}`,
+			wantCode: "invalid_arguments", wantReason: "command was rejected"},
+		{name: "outcome unknown result", tool: tools.RunValidationToolName, prompt: true,
+			result: `{"isError":true,"code":"tool_outcome_unknown","error":"The tool may have run. Do not repeat it automatically."}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,8 +290,8 @@ func TestACPMCPBrokerRefusalLogRedactsTheCause(t *testing.T) {
 	}
 	(&ACPMCPBroker{}).observeOutcome(ctx, outcome, &request)
 	text := logged.String()
-	if !strings.Contains(text, string(harnessv2.MCPBrokerErrorToolExecutionFailed)) {
-		t.Fatalf("refusal log = %q, want the refusal code", text)
+	if !strings.Contains(text, string(harnessv2.MCPBrokerErrorToolExecutionFailed)) || !strings.Contains(text, "may have run") || strings.Contains(text, "refused") {
+		t.Fatalf("refusal log = %q, want the code logged as a failure that may have run, not as a refusal", text)
 	}
 	if strings.Contains(text, "ghp_abcdefghijklmnopqrstuvwxyz0123456789") || strings.Contains(text, "\\nforged") {
 		t.Fatalf("refusal log = %q leaked a credential or a control character", text)

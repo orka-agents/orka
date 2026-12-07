@@ -112,19 +112,25 @@ func strconvQuote(value string) string {
 }
 
 func TestRunValidationRefusalFromResultUsesTheToolErrorType(t *testing.T) {
-	code, reason := RunValidationRefusalFromResult([]byte(`{"success":false,"error":"the validation command Secret does not match this review","errorType":"validation_task_conflict"}`))
-	if code != "validation_task_conflict" || !strings.Contains(reason, "already bound") {
-		t.Fatalf("refusal = (%q, %q)", code, reason)
+	code, reason, ok := RunValidationRefusalFromResult([]byte(`{"success":false,"error":"the validation command Secret does not match this review","errorType":"validation_task_conflict"}`))
+	if !ok || code != "validation_task_conflict" || !strings.Contains(reason, "already bound") {
+		t.Fatalf("refusal = (%q, %q, %v)", code, reason, ok)
 	}
 	private := `tasks.orka.ai is forbidden: User "system:serviceaccount:orka-system:orka-controller" cannot create resource "tasks"`
-	code, reason = RunValidationRefusalFromResult([]byte(`{"success":false,"error":` + strconvQuote(private) + `,"errorType":"permission_denied"}`))
-	if code != "permission_denied" || strings.Contains(reason, "serviceaccount") || strings.Contains(reason, "orka-system") {
-		t.Fatalf("refusal = (%q, %q), want a fixed reason without the API server diagnostic", code, reason)
+	code, reason, ok = RunValidationRefusalFromResult([]byte(`{"success":false,"error":` + strconvQuote(private) + `,"errorType":"permission_denied"}`))
+	if !ok || code != "permission_denied" || strings.Contains(reason, "serviceaccount") || strings.Contains(reason, "orka-system") {
+		t.Fatalf("refusal = (%q, %q, %v), want a fixed reason without the API server diagnostic", code, reason, ok)
 	}
-	if _, reason := RunValidationRefusalFromResult([]byte(`{"success":false,"error":"private diagnostic","errorType":"novel_type"}`)); strings.Contains(reason, "private") {
-		t.Fatalf("unknown refusal reason = %q leaked the tool error text", reason)
+	if code, _, ok := RunValidationRefusalFromResult([]byte(`{"isError":true,"code":"invalid_arguments","error":"arguments must be a JSON object"}`)); !ok || code != "invalid_arguments" {
+		t.Fatalf("registry argument refusal = (%q, %v), want invalid_arguments recorded", code, ok)
 	}
-	if code, _ := RunValidationRefusalFromResult([]byte(`not json`)); code != repositoryValidationRefusalFallback {
-		t.Fatalf("unreadable result code = %q", code)
+	for _, result := range []string{
+		`{"success":false,"error":"private diagnostic","errorType":"novel_type"}`,
+		`{"isError":true,"code":"tool_outcome_unknown","error":"The tool may have run. Do not repeat it automatically."}`,
+		`not json`,
+	} {
+		if code, reason, ok := RunValidationRefusalFromResult([]byte(result)); ok {
+			t.Fatalf("result %s counted as a refusal (%q, %q)", result, code, reason)
+		}
 	}
 }

@@ -946,12 +946,12 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 	if err := harnessv2.VerifyOperationCapability(
 		credentials.CapabilitySecret, r.Header.Get(harnessv2.OperationCapabilityHeader), request.Metadata, true, time.Now().UTC(),
 	); err != nil {
-		writeACPMCPError(w, http.StatusForbidden, harnessv2.MCPBrokerErrorOperationNotAuthorized, "MCP broker operation authorization failed")
+		outcome.refuse(http.StatusForbidden, harnessv2.MCPBrokerErrorOperationNotAuthorized, "MCP broker operation authorization failed", err)
 		return
 	}
 	promptCtx := withACPMCPAuthenticatedTask(r.Context(), credentials.Task)
 	if err := b.authorizeMCPPromptAdmission(promptCtx, request); err != nil {
-		writeACPMCPError(w, http.StatusForbidden, harnessv2.MCPBrokerErrorPromptInactive, "MCP prompt is not active")
+		outcome.refuse(http.StatusForbidden, harnessv2.MCPBrokerErrorPromptInactive, "MCP prompt is not active", err)
 		return
 	}
 	promptCtx = context.WithValue(promptCtx, acpMCPTaskDataGuardContextKey{}, b.taskDataGuard(request, credentials))
@@ -990,7 +990,7 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
 			digest, digestErr := digester.ConnectionDigest(promptCtx, request, descriptor)
 			if digestErr != nil {
-				writeACPMCPError(w, http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable")
+				outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable", digestErr)
 				return
 			}
 			if digest != "" {
@@ -1042,7 +1042,7 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		IsError: mcpToolResultIsError(result), Replayed: replayed,
 	}
 	if err := response.Validate(); err != nil {
-		writeACPMCPError(w, http.StatusBadGateway, harnessv2.MCPBrokerErrorInvalidToolResult, "MCP tool returned an invalid result")
+		outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorInvalidToolResult, "MCP tool returned an invalid result", err)
 		return
 	}
 	outcome.response = &response

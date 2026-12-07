@@ -83,7 +83,11 @@ func (b *ACPMCPBroker) observeOutcome(ctx context.Context, outcome *acpMCPBroker
 		if outcome.cause != nil {
 			keysAndValues = append(keysAndValues, "cause", acpMCPRefusalLogCause(outcome.cause))
 		}
-		logger.Info("ACP MCP broker refused a tool call", keysAndValues...)
+		if outcome.code.BeforeExecution() {
+			logger.Info("ACP MCP broker refused a tool call", keysAndValues...)
+		} else {
+			logger.Info("ACP MCP broker tool call failed after it may have run", keysAndValues...)
+		}
 	}
 	if request.Call.ToolName != tools.RunValidationToolName || outcome.task == nil || b.ValidationRefusals == nil || b.ValidationReader == nil {
 		return
@@ -95,7 +99,10 @@ func (b *ACPMCPBroker) observeOutcome(ctx context.Context, outcome *acpMCPBroker
 	case outcome.code != "":
 		return
 	case outcome.response != nil && outcome.response.IsError:
-		code, reason = tools.RunValidationRefusalFromResult(outcome.response.Result)
+		var refused bool
+		if code, reason, refused = tools.RunValidationRefusalFromResult(outcome.response.Result); !refused {
+			return
+		}
 	default:
 		return
 	}

@@ -74,16 +74,21 @@ var runValidationRefusalReasons = map[string]string{
 	internalErrorType:           "The controller could not create the validation task.",
 }
 
-func RunValidationRefusalFromResult(result json.RawMessage) (string, string) {
-	var decoded ChatToolResult
+func RunValidationRefusalFromResult(result json.RawMessage) (string, string, bool) {
+	var decoded struct {
+		ErrorType string `json:"errorType"`
+		Code      string `json:"code"`
+	}
 	if json.Unmarshal(result, &decoded) != nil {
-		return repositoryValidationRefusalFallback, "run_validation returned an unreadable error result."
+		return "", "", false
 	}
-	code := BoundRepositoryValidationRefusalCode(decoded.ErrorType)
-	if reason, ok := runValidationRefusalReasons[code]; ok {
-		return code, reason
+	errorType := decoded.ErrorType
+	if strings.TrimSpace(errorType) == "" {
+		errorType = decoded.Code
 	}
-	return code, "run_validation returned an error without creating a validation task."
+	code := BoundRepositoryValidationRefusalCode(errorType)
+	reason, ok := runValidationRefusalReasons[code]
+	return code, reason, ok
 }
 
 func RecordRepositoryValidationRefusal(
