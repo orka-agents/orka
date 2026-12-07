@@ -79,6 +79,7 @@ func repositoryMonitorTestCommands(t *testing.T, monitorStore store.RepositoryMo
 }
 
 func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		spent          []string
@@ -172,6 +173,7 @@ func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T)
 }
 
 func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "update-branch-budget", nil, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Repair.MaxRepairsPerPR = new(int32(1))
@@ -230,6 +232,7 @@ func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssuePatchValidationAppliesAllowedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("patch-allowed-paths")
@@ -260,6 +263,7 @@ func TestRepositoryMonitorIssuePatchValidationAppliesAllowedPaths(t *testing.T) 
 }
 
 func TestRepositoryMonitorFixCommandWithoutRepairerIsBlocked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "missing-repairer-command", nil, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Agents.Repairer = nil
@@ -292,6 +296,7 @@ func TestRepositoryMonitorFixCommandWithoutRepairerIsBlocked(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueCommandWithoutAgentIsBlocked(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		requirePlan bool

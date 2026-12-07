@@ -22,6 +22,7 @@ import (
 )
 
 func TestCreateManualSecurityScanReplacesStaleRunIdentity(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	for _, tt := range []struct {
@@ -149,6 +150,7 @@ func TestCreateManualSecurityScanReplacesStaleRunIdentity(t *testing.T) {
 }
 
 func TestUpdateRepositoryScanRunStatusRejectsNewerBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	current := &corev1alpha1.RepositoryScan{
 		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "demo", UID: "scan-uid", Generation: 1},
@@ -165,6 +167,7 @@ func TestUpdateRepositoryScanRunStatusRejectsNewerBinding(t *testing.T) {
 }
 
 func TestCreateManualSecurityScanUsesLiveStatusAfterFinalizerPatch(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	ctx := context.Background()
@@ -207,6 +210,7 @@ func TestCreateManualSecurityScanUsesLiveStatusAfterFinalizerPatch(t *testing.T)
 }
 
 func TestCreateManualSecurityScanDoesNotProjectStatusOntoEditedScan(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	scan := &corev1alpha1.RepositoryScan{
@@ -262,6 +266,7 @@ func TestCreateManualSecurityScanDoesNotProjectStatusOntoEditedScan(t *testing.T
 }
 
 func TestCreateManualSecurityScanCleansUpUnconfirmedTaskAdmission(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	for _, failure := range []string{"lost create response", "failed ownership read"} {
@@ -330,6 +335,7 @@ func TestCreateManualSecurityScanCleansUpUnconfirmedTaskAdmission(t *testing.T) 
 }
 
 func TestCreateManualSecurityScanRollsBackChangedStatusBinding(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	ctx := context.Background()
@@ -390,6 +396,7 @@ func TestCreateManualSecurityScanRollsBackChangedStatusBinding(t *testing.T) {
 }
 
 func TestCreateManualSecurityScanRollsBackExhaustedStatusConflicts(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	ctx := context.Background()
@@ -437,6 +444,7 @@ func TestCreateManualSecurityScanRollsBackExhaustedStatusConflicts(t *testing.T)
 }
 
 func TestCreateManualSecurityScanReturnsConflictWhenRetirementIsFenced(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	config := testContextTokenConfig(t, provider, "")
 	ctx := context.Background()

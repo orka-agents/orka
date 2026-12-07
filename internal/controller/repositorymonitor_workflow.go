@@ -144,7 +144,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 		CreatedAt:            time.Now(),
 		CompletedAt:          completedAt,
 	}); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "constraint") {
+		if store.IsDuplicateCreate(err) {
 			return nil
 		}
 		return err

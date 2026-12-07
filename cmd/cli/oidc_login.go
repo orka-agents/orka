@@ -19,8 +19,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -148,7 +151,9 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, opts.timeout)
 	defer cancel()
 
 	targets, err := resolveOIDCLoginTargets(ctx, server, opts.issuer, opts.clientID)
@@ -207,17 +212,32 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 		}
 	}
 
+	const oscOIDCLoginTitle = "OIDC login"
+	osc := newTerminalOSC(cmd.ErrOrStderr())
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateBlocked,
+		Kind:  oscBlockedAuth,
+		Title: oscOIDCLoginTitle,
+		Msg:   "Complete sign-in in browser",
+	})
 	tokens, err := pollOIDCDeviceFlow(ctx, discovery.TokenEndpoint, targets.clientID, deviceAuth)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: oscOIDCLoginTitle})
+		} else {
+			osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
+		}
 		return err
 	}
 	token, expiresAt, err := selectOIDCBearerToken(tokens, targets.issuer, targets.audience)
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return err
 	}
 
 	loginID, err := newOIDCLoginID()
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return fmt.Errorf("generate login ID: %w", err)
 	}
 	if err := updateConfig(func(cfg *orkaConfig) error {
@@ -239,9 +259,11 @@ func runOIDCLogin(cmd *cobra.Command, opts oidcLoginOptions) error {
 		cfg.OIDCScope = strings.TrimSpace(tokens.Scope)
 		return nil
 	}); err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: oscOIDCLoginTitle, Msg: err.Error()})
 		return fmt.Errorf("save OIDC token: %w", err)
 	}
 
+	osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: oscOIDCLoginTitle, Msg: "Signed in to " + server})
 	fmt.Fprintf(out, "Signed in to %s with OIDC.\n", server) //nolint:errcheck
 	if tokens.RefreshToken != "" {
 		fmt.Fprintln(out, "Refresh token saved; Orka CLI will refresh access tokens automatically.") //nolint:errcheck

@@ -39,6 +39,7 @@ import (
 	"github.com/orka-agents/orka/internal/aitools"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/executionmode"
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/taskmeta"
@@ -123,6 +124,7 @@ type JobBuilder struct {
 	OutboundAccessTrustedGatewayServices       string
 	OutboundAccessTrustedTokenEndpointServices string
 	EnableTelemetry                            bool
+	ClusterCapabilities                        k8scaps.Capabilities
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -482,6 +484,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
+	patchVerifyTask := isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+	confinedTask := validationTask || patchVerifyTask
+	readOnlyWorkspace := confinedTask
 	jobName := buildTaskJobName(task)
 	execution := resolveExecution(task, agent)
 
@@ -499,7 +504,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 			},
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit: new(int32(0)),
+			BackoffLimit:     new(int32(0)),
+			PodFailurePolicy: taskPodFailurePolicy(confinedTask),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: map[string]string{
@@ -511,6 +517,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           b.workerServiceAccountForTask(task),
 					AutomountServiceAccountToken: workerAutomountServiceAccountToken(task),
+					HostUsers:                    b.podHostUsers(validationTask || patchVerifyTask),
 					SecurityContext:              b.buildPodSecurityContext(),
 					Containers: []corev1.Container{
 						container,
@@ -538,37 +545,28 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         runtimePoolTempVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(validationTask, repositoryValidationTmpSizeLimit)},
+		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask, repositoryValidationTmpSizeLimit)},
 	})
 
 	transactionTokenTask := task
-	if validationTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
+	if confinedTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
 		transactionTokenTask = task.DeepCopy()
 		delete(transactionTokenTask.Annotations, labels.AnnotationTransactionTokenSecret)
 	}
 	b.addTransactionTokenSecret(job, transactionTokenTask)
+	stripConfinedTaskOutboundEnv(job, confinedTask)
 
 	if taskNeedsWorkspace(task) {
-		b.addWorkspaceVolumes(job, task, validationTask)
+		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
 	} else if task.Spec.Type == corev1alpha1.TaskTypeAI {
 		addAIOutputWorkspace(job)
 	}
 
 	if taskNeedsWorkspaceInitContainer(task) {
-		b.addWorkspaceInitContainer(job, task, validationTask)
+		b.addWorkspaceInitContainer(job, task, confinedTask)
 	}
-	if validationTask {
-		applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
-		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
-			return nil, err
-		}
-		if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
-			return nil, err
-		}
-		if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
-			return nil, err
-		}
-		applyRepositoryMonitorValidationStorageBounds(job)
+	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
+		return nil, err
 	}
 
 	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
@@ -591,8 +589,76 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	return job, nil
 }
 
+func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
+	if !confinedTask || job == nil {
+		return
+	}
+	for i := range job.Spec.Template.Spec.Containers {
+		container := &job.Spec.Template.Spec.Containers[i]
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+	}
+}
+
+func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, task *corev1alpha1.Task, validationTask, patchVerifyTask bool) error {
+	if !validationTask && !patchVerifyTask {
+		return nil
+	}
+	applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
+	if validationTask {
+		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
+			return err
+		}
+	}
+	if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
+		return err
+	}
+	if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
+		return err
+	}
+	applyRepositoryMonitorValidationStorageBounds(job)
+	return nil
+}
+
+func taskPodFailurePolicy(validationTask bool) *batchv1.PodFailurePolicy {
+	if validationTask {
+		return nil
+	}
+	return defaultDisruptionIgnoringPodFailurePolicy()
+}
+
+func defaultDisruptionIgnoringPodFailurePolicy() *batchv1.PodFailurePolicy {
+	return &batchv1.PodFailurePolicy{
+		Rules: []batchv1.PodFailurePolicyRule{
+			{
+				Action: batchv1.PodFailurePolicyActionIgnore,
+				OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{
+					{
+						Type:   corev1.DisruptionTarget,
+						Status: corev1.ConditionTrue,
+					},
+				},
+			},
+			{
+				Action: batchv1.PodFailurePolicyActionFailJob,
+				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+					Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn,
+					Values:   []int32{0},
+				},
+			},
+		},
+	}
+}
+
+func (b *JobBuilder) podHostUsers(validationTask bool) *bool {
+	if validationTask || !b.ClusterCapabilities.PodUserNamespaces {
+		return nil
+	}
+	return new(false)
+}
+
 func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
-	return &corev1.PodSecurityContext{
+	sc := &corev1.PodSecurityContext{
 		RunAsNonRoot: new(true),
 		RunAsUser:    new(int64(1000)),
 		RunAsGroup:   new(int64(1000)),
@@ -601,6 +667,10 @@ func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
 			Type: corev1.SeccompProfileTypeRuntimeDefault,
 		},
 	}
+	if b.ClusterCapabilities.SupplementalGroupsStrict {
+		sc.SupplementalGroupsPolicy = new(corev1.SupplementalGroupsPolicyStrict)
+	}
+	return sc
 }
 
 func (b *JobBuilder) buildContainerSecurityContext() *corev1.SecurityContext {
@@ -659,6 +729,15 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 					repositoryMonitorValidationShellWrapper,
 					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
 				}
+				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
+				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
+				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))
+				wrapped = append(wrapped, repositoryMonitorValidationSandboxWorkerMode)
+				wrapped = append(wrapped, container.Command...)
+				wrapped = append(wrapped, container.Args...)
+				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
+				container.Args = wrapped
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			}
@@ -846,6 +925,12 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 		if opts.AISoul != nil {
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
+		}
+		if b.ClusterCapabilities.SupplementalGroupsStrict {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
+		}
+		if b.ClusterCapabilities.PodUserNamespaces {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesHostUsers, "false")
 		}
 	}
 

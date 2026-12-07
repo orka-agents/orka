@@ -39,6 +39,7 @@ func stampedApplicationRows(t *testing.T, before map[string][]string) map[string
 }
 
 func TestOrderStampRefusesASequenceSQLiteCannotStore(t *testing.T) {
+	t.Parallel()
 	owner := store.ArtifactOwner{Namespace: "ns", TaskName: "task"}
 	artifact := store.SaveArtifactRequest{Owner: owner, Filename: "out.txt", ContentType: "text/plain", Data: []byte("output")}
 	for _, write := range []struct {
@@ -75,6 +76,7 @@ func TestOrderStampRefusesASequenceSQLiteCannotStore(t *testing.T) {
 }
 
 func TestStampedWritesReplaceRecordsStoredBeforeTheStamp(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion4StoreDB(t, datasetOriginNew, true, "", false)
 	_, err := db.Exec(`INSERT INTO results(namespace, task_name, data) VALUES('tenant', 'task', ?)`, []byte("earlier result"))
 	require.NoError(t, err)

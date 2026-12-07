@@ -27,6 +27,7 @@ var (
 )
 
 func TestRepositoryMonitorEvidenceTextRedactsCredentials(t *testing.T) {
+	t.Parallel()
 	jwtHead, jwtTail, _ := strings.Cut(repositoryMonitorEvidenceTestJWT, ".ey")
 	for _, tc := range []struct {
 		name    string
@@ -98,6 +99,7 @@ func repositoryMonitorEvidenceTestSplit(value string, size int) string {
 }
 
 func TestRepositoryMonitorEvidenceTextBounds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		input         string
@@ -130,6 +132,7 @@ func TestRepositoryMonitorEvidenceTextBounds(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceURL(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"https://github.com/o/r/actions/runs/1/job/2?check_suite_focus=true#step:3:4": "https://github.com/o/r/actions/runs/1/job/2",
 		"http://ci.example/job/1":                        "http://ci.example/job/1",
@@ -181,6 +184,7 @@ func repositoryMonitorEvidenceByName(t *testing.T, evidence repositoryMonitorCIE
 
 //nolint:gocyclo // One fixture covers every per-check availability the evidence distinguishes.
 func TestRepositoryMonitorCIEvidenceNormalizesFailingChecks(t *testing.T) {
+	t.Parallel()
 	annotations := make([]map[string]any, 0, 120)
 	for i := range 120 {
 		level := "notice"
@@ -268,6 +272,7 @@ func TestRepositoryMonitorCIEvidenceNormalizesFailingChecks(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIEvidenceEnforcesCheckAndSizeLimits(t *testing.T) {
+	t.Parallel()
 	runs := make([]map[string]any, 0, 12)
 	annotations := map[int64][]map[string]any{}
 	for i := range 12 {
@@ -319,6 +324,7 @@ func TestRepositoryMonitorCIEvidenceEnforcesCheckAndSizeLimits(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairPromptDegradesWhenGitHubFails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status           int
 		wantAvailability string
@@ -366,6 +372,7 @@ func repositoryMonitorRepairPromptPayload(t *testing.T, prompt string) repositor
 }
 
 func TestRepositoryMonitorCIRepairEvidenceIsFrozenPerAttempt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	run := repositoryMonitorEvidenceTestRun(301, "unit", "completed", "failure", 1)
@@ -426,6 +433,7 @@ func TestRepositoryMonitorCIRepairEvidenceIsFrozenPerAttempt(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairRetryKeepsStoredPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	run := repositoryMonitorEvidenceTestRun(303, "unit", "completed", "failure", 1)
@@ -475,6 +483,7 @@ func TestRepositoryMonitorCIRepairRetryKeepsStoredPrompt(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairRecoversPreEvidenceTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	run := repositoryMonitorEvidenceTestRun(302, "unit", "completed", "failure", 1)
@@ -601,6 +610,7 @@ func repositoryMonitorEvidenceTestPEMBody(lines int) []string {
 }
 
 func TestRepositoryMonitorEvidenceWithholdsPEMBlocks(t *testing.T) {
+	t.Parallel()
 	body := repositoryMonitorEvidenceTestPEMBody(26)
 	begin, end := "-----"+"BEGIN RSA PRIVATE KEY-----", "-----"+"END RSA PRIVATE KEY-----"
 	for _, tc := range []struct {
@@ -639,6 +649,7 @@ func TestRepositoryMonitorEvidenceWithholdsPEMBlocks(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
+	t.Parallel()
 	shapes := func(size int) map[string]string {
 		return map[string]string{
 			"tiny lines":       strings.Repeat("a\n", size/2),
@@ -667,6 +678,7 @@ func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIEvidenceBoundsEscapedEntries(t *testing.T) {
+	t.Parallel()
 	status := map[string]any{
 		"id": 9100, "context": strings.Repeat("<", 300), "state": "failure",
 		"description": strings.Repeat("&", 600), "target_url": "https://ci.example/" + strings.Repeat("&", 480),
@@ -705,6 +717,7 @@ func TestRepositoryMonitorCIEvidenceBoundsEscapedEntries(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIEvidenceBoundsPendingChecks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		failing     int
@@ -752,6 +765,7 @@ func TestRepositoryMonitorCIEvidenceBoundsPendingChecks(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceWithholdsCredentialYAMLBlocks(t *testing.T) {
+	t.Parallel()
 	value := make([]string, 0, 12)
 	for i := range 12 {
 		value = append(value, strings.Repeat(string(rune('A'+i)), 4)+"x9Q2mP7rT4")
@@ -801,6 +815,7 @@ func TestRepositoryMonitorEvidenceWithholdsCredentialYAMLBlocks(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairPromptBoundsIndentedEvidence(t *testing.T) {
+	t.Parallel()
 	runs := make([]map[string]any, 0, 16)
 	annotations := map[int64][]map[string]any{}
 	for i := range 6 {

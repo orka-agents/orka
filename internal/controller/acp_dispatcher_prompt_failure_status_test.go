@@ -14,6 +14,7 @@ import (
 )
 
 func TestACPDispatcherFailureStatusOmitsRuntimeDiagnostics(t *testing.T) {
+	t.Parallel()
 	const canary = "fixture-failure-status-canary"
 	for _, test := range []struct {
 		name         string
@@ -69,6 +70,7 @@ func TestACPDispatcherFailureStatusOmitsRuntimeDiagnostics(t *testing.T) {
 }
 
 func TestACPDispatcherSyntheticFailureUsesSafeStatus(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := configureRecoveryJournalIdentity(t, fixture)
