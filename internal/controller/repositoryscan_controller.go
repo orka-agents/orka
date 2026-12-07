@@ -5855,8 +5855,9 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
 			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+			return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
 		}
-		return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
+		return nil
 	}
 	recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
 	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
