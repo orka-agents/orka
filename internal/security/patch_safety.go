@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -51,7 +52,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?|cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^\n;]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^\n;]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
+		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^;{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|open|ReadFile|Open)\b)`),
 	},
 	{
 		name:    "network-exfil-pipe",
@@ -394,7 +395,7 @@ func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regex
 		}
 		targetArg := extractCallArgument(text[openIdx+1:argsEnd], argIndex)
 		cleanedArg := strings.TrimSpace(stripGoComments(targetArg))
-		if !goShellLiteralPattern.MatchString(cleanedArg) {
+		if !isGoShellExecutableLiteral(cleanedArg) {
 			continue
 		}
 		if spanOverlapsAny(loc[0], callEnd, addedSpans) {
@@ -402,6 +403,22 @@ func findAddedExecShellCall(text string, addedSpans []byteSpan, callStart *regex
 		}
 	}
 	return ""
+}
+
+func isGoShellExecutableLiteral(expr string) bool {
+	if goShellLiteralPattern.MatchString(expr) {
+		return true
+	}
+	decoded, err := strconv.Unquote(expr)
+	if err != nil {
+		return false
+	}
+	switch decoded {
+	case "sh", "bash", "/bin/sh", "/bin/bash":
+		return true
+	default:
+		return false
+	}
 }
 
 func extractCallArgument(argsText string, targetIndex int) string {

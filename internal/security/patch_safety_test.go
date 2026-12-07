@@ -30,6 +30,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: "sensitive-host-path",
 		},
 		{
+			name:     "multiline secret token read",
+			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,4 @@\n+data = open(\n+    \"/var/run/secrets/kubernetes.io/serviceaccount/token\"\n+).read()\n",
+			wantRule: "sensitive-host-path",
+		},
+		{
+			name:     "Go escaped hex string shell literal",
+			diff:     "diff --git a/internal/api/handler.go b/internal/api/handler.go\n--- a/internal/api/handler.go\n+++ b/internal/api/handler.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"s\\x68\", \"-c\", userInput)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name: "test file exempted",
 			diff: "diff --git a/internal/api/handler_test.go b/internal/api/handler_test.go\n--- a/internal/api/handler_test.go\n+++ b/internal/api/handler_test.go\n@@ -1,1 +1,2 @@\n+cmd := exec.Command(\"sh\", \"-c\", \"echo test\")\n",
 		},
