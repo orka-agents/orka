@@ -71,13 +71,13 @@ func assertRepositoryMonitorRepairCharged(t *testing.T, ctx context.Context, r *
 	require.Equal(t, want, countHead)
 }
 
-func TestRepositoryMonitorLegacyRefusedRepairStaysExemptAfterIngestion(t *testing.T) {
+func TestRepositoryMonitorUnverifiedRefusedRepairStaysCharged(t *testing.T) {
 	t.Parallel()
 	for _, phase := range []string{repositoryMonitorRepairPhaseQueued, repositoryMonitorRepairPhaseFailed} {
 		t.Run(phase, func(t *testing.T) {
 			ctx := context.Background()
 			db := setupControllerSQLiteStore(t)
-			monitor, scheme, pr := repositoryMonitorRepairIdentityFixture(t, "legacy-refused")
+			monitor, scheme, pr := repositoryMonitorRepairIdentityFixture(t, "unverified-refused")
 			job, _ := repositoryMonitorRepairIdentityJob(t, ctx, db, monitor, pr, phase, "")
 			task := repositoryMonitorRefusedRepairTask(monitor.Namespace, "policy-command")
 			r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build(), Store: db}
