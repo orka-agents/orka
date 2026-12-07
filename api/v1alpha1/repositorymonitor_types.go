@@ -428,6 +428,7 @@ type RepositoryMonitorIssueImplementationSpec struct {
 }
 
 // RepositoryMonitorReviewSpec configures review behavior.
+// +kubebuilder:validation:XValidation:rule="(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff) : duration('1h')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff) : duration('1m'))",message="maxFailedAttemptBackoff (default 1h) must not be less than failedAttemptBackoff (default 1m)"
 type RepositoryMonitorReviewSpec struct {
 	// Event is the legacy/default GitHub review event value included in review task input.
 	// It does not control RepositoryMonitor GitHub publishing; use Publish.Event.
@@ -479,6 +480,34 @@ type RepositoryMonitorReviewSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MaxRounds *int32 `json:"maxRounds,omitempty"`
+
+	// MaxFailedAttempts bounds how many review attempts in a row may fail on
+	// one pull request head. A failed attempt is a review Task that failed,
+	// was cancelled, or produced no usable result. After this many, Orka
+	// records needs_human with reason review_failed_repeatedly, reports it in
+	// the readiness status, and stops starting reviews of that head
+	// automatically. A new head or an explicit review command starts the
+	// count again. Defaults to 3; at most 20.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=20
+	// +optional
+	MaxFailedAttempts *int32 `json:"maxFailedAttempts,omitempty"`
+
+	// FailedAttemptBackoff is the delay before Orka retries the review of a
+	// head after its first failed attempt. The delay doubles after each
+	// further failure, up to MaxFailedAttemptBackoff, with up to 25%
+	// jitter that stays within that cap. Defaults to 1m; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="failedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	FailedAttemptBackoff *metav1.Duration `json:"failedAttemptBackoff,omitempty"`
+
+	// MaxFailedAttemptBackoff caps the delay between failed review attempts
+	// on one head. It bounds when a retry becomes due; the retry itself runs
+	// on the first inventory poll or repository event after that. Defaults to
+	// 1h; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="maxFailedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	MaxFailedAttemptBackoff *metav1.Duration `json:"maxFailedAttemptBackoff,omitempty"`
 
 	// StaleReviewTTL bounds how long an unchanged head review remains fresh.
 	// +optional
@@ -630,6 +659,37 @@ type RepositoryMonitorRepairSpec struct {
 	// +kubebuilder:default=merge
 	// +optional
 	UpdateBranchStrategy string `json:"updateBranchStrategy,omitempty"`
+
+	// Settle makes automatic repair wait for a pull request head to settle
+	// and then repair findings, external threads and broken CI in one round.
+	// Unset, or with maxWait 0, repairs and reviews act on whatever has
+	// arrived, as before. Commands sent through the API skip settling.
+	// +optional
+	Settle *RepositoryMonitorRepairSettleSpec `json:"settle,omitempty"`
+}
+
+// RepositoryMonitorRepairSettleSpec configures when a pull request head has
+// settled. A head is settled when no new head has been pushed for QuietPeriod,
+// every check run and commit status on it has completed (not counting the
+// monitor's own readiness status), and every login in
+// spec.repair.externalComments.allowedBots has submitted a review on it or
+// ReviewerGrace has passed since the push. A head is also settled once MaxWait
+// has passed since the push, and Orka then goes ahead with whatever has
+// arrived. Reviews wait for the quiet period and reviewer grace, not for CI.
+type RepositoryMonitorRepairSettleSpec struct {
+	// QuietPeriod is how long a head must go without a new push. Defaults to 2m.
+	// +optional
+	QuietPeriod *metav1.Duration `json:"quietPeriod,omitempty"`
+
+	// ReviewerGrace is how long after a push Orka waits for the allowlisted
+	// review bots to review the head. Defaults to 10m.
+	// +optional
+	ReviewerGrace *metav1.Duration `json:"reviewerGrace,omitempty"`
+
+	// MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+	// settling off.
+	// +optional
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
 // RepositoryMonitorRepairExternalCommentsSpec configures trust-gated ingestion
@@ -723,6 +783,8 @@ type RepositoryMonitorPolicySpec struct {
 }
 
 // RepositoryMonitorValidationSpec configures isolated validation.
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || size(self.unavailableExitCodes) == 0 || (has(self.image) && size(self.image) > 0)",message="unavailableExitCodes requires image"
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c, c == 125)",message="unavailableExitCodes cannot include 125, which the validation wrapper reports as exit 1"
 type RepositoryMonitorValidationSpec struct {
 	// Image is the digest-pinned repository-specific container image used for validation.
 	// The reviewer chooses the validation command from the checked-out code.
@@ -744,6 +806,20 @@ type RepositoryMonitorValidationSpec struct {
 	// Deprecated: configure a digest-pinned image and let the reviewer select one command.
 	// +optional
 	Commands []string `json:"commands,omitempty"`
+
+	// UnavailableExitCodes lists exit codes that the validation image uses for
+	// environment failures, such as setup problems, stale caches or missing
+	// tools. A validation command that exits with one of these codes, or whose
+	// container is OOMKilled, ends as environment_failed and does not count
+	// against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+	// is reserved for the validation wrapper, and 128 and above encode signals,
+	// so none of them may be listed.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Minimum=3
+	// +kubebuilder:validation:items:Maximum=127
+	// +listType=set
+	// +optional
+	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.

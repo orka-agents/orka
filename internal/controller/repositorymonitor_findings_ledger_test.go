@@ -260,7 +260,7 @@ func TestRepositoryMonitorFollowUpReviewPrompt(t *testing.T) {
 		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger,
 		Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}},
 	})
-	for _, want := range []string{"Orka last reviewed this pull request at commit reviewed", `"id": "f-open"`, `"baseSHA": "reviewed"`, `"path": "a.go"`, `"previousFindings": [{"id": "f-...", "status": "fixed|open"}],`} {
+	for _, want := range []string{"Orka last reviewed this pull request at commit reviewed", `"id": "f-open"`, `"baseSHA": "reviewed"`, `"path": "a.go"`, `"previousFindings": [{"id": "f-...", "status": "fixed|open"}]`} {
 		if !strings.Contains(incremental, want) {
 			t.Fatalf("incremental prompt missing %q:\n%s", want, incremental)
 		}
@@ -911,5 +911,111 @@ func TestRepositoryMonitorRepeatInsideChangesBringsAFindingIntoThem(t *testing.T
 	review.Findings[0].Line = 30
 	if ledger := repositoryMonitorMergeFindingLedger(plan, review, "new", "review-new", changed); len(ledger) != 1 || !ledger[0].OutsideChanges {
 		t.Fatalf("ledger = %+v, want a repeat outside the changes to leave coverage alone", ledger)
+	}
+}
+
+func TestRepositoryMonitorSensitiveFindingDoesNotTaintLaterHeads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "sensitive-chain", Namespace: "default", UID: types.UID("uid-sensitive-chain")}, Spec: corev1alpha1.RepositoryMonitorSpec{RepoURL: repositoryMonitorTestRepoURL, Branch: "main", Agents: corev1alpha1.RepositoryMonitorAgents{Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"}}}}
+	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "sensitive-base", MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 8, HeadSHA: "h1", Verdict: repositoryMonitorReviewVerdictSecuritySensitive, SecurityStatus: repositoryMonitorReviewVerdictSecuritySensitive,
+		FindingsJSON: `[{"id":"f-s","priority":"P1","file":"auth.go","line":9,"title":"Token logged","status":"open","securitySensitive":true}]`}); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor).Build()
+	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
+	ingest := func(name, head, base, verdict string, mutate func(map[string]any)) *store.ReviewRecord {
+		t.Helper()
+		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 8, head)
+		task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
+		task.Annotations[repositoryMonitorAnnotationReviewBase] = base
+		if err := cl.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SaveResult(ctx, "default", task.Name, repositoryMonitorReviewResultEnvelopeWith(t, 8, head, verdict, mutate)); err != nil {
+			t.Fatal(err)
+		}
+		item := &store.MonitorItem{MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "8", Number: 8, State: repositoryMonitorItemStateOpen, HeadSHA: head, BaseBranch: "main", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewID: task.Name}
+		if err := db.UpsertMonitorItem(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		if handled, err := r.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !handled {
+			t.Fatalf("ingest %s = (%v, %v)", name, handled, err)
+		}
+		record, err := db.GetReviewRecord(ctx, "default", repositoryMonitorReviewRecordID(task))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+
+	fixHead := ingest("fix-head", "h2", "sensitive-base", repositoryMonitorReviewVerdictNeedsChanges, func(payload map[string]any) {
+		payload["previousFindings"] = []map[string]any{{"id": "f-s", "status": "fixed"}}
+	})
+	if fixHead.Verdict != repositoryMonitorReviewVerdictNeedsChanges || fixHead.SecurityStatus != repositoryMonitorReviewVerdictSecuritySensitive {
+		t.Fatalf("fix head = verdict %q security %q, want needs_changes kept private as security_sensitive", fixHead.Verdict, fixHead.SecurityStatus)
+	}
+	loaded, err := repositoryMonitorLedgerFromRecord(fixHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newFindingID := ""
+	for _, finding := range loaded {
+		if finding.ID == "f-s" {
+			if !finding.SecuritySensitive {
+				t.Fatalf("finding resolved at the fix head lost its restriction: %+v", finding)
+			}
+			continue
+		}
+		newFindingID = finding.ID
+		if finding.SecuritySensitive {
+			t.Fatalf("finding raised by a clear review loaded as security-sensitive: %+v", finding)
+		}
+	}
+	if newFindingID == "" {
+		t.Fatalf("fix head ledger = %+v, want the new finding", loaded)
+	}
+
+	stillOpen := ingest("still-open", "h3", fixHead.ID, repositoryMonitorReviewVerdictNeedsChanges, nil)
+	if stillOpen.Verdict != repositoryMonitorReviewVerdictNeedsChanges || stillOpen.SecurityStatus == repositoryMonitorReviewVerdictSecuritySensitive {
+		t.Fatalf("next head = verdict %q security %q, want a publishable needs_changes review", stillOpen.Verdict, stillOpen.SecurityStatus)
+	}
+
+	clean := ingest("clean", "h4", stillOpen.ID, repositoryMonitorReviewVerdictPassed, func(payload map[string]any) {
+		payload["previousFindings"] = []map[string]any{{"id": newFindingID, "status": "fixed"}}
+	})
+	if clean.Verdict != repositoryMonitorReviewVerdictPassed || clean.SecurityStatus == repositoryMonitorReviewVerdictSecuritySensitive {
+		t.Fatalf("clean head = verdict %q security %q, want a publishable passed review", clean.Verdict, clean.SecurityStatus)
+	}
+}
+
+func TestRepositoryMonitorLedgerFromRecordKeepsPerFindingSensitivity(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "review-new", HeadSHA: "new", Verdict: repositoryMonitorReviewVerdictSecuritySensitive, SecurityStatus: repositoryMonitorReviewVerdictSecuritySensitive, FindingsJSON: `[` +
+		`{"id":"f-s","priority":"P1","title":"Token logged","status":"open","securitySensitive":true},` +
+		`{"id":"f-plain","priority":"P2","title":"Typo","status":"open"}]`}
+	loaded, err := repositoryMonitorLedgerFromRecord(record)
+	if err != nil || len(loaded) != 2 || !loaded[0].SecuritySensitive || loaded[1].SecuritySensitive {
+		t.Fatalf("loaded = %+v err=%v, want only the finding marked sensitive restricted", loaded, err)
+	}
+	loaded[0].Status = repositoryMonitorFindingStatusFixed
+	loaded[0].ResolvedHead = "newer"
+	if repositoryMonitorLedgerSecuritySensitive(loaded) {
+		t.Fatalf("ledger = %+v, want no restriction once the sensitive finding is fixed", loaded)
+	}
+}
+
+func TestRepositoryMonitorLedgerFromUnmarkedSensitiveRecordStaysRestricted(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "review-legacy", HeadSHA: "legacy", Verdict: repositoryMonitorReviewVerdictNeedsChanges, SecurityStatus: repositoryMonitorReviewVerdictSecuritySensitive,
+		FindingsJSON: `[{"priority":"P1","file":"auth.go","line":9,"title":"Token logged"}]`}
+	loaded, err := repositoryMonitorLedgerFromRecord(record)
+	if err != nil || len(loaded) != 1 || !loaded[0].SecuritySensitive || !repositoryMonitorLedgerSecuritySensitive(loaded) {
+		t.Fatalf("loaded = %+v err=%v, want the unmarked finding of a security-sensitive record restricted", loaded, err)
 	}
 }

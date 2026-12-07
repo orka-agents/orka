@@ -374,6 +374,14 @@ model IDs use literal `provider/model` form, for example `openai/gpt-6-astra`, a
 ceilings, with `contextWindow > maxTokens`. They are part of the immutable runtime
 profile; Orka does not discover or guess them from a mutable model catalog.
 
+`spec.model.toolOutputTokenLimit` (256–32768) caps the tokens of each tool result that
+enters the model context, which the runtime otherwise resends on every later model call.
+Omit it to keep the runtime default. A runtime accepts it only when its supervisor
+advertises `supportsToolOutputTokenLimit` in `/v2/capabilities`; Codex does, and it
+projects the value to its `tool_output_token_limit` setting. Admission rejects an Agent
+that sets the field for a runtime that does not, because a cap that is silently ignored
+is worse than none.
+
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,
 strict-governed registration can be selected through `runtime.runtimeRef`;
@@ -970,11 +978,15 @@ spec:
 | `repair.includeLabels` | list | No | Limit automatic repair to pull requests with any of these labels. They are also reviewed, and each head is reviewed before it is repaired. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciOnlyLabels` | list | No | Repair only the CI that pull requests with any of these labels broke, without reviewing them. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciEvidence.text` | bool | No | Add CI free text (check run output titles and summaries, annotation titles and messages, commit status descriptions) to `fix_ci` repair prompts, redacted on a best-effort basis. It can expose credentials GitHub does not mask to anyone who can read Tasks in the namespace and to the model provider. Defaults to `false`: evidence is structured only. |
+| `repair.settle.quietPeriod` / `reviewerGrace` / `maxWait` | duration | No | Wait for a pull request head to settle, then repair findings, external threads and broken CI in one round. A head is settled when no push has arrived for `quietPeriod` (default `2m`), every check and commit status has completed, and each `externalComments.allowedBots` login has reviewed it or `reviewerGrace` (default `10m`) has passed; `maxWait` (default `45m`) bounds the whole wait. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off. Commands skip settling. |
 | `review.requireGreenCI` | bool | No | Wait for green CI before selecting a pull request for review. |
 | `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command, except pull requests automatic repair may fix. |
 | `review.blockingPriority` | string | No | Lowest open finding priority (`P0`–`P3`) that makes the verdict `needs_changes`. Defaults to `P1`. Findings outside a follow-up review's changes block only at `P1` or above. |
 | `review.exhaustive` | bool | No | Repeat a full review on the same head until a pass finds nothing new, at most three passes; only the last pass is published. Follow-up reviews run once. |
 | `review.maxRounds` | int | No | Number of pull request heads in a row that may be reviewed without a passed review. A `needs_changes` review of the head that reaches it becomes `needs_human` with a note asking the author to reconsider the approach, which stops automatic repair of review findings. Reviews of the same head count once. Minimum `1`; unset means no limit. |
+| `review.maxFailedAttempts` | int | No | Number of review attempts in a row that may fail on one pull request head (the review Task failed, was cancelled, or returned no usable result) before Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. A new head or a `review` command starts the count again. Defaults to `3`; `1`–`20`. |
+| `review.failedAttemptBackoff` | duration | No | Delay before retrying the review of a head after its first failed attempt; it doubles after each further failure, with up to 25% jitter that stays within `maxFailedAttemptBackoff`. Defaults to `1m`; positive and at most `168h`. |
+| `review.maxFailedAttemptBackoff` | duration | No | Cap on the delay between failed review attempts on one head. It bounds when a retry becomes due; the retry runs on the first inventory poll or repository event after that. Defaults to `1h`; positive, at most `168h`, and not less than `failedAttemptBackoff` (with the defaults applied to whichever is unset). |
 | `review.event` | string | No | Legacy/default review event value included in review task input. It does not publish to GitHub; use `review.publish.event`. Defaults to `COMMENT`. |
 | `review.publish.enabled` | bool | No | Enables controller-owned GitHub pull request review publishing. Defaults to `false`. |
 | `review.publish.mode` | string | No | `summary_only` or `summary_with_inline_findings`. Inline comments are only attempted for changed RIGHT-side diff lines. |
@@ -992,6 +1004,7 @@ spec:
 | `policy.protectedLabels` | list | No | PR labels that block automated review selection. |
 | `policy.pauseLabels` | list | No | PR labels that pause monitor automation for that item. |
 | `validation.image` | string | No | Container image for isolated pull request validation. The reviewer inspects the checked-out code and selects one shell command; Orka fixes the image and exact read-only PR head. The image must contain `/bin/sh` and every tool the repository may require. |
+| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. It isn't repeated until the head or `validation.image` changes, except after `review.staleReviewTTL` expires or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
 
 When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration.
 

@@ -17,6 +17,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -468,7 +469,7 @@ func (r *TaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			return ctrl.Result{}, err
 		}
 		if intent != nil {
-			result, err := r.completeTaskWithOutcome(ctx, task, intent.Phase, intent.OutcomePhase, intent.Message, intent.RecordOutcome)
+			result, err := r.completeTaskWithOutcome(ctx, task, intent.Phase, intent.OutcomePhase, intent.Message, intent.RecordOutcome, intent.Termination)
 			r.stopFinishedTaskJob(ctx, task, err)
 			return stopThenCascade(result, err)
 		}
@@ -1169,6 +1170,14 @@ func (r *TaskReconciler) acquireNamespaceAdmission(ctx context.Context, task *co
 		return ctrl.Result{}, true, false, err
 	}
 	if validationTask {
+		return ctrl.Result{}, false, false, nil
+	}
+	prePushValidator, err := r.isVerifiedPrePushPatchVerifyTask(ctx, task)
+	if err != nil {
+		log.Error(err, "failed to verify pre-push patch validation provenance for namespace limit")
+		return ctrl.Result{}, true, false, err
+	}
+	if prePushValidator {
 		return ctrl.Result{}, false, false, nil
 	}
 	namespace := r.namespaceAdmissionScope(task.Namespace, r.MaxTasksPerNamespace)
@@ -2142,16 +2151,18 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 			return result, err
 		}
 		validationCommandFailed := true
+		var validationTermination *taskWorkloadTermination
 		validationTask, validationErr := r.repositoryMonitorValidationTask(ctx, task)
 		if validationErr != nil {
 			return ctrl.Result{}, validationErr
 		}
 		if validationTask {
 			var err error
-			validationCommandFailed, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
+			validationTermination, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
+			validationCommandFailed = validationTermination != nil
 		}
 		if task.Spec.Timeout != nil && jobFailedDueToActiveDeadline(job) {
 			if !validationCommandFailed {
@@ -2160,15 +2171,15 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 			return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
 		}
 		if r.shouldRetry(task) {
-			failure := r.diagnoseFailedJob(ctx, task)
+			failure := r.diagnoseFailedJob(ctx, task, validationTask)
 			log.Info("retrying task", "attempt", task.Status.Attempts, "failure", failure)
 			return r.retryTaskAfterFailure(ctx, task, failure)
 		}
-		msg := r.diagnoseFailedJob(ctx, task)
+		msg := r.diagnoseFailedJob(ctx, task, validationTask)
 		if !validationCommandFailed {
 			return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
 		}
-		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+		return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, msg, validationTermination)
 	}
 
 	var podList corev1.PodList
@@ -2415,7 +2426,7 @@ func jobFailedDueToActiveDeadline(job *batchv1.Job) bool {
 	return false
 }
 
-func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alpha1.Task) string {
+func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alpha1.Task, validationTask bool) string {
 	log := logf.FromContext(ctx)
 	var podList corev1.PodList
 	if err := r.List(ctx, &podList, client.InNamespace(task.Namespace),
@@ -2441,12 +2452,15 @@ func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alph
 			if term == nil {
 				continue
 			}
-			if term.Reason == "OOMKilled" || term.ExitCode == 137 {
+			if term.Reason == repositoryMonitorValidationOOMKilledReason || (!validationTask && term.ExitCode == 137) {
 				limit := podContainerMemoryLimit(pod, cs.Name)
 				if limit == "" {
 					limit = repositoryMonitorIssueUnknownValue
 				}
 				oomMsg = fmt.Sprintf("job failed: container OOMKilled (memory limit %s exceeded). Recreate the agent with higher resources.limits.memory or set spec.resources on the task.", limit)
+				if validationTask {
+					oomMsg = fmt.Sprintf("validation container OOMKilled (memory limit %s)", limit)
+				}
 				continue
 			}
 			if term.ExitCode != 0 && exitMsg == "" {
@@ -3129,7 +3143,7 @@ func (r *TaskReconciler) completeTask(
 	phase corev1alpha1.TaskPhase,
 	message string,
 ) (ctrl.Result, error) {
-	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, false)
+	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, false, nil)
 }
 
 func (r *TaskReconciler) completeExecutedTask(
@@ -3138,10 +3152,66 @@ func (r *TaskReconciler) completeExecutedTask(
 	phase corev1alpha1.TaskPhase,
 	message string,
 ) (ctrl.Result, error) {
+	return r.completeExecutedTaskWithTermination(ctx, task, phase, message, nil)
+}
+
+func (r *TaskReconciler) completeExecutedTaskWithTermination(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	phase corev1alpha1.TaskPhase,
+	message string,
+	termination *taskWorkloadTermination,
+) (ctrl.Result, error) {
 	if taskExecutionWorkspaceNeedsFinalization(task) {
 		return r.beginTaskFinalization(ctx, task, phase, message)
 	}
-	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, true)
+	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, true, termination)
+}
+
+type taskWorkloadTermination struct {
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+var taskWorkloadTerminationReasonPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+
+const (
+	taskWorkloadTerminationMaxExitCode     = 255
+	taskWorkloadTerminationReasonMaxLength = 64
+)
+
+func newTaskWorkloadTermination(terminated *corev1.ContainerStateTerminated) *taskWorkloadTermination {
+	if terminated == nil {
+		return nil
+	}
+	termination := &taskWorkloadTermination{}
+	if terminated.ExitCode >= 0 && terminated.ExitCode <= taskWorkloadTerminationMaxExitCode {
+		termination.ExitCode = new(terminated.ExitCode)
+	}
+	if taskWorkloadTerminationReasonValid(terminated.Reason) {
+		termination.Reason = terminated.Reason
+	}
+	return termination
+}
+
+func taskWorkloadTerminationReasonValid(reason string) bool {
+	return len(reason) <= taskWorkloadTerminationReasonMaxLength && taskWorkloadTerminationReasonPattern.MatchString(reason)
+}
+
+func (t *taskWorkloadTermination) valid() bool {
+	return t == nil ||
+		(t.ExitCode == nil || (*t.ExitCode >= 0 && *t.ExitCode <= taskWorkloadTerminationMaxExitCode)) &&
+			(t.Reason == "" || taskWorkloadTerminationReasonValid(t.Reason))
+}
+
+func (t *taskWorkloadTermination) applyTo(outcome *corev1alpha1.TaskWorkloadExecutionOutcome) {
+	if t == nil || outcome == nil {
+		return
+	}
+	if t.ExitCode != nil {
+		outcome.ExitCode = new(*t.ExitCode)
+	}
+	outcome.TerminationReason = t.Reason
 }
 
 func taskExecutionWorkspaceNeedsFinalization(task *corev1alpha1.Task) bool {
@@ -3206,6 +3276,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 	outcomePhase corev1alpha1.TaskPhase,
 	message string,
 	recordOutcome bool,
+	termination *taskWorkloadTermination,
 ) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -3219,6 +3290,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		if decidedPhase == corev1alpha1.TaskPhaseCancelled || decidedPhase == corev1alpha1.TaskPhaseFailed {
 			cleanupErr := r.stopJobForDeferredFinalization(ctx, task, deferredTaskFinalization{
 				Phase: decidedPhase, OutcomePhase: outcomePhase, Message: decidedMessage, RecordOutcome: recordOutcome,
+				Termination: termination,
 			})
 			err = errors.Join(err, cleanupErr)
 		}
@@ -3302,6 +3374,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 				RecordedAt: now,
 				Message:    decidedMessage,
 			}
+			termination.applyTo(t.Status.ExecutionOutcome)
 		}
 		meta.SetStatusCondition(&t.Status.Conditions, metav1.Condition{
 			Type:               ConditionTypeWaitingForApproval,

@@ -88,6 +88,9 @@ type RepositoryMonitorReconciler struct {
 
 	activeRunsMu sync.Mutex
 	activeRuns   map[string]struct{}
+
+	settlePushedMu sync.Mutex
+	settlePushed   map[string]repositoryMonitorRememberedPush
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -137,6 +140,15 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	result, err = r.reconcileRepositoryMonitorRuns(ctx, monitor, state)
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
+	}
+	if err == nil && !state.suspended {
+		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+		if wakeErr != nil {
+			return result, wakeErr
+		}
+		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
+			result.RequeueAfter = next
+		}
 	}
 	if err == nil && (result.RequeueAfter == 0 || result.RequeueAfter > usageOutcomeBacklogInterval) {
 		next, pollErr := r.usageOutcomeRequeueAfter(ctx, monitor)
@@ -746,17 +758,8 @@ func (r *RepositoryMonitorReconciler) enqueueScheduledRunIfDue(ctx context.Conte
 
 func (r *RepositoryMonitorReconciler) activeMonitorRunExists(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-			Namespace:   monitor.Namespace,
-			MonitorName: monitor.Name,
-			Phase:       phase,
-			Limit:       1,
-		})
-		if err != nil {
-			return false, err
-		}
-		if len(runs) > 0 {
-			return true, nil
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
+			return found, err
 		}
 	}
 	return false, nil
@@ -768,18 +771,10 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 		return staleRun, requeueAfter, err
 	}
 
-	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-		Namespace:   monitor.Namespace,
-		MonitorName: monitor.Name,
-		Phase:       repositoryMonitorRunPhaseQueued,
-		OldestFirst: true,
-		Limit:       1,
-	})
-	if err != nil || len(runs) == 0 {
+	run, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, repositoryMonitorRunPhaseQueued, true)
+	if err != nil || !found {
 		return nil, 0, err
 	}
-
-	run := runs[0]
 	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
 		return nil, requeueAfter, nil
 	}

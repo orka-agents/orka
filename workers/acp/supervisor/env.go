@@ -491,6 +491,9 @@ func codexSessionProjection(
 	if effort := request.AgentConfiguration.ReasoningEffort; effort != "" {
 		config["model_reasoning_effort"] = effort
 	}
+	if limit := request.AgentConfiguration.ToolOutputTokenLimit; limit != 0 {
+		config["tool_output_token_limit"] = limit
+	}
 	if ask {
 		config["features"] = map[string]any{"unified_exec_tty": false}
 	}
