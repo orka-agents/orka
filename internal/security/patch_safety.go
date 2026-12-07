@@ -139,13 +139,7 @@ func CheckSecurityPatchDiffSafety(diff string) []PatchSafetyViolation {
 			return
 		}
 		if rest, ok := strings.CutPrefix(line, "+++ "); ok {
-			p := strings.TrimSpace(rest)
-			p = strings.TrimPrefix(p, "b/")
-			if p == "/dev/null" {
-				currentPath = ""
-			} else {
-				currentPath = p
-			}
+			currentPath = decodeGitDiffHeaderPath(rest)
 			return
 		}
 		if m := patchHunkHeaderPattern.FindStringSubmatch(line); m != nil {
@@ -641,8 +635,76 @@ func scanBalancedParenCall(text string, openParenIdx int, skipHashComments bool)
 	return len(text)
 }
 
+func decodeGitDiffHeaderPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if tab := strings.IndexByte(p, '\t'); tab >= 0 {
+		p = p[:tab]
+	}
+	if strings.HasPrefix(p, `"`) && strings.HasSuffix(p, `"`) && len(p) >= 2 {
+		if unquoted, err := strconv.Unquote(p); err == nil {
+			p = unquoted
+		} else {
+			p = strings.Trim(p, `"`)
+		}
+	}
+	p = strings.TrimPrefix(p, "b/")
+	if p == "/dev/null" {
+		return ""
+	}
+	return p
+}
+
+type lexicalStringFrame struct {
+	quote        byte
+	interpolated bool
+	braceDepth   int
+}
+
+func advanceInsideStringFrame(text string, i int, isPython bool, stack *[]lexicalStringFrame, escaped *bool) int {
+	top := &(*stack)[len(*stack)-1]
+	ch := text[i]
+	if top.quote != '`' {
+		if *escaped {
+			*escaped = false
+			return i
+		}
+		if ch == '\\' {
+			*escaped = true
+			return i
+		}
+	}
+	if top.interpolated {
+		if isPython && ch == '{' {
+			if i+1 < len(text) && text[i+1] == '{' {
+				return i + 1
+			}
+			top.braceDepth = 1
+			return i
+		}
+		if !isPython && top.quote == '`' && ch == '$' && i+1 < len(text) && text[i+1] == '{' {
+			top.braceDepth = 1
+			return i + 1
+		}
+	}
+	if ch == top.quote {
+		*stack = (*stack)[:len(*stack)-1]
+	}
+	return i
+}
+
+func startsCommentAt(text string, i int, isPython bool) (lineComment, blockComment bool) {
+	ch := text[i]
+	if isPython {
+		return ch == '#', false
+	}
+	if ch == '/' && i+1 < len(text) {
+		return text[i+1] == '/', text[i+1] == '*'
+	}
+	return false, false
+}
+
 func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
-	var quote byte
+	var stack []lexicalStringFrame
 	escaped := false
 	inLineComment := false
 	inBlockComment := false
@@ -650,9 +712,7 @@ func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 	for i := 0; i < limit; i++ {
 		ch := text[i]
 		if inLineComment {
-			if ch == '\n' {
-				inLineComment = false
-			}
+			inLineComment = ch != '\n'
 			continue
 		}
 		if inBlockComment {
@@ -662,43 +722,60 @@ func isOutsideStringOrComment(text string, targetIdx int, isPython bool) bool {
 			}
 			continue
 		}
-		if quote != 0 {
-			if quote != '`' {
-				if escaped {
-					escaped = false
-					continue
-				}
-				if ch == '\\' {
-					escaped = true
-					continue
-				}
-			}
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if isPython && ch == '#' {
-			inLineComment = true
-			continue
-		}
-		if !isPython && ch == '/' && i+1 < len(text) {
-			if text[i+1] == '/' {
-				inLineComment = true
-				i++
+		if len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if top.braceDepth == 0 {
+				i = advanceInsideStringFrame(text, i, isPython, &stack, &escaped)
 				continue
 			}
-			if text[i+1] == '*' {
-				inBlockComment = true
-				i++
+			if ch == '{' {
+				top.braceDepth++
 				continue
 			}
+			if ch == '}' {
+				top.braceDepth--
+				continue
+			}
+		}
+		if lineCmt, blockCmt := startsCommentAt(text, i, isPython); lineCmt || blockCmt {
+			inLineComment = lineCmt
+			inBlockComment = blockCmt
+			if !isPython {
+				i++
+			}
+			continue
 		}
 		if ch == '"' || ch == '\'' || (!isPython && ch == '`') {
-			quote = ch
+			interpolated := (!isPython && ch == '`') || (isPython && hasPythonFStringPrefix(text, i))
+			stack = append(stack, lexicalStringFrame{quote: ch, interpolated: interpolated})
 		}
 	}
-	return quote == 0 && !inLineComment && !inBlockComment
+	return !inLineComment && !inBlockComment && (len(stack) == 0 || stack[len(stack)-1].braceDepth > 0)
+}
+
+func hasPythonFStringPrefix(text string, quoteIdx int) bool {
+	start := quoteIdx
+	for start > 0 && quoteIdx-start < 2 {
+		prev := text[start-1]
+		switch prev {
+		case 'f', 'F', 'r', 'R', 'u', 'U', 'b', 'B':
+			start--
+		default:
+			goto done
+		}
+	}
+done:
+	if start == quoteIdx {
+		return false
+	}
+	if start > 0 {
+		before := text[start-1]
+		if (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9') || before == '_' {
+			return false
+		}
+	}
+	prefix := text[start:quoteIdx]
+	return strings.ContainsAny(prefix, "fF")
 }
 
 func FormatPatchSafetyFailure(violations []PatchSafetyViolation) string {

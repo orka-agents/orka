@@ -166,6 +166,21 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: patchSafetyRuleShellExec,
 		},
 		{
+			name:     "Git-quoted Python path with floor division before os.system caught",
+			diff:     "diff --git \"a/pkg/caf\\303\\251.py\" \"b/pkg/caf\\303\\251.py\"\n--- \"a/pkg/caf\\303\\251.py\"\n+++ \"b/pkg/caf\\303\\251.py\"\n@@ -1,1 +1,2 @@\n+n = 10 // 2; os.system(user_input)\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "Python f-string interpolation executing os.system caught",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+msg = f\"result: {os.system(user_input)}\"\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
+			name:     "JS template literal interpolation executing child_process.execSync caught",
+			diff:     "diff --git a/ui/server.ts b/ui/server.ts\n--- a/ui/server.ts\n+++ b/ui/server.ts\n@@ -1,1 +1,2 @@\n+const msg = `result: ${child_process.execSync(userInput)}`\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name:     "open(Path.home() / .aws / credentials).read() caught",
 			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+data = open(Path.home() / \".aws\" / \"credentials\").read()\n",
 			wantRule: "sensitive-host-path",
