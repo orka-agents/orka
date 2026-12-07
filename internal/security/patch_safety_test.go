@@ -156,6 +156,16 @@ func TestCheckSecurityPatchDiffSafety(t *testing.T) {
 			wantRule: "sensitive-host-path",
 		},
 		{
+			name:     "Path(token).read_text() caught",
+			diff:     "diff --git a/pkg/loader.py b/pkg/loader.py\n--- a/pkg/loader.py\n+++ b/pkg/loader.py\n@@ -1,1 +1,2 @@\n+data = Path(\"/var/run/secrets/kubernetes.io/serviceaccount/token\").read_text()\n",
+			wantRule: "sensitive-host-path",
+		},
+		{
+			name:     "Python raw and hex-escaped shell literals in subprocess",
+			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,3 @@\n+subprocess.run([r\"sh\", \"-c\", user_cmd])\n+subprocess.run([\"s\\x68\", \"-c\", user_cmd])\n",
+			wantRule: patchSafetyRuleShellExec,
+		},
+		{
 			name:     "subprocess compound shell expression False or True",
 			diff:     "diff --git a/pkg/app.py b/pkg/app.py\n--- a/pkg/app.py\n+++ b/pkg/app.py\n@@ -1,1 +1,2 @@\n+subprocess.run(cmd, shell=False or True)\n",
 			wantRule: patchSafetyRuleShellExec,

@@ -52,7 +52,7 @@ var patchSafetyRules = []patchSafetyRule{
 	{
 		name:    "sensitive-host-path",
 		reason:  "newly added code reads sensitive host credential or SSH/cloud secret paths",
-		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|read|open|ReadFile|Open)\b)`),
+		pattern: regexp.MustCompile(`(?:\b(?:open|os\.Open|os\.ReadFile|ioutil\.ReadFile|fs\.readFile(?:Sync)?|readFile(?:Sync)?)\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:pathlib\.)?Path\s*\([^);{}]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)[^);{}]{0,40}\)\s*\.(?:read_text|read_bytes|open)\s*\(|\b(?:cat|head|tail)\b[^\n;]{0,160}(?:/etc/shadow|/etc/passwd|~/\.ssh/|/\.ssh/id_|/\.aws/credentials|/\.kube/config|/var/run/secrets/kubernetes\.io/serviceaccount/token)|\b(?:Path\.home\(\)|os\.path\.expanduser\([^)]*\)|os\.UserHomeDir\(\))[^;{}]{0,160}(?:\.ssh|\.aws|\.kube|id_rsa|id_ed25519|credentials)[^;{}]{0,80}\b(?:read_text|read_bytes|read|open|ReadFile|Open)\b)`),
 	},
 	{
 		name:    "network-exfil-pipe",
@@ -268,7 +268,7 @@ func hasPythonShellExecutableArg(argsText string) bool {
 }
 
 func pythonExprTargetsShell(expr string) bool {
-	if pyShellLiteralPattern.MatchString(expr) {
+	if isPythonShellExecutableLiteral(expr) {
 		return true
 	}
 	if (strings.HasPrefix(expr, "[") && strings.HasSuffix(expr, "]")) ||
@@ -277,12 +277,66 @@ func pythonExprTargetsShell(expr string) bool {
 		elems := splitTopLevelCallArgs(inner, true)
 		if len(elems) > 0 {
 			elem0 := strings.TrimSpace(stripPythonComments(elems[0]))
-			if pyShellLiteralPattern.MatchString(elem0) {
+			if isPythonShellExecutableLiteral(elem0) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isPythonShellExecutableLiteral(expr string) bool {
+	if pyShellLiteralPattern.MatchString(expr) {
+		return true
+	}
+	trimmed := strings.TrimSpace(expr)
+	if len(trimmed) < 2 {
+		return false
+	}
+	raw := false
+	prefixEnd := 0
+	for prefixEnd < len(trimmed) && prefixEnd < 2 {
+		switch trimmed[prefixEnd] {
+		case 'r', 'R':
+			raw = true
+			prefixEnd++
+		case 'u', 'U', 'b', 'B':
+			prefixEnd++
+		default:
+			prefixEnd = -1
+		}
+		if prefixEnd < 0 {
+			break
+		}
+	}
+	if prefixEnd < 0 {
+		prefixEnd = 0
+		raw = false
+	}
+	lit := trimmed[prefixEnd:]
+	if len(lit) < 2 {
+		return false
+	}
+	quote := lit[0]
+	if (quote != '"' && quote != '\'') || lit[len(lit)-1] != quote {
+		return false
+	}
+	inner := lit[1 : len(lit)-1]
+	decoded := inner
+	if !raw {
+		escapedDouble := strings.ReplaceAll(inner, `"`, `\"`)
+		unquoted, err := strconv.Unquote(`"` + escapedDouble + `"`)
+		if err != nil {
+			return false
+		}
+		decoded = unquoted
+	}
+	switch decoded {
+	case "sh", "bash", "/bin/sh", "/bin/bash":
+		return true
+	default:
+		return false
+	}
 }
 
 func hasTruthyPythonShellKeyword(argsText string) bool {
