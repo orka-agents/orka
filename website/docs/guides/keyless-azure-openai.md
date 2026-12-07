@@ -69,9 +69,19 @@ federated identity credential works the same way.
 ```bash
 RG=<resource group>
 ISSUER=<cluster OIDC issuer URL>
+RELEASE=<release name>
 # The controller ServiceAccount, whose name the chart derives from the release
-ORKA_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \
-  -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}')
+ORKA_DEPLOY=$(kubectl -n team-a get deploy -o name \
+  -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component=controller)
+[ "$(printf '%s\n' "$ORKA_DEPLOY" | grep -c .)" = 1 ] ||
+  { echo "expected exactly one controller Deployment for $RELEASE" >&2; exit 1; }
+ORKA_SA_NAME=$(kubectl -n team-a get "$ORKA_DEPLOY" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+[ -n "$ORKA_SA_NAME" ] || { echo "$ORKA_DEPLOY names no ServiceAccount" >&2; exit 1; }
+kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath=\
+'{range .items[*]}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\n"}{end}' |
+  grep -qxF "'$ORKA_SA_NAME'" ||
+  { echo "no admission policy of $RELEASE protects $ORKA_SA_NAME" >&2; exit 1; }
+ORKA_SA=system:serviceaccount:team-a:$ORKA_SA_NAME
 MODELS=$(az cognitiveservices account show -g "$RG" -n <resource> --query id -o tsv)
 
 az identity create -g "$RG" -n orka-models
@@ -255,8 +265,18 @@ If the identity issuer cannot issue a token, the proxy answers `503` and
 forwards nothing.
 
 ```bash
-PROXY_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \
-  -l app.kubernetes.io/component=provider-auth-proxy -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}')
+RELEASE=<release name>
+PROXY_DEPLOY=$(kubectl -n team-a get deploy -o name \
+  -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component=provider-auth-proxy)
+[ "$(printf '%s\n' "$PROXY_DEPLOY" | grep -c .)" = 1 ] ||
+  { echo "expected exactly one provider auth proxy Deployment for $RELEASE" >&2; exit 1; }
+PROXY_SA_NAME=$(kubectl -n team-a get "$PROXY_DEPLOY" -o jsonpath='{.spec.template.spec.serviceAccountName}')
+[ -n "$PROXY_SA_NAME" ] || { echo "$PROXY_DEPLOY names no ServiceAccount" >&2; exit 1; }
+kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath=\
+'{range .items[*]}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\n"}{end}' |
+  grep -qxF "'$PROXY_SA_NAME'" ||
+  { echo "no admission policy of $RELEASE protects $PROXY_SA_NAME" >&2; exit 1; }
+PROXY_SA=system:serviceaccount:team-a:$PROXY_SA_NAME
 
 az identity federated-credential create -g "$RG" --identity-name orka-models \
   --name orka-provider-auth-proxy --issuer "$ISSUER" --subject "$PROXY_SA" \
@@ -265,7 +285,9 @@ az identity federated-credential create -g "$RG" --identity-name orka-models \
 
 The chart names that ServiceAccount after its fullname cut to 43 characters,
 plus `-provider-auth-proxy`, and `fullnameOverride` or `nameOverride` change
-the fullname, so read the name instead of deriving it.
+the fullname, so read the name from the release's own Deployment instead of
+deriving it. Selecting by release keeps another release's proxy in the same
+namespace from being federated by mistake.
 
 The model each runtime sends reaches the upstream unchanged, so Agents can use
 different deployments behind the same origin. Agent Tasks never name a
