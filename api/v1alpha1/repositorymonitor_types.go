@@ -369,6 +369,7 @@ type RepositoryMonitorIssueImplementationSpec struct {
 }
 
 // RepositoryMonitorReviewSpec configures review behavior.
+// +kubebuilder:validation:XValidation:rule="(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff) : duration('1h')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff) : duration('1m'))",message="maxFailedAttemptBackoff (default 1h) must not be less than failedAttemptBackoff (default 1m)"
 type RepositoryMonitorReviewSpec struct {
 	// Event is the legacy/default GitHub review event value included in review task input.
 	// It does not control RepositoryMonitor GitHub publishing; use Publish.Event.
@@ -420,6 +421,34 @@ type RepositoryMonitorReviewSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	MaxRounds *int32 `json:"maxRounds,omitempty"`
+
+	// MaxFailedAttempts bounds how many review attempts in a row may fail on
+	// one pull request head. A failed attempt is a review Task that failed,
+	// was cancelled, or produced no usable result. After this many, Orka
+	// records needs_human with reason review_failed_repeatedly, reports it in
+	// the readiness status, and stops starting reviews of that head
+	// automatically. A new head or an explicit review command starts the
+	// count again. Defaults to 3; at most 20.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=20
+	// +optional
+	MaxFailedAttempts *int32 `json:"maxFailedAttempts,omitempty"`
+
+	// FailedAttemptBackoff is the delay before Orka retries the review of a
+	// head after its first failed attempt. The delay doubles after each
+	// further failure, up to MaxFailedAttemptBackoff, with up to 25%
+	// jitter that stays within that cap. Defaults to 1m; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="failedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	FailedAttemptBackoff *metav1.Duration `json:"failedAttemptBackoff,omitempty"`
+
+	// MaxFailedAttemptBackoff caps the delay between failed review attempts
+	// on one head. It bounds when a retry becomes due; the retry itself runs
+	// on the first inventory poll or repository event after that. Defaults to
+	// 1h; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="maxFailedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	MaxFailedAttemptBackoff *metav1.Duration `json:"maxFailedAttemptBackoff,omitempty"`
 
 	// StaleReviewTTL bounds how long an unchanged head review remains fresh.
 	// +optional

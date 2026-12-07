@@ -564,7 +564,7 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		return fmt.Errorf("unsupported validation version %d", artifact.Version)
 	}
 	switch strings.TrimSpace(artifact.Status) {
-	case "validated", "failed", "skipped":
+	case validationStatusValidated, validationStatusFailed, "skipped":
 	default:
 		return fmt.Errorf("unsupported validation status %q", artifact.Status)
 	}
@@ -613,6 +613,9 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 	}
 	if artifact.PoCVerification != nil {
 		return fmt.Errorf("validation.poc_verification is controller-owned and may not be supplied by the agent")
+	}
+	if strings.TrimSpace(artifact.VerificationClass) != "" {
+		return fmt.Errorf("validation.verification_class is controller-owned and may not be supplied by the agent")
 	}
 	if artifact.PoC != nil {
 		if err := ValidateValidationPoC(artifact.PoC); err != nil {
@@ -803,9 +806,6 @@ func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummary
 	}
 	if artifact.ControllerVerification != nil {
 		return nil, fmt.Errorf("patch summary controllerVerification is controller-managed")
-	}
-	if artifact.ControllerVerification != nil {
-		return nil, fmt.Errorf("patch summary must not include controllerVerification")
 	}
 	if strings.TrimSpace(artifact.FindingID) == "" {
 		return nil, fmt.Errorf("patch summary findingId is required")
