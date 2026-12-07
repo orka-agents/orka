@@ -85,6 +85,9 @@ type RepositoryMonitorReconciler struct {
 
 	activeRunsMu sync.Mutex
 	activeRuns   map[string]struct{}
+
+	settlePushedMu sync.Mutex
+	settlePushed   map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -134,6 +137,15 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	result, err = r.reconcileRepositoryMonitorRuns(ctx, monitor, state)
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
+	}
+	if err == nil && !state.suspended {
+		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+		if wakeErr != nil {
+			return result, wakeErr
+		}
+		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
+			result.RequeueAfter = next
+		}
 	}
 	if err == nil && (result.RequeueAfter == 0 || result.RequeueAfter > usageOutcomeBacklogInterval) {
 		next, pollErr := r.usageOutcomeRequeueAfter(ctx, monitor)
@@ -731,12 +743,13 @@ func (r *RepositoryMonitorReconciler) activeMonitorRunExists(ctx context.Context
 			Namespace:   monitor.Namespace,
 			MonitorName: monitor.Name,
 			Phase:       phase,
+			OldestFirst: true,
 			Limit:       1,
 		})
 		if err != nil {
 			return false, err
 		}
-		if len(runs) > 0 {
+		if len(runs) > 0 && !repositoryMonitorRunIsDormantWakeup(&runs[0], time.Now()) {
 			return true, nil
 		}
 	}
@@ -761,6 +774,12 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 	}
 
 	run := runs[0]
+	if retired, err := r.retireStaleRepositoryMonitorSettleWakeup(ctx, monitor, &run); err != nil || retired {
+		return nil, 0, err
+	}
+	if repositoryMonitorRunIsDormantWakeup(&run, time.Now()) {
+		return nil, 0, nil
+	}
 	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
 		return nil, requeueAfter, nil
 	}

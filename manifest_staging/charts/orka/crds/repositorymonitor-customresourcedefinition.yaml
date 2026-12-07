@@ -525,6 +525,28 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
+                  settle:
+                    description: |-
+                      Settle makes automatic repair wait for a pull request head to settle
+                      and then repair findings, external threads and broken CI in one round.
+                      Unset, or with maxWait 0, repairs and reviews act on whatever has
+                      arrived, as before. Commands sent through the API skip settling.
+                    properties:
+                      maxWait:
+                        description: |-
+                          MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+                          settling off.
+                        type: string
+                      quietPeriod:
+                        description: QuietPeriod is how long a head must go without
+                          a new push. Defaults to 2m.
+                        type: string
+                      reviewerGrace:
+                        description: |-
+                          ReviewerGrace is how long after a push Orka waits for the allowlisted
+                          review bots to review the head. Defaults to 10m.
+                        type: string
+                    type: object
                   updateBranchStrategy:
                     default: merge
                     description: |-

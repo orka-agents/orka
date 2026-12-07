@@ -40,6 +40,8 @@ type repositoryMonitorCIResult struct {
 	failed     []repositoryMonitorCIFailure
 	pending    []repositoryMonitorCIFailure
 	incomplete bool
+
+	statusPending []repositoryMonitorCIFailure
 }
 
 const repositoryMonitorCIFailureSourceStatus = "commit_status"
@@ -128,14 +130,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 	if repositoryMonitorAutomergeRepairStateBlocks(item.RepairState) {
 		return repositoryMonitorStatusPending, "Repair is in progress.", nil
 	}
-	if item.LastVerdict == repositoryMonitorReviewVerdictNeedsChanges && item.LastReviewedHeadSHA == pr.HeadSHA {
-		eligible, err := r.repositoryMonitorNeedsChangesRepairEligible(ctx, monitor, pr, item)
-		if err != nil {
-			return "", "", err
-		}
-		if !eligible {
-			return repositoryMonitorStatusFailure, "Review requires changes that automation cannot repair.", nil
-		}
+	if state, description, err := r.repositoryMonitorNeedsChangesReadiness(ctx, monitor, pr, item); err != nil || state != "" {
+		return state, description, err
 	}
 	if pr.MergeableState == repositoryMonitorMergeableStateDirty {
 		return repositoryMonitorStatusFailure, "Pull request has merge conflicts that require human resolution.", nil
@@ -172,9 +168,20 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.
 		return repositoryMonitorStatusPending, repositoryMonitorReadinessCIAwaitingApproval, nil
 	}
 	if !ci.passed {
-		return repositoryMonitorStatusPending, "Waiting for repository CI to pass.", nil
+		return repositoryMonitorStatusPending, r.repositoryMonitorCIWaitDescription(ctx, monitor, pr), nil
 	}
 	return repositoryMonitorStatusSuccess, repositoryMonitorReadinessSuccess, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorNeedsChangesReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
+	if item.LastVerdict != repositoryMonitorReviewVerdictNeedsChanges || item.LastReviewedHeadSHA != pr.HeadSHA {
+		return "", "", nil
+	}
+	eligible, err := r.repositoryMonitorNeedsChangesRepairEligible(ctx, monitor, pr, item)
+	if err != nil || eligible {
+		return "", "", err
+	}
+	return repositoryMonitorStatusFailure, "Review requires changes that automation cannot repair.", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAwaitingReviewDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, error) {
@@ -186,6 +193,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAwaitingReviewDescription
 		if ci.reason == repositoryMonitorCIAwaitingApproval {
 			return repositoryMonitorReadinessCIAwaitingApproval, nil
 		}
+	}
+	if waiting, err := r.repositoryMonitorSettleWaiting(ctx, monitor, pr); err == nil && waiting != "" {
+		return waiting, nil
 	}
 	return "Waiting for a clean review of this commit.", nil
 }
