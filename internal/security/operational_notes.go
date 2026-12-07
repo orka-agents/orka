@@ -131,8 +131,11 @@ func SanitizeOperationalNotes(notes []OperationalNote) []OperationalNote {
 		if LooksLikeSecret(note.Category) || LooksLikeSecret(category) {
 			continue
 		}
-		filePath := strings.TrimSuffix(strings.TrimSpace(note.FilePath), "/")
-		if filePath != "" && (len(filePath) > maxOperationalNotePathBytes || !SafeRepoPath(filePath) || LooksLikeSecret(filePath)) {
+		filePath := strings.TrimSuffix(strings.TrimSpace(stripUnsafeTextRunes(note.FilePath)), "/")
+		if filePath != "" && (len(filePath) > maxOperationalNotePathBytes ||
+			!SafeRepoPath(filePath) ||
+			LooksLikeSecret(filePath) ||
+			redact.SensitiveText(filePath) != filePath) {
 			filePath = ""
 		}
 		findingID := truncateUTF8(singleLine(redact.SensitiveText(stripUnsafeTextRunes(note.FindingID))), 80)

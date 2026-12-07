@@ -218,4 +218,13 @@ func TestOperationalNotesHardeningDedupeTargetAndResolved(t *testing.T) {
 	if strings.Contains(cleanedEmbedded, "See ## Operational notes") || strings.Contains(cleanedEmbedded, threatModelOperationalNotesMarker) {
 		t.Fatalf("RenderThreatModelOperationalNotes(embedded heading duplicate, nil) left behind note text: %q", cleanedEmbedded)
 	}
+
+	tokenPathDoc := RenderThreatModelOperationalNotes("# Threat Model\n", []OperationalNote{
+		{Kind: "invariant", FilePath: "pkg/gho_" + strings.Repeat("a", 36) + "/auth.go", Summary: "Path containing GitHub OAuth token is cleared"},
+		{Kind: "invariant", FilePath: "pkg/glpat-" + strings.Repeat("b", 20) + "/auth.go", Summary: "Path containing GitLab token is cleared"},
+	})
+	parsedTokenPaths := ThreatModelOperationalNotes(SanitizeThreatModel(tokenPathDoc))
+	if len(parsedTokenPaths) != 2 || parsedTokenPaths[0].FilePath != "" || parsedTokenPaths[1].FilePath != "" {
+		t.Fatalf("ThreatModelOperationalNotes(token file paths) = %#v, want both FilePaths cleared", parsedTokenPaths)
+	}
 }
