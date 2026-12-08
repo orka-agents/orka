@@ -599,6 +599,29 @@ func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task
 	return hasReadOnlyWorkspace && hasReadOnlySandbox
 }
 
+func pocDependencyBundleVolumeAllowed(volumes []corev1.Volume, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil {
+		return true
+	}
+	claimName := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim])
+	digest := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	if claimName == "" && digest == "" {
+		return true
+	}
+	if claimName == "" || digest == "" {
+		return false
+	}
+	for _, v := range volumes {
+		if v.Name != dependencyBundleVolumeName {
+			continue
+		}
+		return v.PersistentVolumeClaim != nil &&
+			v.PersistentVolumeClaim.ClaimName == claimName &&
+			v.PersistentVolumeClaim.ReadOnly
+	}
+	return false
+}
+
 func pocPodSpecConfinementInitPresent(spec corev1.PodSpec) bool {
 	hasProbe := false
 	hasGate := false
@@ -646,7 +669,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 		workerMatched = true
 		break
 	}
-	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) {
+	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) || !pocDependencyBundleVolumeAllowed(spec.Volumes, task) {
 		return false
 	}
 	ws := effectiveWorkspace(task)

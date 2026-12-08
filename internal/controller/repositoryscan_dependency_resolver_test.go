@@ -108,6 +108,32 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 	if !pocPodSpecMatchesTask(verifyJob.Spec.Template.Spec, patchedTask) {
 		t.Fatal("expected pocPodSpecMatchesTask to accept read-only dependency bundle mount and env")
 	}
+	wrongClaimSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	for i := range wrongClaimSpec.Volumes {
+		if wrongClaimSpec.Volumes[i].Name == dependencyBundleVolumeName && wrongClaimSpec.Volumes[i].PersistentVolumeClaim != nil {
+			wrongClaimSpec.Volumes[i].PersistentVolumeClaim.ClaimName = "other-tenant-deps"
+		}
+	}
+	if pocPodSpecMatchesTask(*wrongClaimSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod referencing a different dependency bundle PVC")
+	}
+	rwClaimSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	for i := range rwClaimSpec.Volumes {
+		if rwClaimSpec.Volumes[i].Name == dependencyBundleVolumeName && rwClaimSpec.Volumes[i].PersistentVolumeClaim != nil {
+			rwClaimSpec.Volumes[i].PersistentVolumeClaim.ReadOnly = false
+		}
+	}
+	if pocPodSpecMatchesTask(*rwClaimSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod with writable dependency bundle PVC")
+	}
+
+	_, frozenDigest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, depSpec, patchVerifyPhasePatched, patchedSHA, "services/frozen", false)
+	if err != nil {
+		t.Fatalf("buildDesiredDependencyResolverTaskWithSubPath failed: %v", err)
+	}
+	if frozenDigest == digest {
+		t.Fatalf("expected differing frozen and live subPaths to produce distinct bundle digests, both got %q", digest)
+	}
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 	if err := k8sClient.Update(ctx, patchedTask); err != nil {

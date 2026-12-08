@@ -109,4 +109,21 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 	if !strings.Contains(string(out), "escaped characters in Cargo.lock are disallowed") {
 		t.Fatalf("unexpected resolver rejection output:\n%s", string(out))
 	}
+
+	staleDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staleDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nevil = { git = \"https://outside.example/evil.git\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	staleCmd := exec.Command("sh", "-c", script)
+	staleCmd.Dir = staleDir
+	staleOut, staleErr := staleCmd.CombinedOutput()
+	if staleErr == nil {
+		t.Fatalf("expected resolver script to reject git dependency in Cargo.toml even with clean Cargo.lock, got success:\n%s", string(staleOut))
+	}
+	if !strings.Contains(string(staleOut), "git or alternate registry dependencies in Cargo.toml are disallowed") {
+		t.Fatalf("unexpected stale-lockfile rejection output:\n%s", string(staleOut))
+	}
 }

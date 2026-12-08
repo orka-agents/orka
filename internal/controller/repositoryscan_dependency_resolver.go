@@ -103,6 +103,21 @@ func buildDesiredDependencyResolverTask(
 	commitSHA string,
 	useTargetRepo bool,
 ) (*corev1alpha1.Task, string, error) {
+	subPath := ""
+	if scan != nil {
+		subPath = scan.Spec.SubPath
+	}
+	return buildDesiredDependencyResolverTaskWithSubPath(scan, spec, phase, commitSHA, subPath, useTargetRepo)
+}
+
+func buildDesiredDependencyResolverTaskWithSubPath(
+	scan *corev1alpha1.RepositoryScan,
+	spec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+	phase string,
+	commitSHA string,
+	subPath string,
+	useTargetRepo bool,
+) (*corev1alpha1.Task, string, error) {
 	if scan == nil || spec == nil {
 		return nil, "", fmt.Errorf("repository scan and dependency resolution spec are required")
 	}
@@ -110,7 +125,7 @@ func buildDesiredDependencyResolverTask(
 		scan.Namespace,
 		scan.Name,
 		commitSHA,
-		scan.Spec.SubPath,
+		subPath,
 		spec.Ecosystem,
 		spec.MirrorURL,
 	)
