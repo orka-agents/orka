@@ -1440,15 +1440,18 @@ type cargoTestScanState struct {
 func scanCargoTestOutput(stdout string) cargoTestScanState {
 	var state cargoTestScanState
 	lines := strings.Split(stdout, "\n")
+	cleaned := make([]string, len(lines))
 	lastSummaryIdx := -1
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(stripANSIEscapes(line))
-		if strings.HasPrefix(trimmed, "test result:") {
+		cleaned[i] = stripANSIEscapes(line)
+		if strings.HasPrefix(strings.TrimSpace(cleaned[i]), "test result:") {
 			lastSummaryIdx = i
 		}
 	}
-	for i, line := range lines {
-		state.observeLine(strings.TrimSpace(stripANSIEscapes(line)), i == lastSummaryIdx)
+	for i, line := range cleaned {
+		trimmed := strings.TrimSpace(line)
+		isFailureListTrailer := trimmed == "failures:" && isCargoFailureListTrailer(cleaned, i)
+		state.observeLine(trimmed, i == lastSummaryIdx, isFailureListTrailer)
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1459,13 +1462,42 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	return state
 }
 
-func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary bool) {
+func isCargoFailureListTrailer(cleaned []string, idx int) bool {
+	hasName := false
+	for j := idx + 1; j < len(cleaned); j++ {
+		raw := cleaned[j]
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			if hasName {
+				for k := j + 1; k < len(cleaned); k++ {
+					next := strings.TrimSpace(cleaned[k])
+					if next == "" {
+						continue
+					}
+					return strings.HasPrefix(next, "test result:")
+				}
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "test result:") {
+			return hasName
+		}
+		if !strings.HasPrefix(raw, "    ") {
+			return false
+		}
+		hasName = true
+	}
+	return false
+}
+
+func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailureListTrailer bool) {
 	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
 		s.inFailureSection = true
 		s.inDocTestFailureSection = isCargoDocTestName(name)
 		return
 	}
-	if trimmed == "failures:" {
+	if isFailureListTrailer {
 		s.inFailureSection = false
 		s.inDocTestFailureSection = false
 	}

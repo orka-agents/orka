@@ -1411,6 +1411,18 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
+		{
+			name: "cargo captured stdout printing failures delimiter before download error stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest parser::tests::handles_embedded_failures ... FAILED\n\nfailures:\n---- parser::tests::handles_embedded_failures stdout ----\nfailures:\nerror: failed to download `serde v1.0.219`\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    parser::tests::handles_embedded_failures\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::tests::handles_embedded_failures",
+		},
 	}
 
 	for _, tc := range cases {
