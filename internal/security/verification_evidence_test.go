@@ -1762,6 +1762,38 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassZeroTests,
 			wantAssertionProof: false,
 		},
+		{
+			name: "env -S wrapped cargo zero tests on success is classified as zero_tests",
+			input: VerificationExitInput{
+				Command:   "env -S 'cargo test --offline -- --exact absent'",
+				Succeeded: true,
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "env --split-string wrapped cargo assertion failure keeps valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "env --split-string='FOO=1 -u BAR cargo test --offline'",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "env -iS wrapped sh -c masked cargo failure is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  `env -iS 'sh -c "cargo test --offline || true"' && cargo test --offline -- --exact absent && exit 101`,
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
 	}
 
 	for _, tc := range cases {

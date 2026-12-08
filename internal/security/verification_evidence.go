@@ -1232,62 +1232,125 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 	return found
 }
 
+const maxEnvSplitStringExpansions = 4
+
 func skipShellCommandPrefixes(fields []string, allowGroupAndNegation bool) []string {
-	idx := 0
-	for idx < len(fields) {
-		tok := fields[idx]
+	remaining := append([]string(nil), fields...)
+	envSplitExpansions := 0
+	for len(remaining) > 0 {
+		tok := remaining[0]
 		if allowGroupAndNegation {
 			tok = strings.TrimLeft(tok, "({")
 			tok = strings.TrimRight(tok, ")}")
 			if tok == "" {
-				idx++
+				remaining = remaining[1:]
 				continue
 			}
-			fields[idx] = tok
+			remaining[0] = tok
 			if tok == "!" {
-				idx++
+				remaining = remaining[1:]
 				continue
 			}
 		}
 		base := commandBaseName(tok)
 		if base == "env" {
-			idx = skipEnvWrapperArgs(fields, idx+1)
+			remaining = skipEnvWrapperArgs(remaining[1:], &envSplitExpansions)
 			continue
 		}
 		if tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
-			idx++
+			remaining = remaining[1:]
 			continue
 		}
 		break
 	}
-	return fields[idx:]
+	return remaining
 }
 
-func skipEnvWrapperArgs(fields []string, idx int) int {
-	for idx < len(fields) {
-		tok := fields[idx]
+func skipEnvWrapperArgs(args []string, splitExpansions *int) []string {
+	for len(args) > 0 {
+		tok := args[0]
 		if tok == "--" {
-			return idx + 1
+			return args[1:]
 		}
 		if isEnvAssignmentToken(tok) {
-			idx++
+			args = args[1:]
 			continue
 		}
 		if !strings.HasPrefix(tok, "-") || tok == "-" {
-			return idx
+			return args
+		}
+		if raw, ok := strings.CutPrefix(tok, "--split-string="); ok {
+			if *splitExpansions >= maxEnvSplitStringExpansions {
+				return args[1:]
+			}
+			*splitExpansions++
+			args = append(splitShellTokens(raw), args[1:]...)
+			continue
+		}
+		if tok == "--split-string" {
+			if len(args) < 2 {
+				return nil
+			}
+			if *splitExpansions >= maxEnvSplitStringExpansions {
+				return args[2:]
+			}
+			*splitExpansions++
+			args = append(splitShellTokens(args[1]), args[2:]...)
+			continue
 		}
 		switch tok {
-		case "-u", "--unset", "-C", "--chdir", "-S", "--split-string", "--block-signal", "--default-signal", "--ignore-signal":
-			if idx+1 < len(fields) {
-				idx += 2
+		case "-u", "--unset", "-C", "--chdir", "--block-signal", "--default-signal", "--ignore-signal":
+			if len(args) < 2 {
+				return nil
+			}
+			args = args[2:]
+			continue
+		}
+		if !strings.HasPrefix(tok, "--") {
+			if next, handled := consumeShortEnvFlag(args, splitExpansions); handled {
+				args = next
 				continue
 			}
-			return len(fields)
+		}
+		args = args[1:]
+	}
+	return nil
+}
+
+func consumeShortEnvFlag(args []string, splitExpansions *int) ([]string, bool) {
+	flags := args[0][1:]
+	for i := 0; i < len(flags); i++ {
+		switch flags[i] {
+		case 'i', '0', 'v':
+			continue
+		case 'u', 'C':
+			if i+1 < len(flags) {
+				return args[1:], true
+			}
+			if len(args) < 2 {
+				return nil, true
+			}
+			return args[2:], true
+		case 'S':
+			raw := flags[i+1:]
+			rest := args[1:]
+			if raw == "" {
+				if len(args) < 2 {
+					return nil, true
+				}
+				raw = args[1]
+				rest = args[2:]
+			}
+			if *splitExpansions >= maxEnvSplitStringExpansions {
+				return rest, true
+			}
+			*splitExpansions++
+			return append(splitShellTokens(raw), rest...), true
 		default:
-			idx++
+			return nil, false
 		}
 	}
-	return idx
+	return args[1:], true
 }
 
 func commandHasNonShortCircuitShellOperators(command string) bool {
