@@ -285,10 +285,14 @@ func patchVerifyStatusForClassification(classification string) string {
 }
 
 func patchVerifyTaskName(scanName, findingID, patchTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
+	return patchVerifyTaskNameWithPlatform(scanName, findingID, patchTaskName, phase, commitSHA, image, command, "", timeout)
+}
+
+func patchVerifyTaskNameWithPlatform(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform string, timeout time.Duration) string {
 	if timeout <= 0 {
 		timeout = patchVerifyTimeout
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	parts := []string{
 		scanName,
 		findingID,
 		patchTaskName,
@@ -297,7 +301,11 @@ func patchVerifyTaskName(scanName, findingID, patchTaskName, phase, commitSHA, i
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
 		timeout.String(),
-	}, "\n")))
+	}
+	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
+		parts = append(parts, trimmedPlatform)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-pv-" + phase + "-"
 	maxPrefix := patchVerifyMaxTaskNameBytes - len(suffix)
@@ -824,6 +832,9 @@ func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 	useTargetRepo bool,
 ) (*corev1alpha1.Task, string, error) {
 	desired := buildDesiredPatchVerifyTask(scan, patchTask, finding, phase, commitSHA, plan.image, command, plan.timeout, useTargetRepo)
+	if strings.TrimSpace(plan.platform) != "" {
+		desired.Name = patchVerifyTaskNameWithPlatform(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, plan.timeout)
+	}
 	applyVerificationPlatformExecution(desired, plan.platform)
 	return r.reconcileDesiredPatchVerifyTask(ctx, scan, desired)
 }

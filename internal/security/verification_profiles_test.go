@@ -35,8 +35,17 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 	if _, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, "ghcr.io/orka-agents/orka/verify-go:latest"); err == nil {
 		t.Fatal("expected unpinned image tag to be rejected")
 	}
+	if _, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, "https://registry.example/repo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err == nil {
+		t.Fatal("expected URL-prefixed invalid OCI reference to be rejected")
+	}
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile, goProfile}); err == nil {
 		t.Fatal("expected duplicate profile name to fail")
+	}
+	badHarness := goProfile
+	badHarness.Name = "typo-harness"
+	badHarness.Harness = "go_test"
+	if _, err := NewVerificationProfileCatalog([]VerificationProfile{badHarness}); err == nil {
+		t.Fatal("expected unsupported profile harness to be rejected")
 	}
 	unsupported := goProfile
 	unsupported.Name = "remote-v1"
@@ -92,10 +101,10 @@ func TestDetectVerificationProfileInSubPath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nestedRoot, "go.mod"), []byte("module example.com/root\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(nestedRoot, "child"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(nestedRoot, "services", "api"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nestedRoot, "child", "go.mod"), []byte("module example.com/root/child\n\ngo 1.24\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(nestedRoot, "services", "api", "go.mod"), []byte("module example.com/root/services/api\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	nestedAmbiguous, err := DetectVerificationProfileInSubPath(nestedRoot, "")
@@ -103,7 +112,7 @@ func TestDetectVerificationProfileInSubPath(t *testing.T) {
 		t.Fatalf("DetectVerificationProfileInSubPath nested failed: %v", err)
 	}
 	if !nestedAmbiguous.Ambiguous || nestedAmbiguous.Profile != "" || len(nestedAmbiguous.MatchedRoots) != 2 {
-		t.Fatalf("expected root + nested child go.mod to be marked ambiguous, got %+v", nestedAmbiguous)
+		t.Fatalf("expected root + deeply nested services/api/go.mod to be marked ambiguous, got %+v", nestedAmbiguous)
 	}
 
 	emptyDir := t.TempDir()
