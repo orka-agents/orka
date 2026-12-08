@@ -253,6 +253,7 @@ func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(
 		{"single-line escaping member", "[workspace]\nmembers = [\"../outside\"]\n"},
 		{"multiline triple-double escaping member", "[workspace]\nmembers = [\"\"\"\n../outside\"\"\"]\n"},
 		{"multiline triple-single absolute member", "[workspace]\nmembers = ['''\n/etc/outside''']\n"},
+		{"double-slash absolute member", "[workspace]\nmembers = [\"//workspace/shared\"]\n"},
 	} {
 		escapeMemberDir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.toml"), []byte(tc.manifest), 0o644); err != nil {
