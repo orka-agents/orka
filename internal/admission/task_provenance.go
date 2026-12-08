@@ -100,6 +100,7 @@ var (
 		labels.AnnotationDependencyBundleDigest,
 		labels.AnnotationDependencyBundleEcosystem,
 		labels.AnnotationDependencyResolverMirrorURL,
+		labels.AnnotationVerificationBackend,
 	}
 )
 

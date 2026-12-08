@@ -21,6 +21,7 @@ const (
 	seccompDataSyscallOffset = 0
 	seccompDataArchOffset    = 4
 	seccompDataArg0Offset    = 16
+	seccompDataArg2Offset    = 32
 	x32SyscallBit            = 0x40000000
 )
 
@@ -33,6 +34,14 @@ func installValidationProcessLimit() error {
 }
 
 func installValidationNetworkSandbox() error {
+	return installValidationSocketSeccompFilter(false)
+}
+
+func installValidationLoopbackSandbox() error {
+	return installValidationSocketSeccompFilter(true)
+}
+
+func installValidationSocketSeccompFilter(allowInet bool) error {
 	auditArch, err := validationNetworkSandboxAuditArch()
 	if err != nil {
 		return err
@@ -45,10 +54,28 @@ func installValidationNetworkSandbox() error {
 		validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataSyscallOffset),
 		validationSandboxJump(unix.BPF_JMP|unix.BPF_JSET|unix.BPF_K, x32SyscallBit, 0, 1),
 		validationSandboxStatement(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_KILL_PROCESS),
-		validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKET), 0, 3),
-		validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg0Offset),
-		validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 1, 0),
-		validationSandboxStatement(unix.BPF_RET|unix.BPF_K, deny),
+	}
+	if allowInet {
+		filters = append(filters,
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKET), 0, 8),
+			validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg0Offset),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 6, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET, 5, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET6, 4, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_NETLINK, 0, 2),
+			validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg2Offset),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.NETLINK_ROUTE, 1, 0),
+			validationSandboxStatement(unix.BPF_RET|unix.BPF_K, deny),
+		)
+	} else {
+		filters = append(filters,
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKET), 0, 3),
+			validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg0Offset),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 1, 0),
+			validationSandboxStatement(unix.BPF_RET|unix.BPF_K, deny),
+		)
+	}
+	filters = append(filters,
 		validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKETPAIR), 0, 3),
 		validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg0Offset),
 		validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 1, 0),
@@ -56,7 +83,7 @@ func installValidationNetworkSandbox() error {
 		validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_IO_URING_SETUP), 0, 1),
 		validationSandboxStatement(unix.BPF_RET|unix.BPF_K, deny),
 		validationSandboxStatement(unix.BPF_RET|unix.BPF_K, unix.SECCOMP_RET_ALLOW),
-	}
+	)
 	program := unix.SockFprog{Len: uint16(len(filters)), Filter: &filters[0]}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("set no-new-privileges: %w", err)
