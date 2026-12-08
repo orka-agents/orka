@@ -1337,7 +1337,7 @@ func TestPoCHarnessAllowedDefaultsExcludeCargoTest(t *testing.T) {
 	}
 }
 
-func TestPoCTaskWorkerPodExitCodeUsesSelectJobPodOrder(t *testing.T) {
+func TestPoCTaskWorkerPodExitCodeRejectsAmbiguousPods(t *testing.T) {
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	ctx := context.Background()
 	scan := &corev1alpha1.RepositoryScan{
@@ -1432,9 +1432,22 @@ func TestPoCTaskWorkerPodExitCodeUsesSelectJobPodOrder(t *testing.T) {
 	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
 	code, ok, err := reconciler.pocTaskWorkerPodExitCode(ctx, task)
 	if err != nil {
-		t.Fatalf("pocTaskWorkerPodExitCode() error = %v", err)
+		t.Fatalf("pocTaskWorkerPodExitCode(two controlled pods) error = %v", err)
 	}
-	if !ok || code != 101 {
-		t.Fatalf("pocTaskWorkerPodExitCode() = (%d, %v), want (101, true) from newer SelectJobPod attempt", code, ok)
+	if ok || code != 0 {
+		t.Fatalf("pocTaskWorkerPodExitCode(two controlled pods) = (%d, %v), want (0, false) to fail closed on ambiguous pods", code, ok)
+	}
+
+	uncontrolledPod := newerPod.DeepCopy()
+	uncontrolledPod.Name = "z-uncontrolled-pod"
+	uncontrolledPod.OwnerReferences = nil
+	k8sClient2 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task, job, olderPod, uncontrolledPod).Build()
+	reconciler2 := &RepositoryScanReconciler{Client: k8sClient2, APIReader: k8sClient2, Scheme: scheme}
+	code, ok, err = reconciler2.pocTaskWorkerPodExitCode(ctx, task)
+	if err != nil {
+		t.Fatalf("pocTaskWorkerPodExitCode(uncontrolled pod) error = %v", err)
+	}
+	if ok || code != 0 {
+		t.Fatalf("pocTaskWorkerPodExitCode(uncontrolled pod) = (%d, %v), want (0, false) when extra labeled pod exists", code, ok)
 	}
 }

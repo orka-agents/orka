@@ -1847,6 +1847,16 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassMissingDeps,
 			wantAssertionProof: false,
 		},
+		{
+			name: "mixed cargo and pytest command classifies pytest ModuleNotFoundError with failed summary as missing_dependencies",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline && pytest -q",
+				ExitCode: intPtr(1),
+				Stdout:   "running 1 test\ntest auth::ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nE   ModuleNotFoundError: No module named 'missing_dep'\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {

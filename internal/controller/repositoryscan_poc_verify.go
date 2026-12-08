@@ -26,7 +26,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
-	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
@@ -881,10 +880,10 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context,
 		}
 		controlled = append(controlled, *pod)
 	}
-	selectedPod, ok := k8scaps.SelectJobPod(controlled)
-	if !ok {
+	if len(controlled) != 1 || len(pods.Items) != 1 {
 		return 0, false, nil
 	}
+	selectedPod := &controlled[0]
 	for j := range selectedPod.Status.ContainerStatuses {
 		status := &selectedPod.Status.ContainerStatuses[j]
 		if status.Name != workerContainerName || status.State.Terminated == nil {

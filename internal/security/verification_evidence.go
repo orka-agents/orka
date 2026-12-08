@@ -185,6 +185,18 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 			continue
 		}
 		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
+			if harness == PoCHarnessPytest && looksLikeUnattributedMissingDependencies(input.Stdout) {
+				copied := VerificationExitAssessment{
+					Classification: VerificationFailureClassMissingDeps,
+					TestsExecuted:  parsed.TestsExecuted,
+					TestsFailed:    parsed.TestsFailed,
+					Message:        "pytest failed due to missing offline Python dependencies",
+				}
+				if nonPassedAssessment == nil {
+					nonPassedAssessment = &copied
+				}
+				continue
+			}
 			copied := parsed
 			expectedCode := 1
 			if harness == PoCHarnessCargoTest {
