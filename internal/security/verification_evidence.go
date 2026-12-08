@@ -1318,6 +1318,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 	failedTotal := 0
 	sawSummary := false
 	buildFailed := false
+	setupFailed := false
 	missingDeps := false
 	firstFailedTest := ""
 	for line := range strings.SplitSeq(stdout, "\n") {
@@ -1330,6 +1331,9 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			strings.HasPrefix(trimmed, "error[E") ||
 			trimmed == "Couldn't compile the test." {
 			buildFailed = true
+		}
+		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
+			setupFailed = true
 		}
 		if firstFailedTest == "" {
 			if name, ok := parseCargoFailedTestName(trimmed); ok {
@@ -1356,6 +1360,12 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 				Message:        "cargo test failed to compile crate or test target",
 			}, true
 		}
+		if setupFailed {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "cargo test could not start test executable",
+			}, true
+		}
 		if succeeded {
 			zero := 0
 			return VerificationExitAssessment{
@@ -1375,6 +1385,14 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			TestsExecuted:  &executed,
 			TestsFailed:    &failed,
 			Message:        "cargo test failed to compile a test target",
+		}, true
+	}
+	if setupFailed {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test could not start a test executable",
 		}, true
 	}
 	if failedTotal > 0 {
