@@ -313,6 +313,18 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 			message: fmt.Sprintf("build pre-push dependency resolver task: %v", err),
 		}
 	}
+	if patchTask != nil && strings.TrimSpace(string(patchTask.UID)) != "" {
+		desired.Name = dependencyResolverTaskName(
+			scan.Name,
+			phase,
+			keyRef+"@"+string(patchTask.UID),
+			spec.Ecosystem,
+			digest,
+			spec.ResolverImage,
+			spec.BundleClaimName,
+			effectiveDependencyResolverTimeout(spec),
+		)
+	}
 	desired.Spec.Workspace = workspace.DeepCopy()
 	if delta != nil && delta.Artifact != nil {
 		capabilitySecretName := desired.Name + "-delta-cap"
