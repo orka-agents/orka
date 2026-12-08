@@ -19,8 +19,9 @@ const (
 
 	DependencyBundleMountPath = "/opt/orka-deps"
 
-	schemeHTTP  = "http"
-	schemeHTTPS = "https"
+	schemeHTTP            = "http"
+	schemeHTTPS           = "https"
+	dependencyEnvOffValue = "off"
 )
 
 var validDependencyBundleClaimRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
@@ -179,7 +180,8 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"test -f Cargo.lock",
 			"cur=\"$(pwd)\"; while :; do if [ -e \"$cur/.cargo/config\" ] || [ -e \"$cur/.cargo/config.toml\" ] || [ -e \"$cur/rust-toolchain\" ] || [ -e \"$cur/rust-toolchain.toml\" ]; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
 			"if find . \\( -path '*/.cargo/config' -o -path '*/.cargo/config.toml' -o -name 'rust-toolchain' -o -name 'rust-toolchain.toml' \\) | grep -q .; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if grep -En '^[[:space:]]*source[[:space:]]*=' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*source[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported non-crates.io source in Cargo.lock' >&2; exit 1; fi",
+			"if grep -En '^[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported non-crates.io source in Cargo.lock' >&2; exit 1; fi",
+			"if grep -Eq '(git\\+|sparse\\+|registry\\+)' Cargo.lock && grep -En '(git\\+|sparse\\+|registry\\+)' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*(\"source\"|'\\''source'\\''|source)[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported external source in Cargo.lock' >&2; exit 1; fi",
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
 			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
@@ -206,10 +208,10 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 	case DependencyEcosystemGoMod:
 		return []DependencyBundleEnvVar{
 			{Name: "GOMODCACHE", Value: DependencyBundleMountPath + "/mod"},
-			{Name: "GOPROXY", Value: "off"},
-			{Name: "GOSUMDB", Value: "off"},
+			{Name: "GOPROXY", Value: dependencyEnvOffValue},
+			{Name: "GOSUMDB", Value: dependencyEnvOffValue},
 			{Name: "GOTOOLCHAIN", Value: "local"},
-			{Name: "GOWORK", Value: "off"},
+			{Name: "GOWORK", Value: dependencyEnvOffValue},
 		}
 	case DependencyEcosystemCargoHome:
 		return []DependencyBundleEnvVar{
