@@ -39,6 +39,9 @@ const (
 	verificationGoTestBuildOutputAction     = "build-output"
 	verificationPytestSkippedLabel          = "skipped"
 	verificationPytestErrorLabel            = "error"
+	verificationCargoTestExitCode           = 101
+	verificationCargoTestNoSummaryMessage   = "cargo test succeeded without any test result summary"
+	verificationTestSubcommand              = "test"
 )
 
 type VerificationPhaseEvidence struct {
@@ -110,15 +113,13 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification could not run because dependencies are missing in the offline environment",
 		}
 	}
-	if strings.TrimSpace(input.Stdout) != "" {
-		if len(harnesses) == 1 {
-			if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
-				return parsed
-			}
-		} else if len(harnesses) > 1 {
-			if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
-				return assessment
-			}
+	if len(harnesses) == 1 {
+		if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
+			return parsed
+		}
+	} else if len(harnesses) > 1 {
+		if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
+			return assessment
 		}
 	}
 	harness := ""
@@ -160,10 +161,18 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 		}
 		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
 			copied := parsed
-			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == 1
+			expectedCode := 1
+			if harness == PoCHarnessCargoTest {
+				expectedCode = verificationCargoTestExitCode
+			}
+			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == expectedCode
 			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
 				assertionAssessment = &copied
 			}
+			continue
+		}
+		if !input.Succeeded && harness == PoCHarnessCargoTest && parsed.Classification == VerificationFailureClassZeroTests &&
+			parsed.Message == verificationCargoTestNoSummaryMessage {
 			continue
 		}
 		if nonPassedAssessment == nil {
@@ -284,6 +293,18 @@ func classifyNonZeroVerificationExit(harness string, code int) VerificationExitA
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			Message:        "go test exited with non-assertion status",
+		}
+	case PoCHarnessCargoTest:
+		if code == verificationCargoTestExitCode {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassSetupFailed,
+				ValidAssertionProof: false,
+				Message:             "cargo test exited with code 101 without structured failing test summary",
+			}
+		}
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "cargo test exited with non-assertion error code",
 		}
 	default:
 		if code == 1 {
@@ -832,7 +853,11 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 }
 
 func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
-	cleaned := strings.Trim(stripANSIEscapes(line), "= \t")
+	plain := stripANSIEscapes(line)
+	if strings.HasPrefix(plain, "test result:") {
+		return pytestSummaryCounts{}, false
+	}
+	cleaned := strings.Trim(plain, "= \t")
 	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
 	if !hasIn || !isPytestSummaryDuration(afterIn) {
 		return pytestSummaryCounts{}, false
@@ -932,7 +957,12 @@ func resolveVerificationHarnesses(input VerificationExitInput) []string {
 
 func classifyVerificationHarnessOutput(harness string, input VerificationExitInput) (VerificationExitAssessment, bool) {
 	switch harness {
+	case PoCHarnessCargoTest:
+		return classifyCargoTestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	case PoCHarnessGoTest:
+		if strings.TrimSpace(input.Stdout) == "" {
+			return VerificationExitAssessment{}, false
+		}
 		if parsed, ok := classifyGoTestJSONOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode); ok {
 			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
 				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
@@ -957,6 +987,9 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		}
 		return classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded)
 	case PoCHarnessPytest:
+		if strings.TrimSpace(input.Stdout) == "" {
+			return VerificationExitAssessment{}, false
+		}
 		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	default:
 		return VerificationExitAssessment{}, false
@@ -982,6 +1015,14 @@ func countGoTestInvocationsDepth(command string, depth int) int {
 		}
 	}
 	return count
+}
+
+func InferVerificationHarnessFromCommand(command string) string {
+	harnesses := inferVerificationHarnessesFromCommand(command)
+	if len(harnesses) == 1 {
+		return harnesses[0]
+	}
+	return ""
 }
 
 func inferVerificationHarnessesFromCommand(command string) []string {
@@ -1182,13 +1223,43 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 				subIdx++
 			}
 		}
-		if subIdx < len(fields) && fields[subIdx] == "test" {
+		if subIdx < len(fields) && fields[subIdx] == verificationTestSubcommand {
 			return PoCHarnessGoTest
 		}
 		return ""
 	}
 	if cmd == "pytest" || (len(fields) >= 3 && isPythonCommandName(cmd) && fields[1] == "-m" && fields[2] == "pytest") {
 		return PoCHarnessPytest
+	}
+	if cmd == "cargo" {
+		sub := cargoSubcommand(fields[1:])
+		if sub == verificationTestSubcommand || sub == "t" {
+			return PoCHarnessCargoTest
+		}
+		return ""
+	}
+	return ""
+}
+
+func cargoSubcommand(args []string) string {
+	idx := 0
+	if idx < len(args) && strings.HasPrefix(args[idx], "+") {
+		idx++
+	}
+	for idx < len(args) {
+		tok := args[idx]
+		if tok == "--" {
+			return ""
+		}
+		if !strings.HasPrefix(tok, "-") {
+			return tok
+		}
+		switch tok {
+		case "-C", "--config", "--color", "-Z":
+			idx += 2
+			continue
+		}
+		idx++
 	}
 	return ""
 }
@@ -1279,6 +1350,338 @@ func isGoToolchainCompatibilityLine(trimmed string) bool {
 		strings.Contains(lower, "invalid go version")
 }
 
+type cargoTestScanState struct {
+	passedTotal                          int
+	failedTotal                          int
+	sawSummary                           bool
+	buildFailed                          bool
+	setupFailed                          bool
+	missingDeps                          bool
+	activeSuiteRunning                   bool
+	sawAbnormalProcessExit               bool
+	firstFailedTest                      string
+	pendingCompilerError                 bool
+	inFailureSection                     bool
+	inDocTestFailureSection              bool
+	suiteSawPassingCompileFail           bool
+	suiteDocTestFailedAfterCompilerError bool
+}
+
+func scanCargoTestOutput(stdout string) cargoTestScanState {
+	var state cargoTestScanState
+	for line := range strings.SplitSeq(stdout, "\n") {
+		state.observeLine(strings.TrimSpace(stripANSIEscapes(line)))
+	}
+	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
+		state.buildFailed = true
+	}
+	if state.activeSuiteRunning {
+		state.setupFailed = true
+	}
+	return state
+}
+
+func (s *cargoTestScanState) observeLine(trimmed string) {
+	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
+		s.inFailureSection = true
+		s.inDocTestFailureSection = isCargoDocTestName(name)
+		return
+	}
+	if trimmed == "failures:" {
+		s.inFailureSection = false
+		s.inDocTestFailureSection = false
+	}
+	if !s.inFailureSection && isCargoSuiteStartLine(trimmed) {
+		if s.pendingCompilerError {
+			s.buildFailed = true
+			s.pendingCompilerError = false
+		}
+		if s.activeSuiteRunning {
+			s.setupFailed = true
+		}
+		s.activeSuiteRunning = true
+		s.inFailureSection = false
+		s.inDocTestFailureSection = false
+	}
+	if !s.inFailureSection {
+		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
+			s.missingDeps = true
+		}
+		if isCargoBuildFailureLine(trimmed) {
+			s.buildFailed = true
+		} else if isCargoSetupFailureLine(trimmed) {
+			s.setupFailed = true
+		} else if isCargoAbnormalExitLine(trimmed) {
+			s.sawAbnormalProcessExit = true
+		} else if strings.HasPrefix(trimmed, "error:") && !s.activeSuiteRunning {
+			s.setupFailed = true
+		}
+	} else if s.inDocTestFailureSection {
+		if isCargoBuildFailureLine(trimmed) {
+			s.buildFailed = true
+		}
+		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
+			s.setupFailed = true
+		}
+	}
+	if strings.HasPrefix(trimmed, "error[E") {
+		if s.inDocTestFailureSection {
+			s.buildFailed = true
+		} else if !s.inFailureSection {
+			s.pendingCompilerError = true
+		}
+	}
+	if isCargoPassingCompileFailLine(trimmed) {
+		s.pendingCompilerError = false
+		s.suiteSawPassingCompileFail = true
+	}
+	if name, ok := parseCargoFailedTestName(trimmed); ok {
+		if s.firstFailedTest == "" {
+			s.firstFailedTest = truncateUTF8(singleLine(name), maxVerificationTestIdentityBytes)
+		}
+		if s.pendingCompilerError && isCargoDocTestName(name) {
+			s.suiteDocTestFailedAfterCompilerError = true
+		}
+		s.pendingCompilerError = false
+	}
+	if strings.HasPrefix(trimmed, "test result:") {
+		s.observeSummary(trimmed)
+	}
+}
+
+func (s *cargoTestScanState) observeSummary(trimmed string) {
+	s.sawSummary = true
+	s.activeSuiteRunning = false
+	s.inFailureSection = false
+	s.inDocTestFailureSection = false
+	p, f := parseCargoTestResultCounts(trimmed)
+	s.passedTotal += p
+	s.failedTotal += f
+	if s.suiteDocTestFailedAfterCompilerError && !s.suiteSawPassingCompileFail {
+		s.buildFailed = true
+	}
+	s.pendingCompilerError = false
+	s.suiteSawPassingCompileFail = false
+	s.suiteDocTestFailedAfterCompilerError = false
+}
+
+func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+	state := scanCargoTestOutput(stdout)
+	if state.missingDeps {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "cargo test failed due to missing offline crates or registry dependencies",
+		}, true
+	}
+	if !state.sawSummary {
+		if state.buildFailed {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassBuildFailed,
+				Message:        "cargo test failed to compile crate or test target",
+			}, true
+		}
+		if state.setupFailed {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "cargo test could not start test executable",
+			}, true
+		}
+		if succeeded {
+			zero := 0
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassZeroTests,
+				TestsExecuted:  &zero,
+				TestsFailed:    &zero,
+				Message:        verificationCargoTestNoSummaryMessage,
+			}, true
+		}
+		return VerificationExitAssessment{}, false
+	}
+	executed := state.passedTotal + state.failedTotal
+	failed := state.failedTotal
+	if state.buildFailed {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test failed to compile a test target",
+		}, true
+	}
+	if state.setupFailed {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test could not start a test executable",
+		}, true
+	}
+	if state.failedTotal > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: validProof,
+			TestsExecuted:       &executed,
+			TestsFailed:         &failed,
+			TestIdentity:        state.firstFailedTest,
+			Message:             "cargo test recorded failing test assertions",
+		}, true
+	}
+	if state.sawAbnormalProcessExit {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test binary exited abnormally without recording a failing test assertion",
+		}, true
+	}
+	if executed == 0 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test executed zero tests",
+		}, true
+	}
+	if succeeded {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassPassed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test assertions passed",
+		}, true
+	}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassSetupFailed,
+		TestsExecuted:  &executed,
+		TestsFailed:    &failed,
+		Message:        "cargo test failed without recording a failing test assertion",
+	}, true
+}
+
+func isCargoSuiteStartLine(trimmed string) bool {
+	rest, ok := strings.CutPrefix(trimmed, "running ")
+	if !ok {
+		return false
+	}
+	fields := strings.Fields(rest)
+	if len(fields) != 2 {
+		return false
+	}
+	if _, err := strconv.Atoi(fields[0]); err != nil {
+		return false
+	}
+	return fields[1] == verificationTestSubcommand || fields[1] == "tests"
+}
+
+func isCargoDocTestName(name string) bool {
+	return strings.Contains(name, " - ") && strings.Contains(name, "(line ")
+}
+
+func parseCargoFailureStdoutSectionName(trimmed string) (string, bool) {
+	rest, ok := strings.CutPrefix(trimmed, "---- ")
+	if !ok {
+		return "", false
+	}
+	name, ok := strings.CutSuffix(rest, " stdout ----")
+	if !ok {
+		return "", false
+	}
+	name = strings.TrimSpace(name)
+	return name, name != ""
+}
+
+func isCargoPassingCompileFailLine(trimmed string) bool {
+	if rest, ok := strings.CutPrefix(trimmed, "test "); ok {
+		return strings.Contains(rest, "compile fail") && strings.HasSuffix(rest, "... ok")
+	}
+	return strings.Contains(trimmed, "compile fail") && strings.HasSuffix(trimmed, "--- ok")
+}
+
+func isCargoDiagnosticLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error:") ||
+		strings.HasPrefix(trimmed, "Caused by:") ||
+		strings.HasPrefix(trimmed, "warning:")
+}
+
+func isCargoBuildFailureLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error: could not compile") ||
+		strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
+		strings.HasPrefix(trimmed, "Couldn't compile the test.")
+}
+
+func isCargoSetupFailureLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "Couldn't run the test:") ||
+		strings.HasPrefix(trimmed, "error: failed to parse manifest at ") ||
+		strings.HasPrefix(trimmed, "error: no bin target named") ||
+		strings.HasPrefix(trimmed, "error: no test target named") ||
+		strings.HasPrefix(trimmed, "error: no bench target named") ||
+		strings.HasPrefix(trimmed, "error: no example target named") ||
+		strings.HasPrefix(trimmed, "error: no library targets found") ||
+		strings.HasPrefix(trimmed, "error: package ID specification")
+}
+
+func isCargoAbnormalExitLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error: test failed, to rerun pass") ||
+		strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "process didn't exit successfully:")
+}
+
+func parseCargoFailedTestName(trimmed string) (string, bool) {
+	if rest, ok := strings.CutPrefix(trimmed, "test "); ok {
+		if name, ok := strings.CutSuffix(rest, "... FAILED"); ok {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				return name, true
+			}
+		}
+	}
+	if name, ok := strings.CutSuffix(trimmed, " --- FAILED"); ok {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func parseCargoTestResultCounts(line string) (passed, failed int) {
+	fields := strings.Fields(line)
+	for i := 0; i+1 < len(fields); i++ {
+		n, err := strconv.Atoi(fields[i])
+		if err != nil {
+			continue
+		}
+		label := strings.TrimRight(fields[i+1], ";,.")
+		switch label {
+		case "passed":
+			passed += n
+		case "failed":
+			failed += n
+		}
+	}
+	return passed, failed
+}
+
+func looksLikeCargoMissingDependencies(text string) bool {
+	if looksLikeMissingDependencies(text) {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(text))
+	for _, needle := range []string{
+		"failed to select a version for the requirement",
+		"no matching package named",
+		"failed to get `",
+		"attempting to make an http request, but --offline was specified",
+		"failed to download",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func looksLikeMissingDependencies(text string) bool {
 	if strings.TrimSpace(text) == "" {
 		return false
@@ -1291,9 +1694,6 @@ func looksLikeMissingDependencies(text string) bool {
 		"missing go.sum entry",
 		"go.mod file not found",
 		"no required module provides package",
-		"failed to select a version for the requirement",
-		"no matching package named",
-		"failed to get `",
 		"cannot find module",
 		"modulenotfounderror",
 		"importerror:",

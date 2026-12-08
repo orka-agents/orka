@@ -715,16 +715,17 @@ func validateValidationGitHistoryCheck(check *ValidationGitHistoryCheck, validat
 }
 
 const (
-	PoCHarnessGoTest = "go-test"
-	PoCHarnessPytest = "pytest"
-	PoCHarnessShell  = "sh"
+	PoCHarnessGoTest    = "go-test"
+	PoCHarnessPytest    = "pytest"
+	PoCHarnessCargoTest = "cargo-test"
+	PoCHarnessShell     = "sh"
 
 	maxPoCCommandBytes = 4096
 )
 
 func ValidPoCHarness(harness string) bool {
 	switch strings.ToLower(strings.TrimSpace(harness)) {
-	case PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessShell:
+	case PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessCargoTest, PoCHarnessShell:
 		return true
 	default:
 		return false
@@ -737,7 +738,7 @@ func ValidateValidationPoC(poc *ValidationPoC) error {
 	}
 	harness := strings.ToLower(strings.TrimSpace(poc.Harness))
 	if !ValidPoCHarness(harness) {
-		return fmt.Errorf("validation.poc.harness %q is not supported (use go-test, pytest, or sh)", poc.Harness)
+		return fmt.Errorf("validation.poc.harness %q is not supported (use go-test, pytest, cargo-test, or sh)", poc.Harness)
 	}
 	poc.Harness = harness
 	poc.Command = strings.TrimSpace(poc.Command)
