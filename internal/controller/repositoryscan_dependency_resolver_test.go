@@ -207,6 +207,17 @@ func assertOfflineVerifyJobRejectsTamperedBundleBindings(
 	if pocPodSpecMatchesTask(*omittedMountSpec, patchedTask) {
 		t.Fatal("expected pocPodSpecMatchesTask to reject Pod omitting the declared dependency bundle mount")
 	}
+	omittedEnvSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	filteredEnv := omittedEnvSpec.Containers[0].Env[:0]
+	for _, e := range omittedEnvSpec.Containers[0].Env {
+		if e.Name != "GOMODCACHE" {
+			filteredEnv = append(filteredEnv, e)
+		}
+	}
+	omittedEnvSpec.Containers[0].Env = filteredEnv
+	if pocPodSpecMatchesTask(*omittedEnvSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod omitting required offline dependency env vars")
+	}
 	_, frozenDigest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, depSpec, patchVerifyPhasePatched, patchedSHA, "services/frozen", false)
 	if err != nil {
 		t.Fatalf("buildDesiredDependencyResolverTaskWithSubPath failed: %v", err)
