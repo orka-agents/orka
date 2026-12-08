@@ -1384,9 +1384,23 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 	if strings.TrimSpace(stdout) == "" {
 		return false
 	}
-	for line := range strings.SplitSeq(stdout, "\n") {
+	lines := strings.Split(stdout, "\n")
+	cleaned := make([]string, len(lines))
+	for i, line := range lines {
+		cleaned[i] = stripANSIEscapes(line)
+	}
+	sectionTrailers := findCargoSectionListTrailers(cleaned)
+	inCargoCaptured := false
+	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+		if _, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
+			inCargoCaptured = true
+			continue
+		}
+		if sectionTrailers[i] || strings.HasPrefix(trimmed, "test result:") {
+			inCargoCaptured = false
+		}
+		if inCargoCaptured || trimmed == "" {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "{") {
@@ -1429,6 +1443,7 @@ type cargoTestScanState struct {
 	missingDeps                          bool
 	activeSuiteRunning                   bool
 	sawAbnormalProcessExit               bool
+	sawUnexpectedProcessExit             bool
 	firstFailedTest                      string
 	pendingCompilerError                 bool
 	inFailureSection                     bool
@@ -1535,6 +1550,8 @@ func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailu
 			s.buildFailed = true
 		} else if isCargoSetupFailureLine(trimmed) {
 			s.setupFailed = true
+		} else if isCargoUnexpectedProcessExitLine(trimmed) {
+			s.sawUnexpectedProcessExit = true
 		} else if isCargoAbnormalExitLine(trimmed) {
 			s.sawAbnormalProcessExit = true
 		} else if strings.HasPrefix(trimmed, "error:") && !s.activeSuiteRunning {
@@ -1639,7 +1656,23 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 			Message:        "cargo test could not start a test executable",
 		}, true
 	}
+	if state.sawUnexpectedProcessExit {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test binary exited abnormally without completing test execution",
+		}, true
+	}
 	if state.failedTotal > 0 {
+		if state.firstFailedTest == "" {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				TestsExecuted:  &executed,
+				TestsFailed:    &failed,
+				Message:        "cargo test reported a failed summary without a recognized failing test identity",
+			}, true
+		}
 		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
@@ -1764,12 +1797,15 @@ func isCargoSetupFailureLine(trimmed string) bool {
 		strings.HasPrefix(trimmed, "error: package ID specification")
 }
 
+func isCargoUnexpectedProcessExitLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "process didn't exit successfully:")
+}
+
 func isCargoAbnormalExitLine(trimmed string) bool {
 	if strings.HasPrefix(trimmed, "error: test failed, to rerun pass") ||
-		strings.HasPrefix(trimmed, "error: doctest failed, to rerun pass") ||
-		strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
-		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
-		strings.HasPrefix(trimmed, "process didn't exit successfully:") {
+		strings.HasPrefix(trimmed, "error: doctest failed, to rerun pass") {
 		return true
 	}
 	if rest, ok := strings.CutPrefix(trimmed, "error: "); ok {

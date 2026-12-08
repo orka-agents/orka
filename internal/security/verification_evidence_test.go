@@ -1445,6 +1445,40 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassPassed,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo failed summary without named failing test identity is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo no-fail-fast assertion failure alongside abnormal target process exit is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --no-fail-fast",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--lib`\nCaused by:\n  process didn't exit successfully: `target/debug/deps/integration-123` (exit status: 127)\nerror: 2 targets failed:\n    `--lib`\n    `--test integration`\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo captured stdout containing ImportError or cannot find module stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest parser::tests::handles_foreign_error ... FAILED\n\nfailures:\n---- parser::tests::handles_foreign_error stdout ----\nImportError: No module named demo\ncannot find module providing package example.com/missing\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    parser::tests::handles_foreign_error\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::tests::handles_foreign_error",
+		},
 	}
 
 	for _, tc := range cases {
