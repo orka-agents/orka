@@ -122,11 +122,24 @@ func decodeValidationTraceEndpoint(data json.RawMessage, field string) (string, 
 	}
 	var hop ValidationTraceHop
 	if err := json.Unmarshal(trimmed, &hop); err == nil {
+		if err := validateStructuredLocationHop(hop, "validation.attack_trace."+field); err != nil {
+			return "", err
+		}
 		if formatted := formatValidationTraceHopText(hop); formatted != "" {
 			return formatted, nil
 		}
 	}
 	return "", fmt.Errorf("validation.attack_trace.%s must be a string or trace hop object", field)
+}
+
+func validateStructuredLocationHop(hop ValidationTraceHop, field string) error {
+	if hopPath := strings.TrimSpace(hop.Path); hopPath != "" && !SafeRepoPath(hopPath) {
+		return fmt.Errorf("%s.path must be a safe repo-relative path", field)
+	}
+	if hop.Line < 0 {
+		return fmt.Errorf("%s.line must be non-negative", field)
+	}
+	return nil
 }
 
 func formatValidationTraceHopText(hop ValidationTraceHop) string {
@@ -290,6 +303,9 @@ func decodeCounterevidenceItem(data json.RawMessage) (string, error) {
 	}
 	var hop ValidationTraceHop
 	if err := json.Unmarshal(trimmed, &hop); err == nil {
+		if err := validateStructuredLocationHop(hop, "validation.counterevidence_checked"); err != nil {
+			return "", err
+		}
 		if formatted := formatValidationTraceHopText(hop); formatted != "" {
 			return formatted, nil
 		}
