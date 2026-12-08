@@ -261,7 +261,12 @@ func pocHarnessAllowed(spec *corev1alpha1.RepositoryScanPoCExecutionSpec, harnes
 		return false
 	}
 	if spec == nil || len(spec.AllowedHarnesses) == 0 {
-		return true
+		switch harness {
+		case security.PoCHarnessGoTest, security.PoCHarnessPytest, security.PoCHarnessShell:
+			return true
+		default:
+			return false
+		}
 	}
 	for _, allowed := range spec.AllowedHarnesses {
 		if strings.ToLower(strings.TrimSpace(allowed)) == harness {
@@ -1167,39 +1172,9 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			Reason:       "controller PoC verification task was cancelled",
 		}, nil
 	}
-	triggered := false
-	executed := false
-	skipReason := ""
-	if pocTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, pocTask, 0)
-		if err != nil {
-			return false, nil, err
-		}
-		executed = ran
-	} else if pocTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(pocTask) {
-		exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
-		if err != nil {
-			return false, nil, err
-		}
-		if ran && isPoCHarnessUnavailableExitCode(poc.Harness, exitCode) {
-			executed = false
-		} else {
-			executed = ran
-			triggered = ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
-			if triggered && strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessCargoTest) {
-				assessment, assertErr := r.assessCargoPoCTaskResult(ctx, pocTask, poc.Command, false, exitCode)
-				if assertErr != nil {
-					return false, nil, assertErr
-				}
-				if assessment.Classification == security.VerificationFailureClassMissingDeps || assessment.Classification == security.VerificationFailureClassUnavailable {
-					executed = false
-					triggered = false
-					skipReason = assessment.Message
-				} else {
-					triggered = assessment.ValidAssertionProof
-				}
-			}
-		}
+	executed, triggered, skipReason, failReason, err := r.evaluatePoCTaskOutcome(ctx, pocTask, poc)
+	if err != nil {
+		return false, nil, err
 	}
 	result := &security.ValidationPoCVerification{
 		Status:       pocVerifyStatusVerified,
@@ -1222,6 +1197,8 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		result.Status = pocVerifyStatusFailed
 		if pocTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 			result.Reason = "PoC command exited 0 on vulnerable commit instead of reproducing the failure"
+		} else if failReason != "" {
+			result.Reason = failReason
 		} else {
 			result.Reason = "PoC command did not exit with the expected non-zero code on vulnerable commit"
 		}
@@ -1233,6 +1210,43 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 
 	return false, result, nil
+}
+
+func (r *RepositoryScanReconciler) evaluatePoCTaskOutcome(
+	ctx context.Context,
+	pocTask *corev1alpha1.Task,
+	poc *security.ValidationPoC,
+) (bool, bool, string, string, error) {
+	if pocTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+		ran, err := r.pocTaskWorkerPodExecutedWithExitCode(ctx, pocTask, 0)
+		return ran, false, "", "", err
+	}
+	if pocTask.Status.Phase != corev1alpha1.TaskPhaseFailed || pocTaskMessageHasDisallowedFailureReason(pocTask) {
+		return false, false, "", "", nil
+	}
+	exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, pocTask)
+	if err != nil {
+		return false, false, "", "", err
+	}
+	if ran && isPoCHarnessUnavailableExitCode(poc.Harness, exitCode) {
+		return false, false, "", "", nil
+	}
+	triggered := ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
+	if !triggered || !strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessCargoTest) {
+		return ran, triggered, "", "", nil
+	}
+	assessment, assertErr := r.assessCargoPoCTaskResult(ctx, pocTask, poc.Command, false, exitCode)
+	if assertErr != nil {
+		return false, false, "", "", assertErr
+	}
+	if assessment.Classification == security.VerificationFailureClassMissingDeps || assessment.Classification == security.VerificationFailureClassUnavailable {
+		return false, false, assessment.Message, "", nil
+	}
+	failReason := ""
+	if !assessment.ValidAssertionProof && strings.TrimSpace(assessment.Message) != "" {
+		failReason = fmt.Sprintf("Cargo PoC verification rejected (%s): %s", assessment.Classification, assessment.Message)
+	}
+	return ran, assessment.ValidAssertionProof, "", failReason, nil
 }
 
 func (r *RepositoryScanReconciler) assessCargoPoCTaskResult(ctx context.Context, task *corev1alpha1.Task, command string, succeeded bool, exitCode int) (security.VerificationExitAssessment, error) {

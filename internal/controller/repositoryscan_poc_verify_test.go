@@ -1253,6 +1253,9 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusFailed {
 			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed", pending, ver, err)
 		}
+		if !strings.Contains(ver.Reason, security.VerificationFailureClassBuildFailed) || strings.Contains(ver.Reason, "did not exit with the expected non-zero code") {
+			t.Fatalf("expected build_failed classifier reason instead of exit-mismatch reason, got %q", ver.Reason)
+		}
 	})
 
 	t.Run("exit 101 with missing offline dependencies maps to poc_skipped", func(t *testing.T) {
@@ -1314,4 +1317,22 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped when control output is unavailable", pending, ver, err)
 		}
 	})
+}
+
+func TestPoCHarnessAllowedDefaultsExcludeCargoTest(t *testing.T) {
+	spec := &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image: testPatchVerificationImage,
+	}
+	if pocHarnessAllowed(spec, security.PoCHarnessCargoTest) {
+		t.Fatal("expected omitted allowedHarnesses to reject cargo-test")
+	}
+	if !pocHarnessAllowed(spec, security.PoCHarnessGoTest) ||
+		!pocHarnessAllowed(spec, security.PoCHarnessPytest) ||
+		!pocHarnessAllowed(spec, security.PoCHarnessShell) {
+		t.Fatal("expected omitted allowedHarnesses to preserve go-test, pytest, and sh defaults")
+	}
+	spec.AllowedHarnesses = []string{security.PoCHarnessCargoTest}
+	if !pocHarnessAllowed(spec, security.PoCHarnessCargoTest) {
+		t.Fatal("expected explicit allowedHarnesses entry to permit cargo-test")
+	}
 }

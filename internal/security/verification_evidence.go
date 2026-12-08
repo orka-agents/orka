@@ -108,7 +108,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		}
 	}
 	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) ||
-		looksLikeUnattributedMissingDependencies(input.Stdout) ||
+		((len(harnesses) != 1 || harnesses[0] != PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout)) ||
 		(len(harnesses) == 0 && looksLikeUnattributedCargoMissingDependencies(input.Stdout))) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
@@ -183,7 +183,8 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 			if harness == PoCHarnessCargoTest {
 				expectedCode = verificationCargoTestExitCode
 			}
-			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == expectedCode
+			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == expectedCode &&
+				(harness != PoCHarnessCargoTest || compoundHarnessDeterminesExitCode(input.Command, harness))
 			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
 				assertionAssessment = &copied
 			}
@@ -1203,8 +1204,39 @@ func splitShellTokens(segment string) []string {
 	return tokens
 }
 
-func splitShellCommandSegments(command string) []string {
+func compoundHarnessDeterminesExitCode(command, harness string) bool {
+	return compoundHarnessDeterminesExitCodeDepth(command, harness, 0)
+}
+
+func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) bool {
+	if depth > 2 {
+		return false
+	}
+	parts, ops := splitShellCommandSegmentsWithOps(command)
+	found := false
+	for i, seg := range parts {
+		isTarget := false
+		if inner, ok := extractWrappedShellCommand(seg); ok {
+			isTarget = compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1)
+		} else {
+			isTarget = inferVerificationHarnessFromSimpleCommand(seg) == harness
+		}
+		if !isTarget {
+			continue
+		}
+		found = true
+		for j := i; j < len(ops); j++ {
+			if ops[j] != "&&" {
+				return false
+			}
+		}
+	}
+	return found
+}
+
+func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
 	var segments []string
+	var ops []string
 	var cur strings.Builder
 	var quote byte
 	escaped := false
@@ -1234,15 +1266,19 @@ func splitShellCommandSegments(command string) []string {
 		}
 		if ch == ';' || ch == '\n' {
 			segments = append(segments, cur.String())
+			ops = append(ops, string(ch))
 			cur.Reset()
 			continue
 		}
 		if ch == '&' || ch == '|' {
 			segments = append(segments, cur.String())
-			cur.Reset()
+			op := string(ch)
 			if i+1 < len(command) && command[i+1] == ch {
+				op += string(ch)
 				i++
 			}
+			ops = append(ops, op)
+			cur.Reset()
 			continue
 		}
 		cur.WriteByte(ch)
@@ -1250,6 +1286,11 @@ func splitShellCommandSegments(command string) []string {
 	if cur.Len() > 0 {
 		segments = append(segments, cur.String())
 	}
+	return segments, ops
+}
+
+func splitShellCommandSegments(command string) []string {
+	segments, _ := splitShellCommandSegmentsWithOps(command)
 	return segments
 }
 
@@ -1506,7 +1547,7 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	sectionListTrailers := findCargoSectionListTrailers(cleaned)
 	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		state.observeLine(trimmed, i == lastSummaryIdx, sectionListTrailers[i])
+		state.observeLine(line, trimmed, i == lastSummaryIdx, sectionListTrailers[i])
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1560,7 +1601,7 @@ func findCargoSectionListTrailers(cleaned []string) []bool {
 	return trailers
 }
 
-func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailureListTrailer bool) {
+func (s *cargoTestScanState) observeLine(raw, trimmed string, isFinalSummary, isFailureListTrailer bool) {
 	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
 		s.inFailureSection = true
 		s.inDocTestFailureSection = isCargoDocTestName(name)
@@ -1570,13 +1611,10 @@ func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailu
 		s.inFailureSection = false
 		s.inDocTestFailureSection = false
 	}
-	if !s.inFailureSection && isCargoSuiteStartLine(trimmed) {
+	if !s.inFailureSection && !s.activeSuiteRunning && isCargoSuiteStartLine(raw) {
 		if s.pendingCompilerError {
 			s.buildFailed = true
 			s.pendingCompilerError = false
-		}
-		if s.activeSuiteRunning {
-			s.setupFailed = true
 		}
 		s.activeSuiteRunning = true
 		s.inFailureSection = false
@@ -1775,8 +1813,8 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 	}, true
 }
 
-func isCargoSuiteStartLine(trimmed string) bool {
-	rest, ok := strings.CutPrefix(trimmed, "running ")
+func isCargoSuiteStartLine(raw string) bool {
+	rest, ok := strings.CutPrefix(raw, "running ")
 	if !ok {
 		return false
 	}

@@ -1083,3 +1083,47 @@ func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t
 		}
 	})
 }
+
+func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("a", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-shell-poc", Namespace: "default", UID: types.UID("scan-shell-poc-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+		},
+	}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-shell", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-shell", ScanRunID: "run-shell"}
+	plan := patchVerificationStep{
+		image:                 testPatchVerificationImage,
+		command:               "pytest test_poc.py || exit 42",
+		controlCommand:        "pytest test_benign.py",
+		requireFailBeforePass: true,
+		fromPoC:               true,
+		expectedBaseExitCode:  42,
+		timeout:               patchVerifyTimeout,
+	}
+	baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+	baseTask.UID = types.UID("uid-base-shell")
+	baseTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: baseTask.Name + "-job",
+		JobUID:  "job-uid-base-shell",
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient, baseTask, testPoCVerifyPodSpec(baseTask), baseTask.Name+"-pod", 42, "Error")
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	assessment := security.VerificationExitAssessment{
+		Classification: security.VerificationFailureClassAssertionFailed,
+	}
+	triggered, err := reconciler.basePhaseTriggeredAssertion(ctx, baseTask, plan, assessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion() error = %v", err)
+	}
+	if !triggered {
+		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted when plan.harness is empty")
+	}
+}

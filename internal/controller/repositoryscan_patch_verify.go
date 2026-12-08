@@ -783,10 +783,11 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 		return false, execErr
 	}
 	harness := strings.ToLower(strings.TrimSpace(plan.harness))
-	if harness == "" {
-		harness = security.InferVerificationHarnessFromCommand(plan.command)
+	inferredHarness := harness
+	if inferredHarness == "" {
+		inferredHarness = security.InferVerificationHarnessFromCommand(plan.command)
 	}
-	if harness == security.PoCHarnessCargoTest && !baseAssessment.ValidAssertionProof {
+	if inferredHarness == security.PoCHarnessCargoTest && !baseAssessment.ValidAssertionProof {
 		return false, nil
 	}
 	return executed && pocExitCodeMatches(exitCode, harness, plan.expectedBaseExitCode), nil

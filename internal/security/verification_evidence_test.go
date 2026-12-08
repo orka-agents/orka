@@ -1523,6 +1523,52 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 			wantIdentity:       "parser::tests::handles_nested_summary",
 		},
+		{
+			name: "cargo nocapture failed test printing ImportError stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\nImportError: No module named fixture_python_dep\ntest parser::tests::handles_python_fixture ... FAILED\n\nfailures:\n    parser::tests::handles_python_fixture\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::tests::handles_python_fixture",
+		},
+		{
+			name: "passing cargo nocapture test printing literal running 1 test line still passes",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessCargoTest,
+				Command:   "cargo test --offline -- --nocapture",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\nrunning 1 test\ntest parser::tests::logs_runner_banner ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound semicolon cargo failure followed by later helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline; pytest -q; exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n1 passed in 0.05s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "compound short-circuit && cargo failure preserves valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline && pytest -q",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
 	}
 
 	for _, tc := range cases {
