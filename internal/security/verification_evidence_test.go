@@ -1387,6 +1387,30 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassPassed,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo doctest failure with doctest rerun trailer stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --doc",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest src/lib.rs - check (line 3) ... FAILED\n\nfailures:\n---- src/lib.rs - check (line 3) stdout ----\nTest executable failed (exit status: 101).\n\nfailures:\n    src/lib.rs - check (line 3)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: doctest failed, to rerun pass `--doc`\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "src/lib.rs - check (line 3)",
+		},
+		{
+			name: "cargo no-fail-fast multi-target failure trailer stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --no-fail-fast",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 1 test\ntest api::tests::rejects_bypass ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: 2 targets failed:\n    `--lib`\n    `--test integration`\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
 	}
 
 	for _, tc := range cases {

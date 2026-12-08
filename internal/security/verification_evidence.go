@@ -1718,10 +1718,22 @@ func isCargoSetupFailureLine(trimmed string) bool {
 }
 
 func isCargoAbnormalExitLine(trimmed string) bool {
-	return strings.HasPrefix(trimmed, "error: test failed, to rerun pass") ||
+	if strings.HasPrefix(trimmed, "error: test failed, to rerun pass") ||
+		strings.HasPrefix(trimmed, "error: doctest failed, to rerun pass") ||
 		strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
 		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
-		strings.HasPrefix(trimmed, "process didn't exit successfully:")
+		strings.HasPrefix(trimmed, "process didn't exit successfully:") {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "error: "); ok {
+		fields := strings.Fields(rest)
+		if len(fields) >= 3 && (fields[1] == "target" || fields[1] == "targets" || fields[1] == "target(s)") && strings.HasPrefix(fields[2], "failed") {
+			if _, err := strconv.Atoi(fields[0]); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func parseCargoFailedTestName(trimmed string) (string, bool) {
