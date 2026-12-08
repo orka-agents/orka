@@ -1,0 +1,289 @@
+/*
+Copyright (c) 2026.
+MIT License - see LICENSE file for details.
+*/
+
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("a", 40)
+	patchedSHA := strings.Repeat("b", 40)
+	depSpec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem:       security.DependencyEcosystemGoMod,
+		MirrorURL:       "https://proxy.internal.example",
+		ResolverImage:   testPatchVerificationImage,
+		BundleClaimName: "tenant-a-deps",
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-deps", Namespace: "tenant-a", UID: types.UID("scan-deps-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			SubPath: "services/api",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Image:                 testPatchVerificationImage,
+				Command:               "go test -json ./...",
+				RequireFailBeforePass: false,
+				DependencyResolution:  depSpec,
+			},
+		},
+	}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-1", Namespace: "tenant-a"}}
+	finding := &store.Finding{ID: "fnd-1", ScanRunID: "run-1"}
+	plan, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, nil)
+	if errMsg != "" {
+		t.Fatalf("resolvePatchVerificationStepFromSpec failed: %s", errMsg)
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+
+	pending, _, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem != "" || !pending {
+		t.Fatalf("expected pending dependency resolver task, got pending=%v problem=%q err=%v", pending, problem, err)
+	}
+
+	expectedResolver, digest, err := buildDesiredDependencyResolverTask(scan, depSpec, patchVerifyPhasePatched, patchedSHA, true)
+	if err != nil {
+		t.Fatalf("buildDesiredDependencyResolverTask failed: %v", err)
+	}
+	resolverTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: expectedResolver.Name}, resolverTask); err != nil {
+		t.Fatalf("expected separate dependency resolver task %s: %v", expectedResolver.Name, err)
+	}
+	if !isRepositoryScanDependencyResolverTask(resolverTask) || isRepositoryScanPatchVerifyTask(resolverTask) {
+		t.Fatalf("resolver task classification invalid")
+	}
+
+	jb := NewJobBuilder(k8sClient)
+	resolverJob, err := jb.Build(ctx, resolverTask, nil, nil)
+	if err != nil {
+		t.Fatalf("build resolver job failed: %v", err)
+	}
+	assertDependencyResolverJobMount(t, resolverJob)
+
+	resolverTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := k8sClient.Update(ctx, resolverTask); err != nil {
+		t.Fatal(err)
+	}
+	pending, _, problem, err = reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem != "" || !pending {
+		t.Fatalf("expected pending offline patch verify task after resolver succeeds, got pending=%v problem=%q err=%v", pending, problem, err)
+	}
+
+	patchedTaskName := patchVerifyTaskNameWithBindings(scan.Name, finding.ID, patchTask.Name, patchVerifyPhasePatched, patchedSHA, plan.image, plan.command, plan.platform, depSpec.BundleClaimName, depSpec.Ecosystem, digest, plan.timeout)
+	patchedTask := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: patchedTaskName}, patchedTask); err != nil {
+		t.Fatalf("expected offline patch verify task %s: %v", patchedTaskName, err)
+	}
+	if patchedTask.Annotations[labels.AnnotationDependencyBundleDigest] != digest {
+		t.Fatalf("expected dependency digest annotation %q, got %q", digest, patchedTask.Annotations[labels.AnnotationDependencyBundleDigest])
+	}
+	patchedTask.UID = types.UID("patched-task-uid")
+
+	verifyJob, err := jb.Build(ctx, patchedTask, nil, nil)
+	if err != nil {
+		t.Fatalf("build offline verify job failed: %v", err)
+	}
+	assertOfflineVerifyJobBundleMount(t, verifyJob, digest)
+	assertOfflineVerifyJobRejectsTamperedBundleBindings(t, verifyJob, patchedTask, scan, depSpec, patchedSHA, digest)
+
+	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := k8sClient.Update(ctx, patchedTask); err != nil {
+		t.Fatal(err)
+	}
+	pending, verification, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+	if err != nil || problem != "" || pending {
+		t.Fatalf("expected verified completion, got pending=%v problem=%q err=%v", pending, problem, err)
+	}
+	if verification == nil || verification.DependencyDigest != digest || verification.PatchedEvidence == nil || verification.PatchedEvidence.DependencyDigest != digest {
+		t.Fatalf("expected dependency digest %q recorded in verification evidence, got %+v", digest, verification)
+	}
+
+	depPending, depDigest, depProblem, depErr := reconciler.ensureDependencyBundleResolved(ctx, scan, depSpec, patchVerifyPhasePatched, patchedSHA, true)
+	if depErr != nil || depPending || depProblem != "" || depDigest != digest {
+		t.Fatalf("expected shared dependency resolver task reuse without mismatch, got pending=%v digest=%q problem=%q err=%v", depPending, depDigest, depProblem, depErr)
+	}
+}
+
+func assertDependencyResolverJobMount(t *testing.T, resolverJob *batchv1.Job) {
+	t.Helper()
+	for _, m := range resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && !m.ReadOnly {
+			return
+		}
+	}
+	t.Fatalf("expected writable dependency bundle mount on separate resolver Job, got %+v", resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts)
+}
+
+func assertOfflineVerifyJobBundleMount(t *testing.T, verifyJob *batchv1.Job, digest string) {
+	t.Helper()
+	foundROBundle := false
+	for _, m := range verifyJob.Spec.Template.Spec.Containers[0].VolumeMounts {
+		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && m.ReadOnly && m.SubPath == security.DependencyBundleSubDir(digest) {
+			foundROBundle = true
+		}
+	}
+	foundOfflineGoMod := false
+	for _, e := range verifyJob.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "GOMODCACHE" && e.Value == security.DependencyBundleMountPath+"/mod" {
+			foundOfflineGoMod = true
+		}
+	}
+	if !foundROBundle || !foundOfflineGoMod {
+		t.Fatalf("expected read-only subPath bundle mount and offline GOMODCACHE env on verification Job")
+	}
+	for _, initC := range verifyJob.Spec.Template.Spec.InitContainers {
+		if strings.Contains(initC.Name, "deps") || strings.Contains(initC.Name, "resolver") {
+			t.Fatalf("offline verification Pod must never embed dependency resolver init container: %s", initC.Name)
+		}
+	}
+	for _, v := range verifyJob.Spec.Template.Spec.Volumes {
+		if v.Name == dependencyBundleVolumeName && v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == "tenant-a-deps" && v.PersistentVolumeClaim.ReadOnly {
+			return
+		}
+	}
+	t.Fatalf("expected read-only PVC volume on offline verify job: %+v", verifyJob.Spec.Template.Spec.Volumes)
+}
+
+func assertOfflineVerifyJobRejectsTamperedBundleBindings(
+	t *testing.T,
+	verifyJob *batchv1.Job,
+	patchedTask *corev1alpha1.Task,
+	scan *corev1alpha1.RepositoryScan,
+	depSpec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+	patchedSHA string,
+	digest string,
+) {
+	t.Helper()
+	if !pocPodSpecMatchesTask(verifyJob.Spec.Template.Spec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to accept read-only dependency bundle mount and env")
+	}
+	wrongClaimSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	for i := range wrongClaimSpec.Volumes {
+		if wrongClaimSpec.Volumes[i].Name == dependencyBundleVolumeName && wrongClaimSpec.Volumes[i].PersistentVolumeClaim != nil {
+			wrongClaimSpec.Volumes[i].PersistentVolumeClaim.ClaimName = "other-tenant-deps"
+		}
+	}
+	if pocPodSpecMatchesTask(*wrongClaimSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod referencing a different dependency bundle PVC")
+	}
+	rwClaimSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	for i := range rwClaimSpec.Volumes {
+		if rwClaimSpec.Volumes[i].Name == dependencyBundleVolumeName && rwClaimSpec.Volumes[i].PersistentVolumeClaim != nil {
+			rwClaimSpec.Volumes[i].PersistentVolumeClaim.ReadOnly = false
+		}
+	}
+	if pocPodSpecMatchesTask(*rwClaimSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod with writable dependency bundle PVC")
+	}
+	omittedMountSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	filteredMounts := omittedMountSpec.Containers[0].VolumeMounts[:0]
+	for _, m := range omittedMountSpec.Containers[0].VolumeMounts {
+		if m.MountPath != security.DependencyBundleMountPath {
+			filteredMounts = append(filteredMounts, m)
+		}
+	}
+	omittedMountSpec.Containers[0].VolumeMounts = filteredMounts
+	if pocPodSpecMatchesTask(*omittedMountSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod omitting the declared dependency bundle mount")
+	}
+	omittedEnvSpec := verifyJob.Spec.Template.Spec.DeepCopy()
+	filteredEnv := omittedEnvSpec.Containers[0].Env[:0]
+	for _, e := range omittedEnvSpec.Containers[0].Env {
+		if e.Name != "GOMODCACHE" {
+			filteredEnv = append(filteredEnv, e)
+		}
+	}
+	omittedEnvSpec.Containers[0].Env = filteredEnv
+	if pocPodSpecMatchesTask(*omittedEnvSpec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to reject Pod omitting required offline dependency env vars")
+	}
+	_, frozenDigest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, depSpec, patchVerifyPhasePatched, patchedSHA, "services/frozen", false)
+	if err != nil {
+		t.Fatalf("buildDesiredDependencyResolverTaskWithSubPath failed: %v", err)
+	}
+	if frozenDigest == digest {
+		t.Fatalf("expected differing frozen and live subPaths to produce distinct bundle digests, both got %q", digest)
+	}
+}
+
+func TestEffectivePatchVerificationPlansPropagatesDependencyResolutionToSeparatePoCStep(t *testing.T) {
+	depSpec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem:       security.DependencyEcosystemGoMod,
+		MirrorURL:       "https://proxy.internal.example",
+		ResolverImage:   testPatchVerificationImage,
+		BundleClaimName: "tenant-a-deps",
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-poc-deps", Namespace: "tenant-a"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Image:                testPatchVerificationImage,
+				Command:              "go test -json ./...",
+				DependencyResolution: depSpec,
+			},
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessGoTest},
+			},
+		},
+	}
+	commitSHA := strings.Repeat("a", 40)
+	valJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-poc",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessGoTest,
+			Command:          "go test -json ./pkg/auth -run TestAuthBypass",
+			ExpectedExitCode: 1,
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessGoTest,
+			CommitSHA:    commitSHA,
+			PolicyDigest: pocExecutionPolicyDigest(scan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := &store.Finding{
+		ID:             "fnd-poc",
+		CommitSHA:      commitSHA,
+		ValidationJSON: string(valJSON),
+	}
+	plans, problem := effectivePatchVerificationPlansWithCatalog(scan, finding, nil)
+	if problem != "" {
+		t.Fatalf("effectivePatchVerificationPlansWithCatalog failed: %s", problem)
+	}
+	if len(plans) != 2 {
+		t.Fatalf("expected 2 non-merged plans (configured + PoC), got %d", len(plans))
+	}
+	if !plans[1].fromPoC || plans[1].dependencyResolution == nil || plans[1].dependencyResolution.BundleClaimName != depSpec.BundleClaimName {
+		t.Fatalf("expected separate PoC plan to inherit dependencyResolution policy, got %+v", plans[1])
+	}
+}
