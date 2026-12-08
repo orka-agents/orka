@@ -732,4 +732,45 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 			t.Fatalf("ParseValidationResult(malformed counterevidence_checked=%s) error = %v, want list-of-strings error", malformed, err)
 		}
 	}
+
+	structuredTraceJSON := strings.Replace(
+		string(mustMarshalSecurityResult(t, validEnvelope)),
+		`"entry_point":"POST /api/v1/admin/reset"`,
+		`"entry_point":{"path":"internal/api/router.go","line":18,"symbol":"registerRoutes","note":"unauthenticated admin endpoint"}`,
+		1,
+	)
+	structuredTraceJSON = strings.Replace(
+		structuredTraceJSON,
+		`"sink":"store.ResetAll"`,
+		`"sink":{"path":"internal/api/handler.go","line":42,"symbol":"resetState","note":"writes directly to store"}`,
+		1,
+	)
+	structuredTraceJSON = strings.Replace(
+		structuredTraceJSON,
+		`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+		`"counterevidence_checked":[{"path":"internal/api/router.go","line":10,"symbol":"middleware","note":"route is outside auth group"}]`,
+		1,
+	)
+	structuredGot, err := ParseValidationResult([]byte(structuredTraceJSON), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(structured trace endpoints & counterevidence) error = %v", err)
+	}
+	if structuredGot.AttackTrace == nil ||
+		!strings.Contains(structuredGot.AttackTrace.EntryPoint, "internal/api/router.go:18") ||
+		!strings.Contains(structuredGot.AttackTrace.Sink, "internal/api/handler.go:42") {
+		t.Fatalf("structured AttackTrace = %#v, want formatted entry_point and sink", structuredGot.AttackTrace)
+	}
+	if len(structuredGot.CounterevidenceChecks) != 1 || !strings.Contains(structuredGot.CounterevidenceChecks[0], "internal/api/router.go:10") {
+		t.Fatalf("structured CounterevidenceChecks = %#v, want formatted trace hop string", structuredGot.CounterevidenceChecks)
+	}
+
+	badEndpointJSON := strings.Replace(
+		string(mustMarshalSecurityResult(t, validEnvelope)),
+		`"entry_point":"POST /api/v1/admin/reset"`,
+		`"entry_point":{"unexpected":"value"}`,
+		1,
+	)
+	if _, err := ParseValidationResult([]byte(badEndpointJSON), expectation); err == nil || !strings.Contains(err.Error(), "validation.attack_trace.entry_point") {
+		t.Fatalf("ParseValidationResult(bad endpoint object) error = %v, want entry_point error", err)
+	}
 }
