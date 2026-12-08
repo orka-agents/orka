@@ -169,11 +169,12 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"go mod verify",
 			"MOD_SUM_AFTER=\"$(sha256sum go.mod go.sum)\"",
 			"if [ \"$MOD_SUM_BEFORE\" != \"$MOD_SUM_AFTER\" ]; then echo 'go.mod or go.sum changed during dependency resolution' >&2; exit 1; fi",
+			"umask 022",
 			"chmod -R a+rX \"$LOCAL_TMP\"",
-			"chmod a+rX \"$TMP_DIR\"",
-			"cp -a \"$LOCAL_TMP/mod\" \"$TMP_DIR/mod\"",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"cp -RP \"$LOCAL_TMP/mod\" \"$TMP_DIR/mod\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
 			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	case DependencyEcosystemCargoHome:
@@ -206,11 +207,12 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			fmt.Sprintf("MIRROR_URL='%s'", mirror),
 			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$LOCAL_TMP/cargo/config.toml\"",
 			"cargo fetch --locked",
+			"umask 022",
 			"chmod -R a+rX \"$LOCAL_TMP\"",
-			"chmod a+rX \"$TMP_DIR\"",
-			"cp -a \"$LOCAL_TMP/cargo\" \"$TMP_DIR/cargo\"",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"cp -RP \"$LOCAL_TMP/cargo\" \"$TMP_DIR/cargo\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
 			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	default:
