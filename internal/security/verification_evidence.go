@@ -1230,8 +1230,15 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 	if cmd == "pytest" || (len(fields) >= 3 && isPythonCommandName(cmd) && fields[1] == "-m" && fields[2] == "pytest") {
 		return PoCHarnessPytest
 	}
-	if len(fields) >= 2 && fields[0] == "cargo" && fields[1] == "test" {
-		return PoCHarnessCargoTest
+	if cmd == "cargo" {
+		subIdx := 1
+		if subIdx < len(fields) && strings.HasPrefix(fields[subIdx], "+") {
+			subIdx++
+		}
+		if subIdx < len(fields) && fields[subIdx] == "test" {
+			return PoCHarnessCargoTest
+		}
+		return ""
 	}
 	return ""
 }

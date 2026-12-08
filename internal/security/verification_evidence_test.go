@@ -1079,6 +1079,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "example.com/p::TestBug",
 		},
 		{
+			name: "absolute cargo path zero tests rejected",
+			input: VerificationExitInput{
+				Command:   "/usr/local/bin/cargo test --offline -- --exact nonexistent_test",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
