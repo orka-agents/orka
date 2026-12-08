@@ -709,14 +709,25 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "chained go test json smoke passing then regression zero tests is zero_tests",
+			name: "chained go test json smoke passing then regression zero tests is setup_failed",
 			input: VerificationExitInput{
 				Command:   "go test -json ./smoke && go test -json ./auth -run TestRegression",
 				Succeeded: true,
 				ExitCode:  intPtr(0),
 				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/auth\"}\n{\"Action\":\"output\",\"Package\":\"example.com/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/auth\"}\n",
 			},
-			wantClass:          VerificationFailureClassZeroTests,
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "chained plain go test smoke passing then regression zero tests is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test ./smoke && go test ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "ok  \texample.com/smoke\t0.010s\ntesting: warning: no tests to run\nok  \texample.com/auth\t0.001s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
 			wantAssertionProof: false,
 		},
 		{
@@ -730,6 +741,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassPassed,
 			wantAssertionProof: false,
 			wantIdentity:       "example.com/smoke::TestSmoke",
+		},
+		{
+			name: "single plain go test invocation with one unmatched package and one passing package still passes",
+			input: VerificationExitInput{
+				Command:   "go test ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "?   \texample.com/empty\t[no test files]\nok  \texample.com/smoke\t0.010s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
 		},
 		{
 			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",

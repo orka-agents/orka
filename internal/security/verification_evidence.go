@@ -347,27 +347,23 @@ func isRecognizedGoTestJSONEvent(ev goTestJSONEvent) bool {
 }
 
 type goTestJSONSummary struct {
-	parsedEvents          int
-	testsRun              int
-	testsPassed           int
-	testsFailed           int
-	pkgTestsRun           map[string]int
-	pkgTestsFailed        map[string]int
-	activePackages        map[string]int
-	activeTests           map[string]int
-	packageFailed         bool
-	pkgFailedNoTest       bool
-	buildFailed           bool
-	missingDeps           bool
-	timedOut              bool
-	truncated             bool
-	invocationCount       int
-	invocationTestsRun    int
-	invocationTestsPassed int
-	invocationZeroTests   bool
-	firstFailedTest       string
-	firstPassedTest       string
-	firstRunTest          string
+	parsedEvents    int
+	testsRun        int
+	testsPassed     int
+	testsFailed     int
+	pkgTestsRun     map[string]int
+	pkgTestsFailed  map[string]int
+	activePackages  map[string]int
+	activeTests     map[string]int
+	packageFailed   bool
+	pkgFailedNoTest bool
+	buildFailed     bool
+	missingDeps     bool
+	timedOut        bool
+	truncated       bool
+	firstFailedTest string
+	firstPassedTest string
+	firstRunTest    string
 }
 
 func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
@@ -402,17 +398,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 		}
 		recordGoTestJSONEvent(&summary, ev)
 	}
-	finalizeGoTestJSONInvocation(&summary)
 	return summary
-}
-
-func finalizeGoTestJSONInvocation(summary *goTestJSONSummary) {
-	if summary.invocationCount == 0 {
-		return
-	}
-	if summary.invocationTestsRun == 0 || summary.invocationTestsPassed == 0 {
-		summary.invocationZeroTests = true
-	}
 }
 
 func isGoTestRunnerTimeoutLine(line string) bool {
@@ -425,20 +411,11 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 		summary.buildFailed = true
 	case "start":
 		if ev.Package != "" {
-			if len(summary.activePackages) == 0 {
-				if summary.invocationCount > 0 {
-					finalizeGoTestJSONInvocation(summary)
-					summary.invocationTestsRun = 0
-					summary.invocationTestsPassed = 0
-				}
-				summary.invocationCount++
-			}
 			summary.activePackages[ev.Package]++
 		}
 	case "run":
 		if ev.Test != "" {
 			summary.testsRun++
-			summary.invocationTestsRun++
 			summary.pkgTestsRun[ev.Package]++
 			summary.activeTests[goTestKey(ev.Package, ev.Test)]++
 			if summary.firstRunTest == "" {
@@ -448,7 +425,6 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 	case "pass":
 		if ev.Test != "" {
 			summary.testsPassed++
-			summary.invocationTestsPassed++
 			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
 			if summary.firstPassedTest == "" {
 				summary.firstPassedTest = formatGoTestIdentity(ev.Package, ev.Test)
@@ -574,16 +550,22 @@ func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *
 			Message:             "go test recorded failing test assertions",
 		}, true
 	}
-	goTestJSONInvocations := countGoTestJSONInvocations(command)
-	if summary.testsRun == 0 ||
-		(succeeded && !summary.packageFailed && summary.testsPassed == 0) ||
-		(succeeded && !summary.packageFailed && goTestJSONInvocations > 1 && (summary.invocationZeroTests || summary.invocationCount < goTestJSONInvocations)) {
+	if summary.testsRun == 0 || (succeeded && !summary.packageFailed && summary.testsPassed == 0) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
 			TestsExecuted:  &runCount,
 			TestsFailed:    &failCount,
 			TestIdentity:   identity,
 			Message:        "go test executed zero passing tests",
+		}, true
+	}
+	if succeeded && !summary.packageFailed && countGoTestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
 		}, true
 	}
 	if summary.packageFailed {
@@ -682,7 +664,7 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 	return s
 }
 
-func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
+func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (VerificationExitAssessment, bool) {
 	s := scanPlainGoTestOutput(stdout, succeeded)
 	if s.sawTimeout {
 		return VerificationExitAssessment{
@@ -729,6 +711,12 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 			TestsExecuted:  &zero,
 			TestsFailed:    &zero,
 			Message:        "go test executed zero passing tests",
+		}, true
+	}
+	if countGoTestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
 		}, true
 	}
 	return VerificationExitAssessment{}, false
@@ -947,7 +935,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 	case PoCHarnessGoTest:
 		if parsed, ok := classifyGoTestJSONOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode); ok {
 			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
-				if plain, plainOK := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); plainOK &&
+				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
 					plain.Classification != VerificationFailureClassPassed {
 					if parsed.Classification == VerificationFailureClassPassed ||
 						plain.Classification == VerificationFailureClassBuildFailed ||
@@ -958,9 +946,16 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 					}
 				}
 			}
+			if parsed.Classification == VerificationFailureClassSetupFailed && input.Succeeded {
+				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
+					plain.Classification != VerificationFailureClassPassed &&
+					plain.Classification != VerificationFailureClassSetupFailed {
+					return plain, true
+				}
+			}
 			return parsed, true
 		}
-		return classifyPlainGoTestOutput(input.Stdout, input.Succeeded)
+		return classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded)
 	case PoCHarnessPytest:
 		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	default:
@@ -968,37 +963,25 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 	}
 }
 
-func countGoTestJSONInvocations(command string) int {
-	return countGoTestJSONInvocationsDepth(command, 0)
+func countGoTestInvocations(command string) int {
+	return countGoTestInvocationsDepth(command, 0)
 }
 
-func countGoTestJSONInvocationsDepth(command string, depth int) int {
+func countGoTestInvocationsDepth(command string, depth int) int {
 	if depth > 2 {
 		return 0
 	}
 	count := 0
 	for _, seg := range splitShellCommandSegments(command) {
 		if inner, ok := extractWrappedShellCommand(seg); ok {
-			count += countGoTestJSONInvocationsDepth(inner, depth+1)
+			count += countGoTestInvocationsDepth(inner, depth+1)
 			continue
 		}
-		if isGoTestJSONSimpleCommand(seg) {
+		if inferVerificationHarnessFromSimpleCommand(seg) == PoCHarnessGoTest {
 			count++
 		}
 	}
 	return count
-}
-
-func isGoTestJSONSimpleCommand(segment string) bool {
-	if inferVerificationHarnessFromSimpleCommand(segment) != PoCHarnessGoTest {
-		return false
-	}
-	for _, tok := range splitShellTokens(strings.TrimSpace(segment)) {
-		if tok == "-json" || tok == "--json" || tok == "-json=true" || tok == "--json=true" {
-			return true
-		}
-	}
-	return false
 }
 
 func inferVerificationHarnessesFromCommand(command string) []string {
