@@ -1389,7 +1389,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 	firstFailedTest := ""
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if !succeeded && isCargoDiagnosticLine(trimmed) && looksLikeMissingDependencies(trimmed) {
+		if isCargoDiagnosticLine(trimmed) && looksLikeMissingDependencies(trimmed) {
 			missingDeps = true
 		}
 		if strings.HasPrefix(trimmed, "error: could not compile") ||
@@ -1413,7 +1413,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			failedTotal += f
 		}
 	}
-	if missingDeps && !succeeded {
+	if missingDeps {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "cargo test failed due to missing offline crates or registry dependencies",

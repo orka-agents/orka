@@ -951,6 +951,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo test wrapped passing suite followed by offline dependency error is missing_dependencies",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline -p broken || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: failed to download `serde v1.0.219`\nCaused by:\n  attempting to make an HTTP request, but --offline was specified\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test wrapped passing suite followed by compile error is build_failed",
 			input: VerificationExitInput{
 				Command:   "cargo test --offline -p good; cargo test --offline -p broken || true",
