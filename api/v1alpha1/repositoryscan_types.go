@@ -23,17 +23,27 @@ type PolicyConfigMapKeyRef struct {
 }
 
 // RepositoryScanPatchVerificationSpec configures controller-executed patch verification.
+// +kubebuilder:validation:XValidation:rule="(has(self.profile) && size(self.profile) > 0) ? ((!has(self.image) || size(self.image) == 0) && (!has(self.command) || size(self.command) == 0)) : (has(self.image) && size(self.image) > 0 && has(self.command) && size(self.command) > 0)",message="patchVerification must specify either profile or both image and command, not both"
 type RepositoryScanPatchVerificationSpec struct {
+	// Profile selects an operator-approved offline verification profile from the catalog
+	// (mutually exclusive with image and command).
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]*$`
+	// +optional
+	Profile string `json:"profile,omitempty"`
+
 	// Image is the digest-pinned OCI container image used to execute patch verification tests.
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
-	Image string `json:"image"`
+	// +optional
+	Image string `json:"image,omitempty"`
 
 	// Command is the shell command executed inside the verification container
 	// against the checked-out workspace.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=4096
-	Command string `json:"command"`
+	// +optional
+	Command string `json:"command,omitempty"`
 
 	// RequireFailBeforePass requires the verification command to fail on the
 	// unpatched base commit before passing on the patched commit (fail->pass gate).

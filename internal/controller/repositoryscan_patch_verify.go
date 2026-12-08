@@ -56,16 +56,75 @@ func isRepositoryScanPatchVerifyTask(task *corev1alpha1.Task) bool {
 }
 
 func validateRepositoryScanPatchVerificationSpec(spec *corev1alpha1.RepositoryScanPatchVerificationSpec) string {
+	return validateRepositoryScanPatchVerificationSpecWithCatalog(spec, nil)
+}
+
+func validateRepositoryScanPatchVerificationSpecWithCatalog(
+	spec *corev1alpha1.RepositoryScanPatchVerificationSpec,
+	catalog *security.VerificationProfileCatalog,
+) string {
 	if spec == nil {
 		return ""
 	}
-	if !tools.ValidRepositoryValidationImage(spec.Image) {
+	profile := strings.TrimSpace(spec.Profile)
+	image := strings.TrimSpace(spec.Image)
+	command := strings.TrimSpace(spec.Command)
+	if profile != "" {
+		if image != "" || command != "" {
+			return "controller patch verification policy is invalid: profile is mutually exclusive with image and command"
+		}
+		if catalog != nil {
+			if _, ok := catalog.Lookup(profile); !ok {
+				return fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profile)
+			}
+		}
+		return ""
+	}
+	if !tools.ValidRepositoryValidationImage(image) {
 		return "controller patch verification policy is invalid: image must be a digest-pinned OCI reference"
 	}
-	if strings.TrimSpace(spec.Command) == "" {
+	if command == "" {
 		return "controller patch verification policy is invalid: command is required"
 	}
 	return ""
+}
+
+func resolvePatchVerificationStepFromSpec(
+	spec *corev1alpha1.RepositoryScanPatchVerificationSpec,
+	catalog *security.VerificationProfileCatalog,
+) (patchVerificationStep, string) {
+	if spec == nil {
+		return patchVerificationStep{}, ""
+	}
+	if errMsg := validateRepositoryScanPatchVerificationSpecWithCatalog(spec, catalog); errMsg != "" {
+		return patchVerificationStep{}, errMsg
+	}
+	if profileName := strings.TrimSpace(spec.Profile); profileName != "" {
+		if catalog == nil {
+			return patchVerificationStep{}, fmt.Sprintf("controller patch verification profile %q requires an operator-configured verification profile catalog", profileName)
+		}
+		profile, ok := catalog.Lookup(profileName)
+		if !ok {
+			return patchVerificationStep{}, fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profileName)
+		}
+		return patchVerificationStep{
+			backend:               profile.Backend,
+			profile:               profile.Name,
+			harness:               profile.Harness,
+			image:                 profile.Image,
+			platform:              profile.Platform,
+			command:               profile.Command,
+			requireFailBeforePass: spec.RequireFailBeforePass,
+			timeout:               patchVerifyTimeout,
+		}, ""
+	}
+	return patchVerificationStep{
+		backend:               security.VerificationBackendConfinedK8sJob,
+		image:                 strings.TrimSpace(spec.Image),
+		command:               strings.TrimSpace(spec.Command),
+		requireFailBeforePass: spec.RequireFailBeforePass,
+		timeout:               patchVerifyTimeout,
+	}, ""
 }
 
 func patchVerifyTaskExitCodeAndReason(task *corev1alpha1.Task) (*int, string) {
@@ -278,27 +337,28 @@ type patchVerificationStep struct {
 }
 
 func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding *store.Finding) ([]patchVerificationStep, string) {
+	return effectivePatchVerificationPlansWithCatalog(scan, finding, nil)
+}
+
+func effectivePatchVerificationPlansWithCatalog(
+	scan *corev1alpha1.RepositoryScan,
+	finding *store.Finding,
+	catalog *security.VerificationProfileCatalog,
+) ([]patchVerificationStep, string) {
 	var plans []patchVerificationStep
 	if scan != nil && scan.Spec.PatchVerification != nil {
-		if errMsg := validateRepositoryScanPatchVerificationSpec(scan.Spec.PatchVerification); errMsg != "" {
+		step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, catalog)
+		if errMsg != "" {
 			return nil, errMsg
 		}
-		plans = append(plans, patchVerificationStep{
-			image:                 strings.TrimSpace(scan.Spec.PatchVerification.Image),
-			command:               strings.TrimSpace(scan.Spec.PatchVerification.Command),
-			requireFailBeforePass: scan.Spec.PatchVerification.RequireFailBeforePass,
-			timeout:               patchVerifyTimeout,
-		})
+		plans = append(plans, step)
 	}
 	if pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
-		if img == "" && scan != nil && scan.Spec.PatchVerification != nil {
-			img = strings.TrimSpace(scan.Spec.PatchVerification.Image)
-		}
 		if !tools.ValidRepositoryValidationImage(img) {
-			return nil, "controller PoC patch verification requires a digest-pinned image in spec.pocExecution.image or spec.patchVerification.image"
+			return nil, "controller PoC patch verification requires a digest-pinned image in spec.pocExecution.image or explicit spec.patchVerification.image"
 		}
 		pocTimeout := effectivePoCVerificationTimeout(nil)
 		if scan != nil && scan.Spec.PoCExecution != nil {
@@ -339,7 +399,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPatchVerification(
 	publication securityPatchPublicationReceipt,
 	verified patchVerificationResult,
 ) (bool, string, error) {
-	plans, problem := effectivePatchVerificationPlans(scan, finding)
+	plans, problem := effectivePatchVerificationPlansWithCatalog(scan, finding, r.VerificationProfileCatalog)
 	if problem != "" {
 		return false, problem, nil
 	}

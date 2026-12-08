@@ -55,7 +55,8 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	if scan.Spec.PatchVerification == nil {
 		return nil
 	}
-	if errMsg := validateRepositoryScanPatchVerificationSpec(scan.Spec.PatchVerification); errMsg != "" {
+	step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, d.VerificationProfileCatalog)
+	if errMsg != "" {
 		return &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
@@ -81,8 +82,8 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 			message: "security patch Task workspace is required for pre-push validation",
 		}
 	}
-	if scan.Spec.PatchVerification.RequireFailBeforePass {
-		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision); err != nil {
+	if step.requireFailBeforePass {
+		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision, step); err != nil {
 			return err
 		}
 	}
@@ -95,8 +96,8 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		workspace.GitRepo,
 		workspace.SubPath,
 		delta.Artifact.Digest,
-		scan.Spec.PatchVerification.Image,
-		scan.Spec.PatchVerification.Command,
+		step.image,
+		step.command,
 	)
 	capabilitySecretName := validationTaskName + "-delta-cap"
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
@@ -146,9 +147,9 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeContainer,
-			Image:     strings.TrimSpace(scan.Spec.PatchVerification.Image),
+			Image:     step.image,
 			Command:   []string{patchVerifyShell, "-c"},
-			Args:      []string{strings.TrimSpace(scan.Spec.PatchVerification.Command)},
+			Args:      []string{step.command},
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: workspace,
@@ -174,6 +175,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	patchTask *corev1alpha1.Task,
 	workspace *corev1alpha1.WorkspaceConfig,
 	baselineRevision string,
+	step patchVerificationStep,
 ) error {
 	baseTaskName := prePushDeltaValidationTaskName(
 		scan.Name,
@@ -183,8 +185,8 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		workspace.GitRepo,
 		workspace.SubPath,
 		"",
-		scan.Spec.PatchVerification.Image,
-		scan.Spec.PatchVerification.Command,
+		step.image,
+		step.command,
 	)
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
@@ -208,9 +210,9 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeContainer,
-			Image:     strings.TrimSpace(scan.Spec.PatchVerification.Image),
+			Image:     step.image,
 			Command:   []string{patchVerifyShell, "-c"},
-			Args:      []string{strings.TrimSpace(scan.Spec.PatchVerification.Command)},
+			Args:      []string{step.command},
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: workspace.DeepCopy(),

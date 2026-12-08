@@ -94,20 +94,29 @@ func validateRepositoryScanSpecValues(spec corev1alpha1.RepositoryScanSpec) erro
 		}
 	}
 	if spec.PatchVerification != nil {
-		if !tools.ValidRepositoryValidationImage(spec.PatchVerification.Image) {
-			return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.image must be a digest-pinned OCI image reference with sha256")
-		}
-		if strings.TrimSpace(spec.PatchVerification.Command) == "" {
-			return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.command is required")
+		profile := strings.TrimSpace(spec.PatchVerification.Profile)
+		image := strings.TrimSpace(spec.PatchVerification.Image)
+		command := strings.TrimSpace(spec.PatchVerification.Command)
+		if profile != "" {
+			if image != "" || command != "" {
+				return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.profile is mutually exclusive with image and command")
+			}
+		} else {
+			if !tools.ValidRepositoryValidationImage(image) {
+				return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.image must be a digest-pinned OCI image reference with sha256")
+			}
+			if command == "" {
+				return fiber.NewError(fiber.StatusBadRequest, "spec.patchVerification.command is required")
+			}
 		}
 	}
 	if spec.PoCExecution != nil {
 		image := strings.TrimSpace(spec.PoCExecution.Image)
-		if image == "" && spec.PatchVerification != nil {
+		if image == "" && spec.PatchVerification != nil && strings.TrimSpace(spec.PatchVerification.Profile) == "" {
 			image = strings.TrimSpace(spec.PatchVerification.Image)
 		}
 		if !tools.ValidRepositoryValidationImage(image) {
-			return fiber.NewError(fiber.StatusBadRequest, "spec.pocExecution.image (or spec.patchVerification.image) must be a digest-pinned OCI image reference with sha256")
+			return fiber.NewError(fiber.StatusBadRequest, "spec.pocExecution.image (or explicit spec.patchVerification.image) must be a digest-pinned OCI image reference with sha256")
 		}
 		for _, harness := range spec.PoCExecution.AllowedHarnesses {
 			if !security.ValidPoCHarness(harness) {

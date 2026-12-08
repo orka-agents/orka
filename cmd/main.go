@@ -86,6 +86,7 @@ import (
 	"github.com/orka-agents/orka/internal/outboundaccess"
 	"github.com/orka-agents/orka/internal/provideridentity"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/storageconfig"
 	"github.com/orka-agents/orka/internal/store"
 	storekube "github.com/orka-agents/orka/internal/store/kube"
@@ -2140,10 +2141,16 @@ func main() {
 		setupLog.Error(err, "unable to add agent outbox projector")
 		os.Exit(1)
 	}
+	verificationProfileCatalog, err := security.DefaultVerificationProfileCatalogFromEnv()
+	if err != nil {
+		setupLog.Error(err, "invalid verification profile catalog configuration")
+		os.Exit(1)
+	}
 	acpDispatcher := &controller.ACPDispatcher{
-		Identity:        agentIdentityConfig,
-		SubstrateRouter: runtimePoolSubstrateRouter,
-		Client:          mgr.GetClient(), APIReader: mgr.GetAPIReader(), Store: kubeControlStore, ResultStore: appStorage,
+		Identity:                   agentIdentityConfig,
+		SubstrateRouter:            runtimePoolSubstrateRouter,
+		VerificationProfileCatalog: verificationProfileCatalog,
+		Client:                     mgr.GetClient(), APIReader: mgr.GetAPIReader(), Store: kubeControlStore, ResultStore: appStorage,
 		Informers:  mgr.GetCache(),
 		EventStore: appStorage, Snapshots: agentExecutionSnapshotStore,
 		Epochs: controllerEpochManager, Sessions: acpSessionContinuity,
@@ -2439,6 +2446,7 @@ func main() {
 		ResultStore:                   appStorage,
 		ACPDispatchMaxConcurrentTasks: acpDispatchMaxConcurrentTasks,
 		PublicationStore:              kubeControlStore,
+		VerificationProfileCatalog:    verificationProfileCatalog,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryScan")
 		os.Exit(1)
