@@ -1299,7 +1299,13 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 			if assessErr != nil {
 				return false, nil, assessErr
 			}
-			controlPassed = assessment.Classification == security.VerificationFailureClassPassed
+			if assessment.Classification == security.VerificationFailureClassMissingDeps || assessment.Classification == security.VerificationFailureClassUnavailable {
+				controlExecuted = false
+				controlPassed = false
+				controlSkipReason = assessment.Message
+			} else {
+				controlPassed = assessment.Classification == security.VerificationFailureClassPassed
+			}
 		}
 	} else if controlTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(controlTask) {
 		exitCode, ran, err := r.pocTaskWorkerPodExitCode(ctx, controlTask)
