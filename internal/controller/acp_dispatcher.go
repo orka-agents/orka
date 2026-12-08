@@ -128,6 +128,8 @@ type ACPDispatcher struct {
 	Informers                cache.Informers
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
+	ACPProviderProxyEntraIdentity string
+
 	wake          chan struct{}
 	wakeOnce      sync.Once
 	wokenAt       atomic.Int64
@@ -3810,6 +3812,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	if task == nil || task.Status.Execution == nil {
 		return false, nil
 	}
+	if resumed, err := d.resumeCommittedProviderProxyRefusal(ctx, task); resumed || err != nil {
+		return true, err
+	}
 	operation := ""
 	reason := corev1alpha1.TaskExecutionReason("")
 	message := ""
@@ -3825,6 +3830,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	case hasDeadline && !now.Before(deadline):
 		operation, reason, message = "timeout-before-admission", acpTaskTimeoutReason, "task deadline exceeded before runtime admission"
 	default:
+		if err := checkBoundRuntimeServedByProviderProxy(d.ACPProviderProxyEntraIdentity, task.Status.AgentExecutionBinding); err != nil {
+			return true, d.settleProviderProxyIncompatibleTask(ctx, task, err.Error())
+		}
 		unavailable, err := boundIdentityUnavailable(ctx, uncachedReader(d.APIReader, d.Client), d.Identity, task, task.Status.AgentExecutionBinding)
 		if err != nil {
 			logf.FromContext(ctx).Error(err, "ACP task identity check failed; admission deferred", "namespace", task.Namespace, "task", task.Name)
@@ -3843,24 +3851,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	if err != nil {
 		return true, err
 	}
-	recoveredSession, complete, err := d.recoverReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	recoveredSession, complete, err := d.prepareReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
 	if err != nil || !complete {
 		return true, err
-	}
-	if task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved {
-		if strings.TrimSpace(task.Status.Execution.RuntimePoolName) != "" {
-			identity := acpRuntimePoolReservationIdentity{
-				PoolKey: types.NamespacedName{Namespace: task.Namespace, Name: task.Status.Execution.RuntimePoolName},
-				PoolUID: types.UID(task.Status.Execution.RuntimePoolUID), TaskUID: task.UID,
-				Attempt: task.Status.Execution.Attempt, ControllerEpoch: task.Status.Execution.ControllerEpoch,
-			}
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			releaseErr := d.releaseRuntimePoolReservation(releaseCtx, identity)
-			cancel()
-			if releaseErr != nil {
-				return true, releaseErr
-			}
-		}
 	}
 	if reason == taskExecutionReasonIdentityUnavailable {
 		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, operation, reason, message); err != nil {
@@ -3881,6 +3874,32 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 		terminalErr = context.DeadlineExceeded
 	}
 	return true, d.finalizeRecoveredTaskSessionAfterTerminal(ctx, task, fence, recoveredSession, terminalErr)
+}
+
+func (d *ACPDispatcher) prepareReservedTaskBeforeTerminal(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attemptID string,
+	fence store.ControllerEpochFence,
+) (*acpTaskSession, bool, error) {
+	session, complete, err := d.recoverReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	if err != nil || !complete {
+		return session, complete, err
+	}
+	execution := task.Status.Execution
+	if execution.State == corev1alpha1.TaskExecutionStateReserved && strings.TrimSpace(execution.RuntimePoolName) != "" {
+		identity := acpRuntimePoolReservationIdentity{
+			PoolKey: types.NamespacedName{Namespace: task.Namespace, Name: execution.RuntimePoolName},
+			PoolUID: types.UID(execution.RuntimePoolUID), TaskUID: task.UID,
+			Attempt: execution.Attempt, ControllerEpoch: execution.ControllerEpoch,
+		}
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := d.releaseRuntimePoolReservation(releaseCtx, identity); err != nil {
+			return session, false, err
+		}
+	}
+	return session, true, nil
 }
 
 func (d *ACPDispatcher) recoverReservedTaskBeforeTerminal(
