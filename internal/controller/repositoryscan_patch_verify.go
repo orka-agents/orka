@@ -875,6 +875,7 @@ func patchVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, 
 		labels.AnnotationDependencyBundleClaim,
 		labels.AnnotationDependencyBundleDigest,
 		labels.AnnotationDependencyBundleEcosystem,
+		labels.AnnotationVerificationBackend,
 	} {
 		if existing.Annotations[key] != desired.Annotations[key] {
 			return false
@@ -906,6 +907,7 @@ func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 		desired.Name = patchVerifyTaskNameWithBindings(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, depClaim, depEco, plan.dependencyDigest, plan.timeout)
 	}
 	applyVerificationPlatformExecution(desired, plan.platform)
+	applyVerificationBackendAnnotation(desired, plan.backend)
 	applyDependencyBundleAnnotations(desired, plan.dependencyResolution, plan.dependencyDigest)
 	return r.reconcileDesiredPatchVerifyTask(ctx, scan, desired)
 }

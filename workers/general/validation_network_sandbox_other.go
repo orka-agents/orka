@@ -21,6 +21,10 @@ func installValidationNetworkSandbox() error {
 	return fmt.Errorf("validation network sandbox requires Linux, current OS is %s", runtime.GOOS)
 }
 
+func installValidationLoopbackSandbox() error {
+	return fmt.Errorf("validation loopback sandbox requires Linux, current OS is %s", runtime.GOOS)
+}
+
 func execValidationNetworkSandbox(string, []string, []string) error {
 	return fmt.Errorf("validation network sandbox requires Linux, current OS is %s", runtime.GOOS)
 }
