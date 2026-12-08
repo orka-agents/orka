@@ -23,7 +23,6 @@ const (
 	VerificationBackendDisposableRemote     = "disposable_remote_vm"
 	maxVerificationPhaseMessageBytes        = 512
 	maxVerificationTestIdentityBytes        = 256
-	maxVerificationOutputSampleEvents       = 4096
 	verificationUnavailableExitCode         = 125
 	verificationShellCommandNotExecutable   = 126
 	verificationShellCommandNotFound        = 127
@@ -82,6 +81,17 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 	if env, matched := classifyVerificationEnvironmentFailure(input); matched {
 		return env
 	}
+	if !input.Succeeded {
+		if input.ExitCode == nil {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassInfraFailed,
+				Message:        "verification task failed without a recorded container exit code",
+			}
+		}
+		if term, matched := classifyTerminalExitCode(*input.ExitCode); matched {
+			return term
+		}
+	}
 	harness := strings.ToLower(strings.TrimSpace(input.Harness))
 	if harness == "" {
 		harness = inferVerificationHarnessFromCommand(input.Command)
@@ -90,8 +100,11 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
 			return parsed
 		}
+		if parsed, ok := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); ok {
+			return parsed
+		}
 	}
-	if looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage) {
+	if !input.Succeeded && (looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage)) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
@@ -103,13 +116,44 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification command succeeded",
 		}
 	}
-	if input.ExitCode == nil {
+	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
+}
+
+func classifyTerminalExitCode(code int) (VerificationExitAssessment, bool) {
+	switch {
+	case code == verificationUnavailableExitCode:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassUnavailable,
+			Message:        "verification runtime reported environment unavailable (exit 125)",
+		}, true
+	case code == verificationShellCommandNotExecutable || code == verificationShellCommandNotFound:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "verification command could not be started or found in the container",
+		}, true
+	case code == verificationExitCodeSIGKILL:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassOOMKilled,
+			Message:        "verification container was killed with SIGKILL (exit 137)",
+		}, true
+	case code == verificationExitCodeSIGTERM:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			Message:        "verification container was terminated with SIGTERM (exit 143)",
+		}, true
+	case code >= verificationExitCodeSignalThreshold:
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassInfraFailed,
-			Message:        "verification task failed without a recorded container exit code",
-		}
+			Message:        "verification container exited due to a signal",
+		}, true
+	case code == 0:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassInfraFailed,
+			Message:        "verification task failed despite container exit code 0",
+		}, true
+	default:
+		return VerificationExitAssessment{}, false
 	}
-	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
 }
 
 func classifyVerificationEnvironmentFailure(input VerificationExitInput) (VerificationExitAssessment, bool) {
@@ -146,37 +190,8 @@ func classifyVerificationEnvironmentFailure(input VerificationExitInput) (Verifi
 }
 
 func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
-	switch {
-	case code == verificationUnavailableExitCode:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassUnavailable,
-			Message:        "verification runtime reported environment unavailable (exit 125)",
-		}
-	case code == verificationShellCommandNotExecutable || code == verificationShellCommandNotFound:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			Message:        "verification command could not be started or found in the container",
-		}
-	case code == verificationExitCodeSIGKILL:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassOOMKilled,
-			Message:        "verification container was killed with SIGKILL (exit 137)",
-		}
-	case code == verificationExitCodeSIGTERM:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassTimeout,
-			Message:        "verification container was terminated with SIGTERM (exit 143)",
-		}
-	case code >= verificationExitCodeSignalThreshold:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassInfraFailed,
-			Message:        "verification container exited due to a signal",
-		}
-	case code == 0:
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassInfraFailed,
-			Message:        "verification task failed despite container exit code 0",
-		}
+	if term, matched := classifyTerminalExitCode(code); matched {
+		return term
 	}
 
 	switch harness {
@@ -249,71 +264,88 @@ type goTestJSONEvent struct {
 	Output  string `json:"Output"`
 }
 
-func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
-	parsedEvents := 0
-	testsRun := 0
-	testsFailed := 0
-	buildFailed := false
-	missingDeps := false
-	var firstFailedTest string
-	var firstRunTest string
+type goTestJSONSummary struct {
+	parsedEvents    int
+	testsRun        int
+	testsPassed     int
+	testsFailed     int
+	buildFailed     bool
+	missingDeps     bool
+	firstFailedTest string
+	firstPassedTest string
+	firstRunTest    string
+}
 
+func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
+	var summary goTestJSONSummary
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
-			if looksLikeMissingDependencies(trimmed) {
-				missingDeps = true
+			if !succeeded && looksLikeMissingDependencies(trimmed) {
+				summary.missingDeps = true
 			}
 			continue
 		}
 		var ev goTestJSONEvent
-		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil {
+		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Action == "" {
 			continue
 		}
-		if ev.Action == "" {
-			continue
+		summary.parsedEvents++
+		if !succeeded && (ev.Action == "build-output" || ev.Action == "build-fail" || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
+			summary.missingDeps = true
 		}
-		parsedEvents++
-		if parsedEvents > maxVerificationOutputSampleEvents {
-			break
-		}
-		if looksLikeMissingDependencies(ev.Output) {
-			missingDeps = true
-		}
-		switch ev.Action {
-		case "build-fail":
-			buildFailed = true
-		case "run":
-			if ev.Test != "" {
-				testsRun++
-				if firstRunTest == "" {
-					firstRunTest = formatGoTestIdentity(ev.Package, ev.Test)
-				}
+		recordGoTestJSONEvent(&summary, ev)
+	}
+	return summary
+}
+
+func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
+	switch ev.Action {
+	case "build-fail":
+		summary.buildFailed = true
+	case "run":
+		if ev.Test != "" {
+			summary.testsRun++
+			if summary.firstRunTest == "" {
+				summary.firstRunTest = formatGoTestIdentity(ev.Package, ev.Test)
 			}
-		case "fail":
-			if ev.Test != "" {
-				testsFailed++
-				if firstFailedTest == "" {
-					firstFailedTest = formatGoTestIdentity(ev.Package, ev.Test)
-				}
-			} else if testsRun == 0 {
-				buildFailed = true
+		}
+	case "pass":
+		if ev.Test != "" {
+			summary.testsPassed++
+			if summary.firstPassedTest == "" {
+				summary.firstPassedTest = formatGoTestIdentity(ev.Package, ev.Test)
 			}
+		}
+	case "fail":
+		if ev.Test != "" {
+			summary.testsFailed++
+			if summary.firstFailedTest == "" {
+				summary.firstFailedTest = formatGoTestIdentity(ev.Package, ev.Test)
+			}
+		} else if summary.testsRun == 0 {
+			summary.buildFailed = true
 		}
 	}
+}
 
-	if parsedEvents == 0 {
+func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+	summary := parseGoTestJSONSummary(stdout, succeeded)
+	if summary.parsedEvents == 0 {
 		return VerificationExitAssessment{}, false
 	}
 
-	runCount := testsRun
-	failCount := testsFailed
-	identity := firstFailedTest
+	runCount := summary.testsRun
+	failCount := summary.testsFailed
+	identity := summary.firstFailedTest
 	if identity == "" {
-		identity = firstRunTest
+		identity = summary.firstPassedTest
+	}
+	if identity == "" {
+		identity = summary.firstRunTest
 	}
 
-	if missingDeps {
+	if summary.missingDeps {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			TestsExecuted:  &runCount,
@@ -322,7 +354,7 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			Message:        "go test could not resolve dependencies in the offline environment",
 		}, true
 	}
-	if buildFailed {
+	if summary.buildFailed {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassBuildFailed,
 			TestsExecuted:  &runCount,
@@ -331,7 +363,7 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			Message:        "go test failed during build or setup before test assertions ran",
 		}, true
 	}
-	if testsFailed > 0 && !succeeded {
+	if summary.testsFailed > 0 && !succeeded && exitCode != nil && *exitCode == 1 {
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
 			ValidAssertionProof: true,
@@ -341,13 +373,13 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			Message:             "go test recorded failing test assertions",
 		}, true
 	}
-	if testsRun == 0 {
+	if summary.testsRun == 0 || (succeeded && summary.testsPassed == 0) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
 			TestsExecuted:  &runCount,
 			TestsFailed:    &failCount,
 			TestIdentity:   identity,
-			Message:        "go test executed zero matching tests",
+			Message:        "go test executed zero passing tests",
 		}, true
 	}
 	if succeeded {
@@ -375,6 +407,34 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 		TestIdentity:   identity,
 		Message:        "go test failed without recording a failing test assertion",
 	}, true
+}
+
+func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
+	if !succeeded {
+		return VerificationExitAssessment{}, false
+	}
+	sawNoTests := false
+	sawExecutedPkg := false
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "[no tests to run]") || strings.Contains(trimmed, "[no test files]") || strings.Contains(trimmed, "testing: warning: no tests to run") {
+			sawNoTests = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") || strings.HasPrefix(trimmed, "--- PASS:") {
+			sawExecutedPkg = true
+		}
+	}
+	if sawNoTests && !sawExecutedPkg {
+		zero := 0
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &zero,
+			TestsFailed:    &zero,
+			Message:        "go test executed zero matching tests",
+		}, true
+	}
+	return VerificationExitAssessment{}, false
 }
 
 func formatGoTestIdentity(pkg, testName string) string {

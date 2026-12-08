@@ -76,6 +76,54 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "example.com/app/auth::TestAuthBypass",
 		},
 		{
+			name: "go test all-skipped run rejected as zero_tests",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestSkipped\"}\n{\"Action\":\"skip\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestSkipped\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test plain output with no tests to run rejected as zero_tests",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test ./pkg/auth -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "testing: warning: no tests to run\nPASS\nok  \texample.com/app/pkg/auth\t0.002s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json with failed test followed by SIGKILL 137 is oom_killed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(137),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/app\",\"Test\":\"TestFlaky\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/app\",\"Test\":\"TestFlaky\"}\n",
+			},
+			wantClass:          VerificationFailureClassOOMKilled,
+			wantAssertionProof: false,
+		},
+		{
+			name: "passing go test logging missing module text still passes",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"output\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\",\"Output\":\"cannot find module foo\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/app::TestErrMsg",
+		},
+		{
 			name: "go test exit code 2 without json is build_failed",
 			input: VerificationExitInput{
 				Command:  "go test ./...",

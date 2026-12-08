@@ -39,7 +39,6 @@ const (
 	patchVerifyArtifactSuffix   = ".controller-verification.json"
 	patchVerifyMaxExitCode      = 125
 	patchVerifyMaxTaskNameBytes = 63
-	patchVerifyDefaultPlatform  = "linux/amd64"
 )
 
 func isRepositoryScanPatchVerifyTask(task *corev1alpha1.Task) bool {
@@ -104,8 +103,7 @@ func patchVerifyTaskExitCodeAndReason(task *corev1alpha1.Task) (*int, string) {
 		return nil, ""
 	}
 	reason := ""
-	if idx := strings.Index(tail, "reason="); idx >= 0 {
-		rawReason := tail[idx+len("reason="):]
+	if _, rawReason, ok := strings.Cut(tail, "reason="); ok {
 		rawReason = strings.TrimSuffix(strings.TrimSpace(rawReason), ")")
 		reason, _, _ = strings.Cut(rawReason, ")")
 		reason, _, _ = strings.Cut(reason, " ")
@@ -132,9 +130,11 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 	}
 	stdout := ""
 	if r.ResultStore != nil && task != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
-		if raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name); err == nil {
-			stdout = string(raw)
+		raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if err != nil {
+			return nil, security.VerificationExitAssessment{}, fmt.Errorf("read verification task %s result: %w", task.Name, err)
 		}
+		stdout = string(raw)
 	}
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
 		Harness:           plan.harness,
@@ -159,10 +159,7 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 	if backend == "" {
 		backend = security.VerificationBackendConfinedK8sJob
 	}
-	platform := plan.platform
-	if platform == "" {
-		platform = patchVerifyDefaultPlatform
-	}
+	platform := strings.TrimSpace(plan.platform)
 	evidence := &security.VerificationPhaseEvidence{
 		Phase:               phase,
 		TaskName:            taskObjectName(task),
@@ -428,10 +425,7 @@ func newPatchControllerVerificationRecord(
 	if backend == "" {
 		backend = security.VerificationBackendConfinedK8sJob
 	}
-	platform := plan.platform
-	if platform == "" {
-		platform = patchVerifyDefaultPlatform
-	}
+	platform := strings.TrimSpace(plan.platform)
 	return &security.PatchControllerVerification{
 		Status:                status,
 		Backend:               backend,
@@ -465,88 +459,14 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	var baseEvidence *security.VerificationPhaseEvidence
 	var controlEvidence *security.VerificationPhaseEvidence
 	if plan.requireFailBeforePass {
-		var problem string
-		var err error
-		baseTask, problem, err = r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.image, plan.command, plan.timeout, false)
-		if err != nil {
-			return false, nil, "", err
+		pending, baseResult, problem, err := r.evaluatePatchVerificationBasePhase(ctx, scan, patchTask, finding, baseCommit, patchedCommit, plan)
+		if err != nil || pending || problem != "" {
+			return pending, baseResult.verification, problem, err
 		}
-		if problem != "" {
-			return false, nil, problem, nil
-		}
-		if !baseTask.Status.Phase.IsTerminal() {
-			return true, nil, "", nil
-		}
-		var baseAssessment security.VerificationExitAssessment
-		baseEvidence, baseAssessment, err = r.assessPatchVerifyTaskPhase(ctx, scan, baseTask, patchVerifyPhaseBase, baseCommit, plan)
-		if err != nil {
-			return false, nil, "", err
-		}
-		if baseTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
-			return false, nil, "controller base verification task was cancelled", nil
-		}
-		passed := baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded
-		basePassed = &passed
-		if passed {
-			failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
-			failedVerification.BaseTaskName = baseTask.Name
-			failedVerification.BasePassed = basePassed
-			failedVerification.BaseEvidence = baseEvidence
-			failedVerification.TestIdentity = baseEvidence.TestIdentity
-			if baseAssessment.Classification == security.VerificationFailureClassZeroTests {
-				return false, failedVerification, "controller fail->pass verification rejected: base task executed zero tests (test absent on base is not fail->pass)", nil
-			}
-			return false, failedVerification, "controller fail->pass verification rejected: command already passed on unpatched base commit", nil
-		}
-		baseTriggered := baseAssessment.ValidAssertionProof
-		if plan.fromPoC || plan.expectedBaseExitCode > 0 {
-			baseTriggered = false
-			if baseTask.Status.Phase == corev1alpha1.TaskPhaseFailed && !pocTaskMessageHasDisallowedFailureReason(baseTask) {
-				exitCode, executed, execErr := r.pocTaskWorkerPodExitCode(ctx, baseTask)
-				if execErr != nil {
-					return false, nil, "", execErr
-				}
-				baseTriggered = executed && pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode)
-			}
-		}
-		if !baseTriggered {
-			status := patchVerifyStatusForClassification(baseAssessment.Classification)
-			failedVerification := newPatchControllerVerificationRecord(scan, plan, status, baseCommit, patchedCommit)
-			failedVerification.BaseTaskName = baseTask.Name
-			failedVerification.BasePassed = basePassed
-			failedVerification.BaseEvidence = baseEvidence
-			failedVerification.TestIdentity = baseEvidence.TestIdentity
-			if plan.expectedBaseExitCode > 0 {
-				return false, failedVerification, fmt.Sprintf("controller fail->pass verification rejected (%s): base task did not exit with expected PoC exit code %d", baseAssessment.Classification, plan.expectedBaseExitCode), nil
-			}
-			return false, failedVerification, fmt.Sprintf("controller fail->pass verification rejected (%s): %s", baseAssessment.Classification, baseAssessment.Message), nil
-		}
-		if strings.TrimSpace(plan.controlCommand) != "" {
-			controlTask, controlProblem, controlErr := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.image, plan.controlCommand, plan.timeout, false)
-			if controlErr != nil {
-				return false, nil, "", controlErr
-			}
-			if controlProblem != "" {
-				return false, nil, controlProblem, nil
-			}
-			if !controlTask.Status.Phase.IsTerminal() {
-				return true, nil, "", nil
-			}
-			controlPlan := plan
-			controlPlan.command = plan.controlCommand
-			controlEvidence, _, controlErr = r.assessPatchVerifyTaskPhase(ctx, scan, controlTask, pocVerifyPhaseControl, baseCommit, controlPlan)
-			if controlErr != nil {
-				return false, nil, "", controlErr
-			}
-			if controlTask.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
-				failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
-				failedVerification.BaseTaskName = baseTask.Name
-				failedVerification.BasePassed = basePassed
-				failedVerification.BaseEvidence = baseEvidence
-				failedVerification.ControlEvidence = controlEvidence
-				return false, failedVerification, "controller fail->pass verification rejected: PoC benign control command failed on publication baseline", nil
-			}
-		}
+		baseTask = baseResult.baseTask
+		basePassed = baseResult.basePassed
+		baseEvidence = baseResult.baseEvidence
+		controlEvidence = baseResult.controlEvidence
 	}
 
 	patchedTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.image, plan.command, plan.timeout, true)
@@ -559,15 +479,24 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	if !patchedTask.Status.Phase.IsTerminal() {
 		return true, nil, "", nil
 	}
-	if patchedTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
-		return false, nil, "controller patched verification task was cancelled", nil
-	}
 	patchedEvidence, patchedAssessment, err := r.assessPatchVerifyTaskPhase(ctx, scan, patchedTask, patchVerifyPhasePatched, patchedCommit, plan)
 	if err != nil {
 		return false, nil, "", err
 	}
+	if patchedTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		cancelled := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
+		cancelled.PatchedTaskName = patchedTask.Name
+		cancelled.BasePassed = basePassed
+		cancelled.BaseEvidence = baseEvidence
+		cancelled.PatchedEvidence = patchedEvidence
+		cancelled.ControlEvidence = controlEvidence
+		if baseTask != nil {
+			cancelled.BaseTaskName = baseTask.Name
+		}
+		return false, cancelled, "controller patched verification task was cancelled", nil
+	}
 	patchedPassed := patchedTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded &&
-		patchedAssessment.Classification != security.VerificationFailureClassZeroTests
+		patchedAssessment.Classification == security.VerificationFailureClassPassed
 	verification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusVerify, baseCommit, patchedCommit)
 	verification.PatchedTaskName = patchedTask.Name
 	verification.BasePassed = basePassed
@@ -589,6 +518,135 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	}
 	problem, err = r.verifyPatchedPoCExecution(ctx, patchedTask, plan, verification)
 	return false, verification, problem, err
+}
+
+type patchVerifyBasePhaseResult struct {
+	baseTask        *corev1alpha1.Task
+	basePassed      *bool
+	baseEvidence    *security.VerificationPhaseEvidence
+	controlEvidence *security.VerificationPhaseEvidence
+	verification    *security.PatchControllerVerification
+}
+
+func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	patchTask *corev1alpha1.Task,
+	finding *store.Finding,
+	baseCommit string,
+	patchedCommit string,
+	plan patchVerificationStep,
+) (bool, patchVerifyBasePhaseResult, string, error) {
+	baseTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.image, plan.command, plan.timeout, false)
+	if err != nil {
+		return false, patchVerifyBasePhaseResult{}, "", err
+	}
+	if problem != "" {
+		return false, patchVerifyBasePhaseResult{}, problem, nil
+	}
+	if !baseTask.Status.Phase.IsTerminal() {
+		return true, patchVerifyBasePhaseResult{}, "", nil
+	}
+	baseEvidence, baseAssessment, err := r.assessPatchVerifyTaskPhase(ctx, scan, baseTask, patchVerifyPhaseBase, baseCommit, plan)
+	if err != nil {
+		return false, patchVerifyBasePhaseResult{}, "", err
+	}
+	if baseTask.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		cancelled := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
+		cancelled.BaseTaskName = baseTask.Name
+		cancelled.BaseEvidence = baseEvidence
+		return false, patchVerifyBasePhaseResult{verification: cancelled}, "controller base verification task was cancelled", nil
+	}
+	passed := baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded
+	basePassed := &passed
+	if passed {
+		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
+		failedVerification.BaseTaskName = baseTask.Name
+		failedVerification.BasePassed = basePassed
+		failedVerification.BaseEvidence = baseEvidence
+		failedVerification.TestIdentity = baseEvidence.TestIdentity
+		if baseAssessment.Classification == security.VerificationFailureClassZeroTests {
+			return false, patchVerifyBasePhaseResult{verification: failedVerification}, "controller fail->pass verification rejected: base task executed zero tests (test absent on base is not fail->pass)", nil
+		}
+		return false, patchVerifyBasePhaseResult{verification: failedVerification}, "controller fail->pass verification rejected: command already passed on unpatched base commit", nil
+	}
+	baseTriggered, execErr := r.basePhaseTriggeredAssertion(ctx, baseTask, plan, baseAssessment)
+	if execErr != nil {
+		return false, patchVerifyBasePhaseResult{}, "", execErr
+	}
+	if !baseTriggered {
+		status := patchVerifyStatusForClassification(baseAssessment.Classification)
+		failedVerification := newPatchControllerVerificationRecord(scan, plan, status, baseCommit, patchedCommit)
+		failedVerification.BaseTaskName = baseTask.Name
+		failedVerification.BasePassed = basePassed
+		failedVerification.BaseEvidence = baseEvidence
+		failedVerification.TestIdentity = baseEvidence.TestIdentity
+		if plan.expectedBaseExitCode > 0 {
+			return false, patchVerifyBasePhaseResult{verification: failedVerification}, fmt.Sprintf("controller fail->pass verification rejected (%s): base task did not exit with expected PoC exit code %d", baseAssessment.Classification, plan.expectedBaseExitCode), nil
+		}
+		return false, patchVerifyBasePhaseResult{verification: failedVerification}, fmt.Sprintf("controller fail->pass verification rejected (%s): %s", baseAssessment.Classification, baseAssessment.Message), nil
+	}
+	var controlEvidence *security.VerificationPhaseEvidence
+	if strings.TrimSpace(plan.controlCommand) != "" {
+		controlTask, controlProblem, controlErr := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.image, plan.controlCommand, plan.timeout, false)
+		if controlErr != nil {
+			return false, patchVerifyBasePhaseResult{}, "", controlErr
+		}
+		if controlProblem != "" {
+			return false, patchVerifyBasePhaseResult{}, controlProblem, nil
+		}
+		if !controlTask.Status.Phase.IsTerminal() {
+			return true, patchVerifyBasePhaseResult{}, "", nil
+		}
+		controlPlan := plan
+		controlPlan.command = plan.controlCommand
+		var controlAssessment security.VerificationExitAssessment
+		controlEvidence, controlAssessment, controlErr = r.assessPatchVerifyTaskPhase(ctx, scan, controlTask, pocVerifyPhaseControl, baseCommit, controlPlan)
+		if controlErr != nil {
+			return false, patchVerifyBasePhaseResult{}, "", controlErr
+		}
+		if controlTask.Status.Phase != corev1alpha1.TaskPhaseSucceeded || controlAssessment.Classification != security.VerificationFailureClassPassed {
+			status := patchVerifyStatusForClassification(controlAssessment.Classification)
+			failedVerification := newPatchControllerVerificationRecord(scan, plan, status, baseCommit, patchedCommit)
+			failedVerification.BaseTaskName = baseTask.Name
+			failedVerification.BasePassed = basePassed
+			failedVerification.BaseEvidence = baseEvidence
+			failedVerification.ControlEvidence = controlEvidence
+			return false, patchVerifyBasePhaseResult{verification: failedVerification}, fmt.Sprintf("controller fail->pass verification rejected (%s): PoC benign control command failed on publication baseline", controlAssessment.Classification), nil
+		}
+	}
+	return false, patchVerifyBasePhaseResult{
+		baseTask:        baseTask,
+		basePassed:      basePassed,
+		baseEvidence:    baseEvidence,
+		controlEvidence: controlEvidence,
+	}, "", nil
+}
+
+func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
+	ctx context.Context,
+	baseTask *corev1alpha1.Task,
+	plan patchVerificationStep,
+	baseAssessment security.VerificationExitAssessment,
+) (bool, error) {
+	if !plan.fromPoC && plan.expectedBaseExitCode <= 0 {
+		return baseAssessment.ValidAssertionProof, nil
+	}
+	if baseTask.Status.Phase != corev1alpha1.TaskPhaseFailed || pocTaskMessageHasDisallowedFailureReason(baseTask) {
+		return false, nil
+	}
+	if baseAssessment.Classification == security.VerificationFailureClassMissingDeps ||
+		baseAssessment.Classification == security.VerificationFailureClassBuildFailed ||
+		baseAssessment.Classification == security.VerificationFailureClassUnavailable ||
+		baseAssessment.Classification == security.VerificationFailureClassOOMKilled ||
+		baseAssessment.Classification == security.VerificationFailureClassTimeout {
+		return false, nil
+	}
+	exitCode, executed, execErr := r.pocTaskWorkerPodExitCode(ctx, baseTask)
+	if execErr != nil {
+		return false, execErr
+	}
+	return executed && pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode), nil
 }
 
 func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(

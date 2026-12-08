@@ -491,9 +491,16 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 		if current.Status.Phase.IsTerminal() {
 			stdout := ""
 			if d.ResultStore != nil && current.Status.ResultRef != nil && current.Status.ResultRef.Available {
-				if raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name); err == nil {
-					stdout = string(raw)
+				raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name)
+				if err != nil {
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: fmt.Sprintf("failed to read pre-push patch validation result: %v", err),
+					}
 				}
+				stdout = string(raw)
 			}
 			if expectNonZeroExit {
 				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, stdout) {
@@ -514,12 +521,12 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 					ExitCode:  &exitCode,
 					Stdout:    stdout,
 				})
-				if assessment.Classification == security.VerificationFailureClassZeroTests {
+				if assessment.Classification != security.VerificationFailureClassPassed {
 					return &acpDeliveryError{
 						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 						reason:  prePushValidationFailedReason,
-						message: "pre-push patch validation executed zero tests",
+						message: fmt.Sprintf("pre-push patch validation rejected (%s): %s", assessment.Classification, assessment.Message),
 					}
 				}
 				return nil
