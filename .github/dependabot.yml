@@ -32,12 +32,13 @@ updates:
     schedule:
       interval: "weekly"
 
-  # A golang image bump fails test/gopins, so it cannot auto-merge, until these pins are bumped by hand:
-  # go.mod and pkg/storage/go.mod toolchain, workflow go-version, .devcontainer/devcontainer.json,
-  # scripts/security-scan-e2e.sh heredoc, website/docs/development/development.md and workers/acp/images/README.md.
+  # Go patch bumps auto-merge: test/gopins only requires golang images to stay on the go.mod toolchain's
+  # minor at or above its patch. Minor bumps are ignored here and done by hand with the toolchain lines,
+  # workflow go-version, website/docs/development/development.md and workers/acp/images/README.md.
   - package-ecosystem: "docker"
     directories:
       - "/"
+      - "/.devcontainer"
       - "/cmd/*"
       - "/examples/*"
       - "/hack/demos/images/*"
@@ -53,3 +54,6 @@ updates:
         group-by: dependency-name
         patterns:
           - "library/golang"
+    ignore:
+      - dependency-name: "library/golang"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

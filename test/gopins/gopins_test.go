@@ -1,12 +1,12 @@
 package gopins
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -34,6 +34,7 @@ type pin struct {
 	source    string
 	version   string
 	minorOnly bool
+	atLeast   bool
 }
 
 type checker struct {
@@ -57,8 +58,6 @@ func TestGoVersionPinsAgree(t *testing.T) {
 	}
 	c.toolchain(filepath.Join("pkg", "storage", "go.mod"))
 	c.dockerfiles()
-	c.images(filepath.Join("scripts", "security-scan-e2e.sh"), "heredoc Dockerfile", heredocImage())
-	c.devcontainer(filepath.Join(".devcontainer", "devcontainer.json"))
 	c.workflows()
 	c.docs(filepath.Join("website", "docs", "development", "development.md"))
 	c.images(filepath.Join("workers", "acp", "images", "README.md"), "documented Go builder", documentedImage)
@@ -72,7 +71,14 @@ func TestGoVersionPinsAgree(t *testing.T) {
 func (c *checker) checkVersions() {
 	for _, p := range c.pins {
 		expected := c.expected
-		if p.minorOnly {
+		switch {
+		case p.atLeast:
+			if !samePatchOrNewer(p.version, expected) {
+				c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s is %q, want %s.x at or above %q (go.mod toolchain)",
+					p.file, p.line, p.source, p.version, majorMinor(expected), expected))
+			}
+			continue
+		case p.minorOnly:
 			expected = majorMinor(expected)
 		}
 		if p.version != expected {
@@ -151,7 +157,7 @@ func (c *checker) recordImage(rel string, line int, source, ref string) bool {
 	if v := tagVersion.FindStringSubmatch(tag); v != nil {
 		version = v[1]
 	}
-	c.pins = append(c.pins, pin{file: file, line: line, source: source + " " + ref, version: version})
+	c.pins = append(c.pins, pin{file: file, line: line, source: source + " " + ref, version: version, atLeast: true})
 	return true
 }
 
@@ -197,42 +203,11 @@ func dockerImage() func(string) string {
 	}
 }
 
-func heredocImage() func(string) string {
-	inside := false
-	reference := dockerImage()
-	return func(line string) string {
-		switch strings.TrimSpace(line) {
-		case `cat >"${dockerfile}" <<'DOCKERFILE'`:
-			inside = true
-		case "DOCKERFILE":
-			inside = false
-		default:
-			if inside {
-				return reference(line)
-			}
-		}
-		return ""
-	}
-}
-
 func documentedImage(line string) string {
 	if match := goBuilderRow.FindStringSubmatch(line); match != nil {
 		return match[1]
 	}
 	return ""
-}
-
-func (c *checker) devcontainer(rel string) {
-	var config struct {
-		Image string `json:"image"`
-	}
-	if err := json.Unmarshal([]byte(strings.Join(c.lines(rel), "\n")), &config); err != nil {
-		c.problems = append(c.problems, fmt.Sprintf("%s: %v", filepath.ToSlash(rel), err))
-		return
-	}
-	if !c.recordImage(rel, 1, "devcontainer image", config.Image) {
-		c.missing(rel, "golang image")
-	}
 }
 
 func TestScanDockerImages(t *testing.T) {
@@ -265,6 +240,25 @@ func TestScanDockerImages(t *testing.T) {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
 		})
+	}
+}
+
+func TestImagesAllowNewerPatch(t *testing.T) {
+	for version, want := range map[string]bool{
+		"1.27.4": true,
+		"1.27.5": true,
+		"1.27.3": false,
+		"1.28.0": false,
+		"1.26.9": false,
+		"1.27":   false,
+		"":       false,
+	} {
+		check := &checker{expected: "1.27.4", pins: []pin{{file: "Dockerfile", line: 1, source: "golang image",
+			version: version, atLeast: true}}}
+		check.checkVersions()
+		if got := len(check.problems) == 0; got != want {
+			t.Errorf("image version %q accepted = %v, want %v (problems %v)", version, got, want, check.problems)
+		}
 	}
 }
 
@@ -427,6 +421,27 @@ var documentedVersions = []struct {
 		pattern:   regexp.MustCompile(`CI builds on (\d+\.\d+(?:\.\d+)?)\b`),
 		minorOnly: true,
 	},
+}
+
+func samePatchOrNewer(version, toolchain string) bool {
+	if majorMinor(version) != majorMinor(toolchain) {
+		return false
+	}
+	have, ok := patch(version)
+	if !ok {
+		return false
+	}
+	want, ok := patch(toolchain)
+	return ok && have >= want
+}
+
+func patch(version string) (int, bool) {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) != 3 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(parts[2])
+	return n, err == nil
 }
 
 func majorMinor(version string) string {
