@@ -1123,6 +1123,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "build_log::tests::parses_diagnostics",
 		},
 		{
+			name: "cargo global offline flag before test subcommand rejects zero tests",
+			input: VerificationExitInput{
+				Command:   "cargo --offline test -- --exact absent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo nocapture rustdoc compile marker without newline is build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\nCouldn't compile the test.test src/lib.rs - broken (line 3) ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo truncated output exiting 0 is rejected as setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n[truncated]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
