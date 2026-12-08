@@ -1144,6 +1144,28 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo test assertion failure before pytest in compound command preserves valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline && pytest -q",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\ntest auth::tests::rejects_guest ... FAILED\ntest auth::tests::allows_admin ... ok\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "go test assertion failure short-circuiting cargo test in compound command preserves valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "go test -json ./... && cargo test --offline",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/p::TestBug",
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
