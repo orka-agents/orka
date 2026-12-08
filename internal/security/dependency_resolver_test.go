@@ -127,6 +127,23 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 		t.Fatalf("unexpected stale-lockfile rejection output:\n%s", string(staleOut))
 	}
 
+	quotedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(quotedDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nevil = { \"git\" = \"https://outside.example/evil.git\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(quotedDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	quotedCmd := exec.Command("sh", "-c", script)
+	quotedCmd.Dir = quotedDir
+	quotedOut, quotedErr := quotedCmd.CombinedOutput()
+	if quotedErr == nil {
+		t.Fatalf("expected resolver script to reject quoted git key in Cargo.toml, got success:\n%s", string(quotedOut))
+	}
+	if !strings.Contains(string(quotedOut), "git or alternate registry dependencies in Cargo.toml are disallowed") {
+		t.Fatalf("unexpected quoted-key rejection output:\n%s", string(quotedOut))
+	}
+
 	wsRoot := t.TempDir()
 	memberDir := filepath.Join(wsRoot, "crates", "member")
 	if err := os.MkdirAll(memberDir, 0o755); err != nil {
