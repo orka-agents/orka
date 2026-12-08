@@ -22,6 +22,39 @@ type PolicyConfigMapKeyRef struct {
 	Key string `json:"key,omitempty"`
 }
 
+// RepositoryScanDependencyResolutionSpec configures an optional separate, hook-free
+// dependency resolver Job that fetches lockfile-pinned dependencies from an operator-owned
+// mirror into an immutable tenant-scoped bundle before offline verification runs.
+type RepositoryScanDependencyResolutionSpec struct {
+	// Ecosystem selects the lockfile dependency ecosystem resolved by the separate Job.
+	// +kubebuilder:validation:Enum=gomod;cargohome
+	Ecosystem string `json:"ecosystem"`
+
+	// MirrorURL is the operator-owned read-only registry or module mirror URL.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^(sparse\+)?https?://[^\s]+$`
+	MirrorURL string `json:"mirrorURL"`
+
+	// ResolverImage is the digest-pinned OCI container image used for the separate
+	// hook-free dependency resolver Job.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
+	ResolverImage string `json:"resolverImage"`
+
+	// BundleClaimName is the tenant-scoped PVC name where immutable resolved
+	// dependency bundles are stored by commit and mirror digest and mounted
+	// read-only into offline verification Pods.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	BundleClaimName string `json:"bundleClaimName"`
+
+	// Timeout bounds the separate dependency resolver Job. Defaults to 10m when omitted.
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
 // RepositoryScanPatchVerificationSpec configures controller-executed patch verification.
 // +kubebuilder:validation:XValidation:rule="(has(self.profile) && size(self.profile) > 0) ? ((!has(self.image) || size(self.image) == 0) && (!has(self.command) || size(self.command) == 0)) : (has(self.image) && size(self.image) > 0 && has(self.command) && size(self.command) > 0)",message="patchVerification must specify either profile or both image and command, not both"
 type RepositoryScanPatchVerificationSpec struct {
@@ -49,6 +82,12 @@ type RepositoryScanPatchVerificationSpec struct {
 	// unpatched base commit before passing on the patched commit (fail->pass gate).
 	// +optional
 	RequireFailBeforePass bool `json:"requireFailBeforePass,omitempty"`
+
+	// DependencyResolution configures an optional separate hook-free dependency resolver
+	// Job that hydrates an immutable lockfile-verified bundle from an operator mirror
+	// without granting any network egress to the offline verification Pod.
+	// +optional
+	DependencyResolution *RepositoryScanDependencyResolutionSpec `json:"dependencyResolution,omitempty"`
 }
 
 // RepositoryScanPoCExecutionSpec configures controller-replayed proof-of-concept

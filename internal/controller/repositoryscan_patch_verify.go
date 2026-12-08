@@ -52,7 +52,7 @@ func isRepositoryScanPatchVerifyTask(task *corev1alpha1.Task) bool {
 	owner := metav1.GetControllerOf(task)
 	return owner != nil &&
 		owner.APIVersion == corev1alpha1.GroupVersion.String() &&
-		owner.Kind == "RepositoryScan"
+		owner.Kind == repositoryScanResourceKind
 }
 
 func validateRepositoryScanPatchVerificationSpecWithCatalog(
@@ -74,7 +74,7 @@ func validateRepositoryScanPatchVerificationSpecWithCatalog(
 				return fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profile)
 			}
 		}
-		return ""
+		return validateRepositoryScanDependencyResolutionSpec(spec.DependencyResolution)
 	}
 	if !tools.ValidRepositoryValidationImage(image) {
 		return "controller patch verification policy is invalid: image must be a digest-pinned OCI reference"
@@ -82,7 +82,7 @@ func validateRepositoryScanPatchVerificationSpecWithCatalog(
 	if command == "" {
 		return "controller patch verification policy is invalid: command is required"
 	}
-	return ""
+	return validateRepositoryScanDependencyResolutionSpec(spec.DependencyResolution)
 }
 
 func resolvePatchVerificationStepFromSpec(
@@ -103,15 +103,22 @@ func resolvePatchVerificationStepFromSpec(
 		if !ok {
 			return patchVerificationStep{}, fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profileName)
 		}
+		command := profile.Command
+		if spec.DependencyResolution != nil &&
+			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod &&
+			strings.Contains(command, "-mod=vendor") {
+			command = strings.ReplaceAll(command, "-mod=vendor", "-mod=readonly")
+		}
 		return patchVerificationStep{
 			backend:               profile.Backend,
 			profile:               profile.Name,
 			harness:               profile.Harness,
 			image:                 profile.Image,
 			platform:              profile.Platform,
-			command:               profile.Command,
+			command:               command,
 			requireFailBeforePass: spec.RequireFailBeforePass,
 			timeout:               patchVerifyTimeout,
+			dependencyResolution:  spec.DependencyResolution,
 		}, ""
 	}
 	return patchVerificationStep{
@@ -120,6 +127,7 @@ func resolvePatchVerificationStepFromSpec(
 		command:               strings.TrimSpace(spec.Command),
 		requireFailBeforePass: spec.RequireFailBeforePass,
 		timeout:               patchVerifyTimeout,
+		dependencyResolution:  spec.DependencyResolution,
 	}, ""
 }
 
@@ -339,6 +347,7 @@ type patchVerificationStep struct {
 	fromPoC               bool
 	expectedBaseExitCode  int
 	timeout               time.Duration
+	dependencyResolution  *corev1alpha1.RepositoryScanDependencyResolutionSpec
 }
 
 func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding *store.Finding) ([]patchVerificationStep, string) {
@@ -524,7 +533,23 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	var baseEvidence *security.VerificationPhaseEvidence
 	var controlEvidence *security.VerificationPhaseEvidence
 	if plan.requireFailBeforePass {
-		pending, baseResult, problem, err := r.evaluatePatchVerificationBasePhase(ctx, scan, patchTask, finding, baseCommit, patchedCommit, plan)
+		basePlan := plan
+		if plan.dependencyResolution != nil {
+			depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhaseBase, baseCommit, false)
+			if depErr != nil {
+				return false, nil, "", depErr
+			}
+			if depProblem != "" {
+				failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusUnavail, baseCommit, patchedCommit)
+				failedVerification.DependencyDigest = depDigest
+				return false, failedVerification, depProblem, nil
+			}
+			if depPending {
+				return true, nil, "", nil
+			}
+			basePlan.dependencyDigest = depDigest
+		}
+		pending, baseResult, problem, err := r.evaluatePatchVerificationBasePhase(ctx, scan, patchTask, finding, baseCommit, patchedCommit, basePlan)
 		if err != nil || pending || problem != "" {
 			return pending, baseResult.verification, problem, err
 		}
@@ -534,7 +559,24 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		controlEvidence = baseResult.controlEvidence
 	}
 
-	patchedTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.command, plan, true)
+	patchedPlan := plan
+	if plan.dependencyResolution != nil {
+		depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolved(ctx, scan, plan.dependencyResolution, patchVerifyPhasePatched, patchedCommit, true)
+		if depErr != nil {
+			return false, nil, "", depErr
+		}
+		if depProblem != "" {
+			failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusUnavail, baseCommit, patchedCommit)
+			failedVerification.DependencyDigest = depDigest
+			return false, failedVerification, depProblem, nil
+		}
+		if depPending {
+			return true, nil, "", nil
+		}
+		patchedPlan.dependencyDigest = depDigest
+		plan.dependencyDigest = depDigest
+	}
+	patchedTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, patchedPlan.command, patchedPlan, true)
 	if err != nil {
 		return false, nil, "", err
 	}
@@ -544,7 +586,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 	if !patchedTask.Status.Phase.IsTerminal() {
 		return true, nil, "", nil
 	}
-	patchedEvidence, patchedAssessment, err := r.assessPatchVerifyTaskPhase(ctx, scan, patchedTask, patchVerifyPhasePatched, patchedCommit, plan)
+	patchedEvidence, patchedAssessment, err := r.assessPatchVerifyTaskPhase(ctx, scan, patchedTask, patchVerifyPhasePatched, patchedCommit, patchedPlan)
 	if err != nil {
 		return false, nil, "", err
 	}
@@ -812,8 +854,15 @@ func patchVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, 
 			return false
 		}
 	}
-	if existing.Annotations[labels.AnnotationWorkspaceInitContainer] != scheduledRunLabelValue {
-		return false
+	for _, key := range []string{
+		labels.AnnotationWorkspaceInitContainer,
+		labels.AnnotationDependencyBundleClaim,
+		labels.AnnotationDependencyBundleDigest,
+		labels.AnnotationDependencyBundleEcosystem,
+	} {
+		if existing.Annotations[key] != desired.Annotations[key] {
+			return false
+		}
 	}
 	have := taskSpecWithServerDefaults(existing.Spec)
 	want := taskSpecWithServerDefaults(desired.Spec)
@@ -836,6 +885,7 @@ func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 		desired.Name = patchVerifyTaskNameWithPlatform(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, plan.timeout)
 	}
 	applyVerificationPlatformExecution(desired, plan.platform)
+	applyDependencyBundleAnnotations(desired, plan.dependencyResolution, plan.dependencyDigest)
 	return r.reconcileDesiredPatchVerifyTask(ctx, scan, desired)
 }
 

@@ -27,6 +27,7 @@ const (
 	prePushDeltaCapabilityTTL       = artifactcap.MaxCapabilityTTL
 	prePushDeltaPollInterval        = 2 * time.Second
 	prePushDeltaWaitTimeout         = 30 * time.Minute
+	prePushValidationInvalidReason  = "PrePushPatchValidationInvalid"
 	prePushValidationConflictReason = "PrePushPatchValidationConflict"
 	prePushValidationFailedReason   = "PrePushPatchValidationFailed"
 )
@@ -60,7 +61,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-			reason:  "PrePushPatchValidationInvalid",
+			reason:  prePushValidationInvalidReason,
 			message: errMsg,
 		}
 	}
@@ -78,14 +79,30 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-			reason:  "PrePushPatchValidationInvalid",
+			reason:  prePushValidationInvalidReason,
 			message: "security patch Task workspace is required for pre-push validation",
 		}
 	}
 	if step.requireFailBeforePass {
-		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision, step); err != nil {
+		baseStep := step
+		if step.dependencyResolution != nil {
+			baseDepDigest, err := d.runPrePushDependencyResolution(ctx, scan, task, workspace, "prepush-base", baseline.Revision, nil, step.dependencyResolution)
+			if err != nil {
+				return err
+			}
+			baseStep.dependencyDigest = baseDepDigest
+		}
+		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision, baseStep); err != nil {
 			return err
 		}
+	}
+
+	if step.dependencyResolution != nil {
+		patchedDepDigest, err := d.runPrePushDependencyResolution(ctx, scan, task, workspace, "prepush", baseline.Revision, &delta, step.dependencyResolution)
+		if err != nil {
+			return err
+		}
+		step.dependencyDigest = patchedDepDigest
 	}
 
 	validationTaskName := prePushDeltaValidationTaskNameWithPlatform(
@@ -156,6 +173,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 			Workspace: workspace,
 		},
 	}
+	applyDependencyBundleAnnotations(verifyTask, step.dependencyResolution, step.dependencyDigest)
 
 	applyVerificationPlatformExecution(verifyTask, step.platform)
 	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
@@ -222,6 +240,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		},
 	}
 	applyVerificationPlatformExecution(baseTask, step.platform)
+	applyDependencyBundleAnnotations(baseTask, step.dependencyResolution, step.dependencyDigest)
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, baseTask)
 	if err != nil {
 		return err
@@ -247,8 +266,86 @@ func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string
 	task.Spec.Execution.NodeSelector["kubernetes.io/arch"] = arch
 }
 
+func applyDependencyBundleAnnotations(
+	task *corev1alpha1.Task,
+	spec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+	digest string,
+) {
+	if task == nil || spec == nil || strings.TrimSpace(digest) == "" {
+		return
+	}
+	if task.Annotations == nil {
+		task.Annotations = map[string]string{}
+	}
+	task.Annotations[labels.AnnotationDependencyBundleClaim] = strings.TrimSpace(spec.BundleClaimName)
+	task.Annotations[labels.AnnotationDependencyBundleDigest] = strings.TrimSpace(digest)
+	task.Annotations[labels.AnnotationDependencyBundleEcosystem] = security.NormalizeDependencyEcosystem(spec.Ecosystem)
+}
+
+func (d *ACPDispatcher) runPrePushDependencyResolution(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	patchTask *corev1alpha1.Task,
+	workspace *corev1alpha1.WorkspaceConfig,
+	phase string,
+	baselineRevision string,
+	delta *harnessv2.WorkspaceDeltaDescriptor,
+	spec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+) (string, error) {
+	keyRef := baselineRevision
+	if delta != nil && delta.Artifact != nil && strings.TrimSpace(delta.Artifact.Digest) != "" {
+		keyRef = baselineRevision + "+" + strings.TrimSpace(delta.Artifact.Digest)
+	}
+	desired, digest, err := buildDesiredDependencyResolverTask(scan, spec, phase, keyRef, false)
+	if err != nil {
+		return "", &acpDeliveryError{
+			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+			reason:  prePushValidationInvalidReason,
+			message: fmt.Sprintf("build pre-push dependency resolver task: %v", err),
+		}
+	}
+	desired.Spec.Workspace = workspace.DeepCopy()
+	if delta != nil && delta.Artifact != nil {
+		capabilitySecretName := desired.Name + "-delta-cap"
+		now := time.Now().UTC()
+		binding := artifactcap.OperationRequest{
+			Operation:     artifactcap.OperationDownload,
+			ObjectDigest:  delta.Artifact.Digest,
+			Identity:      artifactcap.Identity{Namespace: patchTask.Namespace, TaskID: string(patchTask.UID)},
+			ContentLength: delta.Artifact.SizeBytes,
+			MediaType:     artifactcap.MediaTypeWorkspaceDelta,
+			OperationID:   "prepush-deps-" + desired.Name,
+		}
+		authz, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, now, prePushDeltaCapabilityTTL)
+		if err != nil {
+			return "", fmt.Errorf("issue pre-push dependency resolver delta download capability: %w", err)
+		}
+		if err := d.ArtifactReservations.Reserve(ctx, binding, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
+			return "", fmt.Errorf("reserve pre-push dependency resolver delta download capability: %w", err)
+		}
+		desired.Annotations[labels.AnnotationValidationDeltaDigest] = delta.Artifact.Digest
+		desired.Annotations[labels.AnnotationValidationDeltaSize] = strconv.FormatInt(delta.Artifact.SizeBytes, 10)
+		desired.Annotations[labels.AnnotationValidationDeltaRelativeRoot] = strings.TrimSpace(delta.RelativeRoot)
+		desired.Annotations[labels.AnnotationValidationDeltaRequestDigest] = authz.RequestDigest
+		desired.Annotations[labels.AnnotationValidationDeltaCapabilitySecret] = capabilitySecretName
+		if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
+			return "", err
+		}
+		defer d.cleanupPrePushDeltaCapabilitySecret(context.WithoutCancel(ctx), scan, capabilitySecretName)
+	}
+	ensured, err := d.ensurePrePushValidationTask(ctx, scan, desired)
+	if err != nil {
+		return "", err
+	}
+	if err := d.waitForPrePushDeltaValidation(ctx, scan, desired, ensured.UID, "", false); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
-	if !isRepositoryScanPatchVerifyTask(task) {
+	if !isRepositoryScanPatchVerifyTask(task) && !isRepositoryScanDependencyResolverTask(task) {
 		return false, nil
 	}
 	mode := strings.TrimSpace(task.Labels[labels.LabelSecurityMode])
@@ -268,6 +365,9 @@ func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, t
 		return false, err
 	}
 	if scan.UID != owner.UID || scan.Spec.PatchVerification == nil {
+		return false, nil
+	}
+	if isRepositoryScanDependencyResolverTask(task) && scan.Spec.PatchVerification.DependencyResolution == nil {
 		return false, nil
 	}
 	return true, nil
@@ -376,6 +476,10 @@ func prePushValidationTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, exis
 		labels.AnnotationValidationDeltaSize,
 		labels.AnnotationValidationDeltaRelativeRoot,
 		labels.AnnotationValidationDeltaCapabilitySecret,
+		labels.AnnotationDependencyBundleClaim,
+		labels.AnnotationDependencyBundleDigest,
+		labels.AnnotationDependencyBundleEcosystem,
+		labels.AnnotationDependencyResolverMirrorURL,
 	} {
 		if existing.Annotations[key] != desired.Annotations[key] {
 			return false

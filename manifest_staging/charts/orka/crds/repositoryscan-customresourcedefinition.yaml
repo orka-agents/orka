@@ -181,6 +181,52 @@ spec:
                     maxLength: 4096
                     minLength: 1
                     type: string
+                  dependencyResolution:
+                    description: |-
+                      DependencyResolution configures an optional separate hook-free dependency resolver
+                      Job that hydrates an immutable lockfile-verified bundle from an operator mirror
+                      without granting any network egress to the offline verification Pod.
+                    properties:
+                      bundleClaimName:
+                        description: |-
+                          BundleClaimName is the tenant-scoped PVC name where immutable resolved
+                          dependency bundles are stored by commit and mirror digest and mounted
+                          read-only into offline verification Pods.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                      ecosystem:
+                        description: Ecosystem selects the lockfile dependency ecosystem
+                          resolved by the separate Job.
+                        enum:
+                        - gomod
+                        - cargohome
+                        type: string
+                      mirrorURL:
+                        description: MirrorURL is the operator-owned read-only registry
+                          or module mirror URL.
+                        maxLength: 2048
+                        minLength: 1
+                        pattern: ^(sparse\+)?https?://[^\s]+$
+                        type: string
+                      resolverImage:
+                        description: |-
+                          ResolverImage is the digest-pinned OCI container image used for the separate
+                          hook-free dependency resolver Job.
+                        maxLength: 2048
+                        pattern: ^[^\s@]+@sha256:[a-f0-9]{64}$
+                        type: string
+                      timeout:
+                        description: Timeout bounds the separate dependency resolver
+                          Job. Defaults to 10m when omitted.
+                        type: string
+                    required:
+                    - bundleClaimName
+                    - ecosystem
+                    - mirrorURL
+                    - resolverImage
+                    type: object
                   image:
                     description: Image is the digest-pinned OCI container image used
                       to execute patch verification tests.
