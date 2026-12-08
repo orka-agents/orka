@@ -1500,6 +1500,29 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassPassed,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo doctest failing with loader exit status 127 or 126 is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --doc",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest src/lib.rs - missing_so (line 3) ... FAILED\n\nfailures:\n---- src/lib.rs - missing_so (line 3) stdout ----\nTest executable failed (exit status: 127).\n\nstderr:\nerror while loading shared libraries: libfoo.so: cannot open shared object file\n\nfailures:\n    src/lib.rs - missing_so (line 3)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: doctest failed, to rerun pass `--doc`\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo captured stdout printing nested test result before ImportError stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest parser::tests::handles_nested_summary ... FAILED\n\nfailures:\n---- parser::tests::handles_nested_summary stdout ----\ntest result: ok. 0 passed; 0 failed\nImportError: No module named nested_fixture\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    parser::tests::handles_nested_summary\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::tests::handles_nested_summary",
+		},
 	}
 
 	for _, tc := range cases {

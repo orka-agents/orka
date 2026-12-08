@@ -1388,8 +1388,12 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 	}
 	lines := strings.Split(stdout, "\n")
 	cleaned := make([]string, len(lines))
+	lastSummaryIdx := -1
 	for i, line := range lines {
 		cleaned[i] = stripANSIEscapes(line)
+		if strings.HasPrefix(strings.TrimSpace(cleaned[i]), "test result:") {
+			lastSummaryIdx = i
+		}
 	}
 	sectionTrailers := findCargoSectionListTrailers(cleaned)
 	inCargoCaptured := false
@@ -1399,7 +1403,7 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 			inCargoCaptured = true
 			continue
 		}
-		if sectionTrailers[i] || strings.HasPrefix(trimmed, "test result:") {
+		if sectionTrailers[i] || i == lastSummaryIdx {
 			inCargoCaptured = false
 		}
 		if inCargoCaptured || trimmed == "" {
@@ -1428,8 +1432,12 @@ func looksLikeUnattributedCargoMissingDependencies(stdout string) bool {
 	}
 	lines := strings.Split(stdout, "\n")
 	cleaned := make([]string, len(lines))
+	lastSummaryIdx := -1
 	for i, line := range lines {
 		cleaned[i] = stripANSIEscapes(line)
+		if strings.HasPrefix(strings.TrimSpace(cleaned[i]), "test result:") {
+			lastSummaryIdx = i
+		}
 	}
 	sectionTrailers := findCargoSectionListTrailers(cleaned)
 	inCargoCaptured := false
@@ -1439,7 +1447,7 @@ func looksLikeUnattributedCargoMissingDependencies(stdout string) bool {
 			inCargoCaptured = true
 			continue
 		}
-		if sectionTrailers[i] || strings.HasPrefix(trimmed, "test result:") {
+		if sectionTrailers[i] || i == lastSummaryIdx {
 			inCargoCaptured = false
 		}
 		if inCargoCaptured || trimmed == "" {
@@ -1824,7 +1832,12 @@ func isCargoDocTestSetupFailureLine(trimmed string) bool {
 		return true
 	}
 	if strings.HasPrefix(trimmed, "Test executable failed (") &&
-		(strings.Contains(trimmed, "signal:") || strings.Contains(trimmed, "terminated by signal")) {
+		(strings.Contains(trimmed, "signal:") ||
+			strings.Contains(trimmed, "terminated by signal") ||
+			strings.Contains(trimmed, "exit status: 126") ||
+			strings.Contains(trimmed, "exit status: 127") ||
+			strings.Contains(trimmed, "exit code: 126") ||
+			strings.Contains(trimmed, "exit code: 127")) {
 		return true
 	}
 	return false
