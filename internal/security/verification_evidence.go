@@ -1380,27 +1380,26 @@ func isGoToolchainCompatibilityLine(trimmed string) bool {
 }
 
 func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
-	if !succeeded && looksLikeMissingDependencies(stdout) {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassMissingDeps,
-			Message:        "cargo test failed due to missing offline crates or registry dependencies",
-		}, true
-	}
 	passedTotal := 0
 	failedTotal := 0
 	sawSummary := false
 	buildFailed := false
+	missingDeps := false
 	firstFailedTest := ""
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if !succeeded && isCargoDiagnosticLine(trimmed) && looksLikeMissingDependencies(trimmed) {
+			missingDeps = true
+		}
 		if strings.HasPrefix(trimmed, "error: could not compile") ||
 			strings.HasPrefix(trimmed, "error[E") ||
 			strings.Contains(trimmed, "Couldn't compile the test.") {
 			buildFailed = true
 		}
-		if strings.HasPrefix(trimmed, "test ") && strings.HasSuffix(trimmed, "... FAILED") && firstFailedTest == "" {
-			name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(trimmed, "test "), "... FAILED"))
-			firstFailedTest = truncateUTF8(singleLine(name), maxVerificationTestIdentityBytes)
+		if firstFailedTest == "" {
+			if name, ok := parseCargoFailedTestName(trimmed); ok {
+				firstFailedTest = truncateUTF8(singleLine(name), maxVerificationTestIdentityBytes)
+			}
 		}
 		if strings.HasPrefix(trimmed, "test result:") {
 			sawSummary = true
@@ -1408,6 +1407,12 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			passedTotal += p
 			failedTotal += f
 		}
+	}
+	if missingDeps && !succeeded {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "cargo test failed due to missing offline crates or registry dependencies",
+		}, true
 	}
 	if !sawSummary {
 		if buildFailed && !succeeded {
@@ -1437,10 +1442,11 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			Message:        "cargo test failed to compile a test target",
 		}, true
 	}
-	if failedTotal > 0 && !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode {
+	if failedTotal > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
-			ValidAssertionProof: true,
+			ValidAssertionProof: validProof,
 			TestsExecuted:       &executed,
 			TestsFailed:         &failed,
 			TestIdentity:        firstFailedTest,
@@ -1469,6 +1475,30 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		TestsFailed:    &failed,
 		Message:        "cargo test failed without recording a failing test assertion",
 	}, true
+}
+
+func isCargoDiagnosticLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error:") ||
+		strings.HasPrefix(trimmed, "Caused by:") ||
+		strings.HasPrefix(trimmed, "warning:")
+}
+
+func parseCargoFailedTestName(trimmed string) (string, bool) {
+	if rest, ok := strings.CutPrefix(trimmed, "test "); ok {
+		if name, ok := strings.CutSuffix(rest, "... FAILED"); ok {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				return name, true
+			}
+		}
+	}
+	if name, ok := strings.CutSuffix(trimmed, " --- FAILED"); ok {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func parseCargoTestResultCounts(line string) (passed, failed int) {

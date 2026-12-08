@@ -904,6 +904,42 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
+			name: "cargo test terse quiet failure records failing test identity",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --quiet",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\n.F\nfailures:\n    auth::tests::rejects_guest --- FAILED\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "cargo test wrapped with or true exiting 0 with failed summary is rejected",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "cargo test assertion printing failed to download stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest net::tests::rejects_bad_download ... FAILED\n\nfailures:\n---- net::tests::rejects_bad_download stdout ----\nassertion `left == right` failed\n  left: \"failed to download\"\n right: \"ok\"\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "net::tests::rejects_bad_download",
+		},
+		{
 			name: "cargo test compile failure rejected as build_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
