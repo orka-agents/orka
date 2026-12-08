@@ -433,6 +433,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 		return result, false, err
 	}
 	result.TaskName = validationTask.Name
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			result.Status = repositoryMonitorValidationStatusFailed
+			result.Evidence = "The review task no longer matches its stored binding."
+			return result, false, nil
+		}
+		return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
+	}
 	if err := validateRepositoryMonitorValidationTask(monitor, reviewTask, validationTask, result.Image); err != nil {
 		result.Status = repositoryMonitorValidationStatusFailed
 		result.Evidence = boundRepositoryMonitorValidationEvidence(err.Error())

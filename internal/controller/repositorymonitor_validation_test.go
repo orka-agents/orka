@@ -1083,6 +1083,13 @@ func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Con
 	if err := bindingStore.CreateMonitorEvent(ctx, event); err != nil {
 		t.Fatalf("CreateMonitorEvent(command binding) error = %v", err)
 	}
+	reviewEvent, err := tools.RepositoryValidationReviewBindingEvent(reviewTask, monitor)
+	if err != nil {
+		t.Fatalf("RepositoryValidationReviewBindingEvent() error = %v", err)
+	}
+	if err := tools.EnsureRepositoryValidationReviewBinding(ctx, bindingStore, reviewEvent); err != nil {
+		t.Fatalf("EnsureRepositoryValidationReviewBinding() error = %v", err)
+	}
 }
 
 func repositoryMonitorValidationTaskForTest(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, phase corev1alpha1.TaskPhase, workspaceRef string) *corev1alpha1.Task {

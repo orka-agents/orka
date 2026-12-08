@@ -34,10 +34,12 @@ import (
 )
 
 const (
-	RunValidationToolName           = "run_validation"
-	RepositoryValidationTimeout     = 45 * time.Minute
-	RepositoryValidationWaitTimeout = 30 * time.Second
+	RunValidationToolName            = "run_validation"
+	RepositoryValidationTimeout      = 45 * time.Minute
+	RepositoryValidationWaitTimeout  = 30 * time.Second
+	RepositoryValidationReportMargin = 5 * time.Minute
 
+	runValidationWindowErrorType        = "validation_window_too_short"
 	repositoryValidationPurpose         = "repository-validation"
 	repositoryValidationCreatedBy       = "repository-monitor"
 	repositoryValidationMaxImage        = 2048
@@ -128,6 +130,18 @@ func (t *RunValidationTool) Execute(ctx context.Context, raw json.RawMessage) (s
 	validationTask.Annotations[labels.AnnotationRepositoryValidationCommandDigest] = RepositoryValidationCommandDigest(command)
 	if err := validateChildTaskAgainstParentTransaction(ctx, t.k8sClient, parent, validationTask, ""); err != nil {
 		return ChatToolErrorResult("validation_not_authorized", err.Error(), "The validation task must remain within the parent task transaction policy")
+	}
+	if remaining, fits := repositoryValidationFitsReviewWindow(parent, validationTask.Spec.Timeout.Duration, time.Now()); !fits {
+		existing := &corev1alpha1.Task{}
+		getErr := t.k8sClient.Get(ctx, types.NamespacedName{Namespace: validationTask.Namespace, Name: validationTask.Name}, existing)
+		if getErr != nil && !apierrors.IsNotFound(getErr) {
+			return classifyChatK8sErr(getErr)
+		}
+		if getErr != nil {
+			return ChatToolErrorResult(runValidationWindowErrorType,
+				fmt.Sprintf("this review has %s left, but validation needs up to %s plus %s to report the result", remaining.Round(time.Second), validationTask.Spec.Timeout.Duration, RepositoryValidationReportMargin),
+				"Do not retry; report validation as unavailable")
+		}
 	}
 	bindingEvent, err := RepositoryValidationCommandBindingEvent(parent, monitor, validationTask, image, headSHA, command)
 	if err != nil {
@@ -286,6 +300,18 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 	}
 	inheritTaskProvenance(validationTask, parent)
 	return validationTask
+}
+
+func repositoryValidationFitsReviewWindow(parent *corev1alpha1.Task, validationTimeout time.Duration, now time.Time) (time.Duration, bool) {
+	if parent.Spec.Timeout == nil || parent.Spec.Timeout.Duration <= 0 {
+		return 0, true
+	}
+	start := parent.CreationTimestamp.Time
+	if parent.Status.StartTime != nil {
+		start = parent.Status.StartTime.Time
+	}
+	remaining := start.Add(parent.Spec.Timeout.Duration).Sub(now)
+	return remaining, remaining >= validationTimeout+RepositoryValidationReportMargin
 }
 
 func repositoryValidationSettingsFromParent(parent *corev1alpha1.Task) (RepositoryValidationSettings, bool, error) {

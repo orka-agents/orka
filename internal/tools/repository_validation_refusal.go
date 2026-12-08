@@ -65,13 +65,14 @@ func BoundRepositoryValidationRefusalReason(reason string) string {
 }
 
 var runValidationRefusalReasons = map[string]string{
-	"invalid_arguments":         "The validation command was rejected before a validation task was created.",
-	"validation_not_authorized": "This review task is not authorized to run repository validation, or its binding no longer matches the RepositoryMonitor.",
-	"validation_task_conflict":  "A different validation command or task is already bound to this review.",
-	errTypeNotFound:             "The controller could not load the review task or its RepositoryMonitor.",
-	"already_exists":            "The controller could not create the validation task.",
-	"permission_denied":         "The controller was not permitted to create the validation task.",
-	internalErrorType:           "The controller could not create the validation task.",
+	"invalid_arguments":          "The validation command was rejected before a validation task was created.",
+	"validation_not_authorized":  "This review task is not authorized to run repository validation, or its binding no longer matches the RepositoryMonitor.",
+	"validation_task_conflict":   "A different validation command or task is already bound to this review.",
+	runValidationWindowErrorType: "The review task did not have enough time left to run validation and report the result.",
+	errTypeNotFound:              "The controller could not load the review task or its RepositoryMonitor.",
+	"already_exists":             "The controller could not create the validation task.",
+	"permission_denied":          "The controller was not permitted to create the validation task.",
+	internalErrorType:            "The controller could not create the validation task.",
 }
 
 func RunValidationRefusalFromResult(result json.RawMessage) (string, string, bool) {
