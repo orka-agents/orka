@@ -567,6 +567,7 @@ func pocWorkerDependencyEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task
 func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task) bool {
 	hasReadOnlyWorkspace := false
 	hasReadOnlySandbox := false
+	hasReadOnlyDepBundle := false
 	expectedDepSubPath := ""
 	if task != nil && task.Annotations != nil &&
 		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) != "" &&
@@ -590,11 +591,15 @@ func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task
 			if expectedDepSubPath == "" || !m.ReadOnly || m.Name != dependencyBundleVolumeName || m.SubPath != expectedDepSubPath {
 				return false
 			}
+			hasReadOnlyDepBundle = true
 		case workerTempPath, workerHomePath:
 			continue
 		default:
 			return false
 		}
+	}
+	if expectedDepSubPath != "" && !hasReadOnlyDepBundle {
+		return false
 	}
 	return hasReadOnlyWorkspace && hasReadOnlySandbox
 }
