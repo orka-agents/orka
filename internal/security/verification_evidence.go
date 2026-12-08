@@ -98,18 +98,54 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 	}
 	harnesses := resolveVerificationHarnesses(input)
 	if strings.TrimSpace(input.Stdout) != "" {
-		var passedAssessment *VerificationExitAssessment
-		for _, harness := range harnesses {
-			if parsed, ok := classifyVerificationHarnessOutput(harness, input); ok {
-				if parsed.Classification != VerificationFailureClassPassed {
-					return parsed
-				}
-				copied := parsed
-				passedAssessment = &copied
+		if len(harnesses) == 1 {
+			if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
+				return parsed
 			}
-		}
-		if passedAssessment != nil {
-			return *passedAssessment
+		} else if len(harnesses) > 1 {
+			var passedAssessment *VerificationExitAssessment
+			var assertionAssessment *VerificationExitAssessment
+			var nonPassedAssessment *VerificationExitAssessment
+			for _, harness := range harnesses {
+				subInput := input
+				if !input.Succeeded {
+					subInput.Succeeded = true
+				}
+				parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
+				if !ok {
+					continue
+				}
+				if parsed.Classification == VerificationFailureClassPassed {
+					copied := parsed
+					passedAssessment = &copied
+					continue
+				}
+				if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
+					copied := parsed
+					copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == 1
+					assertionAssessment = &copied
+					continue
+				}
+				if nonPassedAssessment == nil {
+					copied := parsed
+					nonPassedAssessment = &copied
+				}
+			}
+			if !input.Succeeded {
+				if nonPassedAssessment != nil {
+					return *nonPassedAssessment
+				}
+				if assertionAssessment != nil {
+					return *assertionAssessment
+				}
+			} else {
+				if nonPassedAssessment != nil {
+					return *nonPassedAssessment
+				}
+				if passedAssessment != nil {
+					return *passedAssessment
+				}
+			}
 		}
 	}
 	harness := ""
@@ -479,8 +515,12 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 	sawFail := false
 	sawBuildFail := false
 	sawMissingDeps := false
+	sawTimeout := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if isGoTestRunnerTimeoutLine(line) {
+			sawTimeout = true
+		}
 		if !succeeded && looksLikeMissingDependencies(trimmed) {
 			sawMissingDeps = true
 		}
@@ -512,6 +552,12 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") {
 			sawExecutedPkg = true
 		}
+	}
+	if sawTimeout {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			Message:        "go test timed out before completing test execution",
+		}, true
 	}
 	if !succeeded && sawMissingDeps {
 		return VerificationExitAssessment{
@@ -562,14 +608,12 @@ type pytestSummaryCounts struct {
 	noTestsRan bool
 }
 
-func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	if !succeeded {
-		return VerificationExitAssessment{}, false
-	}
+func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
 	anyErrors := 0
 	anyFailed := 0
+	totalExecuted := 0
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.Contains(trimmed, " in ") {
@@ -583,28 +627,41 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 		lastSummary = counts
 		anyErrors += counts.errors
 		anyFailed += counts.failed
+		totalExecuted += counts.passed + counts.failed + counts.xfailed + counts.xpassed
 	}
 	if !sawSummary {
 		return VerificationExitAssessment{}, false
 	}
-	executed := lastSummary.passed + lastSummary.failed + lastSummary.xfailed + lastSummary.xpassed
+	executed := totalExecuted
 	failedTotal := anyFailed
 	if anyErrors > 0 {
+		msg := "pytest reported setup or collection errors"
+		if succeeded {
+			msg = "pytest reported setup or collection errors despite a zero exit status"
+		}
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			TestsExecuted:  &executed,
 			TestsFailed:    &failedTotal,
-			Message:        "pytest reported setup or collection errors despite a zero exit status",
+			Message:        msg,
 		}, true
 	}
 	if anyFailed > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == 1
+		msg := "pytest recorded failing test assertions"
+		if succeeded {
+			msg = "pytest reported failing tests despite a zero exit status"
+		}
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
-			ValidAssertionProof: false,
+			ValidAssertionProof: validProof,
 			TestsExecuted:       &executed,
 			TestsFailed:         &failedTotal,
-			Message:             "pytest reported failing tests despite a zero exit status",
+			Message:             msg,
 		}, true
+	}
+	if !succeeded {
+		return VerificationExitAssessment{}, false
 	}
 	if lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0 || lastSummary.deselected > 0 || lastSummary.noTestsRan) {
 		zero := 0
@@ -697,17 +754,28 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		}
 		return classifyPlainGoTestOutput(input.Stdout, input.Succeeded)
 	case PoCHarnessPytest:
-		return classifyPytestOutput(input.Stdout, input.Succeeded)
+		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
 	default:
 		return VerificationExitAssessment{}, false
 	}
 }
 
 func inferVerificationHarnessesFromCommand(command string) []string {
-	segments := splitShellCommandSegments(command)
 	var detected []string
 	seen := map[string]struct{}{}
-	for _, seg := range segments {
+	collectVerificationHarnesses(command, 0, seen, &detected)
+	return detected
+}
+
+func collectVerificationHarnesses(command string, depth int, seen map[string]struct{}, detected *[]string) {
+	if depth > 2 {
+		return
+	}
+	for _, seg := range splitShellCommandSegments(command) {
+		if inner, ok := extractWrappedShellCommand(seg); ok {
+			collectVerificationHarnesses(inner, depth+1, seen, detected)
+			continue
+		}
 		harness := inferVerificationHarnessFromSimpleCommand(seg)
 		if harness == "" {
 			continue
@@ -716,9 +784,95 @@ func inferVerificationHarnessesFromCommand(command string) []string {
 			continue
 		}
 		seen[harness] = struct{}{}
-		detected = append(detected, harness)
+		*detected = append(*detected, harness)
 	}
-	return detected
+}
+
+func extractWrappedShellCommand(segment string) (string, bool) {
+	tokens := splitShellTokens(segment)
+	idx := 0
+	for idx < len(tokens) {
+		tok := tokens[idx]
+		if tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		break
+	}
+	tokens = tokens[idx:]
+	if len(tokens) < 3 {
+		return "", false
+	}
+	shell := tokens[0]
+	if i := strings.LastIndex(shell, "/"); i >= 0 {
+		shell = shell[i+1:]
+	}
+	if shell != "sh" && shell != "bash" && shell != "dash" && shell != "ash" {
+		return "", false
+	}
+	for i := 1; i+1 < len(tokens); i++ {
+		if tokens[i] == "-c" || tokens[i] == "-lc" || tokens[i] == "-ec" || tokens[i] == "-euo" {
+			if tokens[i] == "-euo" {
+				i++
+				continue
+			}
+			return tokens[i+1], true
+		}
+		if !strings.HasPrefix(tokens[i], "-") {
+			break
+		}
+	}
+	return "", false
+}
+
+func splitShellTokens(segment string) []string {
+	var tokens []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	inTok := false
+	for i := 0; i < len(segment); i++ {
+		ch := segment[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			inTok = true
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			inTok = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(ch)
+			}
+			inTok = true
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			inTok = true
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			if inTok {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+		inTok = true
+	}
+	if inTok {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
 }
 
 func splitShellCommandSegments(command string) []string {

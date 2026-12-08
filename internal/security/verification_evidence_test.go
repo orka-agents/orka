@@ -341,6 +341,49 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "plain go test timeout panic exiting 1 is timeout not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "panic: test timed out after 1s\ngoroutine 1 [running]:\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest fixture setup error exiting 1 is setup_failed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessPytest,
+				Command:  "pytest -q tests/test_fixture.py",
+				ExitCode: intPtr(1),
+				Stdout:   "E\n1 error in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "sh -c wrapped go test json zero tests is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "sh -c 'go test -json ./... -run TestAbsent'",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound passing go test json before failing pytest preserves valid baseline assertion proof",
+			input: VerificationExitInput{
+				Command:  "pytest -q tests/test_smoke.py && go test -json ./... && pytest -q tests/test_poc.py",
+				ExitCode: intPtr(1),
+				Stdout:   "1 passed in 0.01s\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+		},
+		{
 			name: "plain go test verbose failure piped through tee is rejected",
 			input: VerificationExitInput{
 				Command:   "go test -v ./... | tee test.log",
