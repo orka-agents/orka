@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,7 +18,11 @@ const (
 	VerificationProfileGoV1 = "go-v1"
 
 	VerificationProfileCatalogEnvVar = "ORKA_VERIFICATION_PROFILE_CATALOG"
+
+	maxVerificationProfileNameLength = 128
 )
+
+var verificationProfileNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 type VerificationProfile struct {
 	Name                string   `json:"name"`
@@ -148,6 +153,9 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	entry.Platform = strings.TrimSpace(entry.Platform)
 	if entry.Name == "" {
 		return VerificationProfile{}, fmt.Errorf("verification profile name is required")
+	}
+	if len(entry.Name) > maxVerificationProfileNameLength || !verificationProfileNamePattern.MatchString(entry.Name) {
+		return VerificationProfile{}, fmt.Errorf("verification profile name %q must be 1-%d chars matching %s", entry.Name, maxVerificationProfileNameLength, verificationProfileNamePattern.String())
 	}
 	if entry.Language == "" {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q language is required", entry.Name)
