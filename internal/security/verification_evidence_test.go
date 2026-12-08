@@ -296,6 +296,95 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "go test json package failure after passing test piped through tee does not pass",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion quoting panic test timed out stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./pkg/auth -run TestTimeoutMessage",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\",\"Output\":\"    auth_test.go:18: expected panic: test timed out in logs\\n\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/p::TestTimeoutMessage",
+		},
+		{
+			name: "custom script logging json overlapping go action does not trigger go zero_tests",
+			input: VerificationExitInput{
+				Command:   "./verify.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"action\":\"start\",\"package\":\"release\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest wrapped with tee exiting 0 on failed summary is rejected",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "F [100%]\n1 failed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest wrapped with or true exiting 0 on error summary is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "E\n1 error in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest xfailed-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "x [100%]\n1 xfailed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest terminal skipped summary overrides earlier stdout log line",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 passed in 0.01s\ns [100%]\n1 skipped in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound shell command invoking python -m pytest all-skipped is zero_tests",
+			input: VerificationExitInput{
+				Command:   "cd services/api && python -m pytest -q tests/test_checks.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",

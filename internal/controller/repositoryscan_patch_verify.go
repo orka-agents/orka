@@ -557,9 +557,9 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 		cancelled.BaseEvidence = baseEvidence
 		return false, patchVerifyBasePhaseResult{verification: cancelled}, "controller base verification task was cancelled", nil
 	}
-	passed := baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded
-	basePassed := &passed
-	if passed {
+	if baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+		passed := baseAssessment.Classification == security.VerificationFailureClassPassed
+		basePassed := &passed
 		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
 		failedVerification.BaseTaskName = baseTask.Name
 		failedVerification.BasePassed = basePassed
@@ -568,8 +568,13 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 		if baseAssessment.Classification == security.VerificationFailureClassZeroTests {
 			return false, patchVerifyBasePhaseResult{verification: failedVerification}, "controller fail->pass verification rejected: base task executed zero tests (test absent on base is not fail->pass)", nil
 		}
+		if !passed {
+			return false, patchVerifyBasePhaseResult{verification: failedVerification}, fmt.Sprintf("controller fail->pass verification rejected (%s): wrapper exited successfully despite failed verification (%s)", baseAssessment.Classification, baseAssessment.Message), nil
+		}
 		return false, patchVerifyBasePhaseResult{verification: failedVerification}, "controller fail->pass verification rejected: command already passed on unpatched base commit", nil
 	}
+	passed := false
+	basePassed := &passed
 	baseTriggered, execErr := r.basePhaseTriggeredAssertion(ctx, baseTask, plan, baseAssessment)
 	if execErr != nil {
 		return false, patchVerifyBasePhaseResult{}, "", execErr

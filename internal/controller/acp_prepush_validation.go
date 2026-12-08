@@ -20,6 +20,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
@@ -493,6 +494,19 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			if d.ResultStore != nil && current.Status.ResultRef != nil && current.Status.ResultRef.Available {
 				raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name)
 				if err != nil {
+					if store.IsTemporaryStorageError(err) {
+						select {
+						case <-waitCtx.Done():
+							return &acpDeliveryError{
+								state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+								outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+								reason:  prePushValidationFailedReason,
+								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, prePushDeltaWaitTimeout),
+							}
+						case <-ticker.C:
+							continue
+						}
+					}
 					return &acpDeliveryError{
 						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
