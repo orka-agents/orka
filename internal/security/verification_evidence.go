@@ -554,6 +554,8 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 	}
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
+	anyErrors := 0
+	anyFailed := 0
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.Contains(trimmed, " in ") {
@@ -565,13 +567,15 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 		}
 		sawSummary = true
 		lastSummary = counts
+		anyErrors += counts.errors
+		anyFailed += counts.failed
 	}
 	if !sawSummary {
 		return VerificationExitAssessment{}, false
 	}
 	executed := lastSummary.passed + lastSummary.failed + lastSummary.xfailed + lastSummary.xpassed
-	failedTotal := lastSummary.failed
-	if lastSummary.errors > 0 {
+	failedTotal := anyFailed
+	if anyErrors > 0 {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			TestsExecuted:  &executed,
@@ -579,7 +583,7 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 			Message:        "pytest reported setup or collection errors despite a zero exit status",
 		}, true
 	}
-	if lastSummary.failed > 0 {
+	if anyFailed > 0 {
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
 			ValidAssertionProof: false,

@@ -429,6 +429,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "pytest chained failing suite before passing suite is rejected",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_bad.py; pytest -q tests/test_good.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "F [100%]\n1 failed in 0.01s\n. [100%]\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "compound shell command invoking python -m pytest all-skipped is zero_tests",
 			input: VerificationExitInput{
 				Command:   "cd services/api && python -m pytest -q tests/test_checks.py",
