@@ -40,6 +40,7 @@ const (
 	verificationPytestSkippedLabel          = "skipped"
 	verificationPytestErrorLabel            = "error"
 	verificationCargoTestExitCode           = 101
+	verificationCargoTestNoSummaryMessage   = "cargo test succeeded without any test result summary"
 )
 
 type VerificationPhaseEvidence struct {
@@ -167,6 +168,10 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
 				assertionAssessment = &copied
 			}
+			continue
+		}
+		if !input.Succeeded && harness == PoCHarnessCargoTest && parsed.Classification == VerificationFailureClassZeroTests &&
+			parsed.Message == verificationCargoTestNoSummaryMessage {
 			continue
 		}
 		if nonPassedAssessment == nil {
@@ -847,7 +852,11 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 }
 
 func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
-	cleaned := strings.Trim(stripANSIEscapes(line), "= \t")
+	plain := stripANSIEscapes(line)
+	if strings.HasPrefix(plain, "test result:") {
+		return pytestSummaryCounts{}, false
+	}
+	cleaned := strings.Trim(plain, "= \t")
 	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
 	if !hasIn || !isPytestSummaryDuration(afterIn) {
 		return pytestSummaryCounts{}, false
@@ -1433,7 +1442,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 				Classification: VerificationFailureClassZeroTests,
 				TestsExecuted:  &zero,
 				TestsFailed:    &zero,
-				Message:        "cargo test succeeded without any test result summary",
+				Message:        verificationCargoTestNoSummaryMessage,
 			}, true
 		}
 		return VerificationExitAssessment{}, false
