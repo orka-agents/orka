@@ -107,7 +107,9 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification log output was truncated before classification completed",
 		}
 	}
-	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) || looksLikeUnattributedMissingDependencies(input.Stdout)) {
+	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) ||
+		looksLikeUnattributedMissingDependencies(input.Stdout) ||
+		(len(harnesses) == 0 && looksLikeUnattributedCargoMissingDependencies(input.Stdout))) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
@@ -1420,6 +1422,36 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 	return false
 }
 
+func looksLikeUnattributedCargoMissingDependencies(stdout string) bool {
+	if strings.TrimSpace(stdout) == "" {
+		return false
+	}
+	lines := strings.Split(stdout, "\n")
+	cleaned := make([]string, len(lines))
+	for i, line := range lines {
+		cleaned[i] = stripANSIEscapes(line)
+	}
+	sectionTrailers := findCargoSectionListTrailers(cleaned)
+	inCargoCaptured := false
+	for i, line := range cleaned {
+		trimmed := strings.TrimSpace(line)
+		if _, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
+			inCargoCaptured = true
+			continue
+		}
+		if sectionTrailers[i] || strings.HasPrefix(trimmed, "test result:") {
+			inCargoCaptured = false
+		}
+		if inCargoCaptured || trimmed == "" {
+			continue
+		}
+		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
 func isPlainGoRunnerMissingDepLine(trimmed string) bool {
 	if !strings.HasPrefix(trimmed, "go:") && !strings.HasPrefix(trimmed, "go ") {
 		return false
@@ -1543,20 +1575,7 @@ func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailu
 		s.inDocTestFailureSection = false
 	}
 	if !s.inFailureSection {
-		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
-			s.missingDeps = true
-		}
-		if isCargoBuildFailureLine(trimmed) {
-			s.buildFailed = true
-		} else if isCargoSetupFailureLine(trimmed) {
-			s.setupFailed = true
-		} else if isCargoUnexpectedProcessExitLine(trimmed) {
-			s.sawUnexpectedProcessExit = true
-		} else if isCargoAbnormalExitLine(trimmed) {
-			s.sawAbnormalProcessExit = true
-		} else if strings.HasPrefix(trimmed, "error:") && !s.activeSuiteRunning {
-			s.setupFailed = true
-		}
+		s.observeOutsideFailureSectionLine(trimmed)
 	} else if s.inDocTestFailureSection {
 		if isCargoBuildFailureLine(trimmed) {
 			s.buildFailed = true
@@ -1587,6 +1606,31 @@ func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailu
 	}
 	if (!s.inFailureSection || isFinalSummary) && strings.HasPrefix(trimmed, "test result:") {
 		s.observeSummary(trimmed)
+	}
+}
+
+func (s *cargoTestScanState) observeOutsideFailureSectionLine(trimmed string) {
+	if s.activeSuiteRunning {
+		if strings.HasPrefix(trimmed, "Couldn't compile the test.") {
+			s.buildFailed = true
+		} else if isCargoDocTestSetupFailureLine(trimmed) {
+			s.setupFailed = true
+		}
+		return
+	}
+	if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
+		s.missingDeps = true
+	}
+	if isCargoBuildFailureLine(trimmed) {
+		s.buildFailed = true
+	} else if isCargoSetupFailureLine(trimmed) {
+		s.setupFailed = true
+	} else if isCargoUnexpectedProcessExitLine(trimmed) {
+		s.sawUnexpectedProcessExit = true
+	} else if isCargoAbnormalExitLine(trimmed) {
+		s.sawAbnormalProcessExit = true
+	} else if strings.HasPrefix(trimmed, "error:") {
+		s.setupFailed = true
 	}
 }
 

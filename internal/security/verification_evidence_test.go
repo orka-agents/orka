@@ -1479,6 +1479,27 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 			wantIdentity:       "parser::tests::handles_foreign_error",
 		},
+		{
+			name: "opaque shell wrapper failing with cargo missing package diagnostic is missing_dependencies",
+			input: VerificationExitInput{
+				Command:  "./ci/test.sh",
+				ExitCode: intPtr(1),
+				Stdout:   "error: no matching package named `serde` found\nlocation searched: registry `crates-io`\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "passing cargo nocapture test printing cargo download and compile diagnostics still passes",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -- --nocapture",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\nerror: failed to download `fixture v0.1.0`\nerror: could not compile `fixture` (lib test)\ntest parser::tests::logs_diagnostics ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {
