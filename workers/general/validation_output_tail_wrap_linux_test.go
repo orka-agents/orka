@@ -35,10 +35,20 @@ func TestRunValidationNetworkSandboxOutputTailSurvivesSignalsFromTheCommand(t *t
 	}
 }
 
-func TestRenderValidationOutputTailDropsWrappedLineWithoutBoundary(t *testing.T) {
-	jwtTail := strings.Repeat("A", 40) + ".eyJzdWIiOiJ2YWxpZGF0aW9uIn0.c2lnbmF0dXJlc2lnbmF0dXJl"
-	if got := renderValidationOutputTail([]byte(jwtTail), true, 64); got != validationOutputTailTruncatedLine {
-		t.Fatalf("renderValidationOutputTail() = %q, want the truncated-line marker", got)
+func TestRenderValidationOutputTailDropsOverlongLine(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		for _, limit := range []int{1, 16, 64} {
+			want := ""
+			if limit >= len(validationOutputTailTruncated) {
+				want = validationOutputTailTruncated
+			}
+			if got := renderValidationOutputTail([]byte(strings.Repeat("x", 100)), wrapped, limit); got != want || len(got) > limit {
+				t.Fatalf("renderValidationOutputTail(wrapped=%v, limit=%d) = %q, want %q", wrapped, limit, got, want)
+			}
+		}
+	}
+	if got := renderValidationOutputTail([]byte("ok"), false, 2); got != "ok" {
+		t.Fatalf("renderValidationOutputTail() = %q, want the complete short line", got)
 	}
 }
 
@@ -51,15 +61,23 @@ func TestRunValidationNetworkSandboxOutputTailDropsCredentialCutByTheBuffer(t *t
 		t.Fatalf("runValidationNetworkSandbox() error = %v", err)
 	}
 	got := readValidationTerminationLog(t, logPath)
-	if strings.Contains(got, "payload") || strings.Contains(got, "signature") {
-		t.Fatalf("termination log = %q, want no fragment of a credential cut by the capture buffer", got)
+	if got != validationOutputTailTruncated {
+		t.Fatal("expected only the truncation marker when the capture buffer wrapped")
 	}
 }
 
-func TestRenderValidationOutputTailRedactsMultiLineSecretAcrossTheDroppedLine(t *testing.T) {
-	got := renderValidationOutputTail([]byte("nt_secret:\n  s3cr3tvalue\nok\n"), true, 64)
-	if strings.Contains(got, "s3cr3tvalue") || !strings.Contains(got, "ok\n") {
-		t.Fatalf("renderValidationOutputTail() = %q, want the value under the dropped key line redacted", got)
+func TestRenderValidationOutputTailOmitsWrappedPrivateKeyBlock(t *testing.T) {
+	buffer := newValidationOutputTailBuffer(256)
+	output := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("synthetic-key-body\n", 20) + "-----END PRIVATE KEY-----\nok\n"
+	if _, err := buffer.Write([]byte(output)); err != nil {
+		t.Fatal(err)
+	}
+	data, wrapped := buffer.contents()
+	if !wrapped || strings.Contains(string(data), "BEGIN PRIVATE KEY") {
+		t.Fatal("expected the opening delimiter to be evicted")
+	}
+	if got := renderValidationOutputTail(data, wrapped, 64); got != validationOutputTailTruncated {
+		t.Fatal("expected only the truncation marker when redaction context was lost")
 	}
 }
 

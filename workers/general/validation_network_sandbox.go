@@ -209,23 +209,28 @@ func (b *validationOutputTailBuffer) contents() ([]byte, bool) {
 	return bytes.Clone(b.data), b.seen > int64(b.limit)
 }
 
-const validationOutputTailTruncatedLine = "[validation output line exceeded the capture buffer]\n"
+const validationOutputTailTruncated = "[validation output truncated]\n"
 
 func renderValidationOutputTail(output []byte, wrapped bool, limit int) string {
-	text := redact.SensitiveText(strings.ToValidUTF8(string(output), "�"))
-	if wrapped {
-		newline := strings.IndexByte(text, '\n')
-		if newline < 0 {
-			return validationOutputTailTruncatedLine
-		}
-		text = text[newline+1:]
+	marker := ""
+	if len(validationOutputTailTruncated) <= limit {
+		marker = validationOutputTailTruncated
 	}
+	if wrapped {
+		return marker
+	}
+	if limit <= 0 {
+		return ""
+	}
+	text := redact.SensitiveText(strings.ToValidUTF8(string(output), "�"))
 	if len(text) > limit {
 		start := len(text) - limit
 		if text[start-1] != '\n' {
-			if newline := strings.IndexByte(text[start:], '\n'); newline >= 0 {
-				start += newline + 1
+			newline := strings.IndexByte(text[start:], '\n')
+			if newline < 0 || start+newline+1 == len(text) {
+				return marker
 			}
+			start += newline + 1
 		}
 		text = text[start:]
 	}

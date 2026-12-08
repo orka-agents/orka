@@ -72,32 +72,60 @@ func exitValidationTailProbe(err error) {
 func TestValidationNetworkSandboxFiltersEveryThread(t *testing.T) {
 	if validationTailProbe("tsync") {
 		runtime.LockOSThread()
-		for range 8 {
-			go func() { time.Sleep(time.Second) }()
+		defer runtime.UnlockOSThread()
+		const peerCount = 3
+		ready := make(chan int, peerCount)
+		release := make(chan struct{})
+		defer close(release)
+		for range peerCount {
+			go func() {
+				runtime.LockOSThread()
+				defer runtime.UnlockOSThread()
+				ready <- unix.Gettid()
+				<-release
+			}()
+		}
+		before := map[int]int{unix.Gettid(): validationSeccompFilterCount(t, unix.Gettid())}
+		for range peerCount {
+			thread := <-ready
+			if _, exists := before[thread]; exists {
+				t.Fatalf("probe did not start on a distinct thread: %d", thread)
+			}
+			before[thread] = validationSeccompFilterCount(t, thread)
 		}
 		if err := installValidationNetworkSandbox(); err != nil {
-			exitValidationTailProbe(err)
+			t.Fatal(err)
 		}
-		tasks, err := os.ReadDir("/proc/self/task")
-		if err != nil {
-			exitValidationTailProbe(err)
-		}
-		for _, task := range tasks {
-			status, err := os.ReadFile(filepath.Join("/proc/self/task", task.Name(), "status"))
-			if err != nil {
-				exitValidationTailProbe(err)
-			}
-			if !strings.Contains(string(status), "\nSeccomp:\t2\n") {
-				fmt.Fprintf(os.Stderr, "thread %s runs without the seccomp filter\n", task.Name())
-				os.Exit(1)
+		for thread, count := range before {
+			if after := validationSeccompFilterCount(t, thread); after != count+1 {
+				t.Fatalf("thread %d has %d seccomp filters, want %d", thread, after, count+1)
 			}
 		}
-		os.Exit(0)
+		return
 	}
 	command, _ := runValidationTailHardeningProbe(t, "TestValidationNetworkSandboxFiltersEveryThread", "tsync")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("thread filter probe failed: %v\n%s", err, output)
 	}
+}
+
+func validationSeccompFilterCount(t *testing.T, thread int) int {
+	t.Helper()
+	status, err := os.ReadFile(filepath.Join("/proc/self/task", strconv.Itoa(thread), "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(status), "\n") {
+		if value, ok := strings.CutPrefix(line, "Seccomp_filters:"); ok {
+			count, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+	}
+	t.Fatalf("thread %d status does not report its seccomp filter count", thread)
+	return 0
 }
 
 func TestRunValidationNetworkSandboxOutputTailSupervisorIsNotInspectable(t *testing.T) {

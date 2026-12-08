@@ -68,14 +68,14 @@ func readValidationTerminationLog(t *testing.T, path string) string {
 
 func TestRunValidationNetworkSandboxOutputTailKeepsLineAlignedTail(t *testing.T) {
 	logPath := stubValidationOutputTailSandbox(t)
-	script := `i=0; while [ $i -lt 64 ]; do printf 'line %02d\n' $i; i=$((i+1)); done; echo "go:13:1: gofmt" >&2`
+	script := `i=0; while [ $i -lt 24 ]; do printf 'line %02d\n' $i; i=$((i+1)); done; echo "go:13:1: gofmt" >&2`
 
 	err := runValidationNetworkSandbox(validationTailArgsBytes(64, script))
 	if err != nil {
 		t.Fatalf("runValidationNetworkSandbox() error = %v", err)
 	}
 	got := readValidationTerminationLog(t, logPath)
-	want := "line 58\nline 59\nline 60\nline 61\nline 62\nline 63\ngo:13:1: gofmt\n"
+	want := "line 18\nline 19\nline 20\nline 21\nline 22\nline 23\ngo:13:1: gofmt\n"
 	if got != want {
 		t.Fatalf("termination log = %q, want %q", got, want)
 	}
@@ -101,12 +101,8 @@ func TestRunValidationNetworkSandboxOutputTailRedactsAcrossTheCut(t *testing.T) 
 	}
 }
 
-func TestRenderValidationOutputTailDropsPartialFirstLineAfterWrap(t *testing.T) {
-	got := renderValidationOutputTail([]byte("en=abc123\nnext line\n"), true, 64)
-	if got != "next line\n" {
-		t.Fatalf("renderValidationOutputTail() = %q, want the partial first line dropped", got)
-	}
-	got = renderValidationOutputTail([]byte("\xff\xfeok\n"), false, 64)
+func TestRenderValidationOutputTailReplacesInvalidUTF8(t *testing.T) {
+	got := renderValidationOutputTail([]byte("\xff\xfeok\n"), false, 64)
 	if got != "�ok\n" {
 		t.Fatalf("renderValidationOutputTail() = %q, want invalid UTF-8 replaced", got)
 	}

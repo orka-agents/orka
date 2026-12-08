@@ -9,6 +9,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -40,6 +41,9 @@ func (r *TaskReconciler) collectRepositoryMonitorValidationOutputTail(ctx contex
 		result, available, err = r.deferredTaskResult(ctx, task, intent)
 	} else {
 		result, available, err = r.repositoryMonitorValidationOutputTailResult(ctx, task)
+	}
+	if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		return err
 	}
 	if err != nil {
 		logf.FromContext(ctx).Info("skipping validation output tail", "reason", "output tail unavailable")
@@ -138,25 +142,18 @@ func boundRepositoryMonitorValidationOutputTail(message string, limit int) strin
 		return ""
 	}
 	limit = min(limit, workerenv.RepositoryValidationMaxOutputTailBytes)
-	window := 4 * workerenv.RepositoryValidationMaxOutputTailBytes
-	windowed := len(message) > window
-	if windowed {
-		message = message[len(message)-window:]
+	if len(message) > 4*workerenv.RepositoryValidationMaxOutputTailBytes {
+		return ""
 	}
 	message = redact.SensitiveText(strings.ToValidUTF8(message, ""))
-	if windowed {
-		newline := strings.IndexByte(message, '\n')
-		if newline < 0 {
-			return ""
-		}
-		message = message[newline+1:]
-	}
 	if len(message) > limit {
 		start := len(message) - limit
 		if message[start-1] != '\n' {
-			if newline := strings.IndexByte(message[start:], '\n'); newline >= 0 {
-				start += newline + 1
+			newline := strings.IndexByte(message[start:], '\n')
+			if newline < 0 {
+				return ""
 			}
+			start += newline + 1
 		}
 		message = message[start:]
 	}

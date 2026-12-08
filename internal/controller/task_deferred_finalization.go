@@ -180,7 +180,7 @@ func (r *TaskReconciler) stageDeferredTaskFinalization(ctx context.Context, task
 		var err error
 		if validationTask {
 			result, available, err = r.repositoryMonitorValidationOutputTailResult(ctx, task)
-			if err != nil {
+			if err != nil && !errors.Is(err, errRepositoryMonitorValidationConfinement) {
 				result, available, err = nil, false, nil
 			}
 		} else {

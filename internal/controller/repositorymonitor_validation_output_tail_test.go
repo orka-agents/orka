@@ -173,7 +173,8 @@ func TestRepositoryMonitorValidationOutputTailCollection(t *testing.T) {
 		{name: "maximum tail fits the reviewer summary with its label", tailBytes: 4096, message: long, wantStored: lineAlignedSuffix(long, 4096-len(repositoryMonitorValidationOutputTailLabel(4096))-1)},
 		{name: "credential straddling the cut is redacted before cutting", tailBytes: 64, message: "build\nAPI_TOKEN=" + strings.Repeat("s", 60) + "\nFAIL x\n", wantStored: "build\nAPI_TOKEN=[REDACTED]\nFAIL x\n"},
 		{name: "empty message stores nothing", tailBytes: 512, message: ""},
-		{name: "two Pods for one Job refuse collection", tailBytes: 512, message: "output", extraPod: true},
+		{name: "two Pods for one Job refuse collection", tailBytes: 512, message: "output", extraPod: true, wantErr: true},
+		{name: "overlong line does not fit with label", tailBytes: 4096, message: strings.Repeat("x", 4096)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,6 +241,20 @@ func TestRepositoryMonitorValidationOutputTailSurvivesDeferredFinalization(t *te
 	stored, err := fixture.results.GetResult(ctx, fixture.task.Namespace, fixture.task.Name)
 	if err != nil || common.ParseStructuredResult(string(stored)).Summary != repositoryMonitorValidationOutputTailLabel(256)+"\nlint: dockerfile_test.go:13: gofmt\n" {
 		t.Fatalf("stored result = %q (%v), want the staged tail", stored, err)
+	}
+}
+
+func TestRepositoryMonitorValidationOutputTailDeferredConfinement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorValidationOutputTailFixture(t, 256, "output", true)
+	if err := fixture.reconciler.stageDeferredTaskFinalization(ctx, fixture.task, deferredTaskFinalization{
+		Phase: corev1alpha1.TaskPhaseFailed, OutcomePhase: corev1alpha1.TaskPhaseFailed, Message: "validation failed",
+	}); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		t.Fatalf("stageDeferredTaskFinalization() error = %v, want confinement refusal", err)
+	}
+	if intent, err := fixture.reconciler.loadDeferredTaskFinalization(ctx, fixture.task); err != nil || intent != nil {
+		t.Fatalf("loadDeferredTaskFinalization() = %v, %v; want no staged intent", intent, err)
 	}
 }
 
@@ -375,8 +390,15 @@ func TestRepositoryMonitorValidationConfinementRequiresBoundOutputTail(t *testin
 
 func lineAlignedSuffix(value string, limit int) string {
 	start := len(value) - limit
+	if start <= 0 {
+		return value
+	}
 	if value[start-1] != '\n' {
-		start += strings.IndexByte(value[start:], '\n') + 1
+		newline := strings.IndexByte(value[start:], '\n')
+		if newline < 0 {
+			return ""
+		}
+		start += newline + 1
 	}
 	return value[start:]
 }
@@ -386,8 +408,11 @@ func TestBoundRepositoryMonitorValidationOutputTail(t *testing.T) {
 	if got := boundRepositoryMonitorValidationOutputTail("abcdef", 0); got != "" {
 		t.Fatalf("bound(0) = %q, want empty", got)
 	}
-	if got := boundRepositoryMonitorValidationOutputTail("é"+strings.Repeat("x", 9), 10); got != strings.Repeat("x", 9) {
-		t.Fatalf("bound split rune = %q, want valid UTF-8", got)
+	if got := boundRepositoryMonitorValidationOutputTail("é"+strings.Repeat("x", 9), 10); got != "" {
+		t.Fatalf("bound split line = %q, want empty", got)
+	}
+	if got := boundRepositoryMonitorValidationOutputTail("é\n"+strings.Repeat("x", 9), 11); got != strings.Repeat("x", 9) {
+		t.Fatalf("bound at next line = %q, want complete second line", got)
 	}
 	got := boundRepositoryMonitorValidationOutputTail("token=abc", 9)
 	if strings.Contains(got, "abc") || len(got) > 9 {
@@ -398,8 +423,8 @@ func TestBoundRepositoryMonitorValidationOutputTail(t *testing.T) {
 		t.Fatalf("bound oversized line = %q, want nothing kept from a line cut before redaction", got)
 	}
 	window := 4 * workerenv.RepositoryValidationMaxOutputTailBytes
-	multiLine := strings.Repeat("y", window) + "client_secret:\n  s3cr3tvalue\nok\n"
-	if got := boundRepositoryMonitorValidationOutputTail(multiLine, 512); got != "  [REDACTED]\nok\n" {
-		t.Fatalf("bound multi-line secret = %q, want the value under the cut key line redacted", got)
+	multiLine := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("x\n", window/2) + "-----END PRIVATE KEY-----\nok\n"
+	if got := boundRepositoryMonitorValidationOutputTail(multiLine, 512); got != "" {
+		t.Fatal("expected no output after the redaction window was exceeded")
 	}
 }
