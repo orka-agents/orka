@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +35,7 @@ const (
 	verificationPytestInterruptedExitCode   = 2
 	verificationPytestInternalErrorExitCode = 3
 	verificationGoTestBuildFailureExitCode  = 2
+	verificationPytestSkippedLabel          = "skipped"
 )
 
 type VerificationPhaseEvidence struct {
@@ -101,6 +103,11 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			return parsed
 		}
 		if parsed, ok := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); ok {
+			return parsed
+		}
+	}
+	if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
+		if parsed, ok := classifyPytestOutput(input.Stdout, input.Succeeded); ok {
 			return parsed
 		}
 	}
@@ -415,26 +422,90 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 	}
 	sawNoTests := false
 	sawExecutedPkg := false
+	sawVerbosePass := false
+	sawVerboseSkip := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.Contains(trimmed, "[no tests to run]") || strings.Contains(trimmed, "[no test files]") || strings.Contains(trimmed, "testing: warning: no tests to run") {
 			sawNoTests = true
 			continue
 		}
-		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") || strings.HasPrefix(trimmed, "--- PASS:") {
+		if strings.HasPrefix(trimmed, "--- PASS:") {
+			sawVerbosePass = true
+			sawExecutedPkg = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- SKIP:") {
+			sawVerboseSkip = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") {
 			sawExecutedPkg = true
 		}
 	}
-	if sawNoTests && !sawExecutedPkg {
+	if (sawNoTests && !sawExecutedPkg) || (sawVerboseSkip && !sawVerbosePass) {
 		zero := 0
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
 			TestsExecuted:  &zero,
 			TestsFailed:    &zero,
-			Message:        "go test executed zero matching tests",
+			Message:        "go test executed zero passing tests",
 		}, true
 	}
 	return VerificationExitAssessment{}, false
+}
+
+func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
+	if !succeeded {
+		return VerificationExitAssessment{}, false
+	}
+	sawSummary := false
+	passed := 0
+	skipped := 0
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "=") || !strings.HasSuffix(trimmed, "=") || !strings.Contains(trimmed, " in ") {
+			continue
+		}
+		p, s, ok := parsePytestSummaryCounts(trimmed)
+		if !ok {
+			continue
+		}
+		sawSummary = true
+		passed += p
+		skipped += s
+	}
+	if sawSummary && passed == 0 && skipped > 0 {
+		zero := 0
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &zero,
+			TestsFailed:    &zero,
+			Message:        "pytest skipped all selected tests without passing any test",
+		}, true
+	}
+	return VerificationExitAssessment{}, false
+}
+
+func parsePytestSummaryCounts(line string) (passed, skipped int, ok bool) {
+	cleaned := strings.Trim(line, "= \t")
+	fields := strings.Fields(cleaned)
+	for i := 0; i+1 < len(fields); i++ {
+		n, err := strconv.Atoi(fields[i])
+		if err != nil {
+			continue
+		}
+		label := strings.TrimRight(fields[i+1], ",.;")
+		switch label {
+		case "passed":
+			passed += n
+			ok = true
+		case verificationPytestSkippedLabel:
+			skipped += n
+			ok = true
+		}
+	}
+	return passed, skipped, ok
 }
 
 func formatGoTestIdentity(pkg, testName string) string {
@@ -454,6 +525,20 @@ func formatGoTestIdentity(pkg, testName string) string {
 
 func inferVerificationHarnessFromCommand(command string) string {
 	fields := strings.Fields(strings.TrimSpace(command))
+	idx := 0
+	for idx < len(fields) {
+		tok := fields[idx]
+		if tok == "env" {
+			idx++
+			continue
+		}
+		if isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		break
+	}
+	fields = fields[idx:]
 	if len(fields) == 0 {
 		return ""
 	}
@@ -464,6 +549,21 @@ func inferVerificationHarnessFromCommand(command string) string {
 		return PoCHarnessPytest
 	}
 	return ""
+}
+
+func isEnvAssignmentToken(token string) bool {
+	name, _, ok := strings.Cut(token, "=")
+	if !ok || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (i > 0 && c >= '0' && c <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func looksLikeMissingDependencies(text string) bool {

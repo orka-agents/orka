@@ -635,11 +635,16 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 	if baseTask.Status.Phase != corev1alpha1.TaskPhaseFailed || pocTaskMessageHasDisallowedFailureReason(baseTask) {
 		return false, nil
 	}
-	if baseAssessment.Classification == security.VerificationFailureClassMissingDeps ||
-		baseAssessment.Classification == security.VerificationFailureClassBuildFailed ||
-		baseAssessment.Classification == security.VerificationFailureClassUnavailable ||
-		baseAssessment.Classification == security.VerificationFailureClassOOMKilled ||
-		baseAssessment.Classification == security.VerificationFailureClassTimeout {
+	switch baseAssessment.Classification {
+	case security.VerificationFailureClassMissingDeps,
+		security.VerificationFailureClassBuildFailed,
+		security.VerificationFailureClassZeroTests,
+		security.VerificationFailureClassSetupFailed,
+		security.VerificationFailureClassUnavailable,
+		security.VerificationFailureClassOOMKilled,
+		security.VerificationFailureClassTimeout,
+		security.VerificationFailureClassCancelled,
+		security.VerificationFailureClassInfraFailed:
 		return false, nil
 	}
 	exitCode, executed, execErr := r.pocTaskWorkerPodExitCode(ctx, baseTask)

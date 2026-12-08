@@ -197,6 +197,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "pytest all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest tests/test_vuln.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "collected 1 item\ntests/test_vuln.py s [100%]\n============================== 1 skipped in 0.01s ==============================\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test verbose all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "GOPROXY=off go test -v ./pkg/auth",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "=== RUN   TestOnlySkipped\n--- SKIP: TestOnlySkipped (0.00s)\nPASS\nok\tgithub.com/example/repo/pkg/auth\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "env-prefixed go test json zero tests rejected",
+			input: VerificationExitInput{
+				Command:   "GOPROXY=off CGO_ENABLED=1 go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
