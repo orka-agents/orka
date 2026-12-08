@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -537,6 +538,44 @@ func TestRepositoryMonitorStatusCommentRecoversRecreatedCommentWhenItemWriteFail
 	}
 }
 
+func TestRepositoryMonitorStatusCommentRecoveredDeletedCommentIsRecreatedOnce(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "recovered-deleted")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	record.ID = "implementation-44"
+	prior := abandonedMutation("ghmut-succeeded-create", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseSucceeded, item)
+	prior.ExternalID, prior.GitHubURL = "5005", "https://github.com/orka-agents/orka/issues/44#issuecomment-5005"
+	f.seedMutation(t, prior)
+	f.github.patchStatus = http.StatusNotFound
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.patches != 1 || f.github.posts != 1 || item.StatusCommentID != "7001" {
+		t.Fatalf("patches = %d, posts = %d, comment ID = %q, want one failed update then one replacement 7001", f.github.patches, f.github.posts, item.StatusCommentID)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentRecoversNewestSucceededCreate(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "newest-succeeded")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	record.ID = "implementation-44"
+	older := abandonedMutation("ghmut-older-create", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseSucceeded, item)
+	older.ExternalID, older.GitHubURL = "111", "https://github.com/orka-agents/orka/issues/44#issuecomment-111"
+	older.CreatedAt = time.Now().Add(-2 * time.Hour)
+	f.seedMutation(t, older)
+	newer := abandonedMutation("ghmut-newer-create", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseSucceeded, item)
+	newer.ExternalID, newer.GitHubURL = "222", "https://github.com/orka-agents/orka/issues/44#issuecomment-222"
+	newer.CreatedAt = time.Now().Add(-time.Hour)
+	f.seedMutation(t, newer)
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if len(f.github.patchPaths) != 1 || !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/222") {
+		t.Fatalf("patched %v, want the newest succeeded create's comment 222", f.github.patchPaths)
+	}
+}
+
 func TestRepositoryMonitorGraphQLTypeOverridesMessageForRateLimitClassification(t *testing.T) {
 	typed := &repositoryMonitorGraphQLError{Type: "NOT_FOUND", Message: "Could not resolve to a Repository with the name 'acme/abuse-reports'."}
 	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(typed)); got != repositoryMonitorRunFailurePermanent {
@@ -553,13 +592,17 @@ func TestRepositoryMonitorLookupTransportErrorsOnlyRetryWhenTransient(t *testing
 	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(cert)); got != repositoryMonitorRunFailurePermanent {
 		t.Fatalf("failure state for a certificate failure = %q, want permanent", got)
 	}
+	dns := &url.Error{Op: "Post", URL: "https://api.github.com/graphql", Err: &net.DNSError{Err: "server misbehaving", IsTemporary: true}}
+	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(dns)); got != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("failure state for a temporary DNS failure = %q, want retry_scheduled", got)
+	}
 	timeout := &url.Error{Op: "Post", URL: "https://api.github.com/graphql", Err: context.DeadlineExceeded}
 	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(timeout)); got != repositoryMonitorRunRetryScheduled {
 		t.Fatalf("failure state for a timeout = %q, want retry_scheduled", got)
 	}
 }
 
-func TestRepositoryMonitorExternalThreadHandlerKeepsResolutionAndAckHonestAroundReplies(t *testing.T) {
+func TestRepositoryMonitorExternalThreadHandlerResolvesAndAcknowledgesOnlyAfterTheReplyLands(t *testing.T) {
 	job := externalReplyRecoveryJob()
 	thread := repositoryMonitorExternalReviewThread{ThreadID: "PRRT_1", Revision: "rev-1", IsBot: true}
 	cases := []struct {
@@ -573,11 +616,11 @@ func TestRepositoryMonitorExternalThreadHandlerKeepsResolutionAndAckHonestAround
 		{name: "reply deferred while in flight", seed: func(f *mutationRecoveryFixture, id string) {
 			now := time.Now()
 			f.seedMutation(t, &store.GitHubMutationRecord{ID: id, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, Status: repositoryMonitorAutomergeStateStarted, PendingAt: &now, CreatedAt: now})
-		}, wantResolves: 1, wantAck: false},
+		}, wantResolves: 0, wantAck: false},
 		{name: "reply lookup fails", seed: func(f *mutationRecoveryFixture, id string) {
 			longAgo := time.Now().Add(-time.Hour)
 			f.seedMutation(t, &store.GitHubMutationRecord{ID: id, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, Status: repositoryMonitorAutomergeStateStarted, PendingAt: &longAgo, CreatedAt: longAgo})
-		}, configure: func(g *mutationRecoveryGitHub) { g.lookupStatus = http.StatusBadGateway }, wantResolves: 1, wantAck: false},
+		}, configure: func(g *mutationRecoveryGitHub) { g.lookupStatus = http.StatusBadGateway }, wantResolves: 0, wantAck: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

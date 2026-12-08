@@ -189,6 +189,9 @@ func repositoryMonitorLookupErrorIsTransient(err error) bool {
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil && netErr.Timeout() {
 		return true
 	}
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr != nil && (dnsErr.IsTemporary || dnsErr.IsTimeout) {
+		return true
+	}
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "connection reset") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "temporarily unavailable")
 }

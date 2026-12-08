@@ -589,7 +589,7 @@ func (h *repositoryMonitorExternalThreadHandler) handle(ctx context.Context, ent
 			errs = append(errs, err)
 		}
 	}
-	shouldResolve := h.headMatches &&
+	shouldResolve := replyDone && h.headMatches &&
 		status == repositoryMonitorExternalThreadStatusFixed &&
 		((thread.IsBot && h.spec.ResolveBots) || (!thread.IsBot && h.spec.ResolveOnFix))
 	if shouldResolve {
