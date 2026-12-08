@@ -2,6 +2,7 @@ package security
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,5 +80,33 @@ func TestComputeLockfileDigestAndHookFreeScript(t *testing.T) {
 	}
 	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
 		t.Fatalf("cargohome resolver script must stay hook-free, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	}
+}
+
+func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
+	script, err := BuildHookFreeDependencyResolverScript(
+		DependencyEcosystemCargoHome,
+		"sparse+https://crates.internal.example/index/",
+		DependencyBundleSubDir("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+	)
+	if err != nil {
+		t.Fatalf("BuildHookFreeDependencyResolverScript failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escapedLock := "version = 3\n\n[[package]]\nname = \"evil\"\nversion = \"0.1.0\"\n\"sour\\u0063e\" = \"\\u0067it\\u002bhttps://outside.example/dep#abc\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.lock"), []byte(escapedLock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Dir = dir
+	out, runErr := cmd.CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("expected resolver script to reject escaped Cargo.lock source, got success:\n%s", string(out))
+	}
+	if !strings.Contains(string(out), "escaped characters in Cargo.lock are disallowed") {
+		t.Fatalf("unexpected resolver rejection output:\n%s", string(out))
 	}
 }

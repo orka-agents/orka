@@ -7,6 +7,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -164,4 +165,65 @@ func assertOfflineVerifyJobBundleMount(t *testing.T, verifyJob *batchv1.Job, dig
 		}
 	}
 	t.Fatalf("expected read-only PVC volume on offline verify job: %+v", verifyJob.Spec.Template.Spec.Volumes)
+}
+
+func TestEffectivePatchVerificationPlansPropagatesDependencyResolutionToSeparatePoCStep(t *testing.T) {
+	depSpec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem:       security.DependencyEcosystemGoMod,
+		MirrorURL:       "https://proxy.internal.example",
+		ResolverImage:   testPatchVerificationImage,
+		BundleClaimName: "tenant-a-deps",
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-poc-deps", Namespace: "tenant-a"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Image:                testPatchVerificationImage,
+				Command:              "go test -json ./...",
+				DependencyResolution: depSpec,
+			},
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessGoTest},
+			},
+		},
+	}
+	commitSHA := strings.Repeat("a", 40)
+	valJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: "fnd-poc",
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessGoTest,
+			Command:          "go test -json ./pkg/auth -run TestAuthBypass",
+			ExpectedExitCode: 1,
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessGoTest,
+			CommitSHA:    commitSHA,
+			PolicyDigest: pocExecutionPolicyDigest(scan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := &store.Finding{
+		ID:             "fnd-poc",
+		CommitSHA:      commitSHA,
+		ValidationJSON: string(valJSON),
+	}
+	plans, problem := effectivePatchVerificationPlansWithCatalog(scan, finding, nil)
+	if problem != "" {
+		t.Fatalf("effectivePatchVerificationPlansWithCatalog failed: %s", problem)
+	}
+	if len(plans) != 2 {
+		t.Fatalf("expected 2 non-merged plans (configured + PoC), got %d", len(plans))
+	}
+	if !plans[1].fromPoC || plans[1].dependencyResolution == nil || plans[1].dependencyResolution.BundleClaimName != depSpec.BundleClaimName {
+		t.Fatalf("expected separate PoC plan to inherit dependencyResolution policy, got %+v", plans[1])
+	}
 }
