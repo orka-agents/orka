@@ -851,6 +851,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "chained pytest invocations exiting 0 with second usage error piped through tee is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_smoke.py; pytest --badoption | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    ". [100%]\n1 passed in 0.01s\nERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "go test json repeated package execution where second fails in TestMain is setup_failed",
 			input: VerificationExitInput{
 				Command:  "go test -json ./pkg/a; go test -json ./pkg/a",

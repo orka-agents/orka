@@ -770,7 +770,7 @@ type pytestSummaryCounts struct {
 	noTestsRan bool
 }
 
-func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyPytestOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
 	anyZeroTests := false
@@ -862,6 +862,14 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 			TestsExecuted:  &zero,
 			TestsFailed:    &zero,
 			Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
+		}, true
+	}
+	if countPytestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failedTotal,
+			Message:        "multiple chained pytest invocations cannot be independently verified from one combined output stream",
 		}, true
 	}
 	return VerificationExitAssessment{
@@ -998,27 +1006,31 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		}
 		return classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded)
 	case PoCHarnessPytest:
-		return classifyPytestOutput(input.Stdout, input.Succeeded, input.ExitCode)
+		return classifyPytestOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode)
 	default:
 		return VerificationExitAssessment{}, false
 	}
 }
 
 func countGoTestInvocations(command string) int {
-	return countGoTestInvocationsDepth(command, 0)
+	return countHarnessInvocationsDepth(command, PoCHarnessGoTest, 0)
 }
 
-func countGoTestInvocationsDepth(command string, depth int) int {
+func countPytestInvocations(command string) int {
+	return countHarnessInvocationsDepth(command, PoCHarnessPytest, 0)
+}
+
+func countHarnessInvocationsDepth(command, harness string, depth int) int {
 	if depth > 2 {
 		return 0
 	}
 	count := 0
 	for _, seg := range splitShellCommandSegments(command) {
 		if inner, ok := extractWrappedShellCommand(seg); ok {
-			count += countGoTestInvocationsDepth(inner, depth+1)
+			count += countHarnessInvocationsDepth(inner, harness, depth+1)
 			continue
 		}
-		if inferVerificationHarnessFromSimpleCommand(seg) == PoCHarnessGoTest {
+		if inferVerificationHarnessFromSimpleCommand(seg) == harness {
 			count++
 		}
 	}
