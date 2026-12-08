@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -504,6 +505,52 @@ func TestRepositoryMonitorCancelledRereviewRestoresPublishedReview(t *testing.T)
 	}
 }
 
+func TestRepositoryMonitorReviewTaskWithHaltedOriginalCommand(t *testing.T) {
+	t.Parallel()
+	for _, tracked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tracked=%t", tracked), func(t *testing.T) {
+			ctx := t.Context()
+			db := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("rereview-halted")
+			task := repositoryMonitorReviewIngestTestTask("rereview-halted", monitor.Name, 7, repositoryMonitorRereviewHead)
+			original := &store.CommandEvent{ID: "cmd-original", Intent: repositoryMonitorCommandIntentReview}
+			task.Annotations[repositoryMonitorIssueAnnotationCommandID] = original.ID
+			task.Status.Phase = corev1alpha1.TaskPhaseRunning
+			kube := fake.NewClientBuilder().WithScheme(repositoryMonitorValidationTestScheme(t)).WithStatusSubresource(task).WithObjects(task).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: kube, APIReader: kube, Store: db, ResultStore: db}
+			if err := reconciler.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, original, repositoryMonitorPullRequestKind, 7, repositoryMonitorRereviewHead, "", repositoryMonitorReviewActionKind, repositoryMonitorWorkActionStatusCancelled, repositoryMonitorWorkActionStatusCancelled, task.Name, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
+				t.Fatal(err)
+			}
+			item := store.MonitorItem{LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued}
+			pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: repositoryMonitorRereviewHead}
+			if name, err := reconciler.repositoryMonitorInFlightReviewTask(ctx, monitor, &item, pr); err != nil || name != "" {
+				t.Fatalf("attach candidate = %q, err = %v, want none for halted command", name, err)
+			}
+			if !tracked {
+				item.LastReviewID, item.LastVerdict = "published-review", repositoryMonitorReviewVerdictPassed
+			}
+			seedRepositoryMonitorStandingReview(t, db, monitor, time.Now(), item)
+			startRepositoryMonitorReviewCommandAction(t, reconciler, monitor, "cmd-attached", task.Name)
+			if err := kube.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+				t.Fatal(err)
+			}
+			task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+			if err := kube.Status().Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if ingested, _, err := reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !ingested {
+				t.Fatalf("ingest = %v err = %v, want the attached action settled", ingested, err)
+			}
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-attached"); action.Status != repositoryMonitorWorkActionStatusCancelled {
+				t.Fatalf("attached action status = %s, want cancelled", action.Status)
+			}
+			if _, err := db.GetReviewRecord(ctx, monitor.Namespace, repositoryMonitorReviewRecordID(task)); !errorsIsStoreNotFound(err) {
+				t.Fatalf("stopped task review record lookup err = %v, want not found", err)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorFailedRereviewFindsPublishedReviewPastManyFailures(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -568,16 +615,19 @@ func TestRepositoryMonitorDetachedReviewReplaysSavedVerdict(t *testing.T) {
 	for _, scenario := range []struct {
 		name       string
 		recordAge  time.Duration
+		ttl        time.Duration
 		wantStatus string
 	}{
-		{name: "replace_expired", recordAge: time.Minute, wantStatus: repositoryMonitorWorkActionStatusSucceeded},
-		{name: "keep_newer", recordAge: 3 * time.Hour, wantStatus: repositoryMonitorWorkActionStatusBlocked},
+		{name: "replace_expired", recordAge: time.Minute, ttl: time.Hour, wantStatus: repositoryMonitorWorkActionStatusSucceeded},
+		{name: "keep_newer", recordAge: 3 * time.Hour, ttl: time.Hour, wantStatus: repositoryMonitorWorkActionStatusBlocked},
+		{name: "reject_expired_replacement", recordAge: 90 * time.Minute, ttl: time.Hour, wantStatus: repositoryMonitorWorkActionStatusBlocked},
+		{name: "keep_current", recordAge: time.Minute, ttl: 3 * time.Hour, wantStatus: repositoryMonitorWorkActionStatusBlocked},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := context.Background()
 			db := setupControllerSQLiteStore(t)
 			monitor := repositoryMonitorReviewIngestTestMonitor("rereview-saved")
-			monitor.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: time.Hour}
+			monitor.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: scenario.ttl}
 			reconciler := &RepositoryMonitorReconciler{Store: db}
 			task := repositoryMonitorReviewIngestTestTask("rereview-saved", monitor.Name, 7, repositoryMonitorRereviewHead)
 			commandID := "cmd-rereview-saved"
@@ -602,7 +652,16 @@ func TestRepositoryMonitorDetachedReviewReplaysSavedVerdict(t *testing.T) {
 				t.Fatalf("work action status = %s, want %s", action.Status, scenario.wantStatus)
 			}
 			if scenario.wantStatus == repositoryMonitorWorkActionStatusBlocked {
-				assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+				standing := assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+				if scenario.name == "keep_current" {
+					if fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, standing, standing.HeadSHA); err != nil || !fresh {
+						t.Fatalf("fresh = %v err = %v, want the unexpired standing review to be fresh", fresh, err)
+					}
+					monitor.Spec.Review.StaleReviewTTL.Duration = time.Hour
+				}
+				if fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, standing, standing.HeadSHA); err != nil || fresh {
+					t.Fatalf("fresh = %v err = %v, want the expired standing review to be stale", fresh, err)
+				}
 				return
 			}
 			updated, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
@@ -611,6 +670,9 @@ func TestRepositoryMonitorDetachedReviewReplaysSavedVerdict(t *testing.T) {
 			}
 			if updated.LastReviewID != record.ID || updated.LastVerdict != record.Verdict || updated.LastReviewedHeadSHA != record.HeadSHA {
 				t.Fatalf("item = review %q verdict %q reviewed %q, want the saved review applied", updated.LastReviewID, updated.LastVerdict, updated.LastReviewedHeadSHA)
+			}
+			if fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, updated, record.HeadSHA); err != nil || !fresh {
+				t.Fatalf("fresh = %v err = %v, want the applied review to be fresh", fresh, err)
 			}
 		})
 	}

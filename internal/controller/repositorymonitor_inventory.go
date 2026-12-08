@@ -442,6 +442,10 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
+		if taskName == "" {
+			skipped++
+			continue
+		}
 		if requestFresh && !taskCreatedAt.IsZero() {
 			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy, taskName, taskCreatedAt); err != nil {
 				return selected, createdTasks, skipped, err
@@ -686,11 +690,28 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		}
 		return "", false, err
 	}
+	if stopped, err := r.cancelRepositoryMonitorReviewTaskIfStopped(ctx, monitor, pr.Number); err != nil || stopped {
+		return "", false, err
+	}
 	if createdAt != nil {
 		*createdAt = time.Now().UTC()
 		repositoryMonitorNoteTaskCreatedAt(createdAt, task)
 	}
 	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+}
+
+func (r *RepositoryMonitorReconciler) cancelRepositoryMonitorReviewTaskIfStopped(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (bool, error) {
+	if r.Store == nil {
+		return false, nil
+	}
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(number, 10))
+	if errorsIsStoreNotFound(err) {
+		return false, nil
+	}
+	if err != nil || item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+		return false, err
+	}
+	return true, r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorPullRequestKind, number, repositoryMonitorIssueSkipStoppedByCommand)
 }
 
 func repositoryMonitorNoteTaskCreatedAt(createdAt *time.Time, task *corev1alpha1.Task) {
@@ -1324,6 +1345,19 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 	if existing == nil || strings.TrimSpace(existing.LastReviewedHeadSHA) == "" || existing.LastReviewedHeadSHA != headSHA {
 		return false, nil
 	}
+	standing, err := r.repositoryMonitorItemReviewRecord(ctx, monitor, existing)
+	if err != nil {
+		return false, err
+	}
+	if standing != nil {
+		if repositoryMonitorReviewRecordExpired(monitor, standing, time.Now()) {
+			return false, nil
+		}
+		if pending, err := r.repositoryMonitorExhaustivePassPending(ctx, monitor, standing); err != nil || pending {
+			return false, err
+		}
+		return r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, standing)
+	}
 	ttl := monitor.Spec.Review.StaleReviewTTL
 	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
 		Namespace:   monitor.Namespace,
@@ -1360,14 +1394,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 			return time.Since(record.CreatedAt) < ttl.Duration, nil
 		}
 	}
-	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, existing)
+	standing, err = r.repositoryMonitorStandingReviewRecord(ctx, monitor, existing)
 	if err != nil || standing == nil {
 		return false, err
 	}
 	if pending, err := r.repositoryMonitorExhaustivePassPending(ctx, monitor, standing); err != nil || pending {
 		return false, err
 	}
-	if repositoryMonitorStandingReviewExpired(monitor, standing, time.Now()) {
+	if repositoryMonitorReviewRecordExpired(monitor, standing, time.Now()) {
 		return false, nil
 	}
 	return r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, standing)

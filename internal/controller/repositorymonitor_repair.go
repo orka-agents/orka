@@ -208,16 +208,16 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 	}
 	switch command.Intent {
 	case repositoryMonitorCommandIntentStop:
+		item.RepairState = repositoryMonitorRepairPhaseFailed
+		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+			return true, 0, err
+		}
 		if err := r.cancelRepositoryMonitorTargetTasks(ctx, monitor, repositoryMonitorPullRequestKind, pr.Number, repositoryMonitorIssueSkipStoppedByCommand); err != nil {
 			return true, 0, err
 		}
 		stopActionID := store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentStop)
 		if _, err := r.Store.CancelWorkActions(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, repositoryMonitorIssueSkipStoppedByCommand, stopActionID); err != nil {
-			return true, 0, err
-		}
-		item.RepairState = repositoryMonitorRepairPhaseFailed
-		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
-		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 			return true, 0, err
 		}
 		if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item); err != nil {
@@ -288,7 +288,7 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 			return true, 0, err
 		}
 		taskName, created, err := r.createRepositoryMonitorReviewTask(ctx, monitor, run, owner, repository, token, pr)
-		if err != nil {
+		if err != nil || taskName == "" {
 			return true, 0, err
 		}
 		item.LastVerdict = repositoryMonitorRunPhaseQueued

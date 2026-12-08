@@ -178,8 +178,10 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 //nolint:gocyclo // Result validation, verdict downgrades, and durable review recording remain ordered.
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task) (bool, error) {
 	recordID := repositoryMonitorReviewRecordID(task)
-	if cancelled, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview); err != nil || cancelled {
+	if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview); err != nil {
 		return false, err
+	} else if halted || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return r.settleStoppedRepositoryMonitorReviewTask(ctx, monitor, item, task)
 	}
 	if err := validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, item.Number); err != nil {
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskMismatch, err.Error())
@@ -1045,6 +1047,9 @@ func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorReviewRecord(ctx co
 			return r.settleSupersededRepositoryMonitorReview(ctx, monitor, item, task, record)
 		}
 		if item.LastReviewID != record.ID {
+			if repositoryMonitorReviewRecordExpired(monitor, record, time.Now()) {
+				return r.settleSupersededRepositoryMonitorReview(ctx, monitor, item, task, record)
+			}
 			return r.finishRepositoryMonitorReviewIngestion(ctx, monitor, item, task, record)
 		}
 	}
@@ -1056,8 +1061,10 @@ func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorReviewRecord(ctx co
 }
 
 func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecord(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord, task *corev1alpha1.Task) (bool, error) {
-	if cancelled, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview); err != nil || cancelled {
+	if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview); err != nil {
 		return false, err
+	} else if halted || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return r.settleStoppedRepositoryMonitorReviewTask(ctx, monitor, item, task)
 	}
 	reason := ""
 	switch record.Verdict {
