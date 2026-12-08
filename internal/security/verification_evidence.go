@@ -1209,70 +1209,40 @@ func compoundHarnessDeterminesExitCode(command, harness string) bool {
 }
 
 func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) bool {
-	if depth > 2 {
+	if depth > 2 || commandHasUnquotedShellGroupOrNegation(command) {
 		return false
 	}
 	parts, ops := splitShellCommandSegmentsWithOps(command)
 	found := false
-	negatedGroupDepth := 0
 	for i, seg := range parts {
-		if shellSegmentStartsNegatedGroup(seg) {
-			negatedGroupDepth++
-		}
 		isTarget := false
 		if inner, ok := extractWrappedShellCommand(seg); ok {
 			isTarget = compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1)
 		} else {
 			isTarget = inferVerificationHarnessFromSimpleCommand(seg) == harness
 		}
-		if isTarget {
-			if negatedGroupDepth > 0 || shellSegmentHasLeadingNegation(seg) {
-				return false
-			}
-			found = true
-			for j := i; j < len(ops); j++ {
-				if ops[j] != "&&" {
-					return false
-				}
-			}
+		if !isTarget {
+			continue
 		}
-		if negatedGroupDepth > 0 {
-			negatedGroupDepth -= countShellGroupClosers(seg)
-			if negatedGroupDepth < 0 {
-				negatedGroupDepth = 0
+		found = true
+		for j := i; j < len(ops); j++ {
+			if ops[j] != "&&" {
+				return false
 			}
 		}
 	}
 	return found
 }
 
-func shellSegmentStartsNegatedGroup(segment string) bool {
-	sawNegation := false
-	for _, field := range splitShellTokens(strings.TrimSpace(segment)) {
-		if field == "!" {
-			sawNegation = true
-			continue
-		}
-		if strings.HasPrefix(field, "!(") || strings.HasPrefix(field, "!{") {
-			return true
-		}
-		if sawNegation {
-			return strings.HasPrefix(field, "(") || strings.HasPrefix(field, "{")
-		}
-		if isShellCommandPrefixToken(field) {
-			continue
-		}
-		return false
-	}
-	return false
+func isShellCommandPrefixToken(tok string) bool {
+	return tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok)
 }
 
-func countShellGroupClosers(segment string) int {
-	closers := 0
+func commandHasUnquotedShellGroupOrNegation(command string) bool {
 	var quote byte
 	escaped := false
-	for i := 0; i < len(segment); i++ {
-		ch := segment[i]
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
 		if escaped {
 			escaped = false
 			continue
@@ -1291,31 +1261,16 @@ func countShellGroupClosers(segment string) int {
 			quote = ch
 			continue
 		}
-		if ch == ')' || ch == '}' {
-			closers++
-		}
-	}
-	return closers
-}
-
-func isShellCommandPrefixToken(tok string) bool {
-	return tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok)
-}
-
-func shellSegmentHasLeadingNegation(segment string) bool {
-	for _, field := range splitShellTokens(strings.TrimSpace(segment)) {
-		tok := strings.TrimLeft(field, "({")
-		tok = strings.TrimRight(tok, ")}")
-		if tok == "" {
-			continue
-		}
-		if tok == "!" {
+		if ch == '(' || ch == ')' || ch == '{' || ch == '}' {
 			return true
 		}
-		if isShellCommandPrefixToken(tok) {
-			continue
+		if ch == '!' {
+			prevOK := i == 0 || command[i-1] == ' ' || command[i-1] == '\t' || command[i-1] == ';' || command[i-1] == '\n' || command[i-1] == '&' || command[i-1] == '|'
+			nextOK := i+1 < len(command) && (command[i+1] == ' ' || command[i+1] == '\t' || command[i+1] == '(' || command[i+1] == '{')
+			if prevOK && nextOK {
+				return true
+			}
 		}
-		return false
 	}
 	return false
 }

@@ -1614,6 +1614,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
+			name: "nested negated subshell group cargo failure before && helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "! ( ( true ) && cargo test --offline ) && exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
 			name: "cargo no-fail-fast target crash before summary followed by assertion failure is setup_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
