@@ -1207,7 +1207,15 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 	for i, seg := range parts {
 		isTarget := false
 		if inner, ok := extractWrappedShellCommand(seg); ok {
-			isTarget = compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1)
+			if depth >= 2 {
+				return false
+			}
+			if countHarnessInvocationsDepth(inner, harness, depth+1) > 0 {
+				if !compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1) {
+					return false
+				}
+				isTarget = true
+			}
 		} else {
 			isTarget = inferVerificationHarnessFromSimpleCommand(seg) == harness
 		}
