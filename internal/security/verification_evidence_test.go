@@ -742,6 +742,38 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "pytest test log line with skipped text does not poison passing summary",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_ok.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "Loaded 1 skipped in 0.01s\n.\n1 passed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json repeated package execution where second fails in TestMain is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./pkg/a; go test -json ./pkg/a",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestOK\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "non-terminal [truncated] line inside complete test output does not fail passing command",
+			input: VerificationExitInput{
+				Command:   "custom-check.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "banner\n[truncated]\nall assertions passed\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",

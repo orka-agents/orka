@@ -376,13 +376,10 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 		pkgTestsFailed: map[string]int{},
 		activePackages: map[string]int{},
 		activeTests:    map[string]int{},
+		truncated:      hasTruncatedVerificationLogMarker(stdout),
 	}
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "[truncated]" {
-			summary.truncated = true
-			continue
-		}
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
 			if !succeeded && looksLikeMissingDependencies(trimmed) {
 				summary.missingDeps = true
@@ -458,12 +455,16 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			}
 		} else if ev.Package != "" {
 			decrementActiveCount(summary.activePackages, ev.Package)
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
 		}
 	case "skip":
 		if ev.Test != "" {
 			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
 		} else if ev.Package != "" {
 			decrementActiveCount(summary.activePackages, ev.Package)
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
 		}
 	case "fail":
 		if ev.Test != "" {
@@ -483,6 +484,8 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			} else if summary.pkgTestsFailed[ev.Package] == 0 {
 				summary.pkgFailedNoTest = true
 			}
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
 		}
 	}
 }
@@ -843,49 +846,77 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
 	cleaned := strings.Trim(stripANSIEscapes(line), "= \t")
 	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
-	afterFields := strings.Fields(afterIn)
-	if !hasIn || len(afterFields) == 0 || !strings.HasSuffix(afterFields[0], "s") {
+	if !hasIn || !isPytestSummaryDuration(afterIn) {
 		return pytestSummaryCounts{}, false
 	}
 	var counts pytestSummaryCounts
 	matched := false
-	beforeLower := strings.ToLower(beforeIn)
-	if strings.Contains(beforeLower, "no tests ran") {
-		counts.noTestsRan = true
-		matched = true
-	}
-	fields := strings.Fields(beforeIn)
-	for i := 0; i+1 < len(fields); i++ {
-		n, err := strconv.Atoi(fields[i])
-		if err != nil {
+	for part := range strings.SplitSeq(beforeIn, ",") {
+		item := strings.TrimSpace(part)
+		if item == "" {
 			continue
 		}
-		label := strings.TrimRight(fields[i+1], ",.;")
-		switch label {
-		case "passed":
-			counts.passed += n
+		if strings.EqualFold(item, "no tests ran") {
+			counts.noTestsRan = true
 			matched = true
-		case "failed":
-			counts.failed += n
-			matched = true
-		case verificationPytestErrorLabel, "errors":
-			counts.errors += n
-			matched = true
-		case verificationPytestSkippedLabel:
-			counts.skipped += n
-			matched = true
-		case "xfailed":
-			counts.xfailed += n
-			matched = true
-		case "xpassed":
-			counts.xpassed += n
-			matched = true
-		case "deselected":
-			counts.deselected += n
-			matched = true
+			continue
 		}
+		fields := strings.Fields(item)
+		if len(fields) != 2 {
+			return pytestSummaryCounts{}, false
+		}
+		n, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return pytestSummaryCounts{}, false
+		}
+		if !applyPytestSummaryCount(&counts, strings.ToLower(fields[1]), n) {
+			return pytestSummaryCounts{}, false
+		}
+		matched = true
 	}
 	return counts, matched
+}
+
+func isPytestSummaryDuration(afterIn string) bool {
+	fields := strings.Fields(afterIn)
+	if len(fields) == 0 || !strings.HasSuffix(fields[0], "s") {
+		return false
+	}
+	secs := strings.TrimSuffix(fields[0], "s")
+	if _, err := strconv.ParseFloat(secs, 64); err != nil {
+		return false
+	}
+	if len(fields) == 1 {
+		return true
+	}
+	if len(fields) == 2 && strings.HasPrefix(fields[1], "(") && strings.HasSuffix(fields[1], ")") {
+		return true
+	}
+	return false
+}
+
+func applyPytestSummaryCount(counts *pytestSummaryCounts, label string, n int) bool {
+	switch label {
+	case "passed":
+		counts.passed += n
+	case "failed":
+		counts.failed += n
+	case verificationPytestErrorLabel, "errors":
+		counts.errors += n
+	case verificationPytestSkippedLabel:
+		counts.skipped += n
+	case "xfailed":
+		counts.xfailed += n
+	case "xpassed":
+		counts.xpassed += n
+	case "deselected":
+		counts.deselected += n
+	case "warning", "warnings", "rerun", "reruns":
+		return true
+	default:
+		return false
+	}
+	return true
 }
 
 func formatGoTestIdentity(pkg, testName string) string {
@@ -1206,12 +1237,11 @@ func isEnvAssignmentToken(token string) bool {
 }
 
 func hasTruncatedVerificationLogMarker(stdout string) bool {
-	for line := range strings.SplitSeq(stdout, "\n") {
-		if strings.TrimSpace(line) == "[truncated]" {
-			return true
-		}
+	trimmed := strings.TrimRight(stdout, "\r\n")
+	if trimmed == "[truncated]" {
+		return true
 	}
-	return false
+	return strings.HasSuffix(trimmed, "\n[truncated]")
 }
 
 func stripANSIEscapes(s string) string {
