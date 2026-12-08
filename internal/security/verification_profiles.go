@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	VerificationProfileGoV1 = "go-v1"
+	VerificationProfileGoV1        = "go-v1"
+	VerificationProfileGoEnvtestV1 = "go-envtest-v1"
 
 	VerificationProfileCatalogEnvVar = "ORKA_VERIFICATION_PROFILE_CATALOG"
-
 	maxVerificationProfileNameLength = 128
+	defaultVerificationPlatform      = "linux/amd64"
 )
 
 var verificationProfileNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
@@ -133,10 +134,23 @@ func BuiltinVerificationProfileTemplate(name, image string) (VerificationProfile
 			Backend:             VerificationBackendConfinedK8sJob,
 			Image:               image,
 			Command:             "go test -json -mod=vendor ./...",
-			Platform:            "linux/amd64",
+			Platform:            defaultVerificationPlatform,
 			SupportsCGO:         true,
 			RequiresOfflineDeps: true,
 			Capabilities:        []string{"offline", "go-test-json", "cgo", "race"},
+		})
+	case VerificationProfileGoEnvtestV1:
+		return normalizeVerificationProfile(VerificationProfile{
+			Name:                VerificationProfileGoEnvtestV1,
+			Language:            "go",
+			Harness:             PoCHarnessGoTest,
+			Backend:             VerificationBackendEnvtestK8sJob,
+			Image:               image,
+			Command:             "go test -json -mod=vendor ./...",
+			Platform:            defaultVerificationPlatform,
+			SupportsCGO:         true,
+			RequiresOfflineDeps: true,
+			Capabilities:        []string{"offline", "go-test-json", "cgo", "race", "envtest", "k8s-apiserver", "etcd"},
 		})
 	default:
 		return VerificationProfile{}, fmt.Errorf("unsupported built-in verification profile %q", name)
@@ -182,7 +196,7 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 		return VerificationProfile{}, fmt.Errorf("verification profile %q harness %q does not match detected command harness %q", entry.Name, entry.Harness, strings.Join(inferred, ","))
 	}
 	if entry.Platform == "" {
-		entry.Platform = "linux/amd64"
+		entry.Platform = defaultVerificationPlatform
 	}
 	if _, _, err := ParseVerificationPlatform(entry.Platform); err != nil {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q platform %q is invalid: %w", entry.Name, entry.Platform, err)

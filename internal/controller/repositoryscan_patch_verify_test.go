@@ -853,6 +853,26 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	}, catalog); !strings.Contains(conflictErr, "mutually exclusive") {
 		t.Fatalf("expected mutual exclusivity error, got %q", conflictErr)
 	}
+
+	envtestImage := "ghcr.io/orka-agents/orka/verify-go-envtest@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	envtestProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoEnvtestV1, envtestImage)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate(go-envtest-v1) failed: %v", err)
+	}
+	envtestCatalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile, envtestProfile})
+	if err != nil {
+		t.Fatalf("NewVerificationProfileCatalog(envtest) failed: %v", err)
+	}
+	envtestStep, errMsg := resolvePatchVerificationStepFromSpec(&corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile:               security.VerificationProfileGoEnvtestV1,
+		RequireFailBeforePass: true,
+	}, envtestCatalog)
+	if errMsg != "" {
+		t.Fatalf("unexpected error resolving go-envtest-v1: %s", errMsg)
+	}
+	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != security.VerificationProfileGoEnvtestV1 {
+		t.Fatalf("unexpected resolved envtest step: %+v", envtestStep)
+	}
 }
 
 func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t *testing.T) {
