@@ -125,22 +125,22 @@ func (c *checker) toolchain(rel string) string {
 }
 
 func (c *checker) images(rel, source string, reference func(string) string) {
-	if c.scanImages(rel, source, reference) == 0 {
+	if c.scanImages(rel, source, reference, false) == 0 {
 		c.missing(rel, "golang image")
 	}
 }
 
-func (c *checker) scanImages(rel, source string, reference func(string) string) int {
+func (c *checker) scanImages(rel, source string, reference func(string) string, sameDigest bool) int {
 	count := 0
 	for i, line := range c.lines(rel) {
-		if c.recordImage(rel, i+1, source, reference(line)) {
+		if c.recordImage(rel, i+1, source, reference(line), sameDigest) {
 			count++
 		}
 	}
 	return count
 }
 
-func (c *checker) recordImage(rel string, line int, source, ref string) bool {
+func (c *checker) recordImage(rel string, line int, source, ref string, sameDigest bool) bool {
 	match := golangImage.FindStringSubmatch(ref)
 	if match == nil {
 		return false
@@ -150,7 +150,7 @@ func (c *checker) recordImage(rel string, line int, source, ref string) bool {
 	if !sha256Digest.MatchString(digest) {
 		c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s %q is not pinned by @sha256 digest",
 			file, line, source, ref))
-	} else if tag != "" {
+	} else if sameDigest && tag != "" {
 		c.checkDigest(file, line, tag, digest)
 	}
 	version := tag
@@ -230,7 +230,7 @@ func TestScanDockerImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			if got := check.scanImages("Dockerfile", "golang image", dockerImage()); got != 1 {
+			if got := check.scanImages("Dockerfile", "golang image", dockerImage(), true); got != 1 {
 				t.Fatalf("found %d Go images, want 1", got)
 			}
 			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion {
@@ -240,6 +240,26 @@ func TestScanDockerImages(t *testing.T) {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
 		})
+	}
+}
+
+func TestDocumentedDigestMayLag(t *testing.T) {
+	root := t.TempDir()
+	image := "golang:1.27.4-bookworm@sha256:"
+	files := map[string]string{
+		"Dockerfile": "FROM " + image + strings.Repeat("b", 64) + "\n",
+		"README.md":  "| Go builder | `" + image + strings.Repeat("a", 64) + "` |\n",
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := &checker{root: root}
+	check.images("README.md", "documented Go builder", documentedImage)
+	check.scanImages("Dockerfile", "golang image", dockerImage(), true)
+	if len(check.problems) != 0 {
+		t.Errorf("a Dockerfile digest refresh must not need a README edit: %v", check.problems)
 	}
 }
 
@@ -280,7 +300,7 @@ func TestSameTagNeedsSameDigest(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			check.scanImages("Dockerfile", "golang image", dockerImage())
+			check.scanImages("Dockerfile", "golang image", dockerImage(), true)
 			if len(check.problems) != test.wantProblems {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
@@ -363,7 +383,7 @@ func (c *checker) dockerfiles() {
 	}
 	images := 0
 	for _, rel := range found {
-		images += c.scanImages(rel, "golang image", dockerImage())
+		images += c.scanImages(rel, "golang image", dockerImage(), true)
 	}
 	if images == 0 {
 		c.missing(".", "golang image in any Dockerfile")
