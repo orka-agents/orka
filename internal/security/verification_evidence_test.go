@@ -1423,6 +1423,28 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 			wantIdentity:       "parser::tests::handles_embedded_failures",
 		},
+		{
+			name: "cargo merged rustdoc terminated by signal is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --doc",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest src/lib.rs - merged_crash (line 3) ... FAILED\n\nfailures:\n---- src/lib.rs - merged_crash (line 3) stdout ----\nTest executable failed (terminated by signal).\n\nfailures:\n    src/lib.rs - merged_crash (line 3)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: doctest failed, to rerun pass `--doc`\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo show-output passing lib test followed by empty doctest suite passes",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -- --show-output",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest auth::tests::ok ... ok\n\nsuccesses:\n\n---- auth::tests::ok stdout ----\nhello\n\nsuccesses:\n    auth::tests::ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {

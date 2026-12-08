@@ -1450,8 +1450,8 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	}
 	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		isFailureListTrailer := trimmed == "failures:" && isCargoFailureListTrailer(cleaned, i)
-		state.observeLine(trimmed, i == lastSummaryIdx, isFailureListTrailer)
+		isSectionListTrailer := (trimmed == "failures:" || trimmed == "successes:") && isCargoFailureListTrailer(cleaned, i)
+		state.observeLine(trimmed, i == lastSummaryIdx, isSectionListTrailer)
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1732,7 +1732,8 @@ func isCargoDocTestSetupFailureLine(trimmed string) bool {
 		strings.HasPrefix(trimmed, "Couldn't create directory for doctest executables:") {
 		return true
 	}
-	if strings.HasPrefix(trimmed, "Test executable failed (") && strings.Contains(trimmed, "signal:") {
+	if strings.HasPrefix(trimmed, "Test executable failed (") &&
+		(strings.Contains(trimmed, "signal:") || strings.Contains(trimmed, "terminated by signal")) {
 		return true
 	}
 	return false
