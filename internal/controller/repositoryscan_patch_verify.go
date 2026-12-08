@@ -782,7 +782,14 @@ func (r *RepositoryScanReconciler) basePhaseTriggeredAssertion(
 	if execErr != nil {
 		return false, execErr
 	}
-	return executed && pocExitCodeMatches(exitCode, plan.harness, plan.expectedBaseExitCode), nil
+	harness := strings.ToLower(strings.TrimSpace(plan.harness))
+	if harness == "" {
+		harness = security.InferVerificationHarnessFromCommand(plan.command)
+	}
+	if harness == security.PoCHarnessCargoTest && !baseAssessment.ValidAssertionProof {
+		return false, nil
+	}
+	return executed && pocExitCodeMatches(exitCode, harness, plan.expectedBaseExitCode), nil
 }
 
 func (r *RepositoryScanReconciler) verifyPatchedPoCExecution(
