@@ -29,7 +29,7 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contents := string(data)
+	contents := strings.ReplaceAll(string(data), "\r\n", "\n")
 	if !goBuilderImage.MatchString(contents) {
 		t.Errorf("Dockerfile has no digest-pinned golang:<version>-bookworm service-builder stage")
 	}
