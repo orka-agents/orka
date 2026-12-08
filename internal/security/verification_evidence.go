@@ -1114,17 +1114,7 @@ func collectVerificationHarnesses(command string, depth int, seen map[string]str
 }
 
 func extractWrappedShellCommand(segment string) (string, bool) {
-	tokens := splitShellTokens(segment)
-	idx := 0
-	for idx < len(tokens) {
-		tok := tokens[idx]
-		if isShellCommandPrefixToken(tok) {
-			idx++
-			continue
-		}
-		break
-	}
-	tokens = tokens[idx:]
+	tokens := skipShellCommandPrefixes(splitShellTokens(segment), false)
 	if len(tokens) < 3 {
 		return "", false
 	}
@@ -1234,8 +1224,75 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 	return found
 }
 
-func isShellCommandPrefixToken(tok string) bool {
-	return tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok)
+func skipShellCommandPrefixes(fields []string, allowGroupAndNegation bool) []string {
+	idx := 0
+	for idx < len(fields) {
+		tok := fields[idx]
+		if allowGroupAndNegation {
+			tok = strings.TrimLeft(tok, "({")
+			tok = strings.TrimRight(tok, ")}")
+			if tok == "" {
+				idx++
+				continue
+			}
+			fields[idx] = tok
+			if tok == "!" {
+				idx++
+				continue
+			}
+		}
+		base := commandBaseName(tok)
+		if base == "env" {
+			idx = skipEnvWrapperArgs(fields, idx+1)
+			continue
+		}
+		if tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		break
+	}
+	return fields[idx:]
+}
+
+func skipEnvWrapperArgs(fields []string, idx int) int {
+	for idx < len(fields) {
+		tok := fields[idx]
+		if tok == "--" {
+			return idx + 1
+		}
+		if isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			return idx
+		}
+		switch tok {
+		case "-u", "--unset", "-C", "--chdir", "-S", "--split-string", "--block-signal", "--default-signal", "--ignore-signal":
+			if idx+1 < len(fields) {
+				idx += 2
+				continue
+			}
+			return len(fields)
+		default:
+			idx++
+		}
+	}
+	return idx
+}
+
+func commandHasNonShortCircuitShellOperators(command string) bool {
+	if commandHasUnquotedShellGroupOrNegation(command) {
+		return true
+	}
+	_, ops := splitShellCommandSegmentsWithOps(command)
+	for _, op := range ops {
+		if op != "&&" {
+			return true
+		}
+	}
+	return false
 }
 
 func commandHasUnquotedShellGroupOrNegation(command string) bool {
@@ -1336,23 +1393,7 @@ func splitShellCommandSegments(command string) []string {
 }
 
 func inferVerificationHarnessFromSimpleCommand(segment string) string {
-	fields := splitShellTokens(strings.TrimSpace(segment))
-	idx := 0
-	for idx < len(fields) {
-		tok := strings.TrimLeft(fields[idx], "({")
-		tok = strings.TrimRight(tok, ")}")
-		if tok == "" {
-			idx++
-			continue
-		}
-		fields[idx] = tok
-		if isShellCommandPrefixToken(tok) || tok == "!" {
-			idx++
-			continue
-		}
-		break
-	}
-	fields = fields[idx:]
+	fields := skipShellCommandPrefixes(splitShellTokens(strings.TrimSpace(segment)), true)
 	if len(fields) == 0 {
 		return ""
 	}
@@ -1804,8 +1845,14 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 			}, true
 		}
 		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
-		if validProof && countCargoTestInvocations(command) > 0 && !compoundHarnessDeterminesExitCode(command, PoCHarnessCargoTest) {
-			validProof = false
+		if validProof && strings.TrimSpace(command) != "" {
+			if countCargoTestInvocations(command) > 0 {
+				if !compoundHarnessDeterminesExitCode(command, PoCHarnessCargoTest) {
+					validProof = false
+				}
+			} else if commandHasNonShortCircuitShellOperators(command) {
+				validProof = false
+			}
 		}
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
