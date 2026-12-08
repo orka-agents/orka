@@ -1297,6 +1297,28 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassTimeout,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo ANSI colored compile failure after passing suite is build_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline --color=always -p broken || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\x1b[1m\x1b[31merror\x1b[0m: could not compile `broken` (lib test) due to 1 previous error\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo passing suite followed by unexpected CLI argument error is setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline --orka-invalid-option || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: unexpected argument '--orka-invalid-option' found\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {

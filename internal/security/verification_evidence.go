@@ -1436,7 +1436,7 @@ type cargoTestScanState struct {
 func scanCargoTestOutput(stdout string) cargoTestScanState {
 	var state cargoTestScanState
 	for line := range strings.SplitSeq(stdout, "\n") {
-		state.observeLine(strings.TrimSpace(line))
+		state.observeLine(strings.TrimSpace(stripANSIEscapes(line)))
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1475,12 +1475,12 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 		}
 		if isCargoBuildFailureLine(trimmed) {
 			s.buildFailed = true
-		}
-		if isCargoSetupFailureLine(trimmed) {
+		} else if isCargoSetupFailureLine(trimmed) {
 			s.setupFailed = true
-		}
-		if isCargoAbnormalExitLine(trimmed) {
+		} else if isCargoAbnormalExitLine(trimmed) {
 			s.sawAbnormalProcessExit = true
+		} else if strings.HasPrefix(trimmed, "error:") && !s.activeSuiteRunning {
+			s.setupFailed = true
 		}
 	} else if s.inDocTestFailureSection {
 		if isCargoBuildFailureLine(trimmed) {
