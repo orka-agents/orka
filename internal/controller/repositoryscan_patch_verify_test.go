@@ -1184,4 +1184,62 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	if !triggered {
 		t.Fatalf("expected harness=sh PoC with cargo test || exit 42 to remain accepted, assessment=%+v", cargoShellAssessment)
 	}
+
+	goBuildFailPlan := patchVerificationStep{
+		harness:              security.PoCHarnessShell,
+		image:                testPatchVerificationImage,
+		command:              "go test ./... || exit 42",
+		fromPoC:              true,
+		expectedBaseExitCode: 42,
+	}
+	goBuildFailTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhaseBase, baseSHA, goBuildFailPlan.image, goBuildFailPlan.command, time.Minute, false)
+	goBuildFailTask.UID = types.UID("uid-base-go-shell-build-fail")
+	goBuildFailTask.Status = corev1alpha1.TaskStatus{
+		Phase:     corev1alpha1.TaskPhaseFailed,
+		JobName:   goBuildFailTask.Name + "-job",
+		JobUID:    "job-uid-base-go-shell-build-fail",
+		ResultRef: &corev1alpha1.ResultReference{Available: true},
+	}
+	goZeroTestsTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhasePatched, baseSHA, goBuildFailPlan.image, "go test ./... -run TestMissing", time.Minute, true)
+	goZeroTestsTask.UID = types.UID("uid-patched-go-shell-zero-tests")
+	goZeroTestsTask.Status = corev1alpha1.TaskStatus{
+		Phase:     corev1alpha1.TaskPhaseSucceeded,
+		ResultRef: &corev1alpha1.ResultReference{Available: true},
+	}
+	k8sClient3 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cargoShellScan, goBuildFailTask, goZeroTestsTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient3, goBuildFailTask, testPoCVerifyPodSpec(goBuildFailTask), goBuildFailTask.Name+"-pod", 42, "Error")
+	reconciler3 := &RepositoryScanReconciler{
+		Client:    k8sClient3,
+		APIReader: k8sClient3,
+		Scheme:    scheme,
+		ResultStore: &stubPoCResultStore{
+			results: map[string][]byte{
+				goBuildFailTask.Name: []byte("FAIL\texample.com/pkg [build failed]\n"),
+				goZeroTestsTask.Name: []byte("ok  \texample.com/pkg\t0.001s [no tests to run]\n"),
+			},
+		},
+	}
+	_, goBuildFailAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goBuildFailTask, patchVerifyPhaseBase, baseSHA, goBuildFailPlan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase(go build fail) error = %v", err)
+	}
+	if goBuildFailAssessment.Classification != security.VerificationFailureClassBuildFailed {
+		t.Fatalf("go build fail classification = %q, want %q", goBuildFailAssessment.Classification, security.VerificationFailureClassBuildFailed)
+	}
+	triggered, err = reconciler3.basePhaseTriggeredAssertion(ctx, goBuildFailTask, goBuildFailPlan, goBuildFailAssessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion(go build fail) error = %v", err)
+	}
+	if triggered {
+		t.Fatal("expected shell PoC go test build failure to be rejected")
+	}
+	goZeroTestsPlan := goBuildFailPlan
+	goZeroTestsPlan.command = "go test ./... -run TestMissing"
+	_, goZeroTestsAssessment, err := reconciler3.assessPatchVerifyTaskPhase(ctx, cargoShellScan, goZeroTestsTask, patchVerifyPhasePatched, baseSHA, goZeroTestsPlan)
+	if err != nil {
+		t.Fatalf("assessPatchVerifyTaskPhase(go zero tests) error = %v", err)
+	}
+	if goZeroTestsAssessment.Classification != security.VerificationFailureClassZeroTests {
+		t.Fatalf("go zero tests classification = %q, want %q", goZeroTestsAssessment.Classification, security.VerificationFailureClassZeroTests)
+	}
 }

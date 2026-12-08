@@ -199,8 +199,12 @@ func (r *RepositoryScanReconciler) assessPatchVerifyTaskPhase(
 		}
 		stdout = string(raw)
 	}
+	classificationHarness := strings.TrimSpace(plan.harness)
+	if strings.EqualFold(classificationHarness, security.PoCHarnessShell) {
+		classificationHarness = ""
+	}
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
-		Harness:           plan.harness,
+		Harness:           classificationHarness,
 		Command:           plan.command,
 		Succeeded:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded,
 		Cancelled:         task != nil && task.Status.Phase == corev1alpha1.TaskPhaseCancelled,

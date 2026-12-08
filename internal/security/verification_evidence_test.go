@@ -1706,6 +1706,62 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassSetupFailed,
 			wantAssertionProof: false,
 		},
+		{
+			name: "shell harness still infers go test build failure",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessShell,
+				Command:  "go test ./... || exit 42",
+				ExitCode: intPtr(42),
+				Stdout:   "FAIL\texample.com/pkg [build failed]\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "shell harness still infers go test zero tests on success",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessShell,
+				Command:   "go test ./... -run TestMissing",
+				Succeeded: true,
+				Stdout:    "ok  \texample.com/pkg\t0.001s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "shell harness still infers cargo test compile failure",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessShell,
+				Command:  "cargo test --offline || exit 42",
+				ExitCode: intPtr(42),
+				Stdout:   "error[E0425]: cannot find value `x` in this scope\nerror: could not compile `demo` (lib test) due to 1 previous error\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "shell harness preserves cargo assertion failure classification for custom exit code",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessShell,
+				Command:  "cargo test --offline || exit 42",
+				ExitCode: intPtr(42),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "shell harness still infers cargo zero tests on success",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessShell,
+				Command:   "cargo test --offline -- --exact benign_control",
+				Succeeded: true,
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {

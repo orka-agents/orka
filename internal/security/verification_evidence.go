@@ -1001,7 +1001,7 @@ func formatGoTestIdentity(pkg, testName string) string {
 
 func resolveVerificationHarnesses(input VerificationExitInput) []string {
 	harness := strings.ToLower(strings.TrimSpace(input.Harness))
-	if harness != "" {
+	if harness != "" && harness != PoCHarnessShell {
 		return []string{harness}
 	}
 	return inferVerificationHarnessesFromCommand(input.Command)
