@@ -22,12 +22,15 @@ const (
 	repositoryMonitorIssueStatusCreateOperation = "create_comment"
 	repositoryMonitorIssueStatusCommentReason   = "issue_status_comment"
 	repositoryMonitorMutationHistoryLimit       = 100
+	repositoryMonitorMutationHistoryMaxPages    = 10
 
 	repositoryMonitorGraphQLThreadVariable = "thread"
 	repositoryMonitorGraphQLBeforeVariable = "before"
 )
 
 var errRepositoryMonitorMutationInFlight = errors.New("GitHub mutation is still in flight")
+
+var errRepositoryMonitorMutationHistoryTruncated = errors.New("GitHub mutation history reached its page limit before every create was checked")
 
 var errRepositoryMonitorMarkerLookupTruncated = errors.New("GitHub comment lookup reached its page limit before the marker was found")
 

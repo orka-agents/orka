@@ -2745,31 +2745,41 @@ func repositoryMonitorIssueStatusMarker(monitorNamespace, monitorName string, is
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusCreateHistory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64) ([]store.GitHubMutationRecord, *store.GitHubMutationRecord, error) {
-	records, _, err := r.Store.ListGitHubMutationRecords(ctx, store.GitHubMutationRecordFilter{
-		Namespace:    monitor.Namespace,
-		MonitorName:  monitor.Name,
-		Operation:    repositoryMonitorIssueStatusCreateOperation,
-		TargetKind:   repositoryMonitorIssueKind,
-		TargetNumber: issueNumber,
-		Limit:        repositoryMonitorMutationHistoryLimit,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
 	var unsettled []store.GitHubMutationRecord
 	var recovered *store.GitHubMutationRecord
-	for i := range records {
-		if records[i].Reason != repositoryMonitorIssueStatusCommentReason {
-			continue
+	cursor := ""
+	for page := 0; ; page++ {
+		if page >= repositoryMonitorMutationHistoryMaxPages {
+			return nil, nil, errRepositoryMonitorMutationHistoryTruncated
 		}
-		switch {
-		case records[i].Status != repositoryMonitorRunPhaseSucceeded:
-			unsettled = append(unsettled, records[i])
-		case recovered == nil && repositoryMonitorUsableCommentID(records[i].ExternalID):
-			recovered = &records[i]
+		records, next, err := r.Store.ListGitHubMutationRecords(ctx, store.GitHubMutationRecordFilter{
+			Namespace:    monitor.Namespace,
+			MonitorName:  monitor.Name,
+			Operation:    repositoryMonitorIssueStatusCreateOperation,
+			TargetKind:   repositoryMonitorIssueKind,
+			TargetNumber: issueNumber,
+			Limit:        repositoryMonitorMutationHistoryLimit,
+			Cursor:       cursor,
+		})
+		if err != nil {
+			return nil, nil, err
 		}
+		for i := range records {
+			if records[i].Reason != repositoryMonitorIssueStatusCommentReason {
+				continue
+			}
+			switch {
+			case records[i].Status != repositoryMonitorRunPhaseSucceeded:
+				unsettled = append(unsettled, records[i])
+			case recovered == nil && repositoryMonitorUsableCommentID(records[i].ExternalID):
+				recovered = &records[i]
+			}
+		}
+		if next == "" {
+			return unsettled, recovered, nil
+		}
+		cursor = next
 	}
-	return unsettled, recovered, nil
 }
 
 func repositoryMonitorUsableCommentID(id string) bool {

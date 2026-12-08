@@ -564,6 +564,54 @@ func TestRepositoryMonitorStatusCommentIgnoresAskReplyMutations(t *testing.T) {
 	}
 }
 
+type endlessHistoryStore struct {
+	store.RepositoryMonitorStore
+	calls int
+}
+
+func (s *endlessHistoryStore) ListGitHubMutationRecords(_ context.Context, _ store.GitHubMutationRecordFilter) ([]store.GitHubMutationRecord, string, error) {
+	s.calls++
+	return nil, "more", nil
+}
+
+func TestRepositoryMonitorStatusCommentFindsCreateBehindAFullPageOfAskReplies(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "behind-ask-replies")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	record.ID = "implementation-44"
+	status := abandonedMutation("ghmut-status-create", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseSucceeded, item)
+	status.ExternalID, status.GitHubURL = "5005", "https://github.com/orka-agents/orka/issues/44#issuecomment-5005"
+	status.CreatedAt = time.Now().Add(-48 * time.Hour)
+	f.seedMutation(t, status)
+	for i := range repositoryMonitorMutationHistoryLimit + 1 {
+		ask := abandonedMutation("ghmut-ask-"+strconv.Itoa(i), repositoryMonitorAskReplyOperation, repositoryMonitorRunPhaseSucceeded, item)
+		ask.Reason, ask.ExternalID = repositoryMonitorAskReplyReason, strconv.Itoa(1000+i)
+		ask.CreatedAt = time.Now().Add(-time.Duration(i) * time.Minute)
+		f.seedMutation(t, ask)
+	}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.posts != 0 || len(f.github.patchPaths) != 1 || !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/5005") {
+		t.Fatalf("posts = %d, patched %v, want the status comment 5005 patched and nothing posted", f.github.posts, f.github.patchPaths)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentFailsClosedWhenHistoryIsTooLong(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "history-too-long")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	endless := &endlessHistoryStore{RepositoryMonitorStore: f.db}
+	f.reconciler.Store = endless
+
+	err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
+	if !errors.Is(err, errRepositoryMonitorMutationHistoryTruncated) {
+		t.Fatalf("upsert error = %v, want a truncated history error", err)
+	}
+	if f.github.posts != 0 || endless.calls != repositoryMonitorMutationHistoryMaxPages {
+		t.Fatalf("posts = %d, history pages read = %d, want 0 and %d", f.github.posts, endless.calls, repositoryMonitorMutationHistoryMaxPages)
+	}
+}
+
 func TestRepositoryMonitorStatusCommentRecoveredDeletedCommentIsRecreatedOnce(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "recovered-deleted")
 	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
