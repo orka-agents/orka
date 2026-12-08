@@ -53,6 +53,13 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{unsupported}); err == nil {
 		t.Fatal("expected unsupported disposable_remote_vm backend to be rejected")
 	}
+	for _, badName := range []string{"go_v1", "-go", strings.Repeat("a", 129)} {
+		invalidName := goProfile
+		invalidName.Name = badName
+		if _, err := NewVerificationProfileCatalog([]VerificationProfile{invalidName}); err == nil {
+			t.Fatalf("expected invalid profile name %q to be rejected", badName)
+		}
+	}
 }
 
 func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
