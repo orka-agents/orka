@@ -323,6 +323,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 	var decoded struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
@@ -330,7 +331,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 		return fmt.Errorf("failed to parse GitHub GraphQL response: %w", err)
 	}
 	if len(decoded.Errors) > 0 {
-		return fmt.Errorf("GitHub GraphQL error: %s", decoded.Errors[0].Message)
+		return &repositoryMonitorGraphQLError{Type: decoded.Errors[0].Type, Message: decoded.Errors[0].Message}
 	}
 	return json.Unmarshal(decoded.Data, out)
 }

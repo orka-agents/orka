@@ -429,6 +429,21 @@ func TestRepositoryMonitorGraphQLRateLimitEnvelopeStaysRateLimited(t *testing.T)
 	})
 }
 
+func TestRepositoryMonitorLookupErrorsOnlyClassifyRateLimitFromGraphQLEnvelope(t *testing.T) {
+	notFound := fmt.Errorf("GitHub issue %s/%s#%d was not found", "acme", "abuse-reports", 7)
+	if got := repositoryMonitorRunFailureState(repositoryMonitorSafeLookupError(notFound)); got != repositoryMonitorRunFailurePermanent {
+		t.Fatalf("failure state for a missing issue in a repository named abuse-reports = %q, want permanent", got)
+	}
+	typed := repositoryMonitorSafeLookupError(&repositoryMonitorGraphQLError{Type: "RATE_LIMITED", Message: "something " + mutationRecoverySentinel})
+	if got := repositoryMonitorRunFailureState(typed); got != "github_rate_limited" || strings.Contains(typed.Error(), mutationRecoverySentinel) {
+		t.Fatalf("typed rate-limit envelope = (%q, %v), want github_rate_limited without upstream detail", got, typed)
+	}
+	other := repositoryMonitorSafeLookupError(&repositoryMonitorGraphQLError{Type: "NOT_FOUND", Message: "Could not resolve to an Issue"})
+	if got := repositoryMonitorRunFailureState(other); got != repositoryMonitorRunFailurePermanent {
+		t.Fatalf("failure state for a non-rate-limit envelope = %q, want permanent", got)
+	}
+}
+
 func TestRepositoryMonitorStatusCommentUpdateRedoesWithoutLookup(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "update-redo")
 	item, record, mutationID := issueStatusRecoveryInputs(f, "update_comment")

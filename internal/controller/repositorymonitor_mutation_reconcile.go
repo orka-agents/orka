@@ -135,6 +135,19 @@ type repositoryMonitorRecreateStatusCommentKey struct{}
 
 var errRepositoryMonitorLookupTransient = errors.New("GitHub marker lookup failed transiently")
 
+type repositoryMonitorGraphQLError struct {
+	Type    string
+	Message string
+}
+
+func (e *repositoryMonitorGraphQLError) Error() string {
+	return fmt.Sprintf("GitHub GraphQL error: %s", e.Message)
+}
+
+func (e *repositoryMonitorGraphQLError) rateLimited() bool {
+	return e.Type == "RATE_LIMITED" || repositoryMonitorGitHubErrorLooksRateLimited(e.Message)
+}
+
 type repositoryMonitorSafeLookupFailure struct {
 	message   string
 	transient bool
@@ -157,7 +170,7 @@ func repositoryMonitorSafeLookupError(err error) error {
 		}
 		return safe
 	}
-	if repositoryMonitorGitHubErrorLooksRateLimited(err.Error()) {
+	if gqlErr, ok := errors.AsType[*repositoryMonitorGraphQLError](err); ok && gqlErr.rateLimited() {
 		return &repositoryMonitorGitHubAPIError{Operation: "marker lookup", StatusCode: http.StatusTooManyRequests}
 	}
 	return &repositoryMonitorSafeLookupFailure{
