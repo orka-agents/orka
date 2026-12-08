@@ -104,6 +104,7 @@ const (
 	AnnotationDependencyBundleDigest          = "orka.ai/dependency-bundle-digest"
 	AnnotationDependencyBundleEcosystem       = "orka.ai/dependency-bundle-ecosystem"
 	AnnotationDependencyResolverMirrorURL     = "orka.ai/dependency-resolver-mirror-url"
+	AnnotationVerificationBackend             = "orka.ai/verification-backend"
 	AnnotationAgentReadOnly                   = "orka.ai/agent-read-only"
 	AnnotationAgentRuntimeAuthOnly            = "orka.ai/agent-runtime-auth-only"
 	AnnotationSecurityReviewAttempt           = "orka.ai/security-review-attempt"

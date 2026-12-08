@@ -870,4 +870,34 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	if envtestStep.backend != security.VerificationBackendEnvtestK8sJob || envtestStep.image != envtestImage || envtestStep.profile != security.VerificationProfileGoEnvtestV1 {
 		t.Fatalf("unexpected resolved envtest step: %+v", envtestStep)
 	}
+
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	envtestScan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-envtest", Namespace: "default", UID: types.UID("scan-envtest-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(envtestScan).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-envtest", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-envtest", ScanRunID: "run-envtest"}
+	envtestTask, problem, err := reconciler.ensurePatchVerifyTaskWithPlan(context.Background(), envtestScan, patchTask, finding, patchVerifyPhasePatched, strings.Repeat("b", 40), envtestStep.command, envtestStep, true)
+	if err != nil || problem != "" {
+		t.Fatalf("ensurePatchVerifyTaskWithBundle(envtest) failed: problem=%q err=%v", problem, err)
+	}
+	if envtestTask.Annotations[labels.AnnotationVerificationBackend] != security.VerificationBackendEnvtestK8sJob {
+		t.Fatalf("expected envtest backend annotation, got %#v", envtestTask.Annotations)
+	}
+	envtestTask.UID = types.UID("envtest-task-uid")
+	jb := NewJobBuilder(k8sClient)
+	envtestJob, err := jb.Build(context.Background(), envtestTask, nil, nil)
+	if err != nil {
+		t.Fatalf("JobBuilder.Build(envtest) failed: %v", err)
+	}
+	workerArgs := envtestJob.Spec.Template.Spec.Containers[0].Args
+	if len(workerArgs) == 0 || workerArgs[0] != repositoryMonitorValidationLoopbackSandboxWorkerMode {
+		t.Fatalf("expected envtest patch-verify Job to use loopback sandbox mode %q, got %#v", repositoryMonitorValidationLoopbackSandboxWorkerMode, workerArgs)
+	}
 }

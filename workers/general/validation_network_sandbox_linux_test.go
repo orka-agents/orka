@@ -11,6 +11,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -19,7 +20,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const validationNetworkSandboxSocketProbeEnv = "ORKA_VALIDATION_SOCKET_PROBE"
+const (
+	validationNetworkSandboxSocketProbeEnv  = "ORKA_VALIDATION_SOCKET_PROBE"
+	validationLoopbackSandboxSocketProbeEnv = "ORKA_VALIDATION_LOOPBACK_PROBE"
+)
 
 func TestValidationNetworkSandboxAllowsOnlyUnixSockets(t *testing.T) {
 	if os.Getenv(validationNetworkSandboxSocketProbeEnv) == "1" {
@@ -80,6 +84,65 @@ func runValidationNetworkSandboxSocketProbe() error {
 		}
 		if !errors.Is(err, unix.ENETUNREACH) {
 			return fmt.Errorf("network-capable socketpair family %d error = %w, want ENETUNREACH", family, err)
+		}
+	}
+	return nil
+}
+
+func TestValidationLoopbackSandboxAllowsLoopbackTCPAndBlocksOtherFamilies(t *testing.T) {
+	if os.Getenv(validationLoopbackSandboxSocketProbeEnv) == "1" {
+		runtime.LockOSThread()
+		if err := runValidationLoopbackSandboxSocketProbe(); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve loopback socket sandbox probe executable: %v", err)
+	}
+	command := exec.Command(executable, "-test.run=^TestValidationLoopbackSandboxAllowsLoopbackTCPAndBlocksOtherFamilies$")
+	command.Env = append(os.Environ(), validationLoopbackSandboxSocketProbeEnv+"=1")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("validation loopback sandbox probe failed: %v\n%s", err, output)
+	}
+}
+
+func runValidationLoopbackSandboxSocketProbe() error {
+	if err := installValidationLoopbackSandbox(); err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("listen on loopback tcp failed: %w", err)
+	}
+	defer func() { _ = ln.Close() }()
+	accepted := make(chan error, 1)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr == nil {
+			_ = conn.Close()
+		}
+		accepted <- acceptErr
+	}()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		return fmt.Errorf("dial loopback tcp failed: %w", err)
+	}
+	_ = conn.Close()
+	if err := <-accepted; err != nil {
+		return fmt.Errorf("accept loopback tcp failed: %w", err)
+	}
+	for _, family := range []int{unix.AF_NETLINK, unix.AF_VSOCK, unix.AF_TIPC} {
+		socket, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err == nil {
+			_ = unix.Close(socket)
+			return fmt.Errorf("disallowed socket family %d was allowed in loopback sandbox", family)
+		}
+		if !errors.Is(err, unix.ENETUNREACH) {
+			return fmt.Errorf("disallowed socket family %d error = %w, want ENETUNREACH", family, err)
 		}
 	}
 	return nil
