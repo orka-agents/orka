@@ -249,11 +249,13 @@ func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(
 	for _, tc := range []struct {
 		name     string
 		manifest string
+		wantMsg  string
 	}{
-		{"single-line escaping member", "[workspace]\nmembers = [\"../outside\"]\n"},
-		{"multiline triple-double escaping member", "[workspace]\nmembers = [\"\"\"\n../outside\"\"\"]\n"},
-		{"multiline triple-single absolute member", "[workspace]\nmembers = ['''\n/etc/outside''']\n"},
-		{"double-slash absolute member", "[workspace]\nmembers = [\"//workspace/shared\"]\n"},
+		{"single-line escaping member", "[workspace]\nmembers = [\"../outside\"]\n", "escaping workspace member or path reference in Cargo.toml is disallowed"},
+		{"multiline triple-double escaping member", "[workspace]\nmembers = [\"\"\"\n../outside\"\"\"]\n", "multiline string literals in Cargo.toml are disallowed"},
+		{"multiline hash-prefixed escaping member", "[workspace]\nmembers = [\"\"\"\n#ignored/../../outside\"\"\"]\n", "multiline string literals in Cargo.toml are disallowed"},
+		{"multiline triple-single absolute member", "[workspace]\nmembers = ['''\n/etc/outside''']\n", "multiline string literals in Cargo.toml are disallowed"},
+		{"double-slash absolute member", "[workspace]\nmembers = [\"//workspace/shared\"]\n", "escaping workspace member or path reference in Cargo.toml is disallowed"},
 	} {
 		escapeMemberDir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.toml"), []byte(tc.manifest), 0o644); err != nil {
@@ -268,7 +270,7 @@ func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(
 		if escapeMemberErr == nil {
 			t.Fatalf("expected resolver script to reject %s, got success:\n%s", tc.name, string(escapeMemberOut))
 		}
-		if !strings.Contains(string(escapeMemberOut), "escaping workspace member or path reference in Cargo.toml is disallowed") {
+		if !strings.Contains(string(escapeMemberOut), tc.wantMsg) {
 			t.Fatalf("unexpected escaping-member rejection output for %s:\n%s", tc.name, string(escapeMemberOut))
 		}
 	}
