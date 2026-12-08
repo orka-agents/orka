@@ -30,6 +30,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
@@ -306,11 +307,15 @@ func repositoryValidationFitsReviewWindow(parent *corev1alpha1.Task, validationT
 	if parent.Spec.Timeout == nil || parent.Spec.Timeout.Duration <= 0 {
 		return 0, true
 	}
-	start := parent.CreationTimestamp.Time
-	if parent.Status.StartTime != nil {
+	start := now
+	switch {
+	case !parent.CreationTimestamp.IsZero():
+		start = parent.CreationTimestamp.Time
+	case parent.Status.StartTime != nil:
 		start = parent.Status.StartTime.Time
 	}
-	remaining := start.Add(parent.Spec.Timeout.Duration).Sub(now)
+	deadline := taskwait.ClampToChainDeadline(parent, start.Add(parent.Spec.Timeout.Duration))
+	remaining := deadline.Sub(now)
 	return remaining, remaining >= validationTimeout+RepositoryValidationReportMargin
 }
 

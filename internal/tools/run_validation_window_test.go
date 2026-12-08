@@ -24,8 +24,9 @@ func runValidationWindowFixtures(t *testing.T, validationTimeout string, elapsed
 	t.Helper()
 	monitor, parent := runValidationFixtures()
 	parent.Spec.Timeout = &metav1.Duration{Duration: 2 * time.Hour}
-	started := metav1.NewTime(time.Now().Add(-elapsed))
-	parent.Status.StartTime = &started
+	created := metav1.NewTime(time.Now().Add(-elapsed))
+	parent.CreationTimestamp = created
+	parent.Status.StartTime = &created
 	if validationTimeout != "" {
 		parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, validationSettingsSpec(nil, nil, validationTimeout))
 	}
@@ -89,15 +90,39 @@ func TestRunValidationToolReservesReviewTimeToReport(t *testing.T) {
 	}
 }
 
-func TestRunValidationToolWindowFallsBackToCreationTime(t *testing.T) {
-	monitor, parent := runValidationWindowFixtures(t, "90m", 0)
-	parent.Status.StartTime = nil
-	parent.CreationTimestamp = metav1.NewTime(time.Now().Add(-100 * time.Minute))
+func TestRunValidationToolWindowMeasuresFromCreationNotStart(t *testing.T) {
+	monitor, parent := runValidationWindowFixtures(t, "90m", 30*time.Minute)
+	started := metav1.NewTime(time.Now().Add(-5 * time.Minute))
+	parent.Status.StartTime = &started
 
 	parsed, tasks := executeRunValidationForWindowTest(t, monitor, parent)
 
 	if parsed.Success || parsed.ErrorType != runValidationWindowErrorType || tasks != 1 {
-		t.Fatalf("Execute() = %#v with %d Tasks, want a review without a start time measured from its creation", parsed, tasks)
+		t.Fatalf("Execute() = %#v with %d Tasks, want a review that queued for 25 minutes measured from its creation", parsed, tasks)
+	}
+}
+
+func TestRunValidationToolWindowHonoursChainDeadline(t *testing.T) {
+	monitor, parent := runValidationWindowFixtures(t, "90m", 10*time.Minute)
+	parent.Annotations[labels.AnnotationContinuationChainDeadline] = time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339)
+
+	parsed, tasks := executeRunValidationForWindowTest(t, monitor, parent)
+
+	if parsed.Success || parsed.ErrorType != runValidationWindowErrorType || tasks != 1 {
+		t.Fatalf("Execute() = %#v with %d Tasks, want the continuation chain deadline to bound the window", parsed, tasks)
+	}
+}
+
+func TestRunValidationToolWindowFallsBackToStartTimeWithoutCreationTime(t *testing.T) {
+	monitor, parent := runValidationWindowFixtures(t, "90m", 0)
+	started := metav1.NewTime(time.Now().Add(-100 * time.Minute))
+	parent.CreationTimestamp = metav1.Time{}
+	parent.Status.StartTime = &started
+
+	parsed, tasks := executeRunValidationForWindowTest(t, monitor, parent)
+
+	if parsed.Success || parsed.ErrorType != runValidationWindowErrorType || tasks != 1 {
+		t.Fatalf("Execute() = %#v with %d Tasks, want a review without a creation time measured from its start", parsed, tasks)
 	}
 }
 
@@ -120,9 +145,8 @@ func TestRunValidationToolReusesExistingValidationTaskAfterWindowCloses(t *testi
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: parent.Namespace, Name: parent.Name}, current); err != nil {
 		t.Fatal(err)
 	}
-	started := metav1.NewTime(time.Now().Add(-115 * time.Minute))
-	current.Status.StartTime = &started
-	if err := k8sClient.Status().Update(ctx, current); err != nil {
+	current.Annotations[labels.AnnotationContinuationChainDeadline] = time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)
+	if err := k8sClient.Update(ctx, current); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +164,7 @@ func TestRepositoryValidationFitsReviewWindow(t *testing.T) {
 		t.Fatal("a review without a timeout has no window to exceed")
 	}
 	bounded := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Timeout: &metav1.Duration{Duration: 2 * time.Hour}}}
-	bounded.Status.StartTime = &started
+	bounded.CreationTimestamp = started
 	remaining, fits := repositoryValidationFitsReviewWindow(bounded, 90*time.Minute, now)
 	if remaining != 90*time.Minute || fits {
 		t.Fatalf("remaining, fits = %s, %v, want 1h30m and a refusal because the report margin does not fit", remaining, fits)
