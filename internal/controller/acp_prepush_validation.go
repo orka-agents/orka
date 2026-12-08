@@ -117,6 +117,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		step.image,
 		step.command,
 		step.platform,
+		step.backend,
 		depClaim,
 		depEco,
 		step.dependencyDigest,
@@ -214,6 +215,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		step.image,
 		step.command,
 		step.platform,
+		step.backend,
 		depClaim,
 		depEco,
 		step.dependencyDigest,
@@ -565,10 +567,10 @@ func dependencyBindingFields(spec *corev1alpha1.RepositoryScanDependencyResoluti
 }
 
 func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform string) string {
-	return prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, "", "", "")
+	return prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, "", "", "", "")
 }
 
-func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, depClaim, depEco, depDigest string) string {
+func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, backend, depClaim, depEco, depDigest string) string {
 	parts := []string{
 		scanName,
 		patchTaskName,
@@ -582,6 +584,9 @@ func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, 
 	}
 	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
 		parts = append(parts, trimmedPlatform)
+	}
+	if trimmedBackend := strings.ToLower(strings.TrimSpace(backend)); trimmedBackend != "" && trimmedBackend != security.VerificationBackendConfinedK8sJob {
+		parts = append(parts, trimmedBackend)
 	}
 	if strings.TrimSpace(depDigest) != "" || strings.TrimSpace(depClaim) != "" || strings.TrimSpace(depEco) != "" {
 		parts = append(parts,
