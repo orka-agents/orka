@@ -1336,6 +1336,8 @@ type cargoTestScanState struct {
 	buildFailed                          bool
 	setupFailed                          bool
 	missingDeps                          bool
+	activeSuiteRunning                   bool
+	sawAbnormalProcessExit               bool
 	firstFailedTest                      string
 	pendingCompilerError                 bool
 	inFailureSection                     bool
@@ -1352,19 +1354,13 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
 	}
+	if state.activeSuiteRunning {
+		state.setupFailed = true
+	}
 	return state
 }
 
 func (s *cargoTestScanState) observeLine(trimmed string) {
-	if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
-		s.missingDeps = true
-	}
-	if isCargoBuildFailureLine(trimmed) {
-		s.buildFailed = true
-	}
-	if isCargoSetupFailureLine(trimmed) {
-		s.setupFailed = true
-	}
 	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
 		s.inFailureSection = true
 		s.inDocTestFailureSection = isCargoDocTestName(name)
@@ -1374,13 +1370,38 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 		s.inFailureSection = false
 		s.inDocTestFailureSection = false
 	}
-	if strings.HasPrefix(trimmed, "running ") {
+	if strings.HasPrefix(trimmed, "running ") && strings.Contains(trimmed, " test") {
 		if s.pendingCompilerError {
 			s.buildFailed = true
 			s.pendingCompilerError = false
 		}
+		if s.activeSuiteRunning {
+			s.setupFailed = true
+		}
+		s.activeSuiteRunning = true
 		s.inFailureSection = false
 		s.inDocTestFailureSection = false
+	}
+	if !s.inFailureSection {
+		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
+			s.missingDeps = true
+		}
+		if isCargoBuildFailureLine(trimmed) {
+			s.buildFailed = true
+		}
+		if isCargoSetupFailureLine(trimmed) {
+			s.setupFailed = true
+		}
+		if isCargoAbnormalExitLine(trimmed) {
+			s.sawAbnormalProcessExit = true
+		}
+	} else if s.inDocTestFailureSection {
+		if isCargoBuildFailureLine(trimmed) {
+			s.buildFailed = true
+		}
+		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
+			s.setupFailed = true
+		}
 	}
 	if strings.HasPrefix(trimmed, "error[E") {
 		if s.inDocTestFailureSection {
@@ -1409,6 +1430,7 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 
 func (s *cargoTestScanState) observeSummary(trimmed string) {
 	s.sawSummary = true
+	s.activeSuiteRunning = false
 	s.inFailureSection = false
 	s.inDocTestFailureSection = false
 	p, f := parseCargoTestResultCounts(trimmed)
@@ -1483,6 +1505,14 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			Message:             "cargo test recorded failing test assertions",
 		}, true
 	}
+	if state.sawAbnormalProcessExit {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failed,
+			Message:        "cargo test binary exited abnormally without recording a failing test assertion",
+		}, true
+	}
 	if executed == 0 {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
@@ -1551,6 +1581,13 @@ func isCargoSetupFailureLine(trimmed string) bool {
 		strings.HasPrefix(trimmed, "error: no example target named") ||
 		strings.HasPrefix(trimmed, "error: no library targets found") ||
 		strings.HasPrefix(trimmed, "error: package ID specification")
+}
+
+func isCargoAbnormalExitLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error: test failed, to rerun pass") ||
+		strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "process didn't exit successfully:")
 }
 
 func parseCargoFailedTestName(trimmed string) (string, bool) {
