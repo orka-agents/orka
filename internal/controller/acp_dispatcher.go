@@ -44,6 +44,7 @@ import (
 	"github.com/orka-agents/orka/internal/liveevents"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -102,31 +103,32 @@ const (
 )
 
 type ACPDispatcher struct {
-	Identity                 agentidentity.Config
-	Client                   client.Client
-	APIReader                client.Reader
-	Store                    store.DurableControlStore
-	ResultStore              store.ResultStore
-	EventStore               store.ExecutionEventStore
-	Snapshots                store.AgentExecutionSnapshotStore
-	Epochs                   *ControllerEpochManager
-	Sessions                 *ACPSessionContinuity
-	Publisher                *publisherservice.Client
-	ArtifactCapabilitySecret []byte
-	ArtifactReservations     artifactcap.CapabilityReservationRecorder
-	MCPRegistry              *tools.Registry
-	PromptLeases             *ACPMCPPromptLeaseRegistry
-	Interval                 time.Duration
-	MaxConcurrent            int
-	IdlePoolTTL              time.Duration
-	ReservationTTL           time.Duration
-	RateLimitRetryInterval   time.Duration
-	AdmissionGate            *ACPAdmissionGate
-	ACPRuntimeImages         ACPRuntimeImages
-	LiveEvents               *liveevents.Broker
-	SubstrateRouter          *RuntimePoolSubstrateRouter
-	Informers                cache.Informers
-	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
+	Identity                   agentidentity.Config
+	Client                     client.Client
+	APIReader                  client.Reader
+	Store                      store.DurableControlStore
+	ResultStore                store.ResultStore
+	EventStore                 store.ExecutionEventStore
+	Snapshots                  store.AgentExecutionSnapshotStore
+	Epochs                     *ControllerEpochManager
+	Sessions                   *ACPSessionContinuity
+	Publisher                  *publisherservice.Client
+	ArtifactCapabilitySecret   []byte
+	ArtifactReservations       artifactcap.CapabilityReservationRecorder
+	MCPRegistry                *tools.Registry
+	PromptLeases               *ACPMCPPromptLeaseRegistry
+	Interval                   time.Duration
+	MaxConcurrent              int
+	IdlePoolTTL                time.Duration
+	ReservationTTL             time.Duration
+	RateLimitRetryInterval     time.Duration
+	AdmissionGate              *ACPAdmissionGate
+	ACPRuntimeImages           ACPRuntimeImages
+	LiveEvents                 *liveevents.Broker
+	SubstrateRouter            *RuntimePoolSubstrateRouter
+	VerificationProfileCatalog *security.VerificationProfileCatalog
+	Informers                  cache.Informers
+	runtimeContextFactory      func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
 	wake          chan struct{}
 	wakeOnce      sync.Once

@@ -810,3 +810,44 @@ func TestEvaluatePatchVerificationStepClassifiesBaseBuildFailureAndMissingDeps(t
 		}
 	})
 }
+
+func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *testing.T) {
+	goImage := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	goProfile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
+	}
+	catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{goProfile})
+	if err != nil {
+		t.Fatalf("NewVerificationProfileCatalog failed: %v", err)
+	}
+
+	scan := &corev1alpha1.RepositoryScan{
+		Spec: corev1alpha1.RepositoryScanSpec{
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Profile:               security.VerificationProfileGoV1,
+				RequireFailBeforePass: true,
+			},
+		},
+	}
+	step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, catalog)
+	if errMsg != "" {
+		t.Fatalf("unexpected error resolving go-v1 profile: %s", errMsg)
+	}
+	if step.profile != security.VerificationProfileGoV1 || step.image != goImage || step.harness != security.PoCHarnessGoTest || step.backend != security.VerificationBackendConfinedK8sJob {
+		t.Fatalf("unexpected resolved step: %+v", step)
+	}
+	if gotPoCImage := effectivePoCVerificationImage(scan); gotPoCImage != "" {
+		t.Fatalf("expected PoC verification image to stay decoupled from PatchVerification.Profile, got %q", gotPoCImage)
+	}
+
+	if _, missingCatalogErr := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, nil); !strings.Contains(missingCatalogErr, "verification profile catalog") {
+		t.Fatalf("expected missing catalog error, got %q", missingCatalogErr)
+	}
+	if conflictErr := validateRepositoryScanPatchVerificationSpecWithCatalog(&corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile: security.VerificationProfileGoV1,
+		Image:   goImage,
+	}, catalog); !strings.Contains(conflictErr, "mutually exclusive") {
+		t.Fatalf("expected mutual exclusivity error, got %q", conflictErr)
+	}
+}
