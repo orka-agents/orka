@@ -317,11 +317,69 @@ func pocCommandMatchesHarness(harness, command string) bool {
 			return pytestArgsAllowed(fields[3:])
 		}
 		return false
+	case security.PoCHarnessCargoTest:
+		if strings.ContainsAny(trimmed, ";|&`$()<>'\"\\*?[]{}~#\r\n") {
+			return false
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 2 || fields[0] != "cargo" || fields[1] != "test" {
+			return false
+		}
+		return cargoTestArgsAllowed(fields[2:])
 	case security.PoCHarnessShell:
 		return true
 	default:
 		return false
 	}
+}
+
+const cargoTestQuietFlag = "--quiet"
+
+func cargoTestArgsAllowed(args []string) bool {
+	afterDoubleDash := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			afterDoubleDash = true
+			continue
+		}
+		if afterDoubleDash {
+			switch arg {
+			case "--nocapture", "--exact", "--ignored", "--include-ignored", cargoTestQuietFlag:
+				continue
+			default:
+				if strings.HasPrefix(arg, "-") {
+					return false
+				}
+				continue
+			}
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		switch arg {
+		case "--offline", "--locked", "--frozen", "--lib", "--bins", "--tests", "--all-targets", "--workspace", "--no-fail-fast", cargoTestQuietFlag, "-q":
+			continue
+		case "-p", "--package", "--test", "--bin", "--features":
+			if i+1 >= len(args) {
+				return false
+			}
+			i++
+			if strings.TrimSpace(args[i]) == "" || strings.HasPrefix(args[i], "-") {
+				return false
+			}
+		default:
+			if strings.HasPrefix(arg, "--package=") || strings.HasPrefix(arg, "--test=") || strings.HasPrefix(arg, "--bin=") || strings.HasPrefix(arg, "--features=") {
+				_, val, _ := strings.Cut(arg, "=")
+				if strings.TrimSpace(val) == "" || strings.HasPrefix(val, "-") {
+					return false
+				}
+				continue
+			}
+			return false
+		}
+	}
+	return true
 }
 
 func pytestArgsAllowed(args []string) bool {
@@ -1127,6 +1185,13 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 		} else {
 			executed = ran
 			triggered = ran && pocExitCodeMatches(exitCode, poc.Harness, poc.ExpectedExitCode)
+			if triggered && strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessCargoTest) {
+				var assertErr error
+				triggered, assertErr = r.cargoPoCTaskAssertedFailure(ctx, pocTask, poc.Command, exitCode)
+				if assertErr != nil {
+					return false, nil, assertErr
+				}
+			}
 		}
 	}
 	result := &security.ValidationPoCVerification{
@@ -1157,6 +1222,25 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 
 	return false, result, nil
+}
+
+func (r *RepositoryScanReconciler) cargoPoCTaskAssertedFailure(ctx context.Context, task *corev1alpha1.Task, command string, exitCode int) (bool, error) {
+	if r.ResultStore == nil || task == nil || task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
+		return false, nil
+	}
+	raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+	if err != nil {
+		return false, fmt.Errorf("read PoC verification task %s result: %w", task.Name, err)
+	}
+	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+		Harness:     security.PoCHarnessCargoTest,
+		Command:     command,
+		Succeeded:   false,
+		ExitCode:    &exitCode,
+		TaskMessage: task.Status.Message,
+		Stdout:      string(raw),
+	})
+	return assessment.ValidAssertionProof, nil
 }
 
 func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(

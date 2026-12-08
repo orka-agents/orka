@@ -891,6 +891,108 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassUnknownNonZero,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo test assertion failure",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\ntest auth::tests::rejects_guest ... FAILED\ntest auth::tests::allows_admin ... ok\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "cargo test compile failure rejected as build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error[E0425]: cannot find value `missing` in this scope\nerror: could not compile `demo` (lib test) due to 1 previous error\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test missing offline crate rejected as missing_dependencies",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error: failed to select a version for the requirement `serde = \"^1\"`\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test offline download miss rejected as missing_dependencies",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error: failed to download `serde v1.0.219`\nCaused by:\n  attempting to make an HTTP request, but --offline was specified\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo doctest compile error with failed summary rejected as build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error[E0425]: cannot find value `x` in this scope\ntest src/lib.rs - foo (line 3) ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo rustdoc syntax error rejected as build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error: expected expression, found `}`\nCouldn't compile the test.\ntest src/lib.rs - bar (line 7) ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test zero tests rejected",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessCargoTest,
+				Command:   "cargo test --offline",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test no test targets (empty output) rejected as zero_tests",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessCargoTest,
+				Command:   "cargo test --offline",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(143),
+				Stdout:   "test auth::tests::rejects_guest ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {

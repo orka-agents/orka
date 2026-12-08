@@ -902,6 +902,23 @@ func TestPoCCommandMatchesHarnessRejectsGoTestExecutionOverrides(t *testing.T) {
 			t.Fatalf("expected valid pytest command %q to be allowed", cmd)
 		}
 	}
+	for _, cmd := range []string{
+		"cargo test --config target.x86_64-unknown-linux-gnu.runner=sh",
+		"cargo test --manifest-path /tmp/Cargo.toml",
+		"cargo test --offline; id",
+	} {
+		if pocCommandMatchesHarness(security.PoCHarnessCargoTest, cmd) {
+			t.Fatalf("expected cargo-test harness to reject override command %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"cargo test --offline",
+		"cargo test --offline --locked -p demo-crate -- --exact auth::tests::rejects_guest",
+	} {
+		if !pocCommandMatchesHarness(security.PoCHarnessCargoTest, cmd) {
+			t.Fatalf("expected valid cargo test command %q to be allowed", cmd)
+		}
+	}
 	pytestUsageTask := &corev1alpha1.Task{
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
