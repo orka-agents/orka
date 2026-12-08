@@ -7356,6 +7356,51 @@ func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T)
 	}
 }
 
+func TestEnqueueAutoValidationTasksSkipsTerminalValidationStatuses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper", Namespace: defaultNS, UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/open-policy-agent/gatekeeper",
+			Branch:           "master",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
+			ValidationMode:   "full",
+		},
+	}
+	existing := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      security.AutoValidationTaskName(scan.Name, "fnd_err", "scan_run"),
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+				labels.LabelSecurityStage:     security.StageValidation,
+				labels.LabelSecurityScanID:    "scan_run",
+				labels.LabelSecurityFindingID: "fnd_err",
+			},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:   corev1alpha1.TaskTypeAgent,
+			Prompt: "older-prompt-before-controller-upgrade",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, existing)...).Build()
+	reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme}
+	findings := []*storepkg.Finding{
+		{ID: "fnd_err", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusError},
+		{ID: "fnd_fail", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusFailed},
+		{ID: "fnd_skip", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusSkipped},
+	}
+	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, findings); err != nil {
+		t.Fatalf("enqueueAutoValidationTasks() error = %v, want nil when findings already reached terminal validation status", err)
+	}
+}
+
 func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
