@@ -1391,3 +1391,74 @@ func TestCreateScanRunReleasesReservationWhenTaskAlreadyExists(t *testing.T) {
 	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(scan), current))
 	require.Empty(t, current.Status.LastScanID)
 }
+
+func TestRepositoryScanReconcileIngestsValidationDuringStaleRunRetirement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "hyperlight", Namespace: defaultNS, UID: "scan-uid", Generation: 3,
+			Finalizers: []string{security.RepositoryScanRunFinalizer},
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/example/repo",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "analysis"},
+			ValidationMode:   validationModeFull,
+		},
+		Status: corev1alpha1.RepositoryScanStatus{Phase: repositoryScanPhaseScanning, LastScanID: "scan_old"},
+	}
+	run := &store.ScanRun{
+		ID: "scan_old", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+		RepositoryScanUID: string(scan.UID), RepositoryScanGeneration: 2,
+		TaskName: "old-review", Mode: "manual", Phase: scanRunPhaseRunning,
+		PolicyDigest: security.ScannerPolicyDigest(security.ScannerPolicy{}),
+	}
+	require.NoError(t, db.CreateScanRun(ctx, run))
+	finding := &store.Finding{
+		ID: "fnd_1", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+		ScanRunID: run.ID, Fingerprint: "fp_1", Title: "Issue", Severity: "medium",
+		Confidence: "high", State: findingStateOpen, ValidationStatus: findingValidationStatusPending,
+		FilePath: "src/lib.rs", Line: 10,
+	}
+	require.NoError(t, db.UpsertFinding(ctx, finding))
+	stuckReview := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "old-review", Namespace: scan.Namespace, UID: "review-uid",
+			Finalizers: []string{labels.TaskFinalizer},
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: scan.Name,
+				labels.LabelSecurityScanID: run.ID,
+				labels.LabelSecurityStage:  security.StageReview,
+			},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind("RepositoryScan"))},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+	}
+	failedValidation := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "manual-validation-fnd-1", Namespace: scan.Namespace, UID: "val-uid",
+			Labels: map[string]string{
+				labels.LabelSecurityTarget:    scan.Name,
+				labels.LabelSecurityScanID:    run.ID,
+				labels.LabelSecurityStage:     security.StageValidation,
+				labels.LabelSecurityFindingID: finding.ID,
+			},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind("RepositoryScan"))},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "prompt failed"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(scan).
+		WithObjects(scan, stuckReview, failedValidation, repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)).Build()
+	r := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme, SecurityStore: db, ResultStore: db}
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(scan)})
+	require.NoError(t, err)
+	updated, err := db.GetFinding(ctx, scan.Namespace, finding.ID)
+	require.NoError(t, err)
+	require.Equal(t, findingValidationStatusError, updated.ValidationStatus)
+	stillDeleting := &corev1alpha1.Task{}
+	require.NoError(t, cl.Get(ctx, client.ObjectKeyFromObject(stuckReview), stillDeleting))
+	require.False(t, stillDeleting.DeletionTimestamp.IsZero())
+}

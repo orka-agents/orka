@@ -170,6 +170,94 @@ func TestACPDispatcherRecoveryLeavesDeletedTaskWithRuntimeState(t *testing.T) {
 	}
 }
 
+func TestACPDispatcherSettlesDeletedTaskWithRetiredRuntimeSession(t *testing.T) {
+	t.Parallel()
+	const (
+		runtimeInstanceID = "runtime-old"
+		runtimeSessionUID = "runtime-session-old"
+	)
+	for _, tc := range []struct {
+		name           string
+		state          store.PromptExecutionState
+		wantPhase      corev1alpha1.TaskPhase
+		wantExecState  corev1alpha1.TaskExecutionState
+		wantAttemptEnd store.PromptExecutionState
+	}{
+		{
+			name:           "Planned",
+			state:          store.PromptExecutionPlanned,
+			wantPhase:      corev1alpha1.TaskPhaseCancelled,
+			wantExecState:  corev1alpha1.TaskExecutionStateCancelled,
+			wantAttemptEnd: store.PromptExecutionCancelled,
+		},
+		{
+			name:           "Settling",
+			state:          store.PromptExecutionSettling,
+			wantPhase:      corev1alpha1.TaskPhaseFailed,
+			wantExecState:  corev1alpha1.TaskExecutionStateOutcomeUnknown,
+			wantAttemptEnd: store.PromptExecutionOutcomeUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := &attemptRuntimeBinding{
+				RuntimeInstanceID: runtimeInstanceID,
+				SessionUID:        runtimeSessionUID,
+				SessionGeneration: 2,
+			}
+			fixture := newACPRecoveryFixtureWithBinding(t, tc.state, binding)
+			defer fixture.close(t)
+			ctx := fixture.ctx
+			key := types.NamespacedName{Namespace: "default", Name: "task"}
+			deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+				task.Status.Execution.RuntimeInstanceID = runtimeInstanceID
+				task.Status.Execution.RuntimeSessionUID = runtimeSessionUID
+				task.Status.Execution.RuntimeSessionGeneration = 2
+				digest, err := taskScopedRuntimeSessionCleanupDigest(
+					task.UID, task.Status.Execution.Attempt, runtimeInstanceID, runtimeSessionUID, 2,
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				task.Status.Execution.RuntimeSessionCleanupDigest = digest
+			})
+
+			recoverAndSettleACPOutageTestTask(t, fixture)
+
+			task := &corev1alpha1.Task{}
+			if err := fixture.kubeClient.Get(ctx, key, task); err != nil {
+				t.Fatal(err)
+			}
+			if task.Status.Phase != tc.wantPhase || task.Status.Execution.State != tc.wantExecState ||
+				task.Status.Execution.ControllerEpoch != fixture.fence.Epoch {
+				t.Fatalf("deleting Task after recovery: phase %s, state %s, epoch %d; want %s/%s/%d",
+					task.Status.Phase, task.Status.Execution.State, task.Status.Execution.ControllerEpoch,
+					tc.wantPhase, tc.wantExecState, fixture.fence.Epoch)
+			}
+			attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attempt.ExecutionState != tc.wantAttemptEnd {
+				t.Fatalf("PromptAttempt state = %s, want %s", attempt.ExecutionState, tc.wantAttemptEnd)
+			}
+
+			projector := &ACPOutboxProjector{
+				Client: fixture.kubeClient, Store: fixture.controlStore, Epochs: fixture.dispatcher.Epochs, WorkerID: "retired-outage-test",
+			}
+			if err := projector.projectOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.kubeClient.Get(ctx, key, task); err != nil {
+				t.Fatal(err)
+			}
+			reconciler := &TaskReconciler{Client: fixture.kubeClient, DurableControlStore: fixture.controlStore}
+			if ready, err := reconciler.acpTaskDeletionReady(ctx, task); err != nil || !ready {
+				t.Fatalf("Task deletion ready = %t, err %v; want finalizer released", ready, err)
+			}
+		})
+	}
+}
+
 func deleteACPOutageTestTask(t *testing.T, fixture *recoveryFixture, mutate func(*corev1alpha1.Task)) *corev1alpha1.Task {
 	t.Helper()
 	ctx := fixture.ctx

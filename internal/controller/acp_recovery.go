@@ -707,14 +707,27 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	if !taskScopedRuntimeSessionCleanupComplete(task) {
 		return false, nil
 	}
+	hasCleanupProof := strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) != "" &&
+		runtimeSessionCleanupCompleteForUID(task, acpTaskControlUID(task))
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved,
 		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 		if !acpTaskExecutionBeforeSubmission(task.Status.Execution.State) {
 			return false, nil
 		}
+		if task.Spec.SessionRef == nil && hasCleanupProof {
+			return true, nil
+		}
 		bound, err := promptAttemptSessionBound(attempt)
 		return err == nil && !bound, err
+	}
+	if task.Spec.SessionRef == nil && hasCleanupProof &&
+		(attempt.ExecutionState == store.PromptExecutionSubmitting ||
+			attempt.ExecutionState == store.PromptExecutionSubmittedUnknown ||
+			attempt.ExecutionState == store.PromptExecutionAccepted ||
+			attempt.ExecutionState == store.PromptExecutionRunning ||
+			attempt.ExecutionState == store.PromptExecutionSettling) {
+		return true, nil
 	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
