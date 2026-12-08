@@ -105,7 +105,8 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		step.dependencyDigest = patchedDepDigest
 	}
 
-	validationTaskName := prePushDeltaValidationTaskNameWithPlatform(
+	depClaim, depEco := dependencyBindingFields(step.dependencyResolution)
+	validationTaskName := prePushDeltaValidationTaskNameWithBindings(
 		scan.Name,
 		task.Name,
 		"patched",
@@ -116,6 +117,9 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		step.image,
 		step.command,
 		step.platform,
+		depClaim,
+		depEco,
+		step.dependencyDigest,
 	)
 	capabilitySecretName := validationTaskName + "-delta-cap"
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
@@ -197,7 +201,8 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	baselineRevision string,
 	step patchVerificationStep,
 ) error {
-	baseTaskName := prePushDeltaValidationTaskNameWithPlatform(
+	depClaim, depEco := dependencyBindingFields(step.dependencyResolution)
+	baseTaskName := prePushDeltaValidationTaskNameWithBindings(
 		scan.Name,
 		patchTask.Name,
 		"base",
@@ -208,6 +213,9 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		step.image,
 		step.command,
 		step.platform,
+		depClaim,
+		depEco,
+		step.dependencyDigest,
 	)
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
@@ -516,7 +524,18 @@ func prePushDeltaValidationTaskName(scanName, patchTaskName, phase, baselineRevi
 	return prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, "")
 }
 
+func dependencyBindingFields(spec *corev1alpha1.RepositoryScanDependencyResolutionSpec) (string, string) {
+	if spec == nil {
+		return "", ""
+	}
+	return spec.BundleClaimName, spec.Ecosystem
+}
+
 func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform string) string {
+	return prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, "", "", "")
+}
+
+func prePushDeltaValidationTaskNameWithBindings(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform, depClaim, depEco, depDigest string) string {
 	parts := []string{
 		scanName,
 		patchTaskName,
@@ -530,6 +549,13 @@ func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, 
 	}
 	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
 		parts = append(parts, trimmedPlatform)
+	}
+	if strings.TrimSpace(depDigest) != "" || strings.TrimSpace(depClaim) != "" || strings.TrimSpace(depEco) != "" {
+		parts = append(parts,
+			strings.TrimSpace(depClaim),
+			security.NormalizeDependencyEcosystem(depEco),
+			strings.TrimSpace(depDigest),
+		)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])

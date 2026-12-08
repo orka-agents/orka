@@ -167,17 +167,19 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"go mod verify",
 			"MOD_SUM_AFTER=\"$(sha256sum go.mod go.sum)\"",
 			"if [ \"$MOD_SUM_BEFORE\" != \"$MOD_SUM_AFTER\" ]; then echo 'go.mod or go.sum changed during dependency resolution' >&2; exit 1; fi",
+			"chmod -R a+rX \"$TMP_DIR\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	case DependencyEcosystemCargoHome:
 		return strings.Join([]string{
 			"set -eu",
 			"test -f Cargo.toml",
 			"test -f Cargo.lock",
-			"cur=\"$(pwd)\"; while :; do if [ -e \"$cur/.cargo/config\" ] || [ -e \"$cur/.cargo/config.toml\" ]; then echo 'repository .cargo config is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
-			"if find . -path '*/.cargo/config' -o -path '*/.cargo/config.toml' | grep -q .; then echo 'repository .cargo config is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
-			"if grep -E '^source = \"(git\\+|registry\\+)' Cargo.lock | grep -vq 'registry+https://github.com/rust-lang/crates.io-index'; then echo 'unsupported non-crates.io source in Cargo.lock' >&2; exit 1; fi",
+			"cur=\"$(pwd)\"; while :; do if [ -e \"$cur/.cargo/config\" ] || [ -e \"$cur/.cargo/config.toml\" ] || [ -e \"$cur/rust-toolchain\" ] || [ -e \"$cur/rust-toolchain.toml\" ]; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
+			"if find . \\( -path '*/.cargo/config' -o -path '*/.cargo/config.toml' -o -name 'rust-toolchain' -o -name 'rust-toolchain.toml' \\) | grep -q .; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
+			"if grep -En '^[[:space:]]*source[[:space:]]*=' Cargo.lock | grep -Ev '^[0-9]+:[[:space:]]*source[[:space:]]*=[[:space:]]*\"registry\\+https://github\\.com/rust-lang/crates\\.io-index\"[[:space:]]*(#.*)?$' | grep -q .; then echo 'unsupported non-crates.io source in Cargo.lock' >&2; exit 1; fi",
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
 			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
@@ -189,8 +191,10 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			fmt.Sprintf("MIRROR_URL='%s'", mirror),
 			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$TMP_DIR/cargo/config.toml\"",
 			"cargo fetch --locked",
+			"chmod -R a+rX \"$TMP_DIR\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	default:
 		return "", fmt.Errorf("unsupported dependency ecosystem %q", ecosystem)
@@ -205,6 +209,7 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 			{Name: "GOPROXY", Value: "off"},
 			{Name: "GOSUMDB", Value: "off"},
 			{Name: "GOTOOLCHAIN", Value: "local"},
+			{Name: "GOWORK", Value: "off"},
 		}
 	case DependencyEcosystemCargoHome:
 		return []DependencyBundleEnvVar{

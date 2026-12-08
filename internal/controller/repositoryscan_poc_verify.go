@@ -542,13 +542,37 @@ func pocWorkerWorkspaceOrGitEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.
 	case workerenv.GitConfigValue0:
 		return envVar.Value == workspaceRootPath
 	default:
-		return false
+		return pocWorkerDependencyEnvAllowed(envVar, task)
 	}
 }
 
-func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
+func pocWorkerDependencyEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil || envVar.ValueFrom != nil {
+		return false
+	}
+	ecosystem := security.NormalizeDependencyEcosystem(task.Annotations[labels.AnnotationDependencyBundleEcosystem])
+	if ecosystem == "" ||
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) == "" ||
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest]) == "" {
+		return false
+	}
+	for _, allowed := range security.OfflineDependencyBundleEnv(ecosystem) {
+		if envVar.Name == allowed.Name && envVar.Value == allowed.Value {
+			return true
+		}
+	}
+	return false
+}
+
+func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task) bool {
 	hasReadOnlyWorkspace := false
 	hasReadOnlySandbox := false
+	expectedDepSubPath := ""
+	if task != nil && task.Annotations != nil &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim]) != "" &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest]) != "" {
+		expectedDepSubPath = security.DependencyBundleSubDir(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	}
 	for _, m := range mounts {
 		cleaned := path.Clean(m.MountPath)
 		switch cleaned {
@@ -562,6 +586,10 @@ func pocWorkerMountsAllowed(mounts []corev1.VolumeMount) bool {
 				return false
 			}
 			hasReadOnlySandbox = true
+		case security.DependencyBundleMountPath:
+			if expectedDepSubPath == "" || !m.ReadOnly || m.Name != dependencyBundleVolumeName || m.SubPath != expectedDepSubPath {
+				return false
+			}
 		case workerTempPath, workerHomePath:
 			continue
 		default:
@@ -607,7 +635,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			!slices.Equal(c.Args, wantArgs) ||
 			c.WorkingDir != wantWorkingDir ||
 			len(c.EnvFrom) > 0 ||
-			!pocWorkerMountsAllowed(c.VolumeMounts) {
+			!pocWorkerMountsAllowed(c.VolumeMounts, task) {
 			return false
 		}
 		for _, envVar := range c.Env {
