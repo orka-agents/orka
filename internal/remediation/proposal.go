@@ -233,7 +233,7 @@ func validateSourceCheckProposal(proposal CheckProposal) error {
 		if proposal.BuildTimeoutSeconds != 0 {
 			return errors.New("buildTimeoutSeconds requires buildCommand")
 		}
-	} else if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 600 {
+	} else if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 1200 {
 		return errors.New("buildCommand or buildTimeoutSeconds exceeds its bounds")
 	}
 	commands := make([][]string, 0, len(proposal.Checks)+len(proposal.Services)+1)

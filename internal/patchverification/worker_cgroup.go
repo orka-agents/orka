@@ -46,17 +46,27 @@ func (e workerCgroupFailure) PreparationIsolationReason() string {
 }
 
 func CheckWorkerCgroupBounds() error {
-	return checkWorkerCgroupBounds(os.ReadFile)
+	return checkWorkerCgroupBoundsWithLimits(os.ReadFile, 512<<20, 512, 1)
+}
+
+func CheckWorkerSideCgroupBounds() error {
+	return checkWorkerCgroupBoundsWithLimits(os.ReadFile, 8<<30, 512, 4)
 }
 
 func checkWorkerCgroupBounds(readFile func(string) ([]byte, error)) error {
+	return checkWorkerCgroupBoundsWithLimits(readFile, 512<<20, 512, 1)
+}
+
+func checkWorkerCgroupBoundsWithLimits(
+	readFile func(string) ([]byte, error), maxMemory, maxPIDs, maxCores uint64,
+) error {
 	for _, bound := range []struct {
 		name    string
 		maximum uint64
 		failure workerCgroupFailure
 	}{
-		{"memory.max", 512 << 20, workerCgroupMemory},
-		{"pids.max", 512, workerCgroupPIDs},
+		{"memory.max", maxMemory, workerCgroupMemory},
+		{"pids.max", maxPIDs, workerCgroupPIDs},
 	} {
 		value, err := readFile("/sys/fs/cgroup/" + bound.name)
 		if err != nil || !boundedCgroupValue(string(value), bound.maximum) {
@@ -68,7 +78,7 @@ func checkWorkerCgroupBounds(readFile func(string) ([]byte, error)) error {
 		return workerCgroupSwap
 	}
 	cpu, err := readFile("/sys/fs/cgroup/cpu.max")
-	if err != nil || !boundedCgroupCPU(string(cpu)) {
+	if err != nil || !boundedCgroupCPUCores(string(cpu), maxCores) {
 		return workerCgroupCPU
 	}
 	return nil
@@ -80,11 +90,15 @@ func boundedCgroupValue(value string, maximum uint64) bool {
 }
 
 func boundedCgroupCPU(value string) bool {
+	return boundedCgroupCPUCores(value, 1)
+}
+
+func boundedCgroupCPUCores(value string, maxCores uint64) bool {
 	fields := strings.Fields(value)
 	if len(fields) != 2 {
 		return false
 	}
 	quota, qErr := strconv.ParseUint(fields[0], 10, 64)
 	period, pErr := strconv.ParseUint(fields[1], 10, 64)
-	return qErr == nil && pErr == nil && quota > 0 && period > 0 && quota <= period
+	return qErr == nil && pErr == nil && quota > 0 && period > 0 && quota <= maxCores*period
 }

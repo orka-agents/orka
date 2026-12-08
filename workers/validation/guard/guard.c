@@ -460,7 +460,7 @@ static int install_resource_limits(void) {
     // verifies this container's finite pids.max before launching any role.
     return bounded_limit(RLIMIT_CORE, 0) != 0 ||
            bounded_limit(RLIMIT_NOFILE, 2048) != 0 ||
-           bounded_limit(RLIMIT_FSIZE, 256 * 1024 * 1024) != 0 ? -1 : 0;
+           bounded_limit(RLIMIT_FSIZE, 512 * 1024 * 1024) != 0 ? -1 : 0;
 }
 
 static int close_inherited(int last) {

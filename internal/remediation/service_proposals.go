@@ -147,7 +147,7 @@ func validateFrozenSourceProposalChecks(proposal CheckProposal) error {
 	if len(proposal.BuildCommand) == 0 && proposal.BuildTimeoutSeconds != 0 {
 		return errors.New("buildTimeoutSeconds requires buildCommand")
 	}
-	if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 600 {
+	if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 1200 {
 		return errors.New("buildCommand exceeds execution bounds")
 	}
 	useHTTP := len(proposal.Checks) > 0 && proposal.Checks[0].HTTP != nil

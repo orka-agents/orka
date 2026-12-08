@@ -187,7 +187,7 @@ func validationSideCheckoutPolicy(leader bool) error {
 	if _, err := os.Lstat("/var/run/secrets/kubernetes.io/serviceaccount/token"); !os.IsNotExist(err) {
 		return unavailablePreparationPolicy(preparationIsolationCredentials)
 	}
-	if err := pv.CheckWorkerCgroupBounds(); err != nil {
+	if err := pv.CheckWorkerSideCgroupBounds(); err != nil {
 		return fmt.Errorf("%w: %w", errValidationPreparation, err)
 	}
 	return nil

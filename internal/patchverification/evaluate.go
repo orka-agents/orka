@@ -241,7 +241,7 @@ func validateEnvironmentBuildCommand(environment Environment) error {
 	}
 	if len(environment.BuildCommand) > 128 || !strings.HasPrefix(environment.BuildCommand[0], "/checks/") ||
 		!sourceValidPath(strings.TrimPrefix(environment.BuildCommand[0], "/checks/")) ||
-		environment.BuildTimeoutSeconds < 0 || environment.BuildTimeoutSeconds > 600 {
+		environment.BuildTimeoutSeconds < 0 || environment.BuildTimeoutSeconds > 1200 {
 		return fmt.Errorf("build command must execute a frozen check script with bounded timeout")
 	}
 	for _, arg := range environment.BuildCommand {

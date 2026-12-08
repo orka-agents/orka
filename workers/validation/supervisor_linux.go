@@ -89,7 +89,11 @@ func supervisorPreflight() error {
 }
 
 func supervisorPreflightWithMode(fullCheckout bool) error {
-	if err := verifySupervisorPolicies(verifySupervisorProcessPolicy, pv.CheckWorkerCgroupBounds); err != nil {
+	cgroupCheck := pv.CheckWorkerCgroupBounds
+	if fullCheckout {
+		cgroupCheck = pv.CheckWorkerSideCgroupBounds
+	}
+	if err := verifySupervisorPolicies(verifySupervisorProcessPolicy, cgroupCheck); err != nil {
 		return err
 	}
 	var root unix.Statfs_t
