@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -155,6 +156,9 @@ func repositoryMonitorSafeLookupError(err error) error {
 			safe.Body = "rate limit"
 		}
 		return safe
+	}
+	if repositoryMonitorGitHubErrorLooksRateLimited(err.Error()) {
+		return &repositoryMonitorGitHubAPIError{Operation: "marker lookup", StatusCode: http.StatusTooManyRequests}
 	}
 	return &repositoryMonitorSafeLookupFailure{
 		message:   fmt.Sprintf("GitHub marker lookup failed (%s)", repositoryMonitorRunErrorCategory(err)),

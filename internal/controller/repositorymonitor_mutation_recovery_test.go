@@ -389,6 +389,46 @@ func TestRepositoryMonitorSafeLookupErrorKeepsRateLimitClassification(t *testing
 	}
 }
 
+func TestRepositoryMonitorGraphQLRateLimitEnvelopeStaysRateLimited(t *testing.T) {
+	message := "API rate limit exceeded for user ID 1. " + mutationRecoverySentinel
+	t.Run("status comment lookup", func(t *testing.T) {
+		f := newMutationRecoveryFixture(t, "rate-limit-status")
+		item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+		f.seedUnsettledCreate(t, item)
+		f.github.lookupErrMsg = message
+
+		err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record)
+		if got := repositoryMonitorRunFailureState(err); got != "github_rate_limited" {
+			t.Fatalf("failure state = %q (%v), want github_rate_limited", got, err)
+		}
+		if err == nil || strings.Contains(err.Error(), mutationRecoverySentinel) {
+			t.Fatalf("error = %v, want a rate-limit error without upstream detail", err)
+		}
+		if f.github.posts != 0 {
+			t.Fatalf("posted %d status comments while rate limited, want 0", f.github.posts)
+		}
+	})
+	t.Run("external reply lookup", func(t *testing.T) {
+		f := newMutationRecoveryFixture(t, "rate-limit-reply")
+		job := externalReplyRecoveryJob()
+		mutationID := repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
+		longAgo := time.Now().Add(-time.Hour)
+		f.seedMutation(t, &store.GitHubMutationRecord{ID: mutationID, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, Status: repositoryMonitorAutomergeStateStarted, PendingAt: &longAgo, CreatedAt: longAgo})
+		f.github.lookupErrMsg = message
+
+		err := f.reconciler.postRepositoryMonitorExternalThreadReply(t.Context(), f.monitor, job, "PRRT_1", "body", "test-token")
+		if got := repositoryMonitorRunFailureState(err); got != "github_rate_limited" {
+			t.Fatalf("failure state = %q (%v), want github_rate_limited", got, err)
+		}
+		if got := f.mutation(t, mutationID); strings.Contains(got.Error, mutationRecoverySentinel) {
+			t.Fatalf("audit error leaks upstream detail: %q", got.Error)
+		}
+		if f.github.replies != 0 {
+			t.Fatalf("sent %d replies while rate limited, want 0", f.github.replies)
+		}
+	})
+}
+
 func TestRepositoryMonitorStatusCommentUpdateRedoesWithoutLookup(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "update-redo")
 	item, record, mutationID := issueStatusRecoveryInputs(f, "update_comment")
