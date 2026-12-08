@@ -402,6 +402,10 @@ func effectivePatchVerificationPlansWithCatalog(
 			}
 		}
 		if !duplicate {
+			var depResolution *corev1alpha1.RepositoryScanDependencyResolutionSpec
+			if scan != nil && scan.Spec.PatchVerification != nil && scan.Spec.PatchVerification.DependencyResolution != nil {
+				depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+			}
 			plans = append(plans, patchVerificationStep{
 				image:                 img,
 				command:               pocCmd,
@@ -410,6 +414,7 @@ func effectivePatchVerificationPlansWithCatalog(
 				fromPoC:               true,
 				expectedBaseExitCode:  expectedExitCode,
 				timeout:               pocTimeout,
+				dependencyResolution:  depResolution,
 			})
 		}
 	}
