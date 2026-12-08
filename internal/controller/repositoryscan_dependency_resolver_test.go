@@ -89,7 +89,7 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 		t.Fatalf("expected pending offline patch verify task after resolver succeeds, got pending=%v problem=%q err=%v", pending, problem, err)
 	}
 
-	patchedTaskName := patchVerifyTaskName(scan.Name, finding.ID, patchTask.Name, patchVerifyPhasePatched, patchedSHA, plan.image, plan.command, plan.timeout)
+	patchedTaskName := patchVerifyTaskNameWithBindings(scan.Name, finding.ID, patchTask.Name, patchVerifyPhasePatched, patchedSHA, plan.image, plan.command, plan.platform, depSpec.BundleClaimName, depSpec.Ecosystem, digest, plan.timeout)
 	patchedTask := &corev1alpha1.Task{}
 	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: patchedTaskName}, patchedTask); err != nil {
 		t.Fatalf("expected offline patch verify task %s: %v", patchedTaskName, err)
@@ -104,6 +104,9 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 		t.Fatalf("build offline verify job failed: %v", err)
 	}
 	assertOfflineVerifyJobBundleMount(t, verifyJob, digest)
+	if !pocPodSpecMatchesTask(verifyJob.Spec.Template.Spec, patchedTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to accept read-only dependency bundle mount and env")
+	}
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 	if err := k8sClient.Update(ctx, patchedTask); err != nil {
