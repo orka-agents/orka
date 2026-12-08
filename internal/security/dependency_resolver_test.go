@@ -165,6 +165,28 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 		t.Fatalf("unexpected escaping-path rejection output:\n%s", string(escapeOut))
 	}
 
+	for _, tc := range []struct {
+		name string
+		expr string
+	}{
+		{"triple single quoted path", "'''../shared'''"},
+		{"triple double quoted path", "\"\"\"../shared\"\"\""},
+	} {
+		tripleDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(tripleDir, "Cargo.toml"), []byte("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshared = { path = "+tc.expr+" }\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tripleDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tripleCmd := exec.Command("sh", "-c", script)
+		tripleCmd.Dir = tripleDir
+		tripleOut, tripleErr := tripleCmd.CombinedOutput()
+		if tripleErr == nil {
+			t.Fatalf("expected resolver script to reject %s, got success:\n%s", tc.name, string(tripleOut))
+		}
+	}
+
 	wsRoot := t.TempDir()
 	memberDir := filepath.Join(wsRoot, "crates", "member")
 	if err := os.MkdirAll(memberDir, 0o755); err != nil {
