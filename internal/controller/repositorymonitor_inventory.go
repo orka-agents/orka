@@ -1367,7 +1367,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 	if pending, err := r.repositoryMonitorExhaustivePassPending(ctx, monitor, standing); err != nil || pending {
 		return false, err
 	}
-	if ttl != nil && ttl.Duration > 0 && (standing.CreatedAt.IsZero() || repositoryMonitorStandingReviewExpired(monitor, standing, time.Now())) {
+	if repositoryMonitorStandingReviewExpired(monitor, standing, time.Now()) {
 		return false, nil
 	}
 	return r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, standing)

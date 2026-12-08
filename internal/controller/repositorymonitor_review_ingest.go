@@ -328,7 +328,11 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		ValidationStatus:        validation.Status,
 		ValidationEvidence:      validation.Evidence,
 	}
-	if repositoryMonitorDetachedReviewSuperseded(item, task, record) {
+	superseded, err := r.repositoryMonitorDetachedReviewSuperseded(ctx, monitor, item, task, record)
+	if err != nil {
+		return false, err
+	}
+	if superseded {
 		return r.settleSupersededRepositoryMonitorReview(ctx, monitor, item, task, record)
 	}
 	if err := r.Store.CreateReviewRecord(ctx, record); err != nil {
@@ -344,8 +348,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if record.Verdict == repositoryMonitorVerdictSkipped {
 		reason = repositoryMonitorVerdictSkipped
 	}
-	applied, err := r.applyRepositoryMonitorAcceptedReviewToItem(ctx, monitor, item, task, record, reason)
-	if err != nil {
+	if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason); err != nil {
 		return false, err
 	}
 	status := repositoryMonitorWorkActionStatusSucceeded
@@ -364,9 +367,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		"validationStatus": record.ValidationStatus,
 	}); err != nil {
 		return false, err
-	}
-	if !applied {
-		return true, nil
 	}
 	if err := r.publishRepositoryMonitorReview(ctx, monitor, item, task, record); err != nil {
 		return false, err

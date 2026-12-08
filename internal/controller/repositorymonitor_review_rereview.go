@@ -91,15 +91,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskIngestible(ctx 
 
 func repositoryMonitorStandingReviewExpired(monitor *corev1alpha1.RepositoryMonitor, standing *store.ReviewRecord, now time.Time) bool {
 	ttl := monitor.Spec.Review.StaleReviewTTL
-	return ttl != nil && ttl.Duration > 0 && !standing.CreatedAt.IsZero() && now.Sub(standing.CreatedAt) >= ttl.Duration
+	return ttl != nil && ttl.Duration > 0 && (standing.CreatedAt.IsZero() || now.Sub(standing.CreatedAt) >= ttl.Duration)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCurrentStandingReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string, now time.Time) (*store.ReviewRecord, error) {
+	if !repositoryMonitorItemHasStandingReview(item, headSHA) {
+		return nil, nil
+	}
+	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, item)
+	if err != nil || standing == nil || repositoryMonitorStandingReviewExpired(monitor, standing, now) {
+		return nil, err
+	}
+	return standing, nil
 }
 
 func (r *RepositoryMonitorReconciler) keepRepositoryMonitorStandingReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord) (bool, error) {
-	if record == nil || record.Verdict != repositoryMonitorReviewVerdictFailed || !repositoryMonitorItemHasStandingReview(item, record.HeadSHA) {
+	if record == nil || record.Verdict != repositoryMonitorReviewVerdictFailed {
 		return false, nil
 	}
-	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, item)
-	if err != nil || standing == nil || repositoryMonitorStandingReviewExpired(monitor, standing, time.Now()) {
+	standing, err := r.repositoryMonitorCurrentStandingReview(ctx, monitor, item, record.HeadSHA, time.Now())
+	if err != nil || standing == nil {
 		return false, err
 	}
 	item.LastReviewID = standing.ID
@@ -108,19 +119,14 @@ func (r *RepositoryMonitorReconciler) keepRepositoryMonitorStandingReview(ctx co
 	return true, r.Store.UpsertMonitorItem(ctx, item)
 }
 
-func repositoryMonitorAcceptedReviewReason(record *store.ReviewRecord) string {
-	if record.Verdict == repositoryMonitorVerdictSkipped {
-		return repositoryMonitorVerdictSkipped
-	}
-	return ""
-}
-
-func repositoryMonitorDetachedReviewSuperseded(item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) bool {
+func (r *RepositoryMonitorReconciler) repositoryMonitorDetachedReviewSuperseded(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
 	if repositoryMonitorItemTracksReviewTask(item, task.Name) {
-		return false
+		return false, nil
 	}
-	return repositoryMonitorItemTracksOtherReviewTask(item, task.Name) || repositoryMonitorItemHasStandingReview(item, record.HeadSHA) || record.HeadSHA != item.HeadSHA ||
-		repositoryMonitorAcceptedReviewReason(record) != "" || !repositoryMonitorReviewRecordMarksHeadFresh(record)
+	if repositoryMonitorItemTracksOtherReviewTask(item, task.Name) || record.HeadSHA != item.HeadSHA || !repositoryMonitorReviewRecordMarksHeadFresh(record) {
+		return true, nil
+	}
+	return r.repositoryMonitorStandingReviewCurrent(ctx, monitor, item, record.HeadSHA, time.Now())
 }
 
 func (r *RepositoryMonitorReconciler) settleSupersededRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
@@ -136,13 +142,6 @@ func (r *RepositoryMonitorReconciler) settleSupersededRepositoryMonitorReview(ct
 		eventVerdictField:  record.Verdict,
 		eventReasonField:   repositoryMonitorReviewSupersededReason,
 	})
-}
-
-func (r *RepositoryMonitorReconciler) applyRepositoryMonitorAcceptedReviewToItem(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, reason string) (bool, error) {
-	if repositoryMonitorDetachedReviewSuperseded(item, task, record) {
-		return false, nil
-	}
-	return true, r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason)
 }
 
 func (r *RepositoryMonitorReconciler) applyRepositoryMonitorRejectedReviewToItem(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, reason string) (bool, error) {
@@ -380,14 +379,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLatestFailedReviewReason(
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorStandingReviewCurrent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string, now time.Time) (bool, error) {
-	if !repositoryMonitorItemHasStandingReview(item, headSHA) {
-		return false, nil
-	}
-	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, item)
-	if err != nil || standing == nil {
-		return false, err
-	}
-	return !repositoryMonitorStandingReviewExpired(monitor, standing, now), nil
+	standing, err := r.repositoryMonitorCurrentStandingReview(ctx, monitor, item, headSHA, now)
+	return standing != nil, err
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorUnreviewedHeadFailureReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, bool, error) {

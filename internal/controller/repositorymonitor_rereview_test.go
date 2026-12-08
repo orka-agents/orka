@@ -561,6 +561,39 @@ func TestRepositoryMonitorDetachedReviewDoesNotReplaceStandingReview(t *testing.
 	assertRepositoryMonitorStandingReviewKept(t, db, monitor)
 }
 
+func TestRepositoryMonitorDetachedReviewOnlyFencedByCurrentStandingReview(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name          string
+		reviewAge     time.Duration
+		image         string
+		wantSupersede bool
+	}{
+		{name: "current", reviewAge: time.Minute, wantSupersede: true},
+		{name: "expired", reviewAge: 2 * time.Hour},
+		{name: "validation_image_changed", reviewAge: time.Minute, image: "validation:v2"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("rereview-standing")
+			monitor.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: time.Hour}
+			monitor.Spec.Validation.Image = scenario.image
+			reconciler := &RepositoryMonitorReconciler{Store: db}
+			seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-scenario.reviewAge), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
+			item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := repositoryMonitorReviewIngestTestTask("rereview-detached", monitor.Name, 7, repositoryMonitorRereviewHead)
+			record := &store.ReviewRecord{HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictPassed, ValidationImage: scenario.image}
+			if superseded, err := reconciler.repositoryMonitorDetachedReviewSuperseded(ctx, monitor, item, task, record); err != nil || superseded != scenario.wantSupersede {
+				t.Fatalf("superseded = %v, err = %v, want %v", superseded, err, scenario.wantSupersede)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorHeldRereviewRetryKeepsPublishedVerdict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
