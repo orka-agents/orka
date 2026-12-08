@@ -489,18 +489,39 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			}
 		}
 		if current.Status.Phase.IsTerminal() {
+			stdout := ""
+			if d.ResultStore != nil && current.Status.ResultRef != nil && current.Status.ResultRef.Available {
+				if raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name); err == nil {
+					stdout = string(raw)
+				}
+			}
 			if expectNonZeroExit {
-				if _, ok := pocTaskCommandExitCode(current); ok {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
 					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 					reason:  prePushValidationFailedReason,
-					message: "pre-push baseline verification did not fail with a normal non-zero command exit code",
+					message: "pre-push baseline verification did not fail with a valid test assertion failure",
 				}
 			}
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+				exitCode := 0
+				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+					Command:   strings.Join(current.Spec.Args, " "),
+					Succeeded: true,
+					ExitCode:  &exitCode,
+					Stdout:    stdout,
+				})
+				if assessment.Classification == security.VerificationFailureClassZeroTests {
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: "pre-push patch validation executed zero tests",
+					}
+				}
 				return nil
 			}
 			msg := strings.TrimSpace(current.Status.Message)

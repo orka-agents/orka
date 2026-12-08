@@ -1,0 +1,177 @@
+package security
+
+import (
+	"testing"
+)
+
+func TestClassifyVerificationExit(t *testing.T) {
+	t.Parallel()
+
+	intPtr := func(v int) *int { return &v }
+
+	cases := []struct {
+		name               string
+		input              VerificationExitInput
+		wantClass          string
+		wantAssertionProof bool
+		wantIdentity       string
+	}{
+		{
+			name: "go test json assertion failure counts as valid fail-before-pass",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./pkg/auth -run TestAuthBypass",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/app/pkg/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/app/pkg/auth\",\"Test\":\"TestAuthBypass\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/app/pkg/auth::TestAuthBypass",
+		},
+		{
+			name: "go test json build failure is not assertion failure",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(2),
+				Stdout:   "{\"Action\":\"build-output\",\"Package\":\"example.com/app/pkg/auth\",\"Output\":\"undefined: foo\\n\"}\n{\"Action\":\"build-fail\",\"Package\":\"example.com/app/pkg/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json missing dependencies classified as missing_dependencies",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"build-output\",\"Package\":\"example.com/app\",\"Output\":\"go: module lookup disabled by GOPROXY=off\\n\"}\n{\"Action\":\"build-fail\",\"Package\":\"example.com/app\"}\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json zero tests on base is not valid fail-before-pass or pass",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./pkg/auth -run TestNewFix",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"output\",\"Package\":\"example.com/app/pkg/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/pkg/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test multi-package with one unmatched package passes when another package executes test",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./... -run TestAuthBypass",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"output\",\"Package\":\"example.com/app/other\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/other\"}\n{\"Action\":\"run\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/app/auth::TestAuthBypass",
+		},
+		{
+			name: "go test exit code 2 without json is build_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(2),
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 5 is zero_tests",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_new.py",
+				ExitCode: intPtr(5),
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 2 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_broken.py",
+				ExitCode: intPtr(2),
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 1 is assertion_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_vuln.py",
+				ExitCode: intPtr(1),
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+		},
+		{
+			name: "exit 125 is unavailable",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(125),
+			},
+			wantClass:          VerificationFailureClassUnavailable,
+			wantAssertionProof: false,
+		},
+		{
+			name: "exit 127 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(127),
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "OOMKilled termination reason is oom_killed",
+			input: VerificationExitInput{
+				Command:           "go test ./...",
+				ExitCode:          intPtr(137),
+				TerminationReason: "OOMKilled",
+			},
+			wantClass:          VerificationFailureClassOOMKilled,
+			wantAssertionProof: false,
+		},
+		{
+			name: "timeout message is timeout",
+			input: VerificationExitInput{
+				Command:     "go test ./...",
+				TaskMessage: "job failed: DeadlineExceeded",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "unknown nonzero exit code 42 does not claim assertion proof",
+			input: VerificationExitInput{
+				Command:  "custom-check.sh",
+				ExitCode: intPtr(42),
+			},
+			wantClass:          VerificationFailureClassUnknownNonZero,
+			wantAssertionProof: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ClassifyVerificationExit(tc.input)
+			if got.Classification != tc.wantClass {
+				t.Fatalf("Classification = %q, want %q (msg=%q)", got.Classification, tc.wantClass, got.Message)
+			}
+			if got.ValidAssertionProof != tc.wantAssertionProof {
+				t.Fatalf("ValidAssertionProof = %v, want %v", got.ValidAssertionProof, tc.wantAssertionProof)
+			}
+			if tc.wantIdentity != "" && got.TestIdentity != tc.wantIdentity {
+				t.Fatalf("TestIdentity = %q, want %q", got.TestIdentity, tc.wantIdentity)
+			}
+		})
+	}
+}
