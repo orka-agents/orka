@@ -491,7 +491,15 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 		}
 		if current.Status.Phase.IsTerminal() {
 			stdout := ""
-			if d.ResultStore != nil && current.Status.ResultRef != nil && current.Status.ResultRef.Available {
+			if d.ResultStore != nil {
+				if current.Status.ResultRef == nil || !current.Status.ResultRef.Available {
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: fmt.Sprintf("pre-push patch validation task %s completed without a readable result", desired.Name),
+					}
+				}
 				raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name)
 				if err != nil {
 					if store.IsTemporaryStorageError(err) {

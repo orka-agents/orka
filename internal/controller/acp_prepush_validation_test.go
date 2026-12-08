@@ -20,6 +20,27 @@ import (
 	"github.com/orka-agents/orka/internal/security"
 )
 
+type stubPrePushResultStore struct {
+	results map[string][]byte
+}
+
+func (s *stubPrePushResultStore) SaveResult(_ context.Context, namespace, taskName string, data []byte) error {
+	if s.results == nil {
+		s.results = map[string][]byte{}
+	}
+	s.results[namespace+"/"+taskName] = append([]byte(nil), data...)
+	return nil
+}
+
+func (s *stubPrePushResultStore) GetResult(_ context.Context, namespace, taskName string) ([]byte, error) {
+	return s.results[namespace+"/"+taskName], nil
+}
+
+func (s *stubPrePushResultStore) DeleteResult(_ context.Context, namespace, taskName string) error {
+	delete(s.results, namespace+"/"+taskName)
+	return nil
+}
+
 type stubArtifactReservationRecorder struct {
 	reserved []artifactcap.OperationRequest
 }
@@ -306,6 +327,74 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 		var deliveryErr *acpDeliveryError
 		if !errors.As(err, &deliveryErr) || deliveryErr.reason != "PrePushPatchValidationFailed" {
 			t.Fatalf("expected PrePushPatchValidationFailed when baseline passes under requireFailBeforePass, got %v", err)
+		}
+	})
+
+	t.Run("fails closed when ResultStore is configured but completed task has no readable ResultRef", func(t *testing.T) {
+		preExistingVerify := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            verifyTaskName,
+				Namespace:       "default",
+				UID:             types.UID("verify-task-no-result-uid"),
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+				Labels: map[string]string{
+					labels.LabelManaged:           scheduledRunLabelValue,
+					labels.LabelCreatedBy:         repositorySecurityTaskCreator,
+					labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+					labels.LabelSecurityScanID:    "run-1",
+					labels.LabelSecurityMode:      "prepush",
+					labels.LabelSecurityStage:     security.StagePatchVerify,
+					labels.LabelSecurityFindingID: "fnd-1",
+				},
+				Annotations: map[string]string{
+					labels.AnnotationWorkspaceInitContainer:          scheduledRunLabelValue,
+					labels.AnnotationValidationDeltaDigest:           deltaDigest,
+					labels.AnnotationValidationDeltaSize:             "256",
+					labels.AnnotationValidationDeltaRelativeRoot:     "pkg",
+					labels.AnnotationValidationDeltaCapabilitySecret: verifyTaskName + "-delta-cap",
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{
+				Type:     corev1alpha1.TaskTypeContainer,
+				Image:    testPatchVerificationImage,
+				Command:  []string{patchVerifyShell, "-c"},
+				Args:     []string{"go test ./..."},
+				Timeout:  &timeout,
+				Priority: &priority,
+				Workspace: &corev1alpha1.WorkspaceConfig{
+					Intent:  corev1alpha1.WorkspaceIntentRead,
+					GitRepo: "https://github.com/orka-agents/example",
+					SubPath: "pkg",
+					Ref:     baseSHA,
+				},
+			},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, patchTask, preExistingVerify).Build()
+		dispatcher := &ACPDispatcher{
+			Client:                   cl,
+			APIReader:                cl,
+			ResultStore:              &stubPrePushResultStore{},
+			ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
+			ArtifactReservations:     &stubArtifactReservationRecorder{},
+		}
+		err := dispatcher.validateSecurityPatchDeltaBeforePublication(
+			context.Background(),
+			patchTask,
+			harnessv2.WorkspaceBaseline{Revision: baseSHA},
+			harnessv2.WorkspaceDeltaDescriptor{
+				RelativeRoot: "pkg",
+				Artifact: &harnessv2.ArtifactReference{
+					ArtifactID: "delta-1",
+					Digest:     deltaDigest,
+					SizeBytes:  256,
+					MediaType:  artifactcap.MediaTypeWorkspaceDelta,
+				},
+			},
+		)
+		var deliveryErr *acpDeliveryError
+		if !errors.As(err, &deliveryErr) || deliveryErr.reason != prePushValidationFailedReason {
+			t.Fatalf("expected %s when ResultRef is unavailable, got %v", prePushValidationFailedReason, err)
 		}
 	})
 

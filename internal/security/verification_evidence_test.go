@@ -538,6 +538,49 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "go test json truncated stream behind tee is rejected as setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestTwo\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion failure followed by plain build failure is build_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./p; go test ./other",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\nFAIL\texample.com/other [build failed]\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "sh -euc wrapper recognizes go test zero_tests",
+			input: VerificationExitInput{
+				Command:   "sh -euc 'go test -json ./... -run TestAbsent'",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "quoted env assignment before go test preserves harness detection",
+			input: VerificationExitInput{
+				Command:   "GOFLAGS='-mod=vendor -count=1' go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
