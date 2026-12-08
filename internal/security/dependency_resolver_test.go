@@ -246,21 +246,30 @@ func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(
 		t.Fatalf("unexpected explicit-workspace rejection output:\n%s", string(siblingOut))
 	}
 
-	escapeMemberDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.toml"), []byte("[workspace]\nmembers = [\"../outside\"]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.lock"), []byte("version = 3\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	escapeMemberCmd := exec.Command("sh", "-c", script)
-	escapeMemberCmd.Dir = escapeMemberDir
-	escapeMemberOut, escapeMemberErr := escapeMemberCmd.CombinedOutput()
-	if escapeMemberErr == nil {
-		t.Fatalf("expected resolver script to reject escaping workspace member, got success:\n%s", string(escapeMemberOut))
-	}
-	if !strings.Contains(string(escapeMemberOut), "escaping workspace member or path reference in Cargo.toml is disallowed") {
-		t.Fatalf("unexpected escaping-member rejection output:\n%s", string(escapeMemberOut))
+	for _, tc := range []struct {
+		name     string
+		manifest string
+	}{
+		{"single-line escaping member", "[workspace]\nmembers = [\"../outside\"]\n"},
+		{"multiline triple-double escaping member", "[workspace]\nmembers = [\"\"\"\n../outside\"\"\"]\n"},
+		{"multiline triple-single absolute member", "[workspace]\nmembers = ['''\n/etc/outside''']\n"},
+	} {
+		escapeMemberDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.toml"), []byte(tc.manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.lock"), []byte("version = 3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		escapeMemberCmd := exec.Command("sh", "-c", script)
+		escapeMemberCmd.Dir = escapeMemberDir
+		escapeMemberOut, escapeMemberErr := escapeMemberCmd.CombinedOutput()
+		if escapeMemberErr == nil {
+			t.Fatalf("expected resolver script to reject %s, got success:\n%s", tc.name, string(escapeMemberOut))
+		}
+		if !strings.Contains(string(escapeMemberOut), "escaping workspace member or path reference in Cargo.toml is disallowed") {
+			t.Fatalf("unexpected escaping-member rejection output for %s:\n%s", tc.name, string(escapeMemberOut))
+		}
 	}
 
 	batchDir := t.TempDir()
