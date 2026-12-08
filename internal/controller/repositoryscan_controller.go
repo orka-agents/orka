@@ -5976,7 +5976,8 @@ func mergeFindingValidationState(target, source *store.Finding) {
 	if target == nil || source == nil {
 		return
 	}
-	if source.ValidationStatus == findingValidationStatusPending &&
+	if (source.ValidationStatus == findingValidationStatusPending ||
+		source.ValidationStatus == findingValidationStatusError) &&
 		strings.TrimSpace(source.ScanRunID) != strings.TrimSpace(target.ScanRunID) {
 		return
 	}
