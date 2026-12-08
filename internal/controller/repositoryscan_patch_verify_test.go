@@ -903,6 +903,9 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	if len(workerArgs) == 0 || workerArgs[0] != repositoryMonitorValidationLoopbackSandboxWorkerMode {
 		t.Fatalf("expected envtest patch-verify Job to use loopback sandbox mode %q, got %#v", repositoryMonitorValidationLoopbackSandboxWorkerMode, workerArgs)
 	}
+	if !pocPodSpecMatchesTask(envtestJob.Spec.Template.Spec, envtestTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to accept envtest loopback sandbox PodSpec")
+	}
 }
 
 func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t *testing.T) {

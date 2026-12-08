@@ -21,6 +21,7 @@ const (
 	seccompDataSyscallOffset = 0
 	seccompDataArchOffset    = 4
 	seccompDataArg0Offset    = 16
+	seccompDataArg2Offset    = 32
 	x32SyscallBit            = 0x40000000
 )
 
@@ -56,11 +57,14 @@ func installValidationSocketSeccompFilter(allowInet bool) error {
 	}
 	if allowInet {
 		filters = append(filters,
-			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKET), 0, 5),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, uint32(unix.SYS_SOCKET), 0, 8),
 			validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg0Offset),
-			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 3, 0),
-			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET, 2, 0),
-			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET6, 1, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_UNIX, 6, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET, 5, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_INET6, 4, 0),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.AF_NETLINK, 0, 2),
+			validationSandboxStatement(unix.BPF_LD|unix.BPF_W|unix.BPF_ABS, seccompDataArg2Offset),
+			validationSandboxJump(unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K, unix.NETLINK_ROUTE, 1, 0),
 			validationSandboxStatement(unix.BPF_RET|unix.BPF_K, deny),
 		)
 	} else {
