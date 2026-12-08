@@ -185,11 +185,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskMismatch, err.Error())
 	}
 	if record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, recordID); err == nil {
-		settled, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, record)
-		if err != nil || !settled {
-			return false, err
-		}
-		return r.applyRepositoryMonitorReviewRecord(ctx, monitor, item, record, task)
+		return r.resumeRepositoryMonitorReviewRecord(ctx, monitor, item, task, record)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
@@ -340,6 +336,10 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	recordRepositoryMonitorReviewMetrics(plan, ledger, record)
 	r.recordRepositoryMonitorRoundsToPassBestEffort(ctx, monitor, item, record, rounds)
+	return r.finishRepositoryMonitorReviewIngestion(ctx, monitor, item, task, record)
+}
+
+func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewIngestion(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
 	settled, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, record)
 	if err != nil || !settled {
 		return false, err
@@ -1033,6 +1033,26 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRejectedReviewRecor
 	}
 	r.markRepositoryMonitorFixedFindingThreadsBestEffort(ctx, monitor, item, record)
 	return true, nil
+}
+
+func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorReviewRecord(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
+	if !repositoryMonitorItemTracksReviewTask(item, task.Name) && repositoryMonitorReviewVerdictMarksHeadFresh(record.Verdict) {
+		superseded, err := r.repositoryMonitorDetachedReviewSuperseded(ctx, monitor, item, task, record)
+		if err != nil {
+			return false, err
+		}
+		if superseded {
+			return r.settleSupersededRepositoryMonitorReview(ctx, monitor, item, task, record)
+		}
+		if item.LastReviewID != record.ID {
+			return r.finishRepositoryMonitorReviewIngestion(ctx, monitor, item, task, record)
+		}
+	}
+	settled, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, record)
+	if err != nil || !settled {
+		return false, err
+	}
+	return r.applyRepositoryMonitorReviewRecord(ctx, monitor, item, record, task)
 }
 
 func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecord(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord, task *corev1alpha1.Task) (bool, error) {

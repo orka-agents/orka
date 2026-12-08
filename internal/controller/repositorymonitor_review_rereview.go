@@ -25,7 +25,6 @@ const (
 	repositoryMonitorDetachedReviewActionLookup     = 50
 	repositoryMonitorDetachedReviewActionPages      = 20
 	repositoryMonitorStandingReviewLookup           = 25
-	repositoryMonitorStandingReviewPages            = 20
 	repositoryMonitorRereviewFailureReasonMaxLength = 32
 )
 
@@ -54,7 +53,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingReviewRecord(ctx 
 		}
 	}
 	cursor := ""
-	for range repositoryMonitorStandingReviewPages {
+	for {
 		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
 			Namespace:   monitor.Namespace,
 			MonitorName: monitor.Name,
@@ -123,10 +122,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorDetachedReviewSuperseded(
 	if repositoryMonitorItemTracksReviewTask(item, task.Name) {
 		return false, nil
 	}
-	if repositoryMonitorItemTracksOtherReviewTask(item, task.Name) || record.HeadSHA != item.HeadSHA || !repositoryMonitorReviewRecordMarksHeadFresh(record) {
+	if repositoryMonitorItemTracksOtherReviewTask(item, task.Name) || record.HeadSHA != item.HeadSHA || !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
 		return true, nil
 	}
-	return r.repositoryMonitorStandingReviewCurrent(ctx, monitor, item, record.HeadSHA, time.Now())
+	if record.ID != "" && item.LastReviewID == record.ID {
+		return false, nil
+	}
+	if !repositoryMonitorReviewRecordMarksHeadFresh(record) {
+		return true, nil
+	}
+	if !repositoryMonitorItemHasStandingReview(item, record.HeadSHA) {
+		return false, nil
+	}
+	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, item)
+	if err != nil || standing == nil || standing.ID == record.ID {
+		return false, err
+	}
+	return !repositoryMonitorStandingReviewExpired(monitor, standing, time.Now()) ||
+		(!record.CreatedAt.IsZero() && standing.CreatedAt.After(record.CreatedAt)), nil
 }
 
 func (r *RepositoryMonitorReconciler) settleSupersededRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
