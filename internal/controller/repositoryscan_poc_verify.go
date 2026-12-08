@@ -564,6 +564,29 @@ func pocWorkerDependencyEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task
 	return false
 }
 
+func pocWorkerRequiredDependencyEnvPresent(env []corev1.EnvVar, task *corev1alpha1.Task) bool {
+	if task == nil || task.Annotations == nil {
+		return true
+	}
+	claim := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleClaim])
+	digest := strings.TrimSpace(task.Annotations[labels.AnnotationDependencyBundleDigest])
+	if claim == "" && digest == "" {
+		return true
+	}
+	ecosystem := security.NormalizeDependencyEcosystem(task.Annotations[labels.AnnotationDependencyBundleEcosystem])
+	required := security.OfflineDependencyBundleEnv(ecosystem)
+	if len(required) == 0 {
+		return false
+	}
+	for _, want := range required {
+		val, ok := containerEnvValue(env, want.Name)
+		if !ok || val != want.Value {
+			return false
+		}
+	}
+	return true
+}
+
 func pocWorkerMountsAllowed(mounts []corev1.VolumeMount, task *corev1alpha1.Task) bool {
 	hasReadOnlyWorkspace := false
 	hasReadOnlySandbox := false
@@ -670,6 +693,9 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			if !pocWorkerEnvAllowed(envVar, task) {
 				return false
 			}
+		}
+		if !pocWorkerRequiredDependencyEnvPresent(c.Env, task) {
+			return false
 		}
 		workerMatched = true
 		break
