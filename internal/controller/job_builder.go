@@ -568,6 +568,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
 		return nil, err
 	}
+	if err := b.applyDependencyResolutionVolumes(job, task); err != nil {
+		return nil, err
+	}
 
 	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
 		return nil, fmt.Errorf("failed to add skill volumes: %w", err)

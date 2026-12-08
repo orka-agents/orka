@@ -1,0 +1,83 @@
+package security
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidateDependencyResolutionPolicy(t *testing.T) {
+	valid := DependencyResolutionPolicy{
+		Ecosystem:       DependencyEcosystemGoMod,
+		MirrorURL:       "https://proxy.internal.example",
+		ResolverImage:   "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		BundleClaimName: "tenant-deps-pvc",
+	}
+	if err := ValidateDependencyResolutionPolicy(valid); err != nil {
+		t.Fatalf("expected valid policy, got %v", err)
+	}
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*DependencyResolutionPolicy)
+	}{
+		{"unsupported ecosystem", func(p *DependencyResolutionPolicy) { p.Ecosystem = "npm" }},
+		{"non-http mirror", func(p *DependencyResolutionPolicy) { p.MirrorURL = "file:///tmp/mirror" }},
+		{"userinfo in mirror URL", func(p *DependencyResolutionPolicy) { p.MirrorURL = "https://" + "alice" + "@proxy.internal.example" }},
+		{"comma proxy list in mirror URL", func(p *DependencyResolutionPolicy) { p.MirrorURL = "https://proxy.internal.example,direct" }},
+		{"pipe proxy list in mirror URL", func(p *DependencyResolutionPolicy) { p.MirrorURL = "https://proxy.internal.example|direct" }},
+		{"unpinned resolver image", func(p *DependencyResolutionPolicy) { p.ResolverImage = "ghcr.io/orka-agents/orka/verify-go:main" }},
+		{"invalid pvc name", func(p *DependencyResolutionPolicy) { p.BundleClaimName = "Invalid_PVC" }},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := valid
+			tc.mutate(&p)
+			if err := ValidateDependencyResolutionPolicy(p); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestComputeLockfileDigestAndHookFreeScript(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/app\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ComputeLockfileDigest(DependencyEcosystemGoMod, dir, ""); err == nil {
+		t.Fatal("expected missing go.sum to fail lockfile digest")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte("example.com/dep v1.0.0 h1:abc=\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	digest, files, err := ComputeLockfileDigest(DependencyEcosystemGoMod, dir, "")
+	if err != nil {
+		t.Fatalf("ComputeLockfileDigest failed: %v", err)
+	}
+	if !strings.HasPrefix(digest, "sha256:") || len(files) != 2 {
+		t.Fatalf("unexpected digest=%q files=%v", digest, files)
+	}
+
+	goScript, err := BuildHookFreeDependencyResolverScript(DependencyEcosystemGoMod, "https://proxy.internal.example", DependencyBundleSubDir(digest))
+	if err != nil {
+		t.Fatalf("BuildHookFreeDependencyResolverScript(gomod) failed: %v", err)
+	}
+	for _, want := range []string{"test -f go.sum", "go mod download -json", "go mod verify", "GOTOOLCHAIN=local", "GOSUMDB=off"} {
+		if !strings.Contains(goScript, want) {
+			t.Fatalf("expected %q in gomod resolver script:\n%s", want, goScript)
+		}
+	}
+	if strings.Contains(goScript, "go test") || strings.Contains(goScript, "go build") {
+		t.Fatalf("gomod resolver script must stay hook-free:\n%s", goScript)
+	}
+
+	cargoScript, err := BuildHookFreeDependencyResolverScript(DependencyEcosystemCargoHome, "sparse+https://crates.internal.example/index/", DependencyBundleSubDir(digest))
+	if err != nil {
+		t.Fatalf("BuildHookFreeDependencyResolverScript(cargohome) failed: %v", err)
+	}
+	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
+		t.Fatalf("cargohome resolver script must stay hook-free, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	}
+}

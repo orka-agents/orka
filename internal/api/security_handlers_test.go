@@ -2988,6 +2988,30 @@ func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
 		AllowedHarnesses: []string{"go-test"},
 	}
 	require.ErrorContains(t, validateRepositoryScanSpecValues(profileDoesNotFallbackToPoC), "digest-pinned OCI image")
+
+	withDeps := baseSpec()
+	withDeps.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile: security.VerificationProfileGoV1,
+		DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+			Ecosystem:       security.DependencyEcosystemGoMod,
+			MirrorURL:       "https://proxy.internal.example",
+			ResolverImage:   pinnedImage,
+			BundleClaimName: "tenant-deps",
+		},
+	}
+	require.NoError(t, validateRepositoryScanSpecValues(withDeps))
+
+	withBadDeps := baseSpec()
+	withBadDeps.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile: security.VerificationProfileGoV1,
+		DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+			Ecosystem:       "npm",
+			MirrorURL:       "https://proxy.internal.example",
+			ResolverImage:   pinnedImage,
+			BundleClaimName: "tenant-deps",
+		},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(withBadDeps), "unsupported dependency resolution ecosystem")
 }
 
 func clientObjectKey(name string) client.ObjectKey {

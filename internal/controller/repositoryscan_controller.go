@@ -2270,7 +2270,7 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) {
 			continue
 		}
-		if stage == security.StagePatchVerify || stage == security.StagePoCVerify {
+		if stage == security.StagePatchVerify || stage == security.StagePoCVerify || stage == security.StageDependencyResolve {
 			continue
 		}
 		if stage == security.StagePatch {
@@ -2704,7 +2704,7 @@ func (r *RepositoryScanReconciler) uncachedReviewRetry(ctx context.Context, task
 	attempt, ok := securityReviewAttempt(task)
 	sliceID := strings.TrimSpace(task.Labels[labels.LabelSecuritySliceID])
 	owner := metav1.GetControllerOf(task)
-	if !ok || attempt != securityReviewInitialAttempt || sliceID == "" || owner == nil || owner.Kind != "RepositoryScan" {
+	if !ok || attempt != securityReviewInitialAttempt || sliceID == "" || owner == nil || owner.Kind != repositoryScanResourceKind {
 		return nil, nil
 	}
 	name := security.ScanStageRetryTaskName(owner.Name, scanTaskRunID(task), security.StageReview, sliceID, securityReviewRetryAttempt)
