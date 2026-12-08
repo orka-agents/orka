@@ -60,6 +60,13 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 			t.Fatalf("expected invalid profile name %q to be rejected", badName)
 		}
 	}
+	for _, badPlatform := range []string{"linux/amd64x", "darwin/arm64", "windows/amd64", "linux"} {
+		invalidPlatform := goProfile
+		invalidPlatform.Platform = badPlatform
+		if _, err := NewVerificationProfileCatalog([]VerificationProfile{invalidPlatform}); err == nil {
+			t.Fatalf("expected unsupported platform %q to be rejected", badPlatform)
+		}
+	}
 }
 
 func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {

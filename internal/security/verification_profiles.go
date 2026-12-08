@@ -202,10 +202,20 @@ func ParseVerificationPlatform(platform string) (osName, arch string, err error)
 		return "", "", nil
 	}
 	osName, arch, ok := strings.Cut(trimmed, "/")
-	if !ok || strings.TrimSpace(osName) == "" || strings.TrimSpace(arch) == "" || strings.Contains(arch, "/") {
+	osName = strings.ToLower(strings.TrimSpace(osName))
+	arch = strings.ToLower(strings.TrimSpace(arch))
+	if !ok || osName == "" || arch == "" || strings.Contains(arch, "/") {
 		return "", "", fmt.Errorf("expected os/arch format")
 	}
-	return strings.ToLower(strings.TrimSpace(osName)), strings.ToLower(strings.TrimSpace(arch)), nil
+	if osName != "linux" {
+		return "", "", fmt.Errorf("unsupported verification platform OS %q", osName)
+	}
+	switch arch {
+	case "amd64", "arm64":
+		return osName, arch, nil
+	default:
+		return "", "", fmt.Errorf("unsupported verification platform architecture %q", arch)
+	}
 }
 
 func isDigestPinnedOCIImage(image string) bool {
