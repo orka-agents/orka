@@ -97,66 +97,26 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		}
 	}
 	harnesses := resolveVerificationHarnesses(input)
+	if !input.Succeeded && (looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage)) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "verification could not run because dependencies are missing in the offline environment",
+		}
+	}
 	if strings.TrimSpace(input.Stdout) != "" {
 		if len(harnesses) == 1 {
 			if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
 				return parsed
 			}
 		} else if len(harnesses) > 1 {
-			var passedAssessment *VerificationExitAssessment
-			var assertionAssessment *VerificationExitAssessment
-			var nonPassedAssessment *VerificationExitAssessment
-			for _, harness := range harnesses {
-				subInput := input
-				if !input.Succeeded {
-					subInput.Succeeded = true
-				}
-				parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
-				if !ok {
-					continue
-				}
-				if parsed.Classification == VerificationFailureClassPassed {
-					copied := parsed
-					passedAssessment = &copied
-					continue
-				}
-				if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
-					copied := parsed
-					copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == 1
-					assertionAssessment = &copied
-					continue
-				}
-				if nonPassedAssessment == nil {
-					copied := parsed
-					nonPassedAssessment = &copied
-				}
-			}
-			if !input.Succeeded {
-				if nonPassedAssessment != nil {
-					return *nonPassedAssessment
-				}
-				if assertionAssessment != nil {
-					return *assertionAssessment
-				}
-			} else {
-				if nonPassedAssessment != nil {
-					return *nonPassedAssessment
-				}
-				if passedAssessment != nil {
-					return *passedAssessment
-				}
+			if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
+				return assessment
 			}
 		}
 	}
 	harness := ""
 	if len(harnesses) == 1 {
 		harness = harnesses[0]
-	}
-	if !input.Succeeded && (looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage)) {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassMissingDeps,
-			Message:        "verification could not run because dependencies are missing in the offline environment",
-		}
 	}
 	if input.Succeeded {
 		return VerificationExitAssessment{
@@ -165,6 +125,55 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		}
 	}
 	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
+}
+
+func classifyCompoundVerificationHarnesses(harnesses []string, input VerificationExitInput) (VerificationExitAssessment, bool) {
+	var passedAssessment *VerificationExitAssessment
+	var assertionAssessment *VerificationExitAssessment
+	var nonPassedAssessment *VerificationExitAssessment
+	for _, harness := range harnesses {
+		subInput := input
+		if !input.Succeeded {
+			subInput.Succeeded = true
+		}
+		parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
+		if !ok {
+			continue
+		}
+		if parsed.Classification == VerificationFailureClassPassed {
+			copied := parsed
+			passedAssessment = &copied
+			continue
+		}
+		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
+			copied := parsed
+			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == 1
+			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
+				assertionAssessment = &copied
+			}
+			continue
+		}
+		if nonPassedAssessment == nil {
+			copied := parsed
+			nonPassedAssessment = &copied
+		}
+	}
+	if !input.Succeeded {
+		if nonPassedAssessment != nil {
+			return *nonPassedAssessment, true
+		}
+		if assertionAssessment != nil {
+			return *assertionAssessment, true
+		}
+		return VerificationExitAssessment{}, false
+	}
+	if nonPassedAssessment != nil {
+		return *nonPassedAssessment, true
+	}
+	if passedAssessment != nil {
+		return *passedAssessment, true
+	}
+	return VerificationExitAssessment{}, false
 }
 
 func classifyTerminalExitCode(code int) (VerificationExitAssessment, bool) {
@@ -336,6 +345,7 @@ type goTestJSONSummary struct {
 	buildFailed     bool
 	missingDeps     bool
 	timedOut        bool
+	truncated       bool
 	firstFailedTest string
 	firstPassedTest string
 	firstRunTest    string
@@ -349,6 +359,10 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 	}
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "[truncated]" {
+			summary.truncated = true
+			continue
+		}
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
 			if !succeeded && looksLikeMissingDependencies(trimmed) {
 				summary.missingDeps = true
@@ -485,6 +499,15 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			Message:        "go test failed during build or setup before test assertions ran",
 		}, true
 	}
+	if summary.truncated || len(summary.activeTests) > 0 || len(summary.activePackages) > 0 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test JSON stream was truncated or ended with incomplete test or package execution",
+		}, true
+	}
 	if summary.testsFailed > 0 {
 		validProof := !succeeded && exitCode != nil && *exitCode == 1
 		return VerificationExitAssessment{
@@ -512,15 +535,6 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			TestsFailed:    &failCount,
 			TestIdentity:   identity,
 			Message:        "go test recorded a package-level failure without a failing test assertion",
-		}, true
-	}
-	if len(summary.activeTests) > 0 || len(summary.activePackages) > 0 {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test JSON stream ended with incomplete test or package execution",
 		}, true
 	}
 	if succeeded {
@@ -680,6 +694,14 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 	}
 	executed := totalExecuted
 	failedTotal := anyFailed
+	if !succeeded && looksLikeMissingDependencies(stdout) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failedTotal,
+			Message:        "pytest failed due to missing offline Python dependencies",
+		}, true
+	}
 	if anyErrors > 0 {
 		msg := "pytest reported setup or collection errors"
 		if succeeded {

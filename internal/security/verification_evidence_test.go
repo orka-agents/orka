@@ -581,6 +581,37 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "compound pytest failure followed by go missing go.mod is missing_dependencies",
+			input: VerificationExitInput{
+				Command:  "pytest -q tests/test_security.py; go test ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "F [100%]\n1 failed in 0.02s\ngo: go.mod file not found in current directory or any parent directory\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json failed test followed by unfinished test or truncated marker is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestLater\"}\n[truncated]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest ModuleNotFoundError inside test body is missing_dependencies not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessPytest,
+				Command:  "pytest tests/test_security.py",
+				ExitCode: intPtr(1),
+				Stdout:   "F [100%]\nE       ModuleNotFoundError: No module named 'cryptography'\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
