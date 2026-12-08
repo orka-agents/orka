@@ -41,6 +41,7 @@ type checker struct {
 	expected string
 	pins     []pin
 	problems []string
+	digests  map[string]string
 }
 
 func TestGoVersionPinsAgree(t *testing.T) {
@@ -143,6 +144,8 @@ func (c *checker) recordImage(rel string, line int, source, ref string) bool {
 	if !sha256Digest.MatchString(digest) {
 		c.problems = append(c.problems, fmt.Sprintf("%s:%d: %s %q is not pinned by @sha256 digest",
 			file, line, source, ref))
+	} else if tag != "" {
+		c.checkDigest(file, line, tag, digest)
 	}
 	version := tag
 	if v := tagVersion.FindStringSubmatch(tag); v != nil {
@@ -150,6 +153,22 @@ func (c *checker) recordImage(rel string, line int, source, ref string) bool {
 	}
 	c.pins = append(c.pins, pin{file: file, line: line, source: source + " " + ref, version: version})
 	return true
+}
+
+func (c *checker) checkDigest(file string, line int, tag, digest string) {
+	if c.digests == nil {
+		c.digests = make(map[string]string)
+	}
+	location := fmt.Sprintf("%s:%d", file, line)
+	first, seen := c.digests[tag]
+	if !seen {
+		c.digests[tag] = digest + " " + location
+		return
+	}
+	if want, at, _ := strings.Cut(first, " "); want != digest {
+		c.problems = append(c.problems, fmt.Sprintf("%s: golang:%s digest %s differs from %s at %s",
+			location, tag, digest, want, at))
+	}
 }
 
 func dockerImage() func(string) string {
@@ -242,6 +261,32 @@ func TestScanDockerImages(t *testing.T) {
 			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion {
 				t.Fatalf("got pins %v, want one pin with version %q", check.pins, test.wantVersion)
 			}
+			if len(check.problems) != test.wantProblems {
+				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
+			}
+		})
+	}
+}
+
+func TestSameTagNeedsSameDigest(t *testing.T) {
+	image := func(digit string) string {
+		return "FROM golang:1.27.4-bookworm@sha256:" + strings.Repeat(digit, 64) + "\n"
+	}
+	for _, test := range []struct {
+		name         string
+		contents     string
+		wantProblems int
+	}{
+		{name: "matching digests", contents: image("a") + image("a")},
+		{name: "stale digest", contents: image("a") + image("b"), wantProblems: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte(test.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := &checker{root: root}
+			check.scanImages("Dockerfile", "golang image", dockerImage())
 			if len(check.problems) != test.wantProblems {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
