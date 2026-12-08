@@ -1007,7 +1007,7 @@ func resolveVerificationHarnesses(input VerificationExitInput) []string {
 func classifyVerificationHarnessOutput(harness string, input VerificationExitInput) (VerificationExitAssessment, bool) {
 	switch harness {
 	case PoCHarnessCargoTest:
-		return classifyCargoTestOutput(input.Stdout, input.Succeeded, input.ExitCode)
+		return classifyCargoTestOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode)
 	case PoCHarnessGoTest:
 		if strings.TrimSpace(input.Stdout) == "" {
 			return VerificationExitAssessment{}, false
@@ -1051,6 +1051,10 @@ func countGoTestInvocations(command string) int {
 
 func countPytestInvocations(command string) int {
 	return countHarnessInvocationsDepth(command, PoCHarnessPytest, 0)
+}
+
+func countCargoTestInvocations(command string) int {
+	return countHarnessInvocationsDepth(command, PoCHarnessCargoTest, 0)
 }
 
 func countHarnessInvocationsDepth(command, harness string, depth int) int {
@@ -1435,8 +1439,16 @@ type cargoTestScanState struct {
 
 func scanCargoTestOutput(stdout string) cargoTestScanState {
 	var state cargoTestScanState
-	for line := range strings.SplitSeq(stdout, "\n") {
-		state.observeLine(strings.TrimSpace(stripANSIEscapes(line)))
+	lines := strings.Split(stdout, "\n")
+	lastSummaryIdx := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(stripANSIEscapes(line))
+		if strings.HasPrefix(trimmed, "test result:") {
+			lastSummaryIdx = i
+		}
+	}
+	for i, line := range lines {
+		state.observeLine(strings.TrimSpace(stripANSIEscapes(line)), i == lastSummaryIdx)
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1447,7 +1459,7 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	return state
 }
 
-func (s *cargoTestScanState) observeLine(trimmed string) {
+func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary bool) {
 	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
 		s.inFailureSection = true
 		s.inDocTestFailureSection = isCargoDocTestName(name)
@@ -1486,7 +1498,7 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 		if isCargoBuildFailureLine(trimmed) {
 			s.buildFailed = true
 		}
-		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
+		if isCargoDocTestSetupFailureLine(trimmed) {
 			s.setupFailed = true
 		}
 	}
@@ -1510,7 +1522,7 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 		}
 		s.pendingCompilerError = false
 	}
-	if strings.HasPrefix(trimmed, "test result:") {
+	if (!s.inFailureSection || isFinalSummary) && strings.HasPrefix(trimmed, "test result:") {
 		s.observeSummary(trimmed)
 	}
 }
@@ -1531,7 +1543,7 @@ func (s *cargoTestScanState) observeSummary(trimmed string) {
 	s.suiteDocTestFailedAfterCompilerError = false
 }
 
-func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	state := scanCargoTestOutput(stdout)
 	if state.missingDeps {
 		return VerificationExitAssessment{
@@ -1609,6 +1621,14 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		}, true
 	}
 	if succeeded {
+		if countCargoTestInvocations(command) > 1 {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				TestsExecuted:  &executed,
+				TestsFailed:    &failed,
+				Message:        "multiple chained cargo test invocations cannot be independently verified from one combined output stream",
+			}, true
+		}
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassPassed,
 			TestsExecuted:  &executed,
@@ -1675,8 +1695,19 @@ func isCargoBuildFailureLine(trimmed string) bool {
 		strings.HasPrefix(trimmed, "Couldn't compile the test.")
 }
 
+func isCargoDocTestSetupFailureLine(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "Couldn't run the test:") ||
+		strings.HasPrefix(trimmed, "Couldn't create directory for doctest executables:") {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "Test executable failed (") && strings.Contains(trimmed, "signal:") {
+		return true
+	}
+	return false
+}
+
 func isCargoSetupFailureLine(trimmed string) bool {
-	return strings.HasPrefix(trimmed, "Couldn't run the test:") ||
+	return isCargoDocTestSetupFailureLine(trimmed) ||
 		strings.HasPrefix(trimmed, "error: failed to parse manifest at ") ||
 		strings.HasPrefix(trimmed, "error: no bin target named") ||
 		strings.HasPrefix(trimmed, "error: no test target named") ||

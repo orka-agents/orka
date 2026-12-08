@@ -1319,6 +1319,74 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassSetupFailed,
 			wantAssertionProof: false,
 		},
+		{
+			name: "cargo rustdoc directory creation error inside captured section is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest src/lib.rs - bar (line 7) ... FAILED\n\nfailures:\n---- src/lib.rs - bar (line 7) stdout ----\nCouldn't create directory for doctest executables: Read-only file system (os error 30)\n\nfailures:\n    src/lib.rs - bar (line 7)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo rustdoc signalled executable under nocapture is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\nTest executable failed (signal: 11 (SIGSEGV) (core dumped)).\ntest src/lib.rs - crash (line 3) ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo rustdoc normal assertion exit status stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest src/lib.rs - check (line 3) ... FAILED\n\nfailures:\n---- src/lib.rs - check (line 3) stdout ----\nTest executable failed (exit status: 101).\n\nstderr:\nthread 'main' panicked at src/lib.rs:5:5:\nassertion failed\n\nfailures:\n    src/lib.rs - check (line 3)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "src/lib.rs - check (line 3)",
+		},
+		{
+			name: "cargo test printing test result and download error inside captured stdout stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest parser::tests::handles_logs ... FAILED\n\nfailures:\n---- parser::tests::handles_logs stdout ----\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: failed to download `fixture v0.1.0`\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    parser::tests::handles_logs\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::tests::handles_logs",
+		},
+		{
+			name: "chained cargo test passing smoke then zero-test regression is setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p smoke && cargo test --offline -p regression -- --exact absent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest smoke_ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "single cargo test invocation with empty target and passing target still passes",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 1 test\ntest real_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {
