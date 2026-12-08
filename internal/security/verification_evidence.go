@@ -96,22 +96,25 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			return term
 		}
 	}
-	harness := strings.ToLower(strings.TrimSpace(input.Harness))
-	if harness == "" {
-		harness = inferVerificationHarnessFromCommand(input.Command)
+	harnesses := resolveVerificationHarnesses(input)
+	if strings.TrimSpace(input.Stdout) != "" {
+		var passedAssessment *VerificationExitAssessment
+		for _, harness := range harnesses {
+			if parsed, ok := classifyVerificationHarnessOutput(harness, input); ok {
+				if parsed.Classification != VerificationFailureClassPassed {
+					return parsed
+				}
+				copied := parsed
+				passedAssessment = &copied
+			}
+		}
+		if passedAssessment != nil {
+			return *passedAssessment
+		}
 	}
-	if harness == PoCHarnessGoTest && strings.TrimSpace(input.Stdout) != "" {
-		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
-			return parsed
-		}
-		if parsed, ok := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); ok {
-			return parsed
-		}
-	}
-	if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
-		if parsed, ok := classifyPytestOutput(input.Stdout, input.Succeeded); ok {
-			return parsed
-		}
+	harness := ""
+	if len(harnesses) == 1 {
+		harness = harnesses[0]
 	}
 	if !input.Succeeded && (looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage)) {
 		return VerificationExitAssessment{
@@ -310,7 +313,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 			if !succeeded && looksLikeMissingDependencies(trimmed) {
 				summary.missingDeps = true
 			}
-			if !succeeded && isGoTestRunnerTimeoutLine(trimmed) {
+			if isGoTestRunnerTimeoutLine(trimmed) {
 				summary.timedOut = true
 			}
 			continue
@@ -323,7 +326,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 		if !succeeded && (ev.Action == "build-output" || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
 			summary.missingDeps = true
 		}
-		if !succeeded && ev.Test == "" && isGoTestRunnerTimeoutLine(ev.Output) {
+		if isGoTestRunnerTimeoutLine(ev.Output) {
 			summary.timedOut = true
 		}
 		recordGoTestJSONEvent(&summary, ev)
@@ -332,7 +335,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 }
 
 func isGoTestRunnerTimeoutLine(line string) bool {
-	return strings.HasPrefix(strings.TrimSpace(line), "panic: test timed out")
+	return strings.HasPrefix(line, "panic: test timed out")
 }
 
 func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
@@ -476,8 +479,22 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 	sawExecutedPkg := false
 	sawVerbosePass := false
 	sawVerboseSkip := false
+	sawFail := false
+	sawBuildFail := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "FAIL\t") || strings.HasPrefix(trimmed, "FAIL ") {
+			if strings.Contains(trimmed, "[build failed]") || strings.Contains(trimmed, "[setup failed]") {
+				sawBuildFail = true
+			} else {
+				sawFail = true
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- FAIL:") || trimmed == "FAIL" {
+			sawFail = true
+			continue
+		}
 		if strings.Contains(trimmed, "[no tests to run]") || strings.Contains(trimmed, "[no test files]") || strings.Contains(trimmed, "testing: warning: no tests to run") {
 			sawNoTests = true
 			continue
@@ -495,6 +512,19 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 			sawExecutedPkg = true
 		}
 	}
+	if sawBuildFail {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			Message:        "go test reported build or setup failure despite a zero exit status",
+		}, true
+	}
+	if sawFail {
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: false,
+			Message:             "go test reported failing tests despite a zero exit status",
+		}, true
+	}
 	if (sawNoTests && !sawExecutedPkg) || (sawVerboseSkip && !sawVerbosePass) {
 		zero := 0
 		return VerificationExitAssessment{
@@ -508,12 +538,14 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 }
 
 type pytestSummaryCounts struct {
-	passed  int
-	failed  int
-	errors  int
-	skipped int
-	xfailed int
-	xpassed int
+	passed     int
+	failed     int
+	errors     int
+	skipped    int
+	xfailed    int
+	xpassed    int
+	deselected int
+	noTestsRan bool
 }
 
 func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
@@ -556,13 +588,13 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 			Message:             "pytest reported failing tests despite a zero exit status",
 		}, true
 	}
-	if lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0) {
+	if lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0 || lastSummary.deselected > 0 || lastSummary.noTestsRan) {
 		zero := 0
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
 			TestsExecuted:  &zero,
 			TestsFailed:    &zero,
-			Message:        "pytest completed without any passing test (all selected tests skipped or expected-failed)",
+			Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
 		}, true
 	}
 	return VerificationExitAssessment{}, false
@@ -577,6 +609,11 @@ func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
 	}
 	var counts pytestSummaryCounts
 	matched := false
+	beforeLower := strings.ToLower(beforeIn)
+	if strings.Contains(beforeLower, "no tests ran") {
+		counts.noTestsRan = true
+		matched = true
+	}
 	fields := strings.Fields(beforeIn)
 	for i := 0; i+1 < len(fields); i++ {
 		n, err := strconv.Atoi(fields[i])
@@ -603,6 +640,9 @@ func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
 		case "xpassed":
 			counts.xpassed += n
 			matched = true
+		case "deselected":
+			counts.deselected += n
+			matched = true
 		}
 	}
 	return counts, matched
@@ -623,18 +663,42 @@ func formatGoTestIdentity(pkg, testName string) string {
 	return truncateUTF8(singleLine(out), maxVerificationTestIdentityBytes)
 }
 
-func inferVerificationHarnessFromCommand(command string) string {
+func resolveVerificationHarnesses(input VerificationExitInput) []string {
+	harness := strings.ToLower(strings.TrimSpace(input.Harness))
+	if harness != "" {
+		return []string{harness}
+	}
+	return inferVerificationHarnessesFromCommand(input.Command)
+}
+
+func classifyVerificationHarnessOutput(harness string, input VerificationExitInput) (VerificationExitAssessment, bool) {
+	switch harness {
+	case PoCHarnessGoTest:
+		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
+			return parsed, true
+		}
+		return classifyPlainGoTestOutput(input.Stdout, input.Succeeded)
+	case PoCHarnessPytest:
+		return classifyPytestOutput(input.Stdout, input.Succeeded)
+	default:
+		return VerificationExitAssessment{}, false
+	}
+}
+
+func inferVerificationHarnessesFromCommand(command string) []string {
 	segments := splitShellCommandSegments(command)
-	detected := ""
+	var detected []string
+	seen := map[string]struct{}{}
 	for _, seg := range segments {
 		harness := inferVerificationHarnessFromSimpleCommand(seg)
 		if harness == "" {
 			continue
 		}
-		if detected != "" && detected != harness {
-			return ""
+		if _, ok := seen[harness]; ok {
+			continue
 		}
-		detected = harness
+		seen[harness] = struct{}{}
+		detected = append(detected, harness)
 	}
 	return detected
 }

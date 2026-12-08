@@ -319,6 +319,61 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "example.com/p::TestTimeoutMessage",
 		},
 		{
+			name: "go test json test-attributed runner timeout panic is timeout",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestHang\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestHang\",\"Output\":\"panic: test timed out after 1s\\n\"}\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "plain go test verbose failure piped through tee is rejected",
+			input: VerificationExitInput{
+				Command:   "go test -v ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "=== RUN   TestBad\n--- FAIL: TestBad (0.00s)\nFAIL\nFAIL\texample.com/p\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest deselected zero tests piped through tee is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q -k Missing | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 deselected in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest no tests ran piped through tee is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/empty.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "no tests ran in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "mixed go test and pytest compound command rejects zero_tests",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... -run TestAbsent && pytest -q tests/test_skipped.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\ns [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "custom script logging json overlapping go action does not trigger go zero_tests",
 			input: VerificationExitInput{
 				Command:   "./verify.sh",
