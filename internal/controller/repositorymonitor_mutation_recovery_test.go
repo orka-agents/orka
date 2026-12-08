@@ -197,7 +197,7 @@ func issueStatusRecoveryInputs(f *mutationRecoveryFixture, operation string) (*s
 func abandonedMutation(id, operation, status string, item *store.MonitorItem) *store.GitHubMutationRecord {
 	longAgo := time.Now().Add(-time.Hour)
 	return &store.GitHubMutationRecord{
-		ID: id, Operation: operation, TargetKind: item.Kind, TargetNumber: item.Number,
+		ID: id, Operation: operation, Reason: repositoryMonitorIssueStatusCommentReason, TargetKind: item.Kind, TargetNumber: item.Number,
 		Status: status, PendingAt: &longAgo, CreatedAt: longAgo,
 	}
 }
@@ -535,6 +535,32 @@ func TestRepositoryMonitorStatusCommentRecoversRecreatedCommentWhenItemWriteFail
 	}
 	if f.github.posts != 1 || retryItem.StatusCommentID != "7001" {
 		t.Fatalf("posts = %d, comment ID = %q, want the replacement 7001 reused and nothing posted again", f.github.posts, retryItem.StatusCommentID)
+	}
+}
+
+func TestRepositoryMonitorStatusCommentIgnoresAskReplyMutations(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "ask-reply-rows")
+	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	record.ID = "implementation-44"
+	succeededAsk := abandonedMutation("ghmut-ask-succeeded", repositoryMonitorAskReplyOperation, repositoryMonitorRunPhaseSucceeded, item)
+	succeededAsk.Reason, succeededAsk.ExternalID = repositoryMonitorAskReplyReason, "777"
+	f.seedMutation(t, succeededAsk)
+	failedAsk := abandonedMutation("ghmut-ask-failed", repositoryMonitorAskReplyOperation, repositoryMonitorRunPhaseFailed, item)
+	failedAsk.Reason = repositoryMonitorAskReplyReason
+	f.seedMutation(t, failedAsk)
+	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
+
+	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err != nil {
+		t.Fatalf("upsert error = %v", err)
+	}
+	if f.github.posts != 1 || f.github.patches != 0 || f.github.lookups != 0 {
+		t.Fatalf("posts = %d, patches = %d, lookups = %d, want a separate status comment created and no ask reply patched or looked up", f.github.posts, f.github.patches, f.github.lookups)
+	}
+	if got := f.mutation(t, "ghmut-ask-failed"); got.Status != repositoryMonitorRunPhaseFailed {
+		t.Fatalf("ask reply row status = %q, want it left failed", got.Status)
+	}
+	if got := f.mutation(t, "ghmut-ask-succeeded"); got.ExternalID != "777" {
+		t.Fatalf("ask reply row ExternalID = %q, want 777 unchanged", got.ExternalID)
 	}
 }
 

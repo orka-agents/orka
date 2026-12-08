@@ -2668,7 +2668,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 		mutationKey += "|recreate|" + deletedCommentID
 	}
 	mutationID := "ghmut-" + repositoryMonitorShortHash(mutationKey)
-	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, CommandEventID: record.CommandEventID, Operation: operation, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, Reason: "issue_status_comment"})
+	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, CommandEventID: record.CommandEventID, Operation: operation, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, Reason: repositoryMonitorIssueStatusCommentReason})
 	if err != nil {
 		return err
 	}
@@ -2759,6 +2759,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusCreateHistory(
 	var unsettled []store.GitHubMutationRecord
 	var recovered *store.GitHubMutationRecord
 	for i := range records {
+		if records[i].Reason != repositoryMonitorIssueStatusCommentReason {
+			continue
+		}
 		switch {
 		case records[i].Status != repositoryMonitorRunPhaseSucceeded:
 			unsettled = append(unsettled, records[i])
