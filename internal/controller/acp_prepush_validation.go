@@ -88,7 +88,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		}
 	}
 
-	validationTaskName := prePushDeltaValidationTaskName(
+	validationTaskName := prePushDeltaValidationTaskNameWithPlatform(
 		scan.Name,
 		task.Name,
 		"patched",
@@ -98,6 +98,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		delta.Artifact.Digest,
 		step.image,
 		step.command,
+		step.platform,
 	)
 	capabilitySecretName := validationTaskName + "-delta-cap"
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
@@ -178,7 +179,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	baselineRevision string,
 	step patchVerificationStep,
 ) error {
-	baseTaskName := prePushDeltaValidationTaskName(
+	baseTaskName := prePushDeltaValidationTaskNameWithPlatform(
 		scan.Name,
 		patchTask.Name,
 		"base",
@@ -188,6 +189,7 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		"",
 		step.image,
 		step.command,
+		step.platform,
 	)
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
@@ -407,7 +409,11 @@ func (d *ACPDispatcher) owningRepositoryScanForPatchTask(ctx context.Context, ta
 }
 
 func prePushDeltaValidationTaskName(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	return prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, "")
+}
+
+func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform string) string {
+	parts := []string{
 		scanName,
 		patchTaskName,
 		strings.TrimSpace(phase),
@@ -417,7 +423,11 @@ func prePushDeltaValidationTaskName(scanName, patchTaskName, phase, baselineRevi
 		strings.TrimSpace(deltaDigest),
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
-	}, "\n")))
+	}
+	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
+		parts = append(parts, trimmedPlatform)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-pv-pre-"
 	maxPrefix := patchVerifyMaxTaskNameBytes - len(suffix)

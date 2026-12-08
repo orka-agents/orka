@@ -3,11 +3,14 @@ package security
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	distributionref "github.com/distribution/reference"
 )
 
 const (
@@ -152,6 +155,9 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	if entry.Harness == "" {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q harness is required", entry.Name)
 	}
+	if !ValidPoCHarness(entry.Harness) {
+		return VerificationProfile{}, fmt.Errorf("verification profile %q harness %q is not supported", entry.Name, entry.Harness)
+	}
 	if entry.Backend == "" {
 		entry.Backend = VerificationBackendConfinedK8sJob
 	}
@@ -196,7 +202,7 @@ func ParseVerificationPlatform(platform string) (osName, arch string, err error)
 
 func isDigestPinnedOCIImage(image string) bool {
 	trimmed := strings.TrimSpace(image)
-	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+	if trimmed == "" || len(trimmed) > 2048 || strings.ContainsAny(trimmed, " \t\r\n") {
 		return false
 	}
 	prefix, digest, ok := strings.Cut(trimmed, "@sha256:")
@@ -209,7 +215,12 @@ func isDigestPinnedOCIImage(image string) bool {
 			return false
 		}
 	}
-	return true
+	named, err := distributionref.ParseNormalizedNamed(trimmed)
+	if err != nil {
+		return false
+	}
+	_, isCanonical := named.(distributionref.Canonical)
+	return isCanonical
 }
 
 func DetectVerificationProfileInSubPath(repoRoot, subPath string) (VerificationProfileDetection, error) {
@@ -232,39 +243,37 @@ func DetectVerificationProfileInSubPath(repoRoot, subPath string) (VerificationP
 	var matchedManifests []string
 	matchedProfiles := map[string]struct{}{}
 
-	entries, err := os.ReadDir(targetRoot)
-	if err != nil {
-		return VerificationProfileDetection{}, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	walkErr := filepath.WalkDir(targetRoot, func(current string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
-		if profile, ok := verificationProfileForManifestFile(entry.Name()); ok {
-			matchedRoots = append(matchedRoots, ".")
-			matchedManifests = append(matchedManifests, entry.Name())
-			matchedProfiles[profile] = struct{}{}
-		}
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == "vendor" || entry.Name() == "testdata" {
-			continue
-		}
-		childEntries, readErr := os.ReadDir(filepath.Join(targetRoot, entry.Name()))
-		if readErr != nil {
-			continue
-		}
-		for _, child := range childEntries {
-			if child.IsDir() {
-				continue
+		if d.IsDir() {
+			if current == targetRoot {
+				return nil
 			}
-			if profile, ok := verificationProfileForManifestFile(child.Name()); ok {
-				matchedRoots = append(matchedRoots, entry.Name())
-				matchedManifests = append(matchedManifests, path.Join(entry.Name(), child.Name()))
-				matchedProfiles[profile] = struct{}{}
+			name := d.Name()
+			if strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata" || name == "node_modules" || name == "target" {
+				return filepath.SkipDir
 			}
+			return nil
 		}
+		profile, ok := verificationProfileForManifestFile(d.Name())
+		if !ok {
+			return nil
+		}
+		rel, relErr := filepath.Rel(targetRoot, current)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		rootDir := path.Dir(relSlash)
+		matchedRoots = append(matchedRoots, rootDir)
+		matchedManifests = append(matchedManifests, relSlash)
+		matchedProfiles[profile] = struct{}{}
+		return nil
+	})
+	if walkErr != nil {
+		return VerificationProfileDetection{}, walkErr
 	}
 
 	slices.Sort(matchedManifests)

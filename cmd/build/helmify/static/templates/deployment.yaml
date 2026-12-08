@@ -559,6 +559,10 @@ spec:
                   name: {{ .Values.github.webhook.secretName | quote }}
                   key: {{ .Values.github.webhook.secretKey | quote }}
             {{- end }}
+            {{- with .Values.controller.verificationProfileCatalog }}
+            - name: ORKA_VERIFICATION_PROFILE_CATALOG
+              value: {{ . | toJson | quote }}
+            {{- end }}
           ports:
             - name: api
               containerPort: {{ .Values.controller.apiPort }}
