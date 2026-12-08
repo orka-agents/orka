@@ -238,6 +238,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewReadyOutcome(ctx co
 		return "", "", err
 	}
 	if !fresh {
+		if status, description, ok, err := r.repositoryMonitorUnreviewedHeadFailureReadiness(ctx, monitor, pr, item); err != nil || ok {
+			return status, description, err
+		}
 		return repositoryMonitorStatusPending, "Waiting for fresh review evidence.", nil
 	}
 	ci, err := r.repositoryMonitorCheckCI(ctx, monitor, pr.HeadSHA)

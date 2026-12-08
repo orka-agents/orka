@@ -47,7 +47,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingReviewRecord(ctx 
 		if err != nil && !errorsIsStoreNotFound(err) {
 			return nil, err
 		}
-		if err == nil && record.MonitorName == monitor.Name && record.Number == item.Number && record.HeadSHA == item.LastReviewedHeadSHA &&
+		if err == nil && record.MonitorName == monitor.Name && record.Kind == repositoryMonitorPullRequestKind && record.Number == item.Number && record.HeadSHA == item.LastReviewedHeadSHA &&
 			repositoryMonitorReviewRecordMarksHeadFresh(record) && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
 			return record, nil
 		}
@@ -176,15 +176,13 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorReviewTaskWorkActio
 		commandIDs = append(commandIDs, id)
 	}
 	add(task.Annotations[repositoryMonitorIssueAnnotationCommandID])
-	actions, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{
+	actions, err := r.listActiveRepositoryMonitorReviewActions(ctx, store.WorkActionFilter{
 		Namespace:     monitor.Namespace,
 		MonitorName:   monitor.Name,
 		TargetKind:    repositoryMonitorPullRequestKind,
 		TargetNumber:  number,
 		DesiredAction: repositoryMonitorReviewDesiredAction,
-		Status:        repositoryMonitorWorkActionStatusRunning,
 		TaskName:      task.Name,
-		Limit:         repositoryMonitorDetachedReviewActionLookup,
 	})
 	if err != nil {
 		return 0, err
@@ -200,27 +198,36 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorReviewTaskWorkActio
 	return len(commandIDs), nil
 }
 
-func (r *RepositoryMonitorReconciler) ingestDetachedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
+func (r *RepositoryMonitorReconciler) listActiveRepositoryMonitorReviewActions(ctx context.Context, filter store.WorkActionFilter) ([]store.WorkAction, error) {
 	var actions []store.WorkAction
-	cursor := ""
-	for range repositoryMonitorDetachedReviewActionPages {
-		page, next, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{
-			Namespace:     monitor.Namespace,
-			MonitorName:   monitor.Name,
-			TargetKind:    repositoryMonitorPullRequestKind,
-			DesiredAction: repositoryMonitorReviewDesiredAction,
-			Status:        repositoryMonitorWorkActionStatusRunning,
-			Limit:         repositoryMonitorDetachedReviewActionLookup,
-			Cursor:        cursor,
-		})
-		if err != nil {
-			return false, err
+	filter.Limit = repositoryMonitorDetachedReviewActionLookup
+	for _, status := range store.RepositoryMonitorWorkActionActiveStatuses() {
+		filter.Status = status
+		filter.Cursor = ""
+		for range repositoryMonitorDetachedReviewActionPages {
+			page, next, err := r.Store.ListWorkActions(ctx, filter)
+			if err != nil {
+				return nil, err
+			}
+			actions = append(actions, page...)
+			if next == "" || next == filter.Cursor {
+				break
+			}
+			filter.Cursor = next
 		}
-		actions = append(actions, page...)
-		if next == "" || next == cursor {
-			break
-		}
-		cursor = next
+	}
+	return actions, nil
+}
+
+func (r *RepositoryMonitorReconciler) ingestDetachedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
+	actions, err := r.listActiveRepositoryMonitorReviewActions(ctx, store.WorkActionFilter{
+		Namespace:     monitor.Namespace,
+		MonitorName:   monitor.Name,
+		TargetKind:    repositoryMonitorPullRequestKind,
+		DesiredAction: repositoryMonitorReviewDesiredAction,
+	})
+	if err != nil {
+		return false, err
 	}
 	ingested := false
 	visited := map[string]struct{}{}

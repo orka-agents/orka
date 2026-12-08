@@ -300,6 +300,11 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				skipReason = repositoryMonitorSkipReasonPending
 				item.LastReviewID = uningestedReviewTask
 			} else if failureState.Failures > 0 && !failureState.exhausted() {
+				if item.LastReviewID == "" {
+					if err := r.restoreRepositoryMonitorReviewedHead(ctx, monitor, existing, item, pr.HeadSHA); err != nil {
+						return selected, createdTasks, skipped, err
+					}
+				}
 				standingRereview = true
 				switch {
 				case failureState.backingOff(time.Now()):
@@ -1341,17 +1346,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 		break
 	}
 	for _, record := range records {
-		marksFresh := repositoryMonitorReviewRecordMarksHeadFresh(&record)
-		if repositoryMonitorValidationRetryableAfterRepair(record.ValidationStatus) {
-			retryState, stateErr := r.repositoryMonitorRepairValidationRetryState(ctx, monitor, existing.Number, headSHA)
-			if stateErr != nil {
-				return false, stateErr
-			}
-			if retryState.associated {
-				marksFresh = retryState.exhausted
-			}
+		marksFresh, err := r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, &record)
+		if err != nil {
+			return false, err
 		}
-		if !marksFresh || !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, &record) {
+		if !marksFresh {
 			continue
 		}
 		if ttl == nil || ttl.Duration <= 0 {
@@ -1361,7 +1360,31 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 			return time.Since(record.CreatedAt) < ttl.Duration, nil
 		}
 	}
-	return false, nil
+	standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, existing)
+	if err != nil || standing == nil {
+		return false, err
+	}
+	if pending, err := r.repositoryMonitorExhaustivePassPending(ctx, monitor, standing); err != nil || pending {
+		return false, err
+	}
+	if ttl != nil && ttl.Duration > 0 && (standing.CreatedAt.IsZero() || repositoryMonitorStandingReviewExpired(monitor, standing, time.Now())) {
+		return false, nil
+	}
+	return r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, standing)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordFreshnessEligible(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	marksFresh := repositoryMonitorReviewRecordMarksHeadFresh(record)
+	if repositoryMonitorValidationRetryableAfterRepair(record.ValidationStatus) {
+		retryState, err := r.repositoryMonitorRepairValidationRetryState(ctx, monitor, record.Number, record.HeadSHA)
+		if err != nil {
+			return false, err
+		}
+		if retryState.associated {
+			marksFresh = retryState.exhausted
+		}
+	}
+	return marksFresh && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision) (bool, error) {

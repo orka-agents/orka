@@ -167,8 +167,8 @@ func TestRepositoryMonitorReviewerFailedVerdictKeepsPublishedReview(t *testing.T
 				t.Fatalf("ingest = %v err=%v", ingested, err)
 			}
 			assertRepositoryMonitorStandingReviewKept(t, db, monitor)
-			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-verdict-failed"); action.Status != repositoryMonitorWorkActionStatusFailed {
-				t.Fatalf("work action status = %s, want failed", action.Status)
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-verdict-failed"); action.Status != repositoryMonitorWorkActionStatusFailed || action.Error != repositoryMonitorReviewSkipReasonMalformed {
+				t.Fatalf("work action = %s/%q, want failed with %s", action.Status, action.Error, repositoryMonitorReviewSkipReasonMalformed)
 			}
 		})
 	}
@@ -214,7 +214,7 @@ func TestRepositoryMonitorFailedRereviewRetriesUnderBackoffWithoutDowngrade(t *t
 	t.Run("backing off", func(t *testing.T) {
 		t.Parallel()
 		r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "rereview-backoff")
-		seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
+		seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "missing-rereview", LastVerdict: repositoryMonitorRunPhaseQueued})
 		seedFailures(t, db, monitor, 1, time.Now().Add(-10*time.Second))
 		if selected, created := poll(r, monitor, "poll-backoff"); selected != 0 || created != 0 {
 			t.Fatalf("selected=%d created=%d, want no review during backoff", selected, created)
@@ -380,6 +380,30 @@ func TestRepositoryMonitorFailedRetryTaskIsIngestedBeforeAnotherRetry(t *testing
 	assertRepositoryMonitorStandingReviewKept(t, db, monitor)
 }
 
+func TestRepositoryMonitorDetachedReviewSettlesAllActiveActionStates(t *testing.T) {
+	t.Parallel()
+	for _, status := range store.RepositoryMonitorWorkActionActiveStatuses() {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "rereview-active-state")
+			seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
+			task := createRepositoryMonitorRereviewTask(t, r, monitor, "rereview-failed", "", corev1alpha1.TaskPhaseFailed)
+			command := &store.CommandEvent{ID: "cmd-active", Intent: repositoryMonitorCommandIntentReview}
+			if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, command, repositoryMonitorPullRequestKind, 7, repositoryMonitorRereviewHead, "", repositoryMonitorReviewActionKind, status, "review_queued", task.Name, ""); err != nil {
+				t.Fatal(err)
+			}
+			if ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !ingested {
+				t.Fatalf("ingest = %v err=%v, want the detached review ingested", ingested, err)
+			}
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, command.ID); action.Status != repositoryMonitorWorkActionStatusFailed {
+				t.Fatalf("work action status = %s, want failed", action.Status)
+			}
+			assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+		})
+	}
+}
+
 func TestRepositoryMonitorDetachedReviewIngestPagesThroughRunningActions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -463,6 +487,15 @@ func TestRepositoryMonitorFailedRereviewFindsPublishedReviewPastManyFailures(t *
 		t.Fatalf("ingest = %v err=%v", ingested, err)
 	}
 	assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+	if selected, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "poll-many-failures", TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka"); err != nil || selected != 0 || created != 0 {
+		t.Fatalf("selected=%d created=%d err=%v, want the published review kept", selected, created, err)
+	}
+	item := assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+	pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: repositoryMonitorRereviewHead, State: repositoryMonitorItemStateOpen}
+	status, description, err := withRepositoryMonitorGreenCI(t, r).repositoryMonitorReadyOutcome(ctx, monitor, pr, item)
+	if err != nil || status != repositoryMonitorStatusSuccess || !strings.Contains(description, "the earlier review stands") {
+		t.Fatalf("readiness = %q %q err=%v, want success with the failed re-review note", status, description, err)
+	}
 }
 
 func TestRepositoryMonitorDetachedReviewDoesNotReplaceStandingReview(t *testing.T) {
@@ -518,7 +551,7 @@ func TestRepositoryMonitorHeldRereviewRetryKeepsPublishedVerdict(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	r.GitHubAPIBaseURL = server.URL
-	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
+	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "missing-rereview", LastVerdict: repositoryMonitorRunPhaseQueued})
 	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "red-ci-rereview-failure", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: time.Now().Add(-10 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
@@ -575,9 +608,14 @@ func TestRepositoryMonitorExpiredStandingReviewUsesFailedReviewReadiness(t *test
 		m.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: time.Hour}
 	})
 	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-2*time.Hour), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
-	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "expired-rereview-failure", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: time.Now().Add(-10 * time.Second)}); err != nil {
-		t.Fatal(err)
+	lastFailureAt := time.Now().Add(-10 * time.Second)
+	addFailure := func(index int) {
+		t.Helper()
+		if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "expired-rereview-failure-" + strconv.Itoa(index), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: lastFailureAt.Add(-time.Duration(index) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	addFailure(0)
 	item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
 	if err != nil {
 		t.Fatal(err)
@@ -586,9 +624,15 @@ func TestRepositoryMonitorExpiredStandingReviewUsesFailedReviewReadiness(t *test
 	if note, err := r.repositoryMonitorRereviewFailureNote(ctx, monitor, pr, item, time.Now()); err != nil || note != "" {
 		t.Fatalf("note = %q err=%v, want none once the review has expired", note, err)
 	}
-	status, description, ok, err := r.repositoryMonitorUnreviewedHeadFailureReadiness(ctx, monitor, pr, item)
-	if err != nil || !ok || status != repositoryMonitorStatusPending || !strings.Contains(description, "retrying after") {
-		t.Fatalf("failure readiness = %q %q ok=%v err=%v, want the backoff description", status, description, ok, err)
+	status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, pr, item)
+	if err != nil || status != repositoryMonitorStatusPending || !strings.Contains(description, "retrying after") {
+		t.Fatalf("readiness = %q %q err=%v, want pending with the backoff description", status, description, err)
+	}
+	addFailure(1)
+	addFailure(2)
+	status, description, err = r.repositoryMonitorReadyOutcome(ctx, monitor, pr, item)
+	if err != nil || status != repositoryMonitorStatusFailure || !strings.Contains(description, "Review failed 3 times") {
+		t.Fatalf("readiness = %q %q err=%v, want failure after retry exhaustion", status, description, err)
 	}
 }
 
