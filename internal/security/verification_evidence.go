@@ -1448,10 +1448,10 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 			lastSummaryIdx = i
 		}
 	}
+	sectionListTrailers := findCargoSectionListTrailers(cleaned)
 	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		isSectionListTrailer := (trimmed == "failures:" || trimmed == "successes:") && isCargoFailureListTrailer(cleaned, i)
-		state.observeLine(trimmed, i == lastSummaryIdx, isSectionListTrailer)
+		state.observeLine(trimmed, i == lastSummaryIdx, sectionListTrailers[i])
 	}
 	if state.pendingCompilerError || (state.suiteDocTestFailedAfterCompilerError && !state.suiteSawPassingCompileFail) {
 		state.buildFailed = true
@@ -1462,33 +1462,47 @@ func scanCargoTestOutput(stdout string) cargoTestScanState {
 	return state
 }
 
-func isCargoFailureListTrailer(cleaned []string, idx int) bool {
-	hasName := false
-	for j := idx + 1; j < len(cleaned); j++ {
-		raw := cleaned[j]
+func findCargoSectionListTrailers(cleaned []string) []bool {
+	trailers := make([]bool, len(cleaned))
+	canReachSummary := false
+	hasIndentedName := false
+	sawBlankAfterNames := false
+	for i := len(cleaned) - 1; i >= 0; i-- {
+		raw := cleaned[i]
 		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "test result:") {
+			canReachSummary = true
+			hasIndentedName = false
+			sawBlankAfterNames = false
+			continue
+		}
+		if !canReachSummary {
+			continue
+		}
 		if trimmed == "" {
-			if hasName {
-				for k := j + 1; k < len(cleaned); k++ {
-					next := strings.TrimSpace(cleaned[k])
-					if next == "" {
-						continue
-					}
-					return strings.HasPrefix(next, "test result:")
-				}
-				return false
+			if hasIndentedName {
+				sawBlankAfterNames = true
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, "test result:") {
-			return hasName
+		if raw == "failures:" || raw == "successes:" {
+			if hasIndentedName {
+				trailers[i] = true
+			}
+			canReachSummary = false
+			hasIndentedName = false
+			sawBlankAfterNames = false
+			continue
 		}
-		if !strings.HasPrefix(raw, "    ") {
-			return false
+		if !sawBlankAfterNames && strings.HasPrefix(raw, "    ") {
+			hasIndentedName = true
+			continue
 		}
-		hasName = true
+		canReachSummary = false
+		hasIndentedName = false
+		sawBlankAfterNames = false
 	}
-	return false
+	return trailers
 }
 
 func (s *cargoTestScanState) observeLine(trimmed string, isFinalSummary, isFailureListTrailer bool) {
