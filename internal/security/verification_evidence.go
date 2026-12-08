@@ -184,19 +184,13 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 			passedAssessment = &copied
 			continue
 		}
-		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
-			if harness == PoCHarnessPytest && looksLikeUnattributedMissingDependencies(input.Stdout) {
-				copied := VerificationExitAssessment{
-					Classification: VerificationFailureClassMissingDeps,
-					TestsExecuted:  parsed.TestsExecuted,
-					TestsFailed:    parsed.TestsFailed,
-					Message:        "pytest failed due to missing offline Python dependencies",
-				}
-				if nonPassedAssessment == nil {
-					nonPassedAssessment = &copied
-				}
-				continue
+		if missingDep, ok := compoundPytestMissingDependencyAssessment(harness, input, parsed); ok {
+			if nonPassedAssessment == nil {
+				nonPassedAssessment = &missingDep
 			}
+			continue
+		}
+		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
 			copied := parsed
 			expectedCode := 1
 			if harness == PoCHarnessCargoTest {
@@ -240,6 +234,24 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 		return *passedAssessment, true
 	}
 	return VerificationExitAssessment{}, false
+}
+
+func compoundPytestMissingDependencyAssessment(harness string, input VerificationExitInput, parsed VerificationExitAssessment) (VerificationExitAssessment, bool) {
+	if input.Succeeded || harness != PoCHarnessPytest {
+		return VerificationExitAssessment{}, false
+	}
+	if parsed.Classification != VerificationFailureClassAssertionFailed && parsed.Classification != VerificationFailureClassSetupFailed {
+		return VerificationExitAssessment{}, false
+	}
+	if !looksLikeUnattributedMissingDependencies(input.Stdout) {
+		return VerificationExitAssessment{}, false
+	}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassMissingDeps,
+		TestsExecuted:  parsed.TestsExecuted,
+		TestsFailed:    parsed.TestsFailed,
+		Message:        "pytest failed due to missing offline Python dependencies",
+	}, true
 }
 
 func classifyTerminalExitCode(code int) (VerificationExitAssessment, bool) {
