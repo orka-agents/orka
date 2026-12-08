@@ -901,7 +901,18 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("Use status=failed when the original claim does not hold after review or reproduction attempts.\n")
 	prompt.WriteString("Use status=skipped when the environment or safety constraints prevent meaningful validation.\n")
 	if scan != nil && scan.Spec.PoCExecution != nil {
-		prompt.WriteString("When status=validated and a deterministic command can reproduce the issue on the pinned commit, include validation.poc with harness (go-test, pytest, cargo-test, or sh), command (must exit non-zero on the vulnerable commit), and for sh always include control_command (must exit 0 for a benign control); for go-test, pytest, and cargo-test include at least one of control_command or expected_exit_code (1-124; pytest requires expected_exit_code=1 if set; cargo-test requires expected_exit_code=101 if set). Orka will replay it independently in an egress-denied container.\n")
+		allowed := make([]string, 0, len(scan.Spec.PoCExecution.AllowedHarnesses))
+		for _, h := range scan.Spec.PoCExecution.AllowedHarnesses {
+			if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
+				allowed = append(allowed, trimmed)
+			}
+		}
+		if len(allowed) == 0 {
+			allowed = []string{PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessShell}
+		}
+		fmt.Fprintf(&prompt, "CONTROLLER POC EXECUTION IS ENABLED (allowed harnesses: %s). When status=validated and the vulnerability can be deterministically reproduced on the read-only pinned commit, you SHOULD include validation.poc even if the toolchain is not installed in your agent environment — Orka will replay validation.poc independently in a dedicated egress-denied verification container with the repository toolchain and offline dependencies pre-provisioned.\n", strings.Join(allowed, ", "))
+		prompt.WriteString("Schema for validation.poc: {\"harness\": \"go-test|pytest|cargo-test|sh\", \"command\": \"<exits non-zero when vulnerability triggers>\", \"control_command\": \"<exits 0 on a benign control>\", \"expected_exit_code\": 1}.\n")
+		prompt.WriteString("Replay rules: the container mounts the repository read-only at /workspace with /tmp writable and no outbound network. For sh (preferred when no existing failing test reproduces the bug on the pinned commit), write a self-contained single-command shell reproducer (for example using /tmp for scratch files, synthetic inputs, or a temporary Go/Rust/Python harness that exercises the real code in /workspace) that exits non-zero when the bug reproduces, and ALWAYS include control_command that runs the equivalent benign input and exits 0. For go-test, pytest, and cargo-test, command must invoke the test runner directly with no shell operators and include at least one of control_command or expected_exit_code (1-124; pytest requires 1 if set; cargo-test requires 101 if set).\n")
 		if scan.Spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name) != "" {
 			prompt.WriteString("An isolated sandbox execution workspace is attached; inspect the read-only checkout and return a minimal reproducer in validation.poc for clean controller replay.\n")
 		}

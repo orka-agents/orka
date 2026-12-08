@@ -413,12 +413,23 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		if !duplicate {
 			var depResolution *corev1alpha1.RepositoryScanDependencyResolutionSpec
-			if scan != nil && scan.Spec.PatchVerification != nil && scan.Spec.PatchVerification.DependencyResolution != nil {
-				depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+			var pocPlatform, pocBackend string
+			if scan != nil && scan.Spec.PatchVerification != nil {
+				if scan.Spec.PatchVerification.DependencyResolution != nil {
+					depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+				}
+				if profileName := strings.TrimSpace(scan.Spec.PatchVerification.Profile); profileName != "" && catalog != nil {
+					if profile, ok := catalog.Lookup(profileName); ok && strings.TrimSpace(profile.Image) == img {
+						pocPlatform = profile.Platform
+						pocBackend = profile.Backend
+					}
+				}
 			}
 			plans = append(plans, patchVerificationStep{
+				backend:               pocBackend,
 				harness:               pocHarness,
 				image:                 img,
+				platform:              pocPlatform,
 				command:               pocCmd,
 				controlCommand:        controlCmd,
 				requireFailBeforePass: true,
