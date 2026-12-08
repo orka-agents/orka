@@ -206,6 +206,20 @@ func appendListParts(lists []protoreflect.List, part protoreflect.Message, paths
 	return nil
 }
 
+func listReached(message protoreflect.Message, paths [][]protoreflect.FieldDescriptor, from int) (int, error) {
+	reached := from
+	for index, path := range paths {
+		if !pathPresent(message, path) || listAt(message, path, false).Len() == 0 {
+			continue
+		}
+		if index < from {
+			return 0, fmt.Errorf("%w: a part returns to a list the stream already passed", errListFraming)
+		}
+		reached = index
+	}
+	return reached, nil
+}
+
 func onlyLists(message protoreflect.Message, paths [][]protoreflect.FieldDescriptor) error {
 	var err error
 	message.Range(func(populated protoreflect.FieldDescriptor, value protoreflect.Value) bool {
@@ -307,6 +321,10 @@ func receiveList(m *method, response proto.Message, paths [][]protoreflect.Field
 		}
 		return total
 	}
+	reached, err := listReached(response.ProtoReflect(), paths, 0)
+	if err != nil {
+		return err
+	}
 	starts := make([]int, len(lists))
 	if blobs != nil {
 		if err := blobs.take(m, lists, starts); err != nil {
@@ -335,6 +353,9 @@ func receiveList(m *method, response proto.Message, paths [][]protoreflect.Field
 			if list != nil {
 				starts[index] = list.Len()
 			}
+		}
+		if reached, err = listReached(part, paths, reached); err != nil {
+			return err
 		}
 		if err := appendListParts(lists, part, paths); err != nil {
 			return err

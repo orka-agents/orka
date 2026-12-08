@@ -23,10 +23,6 @@ func TestFoldASCIIFoldsOnlyASCIILetters(t *testing.T) {
 	}
 }
 
-func TestContainsPatternMatchesLiterally(t *testing.T) {
-	require.Equal(t, `%100\% a\_b \\x%`, containsPattern(`100% A_B \x`))
-}
-
 func TestMemoryTagsFoldASCIIOnly(t *testing.T) {
 	s := setupTestStore(t)
 	ctx := context.Background()
@@ -51,4 +47,32 @@ func TestMemoryTagsFoldASCIIOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, legacy.ID, listed[0].ID)
+}
+
+func TestSearchTranscriptMatchesAcrossU0000(t *testing.T) {
+	s := setupTestStore(t)
+	require.NoError(t, s.CreateSession(t.Context(), &store.SessionRecord{
+		Namespace: "default", Name: "session", SessionType: "task",
+	}))
+	require.NoError(t, s.AppendMessages(t.Context(), "default", "session", []store.SessionMessage{
+		{ID: "nul", Order: 1, Role: "user", Content: "prefix\x00Tail token"},
+		{ID: "plain", Order: 2, Role: "user", Content: "suffix-foo"},
+	}))
+
+	for query, want := range map[string][]string{
+		"tail token": {"nul"},
+		"foo\x00bar": nil,
+		"foo":        {"plain"},
+		"x\x00t":     {"nul"},
+	} {
+		results, err := s.SearchTranscript(t.Context(), store.TranscriptSearchFilter{
+			Namespace: "default", SessionName: "session", Query: query,
+		})
+		require.NoError(t, err)
+		var got []string
+		for _, result := range results {
+			got = append(got, result.StableMessageID)
+		}
+		require.Equal(t, want, got, "%q", query)
+	}
 }

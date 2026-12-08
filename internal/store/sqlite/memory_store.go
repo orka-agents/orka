@@ -335,8 +335,8 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 	searchTerm := strings.TrimSpace(filter.Query)
 	searchTerms := transcriptSearchTerms(searchTerm)
 	for _, term := range searchTerms {
-		query.WriteString(` AND lower(message.content) LIKE ? ESCAPE '\'`)
-		args = append(args, containsPattern(term))
+		query.WriteString(` AND ` + containsSQL("message.content"))
+		args = append(args, foldASCII(term))
 	}
 	if filter.SessionName != "" {
 		query.WriteString(` AND message.session_name = ?`)
@@ -490,10 +490,10 @@ func (s *Store) ListMemoryProposals(ctx context.Context, filter store.MemoryProp
 		args = append(args, filter.Status)
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		like := containsPattern(q)
-		query += ` AND (lower(title) LIKE ? ESCAPE '\' OR lower(description) LIKE ? ESCAPE '\'` +
-			` OR lower(content) LIKE ? ESCAPE '\' OR lower(skill_name) LIKE ? ESCAPE '\')`
-		args = append(args, like, like, like, like)
+		folded := foldASCII(q)
+		query += ` AND (` + containsSQL("title") + ` OR ` + containsSQL("description") +
+			` OR ` + containsSQL("content") + ` OR ` + containsSQL("skill_name") + `)`
+		args = append(args, folded, folded, folded, folded)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, boundedLimit(filter.Limit, defaultProposalLimit, maxProposalLimit))
@@ -946,10 +946,10 @@ func appendMemoryFilters(query string, args *[]any, filter store.MemoryFilter) s
 		*args = append(*args, filter.Source)
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
-		like := containsPattern(q)
-		query += ` AND (lower(content) LIKE ? ESCAPE '\'` +
-			` OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE lower(json_each.value) LIKE ? ESCAPE '\'))`
-		*args = append(*args, like, like)
+		folded := foldASCII(q)
+		query += ` AND (` + containsSQL("content") +
+			` OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE ` + containsSQL("json_each.value") + `))`
+		*args = append(*args, folded, folded)
 	}
 	for _, tag := range compactFoldedStrings(filter.Tags) {
 		query += ` AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE lower(json_each.value) = ?)`
