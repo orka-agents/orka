@@ -144,6 +144,27 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 		t.Fatalf("unexpected quoted-key rejection output:\n%s", string(quotedOut))
 	}
 
+	escapeDir := t.TempDir()
+	appDir := filepath.Join(escapeDir, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "Cargo.toml"), []byte("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshared = { path = \"../shared\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escapeCmd := exec.Command("sh", "-c", script)
+	escapeCmd.Dir = appDir
+	escapeOut, escapeErr := escapeCmd.CombinedOutput()
+	if escapeErr == nil {
+		t.Fatalf("expected resolver script to reject escaping path dependency in Cargo.toml, got success:\n%s", string(escapeOut))
+	}
+	if !strings.Contains(string(escapeOut), "escaping path dependency in Cargo.toml is disallowed") {
+		t.Fatalf("unexpected escaping-path rejection output:\n%s", string(escapeOut))
+	}
+
 	wsRoot := t.TempDir()
 	memberDir := filepath.Join(wsRoot, "crates", "member")
 	if err := os.MkdirAll(memberDir, 0o755); err != nil {
