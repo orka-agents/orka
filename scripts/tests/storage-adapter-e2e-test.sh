@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
+  echo "error: this test suite requires bash >= 4; found ${BASH_VERSION}" >&2
+  exit 1
+fi
+
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="${root}/scripts/storage-adapter-e2e.sh"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/storage-adapter-e2e-test.XXXXXX")"
@@ -22,8 +27,9 @@ cat >"${stub_bin}/kubectl" <<'EOF_KUBECTL'
 #!/usr/bin/env bash
 printf '%s|KUBECONFIG=%s\n' "$*" "${KUBECONFIG:-}" >>"${STUB_KUBECTL_LOG}"
 case "$*" in
-  "config current-context") echo not-a-kind-context ;;
+  "config current-context") echo "${STUB_CONTEXT}"; exit 0 ;;
 esac
+[[ "${STUB_KUBECTL_FAILS:-0}" != 1 ]] || exit 1
 exit 0
 EOF_KUBECTL
 chmod +x "${stub_bin}/kubectl"
@@ -75,8 +81,15 @@ if run_script; then fail "script succeeded although kindctl path failed"; fi
 grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete the cluster it created when kindctl path failed"
 [[ ! -s "${STUB_KUBECTL_LOG}" ]] || fail "kubectl ran before a scoped kubeconfig existed after a failed path: $(cat "${STUB_KUBECTL_LOG}")"
 
-export STUB_CREATE_FAILS=0 STUB_PATH_FAILS=0
+export STUB_CREATE_FAILS=0 STUB_PATH_FAILS=0 STUB_CONTEXT=not-a-kind-context
 if run_script; then fail "script succeeded against a non-kind context"; fi
+grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete its cluster after a rejected context"
+if grep -v '^config current-context|' "${STUB_KUBECTL_LOG}"; then
+  fail "kubectl read a cluster whose context the script rejected: $(cat "${STUB_KUBECTL_LOG}")"
+fi
+
+export STUB_CONTEXT=kind-storage-adapter-e2e-test STUB_KUBECTL_FAILS=1
+if run_script; then fail "script succeeded although kubectl failed"; fi
 grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete its cluster after a later failure"
 grep -q "^get pods -A -o wide|KUBECONFIG=${STUB_SCOPED_KUBECONFIG}\$" "${STUB_KUBECTL_LOG}" || fail "diagnostics did not run against the scoped kubeconfig: $(cat "${STUB_KUBECTL_LOG}")"
 

@@ -128,7 +128,7 @@ STORAGE_E2E_KEEP_CLUSTER=1 bash scripts/storage-adapter-e2e.sh   # keep the clus
 ```
 
 It is model-free and secret-free and needs Docker, Kind, `kubectl`, Helm, `jq`, OpenSSL
-and Go. The `Storage Adapter E2E` workflow runs it on changes to the storage packages,
+and Go, and Bash 4 or newer. The `Storage Adapter E2E` workflow runs it on changes to the storage packages,
 the controller, the chart, the fixtures and the script. These variables change what it
 runs:
 

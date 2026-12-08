@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
+  echo "error: storage-adapter-e2e.sh requires bash >= 4; found ${BASH_VERSION}" >&2
+  exit 1
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 # shellcheck source=scripts/lib/e2e-common.sh
@@ -243,9 +248,9 @@ step "creating kind cluster (kindctl tag ${kind_tag})"
 cluster_created=true
 KUBECONFIG="$("${kindctl}" path --tag "${kind_tag}")"
 export KUBECONFIG
-kubeconfig_scoped=true
 cluster_name="$(kubectl config current-context)"
 [[ "${cluster_name}" == kind-* ]] || die "scoped context is not a kind context: ${cluster_name}"
+kubeconfig_scoped=true
 cluster_name="${cluster_name#kind-}"
 for image in "${orka_image}" "${adapter_image}" "${runtime_image}"; do
   if docker image inspect "${image}" >/dev/null 2>&1; then "${kindctl}" load --tag "${kind_tag}" "${image}"; fi
