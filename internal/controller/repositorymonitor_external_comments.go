@@ -576,16 +576,15 @@ func (h *repositoryMonitorExternalThreadHandler) handle(ctx context.Context, ent
 	}
 
 	var errs []error
+	replyDone := true
 	if h.replyOnFix {
 		body := formatRepositoryMonitorExternalReplyBody(status, h.shortPushed, note, h.marker)
 		if err := h.reconciler.postRepositoryMonitorExternalThreadReply(ctx, h.monitor, h.job, threadID, body, h.token); err != nil {
 			errs = append(errs, err)
-			if errors.Is(err, store.ErrConflict) {
-				return errs
-			}
+			replyDone = false
 		}
 	}
-	if thread.Revision != "" {
+	if thread.Revision != "" && replyDone {
 		if err := h.reconciler.recordRepositoryMonitorExternalThreadAck(ctx, h.monitor, h.job, threadID, thread.Revision); err != nil {
 			errs = append(errs, err)
 		}

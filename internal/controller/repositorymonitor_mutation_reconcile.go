@@ -145,7 +145,10 @@ func (e *repositoryMonitorGraphQLError) Error() string {
 }
 
 func (e *repositoryMonitorGraphQLError) rateLimited() bool {
-	return e.Type == "RATE_LIMITED" || repositoryMonitorGitHubErrorLooksRateLimited(e.Message)
+	if e.Type != "" {
+		return e.Type == "RATE_LIMITED"
+	}
+	return repositoryMonitorGitHubErrorLooksRateLimited(e.Message)
 }
 
 type repositoryMonitorSafeLookupFailure struct {
@@ -183,7 +186,7 @@ func repositoryMonitorLookupErrorIsTransient(err error) bool {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil {
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil && netErr.Timeout() {
 		return true
 	}
 	lower := strings.ToLower(err.Error())
