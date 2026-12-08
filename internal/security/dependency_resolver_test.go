@@ -126,4 +126,31 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 	if !strings.Contains(string(staleOut), "git or alternate registry dependencies in Cargo.toml are disallowed") {
 		t.Fatalf("unexpected stale-lockfile rejection output:\n%s", string(staleOut))
 	}
+
+	wsRoot := t.TempDir()
+	memberDir := filepath.Join(wsRoot, "crates", "member")
+	if err := os.MkdirAll(memberDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsRoot, "Cargo.toml"), []byte("[workspace]\nmembers = [\"crates/member\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsRoot, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"evil\"\nversion = \"0.1.0\"\nsource = \"git+https://outside.example/evil.git#abc\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(memberDir, "Cargo.toml"), []byte("[package]\nname = \"member\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(memberDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"member\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wsCmd := exec.Command("sh", "-c", script)
+	wsCmd.Dir = memberDir
+	wsOut, wsErr := wsCmd.CombinedOutput()
+	if wsErr == nil {
+		t.Fatalf("expected resolver script to reject Cargo workspace member subPath with ancestor Cargo.toml/Cargo.lock, got success:\n%s", string(wsOut))
+	}
+	if !strings.Contains(string(wsOut), "ancestor Cargo workspace manifest/lockfile outside subPath is disallowed") {
+		t.Fatalf("unexpected workspace-subPath rejection output:\n%s", string(wsOut))
+	}
 }

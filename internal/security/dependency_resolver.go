@@ -179,6 +179,7 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"test -f Cargo.toml",
 			"test -f Cargo.lock",
 			"cur=\"$(pwd)\"; while :; do if [ -e \"$cur/.cargo/config\" ] || [ -e \"$cur/.cargo/config.toml\" ] || [ -e \"$cur/rust-toolchain\" ] || [ -e \"$cur/rust-toolchain.toml\" ]; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
+			"cur=\"$(dirname \"$(pwd)\")\"; while :; do if [ -e \"$cur/Cargo.toml\" ] || [ -e \"$cur/Cargo.lock\" ]; then echo 'ancestor Cargo workspace manifest/lockfile outside subPath is disallowed in hook-free dependency resolver' >&2; exit 1; fi; [ \"$cur\" = \"/\" ] && break; cur=\"$(dirname \"$cur\")\"; done",
 			"if find . \\( -path '*/.cargo/config' -o -path '*/.cargo/config.toml' -o -name 'rust-toolchain' -o -name 'rust-toolchain.toml' \\) | grep -q .; then echo 'repository .cargo or rust-toolchain override is disallowed in hook-free dependency resolver' >&2; exit 1; fi",
 			"if grep -q '\\\\' Cargo.lock; then echo 'escaped characters in Cargo.lock are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
 			"if find . -name Cargo.toml -exec grep -q '\\\\' {} +; then echo 'escaped characters in Cargo.toml are disallowed in hook-free dependency resolver' >&2; exit 1; fi",
