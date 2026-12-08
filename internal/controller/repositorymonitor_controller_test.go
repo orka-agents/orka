@@ -275,6 +275,106 @@ func TestRepositoryMonitorReconcileDoesNotQueueScheduledRunWhenActiveRunExists(t
 	}
 }
 
+type failAskListStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (s failAskListStore) ListCommandEvents(ctx context.Context, filter store.CommandEventFilter) ([]store.CommandEvent, string, error) {
+	if filter.Intent == repositoryMonitorCommandIntentAsk {
+		return nil, "", errors.New("ask listing failed")
+	}
+	return s.RepositoryMonitorStore.ListCommandEvents(ctx, filter)
+}
+
+func TestRepositoryMonitorReconcileProcessesQueuedRunWhenAsksFail(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	server := newRepositoryMonitorPullRequestInventoryServerWithoutAuth(t, `[
+		{"number":1,"title":"Ready","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1"},"head":{"ref":"feature","sha":"sha1"},"labels":[]}
+	]`)
+	t.Cleanup(server.Close)
+	monitor := &corev1alpha1.RepositoryMonitor{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
+		ObjectMeta: metav1.ObjectMeta{Name: "ask-failure", Namespace: "default", UID: "uid-ask-failure"},
+		Spec: corev1alpha1.RepositoryMonitorSpec{
+			RepoURL: "https://github.com/orka-agents/orka",
+			Agents:  corev1alpha1.RepositoryMonitorAgents{Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"}},
+		},
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+		WithObjects(repositoryMonitorControllerObjects(monitor)...).
+		Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: failAskListStore{RepositoryMonitorStore: monitorStore}, GitHubAPIBaseURL: server.URL}
+	if err := monitorStore.CreateMonitorRun(ctx, &store.MonitorRun{
+		ID: "manual-run", MonitorNamespace: "default", MonitorName: "ask-failure", Trigger: "manual",
+		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-1 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateMonitorRun() error = %v", err)
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "ask-failure"}}); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	run, err := monitorStore.GetMonitorRun(ctx, "default", "manual-run")
+	if err != nil {
+		t.Fatalf("GetMonitorRun() error = %v", err)
+	}
+	if run.Phase != repositoryMonitorRunPhaseSucceeded {
+		t.Fatalf("run = %#v, want the queued run processed even though the ask lane failed", run)
+	}
+}
+
+func TestRepositoryMonitorReconcileEnqueuesADueScheduledRunWhileAsksArePending(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	monitor := &corev1alpha1.RepositoryMonitor{
+		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "ask-pending-schedule", Namespace: "default", UID: "uid-ask-pending-schedule",
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)),
+		},
+		Spec: corev1alpha1.RepositoryMonitorSpec{
+			RepoURL:  "https://github.com/orka-agents/orka",
+			Branch:   repositoryMonitorTestDefaultBranch,
+			Schedule: "* * * * *",
+			Agents:   corev1alpha1.RepositoryMonitorAgents{Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"}},
+		},
+	}
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+		WithObjects(repositoryMonitorControllerObjects(monitor)...).
+		Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: failAskListStore{RepositoryMonitorStore: monitorStore}}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "ask-pending-schedule"}}); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	runs, _, err := monitorStore.ListMonitorRuns(ctx, storeMonitorRunFilter("default", "ask-pending-schedule"))
+	if err != nil {
+		t.Fatalf("ListMonitorRuns() error = %v", err)
+	}
+	if len(runs) != 1 || runs[0].Trigger != "schedule" {
+		t.Fatalf("runs = %#v, want the due scheduled run enqueued while asks are pending", runs)
+	}
+}
+
 func TestRepositoryMonitorReconcileProcessesQueuedRunBeforeInvalidSchedule(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -3770,7 +3870,14 @@ func newRepositoryMonitorSinglePullRequestServerWithBody(t *testing.T, number in
 
 func newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t *testing.T, number int64, body, wantAuth string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, number, body, wantAuth)
+	server.Start()
+	return server
+}
+
+func newUnstartedRepositoryMonitorSinglePullRequestServer(t *testing.T, number int64, body, wantAuth string) *httptest.Server {
+	t.Helper()
+	return httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wantPath := fmt.Sprintf("/repos/orka-agents/orka/pulls/%d", number)
 		if got := r.Header.Get("Authorization"); got != wantAuth {
 			t.Fatalf("Authorization header = %q, want %q", got, wantAuth)
@@ -3865,7 +3972,14 @@ func repositoryMonitorInventoryServerRoutesReviewContext(t *testing.T, w http.Re
 
 func newRepositoryMonitorPullRequestInventoryServerWithAuth(t *testing.T, body, wantAuth string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, body, wantAuth)
+	server.Start()
+	return server
+}
+
+func newUnstartedRepositoryMonitorPullRequestInventoryServer(t *testing.T, body, wantAuth string) *httptest.Server {
+	t.Helper()
+	return httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != wantAuth {
 			t.Fatalf("Authorization header = %q, want %q", got, wantAuth)
 		}

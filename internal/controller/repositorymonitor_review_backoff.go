@@ -22,6 +22,8 @@ const (
 	repositoryMonitorDefaultMaxFailedAttemptBackoff = time.Hour
 	repositoryMonitorFailedAttemptBackoffLimit      = 168 * time.Hour
 	repositoryMonitorFailedAttemptJitterDivisor     = 4
+	repositoryMonitorReviewResetEventPageSize       = 50
+	repositoryMonitorReviewResetEventPages          = 4
 	repositoryMonitorReviewResetCommandLookup       = 10
 )
 
@@ -131,14 +133,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 	if len(records) == 0 || strings.TrimSpace(records[0].Verdict) != repositoryMonitorReviewVerdictFailed {
 		return repositoryMonitorReviewFailureState{MaxAttempts: maxAttempts}, nil
 	}
-	resetAt, err := r.repositoryMonitorReviewFailureResetAt(ctx, monitor, number)
+	resetAt, err := r.repositoryMonitorReviewFailureResetAt(ctx, monitor, number, headSHA)
 	if err != nil {
 		return repositoryMonitorReviewFailureState{}, err
 	}
 	return repositoryMonitorReviewFailureStateFromRecords(monitor.Spec, records, resetAt), nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (time.Time, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (time.Time, error) {
 	var resetAt time.Time
 	for _, status := range []string{repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted} {
 		commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
@@ -162,7 +164,45 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx 
 			}
 		}
 	}
+	requestReset, found, err := r.repositoryMonitorRequestedReviewResetAt(ctx, monitor, number, headSHA)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if found && requestReset.After(resetAt) {
+		resetAt = requestReset
+	}
 	return resetAt, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedReviewResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (time.Time, bool, error) {
+	if r.Store == nil || strings.TrimSpace(headSHA) == "" {
+		return time.Time{}, false, nil
+	}
+	cursor := ""
+	for range repositoryMonitorReviewResetEventPages {
+		events, next, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+			Namespace:   monitor.Namespace,
+			MonitorName: monitor.Name,
+			ItemKind:    repositoryMonitorPullRequestKind,
+			ItemNumber:  number,
+			EventType:   repositoryMonitorEventReviewFailuresReset,
+			Limit:       repositoryMonitorReviewResetEventPageSize,
+			Cursor:      cursor,
+		})
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		for i := range events {
+			if events[i].ItemSHA == headSHA {
+				return events[i].CreatedAt, true, nil
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return time.Time{}, false, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string, lastFailureAt time.Time) (bool, error) {

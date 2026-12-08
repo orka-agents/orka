@@ -55,6 +55,9 @@ const (
 	repositoryMonitorCommandIntentFixCI        = "fix_ci"
 	repositoryMonitorCommandIntentUpdateBranch = "update_branch"
 	repositoryMonitorCommandIntentDecompose    = "decompose"
+	repositoryMonitorCommandIntentTriage       = "triage"
+	repositoryMonitorCommandIntentResearch     = "research"
+	repositoryMonitorCommandIntentPlan         = "plan"
 
 	repositoryMonitorRunningRunTimeout           = 30 * time.Minute
 	repositoryMonitorValidationRetry             = time.Minute
@@ -89,6 +92,9 @@ type RepositoryMonitorReconciler struct {
 
 	activeRunsMu sync.Mutex
 	activeRuns   map[string]struct{}
+
+	settlePushedMu sync.Mutex
+	settlePushed   map[string]repositoryMonitorRememberedPush
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -138,6 +144,15 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	result, err = r.reconcileRepositoryMonitorRuns(ctx, monitor, state)
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
+	}
+	if err == nil && !state.suspended {
+		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+		if wakeErr != nil {
+			return result, wakeErr
+		}
+		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
+			result.RequeueAfter = next
+		}
 	}
 	if err == nil && (result.RequeueAfter == 0 || result.RequeueAfter > usageOutcomeBacklogInterval) {
 		next, pollErr := r.usageOutcomeRequeueAfter(ctx, monitor)
@@ -247,6 +262,10 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorSpec(ctx context.
 	}
 	if err := validateRepositoryMonitorCommandLabels(monitor.Spec); err != nil {
 		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, "InvalidCommandLabels", err.Error())
+		return "", "", true, repositoryMonitorValidationRetry, updateErr
+	}
+	if err := ValidateRepositoryMonitorCommentTriggers(monitor.Spec); err != nil {
+		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, "InvalidCommentTriggers", err.Error())
 		return "", "", true, repositoryMonitorValidationRetry, updateErr
 	}
 	if reason, message, err := r.validateRepositoryMonitorIssueReadOnlyAgents(ctx, monitor); reason != "" || err != nil {
@@ -495,10 +514,21 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to publish pending repository monitor review")
 		return ctrl.Result{}, err
 	}
+	pendingRecordings, err := r.recoverInterruptedRepositoryMonitorCommandRecordings(ctx, monitor)
+	if err != nil {
+		logger.Error(err, "failed to recover interrupted repository monitor commands")
+		return ctrl.Result{}, err
+	}
+	pendingReviews = pendingReviews || pendingRecordings
 	queuedCommands, err := r.enqueueAcceptedRepositoryMonitorCommands(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to enqueue accepted repository monitor commands")
 		return ctrl.Result{}, err
+	}
+	pendingAsks, askErr := r.reconcileRepositoryMonitorAskCommands(ctx, monitor, state.owner, state.repository)
+	if askErr != nil {
+		logger.Error(askErr, "failed to reconcile repository monitor ask commands")
+		pendingAsks = true
 	}
 
 	processedRun, runningRunRequeueAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)
@@ -517,12 +547,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		runningRunRequeueAfter = repositoryMonitorValidationRetry
 	}
 	if runningRunRequeueAfter > 0 {
+		if pendingAsks && repositoryMonitorValidationRetry < runningRunRequeueAfter {
+			runningRunRequeueAfter = repositoryMonitorValidationRetry
+		}
 		return ctrl.Result{RequeueAfter: runningRunRequeueAfter}, nil
 	}
 
 	var queuedRun *store.MonitorRun
 	requeueAfter := time.Duration(0)
-	if pendingReviews || publishedReviews {
+	if pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = repositoryMonitorValidationRetry
 	}
 	if state.suspended {
@@ -731,17 +764,8 @@ func (r *RepositoryMonitorReconciler) enqueueScheduledRunIfDue(ctx context.Conte
 
 func (r *RepositoryMonitorReconciler) activeMonitorRunExists(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-			Namespace:   monitor.Namespace,
-			MonitorName: monitor.Name,
-			Phase:       phase,
-			Limit:       1,
-		})
-		if err != nil {
-			return false, err
-		}
-		if len(runs) > 0 {
-			return true, nil
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
+			return found, err
 		}
 	}
 	return false, nil
@@ -753,18 +777,10 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 		return staleRun, requeueAfter, err
 	}
 
-	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
-		Namespace:   monitor.Namespace,
-		MonitorName: monitor.Name,
-		Phase:       repositoryMonitorRunPhaseQueued,
-		OldestFirst: true,
-		Limit:       1,
-	})
-	if err != nil || len(runs) == 0 {
+	run, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, repositoryMonitorRunPhaseQueued, true)
+	if err != nil || !found {
 		return nil, 0, err
 	}
-
-	run := runs[0]
 	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
 		return nil, requeueAfter, nil
 	}
@@ -971,7 +987,8 @@ func repositoryMonitorRunFailureState(err error) string {
 	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
 		return repositoryMonitorRunRetryScheduled
 	}
-	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
+	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {
@@ -984,7 +1001,7 @@ func repositoryMonitorRunFailureState(err error) string {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
-		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body)) {
+		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && (ghErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body))) {
 			return "github_rate_limited"
 		}
 		if ghErr.StatusCode == http.StatusRequestTimeout {

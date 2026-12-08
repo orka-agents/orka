@@ -144,6 +144,11 @@ type acpQueuePlanningFailureFixture struct {
 
 func newACPQueuePlanningFailureFixture(t *testing.T) *acpQueuePlanningFailureFixture {
 	t.Helper()
+	return newACPQueuePlanningFailureFixtureForRuntime(t, corev1alpha1.AgentRuntimeCodex)
+}
+
+func newACPQueuePlanningFailureFixtureForRuntime(t *testing.T, runtimeType corev1alpha1.AgentRuntimeType) *acpQueuePlanningFailureFixture {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -163,19 +168,20 @@ func newACPQueuePlanningFailureFixture(t *testing.T) *acpQueuePlanningFailureFix
 	}
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "default", Name: "codex",
+			Namespace: "default", Name: string(runtimeType),
 			UID: types.UID("4fba4a25-3c83-465c-9105-ded0b9c8029a"), Generation: 1,
 		},
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Name: acpTestModel},
 			Runtime: &corev1alpha1.AgentCLIRuntime{
-				Type:            corev1alpha1.AgentRuntimeCodex,
+				Type:            runtimeType,
 				ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 			},
 		},
 	}
-	runtimeImage := "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)
-	plan, err := PlanACPRuntime(task, agent, ACPRuntimeImages{Codex: runtimeImage})
+	runtimeImage := "docker.io/example/" + string(runtimeType) + "@sha256:" + strings.Repeat("a", 64)
+	images := ACPRuntimeImages{Codex: runtimeImage, Claude: runtimeImage}
+	plan, err := PlanACPRuntime(task, agent, images)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +221,7 @@ func newACPQueuePlanningFailureFixture(t *testing.T) *acpQueuePlanningFailureFix
 	reconciler := &TaskReconciler{
 		Client: kubeClient, Scheme: scheme, DurableControlStore: controlStore,
 		ControllerEpochManager: epochs, ACPRuntimeNamespace: "orka-runtimes",
-		ACPRuntimeImages: ACPRuntimeImages{Codex: runtimeImage},
+		ACPRuntimeImages: images,
 	}
 	return &acpQueuePlanningFailureFixture{
 		task: task, agent: agent, kubeClient: kubeClient, controlStore: controlStore, epochs: epochs, reconciler: reconciler,
