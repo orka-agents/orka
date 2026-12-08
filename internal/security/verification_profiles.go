@@ -245,7 +245,7 @@ func DetectVerificationProfileInSubPath(repoRoot, subPath string) (VerificationP
 
 	walkErr := filepath.WalkDir(targetRoot, func(current string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			if current == targetRoot {
