@@ -669,6 +669,21 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			}
 		}
 		if current.Status.Phase.IsTerminal() {
+			if isRepositoryScanDependencyResolverTask(current) {
+				if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+					return nil
+				}
+				msg := strings.TrimSpace(current.Status.Message)
+				if msg == "" {
+					msg = "pre-push dependency resolution failed before publication"
+				}
+				return &acpDeliveryError{
+					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+					reason:  prePushValidationFailedReason,
+					message: msg,
+				}
+			}
 			stdout := ""
 			if d.ResultStore != nil {
 				if current.Status.ResultRef == nil || !current.Status.ResultRef.Available {
