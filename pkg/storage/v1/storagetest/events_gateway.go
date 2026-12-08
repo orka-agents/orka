@@ -550,7 +550,7 @@ func runGatewayEvents(t *testing.T, newProvider StateFactory) {
 		require.ErrorIs(t, err, storagev1.ErrValidation, "a list is bounded")
 		events, err = p.ListGatewayEventsForTasks(t.Context(), keys[:storagev1.MaxGatewayTaskKeys])
 		require.NoError(t, err)
-		require.Equal(t, []storagev1.GatewayEvent{events[0]}, events)
+		require.Len(t, events, 1)
 		require.Equal(t, first.ID, events[0].ID)
 	})
 
