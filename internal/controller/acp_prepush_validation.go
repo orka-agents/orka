@@ -55,7 +55,8 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 	if scan.Spec.PatchVerification == nil {
 		return nil
 	}
-	if errMsg := validateRepositoryScanPatchVerificationSpec(scan.Spec.PatchVerification); errMsg != "" {
+	step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, d.VerificationProfileCatalog)
+	if errMsg != "" {
 		return &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 			outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
@@ -81,13 +82,13 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 			message: "security patch Task workspace is required for pre-push validation",
 		}
 	}
-	if scan.Spec.PatchVerification.RequireFailBeforePass {
-		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision); err != nil {
+	if step.requireFailBeforePass {
+		if err := d.runPrePushBaselineVerification(ctx, scan, task, workspace, baseline.Revision, step); err != nil {
 			return err
 		}
 	}
 
-	validationTaskName := prePushDeltaValidationTaskName(
+	validationTaskName := prePushDeltaValidationTaskNameWithPlatform(
 		scan.Name,
 		task.Name,
 		"patched",
@@ -95,8 +96,9 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		workspace.GitRepo,
 		workspace.SubPath,
 		delta.Artifact.Digest,
-		scan.Spec.PatchVerification.Image,
-		scan.Spec.PatchVerification.Command,
+		step.image,
+		step.command,
+		step.platform,
 	)
 	capabilitySecretName := validationTaskName + "-delta-cap"
 	findingID := strings.TrimSpace(task.Labels[labels.LabelSecurityFindingID])
@@ -146,15 +148,16 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeContainer,
-			Image:     strings.TrimSpace(scan.Spec.PatchVerification.Image),
+			Image:     step.image,
 			Command:   []string{patchVerifyShell, "-c"},
-			Args:      []string{strings.TrimSpace(scan.Spec.PatchVerification.Command)},
+			Args:      []string{step.command},
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: workspace,
 		},
 	}
 
+	applyVerificationPlatformExecution(verifyTask, step.platform)
 	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
 		return err
 	}
@@ -165,7 +168,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, false)
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, step.harness, false)
 }
 
 func (d *ACPDispatcher) runPrePushBaselineVerification(
@@ -174,8 +177,9 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 	patchTask *corev1alpha1.Task,
 	workspace *corev1alpha1.WorkspaceConfig,
 	baselineRevision string,
+	step patchVerificationStep,
 ) error {
-	baseTaskName := prePushDeltaValidationTaskName(
+	baseTaskName := prePushDeltaValidationTaskNameWithPlatform(
 		scan.Name,
 		patchTask.Name,
 		"base",
@@ -183,8 +187,9 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		workspace.GitRepo,
 		workspace.SubPath,
 		"",
-		scan.Spec.PatchVerification.Image,
-		scan.Spec.PatchVerification.Command,
+		step.image,
+		step.command,
+		step.platform,
 	)
 	timeout := metav1.Duration{Duration: patchVerifyTimeout}
 	priority := int32(745)
@@ -208,19 +213,38 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeContainer,
-			Image:     strings.TrimSpace(scan.Spec.PatchVerification.Image),
+			Image:     step.image,
 			Command:   []string{patchVerifyShell, "-c"},
-			Args:      []string{strings.TrimSpace(scan.Spec.PatchVerification.Command)},
+			Args:      []string{step.command},
 			Timeout:   &timeout,
 			Priority:  &priority,
 			Workspace: workspace.DeepCopy(),
 		},
 	}
+	applyVerificationPlatformExecution(baseTask, step.platform)
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, baseTask)
 	if err != nil {
 		return err
 	}
-	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, true)
+	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, step.harness, true)
+}
+
+func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string) {
+	if task == nil || strings.TrimSpace(platform) == "" {
+		return
+	}
+	osName, arch, err := security.ParseVerificationPlatform(platform)
+	if err != nil || osName == "" || arch == "" {
+		return
+	}
+	if task.Spec.Execution == nil {
+		task.Spec.Execution = &corev1alpha1.ExecutionSpec{}
+	}
+	if task.Spec.Execution.NodeSelector == nil {
+		task.Spec.Execution.NodeSelector = map[string]string{}
+	}
+	task.Spec.Execution.NodeSelector["kubernetes.io/os"] = osName
+	task.Spec.Execution.NodeSelector["kubernetes.io/arch"] = arch
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -385,7 +409,11 @@ func (d *ACPDispatcher) owningRepositoryScanForPatchTask(ctx context.Context, ta
 }
 
 func prePushDeltaValidationTaskName(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	return prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, "")
+}
+
+func prePushDeltaValidationTaskNameWithPlatform(scanName, patchTaskName, phase, baselineRevision, repoURL, subPath, deltaDigest, image, command, platform string) string {
+	parts := []string{
 		scanName,
 		patchTaskName,
 		strings.TrimSpace(phase),
@@ -395,7 +423,11 @@ func prePushDeltaValidationTaskName(scanName, patchTaskName, phase, baselineRevi
 		strings.TrimSpace(deltaDigest),
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
-	}, "\n")))
+	}
+	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
+		parts = append(parts, trimmedPlatform)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-pv-pre-"
 	maxPrefix := patchVerifyMaxTaskNameBytes - len(suffix)
@@ -465,6 +497,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	scan *corev1alpha1.RepositoryScan,
 	desired *corev1alpha1.Task,
 	expectedUID types.UID,
+	harness string,
 	expectNonZeroExit bool,
 ) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
@@ -525,7 +558,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				stdout = string(raw)
 			}
 			if expectNonZeroExit {
-				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, stdout) {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, harness, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
@@ -538,6 +571,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 				exitCode := 0
 				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+					Harness:   harness,
 					Command:   strings.Join(current.Spec.Args, " "),
 					Succeeded: true,
 					ExitCode:  &exitCode,

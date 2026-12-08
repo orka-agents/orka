@@ -2965,6 +2965,29 @@ func TestValidateRepositoryScanSpecPoCExecution(t *testing.T) {
 		Timeout: &metav1.Duration{Duration: 500 * time.Millisecond},
 	}
 	require.ErrorContains(t, validateRepositoryScanSpecValues(subSecondTimeout), "at least 1s")
+
+	profileOnly := baseSpec()
+	profileOnly.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile:               security.VerificationProfileGoV1,
+		RequireFailBeforePass: true,
+	}
+	require.NoError(t, validateRepositoryScanSpecValues(profileOnly))
+
+	profileWithImage := baseSpec()
+	profileWithImage.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile: security.VerificationProfileGoV1,
+		Image:   pinnedImage,
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(profileWithImage), "mutually exclusive")
+
+	profileDoesNotFallbackToPoC := baseSpec()
+	profileDoesNotFallbackToPoC.PatchVerification = &corev1alpha1.RepositoryScanPatchVerificationSpec{
+		Profile: security.VerificationProfileGoV1,
+	}
+	profileDoesNotFallbackToPoC.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		AllowedHarnesses: []string{"go-test"},
+	}
+	require.ErrorContains(t, validateRepositoryScanSpecValues(profileDoesNotFallbackToPoC), "digest-pinned OCI image")
 }
 
 func clientObjectKey(name string) client.ObjectKey {

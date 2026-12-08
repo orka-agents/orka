@@ -55,17 +55,72 @@ func isRepositoryScanPatchVerifyTask(task *corev1alpha1.Task) bool {
 		owner.Kind == "RepositoryScan"
 }
 
-func validateRepositoryScanPatchVerificationSpec(spec *corev1alpha1.RepositoryScanPatchVerificationSpec) string {
+func validateRepositoryScanPatchVerificationSpecWithCatalog(
+	spec *corev1alpha1.RepositoryScanPatchVerificationSpec,
+	catalog *security.VerificationProfileCatalog,
+) string {
 	if spec == nil {
 		return ""
 	}
-	if !tools.ValidRepositoryValidationImage(spec.Image) {
+	profile := strings.TrimSpace(spec.Profile)
+	image := strings.TrimSpace(spec.Image)
+	command := strings.TrimSpace(spec.Command)
+	if profile != "" {
+		if image != "" || command != "" {
+			return "controller patch verification policy is invalid: profile is mutually exclusive with image and command"
+		}
+		if catalog != nil {
+			if _, ok := catalog.Lookup(profile); !ok {
+				return fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profile)
+			}
+		}
+		return ""
+	}
+	if !tools.ValidRepositoryValidationImage(image) {
 		return "controller patch verification policy is invalid: image must be a digest-pinned OCI reference"
 	}
-	if strings.TrimSpace(spec.Command) == "" {
+	if command == "" {
 		return "controller patch verification policy is invalid: command is required"
 	}
 	return ""
+}
+
+func resolvePatchVerificationStepFromSpec(
+	spec *corev1alpha1.RepositoryScanPatchVerificationSpec,
+	catalog *security.VerificationProfileCatalog,
+) (patchVerificationStep, string) {
+	if spec == nil {
+		return patchVerificationStep{}, ""
+	}
+	if errMsg := validateRepositoryScanPatchVerificationSpecWithCatalog(spec, catalog); errMsg != "" {
+		return patchVerificationStep{}, errMsg
+	}
+	if profileName := strings.TrimSpace(spec.Profile); profileName != "" {
+		if catalog == nil {
+			return patchVerificationStep{}, fmt.Sprintf("controller patch verification profile %q requires an operator-configured verification profile catalog", profileName)
+		}
+		profile, ok := catalog.Lookup(profileName)
+		if !ok {
+			return patchVerificationStep{}, fmt.Sprintf("controller patch verification policy is invalid: unknown verification profile %q", profileName)
+		}
+		return patchVerificationStep{
+			backend:               profile.Backend,
+			profile:               profile.Name,
+			harness:               profile.Harness,
+			image:                 profile.Image,
+			platform:              profile.Platform,
+			command:               profile.Command,
+			requireFailBeforePass: spec.RequireFailBeforePass,
+			timeout:               patchVerifyTimeout,
+		}, ""
+	}
+	return patchVerificationStep{
+		backend:               security.VerificationBackendConfinedK8sJob,
+		image:                 strings.TrimSpace(spec.Image),
+		command:               strings.TrimSpace(spec.Command),
+		requireFailBeforePass: spec.RequireFailBeforePass,
+		timeout:               patchVerifyTimeout,
+	}, ""
 }
 
 func patchVerifyTaskExitCodeAndReason(task *corev1alpha1.Task) (*int, string) {
@@ -198,15 +253,16 @@ func taskObjectName(task *corev1alpha1.Task) string {
 }
 
 func patchVerifyBaseCommandExitedNonZero(task *corev1alpha1.Task) bool {
-	return patchVerifyBaseCommandExitedNonZeroWithOutput(task, "")
+	return patchVerifyBaseCommandExitedNonZeroWithOutput(task, "", "")
 }
 
-func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, stdout string) bool {
+func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, harness, stdout string) bool {
 	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
 		return false
 	}
 	exitCode, termReason := patchVerifyTaskExitCodeAndReason(task)
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+		Harness:           harness,
 		Command:           strings.Join(task.Spec.Args, " "),
 		Succeeded:         false,
 		Cancelled:         false,
@@ -229,10 +285,14 @@ func patchVerifyStatusForClassification(classification string) string {
 }
 
 func patchVerifyTaskName(scanName, findingID, patchTaskName, phase, commitSHA, image, command string, timeout time.Duration) string {
+	return patchVerifyTaskNameWithPlatform(scanName, findingID, patchTaskName, phase, commitSHA, image, command, "", timeout)
+}
+
+func patchVerifyTaskNameWithPlatform(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform string, timeout time.Duration) string {
 	if timeout <= 0 {
 		timeout = patchVerifyTimeout
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	parts := []string{
 		scanName,
 		findingID,
 		patchTaskName,
@@ -241,7 +301,11 @@ func patchVerifyTaskName(scanName, findingID, patchTaskName, phase, commitSHA, i
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
 		timeout.String(),
-	}, "\n")))
+	}
+	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
+		parts = append(parts, trimmedPlatform)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-pv-" + phase + "-"
 	maxPrefix := patchVerifyMaxTaskNameBytes - len(suffix)
@@ -278,27 +342,28 @@ type patchVerificationStep struct {
 }
 
 func effectivePatchVerificationPlans(scan *corev1alpha1.RepositoryScan, finding *store.Finding) ([]patchVerificationStep, string) {
+	return effectivePatchVerificationPlansWithCatalog(scan, finding, nil)
+}
+
+func effectivePatchVerificationPlansWithCatalog(
+	scan *corev1alpha1.RepositoryScan,
+	finding *store.Finding,
+	catalog *security.VerificationProfileCatalog,
+) ([]patchVerificationStep, string) {
 	var plans []patchVerificationStep
 	if scan != nil && scan.Spec.PatchVerification != nil {
-		if errMsg := validateRepositoryScanPatchVerificationSpec(scan.Spec.PatchVerification); errMsg != "" {
+		step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, catalog)
+		if errMsg != "" {
 			return nil, errMsg
 		}
-		plans = append(plans, patchVerificationStep{
-			image:                 strings.TrimSpace(scan.Spec.PatchVerification.Image),
-			command:               strings.TrimSpace(scan.Spec.PatchVerification.Command),
-			requireFailBeforePass: scan.Spec.PatchVerification.RequireFailBeforePass,
-			timeout:               patchVerifyTimeout,
-		})
+		plans = append(plans, step)
 	}
 	if pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
-		if img == "" && scan != nil && scan.Spec.PatchVerification != nil {
-			img = strings.TrimSpace(scan.Spec.PatchVerification.Image)
-		}
 		if !tools.ValidRepositoryValidationImage(img) {
-			return nil, "controller PoC patch verification requires a digest-pinned image in spec.pocExecution.image or spec.patchVerification.image"
+			return nil, "controller PoC patch verification requires a digest-pinned image in spec.pocExecution.image or explicit spec.patchVerification.image"
 		}
 		pocTimeout := effectivePoCVerificationTimeout(nil)
 		if scan != nil && scan.Spec.PoCExecution != nil {
@@ -339,7 +404,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPatchVerification(
 	publication securityPatchPublicationReceipt,
 	verified patchVerificationResult,
 ) (bool, string, error) {
-	plans, problem := effectivePatchVerificationPlans(scan, finding)
+	plans, problem := effectivePatchVerificationPlansWithCatalog(scan, finding, r.VerificationProfileCatalog)
 	if problem != "" {
 		return false, problem, nil
 	}
@@ -469,7 +534,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		controlEvidence = baseResult.controlEvidence
 	}
 
-	patchedTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.image, plan.command, plan.timeout, true)
+	patchedTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.command, plan, true)
 	if err != nil {
 		return false, nil, "", err
 	}
@@ -537,7 +602,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	patchedCommit string,
 	plan patchVerificationStep,
 ) (bool, patchVerifyBasePhaseResult, string, error) {
-	baseTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.image, plan.command, plan.timeout, false)
+	baseTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.command, plan, false)
 	if err != nil {
 		return false, patchVerifyBasePhaseResult{}, "", err
 	}
@@ -593,7 +658,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	}
 	var controlEvidence *security.VerificationPhaseEvidence
 	if strings.TrimSpace(plan.controlCommand) != "" {
-		controlTask, controlProblem, controlErr := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.image, plan.controlCommand, plan.timeout, false)
+		controlTask, controlProblem, controlErr := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.controlCommand, plan, false)
 		if controlErr != nil {
 			return false, patchVerifyBasePhaseResult{}, "", controlErr
 		}
@@ -755,19 +820,30 @@ func patchVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, 
 	return reflect.DeepEqual(have, want)
 }
 
-func (r *RepositoryScanReconciler) ensurePatchVerifyTask(
+func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
 	patchTask *corev1alpha1.Task,
 	finding *store.Finding,
 	phase string,
 	commitSHA string,
-	image string,
 	command string,
-	timeoutDuration time.Duration,
+	plan patchVerificationStep,
 	useTargetRepo bool,
 ) (*corev1alpha1.Task, string, error) {
-	desired := buildDesiredPatchVerifyTask(scan, patchTask, finding, phase, commitSHA, image, command, timeoutDuration, useTargetRepo)
+	desired := buildDesiredPatchVerifyTask(scan, patchTask, finding, phase, commitSHA, plan.image, command, plan.timeout, useTargetRepo)
+	if strings.TrimSpace(plan.platform) != "" {
+		desired.Name = patchVerifyTaskNameWithPlatform(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, plan.timeout)
+	}
+	applyVerificationPlatformExecution(desired, plan.platform)
+	return r.reconcileDesiredPatchVerifyTask(ctx, scan, desired)
+}
+
+func (r *RepositoryScanReconciler) reconcileDesiredPatchVerifyTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	desired *corev1alpha1.Task,
+) (*corev1alpha1.Task, string, error) {
 	existing := &corev1alpha1.Task{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing)
 	if err == nil {
