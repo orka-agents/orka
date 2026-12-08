@@ -688,6 +688,60 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "go test GOTOOLCHAIN=local piped through tee exiting 0 is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound go test GOTOOLCHAIN=local error followed by failing pytest is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...; pytest -q tests/test_poc.py",
+				ExitCode: intPtr(1),
+				Stdout:   "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\nF [100%]\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "chained go test json smoke passing then regression zero tests is zero_tests",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke && go test -json ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/auth\"}\n{\"Action\":\"output\",\"Package\":\"example.com/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "single go test json invocation with one unmatched package and one passing package still passes",
+			input: VerificationExitInput{
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/empty\"}\n{\"Action\":\"output\",\"Package\":\"example.com/empty\",\"Output\":\"?   \\texample.com/empty\\t[no test files]\\n\"}\n{\"Action\":\"skip\",\"Package\":\"example.com/empty\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/smoke::TestSmoke",
+		},
+		{
+			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_ok.py && false",
+				ExitCode: intPtr(1),
+				Stdout:   ". [100%]\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
