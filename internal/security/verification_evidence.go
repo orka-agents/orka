@@ -36,6 +36,7 @@ const (
 	verificationPytestInternalErrorExitCode = 3
 	verificationGoTestBuildFailureExitCode  = 2
 	verificationGoTestBuildFailAction       = "build-fail"
+	verificationGoTestBuildOutputAction     = "build-output"
 	verificationPytestSkippedLabel          = "skipped"
 	verificationPytestErrorLabel            = "error"
 )
@@ -97,7 +98,13 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		}
 	}
 	harnesses := resolveVerificationHarnesses(input)
-	if !input.Succeeded && (looksLikeMissingDependencies(input.Stdout) || looksLikeMissingDependencies(input.TaskMessage)) {
+	if hasTruncatedVerificationLogMarker(input.Stdout) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "verification log output was truncated before classification completed",
+		}
+	}
+	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) || looksLikeUnattributedMissingDependencies(input.Stdout)) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
@@ -326,7 +333,7 @@ func isRecognizedGoTestJSONEvent(ev goTestJSONEvent) bool {
 	switch ev.Action {
 	case "start", "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
 		return ev.Package != "" || ev.Test != ""
-	case "build-output", verificationGoTestBuildFailAction:
+	case verificationGoTestBuildOutputAction, verificationGoTestBuildFailAction:
 		return ev.ImportPath != "" || ev.Package != "" || ev.Output != ""
 	default:
 		return false
@@ -339,9 +346,11 @@ type goTestJSONSummary struct {
 	testsPassed     int
 	testsFailed     int
 	pkgTestsRun     map[string]int
+	pkgTestsFailed  map[string]int
 	activePackages  map[string]int
 	activeTests     map[string]int
 	packageFailed   bool
+	pkgFailedNoTest bool
 	buildFailed     bool
 	missingDeps     bool
 	timedOut        bool
@@ -354,6 +363,7 @@ type goTestJSONSummary struct {
 func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 	summary := goTestJSONSummary{
 		pkgTestsRun:    map[string]int{},
+		pkgTestsFailed: map[string]int{},
 		activePackages: map[string]int{},
 		activeTests:    map[string]int{},
 	}
@@ -377,7 +387,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 			continue
 		}
 		summary.parsedEvents++
-		if !succeeded && (ev.Action == "build-output" || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
+		if !succeeded && (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
 			summary.missingDeps = true
 		}
 		if isGoTestRunnerTimeoutLine(ev.Output) {
@@ -428,6 +438,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 	case "fail":
 		if ev.Test != "" {
 			summary.testsFailed++
+			summary.pkgTestsFailed[ev.Package]++
 			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
 			if summary.firstFailedTest == "" {
 				summary.firstFailedTest = formatGoTestIdentity(ev.Package, ev.Test)
@@ -439,6 +450,8 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			}
 			if summary.pkgTestsRun[ev.Package] == 0 {
 				summary.buildFailed = true
+			} else if summary.pkgTestsFailed[ev.Package] == 0 {
+				summary.pkgFailedNoTest = true
 			}
 		}
 	}
@@ -506,6 +519,15 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			TestsFailed:    &failCount,
 			TestIdentity:   identity,
 			Message:        "go test JSON stream was truncated or ended with incomplete test or package execution",
+		}, true
+	}
+	if summary.pkgFailedNoTest {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test recorded a package-level failure without a failing test assertion in that package",
 		}, true
 	}
 	if summary.testsFailed > 0 {
@@ -744,7 +766,7 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 }
 
 func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
-	cleaned := strings.Trim(line, "= \t")
+	cleaned := strings.Trim(stripANSIEscapes(line), "= \t")
 	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
 	afterFields := strings.Fields(afterIn)
 	if !hasIn || len(afterFields) == 0 || !strings.HasSuffix(afterFields[0], "s") {
@@ -1074,6 +1096,60 @@ func isEnvAssignmentToken(token string) bool {
 		return false
 	}
 	return true
+}
+
+func hasTruncatedVerificationLogMarker(stdout string) bool {
+	for line := range strings.SplitSeq(stdout, "\n") {
+		if strings.TrimSpace(line) == "[truncated]" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripANSIEscapes(s string) string {
+	if !strings.ContainsRune(s, '\x1b') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func looksLikeUnattributedMissingDependencies(stdout string) bool {
+	if strings.TrimSpace(stdout) == "" {
+		return false
+	}
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "{") {
+			var ev goTestJSONEvent
+			if err := json.Unmarshal([]byte(trimmed), &ev); err == nil && isRecognizedGoTestJSONEvent(ev) {
+				if (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") &&
+					looksLikeMissingDependencies(ev.Output) {
+					return true
+				}
+				continue
+			}
+		}
+		if looksLikeMissingDependencies(trimmed) {
+			return true
+		}
+	}
+	return false
 }
 
 func looksLikeMissingDependencies(text string) bool {

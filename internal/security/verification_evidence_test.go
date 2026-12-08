@@ -612,6 +612,49 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "truncated pytest output exiting 0 is rejected as setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n[truncated]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json package B TestMain failure is not masked by package A failing test",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n{\"Action\":\"start\",\"Package\":\"example.com/b\"}\n{\"Action\":\"run\",\"Package\":\"example.com/b\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Test\":\"TestOK\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/b\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest ANSI colored skipped-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest --color=yes tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n\x1b[33m======================== 1 skipped in 0.01s ========================\x1b[0m\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion logging cannot find module keeps assertion_failed proof",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\",\"Output\":\"expected cannot find module, got nil\\n\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/p::TestErrMsg",
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
