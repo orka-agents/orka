@@ -853,6 +853,40 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "net::tests::rejects_bad_download",
 		},
 		{
+			name: "cargo test custom build script failure is build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "error: failed to run custom build command for `demo-sys v0.1.0`\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test wrapped passing suite followed by compile error is build_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline -p broken || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: could not compile `broken` (lib test) due to 1 previous error\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test assertion quoting rustdoc compile marker stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest doc::tests::formats_msg ... FAILED\n\nfailures:\n---- doc::tests::formats_msg stdout ----\nassertion `left == right` failed\n  left: \"Couldn't compile the test.\"\n right: \"ok\"\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "doc::tests::formats_msg",
+		},
+		{
 			name: "cargo test compile failure rejected as build_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,

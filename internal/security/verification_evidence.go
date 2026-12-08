@@ -1326,8 +1326,9 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 			missingDeps = true
 		}
 		if strings.HasPrefix(trimmed, "error: could not compile") ||
+			strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
 			strings.HasPrefix(trimmed, "error[E") ||
-			strings.Contains(trimmed, "Couldn't compile the test.") {
+			trimmed == "Couldn't compile the test." {
 			buildFailed = true
 		}
 		if firstFailedTest == "" {
@@ -1349,7 +1350,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		}, true
 	}
 	if !sawSummary {
-		if buildFailed && !succeeded {
+		if buildFailed {
 			return VerificationExitAssessment{
 				Classification: VerificationFailureClassBuildFailed,
 				Message:        "cargo test failed to compile crate or test target",
@@ -1368,7 +1369,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 	}
 	executed := passedTotal + failedTotal
 	failed := failedTotal
-	if buildFailed && !succeeded {
+	if buildFailed {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassBuildFailed,
 			TestsExecuted:  &executed,
