@@ -962,6 +962,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo rustdoc test launch failure is setup_failed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "test src/lib.rs - bar (line 7) ... FAILED\nCouldn't run the test: Permission denied (os error 13)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test assertion quoting rustdoc compile marker stays assertion_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
