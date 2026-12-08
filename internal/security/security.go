@@ -68,25 +68,54 @@ const (
 	VerificationClassRegressionVerified = "regression_verified"
 )
 
+const (
+	GitHistoryVerdictPresent      = "present"
+	GitHistoryVerdictAlreadyFixed = "already_fixed"
+	GitHistoryVerdictUncertain    = "uncertain"
+)
+
+type ValidationTraceHop struct {
+	Role   string `json:"role,omitempty"`
+	Path   string `json:"path"`
+	Line   int    `json:"line,omitempty"`
+	Symbol string `json:"symbol,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+type ValidationAttackTrace struct {
+	EntryPoint string               `json:"entry_point"`
+	Hops       []ValidationTraceHop `json:"hops,omitempty"`
+	Sink       string               `json:"sink"`
+}
+
+type ValidationGitHistoryCheck struct {
+	Verdict   string `json:"verdict"`
+	CommitSHA string `json:"commit_sha,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+}
+
 type ValidationArtifact struct {
-	Version            int                            `json:"version"`
-	FindingID          string                         `json:"finding_id"`
-	Status             string                         `json:"status"`
-	VerificationClass  string                         `json:"verification_class,omitempty"`
-	Summary            string                         `json:"summary"`
-	ValidationSteps    []string                       `json:"validation_steps,omitempty"`
-	Reproduction       FlexibleText                   `json:"reproduction,omitempty"`
-	AttackPathAnalysis FlexibleText                   `json:"attack_path_analysis,omitempty"`
-	Likelihood         string                         `json:"likelihood,omitempty"`
-	Impact             string                         `json:"impact,omitempty"`
-	Assumptions        []string                       `json:"assumptions,omitempty"`
-	Controls           []string                       `json:"controls,omitempty"`
-	Blindspots         []string                       `json:"blindspots,omitempty"`
-	Evidence           ValidationArtifactEvidenceRefs `json:"evidence,omitempty"`
-	Severity           string                         `json:"severity,omitempty"`
-	Confidence         string                         `json:"confidence,omitempty"`
-	PoC                *ValidationPoC                 `json:"poc,omitempty"`
-	PoCVerification    *ValidationPoCVerification     `json:"poc_verification,omitempty"`
+	Version               int                            `json:"version"`
+	FindingID             string                         `json:"finding_id"`
+	Status                string                         `json:"status"`
+	VerificationClass     string                         `json:"verification_class,omitempty"`
+	Summary               string                         `json:"summary"`
+	ValidationSteps       []string                       `json:"validation_steps,omitempty"`
+	Reproduction          FlexibleText                   `json:"reproduction,omitempty"`
+	AttackPathAnalysis    FlexibleText                   `json:"attack_path_analysis,omitempty"`
+	AttackTrace           *ValidationAttackTrace         `json:"attack_trace,omitempty"`
+	CounterevidenceChecks []string                       `json:"counterevidence_checked,omitempty"`
+	GitHistoryCheck       *ValidationGitHistoryCheck     `json:"git_history_check,omitempty"`
+	Likelihood            string                         `json:"likelihood,omitempty"`
+	Impact                string                         `json:"impact,omitempty"`
+	Assumptions           []string                       `json:"assumptions,omitempty"`
+	Controls              []string                       `json:"controls,omitempty"`
+	Blindspots            []string                       `json:"blindspots,omitempty"`
+	Evidence              ValidationArtifactEvidenceRefs `json:"evidence,omitempty"`
+	Severity              string                         `json:"severity,omitempty"`
+	Confidence            string                         `json:"confidence,omitempty"`
+	PoC                   *ValidationPoC                 `json:"poc,omitempty"`
+	PoCVerification       *ValidationPoCVerification     `json:"poc_verification,omitempty"`
 }
 
 func DeriveValidationVerificationClass(artifact *ValidationArtifact) string {
@@ -135,18 +164,40 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	type plain ValidationArtifact
 	var raw struct {
 		plain
-		Summary         FlexibleText    `json:"summary"`
-		Likelihood      FlexibleText    `json:"likelihood"`
-		Impact          FlexibleText    `json:"impact"`
-		Severity        FlexibleText    `json:"severity"`
-		Confidence      FlexibleText    `json:"confidence"`
-		ValidationSteps json.RawMessage `json:"validation_steps"`
-		Assumptions     json.RawMessage `json:"assumptions"`
-		Controls        json.RawMessage `json:"controls"`
-		Blindspots      json.RawMessage `json:"blindspots"`
+		Summary               FlexibleText    `json:"summary"`
+		Likelihood            FlexibleText    `json:"likelihood"`
+		Impact                FlexibleText    `json:"impact"`
+		Severity              FlexibleText    `json:"severity"`
+		Confidence            FlexibleText    `json:"confidence"`
+		ValidationSteps       json.RawMessage `json:"validation_steps"`
+		CounterevidenceChecks json.RawMessage `json:"counterevidence_checked"`
+		Assumptions           json.RawMessage `json:"assumptions"`
+		Controls              json.RawMessage `json:"controls"`
+		Blindspots            json.RawMessage `json:"blindspots"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
+	}
+	var counterevidenceChecks []string
+	if trimmed := bytes.TrimSpace(raw.CounterevidenceChecks); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var items []*string
+		if err := json.Unmarshal(trimmed, &items); err == nil {
+			counterevidenceChecks = make([]string, 0, len(items))
+			for _, item := range items {
+				if item == nil {
+					return fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+				}
+				counterevidenceChecks = append(counterevidenceChecks, *item)
+			}
+		} else {
+			var single string
+			if singleErr := json.Unmarshal(trimmed, &single); singleErr != nil {
+				return fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+			}
+			if strings.TrimSpace(single) != "" {
+				counterevidenceChecks = []string{single}
+			}
+		}
 	}
 	*a = ValidationArtifact(raw.plain)
 	a.Summary = string(raw.Summary)
@@ -155,6 +206,7 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	a.Severity = strings.ToLower(strings.TrimSpace(string(raw.Severity)))
 	a.Confidence = strings.ToLower(strings.TrimSpace(string(raw.Confidence)))
 	a.ValidationSteps = lenientStringList(raw.ValidationSteps)
+	a.CounterevidenceChecks = counterevidenceChecks
 	a.Assumptions = lenientStringList(raw.Assumptions)
 	a.Controls = lenientStringList(raw.Controls)
 	a.Blindspots = lenientStringList(raw.Blindspots)
@@ -812,8 +864,8 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("1. Validate only this finding. Do not look for unrelated vulnerabilities.\n")
 	prompt.WriteString("2. Prefer safe, focused reproduction steps. Do not perform destructive actions.\n")
 	prompt.WriteString("3. Validate from source first: establish the attacker, the entry point, the controlled data flow and its transformations, the violated boundary, the broken control, the sensitive operation, the prerequisites, the mitigations that apply, and the strongest counterevidence. Follow the path into other files and components as far as the claim requires. Use a runtime reproduction when it is safe and would resolve real uncertainty.\n")
-	prompt.WriteString("4. Tighten or lower confidence when the code or environment does not support the original claim, and capture a concrete attack-path analysis for how the issue could be exploited, what assumptions it depends on, and which controls already limit it.\n")
-	prompt.WriteString("5. Fail the finding only with concrete counterevidence, or when it is stale, docs-only, test-only, client-only, or lacks an attacker-controlled path to a sensitive operation. Missing runtime reproduction or deployment evidence alone does not fail a source-backed finding; validate it and state the remaining uncertainty.\n")
+	prompt.WriteString("4. Tighten or lower confidence when the code or environment does not support the original claim, and capture a concrete attack-path analysis for how the issue could be exploited, what assumptions it depends on, and which controls already limit it. When status=validated, include a structured validation.attack_trace (entry_point, hops with repo-relative path/line/symbol/note, and sink) and validation.counterevidence_checked listing the callers, middleware, guards, or configs you inspected to try to disprove the claim.\n")
+	prompt.WriteString("5. Inspect git history over the affected file(s) when available and record validation.git_history_check (verdict: present, already_fixed, or uncertain, plus commit_sha and summary when relevant). Fail the finding only with concrete counterevidence, or when it is already fixed on the pinned commit, stale, docs-only, test-only, client-only, or lacks an attacker-controlled path to a sensitive operation. Missing runtime reproduction or deployment evidence alone does not fail a source-backed finding; validate it and state the remaining uncertainty.\n")
 	prompt.WriteString("6. Do not edit code, commit, or push during validation.\n")
 	prompt.WriteString("\n")
 	prompt.WriteString(ScannerValidationQualityPolicy())
