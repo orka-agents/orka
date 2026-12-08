@@ -104,7 +104,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification log output was truncated before classification completed",
 		}
 	}
-	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) || looksLikeUnattributedMissingDependencies(input.Stdout)) {
+	if (!input.Succeeded && looksLikeMissingDependencies(input.TaskMessage)) || looksLikeUnattributedMissingDependencies(input.Stdout) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
@@ -129,6 +129,20 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Classification:      VerificationFailureClassSetupFailed,
 			ValidAssertionProof: false,
 			Message:             "compound verification command exited non-zero without recording a failing test assertion",
+		}
+	}
+	if len(harnesses) == 1 && input.Succeeded {
+		if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "pytest succeeded without producing a recognized test summary",
+			}
+		}
+		if harness == PoCHarnessGoTest && strings.TrimSpace(input.Stdout) != "" {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "go test succeeded without producing recognized passing test output",
+			}
 		}
 	}
 	if input.Succeeded {
@@ -366,7 +380,7 @@ type goTestJSONSummary struct {
 	firstRunTest    string
 }
 
-func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
+func parseGoTestJSONSummary(stdout string) goTestJSONSummary {
 	summary := goTestJSONSummary{
 		pkgTestsRun:    map[string]int{},
 		pkgTestsFailed: map[string]int{},
@@ -377,7 +391,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
-			if !succeeded && looksLikeMissingDependencies(trimmed) {
+			if looksLikeMissingDependencies(trimmed) {
 				summary.missingDeps = true
 			}
 			if isGoTestRunnerTimeoutLine(trimmed) {
@@ -390,7 +404,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 			continue
 		}
 		summary.parsedEvents++
-		if !succeeded && (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
+		if (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
 			summary.missingDeps = true
 		}
 		if isGoTestRunnerTimeoutLine(ev.Output) {
@@ -479,7 +493,7 @@ func decrementActiveCount(counts map[string]int, key string) {
 }
 
 func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
-	summary := parseGoTestJSONSummary(stdout, succeeded)
+	summary := parseGoTestJSONSummary(stdout)
 	if summary.parsedEvents == 0 {
 		return VerificationExitAssessment{}, false
 	}
@@ -616,7 +630,7 @@ type plainGoTestScanState struct {
 	sawTimeout     bool
 }
 
-func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
+func scanPlainGoTestOutput(stdout string) plainGoTestScanState {
 	var s plainGoTestScanState
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -626,7 +640,7 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 		if isGoTestRunnerTimeoutLine(line) {
 			s.sawTimeout = true
 		}
-		if !succeeded && looksLikeMissingDependencies(trimmed) {
+		if looksLikeMissingDependencies(trimmed) {
 			s.sawMissingDeps = true
 		}
 		if isGoToolchainCompatibilityLine(trimmed) {
@@ -665,14 +679,14 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 }
 
 func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	s := scanPlainGoTestOutput(stdout, succeeded)
+	s := scanPlainGoTestOutput(stdout)
 	if s.sawTimeout {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassTimeout,
 			Message:        "go test timed out before completing test execution",
 		}, true
 	}
-	if !succeeded && s.sawMissingDeps {
+	if s.sawMissingDeps {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "go test could not resolve dependencies in the offline environment",
@@ -724,6 +738,12 @@ func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (Verifica
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
+		}, true
+	}
+	if s.sawExecutedPkg || s.sawVerbosePass {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassPassed,
+			Message:        "go test assertions passed",
 		}, true
 	}
 	return VerificationExitAssessment{}, false
@@ -835,7 +855,12 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 			Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
 		}, true
 	}
-	return VerificationExitAssessment{}, false
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassPassed,
+		TestsExecuted:  &executed,
+		TestsFailed:    &failedTotal,
+		Message:        "pytest assertions passed",
+	}, true
 }
 
 func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
@@ -1164,8 +1189,14 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 	fields := splitShellTokens(strings.TrimSpace(segment))
 	idx := 0
 	for idx < len(fields) {
-		tok := fields[idx]
-		if tok == "env" || tok == "exec" || tok == "time" {
+		tok := strings.TrimLeft(fields[idx], "({")
+		tok = strings.TrimRight(tok, ")}")
+		if tok == "" {
+			idx++
+			continue
+		}
+		fields[idx] = tok
+		if tok == "env" || tok == "exec" || tok == "time" || tok == "!" {
 			idx++
 			continue
 		}

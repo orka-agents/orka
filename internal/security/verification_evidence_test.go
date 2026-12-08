@@ -764,6 +764,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "go test missing go.mod piped through tee exiting 0 is missing_dependencies",
+			input: VerificationExitInput{
+				Command:   "go test ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "go: go.mod file not found in current directory or any parent directory; see 'go help modules'\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest bad option piped through tee exiting 0 without summary is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest --badoption | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "ERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "subshell grouped go test json zero tests exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "(go test -json ./... -run TestAbsent)",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",
 			input: VerificationExitInput{
 				Command:  "pytest tests/test_ok.py && false",
