@@ -214,3 +214,84 @@ func TestCargoResolverScriptRejectsEscapedCargoLockSources(t *testing.T) {
 		t.Fatalf("unexpected workspace-subPath rejection output:\n%s", string(wsOut))
 	}
 }
+
+func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(t *testing.T) {
+	script, err := BuildHookFreeDependencyResolverScript(
+		DependencyEcosystemCargoHome,
+		"sparse+https://crates.internal.example/index/",
+		DependencyBundleSubDir("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+	)
+	if err != nil {
+		t.Fatalf("BuildHookFreeDependencyResolverScript failed: %v", err)
+	}
+
+	siblingParent := t.TempDir()
+	siblingApp := filepath.Join(siblingParent, "app")
+	if err := os.MkdirAll(siblingApp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingApp, "Cargo.toml"), []byte("[package]\nname = \"app\"\nversion = \"0.1.0\"\nworkspace = \"../shared\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingApp, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	siblingCmd := exec.Command("sh", "-c", script)
+	siblingCmd.Dir = siblingApp
+	siblingOut, siblingErr := siblingCmd.CombinedOutput()
+	if siblingErr == nil {
+		t.Fatalf("expected resolver script to reject explicit [package] workspace override, got success:\n%s", string(siblingOut))
+	}
+	if !strings.Contains(string(siblingOut), "explicit workspace path override in Cargo.toml is disallowed") {
+		t.Fatalf("unexpected explicit-workspace rejection output:\n%s", string(siblingOut))
+	}
+
+	escapeMemberDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.toml"), []byte("[workspace]\nmembers = [\"../outside\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(escapeMemberDir, "Cargo.lock"), []byte("version = 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escapeMemberCmd := exec.Command("sh", "-c", script)
+	escapeMemberCmd.Dir = escapeMemberDir
+	escapeMemberOut, escapeMemberErr := escapeMemberCmd.CombinedOutput()
+	if escapeMemberErr == nil {
+		t.Fatalf("expected resolver script to reject escaping workspace member, got success:\n%s", string(escapeMemberOut))
+	}
+	if !strings.Contains(string(escapeMemberOut), "escaping workspace member or path reference in Cargo.toml is disallowed") {
+		t.Fatalf("unexpected escaping-member rejection output:\n%s", string(escapeMemberOut))
+	}
+
+	batchDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(batchDir, "Cargo.toml"), []byte("[package]\nname = \"root\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(batchDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"root\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escapedSubDir := filepath.Join(batchDir, "a_escaped")
+	if err := os.MkdirAll(escapedSubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(escapedSubDir, "Cargo.toml"), []byte("[package]\nname = \"evil\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { \"g\\u0069t\" = \"https://outside.example/repo.git\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cleanSubDir := filepath.Join(batchDir, "z_clean")
+	if err := os.MkdirAll(cleanSubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cleanSubDir, "Cargo.toml"), []byte("[package]\nname = \"clean\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	batchScript := strings.ReplaceAll(script, "-exec grep -l '\\\\' {} +", "-exec grep -l '\\\\' {} ';'")
+	batchCmd := exec.Command("sh", "-c", batchScript)
+	batchCmd.Dir = batchDir
+	batchOut, batchErr := batchCmd.CombinedOutput()
+	if batchErr == nil {
+		t.Fatalf("expected resolver script to reject escaped Cargo.toml across multiple exec batches, got success:\n%s", string(batchOut))
+	}
+	if !strings.Contains(string(batchOut), "escaped characters in Cargo.toml are disallowed") {
+		t.Fatalf("unexpected multi-batch escaped-manifest rejection output:\n%s", string(batchOut))
+	}
+}
