@@ -81,6 +81,22 @@ func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
 	}
 }
 
+func TestVerificationProfileRejectsMismatchedHarness(t *testing.T) {
+	image := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	goProfile, err := BuiltinVerificationProfileTemplate(VerificationProfileGoV1, image)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
+	}
+	for _, harness := range []string{PoCHarnessShell, PoCHarnessPytest} {
+		mismatched := goProfile
+		mismatched.Name = "mismatched-" + harness
+		mismatched.Harness = harness
+		if _, err := NewVerificationProfileCatalog([]VerificationProfile{mismatched}); err == nil {
+			t.Fatalf("expected mismatched harness %q for go test command to be rejected", harness)
+		}
+	}
+}
+
 func TestDetectVerificationProfileInSubPath(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0o755); err != nil {
