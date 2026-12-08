@@ -797,6 +797,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "compound passing go test json and pytest bad option piped through tee is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... && pytest --badoption | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest warning-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 warning in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "passing pytest printing expected ModuleNotFoundError in stdout still passes",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_errors.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "expected ModuleNotFoundError: No module named 'optional_dep'\n.\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",
 			input: VerificationExitInput{
 				Command:  "pytest tests/test_ok.py && false",

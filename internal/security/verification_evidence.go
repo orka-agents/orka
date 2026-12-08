@@ -104,7 +104,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:        "verification log output was truncated before classification completed",
 		}
 	}
-	if (!input.Succeeded && looksLikeMissingDependencies(input.TaskMessage)) || looksLikeUnattributedMissingDependencies(input.Stdout) {
+	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) || looksLikeUnattributedMissingDependencies(input.Stdout)) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "verification could not run because dependencies are missing in the offline environment",
@@ -158,6 +158,7 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 	var passedAssessment *VerificationExitAssessment
 	var assertionAssessment *VerificationExitAssessment
 	var nonPassedAssessment *VerificationExitAssessment
+	unrecognizedHarness := false
 	for _, harness := range harnesses {
 		subInput := input
 		if !input.Succeeded {
@@ -165,6 +166,7 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 		}
 		parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
 		if !ok {
+			unrecognizedHarness = true
 			continue
 		}
 		if parsed.Classification == VerificationFailureClassPassed {
@@ -196,6 +198,12 @@ func classifyCompoundVerificationHarnesses(harnesses []string, input Verificatio
 	}
 	if nonPassedAssessment != nil {
 		return *nonPassedAssessment, true
+	}
+	if unrecognizedHarness {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "compound verification command succeeded without recognized output from every detected test harness",
+		}, true
 	}
 	if passedAssessment != nil {
 		return *passedAssessment, true
@@ -630,7 +638,7 @@ type plainGoTestScanState struct {
 	sawTimeout     bool
 }
 
-func scanPlainGoTestOutput(stdout string) plainGoTestScanState {
+func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 	var s plainGoTestScanState
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -640,7 +648,9 @@ func scanPlainGoTestOutput(stdout string) plainGoTestScanState {
 		if isGoTestRunnerTimeoutLine(line) {
 			s.sawTimeout = true
 		}
-		if looksLikeMissingDependencies(trimmed) {
+		if !succeeded && looksLikeMissingDependencies(trimmed) {
+			s.sawMissingDeps = true
+		} else if succeeded && isPlainGoRunnerMissingDepLine(trimmed) {
 			s.sawMissingDeps = true
 		}
 		if isGoToolchainCompatibilityLine(trimmed) {
@@ -679,7 +689,7 @@ func scanPlainGoTestOutput(stdout string) plainGoTestScanState {
 }
 
 func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	s := scanPlainGoTestOutput(stdout)
+	s := scanPlainGoTestOutput(stdout, succeeded)
 	if s.sawTimeout {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassTimeout,
@@ -778,8 +788,7 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 		}
 		sawSummary = true
 		lastSummary = counts
-		if counts.passed == 0 && counts.failed == 0 && counts.errors == 0 &&
-			(counts.skipped > 0 || counts.xfailed > 0 || counts.deselected > 0 || counts.noTestsRan) {
+		if counts.passed == 0 && counts.failed == 0 && counts.errors == 0 && counts.xpassed == 0 {
 			anyZeroTests = true
 		}
 		anyErrors += counts.errors
@@ -846,7 +855,7 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 			Message:             "pytest exited non-zero without recording a failing test assertion",
 		}, true
 	}
-	if anyZeroTests || (lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0 || lastSummary.deselected > 0 || lastSummary.noTestsRan)) {
+	if anyZeroTests || lastSummary.passed == 0 {
 		zero := 0
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
@@ -1308,6 +1317,13 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 		}
 	}
 	return false
+}
+
+func isPlainGoRunnerMissingDepLine(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "go:") && !strings.HasPrefix(trimmed, "go ") {
+		return false
+	}
+	return looksLikeMissingDependencies(trimmed)
 }
 
 func isGoToolchainCompatibilityLine(trimmed string) bool {
