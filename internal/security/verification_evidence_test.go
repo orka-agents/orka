@@ -384,6 +384,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 		},
 		{
+			name: "go test json passing smoke followed by plain go test failure piped through tee is rejected",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke; go test ./auth | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n--- FAIL: TestAuth (0.00s)\nFAIL\nFAIL\texample.com/auth\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "absolute pytest binary path all-skipped is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "/opt/venv/bin/pytest -q tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go -C dir test -json zero tests is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "go -C services/api test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "plain go test verbose failure piped through tee is rejected",
 			input: VerificationExitInput{
 				Command:   "go test -v ./... | tee test.log",

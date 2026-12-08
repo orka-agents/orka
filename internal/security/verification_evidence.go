@@ -518,6 +518,9 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 	sawTimeout := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "{") {
+			continue
+		}
 		if isGoTestRunnerTimeoutLine(line) {
 			sawTimeout = true
 		}
@@ -750,6 +753,13 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 	switch harness {
 	case PoCHarnessGoTest:
 		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
+			if parsed.Classification == VerificationFailureClassPassed {
+				if plain, plainOK := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); plainOK &&
+					plain.Classification != VerificationFailureClassPassed &&
+					plain.Classification != VerificationFailureClassZeroTests {
+					return plain, true
+				}
+			}
 			return parsed, true
 		}
 		return classifyPlainGoTestOutput(input.Stdout, input.Succeeded)
@@ -944,13 +954,36 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 	if len(fields) == 0 {
 		return ""
 	}
-	if len(fields) >= 2 && fields[0] == "go" && fields[1] == "test" {
-		return PoCHarnessGoTest
+	cmd := commandBaseName(fields[0])
+	if cmd == "go" {
+		subIdx := 1
+		if subIdx < len(fields) {
+			if fields[subIdx] == "-C" {
+				subIdx += 2
+			} else if strings.HasPrefix(fields[subIdx], "-C=") {
+				subIdx++
+			}
+		}
+		if subIdx < len(fields) && fields[subIdx] == "test" {
+			return PoCHarnessGoTest
+		}
+		return ""
 	}
-	if fields[0] == "pytest" || (len(fields) >= 3 && (fields[0] == "python" || fields[0] == "python3") && fields[1] == "-m" && fields[2] == "pytest") {
+	if cmd == "pytest" || (len(fields) >= 3 && isPythonCommandName(cmd) && fields[1] == "-m" && fields[2] == "pytest") {
 		return PoCHarnessPytest
 	}
 	return ""
+}
+
+func commandBaseName(cmd string) string {
+	if i := strings.LastIndex(cmd, "/"); i >= 0 {
+		return cmd[i+1:]
+	}
+	return cmd
+}
+
+func isPythonCommandName(cmd string) bool {
+	return cmd == "python" || cmd == "python3" || strings.HasPrefix(cmd, "python3.")
 }
 
 func isEnvAssignmentToken(token string) bool {
