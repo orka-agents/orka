@@ -1775,7 +1775,7 @@ func TestClassifyVerificationExit(t *testing.T) {
 		{
 			name: "env --split-string wrapped cargo assertion failure keeps valid assertion proof",
 			input: VerificationExitInput{
-				Command:  "env --split-string='FOO=1 -u BAR cargo test --offline'",
+				Command:  "env --split-string='-u BAR FOO=1 cargo test --offline'",
 				ExitCode: intPtr(101),
 				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
 			},
@@ -1793,6 +1793,59 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: false,
 			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "env --default-signal without value still infers cargo zero tests on success",
+			input: VerificationExitInput{
+				Command:   "env --default-signal cargo test --offline -- --exact absent",
+				Succeeded: true,
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "multiline && continuation preserves cargo valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline &&\necho after",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "passing cargo --nocapture output printing process exit fixture is still passed",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessCargoTest,
+				Command:   "cargo test --offline -- --nocapture",
+				Succeeded: true,
+				Stdout:    "running 1 test\ntest diagnostics::renders_saved_error ... process didn't exit successfully: `demo` (exit status: 1)\nprocess didn't exit successfully: `saved-fixture` (signal: 11, SIGSEGV)\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "mixed cargo and pytest command does not let cargo fixture ImportError mask failing cargo assertion",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline -- --nocapture && pytest -q",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest parser::rejects_python_error ... FAILED\nImportError: synthetic fixture\n\nfailures:\n\n    parser::rejects_python_error\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "parser::rejects_python_error",
+		},
+		{
+			name: "mixed cargo and pytest command still classifies real pytest missing dependency after cargo passes",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline && pytest -q",
+				ExitCode: intPtr(4),
+				Stdout:   "running 1 test\ntest auth::ok ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nModuleNotFoundError: No module named 'missing_dep'\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
 		},
 	}
 

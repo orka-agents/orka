@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
@@ -863,6 +864,7 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context,
 	if len(pods.Items) == 0 {
 		return 0, false, nil
 	}
+	var controlled []corev1.Pod
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if !metav1.IsControlledBy(pod, job) {
@@ -877,23 +879,28 @@ func (r *RepositoryScanReconciler) pocTaskWorkerPodExitCode(ctx context.Context,
 		if !pocPodSpecMatchesTask(pod.Spec, task) {
 			return 0, false, nil
 		}
-		for j := range pod.Status.ContainerStatuses {
-			status := &pod.Status.ContainerStatuses[j]
-			if status.Name != workerContainerName || status.State.Terminated == nil {
-				continue
-			}
-			if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
-				return 0, false, nil
-			}
-			if status.State.Terminated.Reason == "OOMKilled" {
-				return 0, false, nil
-			}
-			code := int(status.State.Terminated.ExitCode)
-			if code < 0 || code > patchVerifyMaxExitCode || code == workerenv.RepositoryValidationUnavailableExitCode {
-				return 0, false, nil
-			}
-			return code, true, nil
+		controlled = append(controlled, *pod)
+	}
+	selectedPod, ok := k8scaps.SelectJobPod(controlled)
+	if !ok {
+		return 0, false, nil
+	}
+	for j := range selectedPod.Status.ContainerStatuses {
+		status := &selectedPod.Status.ContainerStatuses[j]
+		if status.Name != workerContainerName || status.State.Terminated == nil {
+			continue
 		}
+		if !repositoryMonitorValidationTerminationExecuted(status.State.Terminated) {
+			return 0, false, nil
+		}
+		if status.State.Terminated.Reason == "OOMKilled" {
+			return 0, false, nil
+		}
+		code := int(status.State.Terminated.ExitCode)
+		if code < 0 || code > patchVerifyMaxExitCode || code == workerenv.RepositoryValidationUnavailableExitCode {
+			return 0, false, nil
+		}
+		return code, true, nil
 	}
 	return 0, false, nil
 }

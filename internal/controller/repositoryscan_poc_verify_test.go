@@ -1336,3 +1336,105 @@ func TestPoCHarnessAllowedDefaultsExcludeCargoTest(t *testing.T) {
 		t.Fatal("expected explicit allowedHarnesses entry to permit cargo-test")
 	}
 }
+
+func TestPoCTaskWorkerPodExitCodeUsesSelectJobPodOrder(t *testing.T) {
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	ctx := context.Background()
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scan-pod-select",
+			Namespace: "default",
+			UID:       types.UID("scan-pod-select-uid"),
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/rust-app.git",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessCargoTest},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "val-pod-select", Namespace: "default"},
+	}
+	task := buildDesiredPoCVerifyTask(scan, validationTask, &store.Finding{ID: "fnd-pod-select"}, pocVerifyPhasePoC, "0123456789abcdef0123456789abcdef01234567", testPatchVerificationImage, "cargo test --offline")
+	task.UID = types.UID("task-pod-select-uid")
+	task.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: task.Name + "-job",
+		JobUID:  "job-pod-select-uid",
+	}
+	podSpec := testPoCVerifyPodSpec(task)
+	job := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      task.Status.JobName,
+			Namespace: task.Namespace,
+			UID:       types.UID(task.Status.JobUID),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(task, corev1alpha1.GroupVersion.WithKind("Task")),
+			},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{Spec: podSpec},
+		},
+	}
+	now := time.Now().UTC()
+	olderPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "a-older-pod",
+			Namespace:         task.Namespace,
+			CreationTimestamp: metav1.NewTime(now.Add(-2 * time.Minute)),
+			Labels:            map[string]string{batchv1.JobNameLabel: job.Name},
+			OwnerReferences:   []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: podSpec,
+		Status: corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						ExitCode:   2,
+						Reason:     "Error",
+						StartedAt:  metav1.NewTime(now.Add(-2 * time.Minute)),
+						FinishedAt: metav1.NewTime(now.Add(-time.Minute)),
+					},
+				},
+			}},
+		},
+	}
+	newerPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "z-newer-pod",
+			Namespace:         task.Namespace,
+			CreationTimestamp: metav1.NewTime(now.Add(-30 * time.Second)),
+			Labels:            map[string]string{batchv1.JobNameLabel: job.Name},
+			OwnerReferences:   []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))},
+		},
+		Spec: podSpec,
+		Status: corev1.PodStatus{
+			Phase: corev1.PodFailed,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: workerContainerName,
+				State: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						ExitCode:   101,
+						Reason:     "Error",
+						StartedAt:  metav1.NewTime(now.Add(-30 * time.Second)),
+						FinishedAt: metav1.NewTime(now.Add(-5 * time.Second)),
+					},
+				},
+			}},
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task, job, olderPod, newerPod).Build()
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+	code, ok, err := reconciler.pocTaskWorkerPodExitCode(ctx, task)
+	if err != nil {
+		t.Fatalf("pocTaskWorkerPodExitCode() error = %v", err)
+	}
+	if !ok || code != 101 {
+		t.Fatalf("pocTaskWorkerPodExitCode() = (%d, %v), want (101, true) from newer SelectJobPod attempt", code, ok)
+	}
+}

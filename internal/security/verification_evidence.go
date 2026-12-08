@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -108,7 +109,7 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 		}
 	}
 	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) ||
-		((len(harnesses) != 1 || harnesses[0] != PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout)) ||
+		(!slices.Contains(harnesses, PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout)) ||
 		(len(harnesses) == 0 && looksLikeUnattributedCargoMissingDependencies(input.Stdout))) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
@@ -122,6 +123,12 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 	} else if len(harnesses) > 1 {
 		if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
 			return assessment
+		}
+	}
+	if !input.Succeeded && len(harnesses) > 1 && slices.Contains(harnesses, PoCHarnessCargoTest) && looksLikeUnattributedMissingDependencies(input.Stdout) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "verification could not run because dependencies are missing in the offline environment",
 		}
 	}
 	harness := ""
@@ -1299,7 +1306,7 @@ func skipEnvWrapperArgs(args []string, splitExpansions *int) []string {
 			continue
 		}
 		switch tok {
-		case "-u", "--unset", "-C", "--chdir", "--block-signal", "--default-signal", "--ignore-signal":
+		case "-u", "--unset", "-C", "--chdir":
 			if len(args) < 2 {
 				return nil
 			}
@@ -1445,6 +1452,13 @@ func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
 			continue
 		}
 		if ch == ';' || ch == '\n' {
+			if ch == '\n' && strings.TrimSpace(cur.String()) == "" && len(ops) > 0 {
+				lastOp := ops[len(ops)-1]
+				if lastOp == "&&" || lastOp == "||" || lastOp == "|" {
+					cur.Reset()
+					continue
+				}
+			}
 			segments = append(segments, cur.String())
 			ops = append(ops, string(ch))
 			cur.Reset()
@@ -1708,6 +1722,7 @@ type cargoTestScanState struct {
 	setupFailed                          bool
 	missingDeps                          bool
 	activeSuiteRunning                   bool
+	pendingCargoProcessError             bool
 	sawAbnormalProcessExit               bool
 	sawUnexpectedProcessExit             bool
 	firstFailedTest                      string
@@ -1846,12 +1861,22 @@ func (s *cargoTestScanState) observeOutsideFailureSectionLine(trimmed string) {
 			s.buildFailed = true
 		} else if isCargoDocTestSetupFailureLine(trimmed) {
 			s.setupFailed = true
-		} else if isCargoUnexpectedProcessExitLine(trimmed) {
+		} else if isCargoAbnormalExitLine(trimmed) {
+			s.pendingCargoProcessError = true
+			return
+		} else if s.pendingCargoProcessError && trimmed == "Caused by:" {
+			return
+		} else if isCargoExplicitUnexpectedProcessExitLine(trimmed) ||
+			(s.pendingCargoProcessError && isCargoUnexpectedProcessExitLine(trimmed)) {
 			s.sawUnexpectedProcessExit = true
 			s.activeSuiteRunning = false
+			s.pendingCargoProcessError = false
+		} else if trimmed != "" {
+			s.pendingCargoProcessError = false
 		}
 		return
 	}
+	s.pendingCargoProcessError = false
 	if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
 		s.missingDeps = true
 	}
@@ -1871,6 +1896,7 @@ func (s *cargoTestScanState) observeOutsideFailureSectionLine(trimmed string) {
 func (s *cargoTestScanState) observeSummary(trimmed string) {
 	s.sawSummary = true
 	s.activeSuiteRunning = false
+	s.pendingCargoProcessError = false
 	s.inFailureSection = false
 	s.inDocTestFailureSection = false
 	p, f := parseCargoTestResultCounts(trimmed)
@@ -2089,9 +2115,13 @@ func isCargoSetupFailureLine(trimmed string) bool {
 		strings.HasPrefix(trimmed, "error: package ID specification")
 }
 
-func isCargoUnexpectedProcessExitLine(trimmed string) bool {
+func isCargoExplicitUnexpectedProcessExitLine(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "error: process didn't exit successfully:") ||
-		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:") ||
+		strings.HasPrefix(trimmed, "Caused by: process didn't exit successfully:")
+}
+
+func isCargoUnexpectedProcessExitLine(trimmed string) bool {
+	return isCargoExplicitUnexpectedProcessExitLine(trimmed) ||
 		strings.HasPrefix(trimmed, "process didn't exit successfully:")
 }
 
