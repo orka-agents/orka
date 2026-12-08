@@ -304,7 +304,11 @@ func (d *ACPDispatcher) runPrePushDependencyResolution(
 	if delta != nil && delta.Artifact != nil && strings.TrimSpace(delta.Artifact.Digest) != "" {
 		keyRef = baselineRevision + "+" + strings.TrimSpace(delta.Artifact.Digest)
 	}
-	desired, digest, err := buildDesiredDependencyResolverTask(scan, spec, phase, keyRef, false)
+	subPath := scan.Spec.SubPath
+	if workspace != nil {
+		subPath = workspace.SubPath
+	}
+	desired, digest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, spec, phase, keyRef, subPath, false)
 	if err != nil {
 		return "", &acpDeliveryError{
 			state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
