@@ -23,42 +23,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestMergePullRequestTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewMergePullRequestTool(k8sClient)
-
-	if tool.Name() != mergePullRequestToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	if !strings.Contains(tool.Description(), "Merge a GitHub pull request") {
-		t.Errorf("unexpected description: %s", tool.Description())
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-	// Verify schema contains expected fields
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	if _, ok := props[taskNameField]; !ok {
-		t.Error("parameters should contain task_name")
-	}
-	if _, ok := props[githubPRNumberField]; !ok {
-		t.Error("parameters should contain pr_number")
-	}
-	if _, ok := props[mergeMethodField]; !ok {
-		t.Error("parameters should contain merge_method")
-	}
-}
-
 func TestMergePullRequestTool_MissingTask(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -122,15 +86,12 @@ func TestMergePullRequestTool_MissingSecret(t *testing.T) {
 }
 
 func TestMergePullRequestTool_CIChecksFailed(t *testing.T) {
-	// Mock GitHub API
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/42"):
-			// Return PR details with head SHA
 			w.WriteHeader(200)
 			_, _ = fmt.Fprintf(w, `{"head":{"sha":"abc123"},"number":42}`)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/check-runs"):
-			// Return failed check
 			w.WriteHeader(200)
 			_, _ = fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"name":"build","status":"completed","conclusion":"success"},{"name":"lint","status":"completed","conclusion":"failure"}]}`)
 		default:
@@ -197,7 +158,6 @@ func TestMergePullRequestTool_CIChecksFailed(t *testing.T) {
 }
 
 func TestMergePullRequestTool_Success(t *testing.T) {
-	// Mock GitHub API
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if auth := r.Header.Get("Authorization"); auth != testBearerToken {
 			t.Error("request did not use the expected forge credential")
@@ -205,15 +165,12 @@ func TestMergePullRequestTool_Success(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/42"):
-			// Return PR details with head SHA
 			w.WriteHeader(200)
 			_, _ = fmt.Fprintf(w, `{"head":{"sha":"abc123"},"number":42}`)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/check-runs"):
-			// All checks passed
 			w.WriteHeader(200)
 			_, _ = fmt.Fprintf(w, `{"total_count":2,"check_runs":[{"name":"build","status":"completed","conclusion":"success"},{"name":"lint","status":"completed","conclusion":"success"}]}`)
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/pulls/42/merge"):
-			// Verify merge request body
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body) //nolint:errcheck
 			if body[mergeMethodField] != defaultMergeMethod {
@@ -293,7 +250,6 @@ func TestMergePullRequestTool_Success(t *testing.T) {
 }
 
 func TestMergePullRequestTool_Execute_APIError(t *testing.T) {
-	// Mock GitHub API returning 500 on PR details fetch
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = fmt.Fprintf(w, `{"message":"internal server error"}`)
@@ -355,7 +311,6 @@ func TestMergePullRequestTool_Execute_InvalidArgs(t *testing.T) {
 
 	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
 
-	// Pass args missing required fields
 	args := json.RawMessage(`{"bad": true}`)
 
 	_, err := tool.Execute(context.Background(), args)
@@ -452,7 +407,6 @@ func TestMergePullRequestTool_Execute_DifferentMergeMethods(t *testing.T) {
 }
 
 func TestMergePullRequestTool_Execute_PRAlreadyMerged(t *testing.T) {
-	// Mock GitHub API: PR fetch and checks succeed, but merge returns 405
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/42"):

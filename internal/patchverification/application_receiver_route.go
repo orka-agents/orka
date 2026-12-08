@@ -28,8 +28,6 @@ func ApplicationReceiverRouteAnnotation(podUID string) string {
 	return "applicationexec.orka.ai/receiver-route-" + hex.EncodeToString(hash[:24])
 }
 
-// DecodeApplicationReceiverRoute accepts only bounded canonical encoding/json
-// output for this struct. Canonical encoding also rejects duplicate fields.
 func DecodeApplicationReceiverRoute(content string, service ApplicationServiceIdentity,
 	receiver ApplicationContainerIdentity) (ApplicationReceiverRoute, error) {
 	var route ApplicationReceiverRoute
@@ -73,9 +71,6 @@ func applicationReceiverServiceIdentityValid(service ApplicationServiceIdentity,
 		service.Port >= 1 && service.Port <= 65535
 }
 
-// ValidateApplicationReceiverEndpointSlice checks the sole ready route to an
-// exact receiver Pod. Only the backend discovers slices; the observer GETs the
-// frozen name and separately requires its exact UID and resource version.
 func ValidateApplicationReceiverEndpointSlice(service ApplicationServiceIdentity, receiver ApplicationContainerIdentity,
 	receiverIP, portName string, endpointSlice *discoveryv1.EndpointSlice) error {
 	ip := net.ParseIP(receiverIP)

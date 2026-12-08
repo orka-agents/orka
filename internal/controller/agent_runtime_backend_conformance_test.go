@@ -89,6 +89,7 @@ func (f *backendConformanceFixture) replacePod(t *testing.T) {
 }
 
 func TestAgentRuntimeServiceBackendReplacementRequiresDeepConformance(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		replace func(*testing.T, *backendConformanceFixture)
@@ -156,6 +157,7 @@ func TestAgentRuntimeServiceBackendReplacementRequiresDeepConformance(t *testing
 }
 
 func TestAgentRuntimeServiceBackendBrokenReplacementCannotInheritReady(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	f.reconcile(t)
 	if !f.runtime.Status.Ready {
@@ -197,6 +199,7 @@ func TestAgentRuntimeServiceBackendBrokenReplacementCannotInheritReady(t *testin
 }
 
 func TestAgentRuntimeServiceBackendNativeSidecarRestartRequiresConformance(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), f.pod); err != nil {
 		t.Fatal(err)
@@ -234,6 +237,7 @@ func TestAgentRuntimeServiceBackendNativeSidecarRestartRequiresConformance(t *te
 }
 
 func TestAgentRuntimeServiceBackendLegacyProofRequiresDeepConformance(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	f.reconcile(t)
 	secret, err := f.r.agentRuntimeCleanupSecret(t.Context(), f.runtime)
@@ -269,6 +273,7 @@ func TestAgentRuntimeServiceBackendLegacyProofRequiresDeepConformance(t *testing
 }
 
 func TestAgentRuntimeServiceBackendPublicationUsesProbedIdentity(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	observed, ready, controllerVersion, capabilityVersion, backendDigest, message := f.r.probeAgentRuntime(t.Context(), f.runtime)
 	if !ready || backendDigest == "" {
@@ -297,6 +302,7 @@ func (r *backendConformanceChangeReader) Get(ctx context.Context, key client.Obj
 }
 
 func TestAgentRuntimeServiceBackendChangeDuringConformanceCannotPublishReady(t *testing.T) {
+	t.Parallel()
 	f := newBackendConformanceFixture(t)
 	changed := false
 	f.r.APIReader = &backendConformanceChangeReader{Reader: f.r.APIReader, afterRead: func(object client.Object) {
@@ -318,6 +324,7 @@ func TestAgentRuntimeServiceBackendChangeDuringConformanceCannotPublishReady(t *
 }
 
 func TestAgentRuntimeServiceBackendConformanceCoversEveryPin(t *testing.T) {
+	t.Parallel()
 	for _, broken := range []bool{false, true} {
 		name := "conformant replacement set"
 		if broken {
@@ -368,9 +375,6 @@ func TestAgentRuntimeServiceBackendConformanceCoversEveryPin(t *testing.T) {
 	}
 }
 
-// The conformance server supplies real capability/status and admission routes.
-// This proxy supplies the two existing-prompt responses needed to exercise the
-// dispatcher's installed before-mutation callback through the public v2 client.
 func newBackendExistingWorkFixture(t *testing.T) (*backendConformanceFixture, *ACPDispatcher, harnessv2.MCPPolicyConfiguration, *atomic.Int32) {
 	t.Helper()
 	f := newBackendConformanceFixture(t)
@@ -381,8 +385,6 @@ func newBackendExistingWorkFixture(t *testing.T) (*backendConformanceFixture, *A
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	calls := &atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Upstream may flush acceptance before its transport finishes reading
-		// the forwarded body. Keep HTTP/1 from closing that body during the flush.
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
 			t.Errorf("enable full-duplex proxy: %v", err)
 			return
@@ -483,6 +485,7 @@ func backendExistingWorkMutation(t *testing.T, runtimeClient *harnessv2.Client, 
 }
 
 func TestACPDispatcherExternalServiceExistingWorkDoesNotRequireAdmissionConformance(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"renew_prompt_lease", "resolve_permission"} {
 		for _, constructAfterChange := range []bool{false, true} {
 			stage := "existing client"
@@ -519,8 +522,6 @@ func TestACPDispatcherExternalServiceExistingWorkDoesNotRequireAdmissionConforma
 					if _, _, _, _, err := d.externalRuntimeClient(t.Context(), f.runtime, configuration, true); err == nil {
 						t.Fatal("new admission client accepted unconformed runtime")
 					}
-					// Even a client constructed for existing work must recheck
-					// admission conformance when asked to create a new session.
 					task := &corev1alpha1.Task{}
 					task.UID = "new-task"
 					task.Status.Execution = &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "new-prompt"}
@@ -551,6 +552,7 @@ func TestACPDispatcherExternalServiceExistingWorkDoesNotRequireAdmissionConforma
 }
 
 func TestACPDispatcherExternalServiceExistingWorkStillRejectsAuthorityDrift(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(*testing.T, *backendConformanceFixture)

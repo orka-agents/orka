@@ -15,8 +15,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-// VerifyPreparedCleanup proves that deleting the preparation Task did not hide
-// active validation descendants. Retained terminal Tasks are metadata, not work.
 func (s *Service) VerifyPreparedCleanup(ctx context.Context, namespace, taskName, taskUID, inputDigest string) (bool, error) {
 	if s == nil || !s.config.Enabled || namespace != s.config.Namespace || taskUID == "" || inputDigest == "" {
 		return false, pv.ErrBinding
@@ -102,8 +100,6 @@ func (s *Service) verifyNoPreparedJobs(ctx context.Context, namespace, requestID
 		for _, job := range jobs.Items {
 			owner := metav1.GetControllerOf(&job)
 			if job.Labels[pv.ValidationTaskPrefix+"request"] == requestID || (owner != nil && owners[string(owner.UID)]) {
-				// Known dispatches were cleaned above. Anything remaining is
-				// foreign, replaced, or a late admission, not absence proof.
 				return pv.ErrBinding
 			}
 		}

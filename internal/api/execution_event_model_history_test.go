@@ -21,6 +21,7 @@ const (
 )
 
 func TestExecutionEventFallbackModelHistory(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{
 		"usage", "context", "completed", "failed", "cancelled", "outcome-unknown", "stream-failure", "terminal-usage",
@@ -49,6 +50,7 @@ func TestExecutionEventFallbackModelHistory(t *testing.T) {
 }
 
 func TestExecutionEventFallbackModelHistoryAfterReopen(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"usage", "completed", "stream-failure", "settlement-cancelled"} {
 		t.Run(kind, func(t *testing.T) {
 			fragment := modelHistoryFragment(t)
@@ -71,6 +73,7 @@ func TestExecutionEventFallbackModelHistoryAfterReopen(t *testing.T) {
 }
 
 func TestExecutionEventModelHistoryAcceptedReplay(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, modelHistoryBenign)
 	appendModelHistoryAccepted(t, state, true)
 	for range 3 {
@@ -89,6 +92,7 @@ func TestExecutionEventModelHistoryAcceptedReplay(t *testing.T) {
 }
 
 func TestExecutionEventModelFinalNormalization(t *testing.T) {
+	t.Parallel()
 	for _, model := range []struct {
 		name   string
 		value  string
@@ -125,8 +129,6 @@ func TestExecutionEventModelFinalNormalization(t *testing.T) {
 				if len(rows) != wantRows {
 					t.Fatalf("persisted rows = %d, want %d", len(rows), wantRows)
 				}
-				// Inspect the target record alone so an acceptance failure cannot
-				// hide whether a later projection also normalizes after matching.
 				copies := modelHistoryPublicCopies(t, rows[len(rows)-1])
 				for _, value := range copies {
 					if value == events.ExecutionEventRedactedValue {
@@ -137,8 +139,6 @@ func TestExecutionEventModelFinalNormalization(t *testing.T) {
 						t.Error("public model is neither the sanitized model nor its redaction marker")
 					}
 				}
-				// Use the exact DTO strings, including any remaining whitespace.
-				// Either field can precede the other when public values are joined.
 				for _, joined := range []string{copies[0] + copies[1], copies[1] + copies[0]} {
 					if events.RedactExecutionEventText(joined) != joined {
 						t.Error("final normalized model DTO copies reconstruct a protected value")
@@ -311,8 +311,6 @@ func assertModelHistoryPublicCopies(t *testing.T, rows []store.ExecutionEvent, m
 	t.Helper()
 	var rawCopies int
 	for _, row := range rows {
-		// Each persisted row is counted once. The root model and content.model
-		// are two real DTO locations; replaying the same event adds no rows.
 		for _, value := range modelHistoryPublicCopies(t, row) {
 			switch value {
 			case model:

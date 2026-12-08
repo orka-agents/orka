@@ -17,6 +17,7 @@ import (
 )
 
 func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
+	t.Parallel()
 	for _, terminalUsage := range []bool{false, true} {
 		name := "update"
 		if terminalUsage {
@@ -83,7 +84,6 @@ func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
 			require.Equal(t, int64(0), report.Summary.TotalTokens)
 			require.False(t, report.Summary.CachedUsageReported)
 
-			// Rejecting invalid telemetry must leave its identity available for a valid replay.
 			snapshot.InputTokens = 100
 			_, added, err = appendSnapshot(snapshot)
 			require.NoError(t, err)
@@ -99,6 +99,7 @@ func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
 }
 
 func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		runtimeModel  string

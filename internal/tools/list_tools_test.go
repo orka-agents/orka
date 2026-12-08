@@ -17,20 +17,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListToolsTool_Name(t *testing.T) {
-	tool := &ListToolsTool{}
-	if got := tool.Name(); got != listToolsToolName {
-		t.Errorf("Name() = %q, want %q", got, listToolsToolName)
-	}
-}
-
-func TestListToolsTool_Description(t *testing.T) {
-	tool := &ListToolsTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestListToolsTool_Parameters(t *testing.T) {
 	tool := &ListToolsTool{}
 	params := tool.Parameters()
@@ -167,7 +153,6 @@ func TestListToolsTool_Execute(t *testing.T) {
 			if !ok {
 				t.Fatalf("expected data array, got %T", res.Data)
 			}
-			// Built-in tools are listed first, followed by the namespace's Tool CRDs.
 			if len(data) != len(agentBuiltinToolNames)+tt.wantCount {
 				t.Fatalf("got %d tools, want %d built-in plus %d custom", len(data), len(agentBuiltinToolNames), tt.wantCount)
 			}
@@ -178,7 +163,6 @@ func TestListToolsTool_Execute(t *testing.T) {
 				}
 			}
 
-			// Verify specific fields for single tool test
 			if tt.name == "single tool" {
 				toolData := data[len(agentBuiltinToolNames)].(map[string]any)
 				if toolData[nameField] != testMyToolName {

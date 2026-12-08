@@ -79,10 +79,6 @@ type ApplicationArtifact = verificationv1.ApplicationArtifact
 
 type ApplicationEndpoint = verificationv1.ApplicationEndpoint
 
-// WorkerInput is mounted read-only by the backend. Build uses SourcePath;
-// subject verifies Artifact then execs the read-only binary; observe uses an
-// independently scoped target kubeconfig and, for TCP only, a protected marker.
-// None of these worker modes accepts a shell command.
 type ApplicationWorkerInput struct {
 	Version         int                                `json:"version"`
 	Manifest        Manifest                           `json:"manifest"`
@@ -146,9 +142,6 @@ type ApplicationBoundaryInput struct {
 	FileSizeRole         string                           `json:"fileSizeRole,omitempty"`
 }
 
-// Boundary reports contain measured controls, not an asserted "sandbox safe".
-// The backend must bind the report to the exact admitted probe Pod and compare
-// a reachable positive canary control with the denied subject-profile probe.
 type ApplicationBoundaryReport struct {
 	Version                    int               `json:"version"`
 	InputDigest                string            `json:"inputDigest"`

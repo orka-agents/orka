@@ -21,6 +21,7 @@ import (
 )
 
 func TestBrokeredTranscriptSearchEnforcesSessionScopeAndHistory(t *testing.T) {
+	t.Parallel()
 	for _, protected := range []bool{false, true} {
 		for _, test := range []struct {
 			name      string
@@ -66,6 +67,7 @@ func TestBrokeredTranscriptSearchEnforcesSessionScopeAndHistory(t *testing.T) {
 }
 
 func TestBrokeredTranscriptSearchRejectsStaleOrUnavailableIdentity(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"replaced", "completed", "execution outcome", "deleted", "reader unavailable", "transactions unavailable", "namespace mismatch", "missing UID", "missing cutoff", "prompt guard unavailable"} {
 		t.Run(failure, func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)
@@ -124,6 +126,7 @@ func TestBrokeredTranscriptSearchRejectsStaleOrUnavailableIdentity(t *testing.T)
 }
 
 func TestBrokeredTranscriptSearchRejectsGatewayCaller(t *testing.T) {
+	t.Parallel()
 	task, kube, data := setupBrokeredTranscriptSearch(t)
 	now := time.Now().UTC()
 	_, _, err := data.AdmitGatewayEvent(t.Context(), store.GatewayEventAdmission{Event: store.GatewayEvent{
@@ -135,7 +138,6 @@ func TestBrokeredTranscriptSearchRejectsGatewayCaller(t *testing.T) {
 		ReceivedAt: now, NextAttemptAt: now, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
 	}})
 	require.NoError(t, err)
-	// The caller's ordinary SessionRef cannot override durable gateway ownership.
 	ctx := brokeredTranscriptSearchContext(t, task, NewTaskTranscriptSearcher(kube, data, data, client.ObjectKeyFromObject(task), string(task.UID), true, allowBrokeredTaskData))
 	for _, args := range []string{`{"query":"needle"}`, `{"query":"needle","session_name":"own-session"}`} {
 		result, err := tools.NewSearchTranscriptTool().Execute(ctx, json.RawMessage(args))
@@ -145,6 +147,7 @@ func TestBrokeredTranscriptSearchRejectsGatewayCaller(t *testing.T) {
 }
 
 func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "broad", true: "explicit"}[explicit], func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)
@@ -160,7 +163,6 @@ func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T)
 					}
 					storeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 					defer cancel()
-					// This write proves Kubernetes authorization holds no SQLite connection.
 					if err := data.SaveResult(storeCtx, task.Namespace, "unrelated", []byte("progress")); err != nil {
 						return err
 					}
@@ -172,7 +174,6 @@ func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T)
 					if err := c.Update(ctx, peer); err != nil {
 						return err
 					}
-					// Cleanup of a different Task's session must invalidate the old list.
 					if err := data.DeleteSession(storeCtx, task.Namespace, "peer-session", time.Now().UTC()); err != nil {
 						return err
 					}
@@ -203,11 +204,8 @@ func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T)
 	}
 }
 
-// TestBrokeredTranscriptSearchRefusesReadAfterCleanup deletes the searched
-// Session after the brokered search is authorized but before it reads. The
-// fenced read is refused instead of returning deleted history, and the
-// repeated search with a fresh fence finds nothing.
 func TestBrokeredTranscriptSearchRefusesReadAfterCleanup(t *testing.T) {
+	t.Parallel()
 	task, kube, _ := setupBrokeredTranscriptSearch(t)
 	dbPath := filepath.Join(t.TempDir(), "search.db")
 	readDB, err := sqlite.NewDB(dbPath)

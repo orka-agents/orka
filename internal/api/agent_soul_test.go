@@ -21,6 +21,7 @@ import (
 )
 
 func TestHandlers_CreateAgent_ValidatesDefaultedSoulRuntime(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []executionmode.Mode{executionmode.Mode("harness-v1"), executionmode.HarnessV2} {
 		for _, runtimeType := range []corev1alpha1.AgentRuntimeType{
 			"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude,
@@ -63,6 +64,7 @@ func TestHandlers_CreateAgent_ValidatesDefaultedSoulRuntime(t *testing.T) {
 }
 
 func TestHandlers_UpdateAgent_ValidatesDefaultedSoulRuntime(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []executionmode.Mode{executionmode.Mode("harness-v1"), executionmode.HarnessV2} {
 		for _, runtimeType := range []corev1alpha1.AgentRuntimeType{"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 			t.Run(string(mode)+"/"+string(runtimeType), func(t *testing.T) {
@@ -101,9 +103,8 @@ func TestHandlers_UpdateAgent_ValidatesDefaultedSoulRuntime(t *testing.T) {
 	}
 }
 
-// REST writes must reject what the Agent reconciler would reject, instead of
-// persisting an Agent that can never become ready.
 func TestHandlers_AgentWritesRejectInvalidSoulAndCopilotInstructions(t *testing.T) {
+	t.Parallel()
 	copilot := &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCopilot}
 	for _, tc := range []struct {
 		name string

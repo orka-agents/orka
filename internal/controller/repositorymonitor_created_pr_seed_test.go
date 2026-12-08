@@ -23,6 +23,7 @@ import (
 )
 
 func TestRepositoryMonitorControllerCreatedPullRequestSeedsReview(t *testing.T) {
+	t.Parallel()
 	for _, suspended := range []bool{false, true} {
 		t.Run(fmt.Sprint("suspended_", suspended), func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, true, suspended)
@@ -52,6 +53,7 @@ func TestRepositoryMonitorControllerCreatedPullRequestSeedsReview(t *testing.T) 
 }
 
 func TestRepositoryMonitorControllerCreatedPullRequestChecksFreshScope(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{"disabled", "closed", "base_changed", "paused", "stopped"} {
 		t.Run(scope, func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, scope != "disabled", false)
@@ -67,8 +69,6 @@ func TestRepositoryMonitorControllerCreatedPullRequestChecksFreshScope(t *testin
 				if err := f.r.Store.UpsertMonitorItem(t.Context(), item); err != nil {
 					t.Fatal(err)
 				}
-				// An existing PR item can already participate in background polling.
-				// Its recent inventory keeps this test focused on the new handoff.
 				if err := f.r.Store.CreateMonitorRun(t.Context(), &store.MonitorRun{ID: "prior-pr", MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Trigger: "manual", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 142, Phase: repositoryMonitorRunPhaseSucceeded, StartedAt: time.Now()}); err != nil {
 					t.Fatal(err)
 				}
@@ -98,6 +98,7 @@ func TestRepositoryMonitorControllerCreatedPullRequestChecksFreshScope(t *testin
 }
 
 func TestRepositoryMonitorControllerCreatedPullRequestSeedRetries(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"queue_write", "queue_acknowledgment", "item_write"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, true, false)
@@ -181,7 +182,6 @@ func newRepositoryMonitorCreatedPRSeedFixture(t *testing.T, enabled, suspended b
 	if err := db.SaveResult(t.Context(), task.Namespace, task.Name, result); err != nil {
 		t.Fatal(err)
 	}
-	// PR discovery must use a fresh read, even if its head changed after delivery.
 	markRepositoryMonitorTestTaskDelivered(t, t.Context(), cl, task.Name, task.Spec.Workspace.PushBranch, "delivered-head")
 	return f
 }

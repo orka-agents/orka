@@ -1,24 +1,3 @@
-// Package storagetest is the reusable behavioral suite for orka.storage.v1
-// providers.
-//
-// A provider runs RunState and RunArtifacts from its own tests with a factory
-// that returns an empty dataset for each case. The suite uses only the public
-// contract in pkg/storage/v1, so a separately built provider can run it
-// without Orka's internal packages. Cases assert contract behavior: identity
-// and namespace isolation, the typed errors providers return, idempotent
-// replays, atomic grouped writes, bounded queries, one winner among
-// concurrent callers, conditional commands that refuse a changed target or a
-// stale fence, exact nanosecond times and the provider description.
-// They do not inspect a provider's schema or rely on its clock beyond the
-// times passed in requests.
-//
-// Except for raw-provider missing-envelope rejection cases, the suite attaches
-// a write envelope to every write it sends without one, as
-// the contract requires of callers: the dataset Describe reports, the epoch
-// the dataset holds (a dataset that holds none is given the suite's first
-// epoch), a new operation ID, the request digest, the current time and the
-// next sequence. Cases that test envelopes send their own. A provider that
-// attaches its own envelopes runs the suite with ProviderAttachesEnvelopes.
 package storagetest
 
 import (
@@ -28,15 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// StateFactory returns a state.v1 provider over a fresh, empty dataset: a new
-// provider, or an isolated dataset (such as a schema or key prefix) on a
-// shared one. The factory owns that lifecycle and must release it with
-// t.Cleanup.
 type StateFactory func(t *testing.T) storagev1.StateProvider
 
-// ArtifactFactory returns an artifacts.v1 provider over a fresh, empty
-// dataset, in the same way as StateFactory. The factory owns that lifecycle
-// and must release it with t.Cleanup.
 type ArtifactFactory func(t *testing.T) storagev1.ArtifactProvider
 
 type stateFamily struct {
@@ -49,6 +21,7 @@ var stateFamilies = []stateFamily{
 	{"verification", runVerification},
 	{"plans", runPlans},
 	{"messages", runMessages},
+	{"message-budget", runMessageBudget},
 	{"sessions", runSessions},
 	{"session-locks", runSessionLocks},
 	{"chat-turns", runChatTurns},
@@ -67,6 +40,8 @@ var stateFamilies = []stateFamily{
 	{"repository-monitors", runRepositoryMonitors},
 	{"usage", runUsage},
 	{"memories", runMemories},
+	{"ahp", runAHP},
+	{"auth-sessions", runAuthSessions},
 	{"sealed-snapshots", runSealedSnapshots},
 	{"sealed-native-sessions", runSealedNativeSessions},
 	{"session-turn-records", runSessionTurnRecords},
@@ -92,54 +67,145 @@ var stateFamilies = []stateFamily{
 		})
 	}},
 	{"lost-responses", runLostResponses},
-	{"write-envelopes", func(t *testing.T, newProvider StateFactory) {
-		runWriteCatalog(t, newProvider, stateWriteCases)
+	{"grouped-writes", runGroupedWrites},
+	{"protocols", runProtocols},
+	{"write-watermark", func(t *testing.T, newProvider StateFactory) {
+		runWriteWatermark(t, newProvider)
 	}},
+	{"installations", func(t *testing.T, newProvider StateFactory) {
+		runInstallations(t, newProvider)
+	}},
+	{"export-import", runStateExportImport},
 }
 
-// RunState runs every state.v1 case against providers from newProvider. Raw
-// writes without envelopes must be rejected; ordinary cases get suite
-// envelopes. ProviderAttachesEnvelopes delegates envelope attachment to the
-// provider and skips the raw-write rejection cases.
 func RunState(t *testing.T, newProvider StateFactory, options ...Option) {
 	t.Helper()
 	settings := collectOptions(options)
 	if !settings.providerAttachesEnvelopes {
-		t.Run("missing-envelopes", func(t *testing.T) {
-			runMissingEnvelopes(t, newProvider, wrapState, stateWriteCases)
+		settings.run(t, "missing-envelopes", func(t *testing.T) {
+			runMissingEnvelopes(t, newProvider, wrapState, stateWriteCases, settings)
 		})
 	}
-	newProvider = stateFactory(newProvider, settings)
+	wrapped := stateFactory(newProvider, settings)
 	for _, family := range stateFamilies {
-		t.Run(family.name, func(t *testing.T) {
-			family.run(t, newProvider)
+		settings.run(t, family.name, func(t *testing.T) {
+			family.run(t, wrapped)
 		})
 	}
+	settings.run(t, "write-envelopes", func(t *testing.T) {
+		runWriteCatalog(t, wrapped, stateWriteCases, settings)
+	})
+	runOptionalFamilies(t, wrapped, stateWriteCases, settings)
 }
 
-// RunArtifacts runs every artifacts.v1 case against providers from
-// newProvider, attaching envelopes as RunState does.
 func RunArtifacts(t *testing.T, newProvider ArtifactFactory, options ...Option) {
 	t.Helper()
 	settings := collectOptions(options)
 	if !settings.providerAttachesEnvelopes {
-		t.Run("missing-envelopes", func(t *testing.T) {
-			runMissingEnvelopes(t, newProvider, wrapArtifacts, artifactWriteCases)
+		settings.run(t, "missing-envelopes", func(t *testing.T) {
+			runMissingEnvelopes(t, newProvider, wrapArtifacts, artifactWriteCases, settings)
 		})
 	}
-	newProvider = artifactFactory(newProvider, settings)
-	t.Run("artifacts", func(t *testing.T) {
-		runArtifacts(t, newProvider)
+	wrapped := artifactFactory(newProvider, settings)
+	settings.run(t, "artifacts", func(t *testing.T) {
+		runArtifacts(t, wrapped)
 	})
-	t.Run("artifact-write-order", func(t *testing.T) {
-		runArtifactWriteOrder(t, newProvider)
+	settings.run(t, "artifact-write-order", func(t *testing.T) {
+		runArtifactWriteOrder(t, wrapped)
 	})
-	t.Run("write-envelopes", func(t *testing.T) {
-		runWriteCatalog(t, newProvider, artifactWriteCases)
+	settings.run(t, "write-envelopes", func(t *testing.T) {
+		runWriteCatalog(t, wrapped, artifactWriteCases, settings)
 	})
-	t.Run("dataset-binding", func(t *testing.T) {
-		runDatasetBinding(t, newProvider, func(t *testing.T, provider storagev1.ArtifactProvider) {
+	settings.run(t, "dataset-binding", func(t *testing.T) {
+		runDatasetBinding(t, wrapped, func(t *testing.T, provider storagev1.ArtifactProvider) {
 			saveArtifact(t, provider, artifactOwner("tenant-a", "task-1"), "report.txt", "text/plain", []byte("report"))
 		})
 	})
+	settings.run(t, "write-watermark", func(t *testing.T) {
+		runWriteWatermark(t, wrapped)
+	})
+	settings.run(t, "installations", func(t *testing.T) {
+		runInstallations(t, wrapped)
+	})
+	settings.run(t, "export-import", func(t *testing.T) {
+		runArtifactsExportImport(t, wrapped)
+	})
+	runOptionalFamilies(t, wrapped, artifactWriteCases, settings)
+}
+
+func runOptionalFamilies[P suiteProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], selected suiteOptions) {
+	t.Helper()
+	if selected.maintenance != nil {
+		selected.run(t, "maintenance", func(t *testing.T) {
+			runMaintenance(t, newProvider, cases, *selected.maintenance, selected)
+		})
+	}
+	if selected.durability != nil {
+		selected.run(t, "durability", func(t *testing.T) {
+			runDurability(t, newProvider, cases, *selected.durability, selected)
+		})
+	}
+}
+
+func (o suiteOptions) run(t *testing.T, name string, family func(t *testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		if o.parallel {
+			t.Parallel()
+		}
+		family(t)
+	})
+}
+
+func harnessProvider(provider storagev1.ProviderDescriber) storagev1.ProviderDescriber {
+	if wrapped, ok := provider.(suiteWrapped); ok {
+		return wrapped.unwrapped()
+	}
+	return provider
+}
+
+func rewrapHarnessProvider(replaced, returned storagev1.ProviderDescriber) storagev1.ProviderDescriber {
+	if wrapped, ok := replaced.(suiteWrapped); ok {
+		return wrapped.rewrap(returned)
+	}
+	return returned
+}
+
+type suiteWrapped interface {
+	unwrapped() storagev1.ProviderDescriber
+	rewrap(storagev1.ProviderDescriber) storagev1.ProviderDescriber
+}
+
+func (e envelopedState) unwrapped() storagev1.ProviderDescriber { return e.StateProvider }
+
+func (e envelopedState) rewrap(provider storagev1.ProviderDescriber) storagev1.ProviderDescriber {
+	if state, ok := provider.(storagev1.StateProvider); ok {
+		return wrapState(state)
+	}
+	return provider
+}
+
+func (e envelopedArtifacts) unwrapped() storagev1.ProviderDescriber { return e.ArtifactProvider }
+
+func (e stateWithArtifacts) unwrapped() storagev1.ProviderDescriber {
+	return harnessProvider(e.StateProvider)
+}
+
+func (e stateWithArtifacts) rewrap(provider storagev1.ProviderDescriber) storagev1.ProviderDescriber {
+	if state, ok := provider.(storagev1.StateProvider); ok {
+		return wrapState(state)
+	}
+	return provider
+}
+
+func (e envelopedArtifacts) rewrap(provider storagev1.ProviderDescriber) storagev1.ProviderDescriber {
+	if artifacts, ok := provider.(storagev1.ArtifactProvider); ok {
+		return wrapArtifacts(artifacts)
+	}
+	return provider
+}
+
+type suiteProvider interface {
+	writeCaseProvider
+	storagev1.WriteWatermarkStore
 }

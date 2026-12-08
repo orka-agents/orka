@@ -292,9 +292,6 @@ func canonicalApplicationResources(proposal *CheckProposal) error {
 	return nil
 }
 
-// Models propose exact API values, not cryptographic hashes. Freeze those
-// values through the trusted canonicalizer before manifest validation; an
-// already-frozen digest expectation is left unchanged for review revisions.
 func normalizeApplicationExpectations(check *pv.Check) {
 	if check.Application == nil || check.Application.Kubernetes == nil {
 		return

@@ -53,8 +53,6 @@ func TestKnownRejectedCreateDoesNotDeleteForeignObject(t *testing.T) {
 	f := newFixture(t)
 	r := f.newRun()
 	foreign := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespaceName(r, pv.Original), UID: "foreign-namespace"}}
-	// Bypass admission through the fake underlying storage only for this
-	// identity-replacement fixture, not through the production backend.
 	require.NoError(t, f.target.Create(t.Context(), foreign))
 	err := f.backend.ensureNamespace(t.Context(), r, pv.Original)
 	require.Error(t, err)
@@ -169,8 +167,6 @@ func TestInheritedOrForeignRBACCannotWidenTestIdentities(t *testing.T) {
 			err := f.backend.ensureSideInfrastructure(t.Context(), r, pv.Original, false)
 			require.Error(t, err)
 			require.True(t, errors.Is(err, ErrIsolation) || errors.Is(err, contract.ErrConflict))
-			// Revocation/drift prevents new execution, not deleting exact
-			// resources already authorized by the retained run.
 			require.NoError(t, f.backend.Cancel(t.Context(), r.receipt()))
 		})
 	}

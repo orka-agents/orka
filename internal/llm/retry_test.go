@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// retryMockProvider is a test helper that returns configured responses.
 type retryMockProvider struct {
 	name            string
 	completeResults []completeResult
 	streamResults   [][]StreamChunk
+	onComplete      func(attempt int)
 	callCount       int
 	streamCallCount int
 }
@@ -26,6 +26,9 @@ func (m *retryMockProvider) Name() string { return m.name }
 func (m *retryMockProvider) Complete(_ context.Context, _ *CompletionRequest) (*CompletionResponse, error) {
 	idx := m.callCount
 	m.callCount++
+	if m.onComplete != nil {
+		m.onComplete(idx)
+	}
 	if idx < len(m.completeResults) {
 		r := m.completeResults[idx]
 		return r.resp, r.err
@@ -93,39 +96,32 @@ func TestRetryProvider_Complete_RetriesOn503(t *testing.T) {
 	}
 }
 
-func TestRetryProvider_Complete_NoRetryOn401(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 401, Message: "unauthorized"}},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	rp.baseDelay = time.Millisecond
-	_, err := rp.Complete(context.Background(), &CompletionRequest{})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if mock.callCount != 1 {
-		t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
-	}
-}
-
-func TestRetryProvider_Complete_NoRetryOn400(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 400, Message: "bad request"}},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	rp.baseDelay = time.Millisecond
-	_, err := rp.Complete(context.Background(), &CompletionRequest{})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if mock.callCount != 1 {
-		t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
+func TestRetryProvider_Complete_NoRetryOnNonRetryableStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+		msg  string
+	}{
+		{"401", 401, "unauthorized"},
+		{"400", 400, "bad request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &retryMockProvider{
+				name: "test",
+				completeResults: []completeResult{
+					{nil, &ProviderError{StatusCode: tc.code, Message: tc.msg}},
+				},
+			}
+			rp := NewRetryProvider(mock)
+			rp.baseDelay = time.Millisecond
+			_, err := rp.Complete(context.Background(), &CompletionRequest{})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if mock.callCount != 1 {
+				t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
+			}
+		})
 	}
 }
 
@@ -145,26 +141,23 @@ func TestRetryProvider_Complete_ExceedsMaxRetries(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error after exhausting retries")
 	}
-	if mock.callCount != 4 { // 1 initial + 3 retries
+	if mock.callCount != 4 {
 		t.Errorf("expected 4 calls, got %d", mock.callCount)
 	}
 }
 
 func TestRetryProvider_Complete_ContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
 	mock := &retryMockProvider{
 		name: "test",
 		completeResults: []completeResult{
 			{nil, &ProviderError{StatusCode: 429, Message: "rate limited"}},
 			{nil, &ProviderError{StatusCode: 429, Message: "rate limited"}},
 		},
+		onComplete: func(int) { cancel() },
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	rp := NewRetryProvider(mock)
-	rp.baseDelay = 5 * time.Second // long enough to cancel during sleep
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+	rp.baseDelay = 5 * time.Second
 	_, err := rp.Complete(ctx, &CompletionRequest{})
 	if err == nil {
 		t.Fatal("expected error")
@@ -267,19 +260,16 @@ func TestRetryProvider_Name(t *testing.T) {
 func TestRetryProvider_Backoff(t *testing.T) {
 	rp := NewRetryProvider(&retryMockProvider{name: "test"})
 
-	// Attempt 0: ~1s base
 	d0 := rp.backoff(0)
 	if d0 < 900*time.Millisecond || d0 > 1100*time.Millisecond {
 		t.Errorf("attempt 0 backoff expected ~1s, got %v", d0)
 	}
 
-	// Attempt 1: ~2s
 	d1 := rp.backoff(1)
 	if d1 < 1800*time.Millisecond || d1 > 2200*time.Millisecond {
 		t.Errorf("attempt 1 backoff expected ~2s, got %v", d1)
 	}
 
-	// Attempt 2: ~4s
 	d2 := rp.backoff(2)
 	if d2 < 3600*time.Millisecond || d2 > 4400*time.Millisecond {
 		t.Errorf("attempt 2 backoff expected ~4s, got %v", d2)
@@ -290,7 +280,6 @@ func TestRetryProvider_Backoff_CappedAtMaxDelay(t *testing.T) {
 	rp := NewRetryProvider(&retryMockProvider{name: "test"})
 	rp.maxDelay = 5 * time.Second
 
-	// High attempt should be capped
 	d := rp.backoff(100)
 	if d > 6*time.Second {
 		t.Errorf("backoff should be capped at maxDelay, got %v", d)
@@ -300,7 +289,7 @@ func TestRetryProvider_Backoff_CappedAtMaxDelay(t *testing.T) {
 func TestRetryProvider_Stream_EmptyChannel(t *testing.T) {
 	mock := &retryMockProvider{
 		name:          "test",
-		streamResults: [][]StreamChunk{{}}, // empty stream
+		streamResults: [][]StreamChunk{{}},
 	}
 	rp := NewRetryProvider(mock)
 	rp.maxRetries = 1

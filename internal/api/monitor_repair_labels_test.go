@@ -8,6 +8,7 @@ import (
 )
 
 func TestRepositoryMonitorRepairLabelsAPI(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"spec.repair.includeLabels", "spec.repair.ciOnlyLabels"} {
 		spec := corev1alpha1.RepositoryMonitorSpec{RepoURL: "https://github.com/orka-agents/orka"}
 		if field == "spec.repair.includeLabels" {
@@ -39,7 +40,6 @@ func TestRepositoryMonitorRepairLabelsAPI(t *testing.T) {
 	if repositoryMonitorAcceptsPullRequestEvent(monitor, repo, githubLabelTarget{IsPR: true, BaseBranch: "main", Labels: []string{"bug"}}, "") {
 		t.Fatal("pull request event without a review or repair label was accepted")
 	}
-	// Removing the last repair label reaches the controller so it retires the PR.
 	if !repositoryMonitorAcceptsPullRequestEvent(monitor, repo, githubLabelTarget{IsPR: true, BaseBranch: "main"}, "orka:fix-ci") {
 		t.Fatal("removal of a repair label was rejected")
 	}
@@ -50,6 +50,7 @@ func TestRepositoryMonitorRepairLabelsAPI(t *testing.T) {
 }
 
 func TestRepositoryMonitorReviewTriggerAndBlockingPriorityAPI(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		review corev1alpha1.RepositoryMonitorReviewSpec
 		want   string

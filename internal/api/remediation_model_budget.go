@@ -8,9 +8,6 @@ import (
 	"github.com/orka-agents/orka/internal/remediation/contract"
 )
 
-// ClaimRemediationModelCall consumes one non-replayable outbound-attempt permit
-// for the exact current managed AI worker. No requested budget or identity is
-// accepted in the body.
 func (h *Handlers) ClaimRemediationModelCall(c fiber.Ctx) error {
 	setRemediationPrivate(c)
 	if h.remediationService == nil ||

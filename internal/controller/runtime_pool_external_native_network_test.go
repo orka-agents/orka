@@ -135,8 +135,6 @@ func nativeIngressReviewFixture(t *testing.T) (*externalRuntimePoolFixture, *nat
 	return nativeIngressReviewFixtureWith(t, nil)
 }
 
-// nativeIngressReviewFixtureWith lets a test adjust the workspace before its
-// first workload is published.
 func nativeIngressReviewFixtureWith(t *testing.T, prepare func(*externalRuntimePoolFixture)) (*externalRuntimePoolFixture, *nativeIngressReviewClient, *nativeIngressReviewTransport, corev1.Pod) {
 	t.Helper()
 	f := newExternalRuntimePoolFixture(t)
@@ -178,6 +176,7 @@ func nativeIngressReviewFixtureWith(t *testing.T, prepare func(*externalRuntimeP
 }
 
 func TestExternalNativeIngressRejectsUnboundOrAmbiguousWorker(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing allocation", "missing instance", "sibling", "deleting sibling", "replacement after inventory", "inventory outage"} {
 		t.Run(mode, func(t *testing.T) {
 			f, cl, transport, worker := nativeIngressReviewFixture(t)
@@ -229,6 +228,7 @@ func TestExternalNativeIngressRejectsUnboundOrAmbiguousWorker(t *testing.T) {
 }
 
 func TestExternalNativeIngressUsesUncachedFrozenTargetsAndRecoversLostCreate(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, worker := nativeIngressReviewFixture(t)
 	cl.lostCreate = true
 	if _, err := f.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f.pool)}); err == nil {
@@ -243,8 +243,6 @@ func TestExternalNativeIngressUsesUncachedFrozenTargetsAndRecoversLostCreate(t *
 	if cl.cachedReads != 0 || transport.calls != 1 || len(cl.creates) != 1 {
 		t.Fatalf("out-of-cache namespace recovery failed: cached=%d creates=%v bootstrap=%d", cl.cachedReads, cl.creates, transport.calls)
 	}
-	// Only the isolated provider proxy gets a grant. A policy selecting the
-	// controller would isolate it and lock out its other clients.
 	if err := cl.Client.Get(t.Context(), types.NamespacedName{Namespace: targets[1].Namespace, Name: targets[1].Name}, &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("native ingress created a policy selecting the controller: %v", err)
 	}
@@ -260,6 +258,7 @@ func TestExternalNativeIngressUsesUncachedFrozenTargetsAndRecoversLostCreate(t *
 }
 
 func TestExternalNativeIngressPoolFenceFailuresNeverSeedOrCreate(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, annotation string
 		lost             bool
@@ -308,6 +307,7 @@ func nativeIngressReviewDeletePool(t *testing.T, f *externalRuntimePoolFixture) 
 }
 
 func TestExternalNativeIngressCleanupIgnoresForeignLabelsAndUsesFrozenNamespaces(t *testing.T) {
+	t.Parallel()
 	for _, spoofKey := range []bool{false, true} {
 		name := "wrong key"
 		if spoofKey {
@@ -337,7 +337,6 @@ func TestExternalNativeIngressCleanupIgnoresForeignLabelsAndUsesFrozenNamespaces
 					t.Fatal(err)
 				}
 			}
-			// Current operator namespaces are not authority for older grants.
 			f.r.ControllerNamespace, f.r.ProviderProxy.Namespace = "new-core", "new-proxy"
 			f.r.ProviderProxy.BaseURL = "http://provider-auth-proxy.new-proxy.svc:8080"
 			nativeIngressReviewDeletePool(t, f)
@@ -370,6 +369,7 @@ func TestExternalNativeIngressCleanupIgnoresForeignLabelsAndUsesFrozenNamespaces
 }
 
 func TestExternalNativeIngressPolicyReadsUseAuthoritativeAPIReader(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, _ := nativeIngressReviewFixture(t)
 	for range 2 {
 		runtimePoolReconcile(t, f.r, f.pool)
@@ -385,6 +385,7 @@ func TestExternalNativeIngressPolicyReadsUseAuthoritativeAPIReader(t *testing.T)
 }
 
 func TestExternalNativeIngressRejectsMalformedOrMissingFrozenIntent(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"malformed saved targets", "wrong saved target name", "missing frozen network policy"} {
 		t.Run(mode, func(t *testing.T) {
 			f, cl, transport, _ := nativeIngressReviewFixture(t)
@@ -429,6 +430,7 @@ func TestExternalNativeIngressRejectsMalformedOrMissingFrozenIntent(t *testing.T
 }
 
 func TestExternalNativeIngressLegacyCleanupRequiresValidFrozenRequest(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []bool{false, true} {
 		name := "changed revision"
 		if valid {
@@ -465,6 +467,7 @@ func TestExternalNativeIngressLegacyCleanupRequiresValidFrozenRequest(t *testing
 }
 
 func TestExternalNativeIngressColdResumeRetiresPredecessorBeforeBindingAndRecovers(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, worker := nativeIngressReviewFixture(t)
 	runtimePoolReconcile(t, f.r, f.pool)
 	w := f.currentWorkspace(t)
@@ -560,6 +563,7 @@ func TestExternalNativeIngressColdResumeRetiresPredecessorBeforeBindingAndRecove
 }
 
 func TestExternalNativeIngressRejectsChangedExactPolicyBeforeBootstrapAndDeletion(t *testing.T) {
+	t.Parallel()
 	for _, deleting := range []bool{false, true} {
 		name := "startup"
 		if deleting {

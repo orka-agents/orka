@@ -223,9 +223,6 @@ func (b *Backend) prepare(ctx context.Context, r *run, side string) (bool, error
 	if !reflect.DeepEqual(*r.state.Manifest, report.Manifest) || r.state.Binding == nil {
 		return false, contract.ErrConflict
 	}
-	// The existing store validates complete provenance and treats an exact
-	// repeated creation as idempotent. A crash after commit cannot create a new
-	// attempt or silently change the original/candidate source.
 	if !r.state.RecordCreated {
 		if err := b.store.CreatePatchVerificationRun(ctx, report.Manifest, *r.state.Binding, report.Provenance); err != nil {
 			return false, safeError(contract.ErrUnavailable, err)

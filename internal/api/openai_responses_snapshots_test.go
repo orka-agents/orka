@@ -35,6 +35,7 @@ func snapshotTextEvent(kind, text string, part int, indexed bool) map[string]any
 }
 
 func TestResponsesProductionInitialTextSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"part", "item"} {
 		for _, indexed := range []bool{false, true} {
 			for _, mode := range []string{"prefix", "repeat-prefix", "snapshot-extension", "done", "terminal", "late-prefix", "conflict", "late-extension"} {
@@ -97,6 +98,7 @@ func TestResponsesProductionInitialTextSnapshots(t *testing.T) {
 }
 
 func TestResponsesProductionPartSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, indexed := range []bool{false, true} {
 		for _, kind := range []string{"response.output_text.done", "response.content_part.done"} {
 			for _, mode := range []string{"done-only", "prefix", "duplicates", "two-parts", "reverse-parts", "implicit-part", "conflict", "empty-conflict", "late-delta", "late-snapshot", "same-aggregate-conflict", "content-gap"} {
@@ -113,7 +115,7 @@ func TestResponsesProductionPartSnapshots(t *testing.T) {
 						switch mode {
 						case "done-only":
 							events = append(events, event(kind, want, 0))
-							delete(response, "output") // A compatible terminal carries only outcome/usage.
+							delete(response, "output")
 						case "prefix", "implicit-part":
 							events = append(events, event("response.output_text.delta", "ans", 0), event(kind, want, 0))
 							if mode == "implicit-part" {
@@ -124,7 +126,6 @@ func TestResponsesProductionPartSnapshots(t *testing.T) {
 						case "duplicates":
 							events = append(events, event(kind, want, 0), event(kind, want, 0), event("response.output_text.done", want, 0), event("response.content_part.done", want, 0))
 						case "two-parts", "reverse-parts", "same-aggregate-conflict":
-							// Build parts independently of whether the event carries text or a part.
 							item["content"] = []any{snapshotTextEvent("response.content_part.done", "a", 0, indexed)["part"], snapshotTextEvent("response.content_part.done", "bc", 1, indexed)["part"]}
 							events = append(events, event(kind, "a", 0), event(kind, "bc", 1))
 							if mode == "reverse-parts" {
@@ -176,6 +177,7 @@ func TestResponsesProductionPartSnapshots(t *testing.T) {
 }
 
 func TestResponsesProductionDuplicateItemStatus(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"indexed", "unindexed", "queued"} {
 		for _, mode := range []string{"identical", "omitted", "terminal-omitted", "conflicting", "invalid", "terminal-conflicting", "terminal-invalid"} {
 			t.Run(layout+"/"+mode, func(t *testing.T) {
@@ -252,6 +254,7 @@ func TestResponsesProductionDuplicateItemStatus(t *testing.T) {
 }
 
 func TestResponsesProductionIncompleteRefusal(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"json", "sse", "coordinator-json", "stream-required", "stream-unsupported", "pending-refusal"} {
 		for _, overall := range []string{"completed", "incomplete"} {
 			t.Run(mode+"/"+overall, func(t *testing.T) {
@@ -309,6 +312,7 @@ func TestResponsesProductionIncompleteRefusal(t *testing.T) {
 }
 
 func TestResponsesProductionCachedStreamNotFound(t *testing.T) {
+	t.Parallel()
 	var completions, streams atomic.Int32
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/v1/responses", r.URL.Path)
@@ -338,9 +342,8 @@ func TestResponsesProductionCachedStreamNotFound(t *testing.T) {
 	require.EqualValues(t, 2, completions.Load(), "cached probe followed by exactly one completion retry")
 }
 
-// The terminal snapshot may omit status metadata, but cannot erase an
-// explicitly unfinished function item that arrived earlier in the stream.
 func TestResponsesProductionFunctionItemStatus(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"", "completed", "incomplete", "in_progress"} {
 		for _, terminalStatus := range []string{"", "completed"} {
 			t.Run(status+"/terminal="+terminalStatus, func(t *testing.T) {

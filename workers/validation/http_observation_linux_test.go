@@ -207,7 +207,6 @@ func TestHTTPObserverSupervisedCompletion(t *testing.T) {
 			cancel()
 			err = errors.Join(err, manager.completeEvidence(context.Background(), evidence, nil, nil),
 				captureHTTPDiagnostics(evidence, server))
-			// completeEvidence already consumed these drain results.
 			for _, process := range manager.processes {
 				process.drains = nil
 			}

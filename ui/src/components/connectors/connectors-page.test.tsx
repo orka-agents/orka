@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@/test/test-utils'
+import { act, render, screen, waitFor, fireEvent } from '@/test/test-utils'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import * as connectors from '@/lib/connectors'
+import { useCallerNamespace } from '@/hooks/use-caller-namespace'
 import { ConnectorsPage } from './connectors-page'
 
 vi.mock('zustand/middleware', () => ({ persist: (fn: unknown) => fn }))
@@ -26,7 +27,7 @@ function useProviders(items: unknown[], connections: unknown[] = []) {
 
 describe('ConnectorsPage', () => {
   beforeEach(() => {
-    useUIStore.setState({ namespace: 'orka-system', sidebarCollapsed: false, theme: 'light' })
+    useUIStore.setState({ namespace: 'orka-system', sidebarCollapsed: false, theme: 'light', callerNamespace: null, namespacePicks: 0, namespaceHeld: false })
     useAuthStore.setState({ token: 'test-token' })
     window.history.replaceState(null, '', '/settings/connectors')
   })
@@ -45,12 +46,9 @@ describe('ConnectorsPage', () => {
     expect(screen.getAllByText('Linked · read only')).toHaveLength(2)
     expect(screen.getByText('Unavailable')).toBeInTheDocument()
     expect(screen.getByText(/create_pull_request/)).toBeInTheDocument()
-    // A linked provider offers mode change and disconnect, not connect.
     expect(screen.getByRole('button', { name: 'Allow writes' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Disconnect' })).toHaveLength(2)
-    // A read-only link to a provider with no write tools has nothing to widen to.
     expect(screen.getAllByRole('button', { name: 'Allow writes' })).toHaveLength(1)
-    // An unready provider cannot be connected yet.
     expect(screen.getByRole('button', { name: 'Connect (read only)' })).toBeDisabled()
     open.mockRestore()
     expect(posted).toBeUndefined()
@@ -111,18 +109,152 @@ describe('ConnectorsPage', () => {
       return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
     }))
     render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
-    // The page showed orka-system, but the consent was sealed in team-a:
-    // the completion went there, and the page switches to that namespace.
     await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
     expect(completions).toEqual([{ body: { completion: 'one-time' }, namespace: 'team-a' }])
-    // A reload of the address bar no longer looks like an unfinished consent.
     expect(window.location.hash).toBe('')
     expect(window.location.search).toBe('')
-    // The content remounted for team-a before the router cleared the search
-    // (here it never does): it must not replay the spent callback.
     await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
     expect(screen.queryByText(/without a completion token/)).not.toBeInTheDocument()
     expect(completions).toHaveLength(1)
+  })
+
+  it("finishes a consent once when the caller's namespace arrives while it completes", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    server.use(http.get(`${API}/auth/whoami`, () => HttpResponse.json({ namespace: 'team-b' })))
+    const completions: unknown[] = []
+    const pending: { release?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async ({ request }) => {
+      completions.push(await request.json())
+      await new Promise<void>((resolve) => { pending.release = resolve })
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />
+    }
+    render(<SignedInConnectors />)
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+    pending.release?.()
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(useUIStore.getState().namespaceHeld).toBe(false)
+    expect(completions).toEqual([{ completion: 'one-time' }])
+  })
+
+  it("keeps a retryable completion failure in place when the caller's namespace arrives late", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc#completion=one-time')
+    const identity: { release?: () => void } = {}
+    server.use(http.get(`${API}/auth/whoami`, () => new Promise<Response>((resolve) => {
+      identity.release = () => resolve(HttpResponse.json({ namespace: 'team-b' }))
+    })))
+    let completions = 0
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => {
+      completions += 1
+      return new HttpResponse('connection not found', { status: 404 })
+    }))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc' }} />
+    }
+    render(<SignedInConnectors />)
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    identity.release?.()
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+    expect(screen.getByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+  })
+
+  it('submits a live consent once when the user switches namespace while it completes', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    const pending: { release?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async () => {
+      completions += 1
+      await new Promise<void>((resolve) => { pending.release = resolve })
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    await waitFor(() => expect(pending.release).toBeDefined())
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    pending.release?.()
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(1)
+    expect(window.location.hash).toBe('')
+  })
+
+  it("stays in the just-linked namespace when the caller's namespace arrives after the link", async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=orka-system#completion=one-time')
+    const identity: { release?: () => void } = {}
+    server.use(http.get(`${API}/auth/whoami`, () => new Promise<Response>((resolve) => {
+      identity.release = () => resolve(HttpResponse.json({ namespace: 'team-b' }))
+    })))
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => HttpResponse.json({ ...linked, mode: 'readWrite' })))
+    function SignedInConnectors() {
+      useCallerNamespace()
+      return <ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'orka-system' }} />
+    }
+    render(<SignedInConnectors />)
+    expect(await screen.findByText('Linked github (readWrite).')).toBeInTheDocument()
+    identity.release?.()
+    await waitFor(() => expect(useUIStore.getState().callerNamespace).toBe('team-b'))
+    expect(useUIStore.getState().namespace).toBe('orka-system')
+  })
+
+  it('keeps the retryable failure and Retry when the user switches namespace before it fails', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    const pending: { fail?: () => void } = {}
+    server.use(http.post(`${API}/connections/github-abc/complete`, async () => {
+      completions += 1
+      if (completions === 1) {
+        await new Promise<void>((resolve) => { pending.fail = resolve })
+        return new HttpResponse('connection not found', { status: 404 })
+      }
+      return HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    await waitFor(() => expect(pending.fail).toBeDefined())
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    pending.fail?.()
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(2)
+    expect(window.location.hash).toBe('')
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    expect(screen.queryByText(/Could not finish linking/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the retryable failure and Retry when the user switches namespace after it fails', async () => {
+    useProviders([github], [{ ...linked, state: 'Pending', ready: false }])
+    window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc&namespace=team-a#completion=one-time')
+    let completions = 0
+    server.use(http.post(`${API}/connections/github-abc/complete`, () => {
+      completions += 1
+      return completions === 1
+        ? new HttpResponse('connection not found', { status: 404 })
+        : HttpResponse.json({ ...linked, namespace: 'team-a', mode: 'readWrite' })
+    }))
+    render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc', namespace: 'team-a' }} />)
+    expect(await screen.findByText(/Could not finish linking/)).toBeInTheDocument()
+    act(() => useUIStore.getState().setNamespace('team-c'))
+    await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
+    expect(screen.getByText(/Could not finish linking/)).toBeInTheDocument()
+    expect(completions).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
+    expect(completions).toBe(2)
   })
 
   it('withholds the CLI fallback when the callback names are not Kubernetes names', async () => {
@@ -135,8 +267,6 @@ describe('ConnectorsPage', () => {
   })
 
   it('offers the sign-in and CLI fallback when completion answers not found', async () => {
-    // The API hides another person's Connection as 404, so a dashboard
-    // signed in as someone else must still get the fallback.
     useProviders([github])
     window.history.replaceState(null, '', '/settings/connectors?status=pending&connection=github-abc#completion=one-time')
     server.use(http.post(`${API}/connections/github-abc/complete`, () => new HttpResponse('connection not found', { status: 404 })))
@@ -165,7 +295,6 @@ describe('ConnectorsPage', () => {
     }))
     render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc' }} />)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('orka connection complete github-abc'))
-    // The token is still in the address bar, so a reload could retry too.
     expect(window.location.hash).toBe('#completion=one-time')
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Linked github (readWrite).'))
@@ -198,7 +327,6 @@ describe('ConnectorsPage', () => {
     await waitFor(() => expect(screen.getByText('Disconnecting…')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument()
-    // The poll keeps going until the finalizer has removed the object.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Connect (read only)' })).toBeInTheDocument(), { timeout: 8000 })
   }, 12000)
 
@@ -221,7 +349,6 @@ describe('ConnectorsPage', () => {
     let attempts = 0
     server.use(http.post(`${API}/connections/github-abc/complete`, () => {
       attempts += 1
-      // Both retryable conflicts the API can return while a completion is parked.
       const message = attempts === 1 ? 'connection is not yet protected by the controller; retry shortly' : 'connector provider is not ready; retry shortly'
       return new HttpResponse(message, { status: 409 })
     }))
@@ -261,7 +388,6 @@ describe('ConnectorsPage', () => {
     render(<ConnectorsPage />)
     await waitFor(() => expect(screen.getByText('This token cannot read linked accounts')).toBeInTheDocument())
     expect(screen.queryByText('Sign in as yourself to link accounts')).not.toBeInTheDocument()
-    // The read scope is operator-configurable, so the default is never named.
     expect(screen.getByText(/scope your controller requires to read linked accounts/)).toBeInTheDocument()
     expect(screen.queryByText(/orka:connectors/)).not.toBeInTheDocument()
   })
@@ -272,7 +398,6 @@ describe('ConnectorsPage', () => {
       http.get(`${API}/connectors`, () => HttpResponse.json({ items: [github] })),
       http.get(`${API}/connections`, () => {
         lists += 1
-        // The cache lags: the first refetch after the PUT still says readOnly.
         return HttpResponse.json({ items: [{ ...linked, mode: lists >= 3 ? 'readWrite' : 'readOnly' }] })
       }),
       http.put(`${API}/connections/github-abc`, () => HttpResponse.json({ connection: { ...linked, mode: 'readWrite' } })),
@@ -280,9 +405,6 @@ describe('ConnectorsPage', () => {
     render(<ConnectorsPage />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Allow writes' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Allow writes' }))
-    // The PUT response is applied at once, but the stale refetch that
-    // follows flips the card back; polling continues until the list shows
-    // the requested mode (the third list here), and the card settles.
     await waitFor(() => expect(lists).toBeGreaterThanOrEqual(3), { timeout: 12000 })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Limit to reads' })).toBeInTheDocument(), { timeout: 3000 })
   }, 15000)
@@ -293,7 +415,6 @@ describe('ConnectorsPage', () => {
     await waitFor(() => expect(screen.getByText('Extra link to this provider')).toBeInTheDocument())
     expect(screen.getByText(/github · my-second-github-link/)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Disconnect' })).toHaveLength(2)
-    // The card's own link is unusable too: no linked badge, no mode or reconnect actions.
     expect(screen.getByText('Duplicate links')).toBeInTheDocument()
     expect(screen.queryByText('Linked · read only')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Allow writes' })).not.toBeInTheDocument()
@@ -326,8 +447,6 @@ describe('ConnectorsPage', () => {
     useProviders([github])
     render(<ConnectorsPage search={{ status: 'error', reason: 'access_denied', connection: 'github-abc', namespace: 'team-a' }} />)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cancelled'))
-    // The error redirect is unauthenticated: the persisted namespace stays
-    // put until the person chooses to switch.
     expect(useUIStore.getState().namespace).toBe('orka-system')
     fireEvent.click(screen.getByRole('button', { name: 'Switch to team-a' }))
     await waitFor(() => expect(useUIStore.getState().namespace).toBe('team-a'))
@@ -341,7 +460,6 @@ describe('ConnectorsPage', () => {
     server.use(http.post(`${API}/connections/github-abc/complete`, () => new HttpResponse('context token is not authorized for connectorsManage', { status: 403 })))
     render(<ConnectorsPage search={{ status: 'pending', connection: 'github-abc' }} />)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('scope your controller requires to manage linked accounts'))
-    // The scope name is operator-configurable, so the default is never named.
     expect(screen.getByRole('alert')).not.toHaveTextContent('orka:connectors')
     expect(screen.getByRole('alert')).not.toHaveTextContent('orka connection complete')
     expect(screen.getByRole('alert')).not.toHaveTextContent('Sign in as yourself')

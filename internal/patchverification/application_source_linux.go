@@ -23,9 +23,6 @@ import (
 
 const applicationTreeListingLimit = 40 << 20
 
-// The application path batches immutable Git object reads. Reusing the legacy
-// per-blob subprocess importer for a complete vendor tree would turn a bounded
-// source operation into tens of thousands of process launches.
 func PrepareApplicationSource(ctx context.Context, input ApplicationPreparationInput, root, launcher string) (*ApplicationPreparationReport, error) {
 	if input.Manifest.Application == nil || root != ApplicationWorkPath || launcher != ApplicationWorkerPath ||
 		input.TaskUID == "" || ValidatePreparationInput(input) != nil {
@@ -119,8 +116,6 @@ func applicationEmptyDirectory(directory string) error {
 	return nil
 }
 
-// ValidateApplicationVolumeRoot accepts only a fresh volume, allowing the real
-// ext4 recovery directory but never following it or adopting other content.
 func ValidateApplicationVolumeRoot(volume string) error {
 	info, err := os.Lstat(volume)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -130,8 +125,6 @@ func ValidateApplicationVolumeRoot(volume string) error {
 	if err != nil {
 		return ErrEvidence
 	}
-	// Fresh ext4 volumes may contain their filesystem recovery directory. It
-	// is not source content; no other existing entry or archive tree is adopted.
 	for _, entry := range entries {
 		if entry.Name() != "lost+found" || !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			return ErrEvidence

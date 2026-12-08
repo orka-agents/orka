@@ -29,8 +29,6 @@ func targetConfig(explicitAddress string) (*rest.Config, error) {
 		server = os.Getenv("ORKA_APPLICATION_API_SERVER")
 	}
 	if server == "" {
-		// Accept only the credential-free, fixed-file kubeconfig emitted by the
-		// backend. Never execute kubeconfig plugins or accept inline credentials.
 		var err error
 		server, err = targetServerFromKubeconfig()
 		if err != nil {

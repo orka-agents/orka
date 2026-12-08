@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// RateLimitError contains only scheduling metadata, never response content,
-// credentials or a requested path. The caller retains its exact source intent.
 type RateLimitError struct {
 	RetryAt    time.Time
 	StatusCode int

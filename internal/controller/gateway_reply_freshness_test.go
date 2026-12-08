@@ -25,6 +25,7 @@ import (
 )
 
 func TestCreateTaskJobGatewayReplyDefersStalePolicy(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Task, *corev1alpha1.Agent)
@@ -62,8 +63,6 @@ func TestCreateTaskJobGatewayReplyDefersStalePolicy(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
 			latestTask, latestAgent := task.DeepCopy(), agent.DeepCopy()
 			test.mutate(latestTask, latestAgent)
-			// Policy changed before the uncached Task read; cached resolution still
-			// supplies the old granting Agent and its already-resolved provider.
 			r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(latestTask, latestAgent).Build()
 			resolvedAgent, err := r.resolveAgent(t.Context(), task)
 			require.NoError(t, err)
@@ -78,6 +77,7 @@ func TestCreateTaskJobGatewayReplyDefersStalePolicy(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyRequiresLiveAgent(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"missing", "deleting", "unreadable", "unresolved", "missing reference"} {
 		t.Run(state, func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -125,9 +125,9 @@ func TestCreateTaskJobGatewayReplyRequiresLiveAgent(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyDefersReplacedTask(t *testing.T) {
+	t.Parallel()
 	r, task, agent := newGatewayReplyFreshnessFixture(t)
 	r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(task.DeepCopy(), agent).Build()
-	// The durable event belongs to the new Task; the caller resolved the old UID.
 	task.UID = "old-task-uid"
 	result, err := r.createTaskJob(t.Context(), task, agent, nil)
 	require.NoError(t, err)
@@ -136,6 +136,7 @@ func TestCreateTaskJobGatewayReplyDefersReplacedTask(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyFreshPolicy(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"default grant", "Agent empty", "Agent disabled", "Task AI empty", "Task runtime deny", "transaction deny"} {
 		t.Run(policy, func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -152,7 +153,7 @@ func TestCreateTaskJobGatewayReplyFreshPolicy(t *testing.T) {
 				task.Spec.Transaction = &corev1alpha1.TaskTransaction{Context: map[string]string{"allowedTools": "[]"}}
 			}
 			latestAgent := agent.DeepCopy()
-			latestAgent.ResourceVersion = "2000" // Metadata/status changes do not invalidate the tuple.
+			latestAgent.ResourceVersion = "2000"
 			r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(task, latestAgent).Build()
 			provider, err := r.resolveProvider(t.Context(), task, agent)
 			require.NoError(t, err)
@@ -168,6 +169,7 @@ func TestCreateTaskJobGatewayReplyFreshPolicy(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyRecordedJobRecovery(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []bool{true, false} {
 		t.Run(map[bool]string{true: "recorded", false: "unbound"}[recorded], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -185,7 +187,6 @@ func TestCreateTaskJobGatewayReplyRecordedJobRecovery(t *testing.T) {
 			latest := task.DeepCopy()
 			latest.Generation++
 			latest.Spec.AI = &corev1alpha1.AISpec{Tools: []string{}}
-			// Even unavailable Agent state must not replan an existing Job.
 			r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(latest, job).Build()
 			_, err = r.createTaskJob(t.Context(), task, agent, nil)
 			require.NoError(t, err)
@@ -207,6 +208,7 @@ func TestCreateTaskJobGatewayReplyRecordedJobRecovery(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyDoesNotRecreateObservedJob(t *testing.T) {
+	t.Parallel()
 	r, task, agent := newGatewayReplyFreshnessFixture(t)
 	job, err := r.JobBuilder.BuildWithOptions(t.Context(), task, agent, nil, JobBuildOptions{GatewayReplyEligible: true})
 	require.NoError(t, err)
@@ -224,7 +226,6 @@ func TestCreateTaskJobGatewayReplyDoesNotRecreateObservedJob(t *testing.T) {
 			err := c.Get(ctx, key, obj, opts...)
 			if _, ok := obj.(*batchv1.Job); ok && err == nil && !observed {
 				observed = true
-				// A previously frozen Job disappears after the preflight read.
 				require.NoError(t, c.Delete(ctx, obj))
 				require.NoError(t, r.Delete(ctx, job))
 			}
@@ -242,6 +243,7 @@ func TestCreateTaskJobGatewayReplyDoesNotRecreateObservedJob(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyOldJobUIDDoesNotBypassFreshness(t *testing.T) {
+	t.Parallel()
 	for _, previousAttempt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "recorded Job missing", true: "previous attempt Job exists"}[previousAttempt], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -273,6 +275,7 @@ func TestCreateTaskJobGatewayReplyOldJobUIDDoesNotBypassFreshness(t *testing.T) 
 }
 
 func TestCreateTaskJobNonGatewayAIDefersStaleTask(t *testing.T) {
+	t.Parallel()
 	for _, referencedAgent := range []bool{true, false} {
 		t.Run(map[bool]string{true: "stale Agent", false: "no Agent reference"}[referencedAgent], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -283,7 +286,6 @@ func TestCreateTaskJobNonGatewayAIDefersStaleTask(t *testing.T) {
 			}
 			latest := task.DeepCopy()
 			latest.Generation++
-			// An edited Task cannot use the previous revision's resolved Agent/provider.
 			r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(latest).Build()
 			_, err := r.createTaskJob(t.Context(), task, agent, nil)
 			require.True(t, apierrors.IsConflict(err))

@@ -23,6 +23,7 @@ import (
 )
 
 func TestCompatRouterResponsesBackpressureClosesDownstream(t *testing.T) {
+	t.Parallel()
 	for _, contentType := range []string{"application/json", "text/event-stream"} {
 		t.Run(contentType, func(t *testing.T) {
 			finished := make(chan struct{})
@@ -61,6 +62,7 @@ func TestCompatRouterResponsesBackpressureClosesDownstream(t *testing.T) {
 }
 
 func TestCompatRouterResponsesWriteDeadlineDoesNotLimitInferenceOrKeepAlive(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		time.Sleep(200 * time.Millisecond)
@@ -93,9 +95,8 @@ func TestCompatRouterResponsesWriteDeadlineDoesNotLimitInferenceOrKeepAlive(t *t
 	}
 }
 
-// ReverseProxy ignores some Flush errors before its next upstream read.
-// The deadline wrapper must cancel that read rather than waiting for new data.
 func TestCompatRouterResponsesFlushFailureCancelsUpstream(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	want := errors.New("fixture flush deadline")

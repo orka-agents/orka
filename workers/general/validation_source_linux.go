@@ -129,8 +129,6 @@ func runBoundedValidationGit(args []string) error {
 	if len(args) < 2 || args[0] != "/usr/bin/git" || validationPreparationPolicy(false) != nil {
 		return errValidationPreparation
 	}
-	// Go may allocate while preparing exec arguments. Apply address-space limits
-	// only after replacing it with the single-threaded native launcher.
 	const launcher = "/usr/local/libexec/orka-validation-git"
 	if unix.Exec(launcher, append([]string{launcher}, args...), os.Environ()) != nil {
 		return errValidationPreparation

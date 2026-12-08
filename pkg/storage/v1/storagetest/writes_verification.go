@@ -178,11 +178,11 @@ func init() {
 			args: func(storagev1.ControllerEpochFence) []any {
 				f := catalogVerification()
 				return []any{f.manifest, f.binding, f.provenance}
-			}, observe: observeVerificationRun,
+			}, observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
 			method: "GetPatchVerificationRun", setup: createVerificationRun,
-			args: fixed(f.binding.RunID), observe: observeVerificationRun,
+			args: fixed(f.binding.RunID), observe: observeVerificationRun, observeWrites: true,
 			afterCommit: func(t *testing.T, p storagev1.StateProvider) {
 				f := catalogVerification()
 				require.NoError(t, p.RecordPatchVerificationEvidence(t.Context(), f.binding, f.evidence[0]))
@@ -190,14 +190,14 @@ func init() {
 		},
 		writeCase[storagev1.StateProvider]{
 			method: "GetPatchVerificationBlob", setup: createVerificationRun,
-			args: fixed(f.binding.RunID, f.manifest.Sources.Original.ArchiveDigest), observe: observeVerificationRun,
+			args: fixed(f.binding.RunID, f.manifest.Sources.Original.ArchiveDigest), observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
 			method: "RecordPatchVerificationEvidence", setup: createVerificationRun,
 			args: func(storagev1.ControllerEpochFence) []any {
 				f := catalogVerification()
 				return []any{f.binding, f.evidence[0]}
-			}, observe: observeVerificationRun,
+			}, observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
 			method: "FinalizePatchVerificationRun",
@@ -207,13 +207,13 @@ func init() {
 				for _, evidence := range f.evidence {
 					require.NoError(t, p.RecordPatchVerificationEvidence(t.Context(), f.binding, evidence))
 				}
-			}, args: fixed(f.binding), observe: observeVerificationRun,
+			}, args: fixed(f.binding), observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
-			method: "CancelPatchVerificationRun", setup: createVerificationRun, args: fixed(f.binding), observe: observeVerificationRun,
+			method: "CancelPatchVerificationRun", setup: createVerificationRun, args: fixed(f.binding), observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
-			method: "RecoverInterruptedPatchVerificationRun", setup: createVerificationRun, args: fixed(f.binding), observe: observeVerificationRun,
+			method: "RecoverInterruptedPatchVerificationRun", setup: createVerificationRun, args: fixed(f.binding), observe: observeVerificationRun, observeWrites: true,
 		},
 		writeCase[storagev1.StateProvider]{
 			method: "CreateKubernetesValidationSubmission", setup: initializeVerification,

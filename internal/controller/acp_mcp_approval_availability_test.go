@@ -30,6 +30,7 @@ import (
 )
 
 func TestMCPApprovalPendingCallSurvivesTransientAuthorityReads(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name string
 		err  error
@@ -56,8 +57,6 @@ func TestMCPApprovalPendingCallSurvivesTransientAuthorityReads(t *testing.T) {
 			done := f.start(f.request)
 			pending := f.pending()
 			unavailable.Store(true)
-			// Wait for repeated watchdog reads, not just a delay that could
-			// pass without encountering the outage.
 			for range 2 {
 				select {
 				case <-failedReads:
@@ -84,6 +83,7 @@ func TestMCPApprovalPendingCallSurvivesTransientAuthorityReads(t *testing.T) {
 }
 
 func TestMCPApprovalPendingCallStopsOnDefinitiveAuthorityLoss(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	var missing atomic.Bool
 	configureApprovalPromptReadFailure(t, f, &missing, store.ErrNotFound)
@@ -102,6 +102,7 @@ func TestMCPApprovalPendingCallStopsOnDefinitiveAuthorityLoss(t *testing.T) {
 }
 
 func TestMCPApprovalExecutingCallStopsOnAuthorityReadFailure(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	var unavailable atomic.Bool
 	configureApprovalPromptReadFailure(t, f, &unavailable, errors.New("simulated read outage"))
@@ -134,6 +135,7 @@ func TestMCPApprovalExecutingCallStopsOnAuthorityReadFailure(t *testing.T) {
 }
 
 func TestMCPApprovalReadFailuresPreserveApprovedCall(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"secret", "tool", "prompt"} {
 		for _, failure := range []struct {
 			name string
@@ -309,6 +311,7 @@ func configureApprovalPromptReadFailure(t *testing.T, f *mcpApprovalFixture, una
 }
 
 func TestMCPApprovalInterruptedDuringReadOutagePreservesReview(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	var unavailable atomic.Bool
 	configureApprovalPromptReadFailure(t, f, &unavailable, errors.New("simulated prompt read outage"))
@@ -329,6 +332,7 @@ func TestMCPApprovalInterruptedDuringReadOutagePreservesReview(t *testing.T) {
 }
 
 func TestMCPApprovalReadOutageAfterExecutionNeverReplaysAction(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	var unavailable atomic.Bool
 	configureApprovalPromptReadFailure(t, f, &unavailable, errors.New("simulated post-execution read outage"))
@@ -371,6 +375,7 @@ func (g approvalUnavailableEpochGuard) WithControllerEpochMutation(ctx context.C
 }
 
 func TestMCPApprovalEpochGuardFailurePreservesApprovedCall(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name string
 		err  error
@@ -406,6 +411,7 @@ func TestMCPApprovalEpochGuardFailurePreservesApprovedCall(t *testing.T) {
 }
 
 func TestMCPApprovalEpochGuardDefinitiveFailureDeniesApprovedCall(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name string
 		err  error
@@ -435,8 +441,6 @@ func TestMCPApprovalEpochGuardDefinitiveFailureDeniesApprovedCall(t *testing.T) 
 			require.EqualValues(t, 1, rejectedReads.Load(), "definitive authority loss must not enter the read retry loop")
 			require.Zero(t, f.count.Load())
 
-			// Once the readable fixture store records the denial, restored
-			// acquisition cannot revive the same approved call after reopen.
 			unavailable.Store(false)
 			f.reopen()
 			replay := awaitMCPApprovalResult(t, f.start(f.request))

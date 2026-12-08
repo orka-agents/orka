@@ -154,8 +154,6 @@ func TestWorkspacePrepareBatchesGitObjectAccess(t *testing.T) {
 	}
 }
 
-// A tree whose manifest exceeds the 2 MiB / 100k-item v2 wire caps must still
-// prepare when it fits the configured workspace limits.
 func TestWorkspacePrepareDigestsManifestLargerThanV2WireCaps(t *testing.T) {
 	repository := newRepositoryFixture(t, false)
 	const fileCount = 20_500
@@ -175,7 +173,6 @@ func TestWorkspacePrepareDigestsManifestLargerThanV2WireCaps(t *testing.T) {
 
 	fixture := newServiceFixtureWithOptions(t, nil, func(config *Config) {
 		config.WorkspaceLimits.MaxEntries = fileCount + 64
-		// Each PAX tar entry costs about 2 KiB of headers.
 		config.WorkspaceLimits.MaxArtifactBytes = 64 << 20
 	})
 	request := WorkspacePrepareRequest{
@@ -316,6 +313,80 @@ exec %s "$@"
 	var operationErr *operationError
 	if !errors.As(err, &operationErr) || operationErr.code != "scm_failure" || !operationErr.retryable {
 		t.Fatalf("premature batch exit error = %v, want retryable scm_failure", err)
+	}
+}
+
+func TestWorkspacePreparationSkipsSubmodulesAndGitmodules(t *testing.T) {
+	repository := newRepositoryFixture(t, false)
+	validGitmodules := []byte("[submodule \"third_party/sub\"]\n\tpath = third_party/sub\n\turl = https://example.com/sub.git\n")
+	if err := os.WriteFile(filepath.Join(repository.seed, ".gitmodules"), validGitmodules, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", ".gitmodules")
+	runGit(t, repository.seed, "update-index", "--add", "--cacheinfo", "160000,"+repository.baselineOID+",third_party/sub")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add submodule and gitmodules")
+	repository.baselineOID = strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	fixture := newServiceFixture(t)
+	request := WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-submodule-skip", TaskID: "task-submodule-skip"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: repository.baselineOID,
+	}
+	response, err := fixture.client.PrepareWorkspace(context.Background(), request)
+	if err != nil {
+		t.Fatalf("PrepareWorkspace(submodule repo) error = %v", err)
+	}
+	archive := fixture.artifact.download(t, artifactcap.Identity{Namespace: testNamespace, TaskID: "task-submodule-skip"}, response.Artifact)
+	files := readWorkspaceTar(t, archive)
+	if _, ok := files[".gitmodules"]; ok {
+		t.Fatal("expected .gitmodules to be omitted from prepared workspace archive")
+	}
+	if _, ok := files["third_party/sub"]; ok {
+		t.Fatal("expected submodule gitlink to be omitted from prepared workspace archive")
+	}
+	if len(files) == 0 {
+		t.Fatal("expected non-submodule repository files to remain in prepared workspace archive")
+	}
+
+	nestedDir := filepath.Join(repository.seed, "vendor")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, ".gitmodules"), validGitmodules, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", "vendor/.gitmodules")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add nested gitmodules")
+	nestedOID := strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	_, err = fixture.client.PrepareWorkspace(context.Background(), WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-nested-gitmodules", TaskID: "task-nested-gitmodules"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: nestedOID,
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("PrepareWorkspace(nested .gitmodules) error = %v, want invalid_request error", err)
+	}
+
+	if err := os.Remove(filepath.Join(nestedDir, ".gitmodules")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "rm", "-q", "vendor/.gitmodules")
+	if err := os.WriteFile(filepath.Join(repository.seed, ".GITMODULES"), validGitmodules, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repository.seed, "add", ".GITMODULES")
+	runGitEnv(t, repository.seed, fixedGitEnv(), "commit", "-q", "-m", "add uppercase gitmodules")
+	upperOID := strings.TrimSpace(runGit(t, repository.seed, "rev-parse", "HEAD"))
+	runGit(t, repository.seed, "push", repository.source.URL, "HEAD:refs/heads/main")
+
+	_, err = fixture.client.PrepareWorkspace(context.Background(), WorkspacePrepareRequest{
+		Metadata: OperationMetadata{Namespace: testNamespace, OperationID: "workspace-upper-gitmodules", TaskID: "task-upper-gitmodules"},
+		Source:   repository.source, SourceRef: testMainRef, BaselineOID: upperOID,
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid_request") {
+		t.Fatalf("PrepareWorkspace(.GITMODULES) error = %v, want invalid_request error", err)
 	}
 }
 

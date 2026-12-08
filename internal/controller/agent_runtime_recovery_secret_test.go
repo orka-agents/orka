@@ -84,13 +84,12 @@ func addRecoverySupervisorSecret(spec *corev1.PodSpec, source string) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretTypes(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		for _, secretType := range []corev1.SecretType{corev1.SecretTypeServiceAccountToken, corev1.SecretTypeOpaque} {
 			t.Run(source+"/"+string(secretType), func(t *testing.T) {
 				spec := recoverySecretTestPodSpec()
 				addRecoverySupervisorSecret(&spec, source)
-				// Secret type is unavailable to the pure PodSpec validator. These
-				// references must be resolved before enrollment or retirement use.
 				if err := validateAgentRuntimeRecoveryPodSpec(spec, "supervisor", "agentkit"); err != nil {
 					t.Fatalf("pure topology rejected a supported reference: %v", err)
 				}
@@ -115,11 +114,11 @@ func TestAgentRuntimeRecoverySupervisorSecretTypes(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			spec := recoverySecretTestPodSpec()
 			addRecoverySupervisorSecret(&spec, source)
-			// A same-name Secret in another namespace cannot satisfy the read.
 			base := recoverySecretTestClient(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "configuration"}, Type: corev1.SecretTypeOpaque})
 			reader := &recoverySecretTypeReader{Reader: base}
 			r := &AgentRuntimeReconciler{Client: base, APIReader: reader}
@@ -136,6 +135,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsFailClosed(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsUseUncachedReader(t *testing.T) {
+	t.Parallel()
 	for _, authoritativeType := range []corev1.SecretType{corev1.SecretTypeServiceAccountToken, corev1.SecretTypeOpaque} {
 		t.Run(string(authoritativeType), func(t *testing.T) {
 			cachedType := corev1.SecretTypeOpaque
@@ -157,6 +157,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsUseUncachedReader(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsKeepBrokerIdentityAndDeduplicateConfig(t *testing.T) {
+	t.Parallel()
 	spec := foundryRecoveryPodSpec(recoverySecretTestPodSpec())
 	for _, source := range []string{"direct", "projected", "environment"} {
 		addRecoverySupervisorSecret(&spec, source)
@@ -192,7 +193,6 @@ func TestAgentRuntimeRecoverySupervisorSecretsKeepBrokerIdentityAndDeduplicateCo
 	if !reflect.DeepEqual(before, &spec) {
 		t.Fatal("validation changed the original Pod specification")
 	}
-	// Sharing that same volume with the supervisor must restore the refusal.
 	supervisor, err := recoverySupervisorContainer(&spec, "supervisor")
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +204,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsKeepBrokerIdentityAndDeduplicateCo
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsKeepPureTopologyGuards(t *testing.T) {
+	t.Parallel()
 	spec := recoverySecretTestPodSpec()
 	addRecoverySupervisorSecret(&spec, "direct")
 	spec.HostPID = true
@@ -219,6 +220,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsKeepPureTopologyGuards(t *testing.
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsBlockBackendEnrollment(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			registered := &corev1alpha1.AgentRuntime{ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "runtime", UID: "runtime-uid"},
@@ -232,8 +234,6 @@ func TestAgentRuntimeRecoverySupervisorSecretsBlockBackendEnrollment(t *testing.
 			rs.Spec.Template.Spec = *deployment.Spec.Template.Spec.DeepCopy()
 			pod.Spec = *deployment.Spec.Template.Spec.DeepCopy()
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "configuration"}, Type: corev1.SecretTypeServiceAccountToken}
-			// recoveryBackend rejects at the Deployment check before endpoint
-			// admission or a boot witness. No server, provider, or credential is used.
 			base := recoverySecretTestClient(t, deployment, rs, pod, service, slice, secret)
 			reader := &recoverySecretTypeReader{Reader: base}
 			r := &AgentRuntimeReconciler{Client: base, APIReader: reader}

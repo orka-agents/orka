@@ -129,8 +129,6 @@ func (b *Backend) replicaDeployment(r *run, side string, fixture *pv.Application
 	}
 	template := *templateJob.Spec.Template.DeepCopy()
 	template.Spec.RestartPolicy = corev1.RestartPolicyAlways
-	// Deployment/ReplicaSet templates forbid Pod activeDeadlineSeconds.
-	// The trusted supervisor enforces the immutable absolute run deadline.
 	template.Spec.ActiveDeadlineSeconds = nil
 	if !replicaRunDeadline(r, template.Spec) {
 		return nil, contract.ErrConflict

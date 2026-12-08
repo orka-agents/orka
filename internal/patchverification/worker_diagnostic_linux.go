@@ -59,8 +59,6 @@ type preparationDiagnosticError struct {
 func (e *preparationDiagnosticError) Error() string { return "source preparation failed" }
 func (e *preparationDiagnosticError) Unwrap() error { return e.cause }
 
-// PreparationFailure attaches only fixed phase metadata. Error text and
-// subprocess stderr never participate in classification or rendering.
 func PreparationFailure(stage PreparationStage, err error) error {
 	if err == nil {
 		return nil
@@ -75,8 +73,6 @@ func PreparationFailure(stage PreparationStage, err error) error {
 	return &preparationDiagnosticError{diagnostic: sanitizePreparationDiagnostic(diagnostic), cause: err}
 }
 
-// PreparationFailureDiagnostic is a private worker diagnostic, not execution
-// evidence. The emitted line is bounded even for malformed internal metadata.
 func PreparationFailureDiagnostic(err error) []byte {
 	diagnostic := sanitizePreparationDiagnostic(classifyPreparationError(err))
 	content, marshalErr := json.Marshal(diagnostic)
@@ -185,7 +181,5 @@ func sanitizePreparationDiagnostic(value preparationDiagnostic) preparationDiagn
 }
 
 func preparationCommandError(err error) error {
-	// Preserve only typed numeric process/OS data before replacing the command
-	// error with the existing safe sentinel. In particular, do not retain stderr.
 	return &preparationDiagnosticError{diagnostic: classifyPreparationError(err), cause: errSourceGit}
 }

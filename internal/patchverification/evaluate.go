@@ -303,9 +303,6 @@ func ValidateObservation(manifest Manifest, binding Binding, observation Observa
 	return validateObservation(manifest, binding, observation, false)
 }
 
-// ValidateApplicationWorkerObservation validates a transport report, not final
-// evidence. Only fixed replica descendant identity may await API enrichment by
-// the authoritative backend; ValidateObservation remains mandatory for storage.
 func ValidateApplicationWorkerObservation(manifest Manifest, binding Binding, observation Observation) error {
 	if manifest.Application == nil {
 		return ErrEvidence

@@ -9,9 +9,6 @@ import (
 	kvalidation "k8s.io/apimachinery/pkg/util/validation"
 )
 
-// ApplicationRuntimeQualification is operator-owned qualification evidence,
-// never a model plan field or runtime-name inference. Backend admission must
-// recheck the exact cluster/node/RuntimeClass identities and configuration.
 type ApplicationRuntimeQualification struct {
 	Version               int    `json:"version"`
 	Profile               string `json:"profile"`
@@ -34,7 +31,6 @@ type ApplicationRuntimeQualification struct {
 	StorageDurability     string `json:"storageDurability"`
 }
 
-// Limits are the exact rendered role limits, not the qualification maxima.
 type ApplicationRuntimeLimits struct {
 	MemoryMax   uint64 `json:"memoryMax"`
 	CPUQuota    uint64 `json:"cpuQuota"`

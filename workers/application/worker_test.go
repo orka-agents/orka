@@ -140,7 +140,6 @@ func (fn applicationTransportFunc) RoundTrip(request *http.Request) (*http.Respo
 }
 
 func TestObserverTransportCannotRedirectCredentialsOrUseProxyEndpoints(t *testing.T) {
-	// Generate dummy userinfo at runtime rather than storing credential-shaped fixtures.
 	userinfo := &url.URL{Scheme: "https", Host: "10.0.0.1:6443", Path: "/api", User: url.User(rand.Text())}
 	credentials := &url.URL{Scheme: "https", Host: "10.0.0.1:6443", User: url.UserPassword(rand.Text(), rand.Text())}
 	called := 0

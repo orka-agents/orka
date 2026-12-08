@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,6 @@ type CreateRepositoryMonitorRunRequest struct {
 	TargetSHA    string `json:"targetSHA,omitempty"`
 }
 
-// CreateRepositoryMonitorCommandRequest records an explicit monitor command from the Orka API.
 type CreateRepositoryMonitorCommandRequest struct {
 	Kind      string `json:"kind"`
 	Number    int64  `json:"number"`
@@ -67,6 +67,7 @@ const (
 	repositoryMonitorTargetKindPullRequest = "pull_request"
 	repositoryMonitorTargetKindIssue       = "issue"
 	repositoryMonitorRunPhaseQueued        = "queued"
+	repositoryMonitorRunTriggerSettle      = "settle"
 	repositoryMonitorRunPhaseRunning       = "running"
 	repositoryMonitorRunPhaseFailed        = "failed"
 	repositoryMonitorIntentAutomerge       = "automerge"
@@ -156,15 +157,41 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	if spec.Triggers.GitHub.Labels.Enabled && (spec.ForgeCredentialRef == nil || strings.TrimSpace(spec.ForgeCredentialRef.Name) == "") {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.forgeCredentialRef is required when GitHub label triggers are enabled")
 	}
+	if err := controller.ValidateRepositoryMonitorCommentTriggers(spec); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
 	if (spec.Review.Publish.Enabled || spec.Repair.Enabled) && repositoryMonitorCredentialRefName(spec.ForgeCredentialRef) == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.forgeCredentialRef is required when review publication or repair is enabled")
 	}
 	if _, err := controller.ParseRepositoryMonitorSchedule(&corev1alpha1.RepositoryMonitor{Spec: spec}); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.schedule is invalid: %v", err))
 	}
-	// The CRD schema bounds the integer limits; this duration has no minimum.
 	if ttl := spec.Review.StaleReviewTTL; ttl != nil && ttl.Duration < 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.review.staleReviewTTL must not be negative")
+	}
+	return validateRepositoryMonitorReviewRetry(spec.Review)
+}
+
+func validateRepositoryMonitorReviewRetry(review corev1alpha1.RepositoryMonitorReviewSpec) error {
+	if attempts := review.MaxFailedAttempts; attempts != nil && (*attempts < 1 || *attempts > 20) {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttempts must be between 1 and 20")
+	}
+	const backoffLimit = 168 * time.Hour
+	base, ceiling := time.Minute, time.Hour
+	if backoff := review.FailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.failedAttemptBackoff must be positive and at most 168h")
+		}
+		base = backoff.Duration
+	}
+	if backoff := review.MaxFailedAttemptBackoff; backoff != nil {
+		if backoff.Duration <= 0 || backoff.Duration > backoffLimit {
+			return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff must be positive and at most 168h")
+		}
+		ceiling = backoff.Duration
+	}
+	if ceiling < base {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.review.maxFailedAttemptBackoff (default 1h) must not be less than spec.review.failedAttemptBackoff (default 1m)")
 	}
 	return nil
 }
@@ -344,9 +371,6 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		}
 	case corev1alpha1.AgentRuntimeClaude:
 	case corev1alpha1.AgentRuntimeCodex:
-		// Codex reviewers run inside the RuntimeSession boundary with
-		// controller-rejected elevation requests and read-intent workspace
-		// delta classification failing any modifying turn.
 		if role != monitorRoleReviewer {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 		}
@@ -386,6 +410,11 @@ func validateRepositoryMonitorCredentialRoleRefs(spec corev1alpha1.RepositoryMon
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s and %s must reference distinct Secrets", previous, credential.field))
 		}
 		seen[name] = credential.field
+	}
+	if signingName := repositoryMonitorCredentialRefName(spec.Commit.SigningCredentialRef); signingName != "" {
+		if previous := seen[signingName]; previous != "" {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s and spec.commit.signingCredentialRef must reference distinct Secrets", previous))
+		}
 	}
 	return nil
 }
@@ -435,6 +464,12 @@ func (h *Handlers) validateRepositoryMonitorCredentialSecrets(c fiber.Ctx, names
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q must contain a non-empty token, password, or %s key", credential.field, secretName, workerenv.GitHubToken))
 		}
 	}
+	if secretName := repositoryMonitorCredentialRefName(spec.Commit.SigningCredentialRef); secretName != "" {
+		if err := authorizeKubernetesResourceAction(c.Context(), h.clientset, GetUserInfo(c),
+			namespace, "get", "", "secrets", secretName); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -457,8 +492,6 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 	if !repositoryMonitorPullRequestsEnabled(spec) && !spec.Targets.Issues.Enabled {
 		return fiber.NewError(fiber.StatusBadRequest, "at least one repository monitor target must be enabled")
 	}
-	// Mirrors the controller's repositoryMonitorIssueImplementationEnabled and
-	// repositoryMonitorPullRequestLabelScopeField.
 	implementation := spec.IssueWorkflow.Implementation.Enabled
 	if !spec.Targets.Issues.Enabled || spec.Agents.Implementer == nil || (implementation != nil && !*implementation) {
 		return nil
@@ -636,6 +669,7 @@ func (h *Handlers) authorizeContextTokenRepositoryMonitorCredentialSecrets(c fib
 		{role: "publicationRead", field: publicationReadCredentialRefPath, ref: spec.PublicationReadCredentialRef},
 		{role: "publication", field: publicationCredentialRefPath, ref: spec.PublicationCredentialRef},
 		{role: "forge", field: forgeCredentialRefPath, ref: spec.ForgeCredentialRef},
+		{role: "commitSigning", field: "spec.commit.signingCredentialRef", ref: spec.Commit.SigningCredentialRef},
 	}
 	for _, credential := range refs {
 		name := repositoryMonitorCredentialRefName(credential.ref)
@@ -649,7 +683,6 @@ func (h *Handlers) authorizeContextTokenRepositoryMonitorCredentialSecrets(c fib
 	return nil
 }
 
-// CreateRepositoryMonitor creates a new durable repository monitor.
 func (h *Handlers) CreateRepositoryMonitor(c fiber.Ctx) error {
 	var req CreateRepositoryMonitorRequest
 	if err := c.Bind().JSON(&req); err != nil {
@@ -713,7 +746,6 @@ func (h *Handlers) CreateRepositoryMonitor(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(monitor)
 }
 
-// ListRepositoryMonitors lists configured repository monitors.
 func (h *Handlers) ListRepositoryMonitors(c fiber.Ctx) error {
 	namespace, err := h.resolveNamespace(c, c.Query("namespace", ""))
 	if err != nil {
@@ -755,7 +787,6 @@ func (h *Handlers) ListRepositoryMonitors(c fiber.Ctx) error {
 		return err
 	}
 	if filteredList {
-		// The raw count describes monitors the caller is not allowed to see.
 		remainingItemCount = nil
 	}
 	return c.JSON(ListResponse{
@@ -767,7 +798,6 @@ func (h *Handlers) ListRepositoryMonitors(c fiber.Ctx) error {
 	})
 }
 
-// GetRepositoryMonitor returns a repository monitor configuration.
 func (h *Handlers) GetRepositoryMonitor(c fiber.Ctx) error {
 	namespace, err := h.resolveNamespace(c, c.Query("namespace", ""))
 	if err != nil {
@@ -786,7 +816,6 @@ func (h *Handlers) GetRepositoryMonitor(c fiber.Ctx) error {
 	return c.JSON(monitor)
 }
 
-// UpdateRepositoryMonitor updates an existing repository monitor.
 func (h *Handlers) UpdateRepositoryMonitor(c fiber.Ctx) error {
 	var req UpdateRepositoryMonitorRequest
 	if err := c.Bind().JSON(&req); err != nil {
@@ -841,7 +870,6 @@ func (h *Handlers) UpdateRepositoryMonitor(c fiber.Ctx) error {
 	return c.JSON(updated)
 }
 
-// DeleteRepositoryMonitor deletes a repository monitor configuration.
 func (h *Handlers) DeleteRepositoryMonitor(c fiber.Ctx) error {
 	namespace, err := h.resolveNamespace(c, c.Query("namespace", ""))
 	if err != nil {
@@ -863,7 +891,6 @@ func (h *Handlers) DeleteRepositoryMonitor(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
-// CreateRepositoryMonitorRun records a manual monitor run request.
 func (h *Handlers) CreateRepositoryMonitorRun(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -891,8 +918,6 @@ func (h *Handlers) CreateRepositoryMonitorRun(c fiber.Ctx) error {
 	if err := validateRepositoryMonitorRunRequest(req); err != nil {
 		return err
 	}
-	// The controller skips queued runs while the monitor reports a
-	// configuration Error, so a new run would stay queued and block the next.
 	if ready := controller.RepositoryMonitorRunsBlockedCondition(monitor); ready != nil {
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("repository monitor is not ready (%s): %s; fix the monitor before starting a run", ready.Reason, ready.Message))
 	}
@@ -946,25 +971,37 @@ func (h *Handlers) annotateRepositoryMonitorRunRequest(c fiber.Ctx, monitor *cor
 	return nil
 }
 
+func repositoryMonitorRunIsDormantWakeup(run *store.MonitorRun, now time.Time) bool {
+	return run.Trigger == repositoryMonitorRunTriggerSettle && run.StartedAt.After(now)
+}
+
 func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, monitorName string) error {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := h.repositoryMonitorStore.ListMonitorRuns(c.Context(), store.MonitorRunFilter{
-			Namespace:   namespace,
-			MonitorName: monitorName,
-			Phase:       phase,
-			Limit:       1,
-		})
-		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list active monitor runs: %v", err))
-		}
-		if len(runs) > 0 {
-			return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+		cursor := ""
+		for {
+			runs, next, err := h.repositoryMonitorStore.ListMonitorRuns(c.Context(), store.MonitorRunFilter{
+				Namespace:   namespace,
+				MonitorName: monitorName,
+				Phase:       phase,
+				OldestFirst: true,
+				Limit:       200,
+				Cursor:      cursor,
+			})
+			if err != nil {
+				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list active monitor runs: %v", err))
+			}
+			if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
+				return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
 		}
 	}
 	return nil
 }
 
-// ListRepositoryMonitorRuns lists durable runs for a repository monitor.
 func (h *Handlers) ListRepositoryMonitorRuns(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1001,7 +1038,6 @@ func (h *Handlers) ListRepositoryMonitorRuns(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: runs, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// ListRepositoryMonitorItems lists current items for a repository monitor.
 func (h *Handlers) ListRepositoryMonitorItems(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1046,7 +1082,6 @@ func (h *Handlers) ListRepositoryMonitorItems(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: items, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// ListRepositoryMonitorEvents lists audit events for a repository monitor.
 func (h *Handlers) ListRepositoryMonitorEvents(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1107,8 +1142,6 @@ func parseOptionalInt64Query(value string) (int64, error) {
 	return strconv.ParseInt(value, 10, 64)
 }
 
-// CreateRepositoryMonitorCommandEvent records an API-created monitor command and best-effort queues its run.
-//
 //nolint:gocyclo // Command validation is intentionally linear and auditable.
 func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
@@ -1161,10 +1194,11 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	if repositoryMonitorPullRequestCommandRequiresTargetSHA(req) && req.TargetSHA == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "targetSHA is required for head-bound pull_request commands")
 	}
-	if item != nil && !repositoryMonitorControlCommandIntent(req.Intent) && !strings.EqualFold(strings.TrimSpace(item.State), "open") {
+	inventoried := item != nil && !repositoryMonitorResumesUninventoriedItem(req, item)
+	if inventoried && !repositoryMonitorControlCommandIntent(req.Intent) && !strings.EqualFold(strings.TrimSpace(item.State), "open") {
 		return fiber.NewError(fiber.StatusBadRequest, "command target must be open")
 	}
-	if item != nil && req.Kind == repositoryMonitorTargetKindIssue && !repositoryMonitorControlCommandIntent(req.Intent) && !repositoryMonitorWebhookIssueTargetLabelsAllowed(monitor.Spec, repositoryMonitorLabelsFromItem(item)) {
+	if inventoried && req.Kind == repositoryMonitorTargetKindIssue && !repositoryMonitorControlCommandIntent(req.Intent) && !repositoryMonitorWebhookIssueTargetLabelsAllowed(monitor.Spec, repositoryMonitorLabelsFromItem(item)) {
 		return fiber.NewError(fiber.StatusBadRequest, "command target is outside issue label scope")
 	}
 	if item != nil && req.Kind == repositoryMonitorTargetKindPullRequest && req.TargetSHA != "" && req.TargetSHA != item.HeadSHA {
@@ -1201,7 +1235,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		MonitorGeneration:   monitor.Generation,
 		DedupeKey:           id,
 		IdempotencyKey:      id,
-		CommentID:           id, // Keep the legacy comment-based uniqueness key distinct for each API request.
+		CommentID:           id,
 		Author:              "orka-api",
 		Permission:          repositoryMonitorAPICommandPermission(req),
 		Command:             req.Intent,
@@ -1218,7 +1252,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	}
 	metrics.RecordRepositoryMonitorCommand(event.Intent, event.Status)
 	if event.Status != githubCommandStatusAccepted {
-		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event, ""); err != nil {
+		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event); err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create monitor workflow action: %v", err))
 		}
 		return c.Status(fiber.StatusCreated).JSON(event)
@@ -1228,6 +1262,10 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(event)
+}
+
+func repositoryMonitorResumesUninventoriedItem(req CreateRepositoryMonitorCommandRequest, item *store.MonitorItem) bool {
+	return item != nil && req.Kind == repositoryMonitorTargetKindIssue && strings.TrimSpace(req.Intent) == commandIntentResume && strings.TrimSpace(item.State) == ""
 }
 
 func repositoryMonitorCommandRequiresInventoriedTarget(req CreateRepositoryMonitorCommandRequest) bool {
@@ -1307,7 +1345,6 @@ func validateRepositoryMonitorCommandRequest(req CreateRepositoryMonitorCommandR
 	return fiber.NewError(fiber.StatusBadRequest, "unsupported command intent for target kind")
 }
 
-// ListRepositoryMonitorCommandEvents lists durable label/API command events.
 func (h *Handlers) ListRepositoryMonitorCommandEvents(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1354,7 +1391,6 @@ func (h *Handlers) ListRepositoryMonitorCommandEvents(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// GetRepositoryMonitorCommandEvent fetches one durable command event.
 func (h *Handlers) GetRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1383,7 +1419,6 @@ func (h *Handlers) GetRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	return c.JSON(event)
 }
 
-// ListRepositoryMonitorActionRecords lists durable monitor action records.
 func (h *Handlers) ListRepositoryMonitorActionRecords(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1430,7 +1465,6 @@ func (h *Handlers) ListRepositoryMonitorActionRecords(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// GetRepositoryMonitorActionRecord fetches one durable action record.
 func (h *Handlers) GetRepositoryMonitorActionRecord(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1459,7 +1493,6 @@ func (h *Handlers) GetRepositoryMonitorActionRecord(c fiber.Ctx) error {
 	return c.JSON(record)
 }
 
-// ListRepositoryMonitorWorkActions lists durable workflow queue actions.
 func (h *Handlers) ListRepositoryMonitorWorkActions(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1511,7 +1544,6 @@ func (h *Handlers) ListRepositoryMonitorWorkActions(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: actions, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// GetRepositoryMonitorWorkAction fetches one durable workflow action.
 func (h *Handlers) GetRepositoryMonitorWorkAction(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1540,7 +1572,6 @@ func (h *Handlers) GetRepositoryMonitorWorkAction(c fiber.Ctx) error {
 	return c.JSON(action)
 }
 
-// ListRepositoryMonitorImplementationJobs lists durable issue implementation jobs.
 func (h *Handlers) ListRepositoryMonitorImplementationJobs(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1587,7 +1618,6 @@ func (h *Handlers) ListRepositoryMonitorImplementationJobs(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: jobs, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// GetRepositoryMonitorImplementationJob fetches one implementation job.
 func (h *Handlers) GetRepositoryMonitorImplementationJob(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1616,7 +1646,6 @@ func (h *Handlers) GetRepositoryMonitorImplementationJob(c fiber.Ctx) error {
 	return c.JSON(job)
 }
 
-// ListRepositoryMonitorGitHubMutations lists controller-owned GitHub mutation audit records.
 func (h *Handlers) ListRepositoryMonitorGitHubMutations(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1663,7 +1692,6 @@ func (h *Handlers) ListRepositoryMonitorGitHubMutations(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
-// GetRepositoryMonitorGitHubMutation fetches one mutation audit record.
 func (h *Handlers) GetRepositoryMonitorGitHubMutation(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err
@@ -1692,7 +1720,6 @@ func (h *Handlers) GetRepositoryMonitorGitHubMutation(c fiber.Ctx) error {
 	return c.JSON(record)
 }
 
-// GetRepositoryMonitorImplementationPatchPreview returns safe patch artifact metadata for an implementation job.
 func (h *Handlers) GetRepositoryMonitorImplementationPatchPreview(c fiber.Ctx) error {
 	if err := h.ensureRepositoryMonitorStore(); err != nil {
 		return err

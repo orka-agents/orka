@@ -64,8 +64,6 @@ func readJSONValue(decoder *json.Decoder, depth int, budget *jsonBudget) (any, e
 				return nil, errors.New("invalid report JSON object")
 			}
 			name, ok := key.(string)
-			// Match the request decoder's case-collision safeguard without
-			// including untrusted field names in diagnostics.
 			canonical := strings.ToLower(name)
 			if !ok || keys[canonical] {
 				return nil, errors.New("report JSON contains duplicate or case-colliding fields")
@@ -100,9 +98,6 @@ func readJSONValue(decoder *json.Decoder, depth int, budget *jsonBudget) (any, e
 	}
 }
 
-// encoding/json replaces unpaired UTF-16 surrogates instead of rejecting them.
-// Reject those escapes before decoding so provenance never describes repaired
-// source text as if it had been supplied by the caller.
 func validUnicodeEscapes(data []byte) bool {
 	inString := false
 	for i := 0; i < len(data); i++ {

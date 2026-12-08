@@ -11,8 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// IsTransientError allows observing the same accepted workload again. It never
-// authorizes a new execution and excludes integrity and expired-budget errors.
 func IsTransientError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false

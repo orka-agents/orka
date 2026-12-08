@@ -160,8 +160,6 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 }
 
-// Only the elected runnable advances executions, so the two Task arms cannot
-// independently finalize the shared record.
 func (s *Service) RunOnce(ctx context.Context) error {
 	if s == nil || !s.config.Enabled {
 		return pv.ErrBinding
@@ -195,8 +193,6 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	return nil
 }
 
-// Advance shares serialization with the elected runnable while allowing the
-// standalone coordinator to observe errors for its exact durable submission.
 func (s *Service) Advance(ctx context.Context, namespace, requestID string) error {
 	if s == nil || !s.config.Enabled || namespace != s.config.Namespace {
 		return pv.ErrBinding

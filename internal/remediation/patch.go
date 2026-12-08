@@ -10,8 +10,6 @@ import (
 	"github.com/pmezard/go-difflib/difflib"
 )
 
-// EditMatchError identifies an ambiguous or missing replacement without
-// returning source or replacement text.
 type EditMatchError struct {
 	Index    int
 	Matches  int
@@ -25,8 +23,6 @@ func (e *EditMatchError) Error() string {
 	return fmt.Sprintf("candidate edit %d old text matches %d times; exactly one match is required", e.Index, e.Matches)
 }
 
-// CompilePatch applies exact, count-bound text replacements to pinned source bytes
-// and computes the diff locally. The model never supplies hunk line counts.
 func CompilePatch(proposal PatchProposal, original map[string][]byte) (string, error) {
 	if proposal.Patch != "" {
 		if len(proposal.Edits) != 0 {

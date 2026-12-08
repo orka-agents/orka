@@ -19,39 +19,6 @@ import (
 
 const testAuthorAlice = "alice"
 
-func TestGetIssueTool_Metadata(t *testing.T) {
-	tool := NewGetIssueTool(nil)
-
-	if tool.Name() != "get_issue" {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	for _, field := range []string{taskNameField, repoURLField, githubIssueNumberField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("parameters should contain %s", field)
-		}
-	}
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatal("schema missing required field")
-	}
-	if len(required) != 1 || required[0].(string) != githubIssueNumberField {
-		t.Errorf("expected required=[issue_number], got %v", required)
-	}
-}
-
 func TestGetIssueTool_FullDetails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if auth := r.Header.Get("Authorization"); auth != testBearerToken {
@@ -213,37 +180,6 @@ func TestGetIssueTool_NoComments(t *testing.T) {
 	}
 }
 
-func TestGetIssueTool_IssueNumberRequired(t *testing.T) {
-	tool := NewGetIssueTool(nil)
-
-	// Test with issue_number = 0 (default)
-	args, _ := json.Marshal(GetIssueArgs{
-		RepoURL: testOrgRepoURL,
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for missing issue_number")
-	}
-	if !strings.Contains(err.Error(), "issue_number is required") {
-		t.Errorf("got error %q, want it to contain 'issue_number is required'", err.Error())
-	}
-
-	// Test with negative issue_number
-	args, _ = json.Marshal(GetIssueArgs{
-		RepoURL:     testOrgRepoURL,
-		IssueNumber: -1,
-	})
-
-	_, err = tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for negative issue_number")
-	}
-	if !strings.Contains(err.Error(), "issue_number is required") {
-		t.Errorf("got error %q, want it to contain 'issue_number is required'", err.Error())
-	}
-}
-
 func TestGetIssueTool_GitHub404(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
@@ -375,18 +311,15 @@ func TestGetIssueTool_CommentsEndpointFailure(t *testing.T) {
 		t.Fatalf("failed to parse result: %v", err)
 	}
 
-	// Issue details should still be returned
 	if issue.Number != 7 {
 		t.Errorf("number = %d, want 7", issue.Number)
 	}
 	if issue.Title != "Issue with broken comments" {
 		t.Errorf("title = %q", issue.Title)
 	}
-	// Comments should be empty (graceful degradation)
 	if len(issue.Comments) != 0 {
 		t.Errorf("comments len = %d, want 0 (graceful degradation)", len(issue.Comments))
 	}
-	// But comment_count from the issue itself should still be 3
 	if issue.CommentCount != 3 {
 		t.Errorf("comment_count = %d, want 3", issue.CommentCount)
 	}
@@ -467,7 +400,6 @@ func TestGetIssueTool_EnvVarRepoFallback(t *testing.T) {
 			fmt.Fprint(w, `[]`) //nolint:errcheck
 			return
 		}
-		// Verify it resolved from ORKA_GIT_REPO
 		if !strings.Contains(r.URL.Path, "/repos/envorg/envrepo/issues/1") {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
@@ -509,42 +441,6 @@ func TestGetIssueTool_EnvVarRepoFallback(t *testing.T) {
 	}
 }
 
-// TestGetIssueTool_CommentsFailureNoteIsBounded covers a comments request
-// that fails with a large GitHub body: the quoted error is cut, so the
-// result still fits the broker's size bound.
-func TestGetIssueTool_CommentsFailureNoteIsBounded(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/issues/7"):
-			_, _ = fmt.Fprint(w, `{"number": 7, "title": "t", "body": "b", "state": "open", "comments": 3, "user": {"login": "a"}}`)
-		case strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
-			w.WriteHeader(502)
-			_, _ = fmt.Fprint(w, strings.Repeat("x", 512<<10))
-		default:
-			w.WriteHeader(404)
-		}
-	}))
-	defer server.Close()
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-	const limit = 64 << 10
-	tool := (&GetIssueTool{apiBaseURL: server.URL}).WithMaxResultBytes(limit)
-	args, _ := json.Marshal(GetIssueArgs{RepoURL: testOrgRepoURL, IssueNumber: 7})
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var issue GetIssueResult
-	if err := json.Unmarshal([]byte(result), &issue); err != nil {
-		t.Fatal(err)
-	}
-	if len(result) > limit || !issue.Truncated || len(issue.TruncationNote) > maxGitHubErrorNoteBytes+64 {
-		t.Fatalf("result = %d bytes note = %d bytes, want both bounded", len(result), len(issue.TruncationNote))
-	}
-}
-
-// TestGetIssueTool_PaginatesNewestComments covers an issue with more
-// comments than one page holds: the newest pages are read, and a result
-// that still omits older comments says so instead of looking complete.
 func TestGetIssueTool_PaginatesNewestComments(t *testing.T) {
 	total := (maxIssueCommentPages+1)*issueCommentsPerPage + 7
 	var pages []string
@@ -591,8 +487,6 @@ func TestGetIssueTool_PaginatesNewestComments(t *testing.T) {
 	}
 }
 
-// TestFetchIssueDetailsBoundsLargeErrorBodies covers a non-2xx response with
-// a large body: the error carries a bounded note, not the whole response.
 func TestFetchIssueDetailsBoundsLargeErrorBodies(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)

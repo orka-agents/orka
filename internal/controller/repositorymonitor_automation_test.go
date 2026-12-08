@@ -22,6 +22,7 @@ import (
 
 //nolint:gocyclo // Keep automatic selection, Task creation, recovery, and bounded retry in one lifecycle fixture.
 func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -31,11 +32,10 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatalf("corev1 AddToScheme() error = %v", err)
 	}
-	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, `{"number":31,"title":"Fix me","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature-fix","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 31, `{"number":31,"title":"Fix me","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature-fix","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if strings.HasSuffix(req.URL.Path, "/check-runs") {
-			// The base commit passes, so the failure is the pull request's own.
 			conclusion := "success"
 			if strings.Contains(req.URL.Path, "/commits/head31/") {
 				conclusion = "failure"
@@ -51,6 +51,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 		}
 		original.ServeHTTP(w, req)
 	})
+	server.Start()
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("pr-fix")
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
@@ -68,8 +69,6 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pr-fix"}}); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
-	// Policy selection only queues an accepted command. The next reconciliation
-	// executes its canonical run, with no parallel inline Task creation.
 	var queuedTasks corev1alpha1.TaskList
 	if err := cl.List(ctx, &queuedTasks); err != nil || len(queuedTasks.Items) != 0 {
 		t.Fatalf("automatic repair bypassed command queue: tasks=%d err=%v", len(queuedTasks.Items), err)
@@ -108,7 +107,6 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err != nil || len(commands) != 1 || commands[0].Source != "controller_policy" || commands[0].Intent != repositoryMonitorCommandIntentFixCI {
 		t.Fatalf("automatic command = %#v, err=%v", commands, err)
 	}
-	// The repair attempt records the CI evidence its prompt carries.
 	frozen, ok := repositoryMonitorRepairCIInputFromPrompt(task.Spec.Prompt, "head31")
 	if !ok || len(frozen.Evidence.Checks) != 1 || frozen.Evidence.Checks[0].ID != "check_run:10" {
 		t.Fatalf("repair prompt CI evidence = %+v ok=%t", frozen, ok)
@@ -125,7 +123,6 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 1 {
 		t.Fatalf("duplicate or concurrent task: count=%d err=%v", len(tasks.Items), err)
 	}
-	// Recovering accepted commands must retain the same Task/run identity.
 	if _, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(ctx, monitor); err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +134,6 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 			t.Fatal("Task does not use the canonical command run")
 		}
 	}
-	// A failed Task consumes one attempt, but a second same-head attempt must
-	// get its own command identity rather than collide on the legacy SQL key.
 	task.Status.Phase = corev1alpha1.TaskPhaseFailed
 	if err := cl.Status().Update(ctx, &task); err != nil {
 		t.Fatal(err)
@@ -163,6 +158,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 
 //nolint:gocyclo // Keep the paused and resumed phases of one durable command in the same fixture.
 func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -276,6 +272,7 @@ func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairProjectionIgnoresOldHeadFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("projection")
@@ -297,6 +294,7 @@ func TestRepositoryMonitorRepairProjectionIgnoresOldHeadFailure(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{repositoryMonitorRepairPhaseFailed, repositoryMonitorRepairPhaseQueued} {
 		t.Run(phase, func(t *testing.T) {
 			ctx := context.Background()
@@ -325,8 +323,6 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 			if err := db.CreateRepairJob(ctx, &store.RepairJob{ID: "first-pr-repair", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 1, HeadSHA: "head1", TaskName: "active-repair", Phase: phase, CreatedAt: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			// The first PR's head is already reviewed, so only its repair can
-			// compete for the run's single slot.
 			if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "first-pr-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "head1", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun}); err != nil {
 				t.Fatal(err)
 			}
@@ -337,7 +333,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 				{"number":1,"state":"open","base":{"ref":"main","sha":"base"},"head":{"ref":"first","sha":"head1","repo":{"full_name":"orka-agents/orka"}}},
 				{"number":2,"state":"open","base":{"ref":"main","sha":"base"},"head":{"ref":"second","sha":"head2","repo":{"full_name":"orka-agents/orka"}}}
 			]`
-			server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
+			server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, body, repositoryMonitorTestBearerHeader())
 			defer server.Close()
 			original := server.Config.Handler
 			server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -356,6 +352,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 				}
 				original.ServeHTTP(w, req)
 			})
+			server.Start()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
 			selected, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "poll", TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka")
 			if err != nil || selected != 1 || created != 1 {
@@ -370,6 +367,7 @@ func TestRepositoryMonitorRepairDoesNotStarveLaterPullRequests(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
+	t.Parallel()
 	for _, guard := range []string{"pause", "draft", "closed", "new_head", "new_base"} {
 		t.Run(guard, func(t *testing.T) {
 			ctx := context.Background()
@@ -404,7 +402,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 			case "new_base":
 				current["base"].(map[string]any)["ref"] = "other"
 			}
-			server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, oldPR, "Bearer forge-token")
+			server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 31, oldPR, "Bearer forge-token")
 			t.Cleanup(server.Close)
 			original := server.Config.Handler
 			writes := 0
@@ -429,6 +427,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 					original.ServeHTTP(w, req)
 				}
 			})
+			server.Start()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db, GitHubAPIBaseURL: server.URL}
 			run := &store.MonitorRun{ID: "fresh-run", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "workflow", TargetKind: repositoryMonitorPullRequestKind}
 			_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
@@ -456,6 +455,7 @@ func TestRepositoryMonitorInventoryHonorsReadinessRefresh(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairPromptIncludesOnlyMatchingReviewEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("repair-evidence")
@@ -463,7 +463,6 @@ func TestRepositoryMonitorRepairPromptIncludesOnlyMatchingReviewEvidence(t *test
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	// CI lookups for the fix_ci prompt fail here, so it carries no check list.
 	unavailable := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(unavailable.Close)
 	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build(), Store: db, GitHubAPIBaseURL: unavailable.URL}

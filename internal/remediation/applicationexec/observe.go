@@ -193,8 +193,6 @@ func readWorkerReport[T any](ctx context.Context, b *Backend, pod *corev1.Pod, l
 	if decodeErr != nil || closeErr != nil {
 		return zero, safeError(contract.ErrUnavailable, errors.Join(decodeErr, closeErr))
 	}
-	// Log URLs are name-addressed. A second exact API observation prevents a
-	// replaced Pod/container from lending its bytes to the first UID receipt.
 	current := &corev1.Pod{}
 	if err := b.targetReader.Get(ctx, client.ObjectKeyFromObject(pod), current); err != nil {
 		return zero, safeError(contract.ErrUnavailable, err)

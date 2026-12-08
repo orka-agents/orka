@@ -134,8 +134,6 @@ func TestDriverCannotMutateRecreatedRun(t *testing.T) {
 				oldIdentity, ok := oldContext.Value(runIdentityContextKey{}).(runIdentity)
 				require.True(t, ok)
 				require.NotEmpty(t, oldIdentity.uid)
-				// Close before creation: a later active=false label cannot revoke
-				// a replacement already captured by the coordinator's listing.
 				dispatch.blockReplacement(oldIdentity)
 				fresh, parent := replaceBlockedDriverRun(t, f, request)
 				expectedState, expectedVersion := fresh.object.Data["state"], fresh.object.ResourceVersion

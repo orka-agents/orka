@@ -56,6 +56,7 @@ func assertAgentInstructionsReady(t *testing.T, r *AgentReconciler, agent *corev
 }
 
 func TestAgentCopilotSoulReadinessMatchesPlanning(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		role          string
@@ -101,7 +102,7 @@ func TestAgentCopilotSoulReadinessMatchesPlanning(t *testing.T) {
 			r := newAgentSoulWatchReconciler(t, objects...)
 			task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 			configuration, err := resolveACPAgentSessionConfiguration(ctx, r.Client, task, agent)
-			require.NoError(t, err) // Generic soul resolution permits @; Copilot planning does not.
+			require.NoError(t, err)
 			require.Equal(t, agentcontext.Compose(test.role, expectedSoul), configuration.SystemPrompt)
 			_, planErr := PlanACPRuntimeWithConfiguration(task, agent, ACPRuntimeImages{Copilot: "docker.io/example/copilot@sha256:" + strings.Repeat("c", 64)}, configuration)
 			if test.wantReady {
@@ -117,6 +118,7 @@ func TestAgentCopilotSoulReadinessMatchesPlanning(t *testing.T) {
 }
 
 func TestAgentCopilotSoulReadinessPreservesOtherPaths(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Agent)
@@ -149,6 +151,7 @@ func TestAgentCopilotSoulReadinessPreservesOtherPaths(t *testing.T) {
 }
 
 func TestAgentCopilotSoulRoleConfigMapReadinessTransitions(t *testing.T) {
+	t.Parallel()
 	for _, withSoul := range []bool{true, false} {
 		name := "role only"
 		if withSoul {

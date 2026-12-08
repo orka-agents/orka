@@ -13,6 +13,7 @@ import (
 )
 
 func TestTaskPublicationCommitMessage(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{}
 	task.Name = "repair-task"
 	if got := taskPublicationCommitMessage(task); got != "orka: apply agent task repair-task\n" {
@@ -29,6 +30,7 @@ func TestTaskPublicationCommitMessage(t *testing.T) {
 }
 
 func TestValidateTaskCommitMessage(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		message string
 		wantErr string
@@ -54,6 +56,7 @@ func TestValidateTaskCommitMessage(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("commit-message")
@@ -96,8 +99,6 @@ func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
 		t.Fatal("a descriptive repair message must not look like a credential")
 	}
 
-	// Priorities are model output: an unknown one is dropped, and many long
-	// multi-byte titles still fit the publisher's byte limit.
 	untrusted := make([]repositoryMonitorReviewFinding, 0, 2+repositoryMonitorRepairCommitFindingLimit)
 	untrusted = append(untrusted, repositoryMonitorReviewFinding{Priority: "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB\nSigned-off-by: x", Title: "Odd priority"}, repositoryMonitorReviewFinding{Priority: " p2 ", Title: "Lower-case priority"})
 	for range repositoryMonitorRepairCommitFindingLimit {
@@ -122,8 +123,6 @@ func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
 		t.Fatalf("message of %d bytes fails publication validation: %v", len(bounded), validateTaskPullRequestText(repairTask))
 	}
 
-	// A security-sensitive review's findings stay out of the public commit
-	// unless the monitor posts security-sensitive reviews.
 	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "review-77", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 77, HeadSHA: "head77", Verdict: repositoryMonitorReviewVerdictNeedsChanges, SecurityStatus: repositoryMonitorReviewVerdictSecuritySensitive, FindingsJSON: string(findingsJSON)}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +136,6 @@ func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
 	}
 	monitor.Spec.Review.Publish.PostSecuritySensitive = false
 
-	// A review of an older head describes nothing this repair fixes.
 	pr.HeadSHA = "newer"
 	if got, err := r.repositoryMonitorRepairCommitMessage(ctx, monitor, repositoryMonitorCommandIntentFix, task, pr, item); err != nil || got != "fix: address review findings on #75\n\nOrka-Task: "+task+"\n" {
 		t.Fatalf("stale review message = %q err=%v", got, err)
@@ -153,12 +151,12 @@ func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairCommitMessageOmitsRestrictedFindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("commit-message-restricted")
 	r := &RepositoryMonitorReconciler{Store: db}
 	const task = "monrepair-commit-message-78"
-	// A finding restricted as security-sensitive is not listed.
 	restrictedJSON, err := json.Marshal([]repositoryMonitorReviewFinding{
 		{Priority: "P1", Title: "Still open"},
 		{Priority: "P1", Title: "Restricted detail", SecuritySensitive: true},
@@ -172,5 +170,35 @@ func TestRepositoryMonitorRepairCommitMessageOmitsRestrictedFindings(t *testing.
 	restricted, err := r.repositoryMonitorRepairCommitMessage(ctx, monitor, repositoryMonitorCommandIntentFix, task, repositoryMonitorPullRequest{Number: 78, HeadSHA: "head78"}, &store.MonitorItem{LastReviewID: "review-78"})
 	if err != nil || !strings.Contains(restricted, "- [P1] Still open\n") || strings.Contains(restricted, "Restricted detail") {
 		t.Fatalf("restricted message = %q err=%v, want only the unrestricted finding", restricted, err)
+	}
+}
+
+func TestRepositoryMonitorRepairCommitMessageSignOffAndIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	monitor, _ := repositoryMonitorInventoryTestObjects("commit-signoff")
+	monitor.Spec.Commit = corev1alpha1.RepositoryMonitorCommitSpec{
+		AuthorName:  "Dynamo Bot",
+		AuthorEmail: "dynamo-bot@example.com",
+		SignOff:     true,
+	}
+	r := &RepositoryMonitorReconciler{Store: db}
+	pr := repositoryMonitorPullRequest{Number: 91, HeadSHA: "head91", BaseBranch: "main"}
+	got, err := r.repositoryMonitorRepairCommitMessage(ctx, monitor, repositoryMonitorCommandIntentFixCI, "monrepair-91", pr, &store.MonitorItem{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "fix: repair failing CI on #91\n\nOrka-Task: monrepair-91\nSigned-off-by: Dynamo Bot <dynamo-bot@example.com>\n"
+	if got != want {
+		t.Fatalf("signoff message =\n%s\nwant\n%s", got, want)
+	}
+	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{
+		CommitMessage:     got,
+		CommitAuthorName:  "Dynamo Bot",
+		CommitAuthorEmail: "dynamo-bot@example.com",
+	}}}
+	if err := validateTaskPullRequestText(task); err != nil {
+		t.Fatalf("validateTaskPullRequestText() error = %v", err)
 	}
 }

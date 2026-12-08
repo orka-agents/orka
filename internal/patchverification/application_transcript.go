@@ -103,8 +103,6 @@ func validateApplicationActionFrame(input ApplicationWorkerInput, frame Applicat
 	return ErrBinding
 }
 
-// Complete preceding frames remain usable cleanup receipts after a truncated
-// tail. They do not establish final evidence or permission to replay an action.
 func DecodeApplicationTranscript(reader io.Reader) ([]ApplicationStreamFrame, error) {
 	bounded := io.LimitReader(reader, MaxApplicationTranscriptBytes+1)
 	content, err := io.ReadAll(bounded)

@@ -210,7 +210,6 @@ func TestFixtureReadinessAndOrderlyStop(t *testing.T) {
 	if err := manager.stopFixture(ctx, fixture); err != nil {
 		t.Fatal(err)
 	}
-	// Wait only for the capture, keeping descriptor teardown in the shared cleanup.
 	select {
 	case err := <-fixture.drains[0]:
 		if err != nil {

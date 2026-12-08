@@ -75,7 +75,6 @@ func TestRecoverRejectsChangedRequestAndReplacedTask(t *testing.T) {
 		client.ObjectKey{Namespace: recovered.Receipt.Namespace, Name: recovered.Receipt.TaskName}, task))
 	task.UID = "replacement-uid"
 	task.Finalizers = nil
-	// A replacement returned by the reader cannot change the durable receipt.
 	f.backend.reader = interceptor.NewClient(f.backend.reader.(client.WithWatch), interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
 			if current, ok := object.(*corev1alpha1.Task); ok && key.Name == task.Name {

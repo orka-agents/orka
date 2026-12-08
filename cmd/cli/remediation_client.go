@@ -125,8 +125,6 @@ func (api *remediationClient) request(ctx context.Context, method, suffix string
 	query := target.Query()
 	query.Set("namespace", api.namespace)
 	target.RawQuery = query.Encode()
-	// Do not supply GetBody or idempotency headers: net/http must not replay a
-	// creation after a transport failure, even when the requestID is stable.
 	var reader io.Reader
 	if len(body) != 0 {
 		reader = io.LimitReader(bytes.NewReader(body), int64(len(body)))

@@ -99,7 +99,6 @@ func (b *Backend) BuildValidationJob(ctx context.Context, task *corev1alpha1.Tas
 		return nil, contract.ErrDisabled
 	}
 	if task.Annotations[pv.ValidationBackendKey] == preparationBackend {
-		// Preparation admission belongs to Start, after its persistence callback.
 		return nil, contract.ErrForbidden
 	}
 	return b.validation.BuildValidationJob(ctx, task)

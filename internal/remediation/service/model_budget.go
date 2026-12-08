@@ -17,9 +17,6 @@ import (
 
 var _ contract.ModelCallBudgetService = (*Coordinator)(nil)
 
-// ClaimModelCall permanently consumes one outbound-attempt permit. Replays,
-// including the same Pod after an uncertain acknowledgement, are denied. A
-// failed send may waste a permit but can never recreate it.
 func (s *Coordinator) ClaimModelCall(ctx context.Context, claim contract.ModelCallClaim) error {
 	if claim.Namespace != s.config.Namespace || claim.TaskName == "" || claim.TaskUID == "" ||
 		claim.JobUID == "" || claim.PodUID == "" {
@@ -199,8 +196,6 @@ func (s *Coordinator) completedModelCall(ctx context.Context, r *run, role strin
 	if validModelCallClaim(r, r.state.Agents[role]) {
 		return nil
 	}
-	// A worker can consume its permit after the driver loads the run, then
-	// finish before the Task read. Re-read before declaring that claim absent.
 	current, err := s.load(ctx, r.state.ID)
 	if err != nil {
 		return err

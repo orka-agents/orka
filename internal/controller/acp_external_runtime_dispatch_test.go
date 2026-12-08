@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,24 +59,19 @@ type externalACPDispatchFixture struct {
 }
 
 type externalACPDispatchFixtureOptions struct {
-	beforeTerminal         func(harnessv2.StartPromptRequest, harnessv2.Event)
-	onCancel               func(harnessv2.CancelPromptRequest) harnessv2.CancelPromptResponse
-	contextTimeout         time.Duration
-	statusTransform        func(*harnessv2.StatusResponse)
-	profileTransform       func(*harnessv2.RuntimeProfile)
-	terminalEvents         map[harnessv2.PromptID]harnessv2.EventType
-	promptObserver         func(harnessv2.StartPromptRequest)
-	workspaceDeltaObserver func(harnessv2.CreateWorkspaceDeltaRequest)
-	// rejectPrompt answers a prompt with a retryable 429 rate_limited
-	// rejection, before the runtime sees it, while it returns true.
-	rejectPrompt func() bool
-	// failDelete fails RuntimeSession deletion as unproven while it returns true.
+	beforeTerminal                  func(harnessv2.StartPromptRequest, harnessv2.Event)
+	onCancel                        func(harnessv2.CancelPromptRequest) harnessv2.CancelPromptResponse
+	contextTimeout                  time.Duration
+	statusTransform                 func(*harnessv2.StatusResponse)
+	profileTransform                func(*harnessv2.RuntimeProfile)
+	terminalEvents                  map[harnessv2.PromptID]harnessv2.EventType
+	promptObserver                  func(harnessv2.StartPromptRequest)
+	workspaceDeltaObserver          func(harnessv2.CreateWorkspaceDeltaRequest)
+	rejectPrompt                    func() bool
 	failDelete                      func() bool
 	supportsPublicationFinalization bool
 	supportsBrokeredToolApprovals   bool
-	// registry is the broker registry the runtime's descriptors and the
-	// reconciler classify against; nil means the default registry.
-	registry *tools.Registry
+	registry                        *tools.Registry
 }
 
 type failAgentRuntimeReadWhileTaskSubmitting struct {
@@ -440,7 +437,7 @@ func newExternalACPDispatchFixtureWithOptions(
 	}
 	dispatcher := &ACPDispatcher{
 		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: persistence,
-		EventStore: persistence, PlanStore: persistence, Snapshots: persistence, Epochs: epochs, Sessions: continuity,
+		EventStore: persistence, Snapshots: persistence, Epochs: epochs, Sessions: continuity,
 		PromptLeases: &ACPMCPPromptLeaseRegistry{},
 	}
 	return &externalACPDispatchFixture{
@@ -448,6 +445,153 @@ func newExternalACPDispatchFixtureWithOptions(
 		reconciler: reconciler, dispatcher: dispatcher,
 		agent: agent, runtime: externalRuntime, createCalls: createCalls, createRequests: createRequests, mcpPolicy: policy,
 		deleteCalls: deleteCalls, deleteRequests: deleteRequests,
+	}
+}
+
+func newExternalRuntimeTestProxyServer(t *testing.T, name string, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			t.Errorf("enable full-duplex %s proxy: %v", name, err)
+			return
+		}
+		handler(w, request)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+type lateEOFCheckBody struct {
+	io.ReadCloser
+	remaining   int64
+	atEOFOnce   sync.Once
+	atEOF       chan struct{}
+	release     <-chan struct{}
+	eofDoneOnce sync.Once
+	eofDone     chan struct{}
+	eofResult   chan error
+}
+
+func (b *lateEOFCheckBody) Read(p []byte) (int, error) {
+	isTrailing := b.remaining <= 0
+	if isTrailing {
+		b.atEOFOnce.Do(func() {
+			close(b.atEOF)
+		})
+		<-b.release
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.remaining -= int64(n)
+	if isTrailing {
+		select {
+		case b.eofResult <- err:
+		default:
+		}
+		b.eofDoneOnce.Do(func() {
+			close(b.eofDone)
+		})
+	}
+	return n, err
+}
+
+func TestExternalRuntimeTestProxyServerKeepsStreamWhenBodyEOFCheckIsLate(t *testing.T) {
+	const lines = 5
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	atEOF := make(chan struct{})
+	releaseEOF := make(chan struct{})
+	eofDone := make(chan struct{})
+	eofResult := make(chan error, 1)
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			close(releaseEOF)
+		})
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", harnessv2.NDJSONMediaType)
+		for sequence := range lines {
+			_, _ = fmt.Fprintf(w, "{\"sequence\":%d}\n", sequence)
+			w.(http.Flusher).Flush()
+			if sequence == 0 {
+				select {
+				case <-eofDone:
+				case <-r.Context().Done():
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	server := newExternalRuntimeTestProxyServer(t, "late EOF check", func(w http.ResponseWriter, request *http.Request) {
+		request.Body = &lateEOFCheckBody{
+			ReadCloser: request.Body,
+			remaining:  request.ContentLength,
+			atEOF:      atEOF,
+			release:    releaseEOF,
+			eofDone:    eofDone,
+			eofResult:  eofResult,
+		}
+		proxy.ServeHTTP(w, request)
+	})
+	defer release()
+
+	const targetPayloadBytes = 16 << 10
+	const wrapperLen = len(`{"prompt":""}`)
+	payload, err := json.Marshal(map[string]string{"prompt": strings.Repeat("x", targetPayloadBytes-wrapperLen)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != targetPayloadBytes {
+		t.Fatalf("expected %d-byte payload, got %d", targetPayloadBytes, len(payload))
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, server.URL+"/v2/runtime-sessions/session/prompts/prompt", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close() //nolint:errcheck
+	received := 0
+	scanner := bufio.NewScanner(response.Body)
+	for scanner.Scan() {
+		received++
+		if received == 1 {
+			select {
+			case <-atEOF:
+			case <-ctx.Done():
+				t.Fatal("proxy did not enter trailing EOF check before flushing first event")
+			}
+			release()
+		}
+	}
+	if err := scanner.Err(); err != nil || received != lines {
+		t.Fatalf("proxied stream delivered %d of %d events (read error %v)", received, lines, err)
+	}
+	select {
+	case err := <-eofResult:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("expected trailing request-body read to return io.EOF, got %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("expected trailing request-body EOF check to complete")
 	}
 }
 
@@ -481,17 +625,7 @@ func newExternalRuntimeStatusProxy(
 		response.Header.Del("Content-Length")
 		return nil
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Acceptance can flush before the transport's final request-body EOF
-		// check. Keep HTTP/1 from closing that shared body during the flush.
-		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
-			t.Errorf("enable full-duplex status proxy: %v", err)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return server
+	return newExternalRuntimeTestProxyServer(t, "status", proxy.ServeHTTP)
 }
 
 func newExternalRuntimeCapabilitiesProxy(
@@ -524,17 +658,7 @@ func newExternalRuntimeCapabilitiesProxy(
 		response.Header.Del("Content-Length")
 		return nil
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// This wrapper also forwards prompt streams; flushing acceptance must
-		// not close the transport's shared request body before its EOF check.
-		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
-			t.Errorf("enable full-duplex capabilities proxy: %v", err)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return server
+	return newExternalRuntimeTestProxyServer(t, "capabilities", proxy.ServeHTTP)
 }
 
 func newExternalRuntimePromptProxy(
@@ -548,7 +672,7 @@ func newExternalRuntimePromptProxy(
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	return newExternalRuntimeTestProxyServer(t, "prompt", func(w http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/prompts/") {
 			body, err := io.ReadAll(request.Body)
 			if err != nil {
@@ -565,13 +689,9 @@ func newExternalRuntimePromptProxy(
 			observe(prompt)
 		}
 		proxy.ServeHTTP(w, request)
-	}))
-	t.Cleanup(server.Close)
-	return server
+	})
 }
 
-// newExternalRuntimeFaultProxy rejects prompts with a retryable 429 and
-// fails RuntimeSession deletion as unproven while the given hooks return true.
 func newExternalRuntimeFaultProxy(t *testing.T, upstream string, rejectPrompt, failDelete func() bool) *httptest.Server {
 	t.Helper()
 	target, err := url.Parse(upstream)
@@ -584,7 +704,7 @@ func newExternalRuntimeFaultProxy(t *testing.T, upstream string, rejectPrompt, f
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(harnessv2.ErrorResponse{Protocol: harnessv2.ProtocolVersion, Code: code, Message: message, Retryable: true})
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	return newExternalRuntimeTestProxyServer(t, "fault", func(w http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/prompts/") && rejectPrompt != nil && rejectPrompt():
 			_, _ = io.Copy(io.Discard, request.Body)
@@ -595,9 +715,7 @@ func newExternalRuntimeFaultProxy(t *testing.T, upstream string, rejectPrompt, f
 		default:
 			proxy.ServeHTTP(w, request)
 		}
-	}))
-	t.Cleanup(server.Close)
-	return server
+	})
 }
 
 func newExternalRuntimeWorkspaceDeltaProxy(
@@ -611,7 +729,7 @@ func newExternalRuntimeWorkspaceDeltaProxy(
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	return newExternalRuntimeTestProxyServer(t, "workspace delta", func(w http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/workspace-deltas/") {
 			body, err := io.ReadAll(request.Body)
 			if err != nil {
@@ -628,9 +746,7 @@ func newExternalRuntimeWorkspaceDeltaProxy(
 			observe(delta)
 		}
 		proxy.ServeHTTP(w, request)
-	}))
-	t.Cleanup(server.Close)
-	return server
+	})
 }
 
 func testExternalACPCustomTool(name string) *corev1alpha1.Tool {
@@ -1405,9 +1521,6 @@ func TestACPDispatcherExternalReservationRechecksAdmissionGate(t *testing.T) {
 	fixture.dispatcher.AdmissionGate = NewACPAdmissionGate()
 	fixture.dispatcher.AdmissionGate.Close("planned drain", time.Now().UTC())
 
-	// reserveTask runs after dispatchOnce has scanned the queue and checked the
-	// gate once. Closing it here models a drain that starts between that scan and
-	// the per-runtime reservation barrier.
 	reserved, target, err := fixture.dispatcher.reserveTask(fixture.ctx, queued.DeepCopy())
 	if !errors.Is(err, ErrACPAdmissionClosed) {
 		t.Fatalf("reserveTask() error = %v, want ErrACPAdmissionClosed", err)
@@ -1844,8 +1957,6 @@ func TestACPDispatcherUsesRegisteredExternalMCPPolicy(t *testing.T) {
 	}
 }
 
-// agentRuntimeRewritingReader returns AgentRuntimes rewritten as an earlier
-// read would have seen them.
 type agentRuntimeRewritingReader struct {
 	client.Reader
 	rewrite func(*corev1alpha1.AgentRuntime)
@@ -1880,7 +1991,6 @@ func TestExternalRuntimeBindingRechecksCeilingAgainstFrozenRegistration(t *testi
 		},
 	}
 
-	// Planning reads an older registration that still denied the write tool.
 	olderRead := agentRuntimeRewritingReader{Reader: fixture.client, rewrite: func(runtime *corev1alpha1.AgentRuntime) {
 		runtime.Spec.Capabilities.MCPPolicy.DisallowedTools = []string{writeTool}
 	}}
@@ -1889,7 +1999,6 @@ func TestExternalRuntimeBindingRechecksCeilingAgainstFrozenRegistration(t *testi
 		t.Fatalf("planning against the older registration = %#v, want external path", plan)
 	}
 
-	// Binding freezes the current registration, which exposes the write tool.
 	_, err := fixture.reconciler.resolveExternalAgentExecutionCandidate(fixture.ctx, task, agent)
 	if err == nil || !strings.Contains(err.Error(), `ceiling does not allow tool "external_write"`) || !isPermanentACPAgentConfigurationError(err) {
 		t.Fatalf("resolveExternalAgentExecutionCandidate() error = %v, want permanent ceiling rejection", err)
@@ -3057,9 +3166,6 @@ func TestExternalRuntimeFrozenCapabilityEnvelopeRejectsEveryLiveDriftClass(t *te
 	}
 }
 
-// An external runtime's snapshot freezes no Connections, so a connector-
-// backed tool on it is refused with a definitive reason at candidate
-// resolution instead of failing every call for want of a frozen Connection.
 func TestExternalRuntimeCandidateRefusesConnectorBackedTools(t *testing.T) {
 	fixture := newExternalACPDispatchFixture(t)
 	policy := &corev1alpha1.OutboundAccessPolicy{
@@ -3088,22 +3194,14 @@ func TestExternalRuntimeCandidateRefusesConnectorBackedTools(t *testing.T) {
 	if err == nil || candidate != nil || !isPermanentACPAgentConfigurationError(err) || !strings.Contains(err.Error(), "not supported on external v2 AgentRuntimes") {
 		t.Fatalf("resolveExternalAgentExecutionCandidate() = (%#v, %v), want a permanent connector refusal", candidate, err)
 	}
-	// A connector tool the policy denies is never exposed, so it is no
-	// reason to refuse the runtime.
 	denied := task.DeepCopy()
 	denied.Name, denied.UID = "external-connector-denied", types.UID("external-connector-denied-uid")
 	denied.Spec.AgentRuntime.DisallowedTools = []string{"gh_search"}
-	// (The fixture's registered policy then rejects the changed tool list on
-	// its own; what matters is that the refusal is no longer the connector.)
 	if _, err := fixture.reconciler.resolveExternalAgentExecutionCandidate(fixture.ctx, denied, fixture.agent); err != nil && strings.Contains(err.Error(), "not supported on external v2 AgentRuntimes") {
 		t.Fatalf("resolveExternalAgentExecutionCandidate() with the connector tool denied = %v, want no connector refusal", err)
 	}
 }
 
-// GitHub built-ins under a linked account ride an external runtime only
-// when the requester's link leaves the registered policy exactly as
-// registered: a Ready link for every such tool, and write tools already in
-// the registered approval set. The candidate then freezes the link.
 func TestExternalRuntimeCandidateFreezesLinkedBuiltins(t *testing.T) {
 	registry := brokeredGitHubRegistry(t)
 	policy := testAgentRuntimeMCPPolicy()
@@ -3127,9 +3225,6 @@ func TestExternalRuntimeCandidateFreezesLinkedBuiltins(t *testing.T) {
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{"list_pull_requests"}},
 		},
 	}
-	// No link: the registered policy would have to be narrowed, so the
-	// Task is refused for good rather than dispatched with a tool that
-	// could never run.
 	candidate, err := fixture.reconciler.resolveExternalAgentExecutionCandidate(fixture.ctx, task, fixture.agent)
 	if err == nil || candidate != nil || !isPermanentACPAgentConfigurationError(err) || !strings.Contains(err.Error(), "cannot be narrowed per person") {
 		t.Fatalf("resolveExternalAgentExecutionCandidate() without a link = (%#v, %v), want a permanent refusal", candidate, err)
@@ -3140,8 +3235,6 @@ func TestExternalRuntimeCandidateFreezesLinkedBuiltins(t *testing.T) {
 			Subject: corev1alpha1.ConnectionSubject{Issuer: requester.Issuer, Subject: requester.Subject}, ProviderRef: corev1alpha1.LocalObjectReference{Name: "github"}, Mode: corev1alpha1.ConnectionModeReadWrite,
 		},
 	}
-	// Connection has no status subresource in this fake client, so the
-	// Ready status is created with the object.
 	connection.Status.GrantSequence = 1
 	connection.Status.Conditions = []metav1.Condition{
 		{Type: corev1alpha1.ConnectionConditionReady, Status: metav1.ConditionTrue, Reason: corev1alpha1.ConnectionReasonLinked, ObservedGeneration: 2},
@@ -3164,17 +3257,12 @@ func TestExternalRuntimeCandidateFreezesLinkedBuiltins(t *testing.T) {
 		body.Connections[0].UID != "conn-uid" || body.Connections[0].GrantSequence != 1 {
 		t.Fatalf("snapshot connections = %+v, want the link frozen for the built-in", body.Connections)
 	}
-	// The session's descriptors come from the registered policy, so a Task
-	// that denies a linked built-in that policy exposes is refused for good
-	// instead of being bound with the tool anyway or retried forever.
 	denying := task.DeepCopy()
 	denying.Spec.AgentRuntime.DisallowedTools = []string{"list_pull_requests"}
 	candidate, err = fixture.reconciler.resolveExternalAgentExecutionCandidate(fixture.ctx, denying, fixture.agent)
 	if err == nil || candidate != nil || !isPermanentACPAgentConfigurationError(err) || !strings.Contains(err.Error(), "cannot be narrowed per task") {
 		t.Fatalf("resolveExternalAgentExecutionCandidate() with a conflicting Task deny = (%#v, %v), want a permanent refusal", candidate, err)
 	}
-	// A write tool the registration did not put behind approval is never
-	// carried, link or no link.
 	writePolicy := testAgentRuntimeMCPPolicy()
 	writePolicy.AllowedTools = []string{"create_pull_request", "list_pull_requests"}
 	writeFixture := newExternalACPDispatchFixtureWithOptions(t, "external-linked-write", writePolicy, externalACPDispatchFixtureOptions{registry: registry}, github.DeepCopy())
@@ -3194,9 +3282,6 @@ func TestExternalRuntimeCandidateFreezesLinkedBuiltins(t *testing.T) {
 	}
 }
 
-// A task-scoped prompt rejected with a retryable 429 is requeued only after
-// its RuntimeSession is retired and the cleanup receipt is recorded against
-// the binding that names it; the Task then retries on a fresh session.
 func TestACPDispatcherRateLimitedTaskScopedPromptRecordsCleanupBeforeRequeue(t *testing.T) {
 	var rejections atomic.Int32
 	fixture := newExternalACPDispatchFixtureWithOptions(t, "external-v2", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
@@ -3241,11 +3326,53 @@ func TestACPDispatcherRateLimitedTaskScopedPromptRecordsCleanupBeforeRequeue(t *
 	}
 }
 
-// When the rejected task-scoped RuntimeSession cannot be proven retired, the
-// requeued Task keeps naming it so its cleanup obligation is not lost. Every
-// later dispatch first retries deleting that exact retained generation: while
-// deletion keeps failing the binding stays untouched and no new generation is
-// created, and only a recorded receipt lets a new generation proceed.
+func TestACPDispatcherRecoveryKeepsUnretiredRateLimitedTaskScopedBinding(t *testing.T) {
+	var rejections atomic.Int32
+	fixture := newExternalACPDispatchFixtureWithOptions(t, "external-v2", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
+		rejectPrompt: func() bool { return rejections.Add(1) == 1 },
+		failDelete:   func() bool { return true },
+	})
+	queued := fixture.queueTask(t, "external-rate-limited-takeover", types.UID("external-rate-limited-takeover-uid"), "retry after admission", nil)
+	reserved, target, err := fixture.dispatcher.reserveTask(fixture.ctx, queued.DeepCopy())
+	if err != nil || reserved == nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	created := make(chan harnessv2.CreateRuntimeSessionRequest, 1)
+	go func() { created <- <-fixture.createRequests }()
+	_ = fixture.dispatcher.executeReservedTask(fixture.ctx, reserved, target)
+	first := <-created
+	current := func() *corev1alpha1.Task {
+		t.Helper()
+		task := &corev1alpha1.Task{}
+		if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(queued), task); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	retainsFirst := func(task *corev1alpha1.Task) bool {
+		execution := task.Status.Execution
+		return execution != nil && execution.RuntimeInstanceID == string(first.Metadata.Fence.RuntimeInstanceID) &&
+			execution.RuntimeSessionUID == string(first.Metadata.Fence.RuntimeSessionUID) &&
+			execution.RuntimeSessionGeneration == int64(first.Metadata.Fence.RuntimeSessionGeneration)
+	}
+	requeued := current()
+	if !retainsFirst(requeued) || !taskScopedRuntimeSessionCleanupUnconfirmed(requeued) {
+		t.Fatalf("requeue dropped the unretired task-scoped binding: %#v", requeued.Status.Execution)
+	}
+	epoch := requeued.Status.Execution.ControllerEpoch + 1
+	successor := archivedSessionRecoveryDispatcher(fixture, fixture.controlStore, epoch)
+	if err := successor.recoverStaleAttempts(fixture.ctx); err != nil {
+		t.Fatalf("takeover recovery: %v", err)
+	}
+	recovered := current()
+	if recovered.Status.Execution.ControllerEpoch != epoch || recovered.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved {
+		t.Fatalf("recovered Task = %#v, want Reserved on epoch %d", recovered.Status.Execution, epoch)
+	}
+	if !retainsFirst(recovered) || !taskScopedRuntimeSessionCleanupUnconfirmed(recovered) {
+		t.Fatalf("takeover recovery dropped the unretired task-scoped binding: %#v", recovered.Status.Execution)
+	}
+}
+
 func TestACPDispatcherRateLimitedTaskScopedPromptKeepsUnretiredBinding(t *testing.T) {
 	var rejections atomic.Int32
 	var deleteFails atomic.Bool
@@ -3289,7 +3416,6 @@ func TestACPDispatcherRateLimitedTaskScopedPromptKeepsUnretiredBinding(t *testin
 		t.Fatal("unretired task-scoped RuntimeSession reported its cleanup as complete")
 	}
 
-	// The next dispatch reaches the same instance and deletion fails again.
 	attemptsBefore := deleteAttempts.Load()
 	held := fixture.dispatch(t, requeued)
 	if !retainsFirst(held) || held.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved ||
@@ -3303,8 +3429,6 @@ func TestACPDispatcherRateLimitedTaskScopedPromptKeepsUnretiredBinding(t *testin
 		t.Fatal("the next dispatch did not retry deleting the retained generation")
 	}
 
-	// Once the exact retained generation is deleted, its receipt is recorded
-	// and a new generation proceeds to completion.
 	deleteFails.Store(false)
 	go func() { created <- <-fixture.createRequests }()
 	completed := fixture.dispatch(t, held)

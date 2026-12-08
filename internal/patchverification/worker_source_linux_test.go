@@ -135,7 +135,6 @@ func TestWorkerArchivesVerifyExactObjectsApplyPatchAndPreserveChecks(t *testing.
 	after, err := json.Marshal(input)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	// No checkout, hooks, or candidate executable is needed to prepare either side.
 	_, err = os.Stat(filepath.Join(git.root, "value.txt"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }

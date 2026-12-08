@@ -391,7 +391,6 @@ func ValidateApplicationResourceWithPolicy(raw json.RawMessage, policy *Applicat
 		return nil, ErrLimit
 	}
 	var object map[string]any
-	// Thaw frozen numeric input using Kubernetes' int64-preserving decoder.
 	if kjson.Unmarshal(raw, &object) != nil || object == nil {
 		return nil, ErrEvidence
 	}

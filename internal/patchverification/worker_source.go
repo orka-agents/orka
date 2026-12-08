@@ -35,8 +35,6 @@ func PreparationCancellationFenceName(taskName string) string {
 	return taskName + "-cancelled"
 }
 
-// PreparationInput binds the public-source operation to the coordinator and its
-// accepted Task. The manifest's archive identities are filled only by the worker.
 type PreparationInput struct {
 	Version        int      `json:"version"`
 	ID             string   `json:"id"`

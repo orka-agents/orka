@@ -40,8 +40,6 @@ func runReplicaProcess(ctx context.Context, argv, environment []string) error {
 	if killErr != nil && !errors.Is(killErr, unix.ESRCH) {
 		return pv.ErrEvidence
 	}
-	// This trusted PID 1 reaps orphaned fixed-fixture descendants before exit.
-	// The Pod deadline and exact controller/Pod cleanup remain independent bounds.
 	until := time.Now().Add(5 * time.Second)
 	for {
 		var status unix.WaitStatus

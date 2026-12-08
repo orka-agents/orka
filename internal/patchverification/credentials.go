@@ -34,18 +34,6 @@ var (
 	credentialIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*`)
 )
 
-// CredentialMatcher screens source and evidence without returning matched bytes.
-// Its zero value rejects known private-key/token formats and nonempty scalar
-// credential assignments, including short literals. JSON schema metadata, empty
-// values and complete environment references are not scalar credentials. Schema
-// defaults, examples, enums and other non-metadata members remain screened as
-// credential values, as do array elements.
-//
-// This is not an exhaustive secret detector or a language/data-flow parser:
-// unknown formats, arbitrary encoding and values hidden behind other field
-// names/metadata are not resolved. Placeholder-looking real values cannot be
-// distinguished from references. Ambiguous bare assignments remain rejected;
-// only Go's := makes a bare identifier a reference, not a configuration literal.
 type CredentialMatcher struct{}
 
 func (CredentialMatcher) Match(content []byte) bool {
@@ -54,8 +42,6 @@ func (CredentialMatcher) Match(content []byte) bool {
 	}
 	trimmed := bytes.TrimSpace(content)
 	if len(trimmed) != 0 && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"') && json.Valid(trimmed) {
-		// Decode actual JSON, not arbitrary backslash sequences in source.
-		// Streaming avoids retaining another complete manifest/object tree.
 		decoder := json.NewDecoder(bytes.NewReader(trimmed))
 		decoder.UseNumber()
 		return credentialJSONValue(decoder, "")
@@ -206,8 +192,6 @@ func credentialValueEnded(remainder []byte) bool {
 	case '\n', '\r', 0, ',', ';', '}', ']', ')':
 		return true
 	case '"', '\'':
-		// A containing JSON string may close here, but another nonempty
-		// literal must not be mistaken for that closing delimiter.
 		remainder = bytes.TrimLeft(remainder[1:], " \t\r\n")
 		return len(remainder) == 0 || remainder[0] == ',' || remainder[0] == '}' || remainder[0] == ']'
 	}

@@ -35,8 +35,6 @@ type PodReport struct {
 	Evidence ExecutionEvidence `json:"evidence"`
 }
 
-// ContainsCredentialMaterial rejects recognized credential encodings before
-// captured bytes enter a transport such as Kubernetes Pod logs.
 func ContainsCredentialMaterial(content []byte) bool {
 	return sourceCredentials.Match(content)
 }

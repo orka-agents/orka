@@ -49,6 +49,7 @@ func acpTestToolbox(mountPath string, entries ...string) corev1alpha1.AgentToolb
 }
 
 func TestToolboxImageAllowedMatchesWholeSegmentsOnly(t *testing.T) {
+	t.Parallel()
 	allowed := []string{"registry.example.com", "ghcr.io/orka-agents/tools", " localhost:5001/ "}
 	accept := []string{
 		"registry.example.com/yq@" + acpTestToolboxDigest,
@@ -87,6 +88,7 @@ func TestToolboxImageAllowedMatchesWholeSegmentsOnly(t *testing.T) {
 }
 
 func TestToolboxPolicyValidateAgentToolboxes(t *testing.T) {
+	t.Parallel()
 	policy := acpTestToolboxPolicy()
 	if err := policy.ValidateAgentToolboxes(acpTestToolboxAgent()); err != nil {
 		t.Fatalf("agent without toolboxes: %v", err)
@@ -174,6 +176,7 @@ func TestToolboxPolicyValidateAgentToolboxes(t *testing.T) {
 }
 
 func TestAgentReconcilerValidateAgentRejectsToolboxesUnderPolicy(t *testing.T) {
+	t.Parallel()
 	reconciler := &AgentReconciler{Mode: executionmode.HarnessV2}
 	agent := acpTestToolboxAgent(acpTestToolbox("/opt/yq", "bin"))
 	agent.Spec.Runtime.ContractVersion = nil
@@ -187,6 +190,7 @@ func TestAgentReconcilerValidateAgentRejectsToolboxesUnderPolicy(t *testing.T) {
 }
 
 func TestPlanAgentExecutionRejectsToolboxCombinations(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: types.UID("task-uid"), Generation: 1},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},
@@ -229,6 +233,7 @@ func TestPlanAgentExecutionRejectsToolboxCombinations(t *testing.T) {
 }
 
 func TestPlanACPRuntimeCarriesToolboxesAndRotatesDigest(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -259,8 +264,6 @@ func TestPlanACPRuntimeCarriesToolboxesAndRotatesDigest(t *testing.T) {
 	if first.Profile.AgentConfigurationDigest != baseline.Profile.AgentConfigurationDigest {
 		t.Fatal("toolboxes must not change the agent configuration digest")
 	}
-	// Hold the Agent, configuration, model, and image constant: only one
-	// toolbox field changes per case.
 	variants := map[string]ACPRuntimePlan{
 		"image": plan(corev1alpha1.AgentToolbox{
 			Image: "registry.example.com/tools/yq@sha256:" + strings.Repeat("f", 64), MountPath: "/opt/yq", PathEntries: []string{"bin", "sbin"},
@@ -287,6 +290,7 @@ func TestPlanACPRuntimeCarriesToolboxesAndRotatesDigest(t *testing.T) {
 }
 
 func TestToolboxProfileRoundTripsThroughEveryConversion(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -344,6 +348,7 @@ func TestToolboxProfileRoundTripsThroughEveryConversion(t *testing.T) {
 }
 
 func TestACPToolboxPromptNote(t *testing.T) {
+	t.Parallel()
 	toolboxes := []harnessv2.RuntimeToolbox{
 		{Image: "registry.example.com/tools/yq@" + acpTestToolboxDigest, MountPath: "/opt/yq-jq", PathEntries: []string{"bin"}},
 		{Image: "registry.example.com/tools/brew@" + acpTestToolboxDigest, MountPath: harnessv2.RuntimeToolboxHomebrewMountPath, PathEntries: []string{"bin"}},
@@ -358,7 +363,6 @@ func TestACPToolboxPromptNote(t *testing.T) {
 		"These folders are on PATH. Run `ls <folder>` to see what is available. There is no internet access, so you can't install new packages."; got != want {
 		t.Fatalf("all-on-PATH note = %q, want %q", got, want)
 	}
-	// Mounted-only toolboxes never get a PATH claim.
 	if got, want := acpToolboxPromptNote(toolboxes[2:], true), "Extra command-line tools are installed for this task:\n- /opt/none (mounted, not on PATH)\n"+
 		"Run `ls <folder>` to see what is available. There is no internet access, so you can't install new packages."; got != want {
 		t.Fatalf("mounted-only note = %q, want %q", got, want)
@@ -396,6 +400,7 @@ func TestACPToolboxPromptNote(t *testing.T) {
 }
 
 func TestRuntimePoolToolboxUnavailableMessage(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	if _, ok := runtimePoolToolboxUnavailableMessage(pool); ok {
 		t.Fatal("pool without conditions must not report toolbox unavailability")

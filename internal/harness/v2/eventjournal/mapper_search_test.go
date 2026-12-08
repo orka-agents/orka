@@ -10,8 +10,7 @@ import (
 )
 
 func TestProjectPlanUpdateRedactsSplitMalformedRelativeURL(t *testing.T) {
-	// A malformed relative URL needs no credential marker or query string to
-	// trigger the public redactor's fail-closed URL parsing behavior.
+	t.Parallel()
 	for _, parts := range [][]string{
 		{"/reports", "%zz"},
 		{"/", "reports%zz"},
@@ -37,6 +36,7 @@ func TestProjectPlanUpdateRedactsSplitMalformedRelativeURL(t *testing.T) {
 }
 
 func TestLogicalFieldsRedactsClippedAssignmentPrefixes(t *testing.T) {
+	t.Parallel()
 	for _, marker := range []string{"token", "pwd", "secret", "password", "api_key"} {
 		t.Run(marker, func(t *testing.T) {
 			key := marker + strings.Repeat("a", maxLogicalFieldBoundaryRunes+44)

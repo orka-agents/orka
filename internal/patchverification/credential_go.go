@@ -11,9 +11,6 @@ import (
 )
 
 func maskGoCredentialReferences(content []byte) []byte {
-	// Only complete Go syntax can distinguish a runtime reference from a
-	// literal configuration value. Invalid/non-Go input keeps fail-closed text
-	// screening. Known token formats are never removed, including comments.
 	if !bytes.Contains(content, []byte("package ")) || credentialFormats.Match(content) {
 		return content
 	}
@@ -78,8 +75,6 @@ func maskParsedGoFile(content []byte, positions *token.FileSet, file *ast.File) 
 	type span struct{ start, end int }
 	var references []span
 	info := &types.Info{Uses: make(map[*ast.Ident]types.Object), Defs: make(map[*ast.Ident]types.Object)}
-	// Imports and complete type information may be unavailable. A failed
-	// type-check never authorizes an unresolved identifier as a reference.
 	checker := types.Config{Error: func(error) {}}
 	_, _ = checker.Check("credential-screen", positions, []*ast.File{file}, info)
 	values := goInitializers(file, info)

@@ -98,6 +98,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	if !monitor.Spec.Targets.Issues.Enabled {
 		return 0, 0, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, 0, "", "inventory_skipped", "Issue monitoring is disabled", nil)
 	}
+	if stopped, err := r.stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx, monitor, run); err != nil || stopped {
+		return 0, 0, 0, err
+	}
 	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
 		return 0, 0, 0, err
@@ -162,11 +165,6 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			skipReason = repositoryMonitorIssueSkipReason(monitor.Spec, issue, selected, maxPerRun)
 			if skipReason == repositoryMonitorSkipReasonOverLimit && !supersededPausedResult &&
 				repositoryMonitorIssueRetainWorkflowUnderRunLimit(item, existing) {
-				// The per-run cap bounds newly selected issues. An issue already
-				// past discovery keeps its recorded workflow even when its current
-				// content produces a new snapshot digest. Plan approval, an open
-				// PR, and verdict bookkeeping stay intact, and the retained item
-				// does not consume a selection slot or count as selected.
 				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 					return selected, createdTasks, skipped, err
 				}
@@ -185,14 +183,13 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			skipped++
 			item.LastVerdict = repositoryMonitorVerdictSkipped
 			item.SkipReason = skipReason
+			if existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(existing.SkipReason) {
+				item.SkipReason = existing.SkipReason
+			}
 			item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 			if existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
 				(repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||
 					(existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason))) {
-				// Pause holds the next action. Preserve the current Task or its
-				// completed result, including failures that release job budgets.
-				// Keep its snapshot too, so edits are rediscovered on unpause
-				// instead of attaching the old result to new requirements.
 				item.SnapshotDigest = existing.SnapshotDigest
 				item.Title = existing.Title
 				item.Body = existing.Body
@@ -259,6 +256,29 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	return selected, createdTasks, skipped, nil
 }
 
+func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) (bool, error) {
+	if run == nil || strings.TrimSpace(run.CommandEventID) == "" || run.TargetKind != repositoryMonitorIssueKind || run.TargetNumber == 0 {
+		return false, nil
+	}
+	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
+	if errorsIsStoreNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if command.Intent != repositoryMonitorCommandIntentStop {
+		return false, nil
+	}
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprintf("%d", run.TargetNumber))
+	if errorsIsStoreNotFound(err) {
+		item = &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: fmt.Sprintf("%d", run.TargetNumber), Number: run.TargetNumber}
+	} else if err != nil {
+		return false, err
+	}
+	return true, r.stopRepositoryMonitorIssueTarget(ctx, monitor, run, command, item)
+}
+
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueTargetCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, reason string) error {
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
 	if err != nil {
@@ -304,16 +324,19 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 		if _, ok := seenKeys[item.ItemKey]; ok {
 			continue
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope && item.SkipReason == repositoryMonitorSkipReasonMissing {
+		if item.State == repositoryMonitorItemStateOutOfScope && (item.SkipReason == repositoryMonitorSkipReasonMissing || repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
 			continue
 		}
 		if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, &item, repositoryMonitorSkipReasonMissing); err != nil {
 			return err
 		}
+		keepsSkipReason := item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueSkipReasonSticky(item.SkipReason)
 		item.State = repositoryMonitorItemStateOutOfScope
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = repositoryMonitorSkipReasonMissing
+		if !keepsSkipReason && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+			item.SkipReason = repositoryMonitorSkipReasonMissing
+		}
 		if err := r.Store.UpsertMonitorItem(ctx, &item); err != nil {
 			return err
 		}
@@ -324,9 +347,6 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx c
 	return nil
 }
 
-// repositoryMonitorIssueWorkflowRetainedUnderRunLimit reports whether an
-// existing item carries workflow state that a background run's selection
-// cap must leave intact.
 func repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing *store.MonitorItem) bool {
 	if existing == nil {
 		return false
@@ -349,17 +369,16 @@ func repositoryMonitorIssueRetainWorkflowUnderRunLimit(item, existing *store.Mon
 	item.LastActionTaskName = existing.LastActionTaskName
 	item.LastVerdict = existing.LastVerdict
 	item.SkipReason = existing.SkipReason
-	// The retained workflow describes the snapshot it was started from, so
-	// the stored snapshot must stay that one: persisting the new digest
-	// next to the old workflow would make later runs treat the edited
-	// issue as unchanged (never rediscovered) and let an in-flight
-	// implementation result settle against requirements it never saw.
 	item.SnapshotDigest = existing.SnapshotDigest
 	item.Title = existing.Title
 	item.Body = existing.Body
 	item.LabelsJSON = existing.LabelsJSON
 	item.GitHubUpdatedAt = existing.GitHubUpdatedAt
 	return true
+}
+
+func repositoryMonitorIssueSkipReasonSticky(reason string) bool {
+	return repositoryMonitorIssueBlockStopsCommands(reason) && !repositoryMonitorIssueInventoryBlockCanClear(reason)
 }
 
 func repositoryMonitorIssueInventoryBlockCanClear(reason string) bool {

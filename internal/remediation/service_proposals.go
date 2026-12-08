@@ -77,8 +77,6 @@ func validReviewText(summary string, limitations []string) bool {
 	return true
 }
 
-// FreezeProposalFiles hashes the exact model-proposed bytes. These files are
-// untrusted subjects; only the execution backend supplies observations.
 func FreezeProposalFiles(proposal CheckProposal) ([]pv.FrozenFile, error) {
 	return freezeProposalFiles(proposal, nil)
 }

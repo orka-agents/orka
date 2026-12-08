@@ -1,6 +1,3 @@
-// Package applicationexec executes frozen application experiments on a dedicated
-// target API. Orka Tasks and durable control-cluster receipts retain authority;
-// no control-cluster credential or cross-cluster owner reference reaches a target.
 package applicationexec
 
 import (
@@ -35,9 +32,6 @@ import (
 
 const backendPolicy = "isolated-application-v1"
 
-// Store is the existing verification record store. Target effect receipts use
-// resource-version CAS on retained control-cluster ConfigMaps, like remediation
-// coordinator state; neither a new database nor a new CRD is required.
 type Store interface {
 	InitializeKubernetesValidationStore(context.Context) error
 	CreatePatchVerificationRun(context.Context, pv.Manifest, pv.Binding, map[string][]byte) error
@@ -77,9 +71,6 @@ type Config struct {
 	CleanupTimeout       time.Duration
 }
 
-// SourceEndpoint is an operator-owned TLS pass-through endpoint, not a proxy
-// configuration. The trusted preparer retains the public GitHub URL and SNI;
-// only its DNS-to-IP routing and exact egress destination are replaced.
 type SourceEndpoint struct {
 	Host    string
 	Address string
@@ -100,8 +91,6 @@ type Backend struct {
 
 var _ contract.EvidenceScopedBackend = (*Backend)(nil)
 
-// Readers must be uncached API readers. In particular, a stale informer cannot
-// decide whether an exact target UID is absent or authorize a new effect.
 func New(control client.Client, controlReader client.Reader, target client.Client, targetReader client.Reader,
 	targetKube kubernetes.Interface, evidence Store, scheme *runtime.Scheme, config Config) (*Backend, error) {
 	if !config.Enabled {

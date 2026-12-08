@@ -44,9 +44,6 @@ func (reader *inventoryReader) appendRecursive(ctx context.Context, directory in
 			}
 			return false, err
 		}
-		// Dependency contents were verified with the recursive root but are not
-		// retained or charged to the traversable inventory. Otherwise a nested
-		// vendor tree could exhaust the budget for unrelated eligible siblings.
 		var count, size int
 		trees, count, size = retainInventoryTrees(trees, expanded, reader.identityLength)
 		if size > MaxInventoryBytes-reader.treeBytes || count > packetMaxTreeEntries-reader.treeEntries {
@@ -93,8 +90,6 @@ func (reader *inventoryReader) appendRecursive(ctx context.Context, directory in
 }
 
 func (reader *inventoryReader) useNonrecursiveInventory() (bool, error) {
-	// Descendants of this subtree fall back together. After four discarded
-	// downloads, stop recursion for the call to bound wasted network traffic.
 	reader.recursiveDiscards++
 	reader.recursiveDisabled = reader.recursiveDiscards >= 4
 	return false, nil
@@ -121,9 +116,6 @@ func retainInventoryTrees(trees map[string]map[string]packetTreeEntry, expanded 
 	return retained, count, size
 }
 
-// A recursive API response is not itself a Git object. Reconstruct and verify
-// every immediate-child tree, including excluded subtrees, against the parent
-// entries and the independently frozen root. An incomplete prefix cannot pass.
 func verifiedRecursiveTrees(root string, entries []packetTreeEntry, identityLength int) (map[string]map[string]packetTreeEntry, int, error) {
 	groups := map[string][]packetTreeEntry{"": nil}
 	identities := map[string]string{"": root}

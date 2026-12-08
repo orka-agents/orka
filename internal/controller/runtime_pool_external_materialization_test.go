@@ -22,10 +22,12 @@ import (
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/pruning"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 )
 
@@ -40,7 +42,6 @@ func (f *externalRuntimePoolFixture) advertiseNativeProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.currentWorkspace(t).Spec.Workload == nil {
-		// This fixture represents the native kind selected at pool creation.
 		f.pool.Spec.ExecutionWorkspace.Workload.RequiredFeatures = append(f.pool.Spec.ExecutionWorkspace.Workload.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess)
 		pool := runtimePoolTestGetPool(t, f.r, f.pool)
 		pool.Spec.ExecutionWorkspace.Workload.RequiredFeatures = slices.Clone(f.pool.Spec.ExecutionWorkspace.Workload.RequiredFeatures)
@@ -50,8 +51,6 @@ func (f *externalRuntimePoolFixture) advertiseNativeProcess(t *testing.T) {
 	}
 }
 
-// The native backend admits at most 32 environment entries. Main's in-tree
-// native runtime fit its live conformance flags in that budget; keep it.
 func TestExternalRuntimePoolNativeEnvironmentFitsBackendLimit(t *testing.T) {
 	f := newExternalRuntimePoolFixture(t)
 	f.r.E2EPromptWriteAmbiguityMarker = "ORKA_E2E_WS_LC_AMBIGUOUS_OK"
@@ -71,10 +70,6 @@ func TestExternalRuntimePoolNativeEnvironmentFitsBackendLimit(t *testing.T) {
 	}
 }
 
-// Supervisor telemetry shares that budget. A native runtime that cannot
-// suspend has three entries to spare, which every endpoint and protocol
-// combination, and the enable flag, one collector endpoint and one exporter
-// setting shared by traces and metrics, must fit.
 func TestExternalRuntimePoolNativeEnvironmentFitsBackendLimitWithTelemetry(t *testing.T) {
 	const collector = "http://collector.otel.svc:4318"
 	combinations := map[string]map[string]string{
@@ -338,8 +333,6 @@ func TestExternalRuntimePoolPublicationFencesAuthoritativeProvider(t *testing.T)
 			case "unavailable":
 				reader.err = errors.New("provider observation unavailable")
 			case "advanced generation", "draining advanced generation":
-				// The provider published current status for a newer generation
-				// after the reconcile-time fence.
 				reader.provider.Generation++
 				reader.provider.Status.ObservedGeneration = reader.provider.Generation
 				for i := range reader.provider.Status.Conditions {
@@ -350,7 +343,7 @@ func TestExternalRuntimePoolPublicationFencesAuthoritativeProvider(t *testing.T)
 				}
 			}
 			f.r.APIReader = reader
-			_, err = f.r.publishExternalWorkspaceWorkload(t.Context(), f.pool, cfg, f.currentWorkspace(t), auth, providerSecret)
+			_, err = f.r.publishExternalWorkspaceWorkload(t.Context(), f.pool, cfg, f.currentWorkspace(t), auth, providerSecret, false)
 			w := f.currentWorkspace(t)
 			if reader.reads == 0 {
 				t.Fatal("publication used cached provider capabilities")
@@ -416,9 +409,6 @@ func TestExternalRuntimePoolAttestsOnlyFrozenMaterializationKind(t *testing.T) {
 	}
 }
 
-// A suspendable native runtime adds durable-workspace entries to the same
-// 32-entry budget. Telemetry must fit what remains, and the pool must say
-// when it cannot, instead of publishing a request the provider refuses.
 func TestExternalRuntimePoolSuspendableNativeEnvironmentFitsWithTelemetry(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.otel.svc.cluster.local:4317")
 	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
@@ -462,9 +452,6 @@ func TestExternalRuntimePoolSuspendableNativeEnvironmentFitsWithTelemetry(t *tes
 }
 
 func TestFitNativeRuntimeTelemetryDropsMetricsThenTraces(t *testing.T) {
-	// Separate OTLP/HTTP collectors need four entries: the Pod projection's
-	// fixed budget of three drops metrics, while a native runtime with room
-	// for four keeps both signals.
 	values := map[string]string{
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "http://traces.otel.svc.cluster.local:4318/v1/traces",
 		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://metrics.otel.svc.cluster.local:4318/v1/metrics",
@@ -479,8 +466,8 @@ func TestFitNativeRuntimeTelemetryDropsMetricsThenTraces(t *testing.T) {
 		return env
 	}
 	pod := runtimePoolTelemetryEnv(true, split)
-	if len(pod) != 3 || slices.ContainsFunc(pod, func(v corev1.EnvVar) bool { return v.Name == "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" }) {
-		t.Fatalf("Pod projection = %v, want trace-only within three entries", pod)
+	if len(pod) != 4 || !slices.ContainsFunc(pod, func(v corev1.EnvVar) bool { return v.Name == "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" }) {
+		t.Fatalf("Pod projection = %v, want both signals in four entries", pod)
 	}
 	both := []string{"ORKA_ENABLE_TELEMETRY", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL"}
 	traces := []string{"ORKA_ENABLE_TELEMETRY", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"}
@@ -496,7 +483,6 @@ func TestFitNativeRuntimeTelemetryDropsMetricsThenTraces(t *testing.T) {
 		"already over":          {base: nativeRuntimeEnvironmentLimit + 1, entries: 33},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// The runtime template arrives carrying the Pod projection.
 			env, fits, message := fitNativeRuntimeTelemetry(append(base(test.base), pod...), true, split)
 			if fits != test.fits || message == "" || len(env) != test.entries {
 				t.Fatalf("fit = %t %q with %d entries, want %t with %d", fits, message, len(env), test.fits, test.entries)
@@ -512,12 +498,9 @@ func TestFitNativeRuntimeTelemetryDropsMetricsThenTraces(t *testing.T) {
 			}
 		})
 	}
-	// Readiness compares against every configured signal: a trace-only Pod
-	// projection is not reported as complete.
 	if _, fits, _ := fitNativeRuntimeTelemetry(append(base(nativeRuntimeEnvironmentLimit-3), pod...), true, split); fits {
 		t.Fatal("trace-only telemetry reported every signal projected")
 	}
-	// An unchanged projection that fits keeps its place in the environment.
 	tracesSignal, metricsSignal, _ := runtimePoolTelemetrySignals(true, split)
 	unchanged := append(append(base(2), encodeRuntimePoolTelemetryEnv(tracesSignal, metricsSignal)...), base(1)...)
 	if env, fits, _ := fitNativeRuntimeTelemetry(unchanged, true, split); !fits || !reflect.DeepEqual(env, unchanged) {
@@ -529,9 +512,6 @@ func TestFitNativeRuntimeTelemetryDropsMetricsThenTraces(t *testing.T) {
 	}
 }
 
-// Native fitting decides which collectors the runtime exports to, so the
-// gateway allowlist admits only those: a dropped metrics collector is not
-// reachable from the sandbox.
 func TestExternalRuntimePoolNativeCollectorEgressFollowsFittedTelemetry(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://traces.otel.svc.cluster.local:4318/v1/traces")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://metrics.otel.svc.cluster.local:4318/v1/metrics")
@@ -562,8 +542,6 @@ func TestExternalRuntimePoolNativeCollectorEgressFollowsFittedTelemetry(t *testi
 	}
 }
 
-// A request without supervisor telemetry clears readiness left by an earlier
-// request instead of describing a runtime that no longer exists.
 func TestExternalRuntimePoolClearsTelemetryReadyWithoutTelemetry(t *testing.T) {
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
@@ -580,8 +558,176 @@ func TestExternalRuntimePoolClearsTelemetryReadyWithoutTelemetry(t *testing.T) {
 	}
 }
 
-// Empty model limits are equivalent to unset ones for both the supervisor
-// and the controller, so the native template omits them; set limits stay.
+func (f *externalRuntimePoolFixture) loseNextPublishStatusWrite() *int {
+	lost := new(int)
+	f.r.Client = interceptor.NewClient(f.r.Client.(client.WithWatch), interceptor.Funcs{
+		SubResourcePatch: func(ctx context.Context, c client.Client, subresource string, object client.Object, patch client.Patch, options ...client.SubResourcePatchOption) error {
+			if pool, ok := object.(*corev1alpha1.RuntimePool); ok && *lost == 0 && strings.HasPrefix(pool.Status.Message, "public workload request published") {
+				*lost++
+				return apierrors.NewConflict(corev1alpha1.GroupVersion.WithResource("runtimepools").GroupResource(), pool.Name, errors.New("the object has been modified"))
+			}
+			return c.SubResource(subresource).Patch(ctx, object, patch, options...)
+		},
+	})
+	return lost
+}
+
+var reducedNativeTelemetryEnv = map[string]string{
+	"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "http://traces.otel.svc.cluster.local:4318/v1/traces",
+	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://metrics.otel.svc.cluster.local:4318/v1/metrics",
+	"OTEL_EXPORTER_OTLP_PROTOCOL":         "http/protobuf",
+	"OTEL_EXPORTER_OTLP_TRACES_INSECURE":  "true",
+	"OTEL_EXPORTER_OTLP_METRICS_INSECURE": "false",
+}
+
+func assertTelemetryReady(t *testing.T, pool corev1alpha1.RuntimePool, status metav1.ConditionStatus, reason string) {
+	t.Helper()
+	condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionTelemetryReady)
+	if status == "" {
+		if condition != nil {
+			t.Fatalf("TelemetryReady = %+v, want none", condition)
+		}
+		return
+	}
+	if condition == nil || condition.Status != status || condition.Reason != reason || condition.Message == "" {
+		t.Fatalf("TelemetryReady = %+v, want %s/%s", condition, status, reason)
+	}
+}
+
+func TestExternalRuntimePoolTelemetryReadySurvivesLostPublishStatusWrite(t *testing.T) {
+	for name, test := range map[string]struct {
+		env    map[string]string
+		status metav1.ConditionStatus
+		reason string
+	}{
+		"every signal projected": {
+			env:    map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector.otel.svc.cluster.local:4317", "OTEL_EXPORTER_OTLP_INSECURE": "true"},
+			status: metav1.ConditionTrue, reason: corev1alpha1.RuntimePoolReasonTelemetryProjected,
+		},
+		"metrics reduced to fit": {
+			env:    reducedNativeTelemetryEnv,
+			status: metav1.ConditionFalse, reason: corev1alpha1.RuntimePoolReasonNativeEnvironmentLimit,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for key, value := range test.env {
+				t.Setenv(key, value)
+			}
+			f := newExternalRuntimePoolFixture(t)
+			f.r.EnableTelemetry, f.r.TelemetryCollectorEgress = true, true
+			f.advertiseNativeProcess(t)
+			f.advertiseSubstrateV1Backend(t)
+			lost := f.loseNextPublishStatusWrite()
+			routeRuntimeFixture(t, f, nil)
+			pool := runtimePoolTestGetPool(t, f.r, f.pool)
+			if *lost != 1 {
+				t.Fatalf("lost %d publishing status writes, want 1", *lost)
+			}
+			assertTelemetryReady(t, pool, "", "")
+			w := f.currentWorkspace(t)
+			if err := f.r.bindExternalRuntimeInstanceEvidence(t.Context(), &pool, w); err != nil {
+				t.Fatal(err)
+			}
+			attested, err := f.r.attestExternalWorkspaceStartup(t.Context(), w.Spec.Workload, w.Status.Allocation.Startup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.supervisor.probe = runtimePoolValidProbe(&pool, attested, "routed-boot", false)
+			for range 3 {
+				runtimePoolReconcile(t, f.r, f.pool)
+			}
+			pool = runtimePoolTestGetPool(t, f.r, f.pool)
+			if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing {
+				t.Fatalf("routed runtime did not serve: %s: %s", pool.Status.Lifecycle, pool.Status.Message)
+			}
+			assertTelemetryReady(t, pool, test.status, test.reason)
+		})
+	}
+}
+
+func TestExternalRuntimePoolRepublishRederivesTelemetryReady(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.otel.svc.cluster.local:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+	for name, test := range map[string]struct {
+		change func(*testing.T, *externalRuntimePoolFixture)
+		status metav1.ConditionStatus
+		reason string
+	}{
+		"telemetry disabled": {change: func(_ *testing.T, f *externalRuntimePoolFixture) { f.r.EnableTelemetry = false }},
+		"metrics reduced to fit": {
+			change: func(t *testing.T, _ *externalRuntimePoolFixture) {
+				t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+				t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "")
+				for key, value := range reducedNativeTelemetryEnv {
+					t.Setenv(key, value)
+				}
+			},
+			status: metav1.ConditionFalse, reason: corev1alpha1.RuntimePoolReasonNativeEnvironmentLimit,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExternalRuntimePoolFixture(t)
+			f.r.EnableTelemetry = true
+			f.advertiseNativeProcess(t)
+			w := f.publish(t)
+			assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), metav1.ConditionTrue, corev1alpha1.RuntimePoolReasonTelemetryProjected)
+			identity := workspacev1alpha1.InstanceIdentity{AllocationID: "first-allocation", InstanceID: "first-instance", RequestRevision: w.Spec.Workload.Revision}
+			w.Status.Allocation = &workspacev1alpha1.AllocationObservation{Sequence: w.Spec.Workload.Sequence, Key: w.Spec.Workload.Key, Identity: identity, State: workspacev1alpha1.AllocationStopped}
+			w.Status.ObservedGeneration = w.Generation
+			if err := f.r.Status().Update(t.Context(), w); err != nil {
+				t.Fatal(err)
+			}
+			test.change(t, f)
+			lost := f.loseNextPublishStatusWrite()
+			for range 6 {
+				runtimePoolReconcile(t, f.r, f.pool)
+				if w = f.currentWorkspace(t); w.Spec.Workload.Sequence == 2 {
+					break
+				}
+			}
+			if w.Spec.Workload.Sequence != 2 || *lost != 1 {
+				t.Fatalf("republished sequence %d, lost %d publishing status writes; want 2 and 1", w.Spec.Workload.Sequence, *lost)
+			}
+			assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), metav1.ConditionTrue, corev1alpha1.RuntimePoolReasonTelemetryProjected)
+			runtimePoolReconcile(t, f.r, f.pool)
+			assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), test.status, test.reason)
+		})
+	}
+}
+
+func TestExternalRuntimePoolKeepsTelemetryReadyAcrossConfigurationChange(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.otel.svc.cluster.local:4317")
+	f := newExternalRuntimePoolFixture(t)
+	f.r.EnableTelemetry = true
+	f.advertiseNativeProcess(t)
+	f.publish(t)
+	assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), metav1.ConditionTrue, corev1alpha1.RuntimePoolReasonTelemetryProjected)
+	f.r.EnableTelemetry = false
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Status.Message == "public workload request published; waiting for provider materialization" {
+		t.Fatal("reconcile did not recompute status after publication")
+	}
+	assertTelemetryReady(t, pool, metav1.ConditionTrue, corev1alpha1.RuntimePoolReasonTelemetryProjected)
+}
+
+func TestExternalRuntimePoolTelemetryReadyFollowsConfiguredSignalsForUnchangedProjection(t *testing.T) {
+	for key, value := range reducedNativeTelemetryEnv {
+		t.Setenv(key, value)
+	}
+	f := newExternalRuntimePoolFixture(t)
+	f.r.EnableTelemetry = true
+	f.advertiseNativeProcess(t)
+	before := f.publish(t).Spec.Workload.Revision
+	assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonNativeEnvironmentLimit)
+	t.Setenv(runtimePoolMetricsExporterEnv, "none")
+	runtimePoolReconcile(t, f.r, f.pool)
+	if f.currentWorkspace(t).Spec.Workload.Revision != before {
+		t.Fatal("configuration change republished the request")
+	}
+	assertTelemetryReady(t, runtimePoolTestGetPool(t, f.r, f.pool), metav1.ConditionTrue, corev1alpha1.RuntimePoolReasonTelemetryProjected)
+}
+
 func TestRuntimePoolNativeProcessTemplateOmitsOnlyEmptyModelLimits(t *testing.T) {
 	template := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "runtime", Env: []corev1.EnvVar{
 		{Name: "ORKA_ACP_MODEL_CONTEXT_LIMIT", Value: ""},

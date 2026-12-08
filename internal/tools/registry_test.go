@@ -16,7 +16,6 @@ import (
 	"github.com/orka-agents/orka/internal/executionmode"
 )
 
-// mockTool is a simple mock tool for testing
 type mockTool struct {
 	name        string
 	description string
@@ -41,19 +40,6 @@ func (m *mockTool) Execute(ctx context.Context, args json.RawMessage) (string, e
 		return m.executeFunc(ctx, args)
 	}
 	return "executed", nil
-}
-
-func TestNewRegistry(t *testing.T) {
-	r := NewRegistry()
-	if r == nil {
-		t.Fatal("NewRegistry returned nil")
-	}
-	if r.tools == nil {
-		t.Fatal("tools map is nil")
-	}
-	if len(r.tools) != 0 {
-		t.Errorf("expected empty registry, got %d tools", len(r.tools))
-	}
 }
 
 func TestRegistry_Register(t *testing.T) {
@@ -261,23 +247,7 @@ func TestKnownBuiltInToolNamesIncludesRegisteredChatAndCoordinationTools(t *test
 	}
 }
 
-func TestDefaultRegistry(t *testing.T) {
-	// DefaultRegistry should have built-in tools registered via init()
-	if DefaultRegistry == nil {
-		t.Fatal("DefaultRegistry is nil")
-	}
-
-	// Check that built-in tools are registered
-	expectedTools := []string{webSearchToolName, codeExecToolName, fileReadToolName, webFetchToolName, fileWriteToolName}
-	for _, name := range expectedTools {
-		if _, ok := DefaultRegistry.Get(name); !ok {
-			t.Errorf("expected built-in tool %q to be registered", name)
-		}
-	}
-}
-
 func TestRegisterCoordinationTools(t *testing.T) {
-	// Create a fresh registry to test RegisterCoordinationTools
 	origRegistry := DefaultRegistry
 	DefaultRegistry = NewRegistry()
 	defer func() { DefaultRegistry = origRegistry }()

@@ -17,8 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// PreparedSubmissionID is deterministic for the exact accepted preparation Task.
-// It does not authorize creation of another workload after that identity is lost.
 func PreparedSubmissionID(taskUID, inputDigest string) string {
 	return "vr-" + strings.TrimPrefix(pv.Digest([]byte(taskUID+"\x00"+inputDigest)), "sha256:")[:32]
 }
@@ -28,8 +26,6 @@ func PreparedTaskNames(taskUID, inputDigest string) (original, patched string) {
 	return "pv-" + suffix + "-original", "pv-" + suffix + "-patched"
 }
 
-// SubmitPrepared accepts only a supervisor-produced public-source manifest.
-// Repeated handoff recovers the same durable submission, never another attempt.
 func (s *Service) SubmitPrepared(ctx context.Context, task *corev1alpha1.Task, input pv.PreparationInput, report pv.PreparationReport) (*pv.KubernetesSubmission, error) {
 	if s == nil || !s.config.Enabled || task == nil || task.UID == "" || task.Namespace != s.config.Namespace ||
 		task.Namespace != input.Namespace || string(task.UID) != input.TaskUID || pv.ValidatePreparationReport(input, report) != nil ||
@@ -144,8 +140,6 @@ func (s *Service) reservePreparedTask(ctx context.Context, submission *pv.Kubern
 	if !preparedSubmission(submission) {
 		return nil
 	}
-	// The marker is written before admission. After an uncertain outcome or
-	// deletion, absence is not permission to launch the same work again.
 	marker := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name + "-intent", Namespace: submission.Namespace,
 		OwnerReferences: []metav1.OwnerReference{preparationOwner(submission)}},
 		Immutable: new(true), Data: map[string]string{"request": submission.RequestID}}

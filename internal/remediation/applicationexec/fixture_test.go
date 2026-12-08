@@ -38,9 +38,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// Protocol fixtures exercise real binding, lifecycle, SQLite evidence validation
-// and sealing. These fake API/worker reports are not runtime qualification; the
-// deployed worker and network/storage boundary require separate live proof.
 type fixture struct {
 	t          *testing.T
 	backend    *Backend

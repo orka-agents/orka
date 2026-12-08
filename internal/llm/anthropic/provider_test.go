@@ -18,6 +18,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/orka-agents/orka/internal/llm"
+	"github.com/orka-agents/orka/internal/llm/anthropic/anthropictest"
 	"github.com/orka-agents/orka/internal/tracing/genai"
 )
 
@@ -101,7 +102,6 @@ func TestNewProvider_APIKeyRequired(t *testing.T) {
 }
 
 func TestProvider_Implements_Interface(t *testing.T) {
-	// Verify that Provider implements llm.Provider at compile time
 	var _ llm.Provider = (*Provider)(nil)
 }
 
@@ -296,7 +296,6 @@ func TestBuildRequestParams(t *testing.T) {
 			Messages:    []llm.Message{{Role: "user", Content: "hi"}},
 		}
 		params := buildRequestParams(req)
-		// Temperature should be set (non-zero value)
 		_ = params
 	})
 
@@ -365,8 +364,7 @@ func TestComplete_ServerError(t *testing.T) {
 
 func TestComplete_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{
+		_ = anthropictest.WriteMessage(w, `{
 			"id": "msg_123",
 			"type": "message",
 			"role": "assistant",
@@ -374,7 +372,7 @@ func TestComplete_Success(t *testing.T) {
 			"content": [{"type": "text", "text": "Hello there!"}],
 			"stop_reason": "end_turn",
 			"usage": {"input_tokens": 10, "output_tokens": 5}
-		}`) //nolint:errcheck
+		}`)
 	}))
 	defer server.Close()
 
@@ -406,8 +404,7 @@ func TestComplete_Success(t *testing.T) {
 
 func TestComplete_WithToolUse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{
+		_ = anthropictest.WriteMessage(w, `{
 			"id": "msg_456",
 			"type": "message",
 			"role": "assistant",
@@ -418,7 +415,7 @@ func TestComplete_WithToolUse(t *testing.T) {
 			],
 			"stop_reason": "tool_use",
 			"usage": {"input_tokens": 20, "output_tokens": 15}
-		}`) //nolint:errcheck
+		}`)
 	}))
 	defer server.Close()
 
@@ -486,7 +483,6 @@ func TestStream_ServerError(t *testing.T) {
 	}
 }
 
-// unmarshalStreamEvent is a test helper that unmarshals JSON into a MessageStreamEventUnion.
 func unmarshalStreamEvent(t *testing.T, raw string) anthropic.MessageStreamEventUnion {
 	t.Helper()
 	var event anthropic.MessageStreamEventUnion
@@ -727,7 +723,6 @@ func TestHandleStreamEvent_MessageDelta_EndTurn(t *testing.T) {
 }
 
 func TestHandleStreamEvent_MessageDelta_ToolUseInferred(t *testing.T) {
-	// When hasToolCalls is true and stopReason is empty, should infer testStopReasonToolUse
 	event := unmarshalStreamEvent(t,
 		`{"type":"message_delta","delta":{"stop_reason":"","stop_sequence":""},"usage":{"output_tokens":10}}`)
 
@@ -762,7 +757,6 @@ func TestHandleStreamEvent_MessageStop(t *testing.T) {
 
 	handleStreamEvent(event, send, &tc, &toolCallArgs, &hasToolCalls, &streamUsageState{})
 
-	// MessageStopEvent is a no-op
 	if len(chunks) != 0 {
 		t.Error("no chunk should be sent on message_stop")
 	}
@@ -913,8 +907,6 @@ func TestStream_ToolUse(t *testing.T) {
 }
 
 func TestInitRegistersProvider(t *testing.T) {
-	// The init() function registers the anthropic provider factory.
-	// Exercise the factory via llm.NewProvider.
 	provider, err := llm.NewProvider(testProviderAnthropic, llm.ProviderConfig{APIKey: "test-key"})
 	if err != nil {
 		t.Fatalf("llm.NewProvider(anthropic) error = %v", err)
@@ -924,8 +916,6 @@ func TestInitRegistersProvider(t *testing.T) {
 	}
 }
 
-// withoutCacheControl is v as JSON with every cache_control removed: the
-// prompt the cache matches on, without the breakpoints that move each step.
 func withoutCacheControl(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)
@@ -1028,8 +1018,6 @@ func TestBuildRequestParamsMarksPromptCache(t *testing.T) {
 	})
 }
 
-// TestBuildRequestParamsKeepsPromptPrefix checks that the next tool-loop step
-// sends the step before it unchanged, so the prefix cache can match it.
 func TestBuildRequestParamsKeepsPromptPrefix(t *testing.T) {
 	step := toolLoopRequest()
 	next := toolLoopRequest()
@@ -1056,8 +1044,7 @@ func TestComplete_SendsPromptCacheControl(t *testing.T) {
 	var body []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-3","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`) //nolint:errcheck
+		_ = anthropictest.WriteMessage(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-3","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 	}))
 	defer server.Close()
 

@@ -48,8 +48,6 @@ func applicationReservedEnvironment(name string) bool {
 	}, name)
 }
 
-// ApplicationSubjectEnvironmentVariables never expands ambient environment or
-// model-provided values. The only supported value is the exact owned namespace.
 func ApplicationSubjectEnvironmentVariables(policy *ApplicationPolicy, namespace string) ([]string, error) {
 	if !applicationName(namespace) {
 		return nil, ErrBinding

@@ -9,7 +9,6 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// The default derives from the release namespace (staticChartTestNamespace).
 const taskWebhookSigningTestNamespace = "orka-test-task-webhook-signing"
 
 func renderedControllerDeployment(t *testing.T, args ...string) appsv1.Deployment {
@@ -23,6 +22,7 @@ func renderedControllerDeployment(t *testing.T, args ...string) appsv1.Deploymen
 }
 
 func TestStaticChartTaskWebhookSigningKeyLivesInItsOwnNamespace(t *testing.T) {
+	t.Parallel()
 	deployment := renderedControllerDeployment(t)
 	args := deployment.Spec.Template.Spec.Containers[0].Args
 	for _, want := range []string{
@@ -52,9 +52,8 @@ func TestStaticChartTaskWebhookSigningKeyLivesInItsOwnNamespace(t *testing.T) {
 	}
 }
 
-// Only the controller may touch Secrets in the signing namespace, whatever the
-// AI worker profile: no worker, client or proxy binding reaches the key.
 func TestStaticChartOnlyTheControllerReachesTheTaskWebhookSigningKey(t *testing.T) {
+	t.Parallel()
 	for _, profile := range []string{"default", "restricted"} {
 		t.Run(profile, func(t *testing.T) {
 			values := make([]string, 0, 4)
@@ -126,6 +125,7 @@ func grantsSecrets(role workerRBACDocument) bool {
 }
 
 func TestStaticChartTaskWebhookSigningRendersFromReusedValues(t *testing.T) {
+	t.Parallel()
 	args := renderedControllerDeployment(t, "--set", "controller.taskWebhooks=null").Spec.Template.Spec.Containers[0].Args
 	if !containsString(args, "--task-webhook-signing-namespace="+taskWebhookSigningTestNamespace) {
 		t.Fatalf("a release without controller.taskWebhooks must default the signing namespace:\n%s",
@@ -134,6 +134,7 @@ func TestStaticChartTaskWebhookSigningRendersFromReusedValues(t *testing.T) {
 }
 
 func TestStaticChartRejectsTaskWebhookSigningBesideTasks(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -203,9 +204,8 @@ func TestStaticChartRejectsTaskWebhookSigningBesideTasks(t *testing.T) {
 	}
 }
 
-// Each release owns its signing namespace, so a second release elsewhere in
-// the cluster does not collide with the first on Helm ownership.
 func TestStaticChartTaskWebhookSigningNamespaceIsPerRelease(t *testing.T) {
+	t.Parallel()
 	namespaces := map[string]string{}
 	for _, release := range []struct{ name, namespace string }{
 		{"orka", "orka-system"},
@@ -234,9 +234,8 @@ func TestStaticChartTaskWebhookSigningNamespaceIsPerRelease(t *testing.T) {
 	}
 }
 
-// OutboundAccessPolicies refuse ServiceAccounts with the platform marker as
-// token sources, so every account the chart creates must carry it.
 func TestStaticChartServiceAccountsCarryPlatformIdentity(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--set", "client.create=true")
 	var count int
 	for document := range strings.SplitSeq(rendered, "\n---") {

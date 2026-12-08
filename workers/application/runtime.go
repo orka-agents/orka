@@ -95,8 +95,6 @@ func measureQualifiedRuntime(
 	}
 	report.GuestPIDSoft, report.GuestPIDHard, report.PIDsMax = processes.Cur, processes.Max, processes.Max
 	report.PIDLimitSource = "guest-rlimit-nproc"
-	// No virtual memsw/pids display is treated as enforcement. No-swap is an
-	// explicitly attributed, independently qualified native ancestor property.
 	report.SwapMax, report.SwapLimitSource = config.Qualification.NativeSwapMax, config.Qualification.NativeSwapSource
 	report.RuntimeProfile = config.Qualification.Profile
 	report.RuntimeQualificationDigest, err = pv.ApplicationRuntimeQualificationDigest(config.Qualification)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestTaskJobRevocationSerializesAcrossConnections(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "authority.db")
 	db, err := NewDB(path)
 	require.NoError(t, err)
@@ -43,6 +44,7 @@ func TestTaskJobRevocationSerializesAcrossConnections(t *testing.T) {
 }
 
 func TestTaskJobRevocationCleanupFencesAccess(t *testing.T) {
+	t.Parallel()
 	for _, taskName := range []string{"task", ""} {
 		t.Run("fence="+taskName, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cleanup.db")
@@ -82,6 +84,7 @@ func TestTaskJobRevocationCleanupFencesAccess(t *testing.T) {
 }
 
 func TestTaskFinalizationReclaimsGenerationRows(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	client := orkaClient(t, s)
 	require.NoError(t, client.WithAuthorizedTaskDataAccess(t.Context(), "ns", "active", allowTaskData, accessNothing))
@@ -99,6 +102,7 @@ func TestTaskFinalizationReclaimsGenerationRows(t *testing.T) {
 }
 
 func TestTaskGenerationReclamationDoesNotReuseAnAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, registered := range []bool{false, true} {
 		for _, reused := range []bool{false, true} {
 			t.Run("registered="+strconv.FormatBool(registered)+"/reused="+strconv.FormatBool(reused), func(t *testing.T) {
@@ -114,8 +118,6 @@ func TestTaskGenerationReclamationDoesNotReuseAnAuthorization(t *testing.T) {
 						return nil, err
 					}
 					if reused {
-						// A new incarnation re-registers the same name before the old
-						// request reaches its data access.
 						return nil, client.WithAuthorizedTaskDataAccess(ctx, "ns", "task", allowTaskData, accessNothing)
 					}
 					return nil, nil

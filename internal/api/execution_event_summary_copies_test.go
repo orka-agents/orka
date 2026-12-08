@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutionEventPrefixedSummaryUsesPublishedCopies(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		prefix := "notice: "
 		switch kind {
@@ -98,6 +99,7 @@ func TestExecutionEventPrefixedSummaryUsesPublishedCopies(t *testing.T) {
 }
 
 func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, code, publicCode, prefix string }{
 		{name: "normalized", code: "note\tcode", publicCode: "note\tcode", prefix: "note code: "},
 		{name: "url-removed", code: "?discard=1", prefix: ": "},
@@ -134,12 +136,11 @@ func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
 }
 
 func TestExecutionEventHistoryRedactsCodeAndMessageTogether(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			journal, state := newModelHistoryJournal(t, "")
 			appendMarkerWhitespaceUpdate(t, state, markerWhitespaceToolEvent(1, "Inspect", "pwd"), true)
-			// A shorter masked code would expose the normalized pa tail if the
-			// history check masked only code rather than both logical fields.
 			code := "=fixture-value. " + strings.Repeat("x", 40)
 			message := strings.Repeat("x", 4069) + "pa\u00a0"
 			for _, wantNew := range []bool{true, false} {
@@ -174,6 +175,7 @@ func TestExecutionEventHistoryRedactsCodeAndMessageTogether(t *testing.T) {
 }
 
 func TestExecutionEventSummaryChecksHistoryAndCurrentCopies(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		for _, source := range []string{"history", "current"} {
 			t.Run(kind+"/"+source, func(t *testing.T) {
@@ -189,8 +191,6 @@ func TestExecutionEventSummaryChecksHistoryAndCurrentCopies(t *testing.T) {
 					sequence++
 					firstRow++
 				} else {
-					// Only the normalized summary ends in pa; it must be checked
-					// against the other actual copy of this same message.
 					message = "ssword=fixture-value. " + message
 				}
 				for _, wantNew := range []bool{true, false} {
@@ -210,6 +210,7 @@ func TestExecutionEventSummaryChecksHistoryAndCurrentCopies(t *testing.T) {
 }
 
 func TestExecutionEventPlanPrefixSurvivesHistoryRedaction(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, "")
 	appendMarkerWhitespaceUpdate(t, state, markerWhitespaceToolEvent(1, "Inspect", "pwd"), true)
 	event := modelHistoryEvent(2)
@@ -248,6 +249,7 @@ func TestExecutionEventPlanPrefixSurvivesHistoryRedaction(t *testing.T) {
 }
 
 func TestExecutionEventSummaryCopiesSurviveReplay(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		t.Run(kind, func(t *testing.T) {
 			journal, state := newModelHistoryJournal(t, "")
@@ -283,7 +285,6 @@ func TestExecutionEventSummaryCopiesSurviveReplay(t *testing.T) {
 			} else if content.Message != "s" || first.ContentText != "" {
 				t.Fatal("failure must publish raw JSON message plus summary, not contentText")
 			}
-			// One source copy cannot supply both s characters in password.
 			event := markerWhitespaceToolEvent(sequence+1, "pa", "")
 			event.Update.ToolCall.Kind = "word=fixture-value"
 			appendMarkerWhitespaceUpdate(t, state, event, true)

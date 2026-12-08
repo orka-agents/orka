@@ -17,20 +17,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListAgentsTool_Name(t *testing.T) {
-	tool := &ListAgentsTool{}
-	if got := tool.Name(); got != listAgentsToolName {
-		t.Errorf("Name() = %q, want %q", got, listAgentsToolName)
-	}
-}
-
-func TestListAgentsTool_Description(t *testing.T) {
-	tool := &ListAgentsTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestListAgentsTool_Parameters(t *testing.T) {
 	tool := &ListAgentsTool{}
 	params := tool.Parameters()
@@ -224,7 +210,6 @@ func TestListAgentsTool_Execute(t *testing.T) {
 				t.Errorf("got %d agents, want %d", len(data), tt.wantCount)
 			}
 
-			// Verify specific fields for single agent test
 			if tt.name == "single agent with model and tools" && len(data) > 0 {
 				agent := data[0].(map[string]any)
 				if agent[nameField] != "coder-agent" {
@@ -258,7 +243,6 @@ func TestListAgentsTool_Execute(t *testing.T) {
 				}
 			}
 
-			// Verify runtime field
 			if tt.name == "agent with runtime" {
 				byName := map[string]map[string]any{}
 				for _, item := range data {

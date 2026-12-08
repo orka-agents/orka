@@ -455,7 +455,6 @@ func TestRemediationRequestEncodedBoundaries(t *testing.T) {
 	request.Report = json.RawMessage(`{"title":"Synthetic","problem":"` + strings.Repeat("<", maxRemediationReportBytes-len(emptyReport)) + `"}`)
 	body := remediationRequestJSON(t, request)
 	require.LessOrEqual(t, len(body), maxRemediationRequestBytes)
-	// JSON escaping counts toward the report wire limit, not just decoded text.
 	_, err := decodeRemediationRequest([]byte(body))
 	require.ErrorIs(t, err, contract.ErrInvalid)
 	request.Report = json.RawMessage(`{"title":"Synthetic","problem":"` + strings.Repeat("x", maxRemediationReportBytes-len(emptyReport)) + `"}`)

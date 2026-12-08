@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryMonitorPauseScopeRejectionSettlesCompletedImplementation(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"include", "exclude"} {
 		for _, failure := range []string{"", "job", "action", "command", "item"} {
 			t.Run(policy+"/"+failure, func(t *testing.T) {
@@ -34,8 +35,6 @@ func TestRepositoryMonitorPauseScopeRejectionSettlesCompletedImplementation(t *t
 					t.Fatal(err)
 				}
 				f.monitor = &current
-				// Policy changes do not change the issue digest. While pause is
-				// present, the completed result and its active budget stay parked.
 				f.inventory(t, "policy-while-paused")
 				parked := f.item(t)
 				if parked.WorkflowPhase != repositoryMonitorIssuePhasePaused || parked.SnapshotDigest != original.SnapshotDigest || parked.LastActionID != original.LastActionID {

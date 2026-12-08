@@ -31,6 +31,7 @@ func usageGitHubPR(number int64) map[string]any {
 }
 
 func TestUsageGitHubReadinessAndVerifiedIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, key      string
 		value          any
@@ -80,6 +81,7 @@ func TestUsageGitHubReadinessAndVerifiedIdentity(t *testing.T) {
 }
 
 func TestUsageCreatedPullRequestValidatesCanonicalRepositoryIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, url string
 		valid     bool
@@ -141,6 +143,7 @@ func (s *failUsagePRLinkStore) LinkUsagePullRequest(ctx context.Context, link st
 }
 
 func TestUsagePullRequestOriginSurvivesLinkWriteFailure(t *testing.T) {
+	t.Parallel()
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprint("existing=", existing), func(t *testing.T) {
 			backend := setupControllerSQLiteStore(t)
@@ -212,6 +215,7 @@ func TestUsagePullRequestOriginSurvivesLinkWriteFailure(t *testing.T) {
 }
 
 func TestUsageGitHubRefreshIsBoundedAndContinuesAfterTasks(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -235,7 +239,6 @@ func TestUsageGitHubRefreshIsBoundedAndContinuesAfterTasks(t *testing.T) {
 	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace, monitor, secret).Build(), Store: backend, GitHubAPIBaseURL: server.URL, HTTPClient: server.Client()}
 	work, err := r.prepareMonitorUsageWork(t.Context(), monitor, "org/repo", "issue", 1)
 	require.NoError(t, err)
-	// No Task needs to survive for the retained publication links to refresh.
 	for number := int64(1); number <= 25; number++ {
 		require.NoError(t, backend.LinkUsagePullRequest(t.Context(), store.UsagePRLink{Namespace: monitor.Namespace, WorkID: work, Repository: "org/repo", Number: number, Origin: store.UsagePRCreated, EvidenceID: "publication"}))
 	}
@@ -257,6 +260,7 @@ func TestUsageGitHubRefreshIsBoundedAndContinuesAfterTasks(t *testing.T) {
 }
 
 func TestUsageOutcomeTimerOnlyWhileLinksNeedRefresh(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, state string
 		refresh     bool
@@ -345,6 +349,7 @@ func TestUsageOutcomeTimerOnlyWhileLinksNeedRefresh(t *testing.T) {
 }
 
 func TestUsageDelegationInheritsVerifiedWorkAndSession(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "monitor", Namespace: "team", UID: "monitor-uid"}}
 	scheme := runtime.NewScheme()
@@ -382,6 +387,7 @@ func TestUsageDelegationInheritsVerifiedWorkAndSession(t *testing.T) {
 }
 
 func TestUsageRetentionRejectsStaleObjectsAfterNamespaceRecreation(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))

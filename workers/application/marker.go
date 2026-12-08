@@ -107,8 +107,6 @@ func serveMarker(ctx context.Context, port int, marker []byte) error {
 			if connection.SetDeadline(time.Now().Add(5*time.Second)) != nil {
 				return
 			}
-			// The EOF-terminated marker is only network traffic to the subject or
-			// protected observer; no raw marker is ever written to Pod logs.
 			_, _ = connection.Write(append(append([]byte{}, marker...), '\n'))
 		})
 	}

@@ -13,7 +13,7 @@ values are in [Configuration](configuration.md), and HTTP endpoints are in the
 | --- | --- | --- |
 | [Task](#task) | `core.orka.ai` | One unit of work: a container command, a native AI prompt, or a coding-agent session. |
 | [Agent](#agent) | `core.orka.ai` | Reusable configuration: model, prompt, tools, skills, coordination, and optionally a [runtime](#agent-with-runtime). |
-| [Provider](#provider) | `core.orka.ai` | A model backend and the Secret that holds its API key. |
+| [Provider](#provider) | `core.orka.ai` | A model backend and how Orka authenticates to it: an API key Secret or an Entra identity. |
 | [Skill](#skill) | `core.orka.ai` | Reusable instructions injected into an Agent's system prompt. |
 | [Tool](#tool) | `core.orka.ai` | A custom tool backed by an HTTP endpoint or an MCP server. |
 | [OutboundAccessPolicy](#outboundaccesspolicy) | `core.orka.ai` | How Tools reach an external API without handing agents the credential. |
@@ -234,7 +234,6 @@ spec:
     nodeSelector:
       sandbox-runtime: kata
   model:
-    temperature: 0.7
     maxTokens: 4096
   systemPrompt:
     inline: "You are a research specialist..."
@@ -258,7 +257,7 @@ spec:
 | Field | Description |
 | --- | --- |
 | `providerRef` | The [Provider](#provider) for a native Agent. Mutually exclusive with `runtime`. |
-| `model` | `name` (optional when the Provider sets `defaultModel`), `temperature` (0–2), `maxTokens`, `contextWindow`, and [`fallbacks`](#model-fallbacks). |
+| `model` | `name` (optional when the Provider sets `defaultModel`), `temperature` (0–2; an `anthropic` Provider doesn't send it to Claude Opus 4.7 and later models, which reject it), `maxTokens` (when unset, the Provider chooses: `anthropic` sends 64,000 to Claude 4.5 and later models and 4,096 to others, and `openai` and `azure-openai` send no limit, so the model's maximum applies), `contextWindow`, and [`fallbacks`](#model-fallbacks). |
 | `systemPrompt` | `inline` text, or `configMapRef` to read it from a ConfigMap key. |
 | `tools` | Native Agents only. Tools the Agent may call: [built-in tools](built-in-tools.md) and custom [Tool](#tool) resources by name. An entry with `enabled: false` is skipped. Runtime Agents use `runtime.defaultAllowedTools` instead. |
 | `skills` | Native Agents only. [Skills](#skill) whose content is added to the system prompt. |
@@ -279,7 +278,7 @@ spec:
 | `maxIterations` | int32 | `0` | Limits the number of autonomous loop iterations. Only used when `autonomous` is true. `0` means unlimited |
 | `approvalRequiredTools` | list | `[]` | Custom Tool CRD names that require human approval before execution in enabled autonomous coordination mode. Built-in tools, including `request_approval`, are rejected |
 | `allowedAgents` | list | `[]` | List of agent names this agent is allowed to delegate to |
-| `maxConcurrentChildren` | int32 | `5` | Maximum number of concurrent child tasks |
+| `maxConcurrentChildren` | int32 | `5` | Maximum number of concurrent child tasks (values above 4096 admit 4096) |
 | `maxDepth` | int32 | `3` | Maximum delegation depth |
 
 Enabling coordination adds Orka's coordination, memory, GitHub pull request, agent
@@ -362,7 +361,7 @@ spec:
 | `runtime.defaultMaxTurns` | Default turn limit per Task, 1–1000. |
 | `runtime.defaultAllowedTools` | Tools the CLI may use by default, such as `Read`, `Grep`, `Glob`, `Edit`, and `Bash`. |
 | `runtime.defaultAllowBash` | Whether shell use is allowed by default. Defaults to `true`. Codex requires `true`. |
-| `runtime.defaultReasoningEffort` | `none`, `low`, `medium`, `high`, `xhigh`, or `max`. Runtimes reject values they do not support: `none` is Codex-only and `max` is Claude-only. |
+| `runtime.defaultReasoningEffort` | `none`, `low`, `medium`, `high`, `xhigh`, or `max`. Only Codex accepts `none`. Codex and Claude accept `max` on compatible models. Orka forwards an explicit Codex `max` unchanged; support depends on the client, model, and provider. Omit the field to use the runtime default. |
 | `runtime.runtimeRef` | Selects an external [AgentRuntime](../guides/bring-your-own-agent-runtime.md) instead of a built-in type. |
 | `runtime.toolboxes` | Built-in types only. Read-only [toolbox](../guides/toolboxes.md) images whose tool folders are added to the agent's `PATH`. |
 | `runtime.skills` | `codex`, `claude`, and `opencode` only. [Agent Skills](../guides/runtime-skills.md) (`name`, digest-pinned `image`, optional `path` under `/skills`) copied into each session's native skills folder. |
@@ -374,6 +373,14 @@ model IDs use literal `provider/model` form, for example `openai/gpt-6-astra`, a
 `spec.model.contextWindow` and `spec.model.maxTokens` are both required positive reviewed
 ceilings, with `contextWindow > maxTokens`. They are part of the immutable runtime
 profile; Orka does not discover or guess them from a mutable model catalog.
+
+`spec.model.toolOutputTokenLimit` (256–32768) caps the tokens of each tool result that
+enters the model context, which the runtime otherwise resends on every later model call.
+Omit it to keep the runtime default. A runtime accepts it only when its supervisor
+advertises `supportsToolOutputTokenLimit` in `/v2/capabilities`; Codex does, and it
+projects the value to its `tool_output_token_limit` setting. Admission rejects an Agent
+that sets the field for a runtime that does not, because a cap that is silently ignored
+is worse than none.
 
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,
@@ -411,13 +418,18 @@ spec:
       - Bash
       - Glob
       - Grep
+    # permissionDecisions: Requester
 ```
 
-[Agent runtimes](../concepts/agent-runtimes.md) explains how these Tasks run.
+[Agent runtimes](../concepts/agent-runtimes.md) explains how these Tasks run. With
+`permissionDecisions: Requester`, the built-in runtime is launched to ask before every shell
+command and file change, and each request the policy would allow waits for the Task's
+requester to decide; see
+[Permission requests from built-in runtimes](../guides/human-approval-v2.md#permission-requests-from-built-in-runtimes).
 
 ## Provider
 
-A model backend and the Secret that holds its API key. Native AI Agents, chat, and the
+A model backend and how Orka authenticates to it. Native AI Agents, chat, and the
 compatibility APIs use Providers. Coding-agent runtimes do not; they reach models through the
 [provider proxy](../operations/provider-proxy.md).
 
@@ -442,7 +454,8 @@ spec:
 | Field | Default | Description |
 | --- | --- | --- |
 | `type` | required | `anthropic`, `openai`, or `azure-openai`. Use `anthropic` or `openai` with a `baseURL` for any compatible endpoint. |
-| `secretRef.name` / `secretRef.key` | key `api-key` | The Secret and key holding the API key. Required, even for an endpoint that ignores it. |
+| `secretRef.name` / `secretRef.key` | key `api-key` | The Secret and key holding the API key. Required unless `auth` is set, even for an endpoint that ignores the key. |
+| `auth.entra.identity` | empty | Keyless authentication with a Microsoft Entra ID workload identity configured on the controller; see [Keyless Azure OpenAI Providers](#keyless-azure-openai-providers). Set exactly one of `secretRef` and `auth`. |
 | `baseURL` | provider default | A custom endpoint, such as a gateway or an in-cluster model server. |
 | `defaultModel` | empty | Model used when the Agent or Task does not name one. |
 | `azure.deploymentName` | required for Azure | The Azure OpenAI deployment. |
@@ -450,6 +463,53 @@ spec:
 
 For `type: openai`, Orka tries the Responses API first and switches to Chat Completions when
 the endpoint does not support it.
+
+### Keyless Azure OpenAI Providers
+
+The [keyless Azure OpenAI guide](../guides/keyless-azure-openai.md) sets this up end to end.
+Where key-based authentication is turned off, or not wanted, an `azure-openai` Provider can name
+an Entra identity instead of a Secret:
+
+```yaml
+apiVersion: core.orka.ai/v1alpha1
+kind: Provider
+metadata:
+  name: azure
+spec:
+  type: azure-openai
+  baseURL: https://example-resource.openai.azure.com
+  auth:
+    entra:
+      identity: models  # configured on the controller
+  azure:
+    deploymentName: gpt-example
+```
+
+A keyless Provider's `baseURL` must be the resource's origin, without a path or query.
+
+The operator configures each identity on the controller with the Helm value
+`controller.providerIdentities` (the `--provider-identities` flag): its tenant and client ID,
+its cloud, the data-plane token scope (`https://ai.azure.com/.default` in the public cloud;
+Azure Government and Azure China need it set), and `allowedEndpoints`, the exact `https`
+origins its tokens may reach. The identity's federated identity credential trusts the
+controller's ServiceAccount; give it a data-plane role, such as Cognitive Services OpenAI User,
+on the model resource.
+
+The controller obtains short-lived tokens with its own projected ServiceAccount token, caches
+them for at most five minutes, and attaches them only to requests it sends to an allowed
+origin, never following a redirect. No key or token is stored in a Secret or mounted into a
+Pod. The `CredentialReady` condition reports whether the identity can obtain a token; it is
+checked when the Provider changes and hourly after that.
+
+Keyless Providers serve chat, the compatibility APIs, and `type: ai` Tasks, as their
+Provider or a fallback. The AI worker gets no token: the Job records which Provider each
+keyless slot was built for, and the worker sends its model requests to the controller with
+its own ServiceAccount token. The controller relays only Azure OpenAI chat completions and
+Responses requests, and only while the Task is running, its Job is the one it was built
+for, and the Provider is the same Ready keyless Provider; any other request is refused.
+Other Task types and read-only AI Tasks, whose workers have no ServiceAccount token, fail
+with a clear message. The REST API cannot set or change `auth`; manage keyless Providers
+with Kubernetes RBAC.
 
 ## Skill
 
@@ -881,7 +941,7 @@ spec:
 | `readCredentialRef` | LocalObjectReference | No | Source clone/read Secret, used only by the clean-room workspace boundary. |
 | `publicationReadCredentialRef` | LocalObjectReference | For write workflows | Target-repository read Secret used only for publication preflight and independent verification. |
 | `publicationCredentialRef` | LocalObjectReference | For write workflows | Target-repository write Secret used only for the exact compare-and-swap branch push. |
-| `forgeCredentialRef` | LocalObjectReference | For write workflows, label triggers, and review publishing | GitHub API Secret used only for controller-owned forge reads and mutations. The four roles must reference pairwise-distinct Secrets. |
+| `forgeCredentialRef` | LocalObjectReference | For write workflows, label and comment triggers, and review publishing | GitHub API Secret used only for controller-owned forge reads and mutations. The four roles must reference pairwise-distinct Secrets. |
 | `schedule` | string | No | Cron expression for scheduled monitor runs. |
 | `timeZone` | string | No | IANA time zone used by `schedule`. |
 | `suspend` | bool | No | Pauses scheduled monitor runs while preserving the monitor configuration. |
@@ -896,6 +956,10 @@ spec:
 | `triggers.github.labels.consumeCommandLabels` | bool | No | Remove an accepted command label after durable intake. |
 | `triggers.github.labels.requireActorPermission` | string | No | Minimum GitHub permission of the person applying a command label: `write` (default), `maintain`, or `admin`. |
 | `triggers.github.labels.issues.implement` | string | No | Label that starts the issue workflow. Defaults to `orka:implement`. |
+| `triggers.github.comments.enabled` | bool | No | Accept issue and pull request comment commands from signed GitHub webhooks. Requires `forgeCredentialRef`. Pull request comments can start only `ask`, and only when pull request monitoring is enabled. |
+| `triggers.github.comments.prefix` | string | When comments are enabled | First word of a command comment, such as `/orka`. Matched case-insensitively. |
+| `triggers.github.comments.requireActorPermission` | string | No | Minimum GitHub permission of the comment author for every comment command: `write`, `maintain` (default), or `admin`. |
+| `triggers.github.comments.commands` | list | No | Command words (`name`) and the intents they start (`intent`: `ask`, `triage`, `research`, `plan`, `implement`, `decompose`, `stop`, or `resume`). When empty, each intent is its own word; `ask` needs `agents.researcher`. |
 | `agents.reviewer` | AgentReference | When PR monitoring is enabled | Agent for read-only pull request review. It must use a built-in `claude`, `codex`, or `opencode` runtime and omit `spec.secretRef`; the runtime proxy supplies model credentials. |
 | `agents.triager`, `agents.researcher`, `agents.planner` | AgentReference | No | Agents for read-only issue triage, research, and planning. |
 | `agents.implementer` | AgentReference | No | Agent for issue implementation, a write workflow. |
@@ -914,11 +978,15 @@ spec:
 | `repair.includeLabels` | list | No | Limit automatic repair to pull requests with any of these labels. They are also reviewed, and each head is reviewed before it is repaired. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciOnlyLabels` | list | No | Repair only the CI that pull requests with any of these labels broke, without reviewing them. The account that added the label needs the label command permission. Cannot be combined with issue implementation. |
 | `repair.ciEvidence.text` | bool | No | Add CI free text (check run output titles and summaries, annotation titles and messages, commit status descriptions) to `fix_ci` repair prompts, redacted on a best-effort basis. It can expose credentials GitHub does not mask to anyone who can read Tasks in the namespace and to the model provider. Defaults to `false`: evidence is structured only. |
+| `repair.settle.quietPeriod` / `reviewerGrace` / `maxWait` | duration | No | Wait for a pull request head to settle, then repair findings, external threads and broken CI in one round. A head is settled when no push has arrived for `quietPeriod` (default `2m`), every check and commit status has completed, and each `externalComments.allowedBots` login has reviewed it or `reviewerGrace` (default `10m`) has passed; `maxWait` (default `45m`) bounds the whole wait. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off. Commands skip settling. |
 | `review.requireGreenCI` | bool | No | Wait for green CI before selecting a pull request for review. |
-| `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command, except pull requests automatic repair may fix. |
+| `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command or, with `review.requesters`, a re-applied review label, except pull requests automatic repair may fix. |
 | `review.blockingPriority` | string | No | Lowest open finding priority (`P0`–`P3`) that makes the verdict `needs_changes`. Defaults to `P1`. Findings outside a follow-up review's changes block only at `P1` or above. |
 | `review.exhaustive` | bool | No | Repeat a full review on the same head until a pass finds nothing new, at most three passes; only the last pass is published. Follow-up reviews run once. |
 | `review.maxRounds` | int | No | Number of pull request heads in a row that may be reviewed without a passed review. A `needs_changes` review of the head that reaches it becomes `needs_human` with a note asking the author to reconsider the approach, which stops automatic repair of review findings. Reviews of the same head count once. Minimum `1`; unset means no limit. |
+| `review.maxFailedAttempts` | int | No | Number of review attempts in a row that may fail on one pull request head (the review Task failed, was cancelled, or returned no usable result) before Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. A new head or a `review` command starts the count again. Defaults to `3`; `1`–`20`. |
+| `review.failedAttemptBackoff` | duration | No | Delay before retrying the review of a head after its first failed attempt; it doubles after each further failure, with up to 25% jitter that stays within `maxFailedAttemptBackoff`. Defaults to `1m`; positive and at most `168h`. |
+| `review.maxFailedAttemptBackoff` | duration | No | Cap on the delay between failed review attempts on one head. It bounds when a retry becomes due; the retry runs on the first inventory poll or repository event after that. Defaults to `1h`; positive, at most `168h`, and not less than `failedAttemptBackoff` (with the defaults applied to whichever is unset). |
 | `review.event` | string | No | Legacy/default review event value included in review task input. It does not publish to GitHub; use `review.publish.event`. Defaults to `COMMENT`. |
 | `review.publish.enabled` | bool | No | Enables controller-owned GitHub pull request review publishing. Defaults to `false`. |
 | `review.publish.mode` | string | No | `summary_only` or `summary_with_inline_findings`. Inline comments are only attempted for changed RIGHT-side diff lines. |
@@ -932,10 +1000,13 @@ spec:
 | `review.publish.inline.minPriority` | string | No | Lowest priority eligible for inline comments (`P0`-`P3`). Defaults to `P2`; lower-priority findings remain in the summary. |
 | `review.publish.inline.maxComments` | int32 | No | Max inline comments per GitHub review. Defaults to `10`, allowed range `0` to `50`. |
 | `review.staleReviewTTL` | duration | No | Re-review an unchanged head after the previous accepted review is older than this duration. |
+| `review.requesters.codeOwners` | string | No | `Repository` admits accounts named, directly or through a team with an active membership, on any rule of the CODEOWNERS file on the pull request's base branch, when that account has write, maintain or admin permission on the repository. An owner team counts only if it is visible and has write access to the repository itself. Needs Contents read permission (and organization Members read permission for team owners). |
+| `review.requesters.teams` | list | No | Teams (`org/slug`, at most 16) whose active members are admitted. Needs organization Members read permission. Requires `targets.pullRequests.includeLabels`. Setting `review.requesters` means a labelled pull request is reviewed only while an admitted account's label stands, and an admitted account adding the label again re-reviews the current head once. A refused lookup, such as a missing permission, admits nobody and sets the `ReviewRequestersReady` condition to false. A rate limit or server error fails the run so it is retried, and leaves the condition unchanged. |
 | `review.exactEventEnabled` | bool | No | Queue exact-head monitor runs from signed GitHub pull request webhook events when true. |
 | `policy.protectedLabels` | list | No | PR labels that block automated review selection. |
 | `policy.pauseLabels` | list | No | PR labels that pause monitor automation for that item. |
 | `validation.image` | string | No | Container image for isolated pull request validation. The reviewer inspects the checked-out code and selects one shell command; Orka fixes the image and exact read-only PR head. The image must contain `/bin/sh` and every tool the repository may require. |
+| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. It isn't repeated until the head or `validation.image` changes, except after `review.staleReviewTTL` expires or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
 
 When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration.
 

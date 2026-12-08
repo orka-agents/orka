@@ -19,8 +19,6 @@ import (
 )
 
 func (s *Coordinator) drive(operation, manager context.Context, owner runIdentity) {
-	// The queued UID, not a later same-name read, defines the entire driver
-	// lifetime. Derived cancellation/bookkeeping contexts retain this fence.
 	operation = bindRunIdentity(operation, owner)
 	manager = bindRunIdentity(manager, owner)
 	id := owner.id
@@ -209,7 +207,6 @@ func (s *Coordinator) resolveSource(ctx context.Context, r *run) error {
 			return fail("source-unavailable")
 		}
 		r.state.Source = &target
-		// Ref resolution is committed before any inventory or agent operation.
 		return s.save(ctx, r)
 	}
 	inventory, err := s.config.Source.Inventory(ctx, *r.state.Source)
@@ -324,7 +321,6 @@ func (s *Coordinator) proposeChecks(ctx context.Context, r *run, report intake.R
 }
 
 func (s *Coordinator) freezeChecks(ctx context.Context, r *run, proposal remediation.CheckProposal) error {
-	// Revised proposals share the same strict schema, policy and bounds checks.
 	raw, err := json.Marshal(proposal)
 	if err != nil {
 		return fail("checks-invalid")
@@ -475,8 +471,6 @@ func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckP
 			}
 		}
 	}
-	// Review may repair probes, not replace the application, its deployment,
-	// fixtures, or authority to make a previously failing report disappear.
 	return jsonEqual(previous.Application, revised.Application)
 }
 
@@ -635,7 +629,6 @@ func (s *Coordinator) stop(ctx context.Context, id, reason string) {
 		done, err := s.cancelAgent(ctx, r, op)
 		settled = settled && done && err == nil
 	}
-	// Backend cleanup must still run while agent cleanup is pending.
 	settled = s.settleExecutions(ctx, r) && settled
 	if !settled || ctx.Err() != nil {
 		return

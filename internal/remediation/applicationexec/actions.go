@@ -217,8 +217,6 @@ func (b *Backend) rejectUndispatchedActions(ctx context.Context, r *run, side, r
 	credentialKey := resourceKey(observerSide(r, side), role+"-actors")
 	credentialEffect := r.effect(credentialKey)
 	if credentialEffect != nil && !credentialEffect.Rejected {
-		// Once the token Secret create was attempted, a missing response is
-		// not evidence that the observer could not start.
 		return ErrUncertain
 	}
 	changed := false

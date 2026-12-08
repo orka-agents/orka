@@ -87,7 +87,6 @@ func writeReport(writer io.Writer, report pv.PodReport) error {
 	}
 	content, err := json.Marshal(report)
 	if err != nil || len(content)+1 > pv.MaxPodReportBytes {
-		// Keep the valid binding even if an internal reporting limit is exceeded.
 		report.Evidence.Blobs = make(map[string][]byte)
 		observation := &report.Evidence.Observation
 		observation.SetupError = "validation report exceeded its output limit"

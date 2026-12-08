@@ -74,8 +74,6 @@ func newRemediationStartCmd() *cobra.Command {
 			if wait {
 				progress = cmd.ErrOrStderr()
 			}
-			// Print the durable lookup key before any request can have effects.
-			// An interrupted response must not lead to a fresh creation identity.
 			if err := printRemediationStatusTo(progress, &contract.Status{ID: request.RequestID}); err != nil {
 				return err
 			}

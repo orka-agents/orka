@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	cliclient "github.com/orka-agents/orka/internal/cli/client"
@@ -77,9 +78,7 @@ type operatorFixture struct {
 	supervisorCalls  []string
 	taintedAtRequest bool
 	noCapability     bool
-	// stallDownload, when set, makes the supervisor send part of a download
-	// and then stall until it is closed.
-	stallDownload chan struct{}
+	stallDownload    chan struct{}
 }
 
 func operatorTestObjects(classAccess string) []client.Object {
@@ -289,6 +288,7 @@ func (f *operatorFixture) do(t *testing.T, method, target string, body io.Reader
 }
 
 func TestOperatorAccessIsDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, false, "exec")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
 	require.Equal(t, http.StatusForbidden, status, body)
@@ -297,6 +297,7 @@ func TestOperatorAccessIsDisabledByDefault(t *testing.T) {
 }
 
 func TestOperatorAccessRequiresClassOptIn(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
 	require.Equal(t, http.StatusForbidden, status, body)
@@ -312,6 +313,7 @@ func TestOperatorAccessRequiresClassOptIn(t *testing.T) {
 }
 
 func TestOperatorAccessCallerTypes(t *testing.T) {
+	t.Parallel()
 	require.Error(t, authorizeOperatorCaller(nil, operatoraccess.OperationExec, "team"))
 	require.NoError(t, authorizeOperatorCaller(&UserInfo{AuthType: AuthTypeTokenReview}, operatoraccess.OperationExec, "team"))
 	require.Error(t, authorizeOperatorCaller(&UserInfo{AuthType: AuthTypeOIDC, Subject: "alice"}, operatoraccess.OperationCopyOut, "team"),
@@ -330,6 +332,7 @@ func TestOperatorAccessCallerTypes(t *testing.T) {
 }
 
 func TestOperatorAccessOIDCCallerRefusedBeforeEffects(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	f.user = &UserInfo{AuthType: AuthTypeOIDC, Subject: "alice"}
 	status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&path=a&size=1", strings.NewReader("x"))
@@ -339,6 +342,7 @@ func TestOperatorAccessOIDCCallerRefusedBeforeEffects(t *testing.T) {
 }
 
 func TestOperatorAccessRefusesSessionsTheTaskDoesNotOwn(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		mutate func([]client.Object)
 		status int
@@ -392,6 +396,7 @@ func TestOperatorAccessRefusesSessionsTheTaskDoesNotOwn(t *testing.T) {
 }
 
 func TestOperatorAccessRequiresSupervisorSupport(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	f.noCapability = true
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
@@ -399,6 +404,7 @@ func TestOperatorAccessRequiresSupervisorSupport(t *testing.T) {
 }
 
 func TestOperatorCopyOutDoesNotTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "read")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=/src/main.go", nil)
 	require.Equal(t, http.StatusOK, status, body)
@@ -418,6 +424,7 @@ func TestOperatorCopyOutDoesNotTaint(t *testing.T) {
 }
 
 func TestOperatorCopyInTaintsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&path=notes.txt&size=5", strings.NewReader("hello"))
 	require.Equal(t, http.StatusOK, status, body)
@@ -429,9 +436,8 @@ func TestOperatorCopyInTaintsBeforeWriting(t *testing.T) {
 	require.Equal(t, []string{OperatorAuditStarted, OperatorAuditFinished}, f.audit.phases())
 }
 
-// A path within MaxPathBytes can still encode past the signed request header
-// bound; that refusal must come before the taint.
 func TestOperatorCopyInOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	path := strings.Repeat("<", 3500)
 	_, err := operatoraccess.CleanWorkspacePath(path)
@@ -447,6 +453,7 @@ func TestOperatorCopyInOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
 }
 
 func TestOperatorCopyRejectsTraversalBeforeEffects(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"../etc/passwd", "a/../../b", "a%00b", "", "/"} {
 		f := newOperatorFixture(t, true, "exec")
 		status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&size=1&path="+path, strings.NewReader("x"))
@@ -461,13 +468,13 @@ func TestOperatorCopyRejectsTraversalBeforeEffects(t *testing.T) {
 }
 
 func TestOperatorExecEndToEndThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	go func() { _ = f.app.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true}) }()
 	t.Cleanup(func() { _ = f.app.Shutdown() })
 
-	// Plain HTTP (no upgrade) is refused with a clear error.
 	response, err := http.Get("http://" + listener.Addr().String() + "/api/v1/tasks/t1/exec?namespace=team")
 	require.NoError(t, err)
 	_ = response.Body.Close()
@@ -486,7 +493,6 @@ func TestOperatorExecEndToEndThroughTheAPI(t *testing.T) {
 	require.Equal(t, "printenv SECRET=hunter2", stdout.String())
 	require.True(t, f.workspaceTainted(t))
 	require.True(t, f.taskTainted(t))
-	// The refused plain-HTTP attempt is audited as denied before the exec.
 	require.Eventually(t, func() bool { return len(f.audit.phases()) == 3 }, 5*time.Second, 10*time.Millisecond)
 	f.audit.mu.Lock()
 	defer f.audit.mu.Unlock()
@@ -503,6 +509,7 @@ func TestOperatorExecEndToEndThroughTheAPI(t *testing.T) {
 }
 
 func TestOperatorExecClassReadOnlyRefusesExec(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "read")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/t1/exec?namespace=team", nil)
 	request.Header.Set("Connection", "Upgrade")
@@ -515,6 +522,7 @@ func TestOperatorExecClassReadOnlyRefusesExec(t *testing.T) {
 }
 
 func TestPublicationCredentialRefusedForOperatorTaintedTask(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	for _, tainted := range []bool{false, true} {
@@ -560,6 +568,7 @@ func (r *operatorAuditRecorder) snapshot() []OperatorAuditRecord {
 }
 
 func TestOperatorCopyInRequiresAnExactContentLength(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -569,7 +578,6 @@ func TestOperatorCopyInRequiresAnExactContentLength(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close() //nolint:errcheck
 	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
-	// A chunked upload declaring three bytes while sending eight.
 	_, err = io.WriteString(conn, "PUT /api/v1/tasks/t1/files?namespace=team&path=notes.txt&size=3 HTTP/1.1\r\n"+
 		"Host: orka\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n8\r\nabcdefgh\r\n0\r\n\r\n")
 	require.NoError(t, err)
@@ -589,6 +597,7 @@ func TestOperatorCopyInRequiresAnExactContentLength(t *testing.T) {
 }
 
 func TestOperatorAccessAuditsEveryRefusal(t *testing.T) {
+	t.Parallel()
 	t.Run("route authorization denial", func(t *testing.T) {
 		f := newOperatorFixture(t, true, "exec")
 		f.app.Put("/denied/:id/files", f.server.operatorRouteAudit(operatoraccess.OperationCopyIn),
@@ -654,9 +663,8 @@ func operatorTestTarget(t *testing.T, f *operatorFixture) *operatorTarget {
 	return target
 }
 
-// A target resolved before the exec request arrived must be refused if the
-// class opt-in is withdrawn or the workspace is handed to another Task first.
 func TestOperatorTargetRevalidationRefusesChangedAuthorization(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := map[string]struct {
 		mutate func(*testing.T, client.Client)
@@ -698,10 +706,8 @@ func TestOperatorTargetRevalidationRefusesChangedAuthorization(t *testing.T) {
 	}
 }
 
-// The ownership check and the taint write share one optimistic-lock step, so
-// a handoff that lands first refuses the taint instead of tainting (and
-// writing into) the successor's workspace.
 func TestOperatorTaintRefusesAWorkspaceHandedToAnotherTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newOperatorFixture(t, true, "exec")
 	target := operatorTestTarget(t, f)
@@ -718,6 +724,7 @@ func TestOperatorTaintRefusesAWorkspaceHandedToAnotherTask(t *testing.T) {
 }
 
 func TestOperatorExecRevalidatesAfterTheDelayedExecRequest(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -730,7 +737,6 @@ func TestOperatorExecRevalidatesAfterTheDelayedExecRequest(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.CloseNow() //nolint:errcheck
 
-	// The class opt-in is withdrawn after the upgrade but before argv arrives.
 	class := &workspacev1alpha1.ExecutionWorkspaceClass{}
 	require.NoError(t, f.client.Get(ctx, types.NamespacedName{Namespace: operatorTestNamespace, Name: "cls"}, class))
 	delete(class.Annotations, operatoraccess.ClassAccessAnnotation)
@@ -757,10 +763,8 @@ func TestOperatorExecRevalidatesAfterTheDelayedExecRequest(t *testing.T) {
 	require.Equal(t, []string{OperatorAuditDenied}, f.audit.phases())
 }
 
-// An argv within the argv bounds can still encode past the signed request
-// header bound (HTML-escaped '<' is six bytes). That refusal must come before
-// the taint, so the workspace keeps its publication and continuation.
 func TestOperatorExecOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -797,9 +801,8 @@ func TestOperatorExecOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
 	require.Equal(t, []string{OperatorAuditDenied}, f.audit.phases())
 }
 
-// A handshake refused by the WebSocket library after the handler handed audit
-// ownership to the hijack callback is still audited.
 func TestOperatorExecRefusedHandshakeIsAudited(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -825,10 +828,8 @@ func TestOperatorExecRefusedHandshakeIsAudited(t *testing.T) {
 	require.False(t, f.workspaceTainted(t))
 }
 
-// A client that never sends its exec request is disconnected once the read
-// times out: the cancelled read must close the hijacked socket, not leave the
-// relay and its socket pinned until the client acts.
 func TestOperatorExecSilentClientIsDisconnected(t *testing.T) {
+	t.Parallel()
 	previous := operatorExecOptionsReadTimeout
 	operatorExecOptionsReadTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { operatorExecOptionsReadTimeout = previous })
@@ -854,10 +855,8 @@ func TestOperatorExecSilentClientIsDisconnected(t *testing.T) {
 		5*time.Second, 10*time.Millisecond)
 }
 
-// A supervisor that stalls mid-download cannot hold the transfer past its own
-// deadline: the caller sees a truncated body and the copy is audited as
-// incomplete.
 func TestOperatorCopyOutStalledSupervisorIsBounded(t *testing.T) {
+	t.Parallel()
 	previous := operatorFileTransferTimeout
 	operatorFileTransferTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { operatorFileTransferTimeout = previous })
@@ -876,10 +875,8 @@ func TestOperatorCopyOutStalledSupervisorIsBounded(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "a stalled supervisor transfer was not bounded")
 }
 
-// Every audit sink, log line, and Task Event receives a sanitized record: a
-// credential-shaped command basename, copy path, caller-supplied Task name, or
-// relayed error outcome never reaches it verbatim.
 func TestOperatorAuditRecordsAreSanitized(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 	f := newOperatorFixture(t, true, "exec")
 	f.server.operatorAudit(context.Background(), OperatorAuditRecord{
@@ -894,7 +891,6 @@ func TestOperatorAuditRecordsAreSanitized(t *testing.T) {
 	require.NotContains(t, string(raw), token)
 	require.LessOrEqual(t, len([]rune(records[0].Outcome)), maxOperatorAuditOutcomeChars)
 
-	// Ordinary values pass through unchanged.
 	clean := sanitizeOperatorAuditRecord(OperatorAuditRecord{Task: "t1", Command: "git", Path: "src/notes#1.txt", Outcome: "exited"})
 	require.Equal(t, "t1", clean.Task)
 	require.Equal(t, "git", clean.Command)
@@ -902,9 +898,8 @@ func TestOperatorAuditRecordsAreSanitized(t *testing.T) {
 	require.Equal(t, "exited", clean.Outcome)
 }
 
-// A command whose argv[0] is itself a credential is never echoed back into the
-// audit trail through the supervisor's refusal message.
 func TestOperatorExecAuditNeverCarriesARawCredentialArgv0(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -923,9 +918,8 @@ func TestOperatorExecAuditNeverCarriesARawCredentialArgv0(t *testing.T) {
 	require.NotContains(t, string(raw), token)
 }
 
-// Fiber routes case-insensitively, so every spelling of the upload route must
-// get the upload's bounded body size and read timeout.
 func TestOperatorFileUploadRequestConfigIgnoresPathCase(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/api/v1/tasks/t1/files", "/API/V1/TASKS/t1/FILES", "/Api/v1/Tasks/t1/Files?path=a&size=1"} {
 		var header fasthttp.RequestHeader
 		header.SetMethod(fiber.MethodPut)
@@ -943,9 +937,8 @@ func TestOperatorFileUploadRequestConfigIgnoresPathCase(t *testing.T) {
 	}
 }
 
-// A copy-out streams its body to the caller; every spelling of the download
-// route gets a write deadline so a client that stops reading cannot pin it.
 func TestOperatorFileDownloadRequestConfigBoundsTheWrite(t *testing.T) {
+	t.Parallel()
 	server := &Server{handlers: NewHandlers(HandlersConfig{})}
 	for _, path := range []string{"/api/v1/tasks/t1/files?path=a", "/API/V1/TASKS/t1/FILES"} {
 		var header fasthttp.RequestHeader
@@ -963,4 +956,127 @@ func TestOperatorFileDownloadRequestConfigBoundsTheWrite(t *testing.T) {
 	if server.requestConfig(&exec).WriteTimeout != 0 {
 		t.Fatal("only the copy-out route gets the download write deadline")
 	}
+}
+
+func TestPublicationCredentialRefusedForOperatorTaintedWorkspace(t *testing.T) {
+	t.Parallel()
+	const (
+		workspaceName = "ws"
+		workspaceUID  = "ws-uid"
+		linkLabel     = "acp.workspace.orka.ai/execution-workspace"
+		uidAnnotation = "acp.workspace.orka.ai/execution-workspace-uid"
+	)
+	cases := map[string]struct {
+		workspaceTainted bool
+		siblingUID       string
+		siblingTainted   bool
+		want             string
+	}{
+		"clean":                       {},
+		"workspace marker":            {workspaceTainted: true, want: "operator-tainted"},
+		"sibling on same incarnation": {siblingUID: workspaceUID, siblingTainted: true, want: "operator-tainted"},
+		"sibling on other incarnation": {
+			siblingUID: "older-ws-uid", siblingTainted: true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1alpha1.AddToScheme(scheme))
+			require.NoError(t, workspacev1alpha1.AddToScheme(scheme))
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "default", Name: "settled", UID: "settled-task-uid",
+					Labels:      map[string]string{linkLabel: workspaceName},
+					Annotations: map[string]string{uidAnnotation: workspaceUID},
+				},
+				Spec: corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{
+					Intent: corev1alpha1.WorkspaceIntentWrite, PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git-publish"},
+				}},
+				Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
+					State: corev1alpha1.TaskExecutionStateSucceeded, Attempt: 1, PromptID: "prompt", PublicationCredentialResourceVersion: "11",
+				}},
+			}
+			workspace := &workspacev1alpha1.ExecutionWorkspace{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: workspaceName, UID: workspaceUID, Annotations: map[string]string{}},
+			}
+			if tc.workspaceTainted {
+				workspace.Annotations[operatoraccess.TaintAnnotation] = "x"
+			}
+			publicationID := controller.ACPPublicationIDForTask(task)
+			publication := &corev1alpha1.Publication{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "publication"},
+				Spec:       corev1alpha1.PublicationSpec{ID: publicationID, TaskUID: string(task.UID)},
+				Status:     corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState("Publishing")},
+			}
+			objects := []client.Object{task, workspace, publication}
+			if tc.siblingUID != "" {
+				sibling := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+					Namespace: "default", Name: "sibling", UID: "sibling-task-uid",
+					Labels:      map[string]string{linkLabel: workspaceName},
+					Annotations: map[string]string{uidAnnotation: tc.siblingUID},
+				}}
+				if tc.siblingTainted {
+					sibling.Annotations[operatoraccess.TaintAnnotation] = "x"
+				}
+				objects = append(objects, sibling)
+			}
+			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+			server := &Server{client: kubeClient, config: ServerConfig{APIReader: kubeClient}}
+			_, _, _, _, err := server.authorizePublicationCredential(context.Background(), publisherservice.CredentialMaterialRequest{
+				ParentOperation: publisherservice.OperationPublicationPublish,
+				Metadata: publisherservice.OperationMetadata{
+					Namespace: "default", PublicationID: publicationID, OperationID: controller.ACPPublicationOperationID("publish", task),
+				},
+				Reference: publisherservice.CredentialReference{Name: "git-publish", Kind: publisherservice.CredentialHTTPExtraHeader},
+			})
+			if tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPublicationCredentialFailsClosedWhenTaintIsUnreadable(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	require.NoError(t, workspacev1alpha1.AddToScheme(scheme))
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: "default", Name: "settled", UID: "settled-task-uid",
+			Labels:      map[string]string{"acp.workspace.orka.ai/execution-workspace": "ws"},
+			Annotations: map[string]string{"acp.workspace.orka.ai/execution-workspace-uid": "ws-uid"},
+		},
+		Spec: corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{
+			Intent: corev1alpha1.WorkspaceIntentWrite, PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "git-publish"},
+		}},
+		Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
+			State: corev1alpha1.TaskExecutionStateSucceeded, Attempt: 1, PromptID: "prompt", PublicationCredentialResourceVersion: "11",
+		}},
+	}
+	publicationID := controller.ACPPublicationIDForTask(task)
+	publication := &corev1alpha1.Publication{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "publication"},
+		Spec:       corev1alpha1.PublicationSpec{ID: publicationID, TaskUID: string(task.UID)},
+		Status:     corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState("Publishing")},
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, publication).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*workspacev1alpha1.ExecutionWorkspace); ok {
+				return errors.New("apiserver unavailable")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}}).Build()
+	server := &Server{client: kubeClient, config: ServerConfig{APIReader: kubeClient}}
+	_, _, _, _, err := server.authorizePublicationCredential(context.Background(), publisherservice.CredentialMaterialRequest{
+		ParentOperation: publisherservice.OperationPublicationPublish,
+		Metadata: publisherservice.OperationMetadata{
+			Namespace: "default", PublicationID: publicationID, OperationID: controller.ACPPublicationOperationID("publish", task),
+		},
+		Reference: publisherservice.CredentialReference{Name: "git-publish", Kind: publisherservice.CredentialHTTPExtraHeader},
+	})
+	require.ErrorContains(t, err, "publication credential is unavailable")
 }

@@ -16,9 +16,6 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 )
 
-// The transport checks for EOF after forwarding Content-Length bytes. Hold that
-// check until the downstream response has flushed, matching the ordering that
-// previously disconnected the recovery fixture's original prompt stream.
 type runtimeProxyEOFBody struct {
 	io.ReadCloser
 	ctx       context.Context
@@ -51,12 +48,14 @@ func (b *runtimeProxyEOFBody) Read(p []byte) (int, error) {
 }
 
 func TestExternalRuntimeStatusProxyPreservesOriginalPromptStream(t *testing.T) {
+	t.Parallel()
 	assertExternalRuntimeProxyPreservesOriginalPromptStream(t, func(t *testing.T, upstream string) *httptest.Server {
 		return newExternalRuntimeStatusProxy(t, upstream, func(*harnessv2.StatusResponse) {})
 	})
 }
 
 func TestExternalRuntimeCapabilitiesProxyPreservesOriginalPromptStream(t *testing.T) {
+	t.Parallel()
 	assertExternalRuntimeProxyPreservesOriginalPromptStream(t, func(t *testing.T, upstream string) *httptest.Server {
 		return newExternalRuntimeCapabilitiesProxy(t, upstream, func(*harnessv2.CapabilitiesResponse) {})
 	})

@@ -67,8 +67,6 @@ func mintLabTLS(bundle pv.ApplicationSubjectTLSBundle, namespace string, deadlin
 	if err != nil {
 		return nil, contract.ErrUnavailable
 	}
-	// The CA signing key is never serialized or retained. Only synthetic
-	// run-local server material is delivered through an immutable target Secret.
 	return map[string][]byte{
 		caCertificateKey:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
 		corev1.TLSCertKey:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER}),

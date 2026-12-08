@@ -36,6 +36,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	v2eventjournal "github.com/orka-agents/orka/internal/harness/v2/eventjournal"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/liveevents"
 	"github.com/orka-agents/orka/internal/publisher"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -62,9 +63,6 @@ const (
 	acpDispatcherToolResultPath      = "README.md"
 )
 
-// dispatchQueuedTask reserves the queued Task on its RuntimePool and executes
-// the reserved attempt, mirroring the dispatcher's production reserve/execute
-// sequence.
 func dispatchQueuedTask(ctx context.Context, t *testing.T, dispatcher *ACPDispatcher, queued *corev1alpha1.Task) {
 	t.Helper()
 	if dispatcher.EventStore == nil {
@@ -74,15 +72,8 @@ func dispatchQueuedTask(ctx context.Context, t *testing.T, dispatcher *ACPDispat
 			dispatcher.EventStore = eventStore
 		}
 	}
-	if dispatcher.PlanStore == nil {
-		if planStore, ok := dispatcher.ResultStore.(store.PlanStore); ok {
-			dispatcher.PlanStore = planStore
-		} else if planStore, ok := dispatcher.Store.(store.PlanStore); ok {
-			dispatcher.PlanStore = planStore
-		}
-	}
-	if dispatcher.EventStore == nil || dispatcher.PlanStore == nil {
-		t.Fatal("ACP dispatcher test requires execution event and plan stores")
+	if dispatcher.EventStore == nil {
+		t.Fatal("ACP dispatcher test requires an execution event store")
 	}
 	task, target, err := dispatcher.reserveTask(ctx, queued)
 	if err != nil {
@@ -160,7 +151,6 @@ func TestACPDispatcherStartRequiresAtomicEventDeduplication(t *testing.T) {
 		Store:       persistence,
 		ResultStore: persistence,
 		EventStore:  baseOnlyExecutionEventStore{ExecutionEventStore: persistence},
-		PlanStore:   persistence,
 		Snapshots:   persistence,
 		Epochs:      NewControllerEpochManager(persistence, "start-event-store-controller"),
 	}
@@ -185,7 +175,6 @@ func TestACPDispatcherStartRequiresAtomicPlanProjection(t *testing.T) {
 		EventStore: dedupeOnlyExecutionEventStore{
 			DeduplicatingExecutionEventStore: persistence,
 		},
-		PlanStore: persistence,
 		Snapshots: persistence,
 		Epochs:    NewControllerEpochManager(persistence, "start-plan-store-controller"),
 	}
@@ -261,107 +250,22 @@ func TestAssistantTranscriptForPersistenceOmitsOverflowedPrefix(t *testing.T) {
 	}
 }
 
-func TestSaveACPPlanUpdateWithRetry(t *testing.T) {
-	t.Run("transient failure", func(t *testing.T) {
-		planStore := &retryPlanStore{saveErrors: []error{errors.New("transient")}}
-		plan := &store.PlanState{TaskName: acpDispatcherTestTaskName, Namespace: acpDispatcherTestNamespace, Summary: "working"}
-		if err := saveACPPlanUpdateWithRetry(context.Background(), planStore, acpDispatcherTestNamespace, acpDispatcherTestTaskName, plan); err != nil {
-			t.Fatalf("save plan with retry: %v", err)
-		}
-		if planStore.saveCalls != 2 || planStore.lastPlan != plan {
-			t.Fatalf("save calls = %d plan=%p, want 2 and %p", planStore.saveCalls, planStore.lastPlan, plan)
-		}
-	})
-
-	t.Run("persistent failure", func(t *testing.T) {
-		firstErr := errors.New("first")
-		retryErr := errors.New("retry")
-		planStore := &retryPlanStore{saveErrors: []error{firstErr, retryErr}}
-		err := saveACPPlanUpdateWithRetry(context.Background(), planStore, acpDispatcherTestNamespace, acpDispatcherTestTaskName, &store.PlanState{})
-		if !errors.Is(err, firstErr) || !errors.Is(err, retryErr) {
-			t.Fatalf("persistent save error = %v", err)
-		}
-		if planStore.saveCalls != 2 {
-			t.Fatalf("save calls = %d, want 2", planStore.saveCalls)
-		}
-	})
-
-	t.Run("reconciles after journal append", func(t *testing.T) {
-		firstErr := errors.New("first")
-		retryErr := errors.New("retry")
-		planStore := &retryPlanStore{saveErrors: []error{firstErr, retryErr}}
-		plan := &store.PlanState{TaskName: acpDispatcherTestTaskName, Namespace: acpDispatcherTestNamespace, Summary: "working"}
-		planErr := saveACPPlanUpdateWithRetry(context.Background(), planStore, acpDispatcherTestNamespace, acpDispatcherTestTaskName, plan)
-		if err := reconcileACPPlanUpdateAfterJournal(
-			context.Background(), planStore, acpDispatcherTestNamespace, acpDispatcherTestTaskName, plan, planErr, nil,
-		); err != nil {
-			t.Fatalf("reconcile plan after journal append: %v", err)
-		}
-		if planStore.saveCalls != 3 || planStore.lastPlan != plan {
-			t.Fatalf("save calls = %d plan=%p, want 3 and %p", planStore.saveCalls, planStore.lastPlan, plan)
-		}
-	})
-
-	t.Run("does not reconcile before journal append", func(t *testing.T) {
-		planErr := errors.New("plan unavailable")
-		journalErr := errors.New("journal unavailable")
-		planStore := &retryPlanStore{}
-		err := reconcileACPPlanUpdateAfterJournal(
-			context.Background(), planStore, acpDispatcherTestNamespace, acpDispatcherTestTaskName, &store.PlanState{}, planErr, journalErr,
-		)
-		if !errors.Is(err, planErr) || planStore.saveCalls != 0 {
-			t.Fatalf("pre-journal reconciliation error = %v calls=%d", err, planStore.saveCalls)
-		}
-	})
-}
-
 func TestACPUpdatePersistenceError(t *testing.T) {
-	if err := acpUpdatePersistenceError(nil, nil); err != nil {
-		t.Fatalf("nil persistence errors = %v", err)
+	if err := acpUpdatePersistenceError(nil); err != nil {
+		t.Fatalf("nil persistence error = %v", err)
 	}
 	journalErr := errors.New("journal unavailable")
-	planErr := errors.New("plan unavailable")
-	err := acpUpdatePersistenceError(journalErr, planErr)
-	if !errors.Is(err, journalErr) || !errors.Is(err, planErr) {
-		t.Fatalf("joined persistence error = %v", err)
+	err := acpUpdatePersistenceError(journalErr)
+	if !errors.Is(err, journalErr) {
+		t.Fatalf("persistence error = %v", err)
 	}
-	var persistenceErr *acpExecutionUpdatePersistenceError
-	if !errors.As(err, &persistenceErr) {
+	if _, ok := errors.AsType[*acpExecutionUpdatePersistenceError](err); !ok {
 		t.Fatalf("persistence error type = %T, want *acpExecutionUpdatePersistenceError", err)
 	}
-	if !persistenceErr.journalFailed() {
-		t.Fatal("combined persistence error did not retain journal failure provenance")
-	}
-	if !strings.Contains(err.Error(), "persist ACP execution update") ||
-		!strings.Contains(err.Error(), "persist ACP plan update") {
+	if !strings.Contains(err.Error(), "persist ACP execution update") {
 		t.Fatalf("persistence error context = %v", err)
 	}
-	planOnly := acpUpdatePersistenceError(nil, planErr)
-	if !errors.As(planOnly, &persistenceErr) || persistenceErr.journalFailed() {
-		t.Fatalf("plan-only persistence error provenance = %#v", persistenceErr)
-	}
 }
-
-type retryPlanStore struct {
-	saveErrors []error
-	saveCalls  int
-	lastPlan   *store.PlanState
-}
-
-func (s *retryPlanStore) SavePlan(_ context.Context, _, _ string, plan *store.PlanState) error {
-	s.lastPlan = plan
-	s.saveCalls++
-	if s.saveCalls <= len(s.saveErrors) {
-		return s.saveErrors[s.saveCalls-1]
-	}
-	return nil
-}
-
-func (*retryPlanStore) GetPlan(context.Context, string, string) (*store.PlanState, error) {
-	return nil, store.ErrNotFound
-}
-
-func (*retryPlanStore) DeletePlan(context.Context, string, string) error { return nil }
 
 func prepareBoundACPDispatcherTaskForTest(
 	t *testing.T,
@@ -852,8 +756,6 @@ func TestRuntimeSessionStartFailureMessageAllowsOnlyKnownStages(t *testing.T) {
 	if status != http.StatusBadRequest || code != harnessv2.ErrorCodeInvalidRequest || diagnostic != "runtime session request rejected before classified creation" {
 		t.Fatalf("unknown stage diagnostic = %d/%s/%q", status, code, diagnostic)
 	}
-	// Separators are dropped, not spaced, so a line-wrapped credential
-	// reassembles for the redactor; prose merely loses the break.
 	unknown.Message = "  fixed server detail\nwith control  "
 	if got := boundedRuntimeSessionServerMessage(unknown); got != "fixed server detailwith control" {
 		t.Fatalf("bounded server message = %q", got)
@@ -1174,7 +1076,7 @@ func TestPromptStreamDiagnosticIsBoundedAndClassified(t *testing.T) {
 	if got := promptStreamDiagnostic(errors.New("provider-secret-must-not-leak")); got != "non-client prompt stream error" {
 		t.Fatalf("generic diagnostic = %q", got)
 	}
-	if got := promptStreamDiagnostic(acpUpdatePersistenceError(errors.New("store unavailable"), nil)); got != "local execution update persistence failed" {
+	if got := promptStreamDiagnostic(acpUpdatePersistenceError(errors.New("store unavailable"))); got != "local execution update persistence failed" {
 		t.Fatalf("persistence diagnostic = %q", got)
 	}
 }
@@ -1330,7 +1232,7 @@ func TestPromptUpdatePersistenceFailureCancelsAndFailsWithoutRuntimeLost(t *test
 	if err := dispatcher.handlePromptStreamError(
 		ctx, nil, runtimeClient, "runtime-session-1", task.DeepCopy(), attempt.ID, fence, runtimeFence,
 		nil, true, harnessv2.RequestWriteEvidence{}, nil,
-		acpUpdatePersistenceError(errors.New("event store unavailable"), nil), nil,
+		acpUpdatePersistenceError(errors.New("event store unavailable")), nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1533,7 +1435,7 @@ func TestPromptStreamErrorReusesCancellationResult(t *testing.T) {
 	for _, persistenceFailure := range []bool{false, true} {
 		name := "cancelled stream"
 		if persistenceFailure {
-			name = "plan persistence failure"
+			name = "execution update persistence failure"
 		}
 		t.Run(name, func(t *testing.T) {
 			fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{
@@ -1548,7 +1450,7 @@ func TestPromptStreamErrorReusesCancellationResult(t *testing.T) {
 			var streamErr = context.Canceled
 			wantState := corev1alpha1.TaskExecutionStateCancelled
 			if persistenceFailure {
-				streamErr = acpUpdatePersistenceError(nil, errors.New("plan store unavailable"))
+				streamErr = acpUpdatePersistenceError(errors.New("execution event store unavailable"))
 				wantState = corev1alpha1.TaskExecutionStateFailed
 			}
 			if err := fixture.dispatcher.handlePromptStreamError(
@@ -1570,33 +1472,6 @@ func TestPromptStreamErrorReusesCancellationResult(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestPromptPlanPersistenceFailureClosesLifecycleAfterProvenSettlement(t *testing.T) {
-	fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{
-		TerminalEvent: harnessv2.EventCancelled, Outcome: harnessv2.PromptOutcomeCancelled,
-		StopReason: harnessv2.ACPStopReasonCancelled, SettledAt: time.Now().UTC(),
-	})
-	if err := fixture.dispatcher.handlePromptStreamError(
-		fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
-		fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{}, nil,
-		acpUpdatePersistenceError(nil, errors.New("plan store unavailable")), nil,
-	); err != nil {
-		t.Fatal(err)
-	}
-	request := <-fixture.cancelRequests
-	if request.Reason != harnessv2.CancelReasonStreamDisconnected {
-		t.Fatalf("cancel reason = %q", request.Reason)
-	}
-	completed := &corev1alpha1.Task{}
-	if err := fixture.dispatcher.Client.Get(fixture.ctx, client.ObjectKeyFromObject(fixture.task), completed); err != nil {
-		t.Fatal(err)
-	}
-	if completed.Status.Execution == nil || completed.Status.Execution.State != corev1alpha1.TaskExecutionStateFailed ||
-		completed.Status.Execution.Reason != corev1alpha1.TaskExecutionReason(acpExecutionEventPersistenceFailureReason) {
-		t.Fatalf("plan persistence failure status = %#v", completed.Status.Execution)
-	}
-	fixture.assertTerminalLifecycle(t, harnessv2.EventCancelled, true)
 }
 
 func TestPromptStreamFailureClosesLifecycleBeforeOutcomeUnknown(t *testing.T) {
@@ -1906,10 +1781,14 @@ func TestACPDispatcherExecutesNoChangeTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	namespaceReads := &namespaceReadCounter{Reader: kubeClient}
 	dispatcher := &ACPDispatcher{
-		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: persistence,
+		Client: kubeClient, APIReader: namespaceReads, Store: controlStore, ResultStore: persistence,
 		Snapshots: persistence, Epochs: epochs, Sessions: continuity,
+		LiveEvents: liveevents.NewBroker(0),
 	}
+	live := dispatcher.LiveEvents.Subscribe(task.Namespace, task.Name)
+	defer live.Close()
 	prepareAdditionalTask := func(
 		name string,
 		uid types.UID,
@@ -1980,6 +1859,13 @@ func TestACPDispatcherExecutesNoChangeTask(t *testing.T) {
 		return additional, additionalAttemptID, parentID
 	}
 	dispatchQueuedTask(ctx, t, dispatcher, task.DeepCopy())
+	assertACPDispatcherPublishedLiveEvents(t, live, task)
+	if got := namespaceReads.namespaces.Load(); got != 1 {
+		t.Fatalf("uncached namespace reads for one turn = %d, want 1", got)
+	}
+	if lineage, err := persistence.GetSessionLineage(ctx, task.Namespace, task.Spec.SessionRef.Name); err != nil || lineage.NamespaceUID != string(namespace.UID) {
+		t.Fatalf("session lineage = %#v, %v; want namespace UID %q", lineage, err, namespace.UID)
+	}
 	completed := &corev1alpha1.Task{}
 	if err := kubeClient.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, completed); err != nil {
 		t.Fatal(err)
@@ -3034,9 +2920,6 @@ func testACPDispatcherDeadlineCancellation(t *testing.T, workspaceLifetime bool)
 	}
 	var cancelAfterAcceptance <-chan error
 	if workspaceLifetime {
-		// Exercise the real workspace deadline through reserve/execute and
-		// authenticated cancellation. The Task's own 30-second timeout must
-		// not be the cause of settlement within this test's 10-second bound.
 		dispatcher.runtimeContextFactory = nil
 		bootstrapPort, err := strconv.ParseInt(parsed.Port(), 10, 32)
 		if err != nil {
@@ -3052,8 +2935,6 @@ func testACPDispatcherDeadlineCancellation(t *testing.T, workspaceLifetime bool)
 		if err := kubeClient.Create(ctx, worker); err != nil {
 			t.Fatal(err)
 		}
-		// Model the core fence persisted after the one-time native challenge. This
-		// test exercises deadline settlement; the endpoint test verifies admission.
 		if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(pool), pool); err != nil {
 			t.Fatal(err)
 		}
@@ -3450,12 +3331,10 @@ func (acceptingArtifactReservations) Reserve(context.Context, artifactcap.Operat
 
 type dispatcherPublisherServerOptions struct {
 	disablePRPresentation bool
-	// resolvedBaselineOID, when set, is the branch head workspace resolution
-	// reports, for example the commit an earlier turn published.
-	resolvedBaselineOID func() string
-	inspectPrepare      func(publisherservice.PublicationPrepareRequest)
-	inspectPublish      func(publisherservice.PublicationPublishRequest)
-	inspectPullRequest  func(publisher.PullRequestIntent)
+	resolvedBaselineOID   func() string
+	inspectPrepare        func(publisherservice.PublicationPrepareRequest)
+	inspectPublish        func(publisherservice.PublicationPublishRequest)
+	inspectPullRequest    func(publisher.PullRequestIntent)
 }
 
 //nolint:gocyclo // Publisher test fixture exposes protocol operations and their fault-injection controls.
@@ -4003,20 +3882,18 @@ type dispatcherRuntimeServerOptions struct {
 	terminalEvents                   map[harnessv2.PromptID]harnessv2.EventType
 	disableAgentSessionConfiguration bool
 	disablePermissions               bool
-	// rejectCreate answers a create request with the returned error response
-	// and status instead of creating the session when the response is non-nil.
-	// resident makes the runtime keep reporting the exact requested session as
-	// Idle, as a supervisor does after an earlier send of the same create
-	// already created it.
-	rejectCreate            func(request harnessv2.CreateRuntimeSessionRequest) (status int, response *harnessv2.ErrorResponse, resident bool)
-	onDelete                func(harnessv2.DeleteRuntimeSessionRequest)
-	deleteFailure           func() *harnessv2.ErrorResponse
-	nativeSnapshot          *harnessv2.NativeSessionSnapshot
-	nativeInstallUnresolved bool
-	onNativeCapture         func(harnessv2.CaptureNativeSessionRequest) error
-	onPrompt                func(harnessv2.StartPromptRequest)
-	workspaceDeltaState     harnessv2.WorkspaceDeltaState
-	workspaceDeltaFailure   *harnessv2.ErrorResponse
+	nativePermissionAsk              bool
+	toolOutputTokenLimit             bool
+	rejectCreate                     func(request harnessv2.CreateRuntimeSessionRequest) (status int, response *harnessv2.ErrorResponse, resident bool)
+	onDelete                         func(harnessv2.DeleteRuntimeSessionRequest)
+	deleteFailure                    func() *harnessv2.ErrorResponse
+	nativeSnapshot                   *harnessv2.NativeSessionSnapshot
+	nativeInstallUnresolved          bool
+	onNativeCapture                  func(harnessv2.CaptureNativeSessionRequest) error
+	onPrompt                         func(harnessv2.StartPromptRequest)
+	workspaceDeltaState              harnessv2.WorkspaceDeltaState
+	workspaceDeltaFailure            *harnessv2.ErrorResponse
+	onCapabilities                   func()
 }
 
 func newDispatcherRuntimeServerWithOptions(
@@ -4058,11 +3935,17 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 		writeDispatcherJSON(w, response)
 	})
 	mux.HandleFunc("GET "+harnessv2.CapabilitiesPath, func(w http.ResponseWriter, _ *http.Request) {
+		if options.onCapabilities != nil {
+			options.onCapabilities()
+		}
 		writeDispatcherJSON(w, harnessv2.CapabilitiesResponse{
 			Protocol: harnessv2.ProtocolVersion, Transport: "http+ndjson", ACPVersion: harnessv2.ACPProfileV1,
 			RuntimeProfileDigest: digest, ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion,
 			AdapterDigests: profile.AdapterDigests, Limits: limits,
-			Provider:                          harnessv2.ProviderCapabilities{ProviderKinds: []string{profile.ProviderKind}, Models: []string{profile.Model}, SupportsCancel: true, SupportsPermissions: !options.disablePermissions, SupportsTools: true},
+			Provider: harnessv2.ProviderCapabilities{
+				ProviderKinds: []string{profile.ProviderKind}, Models: []string{profile.Model}, SupportsCancel: true,
+				SupportsPermissions: !options.disablePermissions, SupportsTools: true, SupportsNativePermissionAsk: options.nativePermissionAsk, SupportsToolOutputTokenLimit: options.toolOutputTokenLimit,
+			},
 			WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 			SupportsDrain:                     true,
 			SupportsNativeSessions:            options.nativeSnapshot != nil,
@@ -4144,7 +4027,9 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 				Sequence: seq, RequestDigest: request.Metadata.RequestDigest, Timestamp: at,
 			}
 		}
-		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventAccepted, Identity: identity(1, now), Accepted: &harnessv2.AcceptedEvent{AcceptedAt: now, Lease: request.Lease, ACPVersion: harnessv2.ACPProfileV1}})
+		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventAccepted, Identity: identity(1, now), Accepted: &harnessv2.AcceptedEvent{
+			AcceptedAt: now, Lease: request.Lease, ACPVersion: harnessv2.ACPProfileV1, LiveUpdates: r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		}})
 		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventUpdate, Identity: identity(2, now.Add(time.Millisecond)), Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateAssistantMessageChunk, AssistantMessage: &harnessv2.AssistantMessageChunk{Text: "hello "}}})
 		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventUpdate, Identity: identity(3, now.Add(2*time.Millisecond)), Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateToolCall, ToolCall: &harnessv2.ToolCallUpdate{ToolCallID: acpDispatcherToolCallID, Title: acpDispatcherToolTitle, Kind: acpDispatcherToolKind, Status: harnessv2.ToolCallStatusPending}}})
 		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventUpdate, Identity: identity(4, now.Add(3*time.Millisecond)), Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateToolCallUpdate, ToolCall: &harnessv2.ToolCallUpdate{ToolCallID: acpDispatcherToolCallID, Title: acpDispatcherToolTitle, Status: harnessv2.ToolCallStatusCompleted, Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: acpDispatcherToolResultPath}}}}})
@@ -4566,8 +4451,6 @@ func TestACPDispatcherSettlesCancelledTaskBeforeRuntimePoolAdmissionWithItsReque
 	}, corev1alpha1.TaskExecutionReason("Cancelled"), "cancelled by alice: wrong repository", false)
 }
 
-// A cancel request recorded before the controller writes the Cancelled phase
-// already stops runtime admission: the queued Task is settled, not started.
 func TestACPDispatcherSettlesCancelRequestedTaskBeforeRuntimePoolAdmission(t *testing.T) {
 	for _, throughDispatch := range []bool{false, true} {
 		runACPDispatcherPreAdmissionSettlementTest(t, func(task *corev1alpha1.Task) {
@@ -4919,8 +4802,6 @@ func TestACPDispatcherRejectedExternalPromptAdmissionReleasesTaskForRequeue(t *t
 	}
 }
 
-// promptAdmissionWorkspacePool turns the reservation fixture's pool into a
-// dedicated execution-workspace pool in the given lifecycle and admission.
 func promptAdmissionWorkspacePool(
 	t *testing.T, kubeClient client.Client, pool *corev1alpha1.RuntimePool, workspace bool,
 	lifecycle corev1alpha1.RuntimePoolLifecycle, admission corev1alpha1.RuntimePoolAdmissionState, annotations map[string]string,
@@ -4948,12 +4829,6 @@ func promptAdmissionWorkspacePool(
 	return current.DeepCopy()
 }
 
-// A rate-limited prompt that was never accepted is requeued, not held for
-// capacity on the same exact instance, only when that instance is being
-// replaced: always for external runtimes, and for a dedicated
-// execution-workspace pool only while its current state shows a drain,
-// retirement, or eviction. A Serving and Accepting workspace pool, whose 429
-// means its prompt slot is busy, waits for capacity like a shared pool.
 func TestPromptAdmissionRejectionRequeuesReplaceableInstances(t *testing.T) {
 	evicted := map[string]string{externalRuntimeEvictionAnnotation: "{}"}
 	for _, test := range []struct {
@@ -4987,10 +4862,6 @@ func TestPromptAdmissionRejectionRequeuesReplaceableInstances(t *testing.T) {
 	}
 }
 
-// A prompt waiting for capacity after a 429 stops waiting once its
-// execution-workspace instance starts retiring, so it can be requeued for the
-// replacement instead of failing when the instance changes. A shared pool
-// keeps waiting.
 func TestWaitForPromptCapacityReleasesRetiringWorkspaceInstance(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -5018,6 +4889,57 @@ func TestWaitForPromptCapacityReleasesRetiringWorkspaceInstance(t *testing.T) {
 				t.Fatalf("waitForPromptCapacityReservation = %v, %v; want %v", lease, err, test.want)
 			}
 		})
+	}
+}
+
+func TestWaitForPromptCapacityReleasesRetiringWorkspaceInstanceAtCapacity(t *testing.T) {
+	evicted := map[string]string{externalRuntimeEvictionAnnotation: "{}"}
+	for _, test := range []struct {
+		name        string
+		admission   corev1alpha1.RuntimePoolAdmissionState
+		annotations map[string]string
+		want        error
+	}{
+		{name: "evicted instance at capacity", admission: corev1alpha1.RuntimePoolAdmissionClosed, annotations: evicted, want: errACPPromptAdmissionInstanceRetiring},
+		{name: "serving instance at capacity", admission: corev1alpha1.RuntimePoolAdmissionAccepting, want: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dispatcher, kubeClient, pool, task, _ := newRuntimePoolReservationTestFixture(t)
+			dispatcher.RateLimitRetryInterval = 10 * time.Millisecond
+			current := promptAdmissionWorkspacePool(t, kubeClient, pool, true, corev1alpha1.RuntimePoolLifecycleServing, test.admission, test.annotations)
+			current.Status.Capacity.RunningPrompts = current.Status.Capacity.MaxRunningPrompts
+			if err := kubeClient.Status().Update(context.Background(), current); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := dispatcher.claimRuntimePoolReservation(context.Background(), task, current.Name, store.ControllerEpochFence{Epoch: 1}, 0); !errors.Is(err, errACPRuntimePoolAtCapacity) {
+				t.Fatalf("claim error = %v, want a capacity refusal", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			lease, err := dispatcher.waitForPromptCapacityReservation(ctx, task, acpDispatchTarget{pool: current}, store.ControllerEpochFence{Epoch: 1}, "pod-uid.boot-id")
+			if lease != nil || !errors.Is(err, test.want) {
+				t.Fatalf("waitForPromptCapacityReservation = %v, %v; want %v", lease, err, test.want)
+			}
+		})
+	}
+}
+
+func TestWaitForPromptCapacityDoesNotReuseCapacityOnARetiringInstance(t *testing.T) {
+	dispatcher, kubeClient, pool, task, _ := newRuntimePoolReservationTestFixture(t)
+	dispatcher.RateLimitRetryInterval = 10 * time.Millisecond
+	current := promptAdmissionWorkspacePool(t, kubeClient, pool, true, corev1alpha1.RuntimePoolLifecycleServing,
+		corev1alpha1.RuntimePoolAdmissionClosed, map[string]string{externalRuntimeEvictionAnnotation: "{}"})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	lease, err := dispatcher.waitForPromptCapacityReservation(ctx, task, acpDispatchTarget{pool: current}, store.ControllerEpochFence{Epoch: 1}, "pod-uid.boot-id")
+	if lease != nil || !errors.Is(err, errACPPromptAdmissionInstanceRetiring) {
+		t.Fatalf("waitForPromptCapacityReservation = %v, %v; want the retiring instance refused", lease, err)
+	}
+	if err := kubeClient.Get(context.Background(), client.ObjectKeyFromObject(current), current); err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Status.Capacity.Reservations) != 0 {
+		t.Fatalf("reservations = %#v, want the reservation on the retiring instance released", current.Status.Capacity.Reservations)
 	}
 }
 
@@ -6101,7 +6023,6 @@ func TestRenewPromptLeaseLoopRetriesTransientFailures(t *testing.T) {
 		digests = append(digests, string(request.Metadata.OperationID)+"|"+string(request.Metadata.RequestDigest))
 		digestsMu.Unlock()
 		if n == 1 {
-			// A busy supervisor answering through a proxy: a non-v2 502 body.
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, "<html>bad gateway</html>")
@@ -6309,5 +6230,81 @@ func TestRenewPromptLeaseLoopStopsWhileWaitingForAdmission(t *testing.T) {
 	case <-cancelled:
 		t.Fatal("renewal loop cancelled the runtime before prompt admission")
 	default:
+	}
+}
+
+func assertACPDispatcherPublishedLiveEvents(t *testing.T, live *liveevents.Subscription, task *corev1alpha1.Task) {
+	t.Helper()
+	var published []harnessv2.EventType
+	var last uint64
+	for drained := false; !drained; {
+		select {
+		case event := <-live.C():
+			if event.Runtime == nil || event.TaskUID != string(task.UID) {
+				t.Fatalf("live event = %#v", event)
+			}
+			if event.Runtime.Identity.Sequence <= last {
+				t.Fatalf("live events out of order: %d after %d", event.Runtime.Identity.Sequence, last)
+			}
+			last = event.Runtime.Identity.Sequence
+			published = append(published, event.Runtime.Type)
+		default:
+			drained = true
+		}
+	}
+	if len(published) < 3 || published[0] != harnessv2.EventAccepted || !published[len(published)-1].IsTerminal() ||
+		!slices.Contains(published, harnessv2.EventUpdate) {
+		t.Fatalf("published live events = %v", published)
+	}
+}
+
+func TestACPLivePublisherPatternRedactsTheFinalAnswer(t *testing.T) {
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: "task-uid"}}
+	secret := "github" + "_pat_" + "1234567890abcdefghijklmnopqrstuvwxyz"
+	completed := harnessv2.Event{Type: harnessv2.EventCompleted, Completed: &harnessv2.CompletedEvent{
+		Result: harnessv2.PromptResult{Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: "found " + secret}}},
+	}}
+	broker := liveevents.NewBroker(0)
+	live := broker.Subscribe("default", "task")
+	livePublisher := acpLivePublisher{broker: broker, task: task}
+	livePublisher.observe(harnessv2.Event{Type: harnessv2.EventAccepted, Accepted: &harnessv2.AcceptedEvent{LiveUpdates: true}})
+	livePublisher.observe(completed)
+	live.Close()
+	var final *harnessv2.Event
+	for event := range live.C() {
+		if event.Runtime != nil && event.Runtime.Type == harnessv2.EventCompleted {
+			final = event.Runtime
+		}
+	}
+	if final == nil {
+		t.Fatal("the completed event was not published")
+	}
+	if text := final.Completed.Result.Content[0].Text; strings.Contains(text, secret) {
+		t.Fatalf("published final answer kept a credential-shaped value: %q", text)
+	}
+	if completed.Completed.Result.Content[0].Text != "found "+secret {
+		t.Fatal("redacting the published copy changed the event the journal receives")
+	}
+}
+
+func TestACPLivePublisherPublishesOnlyConfirmedPrompts(t *testing.T) {
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: "task-uid"}}
+	update := harnessv2.Event{Type: harnessv2.EventUpdate, Update: &harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdateAssistantMessageChunk, AssistantMessage: &harnessv2.AssistantMessageChunk{Text: "text"},
+	}}
+	for _, confirmed := range []bool{false, true} {
+		broker := liveevents.NewBroker(0)
+		live := broker.Subscribe("default", "task")
+		livePublisher := acpLivePublisher{broker: broker, task: task}
+		livePublisher.observe(harnessv2.Event{Type: harnessv2.EventAccepted, Accepted: &harnessv2.AcceptedEvent{LiveUpdates: confirmed}})
+		livePublisher.observe(update)
+		live.Close()
+		published := 0
+		for range live.C() {
+			published++
+		}
+		if want := map[bool]int{false: 0, true: 2}[confirmed]; published != want {
+			t.Fatalf("confirmed=%v published %d events, want %d", confirmed, published, want)
+		}
 	}
 }

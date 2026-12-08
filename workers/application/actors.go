@@ -183,8 +183,6 @@ func (actor *actorHTTPClient) initialAPI(
 		object, namespace, *actor.check.Application.Kubernetes, actor.policy,
 	)
 	if err != nil {
-		// Preserve the known mutation receipt even if status cannot be reduced.
-		// Missing initial evidence rejects the final normal observation.
 		return nil
 	}
 	return initial

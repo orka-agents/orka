@@ -11,8 +11,6 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// Render actual chart image defaults instead of the shared digest-overriding
-// fixture, so development and release image selection remains observable.
 func renderInstallationDefaults(t *testing.T, overrides ...string) (string, error) {
 	t.Helper()
 	helm, err := exec.LookPath("helm")
@@ -39,6 +37,7 @@ func developmentImageArgs() []string {
 }
 
 func TestStaticChartDevelopmentDefaultsUseRollingImages(t *testing.T) {
+	t.Parallel()
 	chart, err := os.ReadFile("static/Chart.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +101,7 @@ func TestStaticChartDevelopmentDefaultsUseRollingImages(t *testing.T) {
 }
 
 func TestStaticChartUsesVersionedImagesByDefault(t *testing.T) {
+	t.Parallel()
 	chart, err := os.ReadFile("static/Chart.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +144,7 @@ func TestStaticChartUsesVersionedImagesByDefault(t *testing.T) {
 }
 
 func TestStaticChartDigestOverridesTakePrecedence(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("1", 64)
 	overrides := make([]string, 0, 24)
 	for _, setting := range []string{"controller.image", "publisher.image", "workers.ai.image", "workers.general.image"} {
@@ -172,6 +173,7 @@ func TestStaticChartDigestOverridesTakePrecedence(t *testing.T) {
 }
 
 func TestStaticChartRejectsInvalidImageOverrides(t *testing.T) {
+	t.Parallel()
 	for _, override := range []string{
 		"controller.image.digest=not-a-digest",
 		"publisher.image.digest=not-a-digest",
@@ -189,6 +191,7 @@ func TestStaticChartRejectsInvalidImageOverrides(t *testing.T) {
 }
 
 func TestStaticChartRuntimeImagesMatchCanonicalParser(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("1", 64)
 	fallbackRegistry := "registry_internal.example.com/"
 	for _, ref := range []string{
@@ -223,6 +226,7 @@ func TestStaticChartRuntimeImagesMatchCanonicalParser(t *testing.T) {
 }
 
 func TestStaticChartCanDisableOneRuntime(t *testing.T) {
+	t.Parallel()
 	rendered, err := renderInstallationDefaults(t, append(developmentImageArgs(),
 		"--set-string", "controller.acpRuntime.claudeImage=registry.example/claude:source-test",
 		"--set-string", "controller.acpRuntime.codexImage=")...)

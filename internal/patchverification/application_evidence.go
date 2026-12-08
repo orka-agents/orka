@@ -31,9 +31,6 @@ func ValidateApplicationArtifact(manifest Manifest, binding Binding, side string
 	return nil
 }
 
-// BindApplicationBuildReport adds API-observed build identity to the trusted
-// worker's measured artifact. The caller must read the exact completed build Pod,
-// verify its admitted spec and image, and supply that identity independently.
 func BindApplicationBuildReport(input ApplicationWorkerInput, report ApplicationBuildReport, identity ApplicationContainerIdentity) (ApplicationArtifact, error) {
 	if ValidateApplicationWorkerInput(input) != nil || report.Version != ApplicationProtocolVersion ||
 		report.TaskUID != input.TaskUID || report.PodUID != identity.PodUID ||
@@ -67,9 +64,6 @@ func applicationPartialContainerMatches(partial, actual ApplicationContainerIden
 	return true
 }
 
-// ValidateApplicationArtifactFile compares the build-produced PVC receipt with
-// the API-enriched immutable expected artifact. The incomplete build identity
-// on disk is not an authority and can never replace the backend's full identity.
 func ValidateApplicationArtifactFile(expected, onDisk ApplicationArtifact) error {
 	if !applicationPartialContainerMatches(onDisk.Build, expected.Build) ||
 		onDisk.Build.PodUID != expected.Build.PodUID || onDisk.Build.ImageID != expected.Build.ImageID {
@@ -227,8 +221,6 @@ func validateApplicationMarkerReference(actual *ApplicationTCPIdentity, target A
 	return nil
 }
 
-// MatchedApplicationOutput exposes only already-frozen observation metadata.
-// Neither subject logs, raw response bytes nor protected marker values enter it.
 func MatchedApplicationOutput(check Check, observation Observation) (string, bool) {
 	if check.ID != observation.CheckID || check.Application == nil ||
 		!usableCheck(check, observation) || observation.Origin != ApplicationObserverOrigin {

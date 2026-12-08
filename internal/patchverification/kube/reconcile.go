@@ -408,8 +408,6 @@ func podExecutionMatches(expected, actual corev1.PodSpec) bool {
 	return true
 }
 
-// JobExecutionMatches also tolerates Kubernetes defaulting, but never admission
-// changes to the execution, credentials, mounts, or isolation policy.
 func JobExecutionMatches(expected, actual *batchv1.Job) bool {
 	return jobExecutionMatches(expected, actual)
 }
@@ -457,7 +455,6 @@ func (s *Service) cleanupSubmission(ctx context.Context, submission *pv.Kubernet
 			}
 		}
 		if uid == "" || string(task.UID) != uid {
-			// Never remove another Task's finalizer or dependents after name reuse.
 			if submission.Manifest.Environment.Dependencies[pv.PreparationUIDKey] != "" {
 				return false, pv.ErrBinding
 			}

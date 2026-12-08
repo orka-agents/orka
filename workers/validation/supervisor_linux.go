@@ -115,8 +115,6 @@ func supervisorPreflight() error {
 			return err
 		}
 	}
-	// /dev/shm is a separate, normally writable container mount, not covered by
-	// readOnlyRootFilesystem. Do not leave shared writable storage between roles.
 	if _, err := os.Lstat("/dev/shm"); err == nil {
 		if err := protectDirectory("/dev/shm", 0700); err != nil {
 			return err
@@ -179,7 +177,6 @@ func probeCanary(
 	}
 	var networkError net.Error
 	if err == nil || !errors.As(err, &networkError) || !networkError.Timeout() {
-		// Refusal and routing errors do not attest enforcement of a deny policy.
 		return errors.New("local-services canary did not confirm enforced network isolation")
 	}
 	return nil

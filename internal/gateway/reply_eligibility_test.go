@@ -14,8 +14,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Model a task-index miss immediately before dispatch commits the link. The
-// fallback still reads the real durable event; it must not become a label grant.
 type replyOriginLookupMiss struct{ store.GatewayEventStore }
 
 func (s replyOriginLookupMiss) GetGatewayEventForTask(context.Context, string, string, string) (*store.GatewayEvent, error) {
@@ -23,6 +21,7 @@ func (s replyOriginLookupMiss) GetGatewayEventForTask(context.Context, string, s
 }
 
 func TestGatewayReplyOriginLinkedBetweenReads(t *testing.T) {
+	t.Parallel()
 	for _, prepare := range []bool{false, true} {
 		t.Run(map[bool]string{false: "planning", true: "origin bootstrap"}[prepare], func(t *testing.T) {
 			s, db, _, _, task := newGatewayMessageFixture(t)
@@ -44,6 +43,7 @@ func TestGatewayReplyOriginLinkedBetweenReads(t *testing.T) {
 }
 
 func TestGatewayReplyOriginFallbackRetainsIdentityChecks(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(*testing.T, *Service, *corev1alpha1.Task)

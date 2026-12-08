@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -50,10 +51,7 @@ const (
 	testRepositoryScanHeadSHA   = "2222222222222222222222222222222222222222"
 	testRepositoryScanMergeSHA  = "1111111111111111111111111111111111111111"
 	testRepositoryScanLateMerge = "3333333333333333333333333333333333333333"
-	// testPatchFullDiff carries the same change content as the app.py commit
-	// stub served by newPatchCommitServer; artifact evidence must match the
-	// published commit's content, not just its file names.
-	testPatchFullDiff = testPatchDiffHeader + "\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-unsafe()\n+safe()\n"
+	testPatchFullDiff           = testPatchDiffHeader + "\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-unsafe()\n+safe()\n"
 )
 
 func repositoryScanTestAgent(name string) *corev1alpha1.Agent {
@@ -131,6 +129,7 @@ func requireExplicitTaskAllowedTools(t *testing.T, task *corev1alpha1.Task, want
 }
 
 func TestRepositoryScanConditionMessageUsesFallback(t *testing.T) {
+	t.Parallel()
 	got := repositoryScanConditionMessage("  \n\t ", "scan completed successfully")
 	if got != "scan completed successfully" {
 		t.Fatalf("repositoryScanConditionMessage() = %q, want fallback", got)
@@ -138,6 +137,7 @@ func TestRepositoryScanConditionMessageUsesFallback(t *testing.T) {
 }
 
 func TestRepositoryScanConditionMessageTruncatesToKubernetesLimit(t *testing.T) {
+	t.Parallel()
 	longMessage := strings.Repeat("世", repositoryScanConditionMessageLimit)
 
 	got := repositoryScanConditionMessage(longMessage, "fallback")
@@ -154,6 +154,7 @@ func TestRepositoryScanConditionMessageTruncatesToKubernetesLimit(t *testing.T) 
 }
 
 func TestApplyScanRunProgressPreservesTerminalErrorWithActiveTasks(t *testing.T) {
+	t.Parallel()
 	completed := mustParseTime(t, "2026-05-04T03:02:01Z")
 	run := &storepkg.ScanRun{Phase: scanRunPhaseFailed, ErrorMessage: "scanner policy digest changed", CompletedAt: &completed}
 
@@ -165,6 +166,7 @@ func TestApplyScanRunProgressPreservesTerminalErrorWithActiveTasks(t *testing.T)
 }
 
 func TestApplyScanRunProgressStampsTerminalErrorCompletion(t *testing.T) {
+	t.Parallel()
 	completed := mustParseTime(t, "2026-05-04T03:02:01Z")
 	run := &storepkg.ScanRun{ErrorMessage: "terminal result binding mismatch"}
 
@@ -176,6 +178,7 @@ func TestApplyScanRunProgressStampsTerminalErrorCompletion(t *testing.T) {
 }
 
 func TestIngestMapperTaskSkipsFailedRun(t *testing.T) {
+	t.Parallel()
 	reconciler := &RepositoryScanReconciler{}
 	run := &storepkg.ScanRun{Phase: scanRunPhaseFailed, ErrorMessage: "scanner policy digest changed"}
 	task := &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}}
@@ -190,6 +193,7 @@ func TestIngestMapperTaskSkipsFailedRun(t *testing.T) {
 
 //nolint:gocyclo // This table-driven regression intentionally verifies terminal state across the run, scan, slice, and retry paths.
 func TestRepositoryScanReconcileTreatsCancelledPipelineTasksAsTerminalFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		stage       string
@@ -364,6 +368,7 @@ func TestRepositoryScanReconcileTreatsCancelledPipelineTasksAsTerminalFailures(t
 }
 
 func TestRepositoryScanReconcileDatesFailedRunWithoutTaskCompletionTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -381,7 +386,6 @@ func TestRepositoryScanReconcileDatesFailedRunWithoutTaskCompletionTime(t *testi
 		},
 		Status: corev1alpha1.RepositoryScanStatus{Phase: repositoryScanPhaseScanning, LastScanID: runID, LastScanTaskName: taskName},
 	}
-	// The failed Task carries no completion time.
 	task := &corev1alpha1.Task{
 		TypeMeta: metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -431,6 +435,7 @@ func TestRepositoryScanReconcileDatesFailedRunWithoutTaskCompletionTime(t *testi
 }
 
 func TestTrustedFindingsRepositoryScopesCheckoutTarget(t *testing.T) {
+	t.Parallel()
 	run := &storepkg.ScanRun{
 		BaseCommit: "base",
 		HeadCommit: "head",
@@ -473,6 +478,7 @@ func TestTrustedFindingsRepositoryScopesCheckoutTarget(t *testing.T) {
 }
 
 func TestLatestOwnedScanPipelineRunIDIgnoresPatchAndValidationTasks(t *testing.T) {
+	t.Parallel()
 	tasks := []corev1alpha1.Task{
 		{
 			ObjectMeta: metav1.ObjectMeta{
@@ -555,9 +561,6 @@ func newSucceededSecurityTask(name, scanID, stage string, completed metav1.Time)
 	}
 }
 
-// markScanStageTasksIngested records stage Tasks as ingested, as the
-// reconciler's ingestion pass would, so progression tests can seed the stage
-// output directly in the store.
 func markScanStageTasksIngested(ctx context.Context, t *testing.T, cl client.Client, securityStore storepkg.SecurityStore, scan *corev1alpha1.RepositoryScan, tasks ...*corev1alpha1.Task) {
 	t.Helper()
 	for _, seeded := range tasks {
@@ -858,6 +861,7 @@ func (f *reviewResultRetryFixture) getRetryTask(t *testing.T) *corev1alpha1.Task
 }
 
 func TestIngestReviewTaskCreatesOneControllerRebuiltRetry(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -915,6 +919,7 @@ func TestIngestReviewTaskCreatesOneControllerRebuiltRetry(t *testing.T) {
 }
 
 func TestIngestReviewTaskAcceptsRetryOnceAndCountsOneLogicalSlice(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -978,6 +983,7 @@ func TestIngestReviewTaskAcceptsRetryOnceAndCountsOneLogicalSlice(t *testing.T) 
 }
 
 func TestIngestReviewTaskMalformedRetryExhaustsWithoutAttemptTwo(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v", err)
@@ -1029,16 +1035,13 @@ func TestIngestReviewTaskMalformedRetryExhaustsWithoutAttemptTwo(t *testing.T) {
 }
 
 func TestIngestReviewTaskRejectsConflictingDeterministicRetry(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	conflict := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: fixture.retryTaskName(), Namespace: defaultNS}}
 	if err := fixture.client.Create(fixture.ctx, conflict); err != nil {
 		t.Fatalf("Create(conflicting retry) error = %v", err)
 	}
 
-	// The conflicting Task is never adopted, and the conflict must not
-	// surface as a reconcile error either: that would re-run on every
-	// reconcile and block ingestion for every run of the scan. The slice
-	// fails closed with the diagnostic instead.
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("ingestScanTask(source) error = %v, want the conflict recorded on the run instead", err)
 	}
@@ -1065,13 +1068,13 @@ func TestIngestReviewTaskRejectsConflictingDeterministicRetry(t *testing.T) {
 			t.Fatalf("conflicting retry Task was adopted: %#v", task.OwnerReferences)
 		}
 	}
-	// A repeat ingestion pass stays quiet instead of re-raising the conflict.
 	if err := fixture.reconciler.ingestScanTask(fixture.ctx, fixture.scan, fixture.sourceTask); err != nil {
 		t.Fatalf("second ingestScanTask(source) error = %v, want none", err)
 	}
 }
 
 func TestIngestReviewTaskRejectsInvalidAttemptIdentityWithoutRetry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		annotation   string
@@ -1114,6 +1117,7 @@ func TestIngestReviewTaskRejectsInvalidAttemptIdentityWithoutRetry(t *testing.T)
 }
 
 func TestIngestReviewTaskResultRetryEligibility(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		mutate    func(*reviewResultRetryFixture)
@@ -1218,6 +1222,7 @@ func saveValidationTaskResult(
 }
 
 func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1293,7 +1298,123 @@ func TestIngestMapperTaskPersistsReviewSlices(t *testing.T) {
 	}
 }
 
+func TestIngestMapperTaskFreezesDismissedFeedbackAcrossReplayAndScopesTarget(t *testing.T) {
+	ctx := context.Background()
+	st := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: st,
+		ArtifactStore: st,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset-fb", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/kaset",
+			Branch:  "main",
+		},
+	}
+	sameTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "main", "")
+	otherTargetKey := security.FindingV2TargetKey(scan.Spec.RepoURL, "release-1", "")
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_dismissed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey:   sameTargetKey,
+		Fingerprint: "fp_same_1", Title: "Same target dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/log.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_suppressed", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		TargetKey:   sameTargetKey,
+		Fingerprint: "fp_same_2", Title: "Same target suppressed noise", Category: "auth",
+		Severity: "low", Confidence: "low", State: "suppressed", FilePath: "internal/api/auth.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_other_target", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_other",
+		TargetKey:   otherTargetKey,
+		Fingerprint: "fp_other_1", Title: "Other branch dismissed noise", Category: "logging",
+		Severity: "low", Confidence: "low", State: "false_positive", FilePath: "internal/api/other.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-fb-mapper",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: scan.Name,
+				labels.LabelSecurityScanID: "scan_mapper_fb",
+				labels.LabelSecurityMode:   "initial",
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion: security.SchemaVersionReviewSlices,
+		Slices: []storepkg.ReviewSlice{{
+			ID:             "slice_fb_api",
+			RepositoryScan: scan.Name,
+			Source:         "deterministic-go-package",
+			Title:          "Go package internal/api",
+			Summary:        "API handlers",
+			Kind:           "package",
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+			Confidence:     "high",
+			Status:         reviewSliceStatusPending,
+		}},
+	}
+	saveMapperArtifactWithContexts(t, st, task, artifact)
+	run := &storepkg.ScanRun{
+		ID: "scan_mapper_fb", Namespace: scan.Namespace, RepositoryScan: scan.Name,
+		RepositoryScanUID: string(scan.UID), RepositoryScanGeneration: scan.Generation,
+		TaskName: task.Name, Mode: "initial", Phase: scanRunPhaseRunning,
+	}
+	if err := st.CreateScanRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, task); err != nil {
+		t.Fatalf("ingestScanTask() error = %v", err)
+	}
+	got, err := st.GetReviewSlice(ctx, defaultNS, scan.Name, "slice_fb_api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, digest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != got.ReviewContextHash {
+		t.Fatalf("digest mismatch: %q != %q", digest, got.ReviewContextHash)
+	}
+	if !strings.Contains(parsed.DismissedFeedback, "Same target dismissed noise") || !strings.Contains(parsed.DismissedFeedback, "Same target suppressed noise") {
+		t.Fatalf("expected matching dismissed and suppressed feedback in manifest, got:\n%s", parsed.DismissedFeedback)
+	}
+	if strings.Contains(parsed.DismissedFeedback, "Other branch dismissed noise") {
+		t.Fatalf("expected different-target dismissal to be excluded, got:\n%s", parsed.DismissedFeedback)
+	}
+
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID: "fnd_same_late", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_prior_same",
+		Fingerprint: "fp_same_3", Title: "Added after mapper froze context", Category: "xss",
+		Severity: "low", Confidence: "low", State: "dismissed", FilePath: "internal/api/late.go",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayedDigest, err := security.ParseTrustedReviewContextManifest([]byte(got.ReviewContextJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayedDigest != digest || replayed.DismissedFeedback != parsed.DismissedFeedback || strings.Contains(replayed.DismissedFeedback, "Added after mapper froze context") {
+		t.Fatalf("expected frozen feedback to remain unchanged across replay, got digest=%q feedback=%q", replayedDigest, replayed.DismissedFeedback)
+	}
+}
+
 func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1414,7 +1535,483 @@ func TestIngestMapperTaskSelectsIncrementalSlicesFromChangedFiles(t *testing.T) 
 	}
 }
 
+func TestListFailedReviewSliceCoverageHandlesInterruptedPendingAndRetiredPartitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: store}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "kaset",
+			Namespace:  defaultNS,
+			UID:        types.UID("kaset-uid"),
+			Generation: 2,
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, run := range []*storepkg.ScanRun{
+		{
+			ID:                       "run-1-old",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime,
+		},
+		{
+			ID:                       "run-2-new",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        string(scan.UID),
+			RepositoryScanGeneration: scan.Generation,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(time.Minute),
+		},
+		{
+			ID:                       "run-3-other-lineage",
+			Namespace:                defaultNS,
+			RepositoryScan:           "kaset",
+			RepositoryScanUID:        "other-uid",
+			RepositoryScanGeneration: 1,
+			Phase:                    scanRunPhaseSucceeded,
+			StartedAt:                baseTime.Add(2 * time.Minute),
+		},
+	} {
+		if err := store.CreateScanRun(ctx, run); err != nil {
+			t.Fatalf("CreateScanRun(%s) error = %v", run.ID, err)
+		}
+	}
+
+	for _, slice := range []*storepkg.ReviewSlice{
+		{
+			ID:             "slice_interrupted_pending",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusPending,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/interrupted.go"}},
+		},
+		{
+			ID:             "slice_old_partition_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_new_partition_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/repartitioned.go"}},
+		},
+		{
+			ID:             "slice_old_reviewed_before_newer_failure",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_newer_failure_after_old_review",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/regressed.go"}},
+		},
+		{
+			ID:             "slice_other_lineage_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-3-other-lineage",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
+		},
+		{
+			ID:             "slice_current_lineage_failed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/lineage.go"}},
+		},
+		{
+			ID:             "slice_failed_before_changed_only_manual",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-1-old",
+			Status:         reviewSliceStatusFailed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+		},
+		{
+			ID:             "slice_changed_only_manual_reviewed",
+			Namespace:      defaultNS,
+			RepositoryScan: "kaset",
+			LastScanRunID:  "run-2-new",
+			Status:         reviewSliceStatusReviewed,
+			OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/manual_partial.go"}},
+			ChangedFiles:   []string{"pkg/manual_partial.go"},
+		},
+	} {
+		if err := store.UpsertReviewSlice(ctx, slice); err != nil {
+			t.Fatalf("UpsertReviewSlice(%s) error = %v", slice.ID, err)
+		}
+	}
+
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
+	}
+	if _, ok := cov.ids["slice_interrupted_pending"]; !ok {
+		t.Fatalf("expected interrupted pending slice in coverage IDs: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/interrupted.go"]; !ok {
+		t.Fatalf("expected interrupted pending file in coverage files: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed"]; ok {
+		t.Fatalf("expected retired failed partition slice to be excluded once files are reviewed in a later run: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/repartitioned.go"]; ok {
+		t.Fatalf("expected reviewed replacement file to be excluded from failed coverage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_newer_failure_after_old_review"]; !ok {
+		t.Fatalf("expected newer failed slice not to be suppressed by older reviewed partition: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/regressed.go"]; !ok {
+		t.Fatalf("expected regressed file not to be suppressed by older reviewed partition: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_current_lineage_failed"]; !ok {
+		t.Fatalf("expected current-lineage failed slice not to be suppressed by another target lineage: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/lineage.go"]; !ok {
+		t.Fatalf("expected current-lineage failed file not to be suppressed by another target lineage: %+v", cov.files)
+	}
+	if _, ok := cov.ids["slice_failed_before_changed_only_manual"]; !ok {
+		t.Fatalf("expected changed-only reviewed slice not to retire older failed full-slice work: %+v", cov.ids)
+	}
+	if _, ok := cov.files["pkg/manual_partial.go"]; !ok {
+		t.Fatalf("expected file covered only by changed-only review to remain unresolved: %+v", cov.files)
+	}
+
+	laterReview := time.Now().UTC().Add(time.Hour)
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_old_partition_failed_skipped_later",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-1-old",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(failed) error = %v", err)
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_replacement_then_skipped",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "run-2-new",
+		Status:         reviewSliceStatusSkipped,
+		LastReviewedAt: &laterReview,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "pkg/skipped_after_review.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice(skipped) error = %v", err)
+	}
+	cov, err = reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage(after skip) error = %v", err)
+	}
+	if _, ok := cov.ids["slice_old_partition_failed_skipped_later"]; !ok {
+		t.Fatalf("expected skipped slice without full-review provenance not to retire older failed partition: %+v", cov.ids)
+	}
+}
+
+func TestIngestMapperTaskRecoverySliceClearsChangedOnlyGuidance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: store,
+		ArtifactStore: store,
+		ResultStore:   store,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_api",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice() error = %v", err)
+	}
+
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-mapper-recovery",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: "kaset",
+				labels.LabelSecurityScanID: "scan_recovery_mapper",
+				labels.LabelSecurityMode:   "incremental",
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion:        security.SchemaVersionReviewSlices,
+		BaseCommit:           "base123",
+		HeadCommit:           "head456",
+		ChangedFilesComputed: true,
+		ChangedFiles:         []string{"internal/api/security.go"},
+		ChangedLineRanges:    []security.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		Slices: []storepkg.ReviewSlice{
+			{
+				ID:             "slice_api",
+				RepositoryScan: "kaset",
+				Source:         "deterministic-go-package",
+				Title:          "Go package internal/api",
+				Summary:        "API handlers",
+				Kind:           "package",
+				OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+				Confidence:     "high",
+				Status:         reviewSliceStatusPending,
+			},
+		},
+	}
+	rawArtifact, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatalf("Marshal(artifact) error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name},
+		Filename:    security.ArtifactSlices,
+		ContentType: "application/json",
+		Data:        rawArtifact,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(slices) error = %v", err)
+	}
+	changedPrompt := "Review slice: Go package internal/api\nSlice ID: slice_api\nKind: package\n\nChanged-code focus for incremental/manual review:\n\n- Do not report old repository-wide issues unless changed lines introduce, expose, or materially worsen the risk.\n\nValid evidence paths for this review:\n- internal/api/security.go (owned)\n"
+	manifest := security.ReviewContextManifest{
+		SchemaVersion:     security.SchemaVersionReviewContext,
+		SliceID:           "slice_api",
+		Prompt:            changedPrompt,
+		PromptBytes:       len(changedPrompt),
+		ApproximateTokens: (len(changedPrompt) + 3) / 4,
+		ChangedFiles:      []string{"internal/api/security.go"},
+		ChangedLineRanges: []storepkg.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		IncludedFiles: []security.ReviewContextIncludedFile{{
+			Path:     "internal/api/security.go",
+			Role:     "owned",
+			Readable: true,
+		}},
+	}
+	rawManifest, err := security.MarshalReviewContext(manifest)
+	if err != nil {
+		t.Fatalf("MarshalReviewContext() error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name},
+		Filename:    security.ReviewContextArtifactName("slice_api"),
+		ContentType: "application/json",
+		Data:        rawManifest,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(context) error = %v", err)
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:             "scan_recovery_mapper",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		TaskName:       task.Name,
+		Mode:           "incremental",
+		Phase:          scanRunPhaseRunning,
+		BaseCommit:     "base123",
+		StartedAt:      time.Now(),
+	}); err != nil {
+		t.Fatalf("CreateScanRun() error = %v", err)
+	}
+
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, task); err != nil {
+		t.Fatalf("ingestScanTask() error = %v", err)
+	}
+	got, err := store.GetReviewSlice(ctx, defaultNS, "kaset", "slice_api")
+	if err != nil {
+		t.Fatalf("GetReviewSlice() error = %v", err)
+	}
+	if len(got.ChangedFiles) != 0 || len(got.ChangedLineRanges) != 0 {
+		t.Fatalf("expected recovery slice changed metadata cleared, got files=%v ranges=%v", got.ChangedFiles, got.ChangedLineRanges)
+	}
+	if strings.Contains(got.ReviewContextJSON, "Changed-code focus for incremental/manual review") {
+		t.Fatalf("expected recovery slice context prompt to omit change-only guidance, got %s", got.ReviewContextJSON)
+	}
+}
+
+func TestIngestMapperTaskManualChangedFocusPromotesFailedSliceToFullRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{
+		SecurityStore: store,
+		ArtifactStore: store,
+		ResultStore:   store,
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS, UID: types.UID("kaset-uid"), Generation: 1},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/repo",
+		},
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:                       "scan_failed_initial",
+		Namespace:                defaultNS,
+		RepositoryScan:           "kaset",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		Mode:                     "initial",
+		Phase:                    scanRunPhaseFailed,
+		StartedAt:                time.Now().Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateScanRun(initial) error = %v", err)
+	}
+	if err := store.UpsertReviewSlice(ctx, &storepkg.ReviewSlice{
+		ID:             "slice_api",
+		Namespace:      defaultNS,
+		RepositoryScan: "kaset",
+		LastScanRunID:  "scan_failed_initial",
+		Status:         reviewSliceStatusFailed,
+		OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go"}},
+	}); err != nil {
+		t.Fatalf("UpsertReviewSlice() error = %v", err)
+	}
+
+	manualTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "kaset-mapper-manual",
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget: "kaset",
+				labels.LabelSecurityScanID: "scan_manual_changed",
+				labels.LabelSecurityMode:   scanModeManual,
+				labels.LabelSecurityStage:  security.StageMapper,
+			},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+	}
+	artifact := security.ReviewSlicesArtifact{
+		SchemaVersion:        security.SchemaVersionReviewSlices,
+		BaseCommit:           "base123",
+		HeadCommit:           "head456",
+		ChangedFilesComputed: true,
+		ChangedFiles:         []string{"internal/api/security.go"},
+		ChangedLineRanges:    []security.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		Slices: []storepkg.ReviewSlice{
+			{
+				ID:             "slice_api",
+				RepositoryScan: "kaset",
+				Source:         "deterministic-go-package",
+				Title:          "Go package internal/api",
+				Summary:        "API handlers",
+				Kind:           "package",
+				OwnedFiles:     []storepkg.ReviewSliceFile{{Path: "internal/api/security.go", Reason: "source"}},
+				Confidence:     "high",
+				Status:         reviewSliceStatusPending,
+			},
+		},
+	}
+	rawArtifact, err := json.Marshal(artifact)
+	if err != nil {
+		t.Fatalf("Marshal(artifact) error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: manualTask.Namespace, TaskName: manualTask.Name},
+		Filename:    security.ArtifactSlices,
+		ContentType: "application/json",
+		Data:        rawArtifact,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(slices) error = %v", err)
+	}
+	changedPrompt := "Review slice: Go package internal/api\nSlice ID: slice_api\nKind: package\n\nChanged-code focus for incremental/manual review:\n\n- Do not report old repository-wide issues unless changed lines introduce, expose, or materially worsen the risk.\n\nValid evidence paths for this review:\n- internal/api/security.go (owned)\n"
+	manifest := security.ReviewContextManifest{
+		SchemaVersion:     security.SchemaVersionReviewContext,
+		SliceID:           "slice_api",
+		Prompt:            changedPrompt,
+		PromptBytes:       len(changedPrompt),
+		ApproximateTokens: (len(changedPrompt) + 3) / 4,
+		ChangedFiles:      []string{"internal/api/security.go"},
+		ChangedLineRanges: []storepkg.ChangedLineRange{{Path: "internal/api/security.go", StartLine: 10, EndLine: 20}},
+		IncludedFiles: []security.ReviewContextIncludedFile{{
+			Path:     "internal/api/security.go",
+			Role:     "owned",
+			Readable: true,
+		}},
+	}
+	rawManifest, err := security.MarshalReviewContext(manifest)
+	if err != nil {
+		t.Fatalf("MarshalReviewContext() error = %v", err)
+	}
+	if err := store.SaveArtifact(ctx, storepkg.SaveArtifactRequest{
+		Owner:       storepkg.ArtifactOwner{Namespace: manualTask.Namespace, TaskName: manualTask.Name},
+		Filename:    security.ReviewContextArtifactName("slice_api"),
+		ContentType: "application/json",
+		Data:        rawManifest,
+	}); err != nil {
+		t.Fatalf("SaveArtifact(context) error = %v", err)
+	}
+	if err := store.CreateScanRun(ctx, &storepkg.ScanRun{
+		ID:                       "scan_manual_changed",
+		Namespace:                defaultNS,
+		RepositoryScan:           "kaset",
+		RepositoryScanUID:        string(scan.UID),
+		RepositoryScanGeneration: scan.Generation,
+		TaskName:                 manualTask.Name,
+		Mode:                     scanModeManual,
+		Phase:                    scanRunPhaseRunning,
+		BaseCommit:               "base123",
+		StartedAt:                time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateScanRun(manual) error = %v", err)
+	}
+
+	reconciler.APIReader = repositoryScanRunTestClient(t, scan)
+	if err := reconciler.ingestScanTask(ctx, scan, manualTask); err != nil {
+		t.Fatalf("ingestScanTask(manual) error = %v", err)
+	}
+	got, err := store.GetReviewSlice(ctx, defaultNS, "kaset", "slice_api")
+	if err != nil {
+		t.Fatalf("GetReviewSlice() error = %v", err)
+	}
+	if len(got.ChangedFiles) != 0 || len(got.ChangedLineRanges) != 0 {
+		t.Fatalf("expected manual run to promote failed slice to full recovery, got files=%v ranges=%v", got.ChangedFiles, got.ChangedLineRanges)
+	}
+	if strings.Contains(got.ReviewContextJSON, "Changed-code focus for incremental/manual review") {
+		t.Fatalf("expected manual recovery slice context to omit change-only guidance, got %s", got.ReviewContextJSON)
+	}
+
+	cov, err := reconciler.listFailedReviewSliceCoverage(ctx, scan)
+	if err != nil {
+		t.Fatalf("listFailedReviewSliceCoverage() error = %v", err)
+	}
+	if _, ok := cov.ids["slice_api"]; !ok {
+		t.Fatalf("expected pending manual recovery slice to remain unresolved for subsequent incremental scan: %+v", cov.ids)
+	}
+}
+
 func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -1544,6 +2141,7 @@ func TestMapperReingestPreservesReviewedSliceForCurrentRun(t *testing.T) {
 }
 
 func TestRepositoryScanCustomPolicyIncludedInReviewPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1624,6 +2222,7 @@ func TestRepositoryScanCustomPolicyIncludedInReviewPrompt(t *testing.T) {
 }
 
 func TestRepositoryScanCustomPolicyMissingConfigMapFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1659,6 +2258,7 @@ func TestRepositoryScanCustomPolicyMissingConfigMapFails(t *testing.T) {
 }
 
 func TestRepositoryScanIdempotencySkipsDuplicateActiveRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1702,6 +2302,7 @@ func TestRepositoryScanIdempotencySkipsDuplicateActiveRun(t *testing.T) {
 }
 
 func TestRepositoryScanIdempotencyMarksOrphanedRunFailedAndStartsReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1744,6 +2345,7 @@ func TestRepositoryScanIdempotencyMarksOrphanedRunFailedAndStartsReplacement(t *
 }
 
 func TestRepositoryScanReconcileRejectsInvalidScheduleBeforeInitialRun(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		schedule  string
@@ -1801,6 +2403,7 @@ func TestRepositoryScanReconcileRejectsInvalidScheduleBeforeInitialRun(t *testin
 }
 
 func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1838,7 +2441,6 @@ func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
 		return current.Status.Phase, meta.FindStatusCondition(current.Status.Conditions, readyConditionType), len(tasks.Items)
 	}
 
-	// Without the Agent: an error that names it, no Task, and a recheck.
 	if result := reconcile(); result.RequeueAfter != repositoryScanAgentRecheckInterval {
 		t.Fatalf("RequeueAfter = %v, want %v", result.RequeueAfter, repositoryScanAgentRecheckInterval)
 	}
@@ -1850,7 +2452,6 @@ func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
 		t.Fatalf("created %d Tasks without the analysis Agent", tasks)
 	}
 
-	// Once the Agent exists the scan leaves the error and starts its first run.
 	if err := cl.Create(ctx, repositoryScanTestAgent("later-reviewer")); err != nil {
 		t.Fatalf("Create(Agent) error = %v", err)
 	}
@@ -1865,6 +2466,7 @@ func TestRepositoryScanReconcileReportsMissingAnalysisAgent(t *testing.T) {
 }
 
 func TestCreateScanRunConcurrentReconcilesCreateOnePipeline(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1915,6 +2517,7 @@ func TestCreateScanRunConcurrentReconcilesCreateOnePipeline(t *testing.T) {
 }
 
 func TestProgressLatestScanRunStartsReviewTasksForPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2014,6 +2617,7 @@ func TestProgressLatestScanRunStartsReviewTasksForPendingSlices(t *testing.T) {
 }
 
 func TestProgressLatestScanRunFailsMapperArtifactValidationProblem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2097,6 +2701,7 @@ func TestProgressLatestScanRunFailsMapperArtifactValidationProblem(t *testing.T)
 }
 
 func TestProgressLatestScanRunRetriesPendingSlicesWithoutTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2216,6 +2821,7 @@ func TestProgressLatestScanRunRetriesPendingSlicesWithoutTasks(t *testing.T) {
 }
 
 func TestPendingReviewSlicesPaginatesAllPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -2270,6 +2876,7 @@ func TestPendingReviewSlicesPaginatesAllPendingSlices(t *testing.T) {
 }
 
 func TestProgressLatestScanRunCompletesNoopIncrementalWhenNoSlicesMatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2373,6 +2980,7 @@ func TestProgressLatestScanRunCompletesNoopIncrementalWhenNoSlicesMatch(t *testi
 }
 
 func TestRefreshScanRunStatusKeepsReviewRunRunningWithPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2484,6 +3092,7 @@ func TestRefreshScanRunStatusKeepsReviewRunRunningWithPendingSlices(t *testing.T
 }
 
 func TestIngestReviewTaskRejectsMismatchedV2SliceID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -2583,6 +3192,7 @@ func TestIngestReviewTaskRejectsMismatchedV2SliceID(t *testing.T) {
 }
 
 func TestIngestReviewTaskPartitionsV2FindingsAndMarksSliceReviewed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -2754,6 +3364,7 @@ func TestIngestReviewTaskPartitionsV2FindingsAndMarksSliceReviewed(t *testing.T)
 }
 
 func TestIngestReviewTaskPersistsFilterDroppedDiagnosticsBeforeCap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store, ArtifactStore: store, ResultStore: store}
@@ -2806,6 +3417,7 @@ func TestIngestReviewTaskPersistsFilterDroppedDiagnosticsBeforeCap(t *testing.T)
 }
 
 func TestIngestReviewTaskChecksPolicyDriftBeforeFilteringFindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -2861,6 +3473,7 @@ func TestIngestReviewTaskChecksPolicyDriftBeforeFilteringFindings(t *testing.T) 
 }
 
 func TestIngestReviewTaskSkipsStaleSliceRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -3002,6 +3615,7 @@ func TestIngestReviewTaskSkipsStaleSliceRun(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedDeduplicatesRedactedResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -3021,9 +3635,16 @@ func TestPersistThreatModelIfChangedDeduplicatesRedactedResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseThreatModelResult() error = %v", err)
 	}
-	for range 2 {
-		if err := reconciler.persistThreatModelIfChanged(ctx, scan, scanID, time.Time{}, content); err != nil {
+	for attempt := range 2 {
+		saved, err := reconciler.persistThreatModelIfChanged(ctx, scan, scanID, time.Time{}, content)
+		if err != nil {
 			t.Fatalf("persistThreatModelIfChanged() error = %v", err)
+		}
+		if attempt == 0 && !saved {
+			t.Fatal("first persistThreatModelIfChanged() saved = false, want true")
+		}
+		if attempt == 1 && saved {
+			t.Fatal("duplicate persistThreatModelIfChanged() saved = true, want false")
 		}
 	}
 	latest, err := store.GetLatestThreatModel(ctx, scan.Namespace, scan.Name)
@@ -3036,6 +3657,7 @@ func TestPersistThreatModelIfChangedDeduplicatesRedactedResult(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3058,7 +3680,7 @@ func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
 		t.Fatalf("GetLatestThreatModel() error = %v", err)
 	}
 
-	if err := reconciler.persistThreatModelIfChanged(
+	if saved, err := reconciler.persistThreatModelIfChanged(
 		ctx,
 		scan,
 		"scan_old",
@@ -3066,6 +3688,8 @@ func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
 		"# Generated Threat Model\n\nOlder scan output",
 	); err != nil {
 		t.Fatalf("persistThreatModelIfChanged() error = %v", err)
+	} else if saved {
+		t.Fatal("older persistThreatModelIfChanged() saved = true, want false")
 	}
 
 	latest, err = store.GetLatestThreatModel(ctx, defaultNS, "kaset")
@@ -3081,6 +3705,7 @@ func TestPersistThreatModelIfChangedSkipsOlderGeneratedRun(t *testing.T) {
 }
 
 func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3103,7 +3728,7 @@ func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
 		t.Fatalf("GetLatestThreatModel() error = %v", err)
 	}
 
-	if err := reconciler.persistThreatModelIfChanged(
+	if saved, err := reconciler.persistThreatModelIfChanged(
 		ctx,
 		scan,
 		"scan_new",
@@ -3111,6 +3736,8 @@ func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
 		"# Generated Threat Model\n\nFresh scan output",
 	); err != nil {
 		t.Fatalf("persistThreatModelIfChanged() error = %v", err)
+	} else if !saved {
+		t.Fatal("newer persistThreatModelIfChanged() saved = false, want true")
 	}
 
 	latest, err = store.GetLatestThreatModel(ctx, defaultNS, "kaset")
@@ -3129,6 +3756,7 @@ func TestPersistThreatModelIfChangedPromotesNewerGeneratedRun(t *testing.T) {
 }
 
 func TestIngestValidationTaskUpdatesFindingValidationDetails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 
@@ -3226,6 +3854,7 @@ func TestIngestValidationTaskUpdatesFindingValidationDetails(t *testing.T) {
 }
 
 func TestIngestValidationTaskIgnoresPriorFindingOccurrence(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed} {
 		t.Run(string(phase), func(t *testing.T) {
 			ctx := context.Background()
@@ -3272,6 +3901,7 @@ func TestIngestValidationTaskIgnoresPriorFindingOccurrence(t *testing.T) {
 }
 
 func TestIngestValidationTaskRedirectsDuplicateResultToCanonicalFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{
@@ -3371,6 +4001,7 @@ func TestIngestValidationTaskRedirectsDuplicateResultToCanonicalFinding(t *testi
 }
 
 func TestIngestValidationTaskDoesNotRedirectPriorAliasOccurrenceToCanonical(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -3432,6 +4063,7 @@ func TestIngestValidationTaskDoesNotRedirectPriorAliasOccurrenceToCanonical(t *t
 }
 
 func TestProgressLatestScanRunUsesNewestOwnedScanWhenStatusIsStale(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3559,6 +4191,7 @@ func TestProgressLatestScanRunUsesNewestOwnedScanWhenStatusIsStale(t *testing.T)
 }
 
 func TestCreateScanRunDoesNotAdoptUnreservedTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -3905,11 +4538,7 @@ func savePatchArtifactsWithSummary(t *testing.T, fixture patchIngestFixture, dif
 }
 
 func TestIngestPatchTaskRetriesTransientPublishedCommitFailures(t *testing.T) {
-	// A GitHub outage during verification of an otherwise succeeded patch
-	// must not settle the proposal as failed: for an unscheduled completed
-	// scan nothing else would reconcile it again. Transport errors and
-	// server-side statuses surface as reconcile errors so controller-runtime
-	// retries; client-side statuses remain terminal.
+	t.Parallel()
 	ctx := context.Background()
 	for _, tt := range []struct {
 		name   string
@@ -3981,9 +4610,7 @@ func TestIngestPatchTaskRetriesTransientPublishedCommitFailures(t *testing.T) {
 }
 
 func TestIngestPatchTaskRejectsCredentialShapedPreexistingSummaryArtifact(t *testing.T) {
-	// A pre-existing summary artifact is worker-supplied through the upload
-	// API and must pass the same bounded, credential-rejecting validation as
-	// a harness-v2 terminal result before it becomes durable evidence.
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "secret-summary", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4019,10 +4646,7 @@ func TestIngestPatchTaskRejectsCredentialShapedPreexistingSummaryArtifact(t *tes
 }
 
 func TestIngestPatchTaskSanitizesPreexistingDiffArtifact(t *testing.T) {
-	// A worker-written diff artifact is raw. Once it is bound to the
-	// published commit, the durable copy must carry the same redaction as the
-	// result-contract branch so a remediation that removed a checked-in
-	// credential does not preserve it in the referenced evidence.
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	const secret = "ak-live-0123456789abcdef"
@@ -4095,6 +4719,7 @@ func assertPatchIngestState(t *testing.T, fixture patchIngestFixture, wantPropos
 }
 
 func TestIngestPatchTaskMarksPROpenAfterExactPublicationReceipt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "ready", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4128,6 +4753,7 @@ func TestIngestPatchTaskMarksPROpenAfterExactPublicationReceipt(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotReopenResolvedFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "resolved-reconcile", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4153,6 +4779,7 @@ func TestIngestPatchTaskDoesNotReopenResolvedFinding(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotProjectPriorOccurrenceOntoReopenedFinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "reopened-occurrence", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4197,6 +4824,7 @@ func TestIngestPatchTaskDoesNotProjectPriorOccurrenceOntoReopenedFinding(t *test
 }
 
 func TestIngestPatchTaskAcceptsDiffArtifactWithDifferentIndexFormatting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "diff-index-format", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4235,6 +4863,7 @@ func TestIngestPatchTaskAcceptsDiffArtifactWithDifferentIndexFormatting(t *testi
 }
 
 func TestIngestPatchTaskAcceptsSubPathRelativeChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "subpath", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "services/api/app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4255,6 +4884,7 @@ func TestIngestPatchTaskAcceptsSubPathRelativeChangedFiles(t *testing.T) {
 }
 
 func TestIngestPatchTaskUsesDurablePublicationWhenTaskDeliveryReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "task-receipt-missing", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4270,10 +4900,8 @@ func TestIngestPatchTaskUsesDurablePublicationWhenTaskDeliveryReceiptIsMissing(t
 }
 
 func TestIngestPatchTaskRejectsArtifactsNotMatchingPublishedCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	// A stale or namespace-seeded diff/summary pair can be internally
-	// consistent; it must still be rejected unless it matches the exact
-	// published commit's file set.
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "artifact-commit-mismatch", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "evil.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-x\n+y"}}, &seenToken), true)
 	savePatchArtifacts(t, fixture, testPatchFullDiff, []string{"app.py"})
@@ -4292,6 +4920,7 @@ func TestIngestPatchTaskRejectsArtifactsNotMatchingPublishedCommit(t *testing.T)
 }
 
 func TestIngestPatchTaskRejectsMissingDurablePullRequestReceipt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "durable-pr-receipt-missing")
 	diff := testPatchDiffHeader
@@ -4306,6 +4935,7 @@ func TestIngestPatchTaskRejectsMissingDurablePullRequestReceipt(t *testing.T) {
 }
 
 func TestVerifiedSecurityPatchPublicationRejectsDurableRecordDrift(t *testing.T) {
+	t.Parallel()
 	const mismatchedBranchRef = "refs/heads/other"
 
 	tests := []struct {
@@ -4363,6 +4993,7 @@ func TestVerifiedSecurityPatchPublicationRejectsDurableRecordDrift(t *testing.T)
 }
 
 func TestIngestPatchTaskRejectsMissingDiffArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "missing-diff")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4379,6 +5010,7 @@ func TestIngestPatchTaskRejectsMissingDiffArtifact(t *testing.T) {
 }
 
 func TestIngestPatchTaskRejectsMissingDiffArtifactWhenEarlierDirectiveIsSpoofed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "spoofed-directive")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4399,6 +5031,7 @@ func TestIngestPatchTaskRejectsMissingDiffArtifactWhenEarlierDirectiveIsSpoofed(
 }
 
 func TestIngestPatchTaskLegacyResultDiffCannotRescueMismatchedArtifact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "stale-diff", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4431,9 +5064,6 @@ func TestIngestPatchTaskLegacyResultDiffCannotRescueMismatchedArtifact(t *testin
 	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, patchTaskForFixture(fixture, true)); err != nil {
 		t.Fatalf("ingestPatchTask() error = %v", err)
 	}
-	// The legacy structured result's matching diff must not rescue the
-	// stored artifact: its content differs from the published commit, so
-	// the proposal fails closed on the content binding.
 	assertPatchIngestState(t, fixture, scanRunPhaseFailed, findingStateOpen)
 	proposals, err := fixture.store.ListPatchProposals(ctx, fixture.proposal.Namespace, fixture.finding.ID)
 	if err != nil || len(proposals) != 1 {
@@ -4445,6 +5075,7 @@ func TestIngestPatchTaskLegacyResultDiffCannotRescueMismatchedArtifact(t *testin
 }
 
 func TestIngestPatchTaskRejectsConfirmedPushWithoutArtifactContract(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "no-artifacts")
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
@@ -4463,6 +5094,7 @@ func TestIngestPatchTaskRejectsConfirmedPushWithoutArtifactContract(t *testing.T
 }
 
 func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newPatchIngestFixture(t, "mismatched-files")
 	diff := testPatchDiffHeader
@@ -4481,6 +5113,7 @@ func TestIngestPatchTaskRejectsMismatchedChangedFiles(t *testing.T) {
 }
 
 func TestIngestPatchTaskIgnoresLegacyStructuredResultPushError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "failed", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4498,6 +5131,7 @@ func TestIngestPatchTaskIgnoresLegacyStructuredResultPushError(t *testing.T) {
 }
 
 func TestIngestPatchTaskIgnoresLegacyStructuredResultWithoutPushBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "missing-push", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4514,6 +5148,7 @@ func TestIngestPatchTaskIgnoresLegacyStructuredResultWithoutPushBranch(t *testin
 }
 
 func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "pending-ref", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4526,6 +5161,7 @@ func TestIngestPatchTaskDoesNotRequireLegacyResultReference(t *testing.T) {
 }
 
 func TestIngestPatchTaskDoesNotRequireLegacyResultRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	fixture := patchFixtureWithForgeSecret(t, "pending-result", newPatchCommitServer(t, []repositoryScanCommitFileResponse{{Filename: "app.py", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}, &seenToken), true)
@@ -4538,6 +5174,7 @@ func TestIngestPatchTaskDoesNotRequireLegacyResultRecord(t *testing.T) {
 }
 
 func TestMergeExistingFindingCollapsesSemanticDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4635,6 +5272,7 @@ func TestMergeExistingFindingCollapsesSemanticDuplicates(t *testing.T) {
 }
 
 func TestMergeExistingFindingCollapsesSemanticDuplicatesForExistingFingerprint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4707,6 +5345,7 @@ func TestMergeExistingFindingCollapsesSemanticDuplicatesForExistingFingerprint(t
 }
 
 func TestMergeExistingFindingKeepsDifferentScanTargetsIndependent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -4769,6 +5408,7 @@ func TestMergeExistingFindingKeepsDifferentScanTargetsIndependent(t *testing.T) 
 }
 
 func TestMergeExistingFindingReconcilesLegacyTargetKeyFromFrozenRunTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		repoURL       string
@@ -4847,6 +5487,7 @@ func TestMergeExistingFindingReconcilesLegacyTargetKeyFromFrozenRunTarget(t *tes
 }
 
 func TestMergeExistingFindingReconcilesLegacyRunTargetWhenRefConfigured(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -4916,6 +5557,7 @@ func (failingObservedFindingStore) UpsertObservedFinding(context.Context, *store
 }
 
 func TestMergeExistingFindingPersistsCanonicalBeforeMarkingDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: failingObservedFindingStore{SecurityStore: securityStore}}
@@ -5055,6 +5697,7 @@ func TestMergeExistingFindingPersistsCanonicalBeforeMarkingDuplicates(t *testing
 }
 
 func TestMergeExistingFindingDoesNotBridgeCanonicalThroughAlias(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5107,6 +5750,7 @@ func TestMergeExistingFindingDoesNotBridgeCanonicalThroughAlias(t *testing.T) {
 }
 
 func TestMergeExistingFindingDoesNotBridgeIndependentCanonicalMatches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5162,6 +5806,7 @@ func TestMergeExistingFindingDoesNotBridgeIndependentCanonicalMatches(t *testing
 }
 
 func TestMergeExistingFindingReopensResolvedFindingWithoutRemediationProjection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5222,6 +5867,7 @@ func TestMergeExistingFindingReopensResolvedFindingWithoutRemediationProjection(
 }
 
 func TestMergeExistingFindingDoesNotProjectTerminalDuplicateRemediationOntoActiveCanonical(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
@@ -5311,6 +5957,7 @@ func TestMergeExistingFindingDoesNotProjectTerminalDuplicateRemediationOntoActiv
 }
 
 func TestMergeExistingFindingPreservesTerminalValidationFromSemanticMatch(t *testing.T) {
+	t.Parallel()
 	for _, validationStatus := range []string{findingValidationStatusFailed, findingValidationStatusSkipped} {
 		t.Run(validationStatus, func(t *testing.T) {
 			ctx := context.Background()
@@ -5389,6 +6036,7 @@ func TestMergeExistingFindingPreservesTerminalValidationFromSemanticMatch(t *tes
 }
 
 func TestFindingIdentityMatchScoreRequiresCategoryAndStableLocation(t *testing.T) {
+	t.Parallel()
 	base := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5418,6 +6066,7 @@ func TestFindingIdentityMatchScoreRequiresCategoryAndStableLocation(t *testing.T
 }
 
 func TestFindingIdentityMatchScoreRejectsConflictingPrimarySymbolsWithSharedSupport(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5442,6 +6091,7 @@ func TestFindingIdentityMatchScoreRejectsConflictingPrimarySymbolsWithSharedSupp
 }
 
 func TestFindingIdentityMatchScoreRejectsDistinctPrimaryLocationsWithSharedSupport(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "path traversal",
 		FilePath: "archive.go",
@@ -5466,6 +6116,7 @@ func TestFindingIdentityMatchScoreRejectsDistinctPrimaryLocationsWithSharedSuppo
 }
 
 func TestFindingIdentityMatchScoreRejectsSharedEnclosingRangeWithDistinctSinks(t *testing.T) {
+	t.Parallel()
 	left := &storepkg.Finding{
 		Category: "command injection",
 		FilePath: "handler.go",
@@ -5489,7 +6140,140 @@ func TestFindingIdentityMatchScoreRejectsSharedEnclosingRangeWithDistinctSinks(t
 	}
 }
 
+func sharedDispatcherFinding(id, sinkPath string, sinkStart, sinkEnd int) *storepkg.Finding {
+	return &storepkg.Finding{
+		ID:               id,
+		Namespace:        defaultNS,
+		RepositoryScan:   "headlamp",
+		Fingerprint:      id + "-fingerprint",
+		Title:            id + " title",
+		Category:         "Credential disclosure",
+		Summary:          id + " summary",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: "unvalidated",
+		State:            findingStateOpen,
+		FilePath:         "backend/cmd/clusterinventory_auth.go",
+		Line:             112,
+		Evidence: []storepkg.FindingEvidenceRef{
+			{Path: "backend/cmd/clusterinventory_auth.go", StartLine: 112, EndLine: 125, Role: "propagation"},
+			{Path: sinkPath, StartLine: sinkStart, EndLine: sinkEnd, Role: "sink"},
+		},
+	}
+}
+
+func TestFindingIdentityMatchScoreComparesSinksBehindSharedDispatcher(t *testing.T) {
+	t.Parallel()
+	serviceProxy := sharedDispatcherFinding("fnd_service_proxy", "backend/pkg/serviceproxy/service.go", 44, 49)
+	tests := []struct {
+		name  string
+		other *storepkg.Finding
+		match bool
+	}{
+		{name: "distinct sinks", other: sharedDispatcherFinding("fnd_helm", "backend/pkg/helm/repository.go", 208, 222)},
+		{name: "same sink file at a distant line", other: sharedDispatcherFinding("fnd_far", "backend/pkg/serviceproxy/service.go", 140, 149)},
+		{name: "overlapping sink", other: sharedDispatcherFinding("fnd_same", "backend/pkg/serviceproxy/service.go", 46, 52), match: true},
+		{name: "nearby sink with a distant start", other: sharedDispatcherFinding("fnd_near", "backend/pkg/serviceproxy/service.go", 50, 55), match: true},
+		{name: "sink just past the window", other: sharedDispatcherFinding("fnd_past", "backend/pkg/serviceproxy/service.go", 55, 60)},
+		{name: "sink without a line", other: sharedDispatcherFinding("fnd_lineless", "backend/pkg/serviceproxy/service.go", 0, 0), match: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := findingIdentityMatchScore(serviceProxy, tt.other) >= 2; got != tt.match {
+				t.Fatalf("findingIdentityMatchScore() match = %v, want %v", got, tt.match)
+			}
+		})
+	}
+
+	withoutSink := sharedDispatcherFinding("fnd_unrolled", "backend/pkg/helm/repository.go", 208, 222)
+	withoutSink.Evidence[1].Role = "context"
+	if findingIdentityMatchScore(serviceProxy, withoutSink) < 2 {
+		t.Fatal("findingIdentityMatchScore() rejected a finding that names no sink")
+	}
+
+	withSymbol := func(id, symbol string) *storepkg.Finding {
+		finding := sharedDispatcherFinding(id, "backend/pkg/serviceproxy/service.go", 44, 49)
+		finding.Evidence[1].Symbol = symbol
+		return finding
+	}
+	proxyGet := withSymbol("fnd_proxy_get", "proxyGet")
+	nearbyOtherSink := withSymbol("fnd_proxy_put", "proxyPut")
+	nearbyOtherSink.Evidence[1].StartLine, nearbyOtherSink.Evidence[1].EndLine = 51, 53
+	if findingIdentityMatchScore(proxyGet, nearbyOtherSink) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched nearby sinks with different symbols")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_again", "proxyGet")) < 2 {
+		t.Fatal("findingIdentityMatchScore() rejected sinks with the same symbol")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_qualified", "Service.proxyGet")) < 2 {
+		t.Fatal("findingIdentityMatchScore() rejected sinks whose symbols differ only by qualification")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_put_overlapping", "proxyPut")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched overlapping sinks that name different functions")
+	}
+	if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_suffix", "doProxyGet")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched a symbol that only shares a word suffix")
+	}
+	for _, symbol := range []string{"Service::proxyGet", "Service#proxyGet", "proxyGet()", " proxyGet "} {
+		if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_spelled", symbol)) < 2 {
+			t.Fatalf("findingIdentityMatchScore() rejected %q as a spelling of proxyGet", symbol)
+		}
+	}
+	for _, symbol := range []string{"proxyget", "ProxyGet", "proxy_get"} {
+		if findingIdentityMatchScore(proxyGet, withSymbol("fnd_proxy_get_other", symbol)) >= 2 {
+			t.Fatalf("findingIdentityMatchScore() matched %q, a different identifier, to proxyGet", symbol)
+		}
+	}
+	get := withSymbol("fnd_get", "get")
+	if findingIdentityMatchScore(get, withSymbol("fnd_proxy_underscore_get", "proxy_get")) >= 2 {
+		t.Fatal("findingIdentityMatchScore() treated an underscore as a qualifier")
+	}
+	lineless := withSymbol("fnd_lineless_put", "proxyPut")
+	lineless.Evidence[1].StartLine, lineless.Evidence[1].EndLine = 0, 0
+	if findingIdentityMatchScore(proxyGet, lineless) >= 2 {
+		t.Fatal("findingIdentityMatchScore() matched a sink without a line that names a different symbol")
+	}
+}
+
+func TestMergeExistingFindingKeepsDistinctSinksBehindSharedDispatcherSeparate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	securityStore := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: securityStore}
+	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "headlamp", Namespace: defaultNS}}
+
+	serviceProxy := sharedDispatcherFinding("fnd_service_proxy", "backend/pkg/serviceproxy/service.go", 44, 49)
+	serviceProxy.ScanRunID = "scan_current"
+	serviceProxy.ValidationStatus = findingValidationStatusValidated
+	serviceProxy.CreatedAt = mustParseTime(t, "2026-12-03T05:09:22Z")
+	if err := securityStore.UpsertFinding(ctx, serviceProxy); err != nil {
+		t.Fatalf("UpsertFinding(service proxy) error = %v", err)
+	}
+
+	helm := sharedDispatcherFinding("fnd_helm", "backend/pkg/helm/repository.go", 208, 222)
+	helm.ScanRunID = "scan_current"
+	if err := reconciler.mergeExistingFinding(ctx, scan, helm); err != nil {
+		t.Fatalf("mergeExistingFinding() error = %v", err)
+	}
+	if helm.ID != "fnd_helm" || helm.ValidationStatus != "unvalidated" {
+		t.Fatalf("incoming finding = %#v, want it kept separate and unvalidated", helm)
+	}
+	if err := securityStore.UpsertObservedFinding(ctx, helm); err != nil {
+		t.Fatalf("UpsertObservedFinding() error = %v", err)
+	}
+
+	listed, _, err := securityStore.ListFindings(ctx, storepkg.FindingFilter{Namespace: defaultNS, RepositoryScan: scan.Name, Limit: 10})
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("canonical findings = %#v, err %v, want two independent findings", listed, err)
+	}
+	stored, err := securityStore.GetFinding(ctx, defaultNS, serviceProxy.ID)
+	if err != nil || stored.Title != serviceProxy.Title || len(stored.Evidence) != len(serviceProxy.Evidence) {
+		t.Fatalf("service proxy finding = %#v, err %v, want it untouched", stored, err)
+	}
+}
+
 func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
+	t.Parallel()
 	failed := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusFailed, ValidationJSON: `{"status":"failed"}`}
 	skipped := &storepkg.Finding{ID: "finding", ValidationStatus: findingValidationStatusSkipped, ValidationJSON: `{"status":"skipped"}`}
 
@@ -5506,7 +6290,74 @@ func TestMergeFindingValidationStateRanksFailedAboveSkipped(t *testing.T) {
 	}
 }
 
+func TestMergeFindingValidationStatePoCFailedDemotionRequiresSameRunAndCommit(t *testing.T) {
+	t.Parallel()
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+	validatedJSON := `{"version":1,"finding_id":"fnd","status":"validated","verification_class":"source_validated"}`
+	pocFailedCommitA := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitA + `"}}`
+	pocFailedCommitB := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed","commit_sha":"` + commitB + `"}}`
+	pocFailedNoCommit := `{"version":1,"finding_id":"fnd","status":"failed","verification_class":"poc_failed","poc_verification":{"status":"poc_failed"}}`
+
+	baseTarget := storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusValidated,
+		ValidationJSON:   validatedJSON,
+	}
+
+	differentRun := baseTarget
+	mergeFindingValidationState(&differentRun, &storepkg.Finding{
+		ID:               "fnd-old",
+		ScanRunID:        "run-1",
+		CommitSHA:        commitA,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if differentRun.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("historical PoC failure must not demote newer validated finding: %+v", differentRun)
+	}
+
+	mismatchedCommit := baseTarget
+	mergeFindingValidationState(&mismatchedCommit, &storepkg.Finding{
+		ID:               "fnd-mismatch",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitA,
+	})
+	if mismatchedCommit.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt for commit A must not demote commit B finding: %+v", mismatchedCommit)
+	}
+
+	missingIdentity := baseTarget
+	mergeFindingValidationState(&missingIdentity, &storepkg.Finding{
+		ID:               "fnd-missing",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedNoCommit,
+	})
+	if missingIdentity.ValidationStatus != findingValidationStatusValidated {
+		t.Fatalf("PoC receipt missing commit must not demote validated finding: %+v", missingIdentity)
+	}
+
+	matching := baseTarget
+	mergeFindingValidationState(&matching, &storepkg.Finding{
+		ID:               "fnd",
+		ScanRunID:        "run-2",
+		CommitSHA:        commitB,
+		ValidationStatus: findingValidationStatusFailed,
+		ValidationJSON:   pocFailedCommitB,
+	})
+	if matching.ValidationStatus != findingValidationStatusFailed {
+		t.Fatalf("same-run, same-commit PoC failure should demote validated finding: %+v", matching)
+	}
+}
+
 func TestFindingCategoryMatchesRequiresSpecificSharedIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		left, right string
@@ -5532,6 +6383,7 @@ func TestFindingCategoryMatchesRequiresSpecificSharedIdentity(t *testing.T) {
 }
 
 func TestMergeFindingEvidenceAndRemediationPreservesUserDecisionAndIgnoresAliasWorkflow(t *testing.T) {
+	t.Parallel()
 	target := &storepkg.Finding{ID: "canonical", State: findingStateOpen, UpdatedAt: mustParseTime(t, "2026-08-01T00:00:00Z")}
 	dismissedAt := mustParseTime(t, "2026-08-02T00:00:00Z")
 	dismissed := &storepkg.Finding{ID: "dismissed", State: "dismissed", DecisionAt: dismissedAt, UpdatedAt: dismissedAt}
@@ -5558,6 +6410,7 @@ func TestMergeFindingEvidenceAndRemediationPreservesUserDecisionAndIgnoresAliasW
 }
 
 func TestRefreshScanRunStatusResolvesUnseenFindingAfterRemediationPRMerged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := map[int]int{}
@@ -5673,6 +6526,7 @@ func TestRefreshScanRunStatusResolvesUnseenFindingAfterRemediationPRMerged(t *te
 }
 
 func TestRefreshScanRunStatusUsesFrozenTaskTargetAfterSpecChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	requests := map[int]int{}
@@ -5758,6 +6612,7 @@ func TestRefreshScanRunStatusUsesFrozenTaskTargetAfterSpecChanges(t *testing.T) 
 }
 
 func TestRefreshScanRunStatusRetriesMergedPRLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullAttempts := 0
@@ -5838,6 +6693,7 @@ func TestRefreshScanRunStatusRetriesMergedPRLookup(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusRetriesMergedResolutionAfterForgeCredentialReturns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := 0
@@ -5922,6 +6778,7 @@ func (r failingRepositoryScanReader) Get(context.Context, client.ObjectKey, clie
 }
 
 func TestResolveMergedFindingsRetriesForgeCredentialReadErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	transientErr := errors.New("transient secret read failure")
 	scan := &corev1alpha1.RepositoryScan{
@@ -5952,6 +6809,7 @@ func TestResolveMergedFindingsRetriesForgeCredentialReadErrors(t *testing.T) {
 }
 
 func TestResolveMergedFindingsScopesRunToReviewedSlices(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"initial", scanModeIncremental} {
 		t.Run(mode, func(t *testing.T) {
 			testResolveMergedFindingsScopesRunToReviewedSlices(t, mode)
@@ -6068,6 +6926,7 @@ func testResolveMergedFindingsScopesRunToReviewedSlices(t *testing.T, mode strin
 }
 
 func TestResolveMergedFindingsCollectsAllPagesBeforeMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	pullRequests := 0
@@ -6144,6 +7003,7 @@ func TestResolveMergedFindingsCollectsAllPagesBeforeMutation(t *testing.T) {
 }
 
 func TestResolveMergedFindingsSkipsRunWithCappedOutput(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS}}
@@ -6167,6 +7027,7 @@ func TestResolveMergedFindingsSkipsRunWithCappedOutput(t *testing.T) {
 }
 
 func TestResolveMergedFindingsSkipsSlicesWithDroppedResults(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	requests := map[int]int{}
@@ -6228,6 +7089,7 @@ func TestResolveMergedFindingsSkipsSlicesWithDroppedResults(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusSetsLastScanAtOnFailedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	secStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6265,6 +7127,7 @@ func TestRefreshScanRunStatusSetsLastScanAtOnFailedRun(t *testing.T) {
 }
 
 func TestRefreshScanRunStatusSetsBothTimestampsOnSuccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	secStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6301,9 +7164,6 @@ func TestRefreshScanRunStatusSetsBothTimestampsOnSuccess(t *testing.T) {
 	}
 }
 
-// setupControllerSQLiteStore returns an in-memory SQLite store behind the
-// storage client, as production wires it. Scan ingestion and other Orka-side
-// protocols are implemented by the client.
 func setupControllerSQLiteStore(t *testing.T) *storageclient.Client {
 	t.Helper()
 
@@ -6317,6 +7177,7 @@ func setupControllerSQLiteStore(t *testing.T) *storageclient.Client {
 	return storageclienttest.NewEmbedded(t, sqlitestore.NewStore(db, ":memory:"))
 }
 func TestShouldAutoValidateFindingHonorsModeAndThresholds(t *testing.T) {
+	t.Parallel()
 	reconciler := &RepositoryScanReconciler{}
 	maxOne := int32(1)
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
@@ -6357,6 +7218,7 @@ func TestShouldAutoValidateFindingHonorsModeAndThresholds(t *testing.T) {
 }
 
 func TestEnqueueAutoValidationTasksScopesActiveTaskToFindingOccurrence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -6449,6 +7311,7 @@ func TestEnqueueAutoValidationTasksScopesActiveTaskToFindingOccurrence(t *testin
 }
 
 func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -6494,6 +7357,7 @@ func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T)
 }
 
 func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6544,6 +7408,7 @@ func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
 }
 
 func TestRepositoryScanPolicyDigestDriftFailsValidationTaskCreationWithoutRequeue(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6591,6 +7456,7 @@ func TestRepositoryScanPolicyDigestDriftFailsValidationTaskCreationWithoutRequeu
 }
 
 func TestRepositoryScanValidationTaskMaterializesRuntimeRefAllowedTools(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	securityStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6636,6 +7502,7 @@ func TestRepositoryScanValidationTaskMaterializesRuntimeRefAllowedTools(t *testi
 }
 
 func TestRepositoryScanUnreadablePolicyRefFailsMapperTaskCreation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -6682,6 +7549,7 @@ func TestRepositoryScanUnreadablePolicyRefFailsMapperTaskCreation(t *testing.T) 
 }
 
 func TestTerminalScannerPolicyLoadErrorOnlyTerminalForDeterministicErrors(t *testing.T) {
+	t.Parallel()
 	if !terminalScannerPolicyLoadError(fmt.Errorf("customScanInstructionsRef: key %q is missing in ConfigMap %q", "policy", "scan-policy")) {
 		t.Fatal("terminalScannerPolicyLoadError() = false, want true for policy validation/config error")
 	}
@@ -6701,8 +7569,6 @@ const (
 	testPatchBinaryFile      = "logo.png"
 )
 
-// repositoryScanPatchResultEnvelope renders the harness-v2 terminal result a
-// patch agent returns instead of writing artifact files.
 func repositoryScanPatchResultEnvelope(fixture patchIngestFixture, changedFiles []string) []byte {
 	data, _ := json.Marshal(security.PatchResultEnvelope{
 		SchemaVersion:  security.AgentResultSchemaVersion,
@@ -6717,10 +7583,6 @@ func repositoryScanPatchResultEnvelope(fixture patchIngestFixture, changedFiles 
 	return data
 }
 
-// newPatchCommitServer serves GET /repos/example/kaset/commits/<sha> with the
-// given files, recording the bearer token it saw.
-// patchPullRequestDecoration records the publisher-created PR as GitHub
-// would return it and the PATCH the controller sends to decorate it.
 type patchPullRequestDecoration struct {
 	title      string
 	body       string
@@ -6794,6 +7656,9 @@ func patchFixtureWithForgeSecret(t *testing.T, id string, server *httptest.Serve
 	fixture := newPatchIngestFixture(t, id)
 	fixture.scan.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: testPatchForgeSecretName}
 	scheme := runtime.NewScheme()
+	if err := batchv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
@@ -6813,6 +7678,7 @@ func patchFixtureWithForgeSecret(t *testing.T, id string, server *httptest.Serve
 }
 
 func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var seenToken string
 	server, pullRequest := newPatchCommitServerWithPullRequest(t, []repositoryScanCommitFileResponse{
@@ -6854,8 +7720,6 @@ func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testin
 	if proposals[0].DiffArtifact != diffName || proposals[0].SummaryArtifact != summaryName {
 		t.Fatalf("proposal artifacts = %q/%q", proposals[0].DiffArtifact, proposals[0].SummaryArtifact)
 	}
-	// The publisher's generic pull request is decorated with the finding
-	// while its intent marker stays the final body line.
 	if pullRequest.patched == nil || pullRequest.title != "fix(security): Patch target" {
 		t.Fatalf("pull request decoration = %#v", pullRequest.patched)
 	}
@@ -6864,7 +7728,6 @@ func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testin
 		!strings.HasSuffix(pullRequest.body, " -->") || strings.Count(pullRequest.body, "orka.publisher.pr-intent.v1") != 1 {
 		t.Fatalf("decorated body = %q", pullRequest.body)
 	}
-	// A second ingestion leaves the already-decorated pull request alone.
 	pullRequest.patched = nil
 	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
 		t.Fatalf("ingestPatchTask() second pass error = %v", err)
@@ -6875,6 +7738,7 @@ func TestIngestPatchTaskDerivesArtifactsFromV2ResultAndPublishedCommit(t *testin
 }
 
 func TestIngestPatchTaskV2ResultFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	textFiles := []repositoryScanCommitFileResponse{{Filename: "app.py", Status: repositoryMonitorReviewContextStatusModified, Patch: "@@ -1 +1 @@\n-unsafe()\n+safe()"}}
 	cases := []struct {
@@ -6924,13 +7788,10 @@ func TestIngestPatchTaskV2ResultFailsClosed(t *testing.T) {
 func TestPatchHunkBindingRejectsRelocatedAndPrefixAmbiguousContent(t *testing.T) {
 	t.Parallel()
 	commit := "diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-unsafe()\n+safe()\n"
-	// Same added/deleted strings at a different hunk position must not match.
 	relocated := "diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -40 +40 @@\n-unsafe()\n+safe()\n"
 	if samePatchHunks(relocated, commit) {
 		t.Fatal("relocated hunk content was accepted as the published commit")
 	}
-	// In-hunk content that begins with "+++"/"---" is change content, not a
-	// header, and must participate in the comparison.
 	plusCommit := "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-old\n+++extra line\n"
 	plusOther := "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-old\n+different\n"
 	if samePatchHunks(plusOther, plusCommit) {
@@ -6939,7 +7800,6 @@ func TestPatchHunkBindingRejectsRelocatedAndPrefixAmbiguousContent(t *testing.T)
 	if !samePatchHunks(commit, commit) {
 		t.Fatal("identical diffs did not match")
 	}
-	// Index-line formatting differences outside hunks stay tolerated.
 	withIndex := "diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-unsafe()\n+safe()\n"
 	if !samePatchHunks(withIndex, commit) {
 		t.Fatal("index-line formatting difference was not tolerated")
@@ -6980,15 +7840,12 @@ func TestPatchHunkBindingRejectsMismatchedPathHeaders(t *testing.T) {
 
 func TestPatchEvidenceRejectsTruncatedAndDuplicateCommitContent(t *testing.T) {
 	t.Parallel()
-	// A nonempty patch whose totals disagree with the reported counts is a
-	// truncated fragment and must fail closed.
 	_, _, reason := repositoryScanDiffFromPublishedCommit([]repositoryScanCommitFileResponse{
 		{Filename: "big.go", Status: "modified", Additions: 400, Deletions: 10, Patch: "@@ -1 +1 @@\n-a\n+b"},
 	})
 	if !strings.Contains(reason, "inconsistent file patch") {
 		t.Fatalf("reason = %q, want inconsistent-patch rejection", reason)
 	}
-	// A commit listing repeating a path must fail closed.
 	_, _, reason = repositoryScanDiffFromPublishedCommit([]repositoryScanCommitFileResponse{
 		{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
 		{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-c\n+d"},
@@ -6996,28 +7853,21 @@ func TestPatchEvidenceRejectsTruncatedAndDuplicateCommitContent(t *testing.T) {
 	if !strings.Contains(reason, "repeats a file path") {
 		t.Fatalf("reason = %q, want duplicate-path rejection", reason)
 	}
-	// Normalization must not silently change the identity of a legal Git path.
 	_, _, reason = repositoryScanDiffFromPublishedCommit([]repositoryScanCommitFileResponse{
 		{Filename: " fix.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"},
 	})
 	if !strings.Contains(reason, "whitespace-altered file path") {
 		t.Fatalf("reason = %q, want whitespace-path rejection", reason)
 	}
-	// An artifact repeating a diff --git block cannot hide extra hunks
-	// behind a second block that matches the commit.
 	genuine := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n"
 	spoof := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -9 +9 @@\n-evil\n+worse\n" + genuine
 	if samePatchHunks(spoof, genuine) {
 		t.Fatal("duplicate file block was accepted as matching the commit")
 	}
-	// A hunkless duplicate block (arbitrary non-hunk lines under a repeated
-	// header) must invalidate the diff just the same.
 	hunkless := genuine + "diff --git a/a.go b/a.go\narbitrary smuggled line\n"
 	if samePatchHunks(hunkless, genuine) {
 		t.Fatal("hunkless duplicate file block was accepted as matching the commit")
 	}
-	// A fabricated reviewer-facing line before the first hunk of a single
-	// block must invalidate the diff too.
 	prefixSmuggle := "diff --git a/a.go b/a.go\n+fake line reviewers will see\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n"
 	if samePatchHunks(prefixSmuggle, genuine) {
 		t.Fatal("unknown pre-hunk content was accepted as matching the commit")
@@ -7025,11 +7875,8 @@ func TestPatchEvidenceRejectsTruncatedAndDuplicateCommitContent(t *testing.T) {
 }
 
 func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	// The result-contract path persists the commit diff credential-redacted;
-	// a later reconcile enters the pre-existing-artifact branch and must not
-	// fail an already verified proposal because [REDACTED] differs from the
-	// removed secret.
 	const secret = "ak-live-0123456789abcdef"
 	commitPatch := "@@ -1 +1 @@\n-api_key=" + secret + "\n+api_key=vault://key"
 	var seenToken string
@@ -7037,7 +7884,6 @@ func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) 
 	savePatchStructuredResult(t, fixture, &common.StructuredResult{
 		Summary: "rotated credential", Files: []string{"config.env"}, PushBranch: fixture.proposal.Branch,
 	})
-	// First reconcile derives and persists the sanitized artifacts.
 	task := patchTaskForFixture(fixture, true)
 	envelope := `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"` + fixture.finding.ID + `","summary":"rotated credential","changedFiles":["config.env"],"risk":"low"}`
 	if err := fixture.store.SaveResult(ctx, task.Namespace, task.Name, []byte(envelope)); err != nil {
@@ -7048,8 +7894,6 @@ func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) 
 		t.Fatalf("first ingest error = %v", err)
 	}
 	assertPatchIngestState(t, fixture, patchProposalStatusPROpened, findingStatePROpen)
-	// Second reconcile takes the pre-existing-artifact path against the
-	// stored (redacted) diff and must stay verified.
 	if err := fixture.reconciler.ingestPatchTask(ctx, fixture.scan, task); err != nil {
 		t.Fatalf("second ingest error = %v", err)
 	}
@@ -7057,6 +7901,7 @@ func TestIngestPatchTaskSecondReconcileAcceptsSanitizedStoredDiff(t *testing.T) 
 }
 
 func TestMapperCrossComponentEnvAppliesOnlyToFullScans(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7085,7 +7930,6 @@ func TestMapperCrossComponentEnvAppliesOnlyToFullScans(t *testing.T) {
 	var investigations []security.SecurityInvestigation
 	for _, item := range env {
 		if item.Name == security.EnvInvestigations {
-			// The kubelet reduces $$ to $, so the worker reads the text literally.
 			if !strings.Contains(item.Value, "$$(HOME)") {
 				t.Fatalf("investigations env = %q, want $ escaped from Kubernetes expansion", item.Value)
 			}
@@ -7104,7 +7948,132 @@ func TestMapperCrossComponentEnvAppliesOnlyToFullScans(t *testing.T) {
 	}
 }
 
+func TestMapperCrossComponentEnvVariantHuntsAndSlotReservation(t *testing.T) {
+	ctx := context.Background()
+	st := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{SecurityStore: st}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "variant-scan", Namespace: defaultNS},
+		Spec:       corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/orka-agents/example", Branch: "main"},
+	}
+	run := &storepkg.ScanRun{ID: "scan_full"}
+	target := trustedFindingsRepository(scan, run)
+	targetKey := security.FindingV2TargetKey(target.RepoURL, target.Branch, target.SubPath)
+
+	for i := range 4 {
+		if err := st.UpsertFinding(ctx, &storepkg.Finding{
+			ID:               fmt.Sprintf("fnd_val_%d", i),
+			Namespace:        defaultNS,
+			RepositoryScan:   scan.Name,
+			ScanRunID:        "scan_prev",
+			TargetKey:        targetKey,
+			Fingerprint:      fmt.Sprintf("fp_val_%d", i),
+			Title:            fmt.Sprintf("Validated issue %d", i),
+			Category:         "authz",
+			RootCause:        "Missing ownership check",
+			FilePath:         fmt.Sprintf("internal/api/h%d.go", i),
+			Line:             10 + i,
+			Severity:         "high",
+			Confidence:       "high",
+			ValidationStatus: findingValidationStatusValidated,
+			State:            findingStateOpen,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID:               "fnd_unvalidated",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_prev",
+		TargetKey:        targetKey,
+		Fingerprint:      "fp_unval",
+		Title:            "Unvalidated candidate",
+		FilePath:         "internal/api/unval.go",
+		ValidationStatus: findingValidationStatusPending,
+		State:            findingStateOpen,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertFinding(ctx, &storepkg.Finding{
+		ID:               "fnd_dismissed",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_prev",
+		TargetKey:        targetKey,
+		Fingerprint:      "fp_dismissed",
+		Title:            "Dismissed finding",
+		FilePath:         "internal/api/dismissed.go",
+		ValidationStatus: findingValidationStatusValidated,
+		State:            "false_positive",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	extractInvestigations := func(env []corev1.EnvVar) []security.SecurityInvestigation {
+		for _, item := range env {
+			if item.Name == security.EnvInvestigations {
+				var out []security.SecurityInvestigation
+				if err := json.Unmarshal([]byte(strings.ReplaceAll(item.Value, "$$", "$")), &out); err != nil {
+					t.Fatalf("unmarshal investigations: %v", err)
+				}
+				return out
+			}
+		}
+		return nil
+	}
+
+	envNoTM, err := reconciler.mapperCrossComponentEnv(ctx, scan, run)
+	if err != nil {
+		t.Fatalf("mapperCrossComponentEnv(no threat model) error = %v", err)
+	}
+	invsNoTM := extractInvestigations(envNoTM)
+	if len(invsNoTM) != 4 {
+		t.Fatalf("variants without threat model = %d (%#v), want 4 validated open findings", len(invsNoTM), invsNoTM)
+	}
+	for _, inv := range invsNoTM {
+		if strings.Contains(inv.Title, "Unvalidated") || strings.Contains(inv.Title, "Dismissed") {
+			t.Fatalf("unexpected non-eligible finding in variant investigations: %#v", inv)
+		}
+	}
+
+	tmInvs := make([]security.SecurityInvestigation, 0, 8)
+	for i := range 8 {
+		tmInvs = append(tmInvs, security.SecurityInvestigation{
+			Title:    fmt.Sprintf("TM Investigation %d", i),
+			Question: fmt.Sprintf("Check threat model path %d", i),
+			Paths:    []string{fmt.Sprintf("pkg/tm%d", i)},
+		})
+	}
+	if err := st.SaveThreatModel(ctx, &storepkg.ThreatModel{
+		Namespace: defaultNS, RepositoryScan: scan.Name,
+		Content: security.RenderThreatModelInvestigations("# Threat model\n", tmInvs),
+		Source:  "generated",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	envFull, err := reconciler.mapperCrossComponentEnv(ctx, scan, run)
+	if err != nil {
+		t.Fatalf("mapperCrossComponentEnv(full threat model) error = %v", err)
+	}
+	invsFull := extractInvestigations(envFull)
+	if len(invsFull) != 8 {
+		t.Fatalf("combined investigations = %d, want 8", len(invsFull))
+	}
+	variantCount := 0
+	for _, inv := range invsFull {
+		if strings.HasPrefix(inv.Title, "Variant hunt:") {
+			variantCount++
+		}
+	}
+	if variantCount != 3 {
+		t.Fatalf("reserved variant count = %d, want 3 alongside 5 threat-model investigations", variantCount)
+	}
+}
+
 func TestIngestValidationTaskMarksUndecodableResultAsError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store, ArtifactStore: store, ResultStore: store}
@@ -7148,6 +8117,7 @@ func TestIngestValidationTaskMarksUndecodableResultAsError(t *testing.T) {
 }
 
 func TestIngestReviewTaskRetriesFailedPromptOnce(t *testing.T) {
+	t.Parallel()
 	fixture := newReviewResultRetryFixture(t)
 	fixture.sourceTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	fixture.sourceTask.Status.Message = "prompt failed"
@@ -7172,14 +8142,11 @@ func TestIngestReviewTaskRetriesFailedPromptOnce(t *testing.T) {
 	if progress := fixture.reconciler.collectScanRunProgress(fixture.ctx, tasks.Items); progress.reviewCount != 1 || len(progress.failedStages) != 0 || !progress.hasActive {
 		t.Fatalf("progress = %#v, want the superseded failure ignored", progress)
 	}
-	// A cache that has not seen the retry yet must not end the run on the
-	// failure the retry replaces.
 	stale := []corev1alpha1.Task{*fixture.sourceTask}
 	if progress := fixture.reconciler.collectScanRunProgress(fixture.ctx, stale); len(progress.failedStages) != 0 || !progress.hasActive {
 		t.Fatalf("progress from a stale cache = %#v, want the retry observed", progress)
 	}
 
-	// The retry is the slice's last chance: its failure fails the run.
 	retryTask.Status.Phase = corev1alpha1.TaskPhaseFailed
 	retryTask.Status.Message = "prompt failed"
 	retryTask.Status.CompletionTime = &metav1.Time{Time: time.Now()}
@@ -7204,6 +8171,7 @@ func TestIngestReviewTaskRetriesFailedPromptOnce(t *testing.T) {
 }
 
 func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -7260,7 +8228,6 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 	if _, err := reconciler.progressLatestScanRun(ctx, scan); err != nil {
 		t.Fatalf("progressLatestScanRun() error = %v", err)
 	}
-	// The run's RuntimePool is unknown until a review is queued to it.
 	if got := len(listReviews()); got != 4 {
 		t.Fatalf("review tasks after mapper = %d, want 4 before the pool is known", got)
 	}
@@ -7282,7 +8249,6 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 		t.Fatalf("review tasks once the pool is known = %d, want the %d outstanding bound", got, maxOutstandingReviewTasks)
 	}
 
-	// Nothing to add while every queued review is still outstanding.
 	if err := reconciler.topUpReviewTasks(ctx, scan); err != nil {
 		t.Fatalf("topUpReviewTasks(full) error = %v", err)
 	}
@@ -7290,7 +8256,6 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 		t.Fatalf("review tasks with a full queue = %d", got)
 	}
 
-	// Finishing three reviews frees three places while others still run.
 	for i, task := range listReviews()[:3] {
 		task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 		if err := cl.Update(ctx, &task); err != nil {
@@ -7304,8 +8269,6 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 		t.Fatalf("review tasks after top-up = %d, want %d", got, maxOutstandingReviewTasks+3)
 	}
 
-	// The cache can miss a retry created earlier in the same reconcile, so
-	// the bound is counted from an authoritative read.
 	var outstanding []corev1alpha1.Task
 	for _, task := range listReviews() {
 		if task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
@@ -7339,11 +8302,10 @@ func TestReviewTasksStayBoundedAndRefillWhileReviewsRun(t *testing.T) {
 }
 
 func TestIngestReviewTaskStoresRepeatedControlAsDuplicateOutsideCap(t *testing.T) {
+	t.Parallel()
 	run, all := ingestOneSliceUnderCapOfOne(t,
 		duplicateTestFinding("Missing authorization check", "authz", 5),
-		// Same broken control, reported again under other words.
 		duplicateTestFinding("Callers bypass the API permission gate", "CWE-863", 6),
-		// A different control competes for the run's single place.
 		duplicateTestFinding("Audit bypass", "authz", 9),
 	)
 	if run.AcceptedFindings != 1 || run.DroppedFindings != 1 {
@@ -7366,10 +8328,10 @@ func TestIngestReviewTaskStoresRepeatedControlAsDuplicateOutsideCap(t *testing.T
 }
 
 func TestIngestReviewTaskDropsRepeatOfCappedFinding(t *testing.T) {
+	t.Parallel()
 	run, all := ingestOneSliceUnderCapOfOne(t,
 		duplicateTestFinding("Missing authorization check", "authz", 5),
 		duplicateTestFinding("Audit bypass", "authz", 9),
-		// Repeats the capped finding, so it has no stored canonical to alias.
 		duplicateTestFinding("Audit bypass, reported again", "authz", 11),
 	)
 	if run.AcceptedFindings != 1 || run.DroppedFindings != 1 {
@@ -7387,17 +8349,11 @@ func duplicateTestFinding(title, category string, start int) security.FindingsV2
 	}
 }
 
-// ingestOneSliceUnderCapOfOne ingests one review result into a run limited to
-// a single finding and returns the run and every stored finding, duplicates
-// included.
 func ingestOneSliceUnderCapOfOne(t *testing.T, items ...security.FindingsV2Finding) (*storepkg.ScanRun, []storepkg.Finding) {
 	t.Helper()
 	return ingestReviewSlices(t, 1, items)
 }
 
-// ingestReviewSlices ingests one review result per slice, in order, into a run
-// limited to maxFindings and returns the run and every stored finding,
-// duplicates included. Every slice owns the same file, as overlapping slices do.
 func ingestReviewSlices(t *testing.T, maxFindings int32, results ...[]security.FindingsV2Finding) (*storepkg.ScanRun, []storepkg.Finding) {
 	t.Helper()
 	fixture := newSliceIngestionFixture(t, maxFindings)
@@ -7423,7 +8379,6 @@ func newSliceIngestionFixture(t *testing.T, maxFindings int32) *sliceIngestionFi
 	return &sliceIngestionFixture{store: store, reconciler: reconciler, scan: scan, policyDigest: security.ScannerPolicyDigest(security.ScannerPolicy{})}
 }
 
-// ingestRun ingests one review result per slice, in order, into a new run.
 func (f *sliceIngestionFixture) ingestRun(t *testing.T, runID string, results ...[]security.FindingsV2Finding) (*storepkg.ScanRun, []storepkg.Finding) {
 	t.Helper()
 	ctx := context.Background()
@@ -7474,6 +8429,7 @@ func (f *sliceIngestionFixture) ingestRun(t *testing.T, runID string, results ..
 }
 
 func TestIngestReviewTaskCarriesADecisionOnARepeatToItsCanonical(t *testing.T) {
+	t.Parallel()
 	fixture := newSliceIngestionFixture(t, 25)
 	repeat := duplicateTestFinding("Callers bypass the API permission gate", "CWE-863", 6)
 	firstRun, first := fixture.ingestRun(t, "scan_first", []security.FindingsV2Finding{repeat})
@@ -7489,8 +8445,6 @@ func TestIngestReviewTaskCarriesADecisionOnARepeatToItsCanonical(t *testing.T) {
 		t.Fatalf("UpdateFindingState() error = %v", err)
 	}
 
-	// The next run keeps another report of the same control first, so the
-	// dismissed finding becomes its duplicate.
 	_, all := fixture.ingestRun(t, "scan_second",
 		[]security.FindingsV2Finding{duplicateTestFinding("Missing authorization check", "authz", 5)},
 		[]security.FindingsV2Finding{repeat},
@@ -7513,6 +8467,7 @@ func TestIngestReviewTaskCarriesADecisionOnARepeatToItsCanonical(t *testing.T) {
 }
 
 func TestCompareScanTasksForIngestionPutsFailedFirstReviewsFirst(t *testing.T) {
+	t.Parallel()
 	review := func(name string, created time.Time, phase corev1alpha1.TaskPhase, attempt string) corev1alpha1.Task {
 		task := corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 			Name: name, CreationTimestamp: metav1.NewTime(created),
@@ -7536,6 +8491,7 @@ func TestCompareScanTasksForIngestionPutsFailedFirstReviewsFirst(t *testing.T) {
 }
 
 func TestIngestReviewTaskCountsAFindingReportedByOverlappingSlicesOnce(t *testing.T) {
+	t.Parallel()
 	same := security.FindingsV2Finding{
 		Title: "Missing authorization check", Category: "authz", Severity: "high", Confidence: "high",
 		Summary: "Missing authorization check", Remediation: "Check authorization.",
@@ -7548,6 +8504,7 @@ func TestIngestReviewTaskCountsAFindingReportedByOverlappingSlicesOnce(t *testin
 }
 
 func TestFindingWithSharedAnchorRequiresMarkedRoles(t *testing.T) {
+	t.Parallel()
 	ref := func(role string, start int) storepkg.FindingEvidenceRef {
 		return storepkg.FindingEvidenceRef{Kind: "file", Path: "pkg/a.go", StartLine: start, EndLine: start + 2, Role: role}
 	}
@@ -7574,6 +8531,7 @@ func TestFindingWithSharedAnchorRequiresMarkedRoles(t *testing.T) {
 }
 
 func TestApplyScanRunProgressReportsUnreviewableSlices(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		progress  scanRunProgress
 		wantPhase string
@@ -7602,6 +8560,7 @@ func TestApplyScanRunProgressReportsUnreviewableSlices(t *testing.T) {
 }
 
 func TestMergeEvidenceRefsKeepsARoleReportedLater(t *testing.T) {
+	t.Parallel()
 	location := storepkg.FindingEvidenceRef{Kind: "file", Path: "pkg/a.go", StartLine: 3, EndLine: 5}
 	withRole := location
 	withRole.Role = "root_control"
@@ -7617,6 +8576,7 @@ func TestMergeEvidenceRefsKeepsARoleReportedLater(t *testing.T) {
 }
 
 func TestKeepThreatModelInvestigationsCarriesSavedQuestions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7624,7 +8584,7 @@ func TestKeepThreatModelInvestigationsCarriesSavedQuestions(t *testing.T) {
 	saved := security.RenderThreatModelInvestigations("# Threat model\n\nFull scan.", []security.SecurityInvestigation{
 		{Title: "Flow", Question: "Does input reach the sink?", Paths: []string{"pkg/flow"}},
 	})
-	if err := reconciler.persistThreatModelIfChanged(ctx, scan, "scan_full", time.Time{}, saved); err != nil {
+	if _, err := reconciler.persistThreatModelIfChanged(ctx, scan, "scan_full", time.Time{}, saved); err != nil {
 		t.Fatalf("persistThreatModelIfChanged() error = %v", err)
 	}
 	got, err := reconciler.keepThreatModelInvestigations(ctx, scan, "# Threat model\n\nIncremental update.")
@@ -7637,6 +8597,7 @@ func TestKeepThreatModelInvestigationsCarriesSavedQuestions(t *testing.T) {
 }
 
 func TestCollectScanRunProgressKeepsRunActiveWhenRetryReadFails(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7667,6 +8628,7 @@ func TestCollectScanRunProgressKeepsRunActiveWhenRetryReadFails(t *testing.T) {
 }
 
 func TestUnreviewableFirstBatchKeepsRunForPendingSlices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := setupControllerSQLiteStore(t)
 	reconciler := &RepositoryScanReconciler{SecurityStore: store}
@@ -7680,7 +8642,6 @@ func TestUnreviewableFirstBatchKeepsRunForPendingSlices(t *testing.T) {
 	if err := store.UpsertReviewSlice(ctx, pending); err != nil {
 		t.Fatalf("UpsertReviewSlice() error = %v", err)
 	}
-	// Every started slice failed its retry, but another has not started.
 	progress := scanRunProgress{hasThreatModelReady: true, hasReview: true, reviewCount: 16, reviewUnreviewable: 16}
 	run := &storepkg.ScanRun{ID: "scan_batch", Phase: scanRunPhaseRunning}
 	applyScanRunProgress(run, progress)
@@ -7694,8 +8655,7 @@ func TestUnreviewableFirstBatchKeepsRunForPendingSlices(t *testing.T) {
 }
 
 func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
-	// Before any review is queued the run's pool is unknown, so the first
-	// batch assumes one prompt whatever the configured limits.
+	t.Parallel()
 	for _, dispatch := range []int{0, 1, 8, 100} {
 		reconciler := &RepositoryScanReconciler{ACPDispatchMaxConcurrentTasks: dispatch}
 		if got := reconciler.reviewTaskWindow(context.Background(), nil, "scan_window"); got != 4 {
@@ -7703,8 +8663,6 @@ func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
 		}
 	}
 
-	// Once reviews are queued, the smaller of dispatch and the pool they run
-	// on decides; an existing pool keeps the capacity it was created with.
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7720,7 +8678,7 @@ func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
 		{8, 8, 32},
 		{1, 8, 4},
 		{32, 4, 16},
-		{0, 8, 16}, // the default dispatch capacity of 4
+		{0, 8, 16},
 	} {
 		pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-codex-pool", Namespace: defaultNS}}
 		pool.Status.Capacity.MaxRunningPrompts = int32(test.poolPrompts)
@@ -7735,7 +8693,7 @@ func TestReviewTaskWindowFollowsDispatchCapacity(t *testing.T) {
 }
 
 func TestRecordValidationErrorKeepsAnEarlierVerdict(t *testing.T) {
-	// A revalidation is pending over the earlier refutation, then errors.
+	t.Parallel()
 	refuted := &storepkg.Finding{ID: "fnd_refuted", ValidationStatus: findingValidationStatusPending, ValidationJSON: `{"status":"failed","summary":"Not reachable."}`}
 	recordValidationError(refuted, "validation task failed")
 	if refuted.ValidationStatus != findingValidationStatusFailed || !strings.Contains(refuted.ValidationJSON, "Not reachable.") {
@@ -7750,6 +8708,7 @@ func TestRecordValidationErrorKeepsAnEarlierVerdict(t *testing.T) {
 }
 
 func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7762,15 +8721,12 @@ func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
 			Status: corev1alpha1.TaskStatus{Phase: phase},
 		}
 	}
-	// Another scan already has 14 reviews waiting for the shared dispatcher.
 	objects := make([]client.Object, 0, 15)
 	objects = append(objects, review("other-done", "scan_other", corev1alpha1.TaskPhaseSucceeded))
 	for i := range 14 {
 		objects = append(objects, review(fmt.Sprintf("other-%02d", i), "scan_other", corev1alpha1.TaskPhasePending))
 	}
 	reconciler := &RepositoryScanReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()}
-	// This run's own window is 4 before its pool is known, but only 2 of the
-	// 16 shared places are free.
 	got, err := reconciler.reviewTaskBudget(context.Background(), nil, "scan_this")
 	if err != nil {
 		t.Fatalf("reviewTaskBudget() error = %v", err)
@@ -7779,7 +8735,6 @@ func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
 		t.Fatalf("reviewTaskBudget() = %d, want the 2 shared places left", got)
 	}
 
-	// Reviews created moments ago count while the cache does not list them.
 	now := time.Now()
 	reconciler.reviewTaskLedger().record(types.NamespacedName{Namespace: defaultNS, Name: "just-created"}, types.NamespacedName{}, now)
 	if got, err = reconciler.reviewTaskBudget(context.Background(), nil, "scan_this"); err != nil || got != 1 {
@@ -7791,6 +8746,7 @@ func TestReviewTaskBudgetIsSharedAcrossScans(t *testing.T) {
 }
 
 func TestMergeFindingValidationStateEndsPendingWithError(t *testing.T) {
+	t.Parallel()
 	canonical := &storepkg.Finding{ID: "fnd_canonical", ScanRunID: "run", ValidationStatus: findingValidationStatusPending}
 	errored := &storepkg.Finding{ID: "fnd_duplicate", ScanRunID: "run", ValidationStatus: findingValidationStatusError, ValidationJSON: `{"status":"error"}`}
 	mergeFindingValidationState(canonical, errored)
@@ -7804,9 +8760,8 @@ func TestMergeFindingValidationStateEndsPendingWithError(t *testing.T) {
 	}
 }
 
-// A finding reported again keeps the ratings its earlier validation
-// calibrated; a refuted validation leaves the reviewer's ratings.
 func TestMergeFindingValidationStateKeepsCalibratedRatings(t *testing.T) {
+	t.Parallel()
 	existing := &storepkg.Finding{ID: "fnd_1", ScanRunID: "run_1", ValidationStatus: findingValidationStatusValidated,
 		ValidationJSON: `{"version":1,"finding_id":"fnd_1","status":"validated","severity":"low","confidence":"medium"}`}
 	reported := &storepkg.Finding{ID: "fnd_1", ScanRunID: "run_2", Severity: "high", Confidence: "high", ValidationStatus: "unvalidated"}
@@ -7824,6 +8779,7 @@ func TestMergeFindingValidationStateKeepsCalibratedRatings(t *testing.T) {
 }
 
 func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7844,8 +8800,6 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(),
 		ACPDispatchMaxConcurrentTasks: 8,
 	}
-	// The one-prompt pool allows four outstanding reviews across both scans;
-	// three are taken, so this run may add one though its window has three.
 	got, err := reconciler.reviewTaskBudget(context.Background(), []corev1alpha1.Task{*own}, "scan_this")
 	if err != nil {
 		t.Fatalf("reviewTaskBudget() error = %v", err)
@@ -7854,8 +8808,6 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 		t.Fatalf("reviewTaskBudget() = %d, want the 1 place left on the shared pool", got)
 	}
 
-	// Another scan's review created moments ago, not yet listed or queued,
-	// still holds a place on the pool it will run on.
 	poolKey := types.NamespacedName{Namespace: defaultNS, Name: pool.Name}
 	reconciler.reviewTaskLedger().record(types.NamespacedName{Namespace: defaultNS, Name: "other-02"}, poolKey, time.Now())
 	if got, err = reconciler.reviewTaskBudget(context.Background(), []corev1alpha1.Task{*own}, "scan_this"); err != nil || got != 0 {
@@ -7863,7 +8815,536 @@ func TestReviewTaskBudgetIsSharedPerRuntimePool(t *testing.T) {
 	}
 }
 
+func TestReviewTaskBudgetSnapshotPreservesLedgerEntryBeforeCacheObservation(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool", Namespace: defaultNS}}
+	pool.Status.Capacity.MaxRunningPrompts = 1
+	agentRef := corev1alpha1.AgentReference{Name: "scout"}
+	queued := func(name, runID string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: defaultNS, Labels: map[string]string{
+				labels.LabelSecurityStage: security.StageReview, labels.LabelSecurityScanID: runID,
+			}},
+			Spec: corev1alpha1.TaskSpec{
+				AgentRef: &agentRef,
+			},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name},
+			},
+		}
+	}
+	existing := []*corev1alpha1.Task{
+		queued("scan1-00", "scan_1"),
+		queued("scan1-01", "scan_1"),
+		queued("scan2-00", "scan_2"),
+	}
+	objs := make([]client.Object, 0, 1+len(existing))
+	objs = append(objs, pool)
+	for _, task := range existing {
+		objs = append(objs, task)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+
+	snap1, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[0], *existing[1]}, "scan_1")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(1) error = %v", err)
+	}
+	avail1, pool1 := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail1 != 1 || pool1.Name != pool.Name {
+		t.Fatalf("first snapshot budgetForAgent() = (%d, %v), want (1, %s)", avail1, pool1, pool.Name)
+	}
+
+	newTaskKey := types.NamespacedName{Namespace: defaultNS, Name: "scan1-02"}
+	reconciler.reviewTaskLedger().record(newTaskKey, pool1, time.Now())
+	snap1.recordCreated(newTaskKey, defaultNS, agentRef, pool1)
+
+	availAfter, _ := snap1.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfter != 0 {
+		t.Fatalf("first snapshot budgetForAgent after recordCreated = %d, want 0", availAfter)
+	}
+
+	snap2, err := reconciler.newReviewTaskBudgetSnapshot(ctx, []corev1alpha1.Task{*existing[2]}, "scan_2")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(2) error = %v", err)
+	}
+	avail2, _ := snap2.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if avail2 != 0 {
+		t.Fatalf("second scan snapshot before cache observation = %d, want 0 (shared ledger entry must not be prematurely settled)", avail2)
+	}
+
+	freshSnap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(fresh) error = %v", err)
+	}
+	availFresh, poolFresh := freshSnap.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availFresh != 0 || poolFresh.Name != pool.Name {
+		t.Fatalf("fresh scan targeting full scout pool = (%d, %v), want (0, %s)", availFresh, poolFresh, pool.Name)
+	}
+
+	otherNSAvail, otherNSPool := freshSnap.budgetForAgent(ctx, reconciler, "team-other", agentRef)
+	if otherNSAvail == 0 || otherNSPool.Name != "" {
+		t.Fatalf("fresh scan in another namespace with same-named scout = (%d, %v), want non-zero budget and no cross-namespace pool match", otherNSAvail, otherNSPool)
+	}
+
+	deletedPoolTask := queued("scan0-old", "scan_0")
+	deletedPoolTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	deletedPoolTask.Status.Execution.RuntimePoolName = "acp-scout-deleted"
+	snapWithDeleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_2",
+		allReviewTasks: []corev1alpha1.Task{*deletedPoolTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availAfterDeleted, poolAfterDeleted := snapWithDeleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availAfterDeleted != 0 || poolAfterDeleted.Name != pool.Name {
+		t.Fatalf("fresh scan after deleted historical pool = (%d, %v), want (0, %s)", availAfterDeleted, poolAfterDeleted, pool.Name)
+	}
+
+	oldPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-pool-old", Namespace: defaultNS}}
+	oldPool.Status.Capacity.MaxRunningPrompts = 1
+	oldPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	if err := reconciler.Create(ctx, oldPool); err != nil {
+		t.Fatalf("Create(oldPool) error = %v", err)
+	}
+	oldCompletedTask := queued("scan0-completed-old-pool", "scan_0")
+	oldCompletedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	oldCompletedTask.Status.Execution.RuntimePoolName = oldPool.Name
+	snapWithBothPools := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_3",
+		allReviewTasks: []corev1alpha1.Task{*oldCompletedTask, *existing[0]},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availWithBoth, poolWithBoth := snapWithBothPools.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availWithBoth != 0 || poolWithBoth.Name != pool.Name {
+		t.Fatalf("fresh scan with both old completed pool and active current pool = (%d, %v), want (0, %s)", availWithBoth, poolWithBoth, pool.Name)
+	}
+
+	assertCapacityClosedAndPartialColdStartBudgets(t, ctx, reconciler, pool, oldCompletedTask, existing[0], agentRef)
+}
+
+func assertCapacityClosedAndPartialColdStartBudgets(
+	t *testing.T,
+	ctx context.Context,
+	reconciler *RepositoryScanReconciler,
+	pool *corev1alpha1.RuntimePool,
+	oldCompletedTask, activeTask *corev1alpha1.Task,
+	agentRef corev1alpha1.AgentReference,
+) {
+	t.Helper()
+	pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	if err := reconciler.Update(ctx, pool); err != nil {
+		t.Fatalf("Update(pool capacity-closed) error = %v", err)
+	}
+	snapClosed := &reviewTaskBudgetSnapshot{
+		runID:          "scan_closed",
+		allReviewTasks: []corev1alpha1.Task{*activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availClosed, poolClosed := snapClosed.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availClosed != 0 || poolClosed.Name != pool.Name {
+		t.Fatalf("capacity-closed Serving/Closed pool = (%d, %v), want (0, %s)", availClosed, poolClosed, pool.Name)
+	}
+
+	completedInCurrentRun := oldCompletedTask.DeepCopy()
+	completedInCurrentRun.Labels[labels.LabelSecurityScanID] = "scan_current_completed"
+	snapRunCompleted := &reviewTaskBudgetSnapshot{
+		runID:          "scan_current_completed",
+		runTasks:       []corev1alpha1.Task{*completedInCurrentRun},
+		allReviewTasks: []corev1alpha1.Task{*completedInCurrentRun, *activeTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRunCompleted, poolRunCompleted := snapRunCompleted.budgetForAgent(ctx, reconciler, defaultNS, agentRef)
+	if availRunCompleted != 0 || poolRunCompleted.Name != pool.Name {
+		t.Fatalf("completed current-run task with active other-run task on full pool = (%d, %v), want (0, %s)", availRunCompleted, poolRunCompleted, pool.Name)
+	}
+
+	partialScheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(partialScheme); err != nil {
+		t.Fatal(err)
+	}
+	assignedTask := activeTask.DeepCopy()
+	assignedTask.Name = "cold-00"
+	unassigned := func(name string) *corev1alpha1.Task {
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_cold",
+				},
+			},
+			Spec:   corev1alpha1.TaskSpec{AgentRef: &agentRef},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
+		}
+	}
+	partialReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			pool.DeepCopy(), assignedTask, unassigned("cold-01"), unassigned("cold-02"), unassigned("cold-03"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	partialSnap, err := partialReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_partial")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(partial) error = %v", err)
+	}
+	availPartial, poolPartial := partialSnap.budgetForAgent(ctx, partialReconciler, defaultNS, agentRef)
+	if availPartial != 0 || poolPartial.Name != pool.Name {
+		t.Fatalf("partially assigned 4-task cold-start batch = (%d, %v), want (0, %s)", availPartial, poolPartial, pool.Name)
+	}
+
+	allUnassignedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(
+			unassigned("cold-u0"), unassigned("cold-u1"), unassigned("cold-u2"), unassigned("cold-u3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	allUnassignedSnap, err := allUnassignedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_all_unassigned")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(allUnassigned) error = %v", err)
+	}
+	availAllUnassigned, poolAllUnassigned := allUnassignedSnap.budgetForAgent(ctx, allUnassignedReconciler, defaultNS, agentRef)
+	if availAllUnassigned != 0 || poolAllUnassigned.Name != "" {
+		t.Fatalf("all-unassigned 4-task cold-start batch across runs = (%d, %v), want (0, empty pool)", availAllUnassigned, poolAllUnassigned)
+	}
+
+	oldActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-old",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-10 * time.Minute)),
+		},
+	}
+	oldActivePool.Status.Capacity.MaxRunningPrompts = 1
+	oldActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	oldActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	newActivePool := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "acp-scout-rotated-new",
+			Namespace:         defaultNS,
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-1 * time.Minute)),
+		},
+	}
+	newActivePool.Status.Capacity.MaxRunningPrompts = 1
+	newActivePool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newActivePool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	oldActiveTask := activeTask.DeepCopy()
+	oldActiveTask.Name = "rot-old-0"
+	oldActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-9 * time.Minute))
+	oldActiveTask.Status.Execution.RuntimePoolName = oldActivePool.Name
+	newActiveTask := activeTask.DeepCopy()
+	newActiveTask.Name = "rot-new-0"
+	newActiveTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-30 * time.Second))
+	newActiveTask.Status.Execution.RuntimePoolName = newActivePool.Name
+	rotReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).WithObjects(oldActivePool, newActivePool).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	rotSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_rotated",
+		allReviewTasks: []corev1alpha1.Task{*oldActiveTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availRot, poolRot := rotSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availRot != 0 || poolRot.Name != newActivePool.Name {
+		t.Fatalf("both old and new pools active after rotation = (%d, %v), want (0, %s)", availRot, poolRot, newActivePool.Name)
+	}
+
+	rotCurrentRunTask := oldActiveTask.DeepCopy()
+	rotCurrentRunTask.Labels[labels.LabelSecurityScanID] = "scan_topup_rotated"
+	rotTopUpSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_topup_rotated",
+		runTasks:       []corev1alpha1.Task{*rotCurrentRunTask},
+		allReviewTasks: []corev1alpha1.Task{*rotCurrentRunTask, *newActiveTask},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool: map[types.NamespacedName]int{
+			{Namespace: defaultNS, Name: oldActivePool.Name}: 1,
+			{Namespace: defaultNS, Name: newActivePool.Name}: 4,
+		},
+		agentPools: make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	availTopUp, poolTopUp := rotTopUpSnap.budgetForAgent(ctx, rotReconciler, defaultNS, agentRef)
+	if availTopUp != 0 || poolTopUp.Name != newActivePool.Name {
+		t.Fatalf("top-up with old current-run pool and newer pool in allReviewTasks = (%d, %v), want (0, %s)", availTopUp, poolTopUp, newActivePool.Name)
+	}
+
+	unlistedLedgerReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	for i := range 4 {
+		unlistedLedgerReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-cold-%d", i)},
+			types.NamespacedName{},
+			scope,
+			time.Now(),
+		)
+	}
+	unlistedSnap, err := unlistedLedgerReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_second_cold")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(unlistedLedger) error = %v", err)
+	}
+	availUnlisted, _ := unlistedSnap.budgetForAgent(ctx, unlistedLedgerReconciler, defaultNS, agentRef)
+	if availUnlisted != 0 {
+		t.Fatalf("second scan while 4 unlisted pool-less ledger reservations exist = %d, want 0", availUnlisted)
+	}
+
+	namedUnlistedReconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(partialScheme).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		namedUnlistedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("unlisted-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	namedUnlistedSnap, err := namedUnlistedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_named_unlisted")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(namedUnlisted) error = %v", err)
+	}
+	availNamedUnlisted, _ := namedUnlistedSnap.budgetForAgent(ctx, namedUnlistedReconciler, defaultNS, agentRef)
+	if availNamedUnlisted != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 unlisted named-pool reservations exist = %d, want 0", availNamedUnlisted)
+	}
+
+	assertListedNamedReservationAndPoolMemoization(t, ctx, partialScheme, pool, agentRef, unassigned)
+}
+
+func assertListedNamedReservationAndPoolMemoization(
+	t *testing.T,
+	ctx context.Context,
+	scheme *runtime.Scheme,
+	pool *corev1alpha1.RuntimePool,
+	agentRef corev1alpha1.AgentReference,
+	unassigned func(string) *corev1alpha1.Task,
+) {
+	t.Helper()
+	scope := reviewAgentScopeKey{taskNamespace: defaultNS, agent: agentRefKey(defaultNS, agentRef)}
+	listedNamedReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			unassigned("listed-named-0"), unassigned("listed-named-1"), unassigned("listed-named-2"), unassigned("listed-named-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := range 4 {
+		listedNamedReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("listed-named-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	listedNamedSnap, err := listedNamedReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_listed_named")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(listedNamed) error = %v", err)
+	}
+	availListedNamed, _ := listedNamedSnap.budgetForAgent(ctx, listedNamedReconciler, defaultNS, agentRef)
+	if availListedNamed != 0 {
+		t.Fatalf("fresh scan with no discovered pool while 4 listed-but-unassigned named-pool reservations exist = %d, want 0", availListedNamed)
+	}
+
+	poolGets := 0
+	memoClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				poolGets++
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	memoReconciler := &RepositoryScanReconciler{Client: memoClient, ACPDispatchMaxConcurrentTasks: 8}
+	repeated := make([]corev1alpha1.Task, 0, 20)
+	for i := range 20 {
+		task := unassigned(fmt.Sprintf("hist-%d", i))
+		task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+		task.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+		repeated = append(repeated, *task)
+	}
+	memoReconciler.reviewRuntimePoolForAgent(ctx, repeated, repeated, "scan_cold", defaultNS, agentRef)
+	if poolGets != 1 {
+		t.Fatalf("RuntimePool Get calls across repeated historical tasks = %d, want 1", poolGets)
+	}
+
+	errPoolClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1alpha1.RuntimePool); ok {
+				return errors.New("apiserver timeout")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+	errReconciler := &RepositoryScanReconciler{Client: errPoolClient, ACPDispatchMaxConcurrentTasks: 8}
+	activeOnErrPool := unassigned("active-err-pool-0")
+	activeOnErrPool.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: pool.Name}
+	errSnap := &reviewTaskBudgetSnapshot{
+		runID:          "scan_fresh_err",
+		allReviewTasks: []corev1alpha1.Task{*activeOnErrPool},
+		dispatch:       8,
+		perPlace:       maxOutstandingReviewTasks / DefaultACPDispatchWorkers,
+		activeOnPool:   map[types.NamespacedName]int{{Namespace: defaultNS, Name: pool.Name}: 4},
+		agentPools:     make(map[types.NamespacedName]reviewPoolBudgetInfo),
+	}
+	if availErr, _ := errSnap.budgetForAgent(ctx, errReconciler, defaultNS, agentRef); availErr != 0 {
+		t.Fatalf("budgetForAgent on non-NotFound RuntimePool read error = %d, want 0 (fail closed)", availErr)
+	}
+
+	newPool := pool.DeepCopy()
+	newPool.Name = "acp-scout-pool-new"
+	newPool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+	newPool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	boundNew := unassigned("rot-res-0")
+	boundNew.Status.Execution = &corev1alpha1.TaskExecutionStatus{RuntimePoolName: newPool.Name}
+	rotResReconciler := &RepositoryScanReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newPool, boundNew, unassigned("rot-res-1"), unassigned("rot-res-2"), unassigned("rot-res-3"),
+		).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	for i := 1; i <= 3; i++ {
+		rotResReconciler.reviewTaskLedger().recordForAgent(
+			types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("rot-res-%d", i)},
+			types.NamespacedName{Namespace: defaultNS, Name: pool.Name},
+			scope,
+			time.Now(),
+		)
+	}
+	rotResSnap, err := rotResReconciler.newReviewTaskBudgetSnapshot(ctx, nil, "scan_fresh_pool_change")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot(rotRes) error = %v", err)
+	}
+	availRotRes, poolRotRes := rotResSnap.budgetForAgent(ctx, rotResReconciler, defaultNS, agentRef)
+	if availRotRes != 0 || poolRotRes.Name != newPool.Name {
+		t.Fatalf("pool-change batch with 1 bound to new pool + 3 old-pool reservations = (%d, %v), want (0, %s)", availRotRes, poolRotRes, newPool.Name)
+	}
+}
+
+func TestScoutAgentRefRoutingAndMixedTierBudgets(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scoutRef := corev1alpha1.AgentReference{Name: "scout-agent"}
+	analystRef := corev1alpha1.AgentReference{Name: "analyst-agent"}
+	scanWithScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "tiered", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+			ScoutAgentRef:    &scoutRef,
+		},
+	}
+	scanNoScout := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "flat", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			AnalysisAgentRef: analystRef,
+		},
+	}
+	pkgSlice := storepkg.ReviewSlice{ID: "slice_pkg", Kind: "package"}
+	invSlice := storepkg.ReviewSlice{ID: "slice_inv", Kind: security.SliceKindInvestigation}
+	baseSlice := storepkg.ReviewSlice{ID: "slice_base", Kind: security.SliceKindBaseline}
+
+	if got := reviewSliceAgentRef(scanWithScout, pkgSlice); got != scoutRef {
+		t.Fatalf("component slice agent = %#v, want scout %#v", got, scoutRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, invSlice); got != analystRef {
+		t.Fatalf("investigation slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanWithScout, baseSlice); got != analystRef {
+		t.Fatalf("baseline slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+	if got := reviewSliceAgentRef(scanNoScout, pkgSlice); got != analystRef {
+		t.Fatalf("omitted scout component slice agent = %#v, want analyst %#v", got, analystRef)
+	}
+
+	scoutPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-scout-tier", Namespace: defaultNS}}
+	scoutPool.Status.Capacity.MaxRunningPrompts = 1
+	analystPool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "acp-analyst-tier", Namespace: defaultNS}}
+	analystPool.Status.Capacity.MaxRunningPrompts = 1
+	mkTask := func(name string, ref corev1alpha1.AgentReference, poolName string) *corev1alpha1.Task {
+		r := ref
+		return &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				Labels: map[string]string{
+					labels.LabelSecurityStage:  security.StageReview,
+					labels.LabelSecurityScanID: "scan_mix",
+				},
+			},
+			Spec: corev1alpha1.TaskSpec{AgentRef: &r},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhasePending,
+				Execution: &corev1alpha1.TaskExecutionStatus{RuntimePoolName: poolName},
+			},
+		}
+	}
+	scoutTasks := []*corev1alpha1.Task{
+		mkTask("mix-s0", scoutRef, scoutPool.Name),
+		mkTask("mix-s1", scoutRef, scoutPool.Name),
+		mkTask("mix-s2", scoutRef, scoutPool.Name),
+		mkTask("mix-s3", scoutRef, scoutPool.Name),
+	}
+	analystTask := mkTask("mix-a0", analystRef, analystPool.Name)
+	objs := make([]client.Object, 0, 3+len(scoutTasks))
+	objs = append(objs, scoutPool, analystPool, analystTask)
+	runTasks := make([]corev1alpha1.Task, 0, 1+len(scoutTasks))
+	runTasks = append(runTasks, *analystTask)
+	for _, st := range scoutTasks {
+		objs = append(objs, st)
+		runTasks = append(runTasks, *st)
+	}
+	reconciler := &RepositoryScanReconciler{
+		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
+		ACPDispatchMaxConcurrentTasks: 8,
+	}
+	snap, err := reconciler.newReviewTaskBudgetSnapshot(ctx, runTasks, "scan_mix")
+	if err != nil {
+		t.Fatalf("newReviewTaskBudgetSnapshot() error = %v", err)
+	}
+	scoutAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, scoutRef)
+	analystAvail, _ := snap.budgetForAgent(ctx, reconciler, defaultNS, analystRef)
+	if scoutAvail != 0 {
+		t.Fatalf("full scout pool budget = %d, want 0", scoutAvail)
+	}
+	if analystAvail != 3 {
+		t.Fatalf("separate analyst pool budget = %d, want 3 while scout pool is full", analystAvail)
+	}
+}
+
 func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() error = %v", err)
@@ -7880,8 +9361,230 @@ func TestReviewTaskWindowKnowsThePoolFromTheThreatModel(t *testing.T) {
 		Client:                        fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool).Build(),
 		ACPDispatchMaxConcurrentTasks: 8,
 	}
-	// The first review batch is sized from the pool the threat model ran on.
 	if got := reconciler.reviewTaskWindow(context.Background(), []corev1alpha1.Task{threatModel}, "scan_first"); got != 32 {
 		t.Fatalf("reviewTaskWindow(threat model on an eight-prompt pool) = %d, want 32", got)
+	}
+}
+
+func TestRepositoryScanPinsReviewAndValidationWorkspaceToObservedCommit(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1.AddToScheme() error = %v", err)
+	}
+
+	headSHA := strings.Repeat("a", 40)
+	otherSHA := strings.Repeat("b", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/example/repo",
+			Branch:           "main",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
+		},
+	}
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-reviewer", Namespace: defaultNS},
+	}
+	targetTask := newSucceededSecurityTask("kaset-threat", "scan_pin", security.StageThreatModel, metav1.Now())
+	targetTask.Spec.Workspace = repositoryScanTaskWorkspace(scan, corev1alpha1.WorkspaceIntentRead)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, agent, targetTask)...).Build()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme, SecurityStore: store}
+	run := &storepkg.ScanRun{
+		ID:             "scan_pin",
+		Namespace:      defaultNS,
+		RepositoryScan: scan.Name,
+		TaskName:       targetTask.Name,
+		Mode:           "initial",
+		Phase:          scanRunPhaseRunning,
+		HeadCommit:     headSHA,
+		StartedAt:      time.Now(),
+	}
+	if err := store.CreateScanRun(ctx, run); err != nil {
+		t.Fatalf("CreateScanRun() error = %v", err)
+	}
+	reviewSlice := storepkg.ReviewSlice{
+		ID: "slice_api", RepositoryScan: scan.Name, Source: "deterministic",
+		Title: "API", Kind: "package", Status: reviewSliceStatusPending, LastScanRunID: run.ID,
+	}
+	bindReviewSliceContext(t, &reviewSlice)
+	if err := reconciler.createReviewTasks(ctx, scan, run, "", []storepkg.ReviewSlice{reviewSlice}); err != nil {
+		t.Fatalf("createReviewTasks() error = %v", err)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := cl.List(ctx, &tasks, client.InNamespace(defaultNS)); err != nil {
+		t.Fatalf("List(Task) error = %v", err)
+	}
+	var reviewTask *corev1alpha1.Task
+	for i := range tasks.Items {
+		if taskSecurityStage(&tasks.Items[i]) == security.StageReview {
+			reviewTask = &tasks.Items[i]
+			break
+		}
+	}
+	if reviewTask == nil || reviewTask.Spec.Workspace == nil {
+		t.Fatalf("review task missing workspace: %#v", reviewTask)
+	}
+	if reviewTask.Spec.Workspace.Branch != "main" || reviewTask.Spec.Workspace.Ref != headSHA {
+		t.Fatalf("review workspace = branch:%q ref:%q, want branch:main ref:%s", reviewTask.Spec.Workspace.Branch, reviewTask.Spec.Workspace.Ref, headSHA)
+	}
+	repo, problem := reconciler.trustedFindingsRepositoryForRunTask(ctx, scan, run, reviewTask)
+	if problem != "" || repo.Branch != "main" || repo.HeadSHA != headSHA {
+		t.Fatalf("trustedFindingsRepositoryForRunTask() = %#v, %q; want branch=main head=%s", repo, problem, headSHA)
+	}
+	mismatched := reviewTask.DeepCopy()
+	mismatched.Spec.Workspace.Ref = otherSHA
+	if _, problem := reconciler.trustedFindingsRepositoryForRunTask(ctx, scan, run, mismatched); !strings.Contains(problem, "does not match scan run head commit") {
+		t.Fatalf("trustedFindingsRepositoryForRunTask(mismatched) problem = %q, want commit mismatch", problem)
+	}
+	unpinned := reviewTask.DeepCopy()
+	unpinned.Spec.Workspace.Ref = ""
+	if _, problem := reconciler.trustedFindingsRepositoryForRunTask(ctx, scan, run, unpinned); !strings.Contains(problem, "does not match scan run head commit") {
+		t.Fatalf("trustedFindingsRepositoryForRunTask(unpinned) problem = %q, want commit mismatch", problem)
+	}
+
+	finding := &storepkg.Finding{
+		ID:               "fnd_pin",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        run.ID,
+		Fingerprint:      "fp_pin",
+		Title:            "Auth bypass",
+		Summary:          "Missing auth check",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: "unvalidated",
+		State:            findingStateOpen,
+		CommitSHA:        headSHA,
+	}
+	if err := store.UpsertFinding(ctx, finding); err != nil {
+		t.Fatalf("UpsertFinding() error = %v", err)
+	}
+	if err := reconciler.ensureValidationTask(ctx, scan, finding, nil); err != nil {
+		t.Fatalf("ensureValidationTask() error = %v", err)
+	}
+	valTask, err := reconciler.validationTaskForFinding(ctx, scan, finding.ID, run.ID)
+	if err != nil || valTask == nil || valTask.Spec.Workspace == nil {
+		t.Fatalf("validationTaskForFinding() = %#v, %v", valTask, err)
+	}
+	if valTask.Spec.Workspace.Branch != "main" || valTask.Spec.Workspace.Ref != headSHA {
+		t.Fatalf("validation workspace = branch:%q ref:%q, want branch:main ref:%s", valTask.Spec.Workspace.Branch, valTask.Spec.Workspace.Ref, headSHA)
+	}
+}
+
+func TestFormatReviewSliceSummaryIncludesLimitations(t *testing.T) {
+	got := formatReviewSliceSummary("slice_api", security.FindingsV2Scan{
+		Summary:     "Reviewed auth middleware.",
+		Limitations: []string{"no Go compiler in sandbox", "prod config unavailable"},
+	})
+	want := "Reviewed auth middleware. (limitations: no Go compiler in sandbox; prod config unavailable)"
+	if got != want {
+		t.Fatalf("formatReviewSliceSummary() = %q, want %q", got, want)
+	}
+}
+
+func TestEnsureValidationTaskUsesValidationAgentRef(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1.AddToScheme() error = %v", err)
+	}
+
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:            "https://github.com/example/repo",
+			Branch:             "main",
+			AnalysisAgentRef:   corev1alpha1.AgentReference{Name: "scan-reviewer"},
+			ValidationAgentRef: &corev1alpha1.AgentReference{Name: "scan-validator"},
+		},
+	}
+	analysisAgent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "scan-reviewer", Namespace: defaultNS}}
+	validationAgent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "scan-validator", Namespace: defaultNS}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, analysisAgent, validationAgent)...).Build()
+	store := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme, SecurityStore: store}
+	finding := &storepkg.Finding{
+		ID:               "fnd_val_agent",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_val_agent",
+		Fingerprint:      "fp_val_agent",
+		Title:            "Auth bypass",
+		Summary:          "Missing auth check",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: "unvalidated",
+		State:            findingStateOpen,
+	}
+	if err := store.UpsertFinding(ctx, finding); err != nil {
+		t.Fatalf("UpsertFinding() error = %v", err)
+	}
+	if err := reconciler.ensureValidationTask(ctx, scan, finding, nil); err != nil {
+		t.Fatalf("ensureValidationTask() error = %v", err)
+	}
+	valTask, err := reconciler.validationTaskForFinding(ctx, scan, finding.ID, finding.ScanRunID)
+	if err != nil || valTask == nil || valTask.Spec.AgentRef == nil {
+		t.Fatalf("validationTaskForFinding() = %#v, %v", valTask, err)
+	}
+	if valTask.Spec.AgentRef.Name != "scan-validator" {
+		t.Fatalf("validation AgentRef.Name = %q, want scan-validator", valTask.Spec.AgentRef.Name)
+	}
+}
+
+func TestFindingWithSharedAnchorDoesNotFalseMergeDistinctCategoriesAtSharedSink(t *testing.T) {
+	kept := []*storepkg.Finding{{
+		ID:       "fnd_sqli",
+		Category: "sql-injection",
+		State:    "dismissed",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/db/query.go", StartLine: 40, EndLine: 48, Role: "sink",
+		}},
+	}}
+	distinctAtSameSink := &storepkg.Finding{
+		ID:       "fnd_authz",
+		Category: "authorization-bypass",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/db/query.go", StartLine: 40, EndLine: 48, Role: "sink",
+		}},
+	}
+	if got := findingWithSharedAnchor(distinctAtSameSink, kept); got != nil {
+		t.Fatalf("findingWithSharedAnchor(distinct categories at shared sink) = %s, want nil to prevent false merge", got.ID)
+	}
+	sameCategoryAtSameSink := &storepkg.Finding{
+		ID:       "fnd_sqli_2",
+		Category: "sql-injection",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/db/query.go", StartLine: 42, EndLine: 46, Role: "sink",
+		}},
+	}
+	if got := findingWithSharedAnchor(sameCategoryAtSameSink, kept); got == nil || got.ID != "fnd_sqli" {
+		t.Fatalf("findingWithSharedAnchor(same category at shared sink) = %#v, want fnd_sqli", got)
+	}
+	cmdKept := []*storepkg.Finding{{
+		ID:       "fnd_cmd",
+		Category: "command injection",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/exec/run.go", StartLine: 10, EndLine: 20, Role: "sink",
+		}},
+	}}
+	argInj := &storepkg.Finding{
+		ID:       "fnd_arg_inj",
+		Category: "command argument injection",
+		Evidence: []storepkg.FindingEvidenceRef{{
+			Kind: "file", Path: "internal/exec/run.go", StartLine: 12, EndLine: 18, Role: "sink",
+		}},
+	}
+	if got := findingWithSharedAnchor(argInj, cmdKept); got != nil {
+		t.Fatalf("findingWithSharedAnchor(command injection vs command argument injection) = %s, want nil", got.ID)
 	}
 }

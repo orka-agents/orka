@@ -170,8 +170,6 @@ func openRemediationOutput(path string) (*os.Root, string, error) {
 			return nil, "", errors.New("patch output directory is unavailable")
 		}
 		current, err := next.Stat(".")
-		// Bind each opened directory to the entry checked without following
-		// symlinks, then keep the final parent handle through the write.
 		if err != nil || !os.SameFile(info, current) {
 			_ = next.Close()
 			return nil, "", errors.New("patch output directory changed while opening")

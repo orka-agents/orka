@@ -72,7 +72,6 @@ func TestBrokeredWaitPollsSameChildWithinMCPDeadline(t *testing.T) {
 	if got := schema.Properties["timeout"].Default; got != "30s" {
 		t.Fatalf("advertised wait default = %q, want 30s", got)
 	}
-	// Exercise the real polling loop with a short budget instead of sleeping 30s.
 	tool.maxWait = 10 * time.Millisecond
 	ctx := WithToolContext(t.Context(), &ToolContext{
 		Brokered: true, Namespace: brokerTestNamespace, TaskID: parent.Name, TaskUID: string(parent.UID),
@@ -185,6 +184,24 @@ func TestRegisterBrokeredCoordinationToolsIsIdempotentAndBounded(t *testing.T) {
 		if _, ok := registry.Get(rejected); ok {
 			t.Fatalf("unsafe or unsupported broker tool %q was registered", rejected)
 		}
+	}
+}
+
+func TestBrokeredBuiltInToolNamesMatchBrokeredRegistrations(t *testing.T) {
+	registry := NewRegistry()
+	if err := RegisterBrokeredCoordinationTools(registry, newFakeClient()); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterBrokeredWebTools(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterBrokeredConnectionTools(registry); err != nil {
+		t.Fatal(err)
+	}
+	got := BrokeredBuiltInToolNames()
+	slices.Sort(got)
+	if want := registry.Names(); !slices.Equal(got, want) {
+		t.Fatalf("BrokeredBuiltInToolNames() = %v, want the registered broker tools %v", got, want)
 	}
 }
 
@@ -474,7 +491,6 @@ func TestBrokeredDelegateTaskEnforcesNamespaceScopeBeforeResourceAccess(t *testi
 }
 
 func TestBrokeredDelegateTaskUsesRegisteredControllerTTSConfiguration(t *testing.T) {
-	// Worker-only environment must not influence brokered execution.
 	t.Setenv("ORKA_CONTEXT_TOKEN_TTS_ENDPOINT", "http://worker-env-must-not-be-used.invalid/token")
 	t.Setenv("ORKA_CONTEXT_TOKEN_CHILD_SCOPE", "orka:admin")
 

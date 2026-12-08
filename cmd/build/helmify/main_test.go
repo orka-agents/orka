@@ -36,6 +36,7 @@ spec:
 `
 
 func TestDecodeCRD(t *testing.T) {
+	t.Parallel()
 	crd, err := decodeCRD(testCRD)
 	if err != nil {
 		t.Fatalf("decodeCRD() error = %v", err)
@@ -135,6 +136,7 @@ func staticChartDefaultArgs() []string {
 }
 
 func TestStaticChartGatewayInterimMessagesPerTask(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -158,6 +160,7 @@ func TestStaticChartGatewayInterimMessagesPerTask(t *testing.T) {
 }
 
 func TestStaticChartDashboardFlag(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
 	if strings.Contains(rendered, "--dashboard-enabled") {
 		t.Fatalf("the dashboard must be off by default:\n%s", rendered)
@@ -167,9 +170,6 @@ func TestStaticChartDashboardFlag(t *testing.T) {
 	if strings.Count(rendered, "- --dashboard-enabled=true\n") != 1 {
 		t.Fatalf("enabling the dashboard must render exactly one --dashboard-enabled=true:\n%s", rendered)
 	}
-	// helm upgrade --reuse-values keeps a release's older values, which
-	// have no controller.dashboard map. Rendering evaluates NOTES.txt as
-	// well, so this covers both templates that read it.
 	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml", "--set", "controller.dashboard=null")
 	if strings.Contains(rendered, "--dashboard-enabled") {
 		t.Fatalf("a release without controller.dashboard must leave the dashboard off:\n%s", rendered)
@@ -177,6 +177,7 @@ func TestStaticChartDashboardFlag(t *testing.T) {
 }
 
 func TestStaticChartConnectorsFlags(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
 	if strings.Contains(rendered, "--connectors-enabled") || strings.Contains(rendered, "--connector-callback-base-url") {
 		t.Fatalf("connectors must be off by default:\n%s", rendered)
@@ -186,9 +187,6 @@ func TestStaticChartConnectorsFlags(t *testing.T) {
 	if err == nil || !strings.Contains(output, "callbackBaseUrl is required") {
 		t.Fatalf("enabling connectors without a callback base URL must fail: %v\n%s", err, output)
 	}
-	// Linked-account tokens live only in the controller store; the controller
-	// already refuses an ephemeral store outright, so the combination cannot
-	// render.
 	output, err = helmTemplateStaticChart(t, "--show-only", "templates/deployment.yaml",
 		"--set", "controller.connectors.enabled=true",
 		"--set", "controller.connectors.callbackBaseUrl=https://orka.example.test",
@@ -211,6 +209,7 @@ func TestStaticChartConnectorsFlags(t *testing.T) {
 }
 
 func TestStaticChartGrantsSessionAuthorizationRBAC(t *testing.T) {
+	t.Parallel()
 	output, err := helmTemplateStaticChart(t, "--show-only", "templates/rbac.yaml")
 	if err != nil {
 		t.Fatalf("helm template rejected controller RBAC: %v\n%s", err, output)
@@ -243,6 +242,7 @@ func TestStaticChartGrantsSessionAuthorizationRBAC(t *testing.T) {
 }
 
 func TestStaticChartClientVirtualAPIPermissions(t *testing.T) {
+	t.Parallel()
 	args := []string{"--show-only", "templates/rbac.yaml"}
 
 	output := requireHelmRender(t, args...)
@@ -333,6 +333,7 @@ func TestStaticChartClientVirtualAPIPermissions(t *testing.T) {
 }
 
 func TestStaticChartGrantsConnectorProvidersLeastPrivilege(t *testing.T) {
+	t.Parallel()
 	output := requireHelmRender(t, "--show-only", "templates/rbac.yaml")
 	start := strings.Index(output, "# Controller tenant Role.")
 	if start < 0 {
@@ -342,8 +343,6 @@ func TestStaticChartGrantsConnectorProvidersLeastPrivilege(t *testing.T) {
 	if end := strings.Index(controllerRole, "\n---"); end >= 0 {
 		controllerRole = controllerRole[:end]
 	}
-	// The controller reads providers and manages their finalizer; it never
-	// creates or deletes one.
 	const want = "resources: [\"connectorproviders\"]\n    verbs: [\"get\", \"list\", \"watch\", \"update\", \"patch\"]"
 	if !strings.Contains(controllerRole, want) || strings.Count(controllerRole, `"connectorproviders"`) != 1 {
 		t.Fatalf("controller tenant Role must grant connectorproviders only %q:\n%s", want, controllerRole)
@@ -351,6 +350,7 @@ func TestStaticChartGrantsConnectorProvidersLeastPrivilege(t *testing.T) {
 }
 
 func TestStaticChartOmitsUnusedControllerPermissions(t *testing.T) {
+	t.Parallel()
 	output := requireHelmRender(t, "--show-only", "templates/rbac.yaml")
 	start := strings.Index(output, "# Controller tenant Role.")
 	if start < 0 {
@@ -507,6 +507,7 @@ func renderedResourceName(t *testing.T, rendered string, markers ...string) stri
 }
 
 func TestStaticChartLongReleaseNamesKeepClusterScopedResourcesDistinct(t *testing.T) {
+	t.Parallel()
 	prefix := strings.Repeat("a", 52)
 	fullNamePrefix := strings.Repeat("b", 62)
 	renderedA, err := helmTemplateStaticChartForRelease(
@@ -586,6 +587,7 @@ func TestStaticChartLongReleaseNamesKeepClusterScopedResourcesDistinct(t *testin
 }
 
 func TestStaticChartUsesServicePortForInClusterControllerURLs(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t,
 		"--set", "service.port=18080",
 		"--set", "controller.apiPort=8080",
@@ -608,8 +610,6 @@ func TestStaticChartUsesServicePortForInClusterControllerURLs(t *testing.T) {
 		}
 	}
 
-	// Native workspace runtimes resolve only fully qualified Service names,
-	// under the configured cluster domain.
 	custom := requireHelmRender(t, "--set", "service.port=18080", "--set-string", "clusterDomain=corp.example")
 	if !strings.Contains(custom, "--controller-url=http://test-orka.orka-test.svc.corp.example:18080") {
 		t.Fatalf("controller URL does not use clusterDomain:\n%s", custom)
@@ -626,6 +626,7 @@ func TestStaticChartUsesServicePortForInClusterControllerURLs(t *testing.T) {
 }
 
 func TestStaticChartProviderProxyUsesOperatorGateway(t *testing.T) {
+	t.Parallel()
 	digest := "sha256:" + strings.Repeat("0", 64)
 	args := []string{
 		"--set", "providerProxy.enabled=true",
@@ -693,7 +694,34 @@ func TestStaticChartProviderProxyUsesOperatorGateway(t *testing.T) {
 	}
 }
 
+func TestStaticChartProviderProxyUpstreamRetryIsOptIn(t *testing.T) {
+	t.Parallel()
+	base := []string{
+		"--set", "providerProxy.enabled=true",
+		"--set-string", "providerProxy.upstreamBaseURL=https://example.openai.azure.com/openai",
+		"--set-json", `providerProxy.egress=[{"ports":[{"port":443,"protocol":"TCP"}]}]`,
+		"--show-only", "templates/provider-proxy-deployment.yaml",
+	}
+	if rendered := requireHelmRender(t, base...); strings.Contains(rendered, "--upstream-retry") {
+		t.Fatal("upstream retry must stay off unless enabled")
+	}
+	rendered := requireHelmRender(t, slices.Concat(base, []string{
+		"--set", "providerProxy.upstreamRetry.enabled=true",
+		"--set", "providerProxy.upstreamRetry.bufferBytes=16777216",
+	})...)
+	for _, marker := range []string{"--upstream-retry=true", "--upstream-retry-buffer-bytes=16777216"} {
+		if !strings.Contains(rendered, marker) {
+			t.Fatalf("enabled upstream retry is missing %q", marker)
+		}
+	}
+	rendered = requireHelmRender(t, slices.Concat(base, []string{"--set", "providerProxy.upstreamRetry.enabled=true"})...)
+	if !strings.Contains(rendered, "--upstream-retry-buffer-bytes=33554432") {
+		t.Fatal("enabled upstream retry lost the default buffer budget")
+	}
+}
+
 func TestStaticChartProviderProxyCanRemainDisabled(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t,
 		"--set", "providerProxy.enabled=false",
 		"--set-string", "providerProxy.upstreamBaseURL=",
@@ -710,6 +738,7 @@ func TestStaticChartProviderProxyCanRemainDisabled(t *testing.T) {
 }
 
 func TestStaticChartEnforcesSQLiteControllerSafety(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		args      []string
@@ -757,6 +786,7 @@ func TestStaticChartEnforcesSQLiteControllerSafety(t *testing.T) {
 }
 
 func TestStaticChartGeneratesAgentExecutionSnapshotSecret(t *testing.T) {
+	t.Parallel()
 	args := []string{
 		"--set-string", "controller.agentExecutionSnapshot.existingSecret=",
 		"--set-string", "controller.agentExecutionSnapshot.key=",
@@ -773,8 +803,6 @@ func TestStaticChartGeneratesAgentExecutionSnapshotSecret(t *testing.T) {
 			t.Fatalf("generated snapshot Secret is missing %q:\n%s", marker, secret)
 		}
 	}
-	// The chart must never render key material: Helm keeps rendered
-	// manifests in release history. The controller mints the key at runtime.
 	if strings.Contains(secret, "\ndata:") || strings.Contains(secret, "\nstringData:") {
 		t.Fatalf("generated snapshot Secret must be rendered empty:\n%s", secret)
 	}
@@ -810,7 +838,6 @@ func TestStaticChartGeneratesAgentExecutionSnapshotSecret(t *testing.T) {
 	}
 }
 
-// renderedVolume returns the named volume block of a rendered Deployment.
 func renderedVolume(t *testing.T, deployment, name string) string {
 	t.Helper()
 	start := strings.Index(deployment, "\n        - name: "+name+"\n")
@@ -825,6 +852,7 @@ func renderedVolume(t *testing.T, deployment, name string) string {
 }
 
 func TestStaticChartEnforcesNamespaceModeWithAdmissionPolicy(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 
 	policy := requireRenderedDocument(t, rendered,
@@ -843,8 +871,6 @@ func TestStaticChartEnforcesNamespaceModeWithAdmissionPolicy(t *testing.T) {
 	requireRenderedDocument(t, rendered,
 		"kind: ValidatingAdmissionPolicyBinding\n", "\n  name: test-orka-namespace-mode\n")
 
-	// The claim is no longer a controller-served webhook: the controller must
-	// be able to claim its namespace before its own webhook server is up.
 	webhook := requireRenderedDocument(t, rendered,
 		"kind: ValidatingWebhookConfiguration\n", "\n  name: test-orka-controller\n")
 	for _, marker := range []string{"namespace-mode.", "/validate-v1-namespace-execution-mode"} {
@@ -864,8 +890,6 @@ func TestStaticChartEnforcesNamespaceModeWithAdmissionPolicy(t *testing.T) {
 	}
 }
 
-// requireHelmRenderWithUpstreamService renders the static chart with the
-// provider proxy's upstream Service lookup forced to return service.
 func requireHelmRenderWithUpstreamService(t *testing.T, service string, args ...string) (string, error) {
 	t.Helper()
 	helm, err := exec.LookPath("helm")
@@ -900,6 +924,7 @@ func requireHelmRenderWithUpstreamService(t *testing.T, service string, args ...
 }
 
 func TestStaticChartDerivesProviderProxyEgressFromUpstreamService(t *testing.T) {
+	t.Parallel()
 	service := `dict "spec" (dict ` +
 		`"selector" (dict "app.kubernetes.io/name" "vekil" "app.kubernetes.io/instance" "vekil") ` +
 		`"ports" (list (dict "port" 1337 "targetPort" 8080)))`
@@ -931,7 +956,6 @@ func TestStaticChartDerivesProviderProxyEgressFromUpstreamService(t *testing.T) 
 		t.Fatalf("derived egress does not select the Service's Pods on its target port: %#v", gateway)
 	}
 
-	// A UDP entry sharing the port number must not win over the TCP one.
 	output, err = requireHelmRenderWithUpstreamService(t,
 		`dict "spec" (dict "selector" (dict "app" "gw") "ports" (list `+
 			`(dict "port" 1337 "protocol" "TCP" "targetPort" 8443) `+
@@ -944,8 +968,6 @@ func TestStaticChartDerivesProviderProxyEgressFromUpstreamService(t *testing.T) 
 		t.Fatalf("derivation must take the TCP target port, not the UDP one: %v\n%s", err, output)
 	}
 
-	// Without a target port the Service port is the Pod port; a cluster.local
-	// suffix and the scheme's default port are accepted too.
 	output, err = requireHelmRenderWithUpstreamService(t,
 		`dict "spec" (dict "selector" (dict "app" "gw") "ports" (list (dict "port" 80)))`,
 		"--set-json", "providerProxy.egress=[]",
@@ -991,6 +1013,7 @@ func TestStaticChartDerivesProviderProxyEgressFromUpstreamService(t *testing.T) 
 }
 
 func TestStaticChartGeneratesWebhookTLSSecret(t *testing.T) {
+	t.Parallel()
 	args := []string{
 		"--set-string", "webhooks.tls.existingSecret=",
 		"--set-string", "webhooks.caBundle=",
@@ -1056,8 +1079,6 @@ func TestStaticChartGeneratesWebhookTLSSecret(t *testing.T) {
 		}
 	}
 
-	// Update on a webhook configuration is whole-object, so a policy bounds
-	// the controller to caBundle changes on its own configuration.
 	guard := requireRenderedDocument(t, rendered,
 		"kind: ValidatingAdmissionPolicy\n", "\n  name: test-orka-webhook-configuration\n")
 	for _, marker := range []string{
@@ -1075,6 +1096,7 @@ func TestStaticChartGeneratesWebhookTLSSecret(t *testing.T) {
 }
 
 func TestStaticChartKeepsOperatorWebhookTLS(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 	if strings.Contains(rendered, "name: test-orka-webhook-tls\n") {
 		t.Fatalf("chart generated a webhook TLS Secret although existingSecret was supplied:\n%s", rendered)
@@ -1102,6 +1124,7 @@ func TestStaticChartKeepsOperatorWebhookTLS(t *testing.T) {
 }
 
 func TestStaticChartMountsAgentExecutionSnapshotKey(t *testing.T) {
+	t.Parallel()
 	args := []string{
 		"--set-string", "controller.agentExecutionSnapshot.existingSecret=snapshot-key",
 		"--set-string", "controller.agentExecutionSnapshot.key=encryption-key",
@@ -1124,6 +1147,7 @@ func TestStaticChartMountsAgentExecutionSnapshotKey(t *testing.T) {
 }
 
 func TestStaticChartUsesOnlyHarnessV2(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 	for _, marker := range []string{
 		"--controller-mode=harness-v2",
@@ -1139,9 +1163,8 @@ func TestStaticChartUsesOnlyHarnessV2(t *testing.T) {
 	}
 }
 
-// helm upgrade --reuse-values carries an older chart's defaults, including its
-// harnessV1 block, so leftover values must still render only harness-v2.
 func TestStaticChartIgnoresLeftoverHarnessV1Values(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t,
 		"--set-string", "harnessV1.image.repository=ghcr.io/orka-agents/orka/agent-harness-wrapper",
 		"--set-string", "harnessV1.image.tag=0.3.0",
@@ -1159,6 +1182,7 @@ func TestStaticChartIgnoresLeftoverHarnessV1Values(t *testing.T) {
 }
 
 func TestStaticChartRejectsUnsupportedControllerModes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", "harness-v1", "orka.harness.v1", "dual", "auto", "harness-v1-drain", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			output, err := helmTemplateStaticChart(t, "--set-string", "controller.mode="+mode)
@@ -1170,6 +1194,7 @@ func TestStaticChartRejectsUnsupportedControllerModes(t *testing.T) {
 }
 
 func TestStaticChartRejectsControllerWatchScopeChangesOnUpgrade(t *testing.T) {
+	t.Parallel()
 	const watchScopeError = `controller.watchNamespace is immutable; ` +
 		`the existing controller must already watch namespace "orka-test"`
 	tests := []struct {
@@ -1208,7 +1233,6 @@ func TestStaticChartRejectsControllerWatchScopeChangesOnUpgrade(t *testing.T) {
 			},
 		},
 		{
-			// Earlier releases rendered the short Service name.
 			name: "static harness v2 controller with a short controller URL",
 			existingControllerArgs: []string{
 				"--controller-mode=harness-v2",
@@ -1227,7 +1251,6 @@ func TestStaticChartRejectsControllerWatchScopeChangesOnUpgrade(t *testing.T) {
 			},
 		},
 		{
-			// The cluster domain may itself contain the namespace suffix.
 			name: "static harness v2 controller with a cluster domain repeating the namespace suffix",
 			existingControllerArgs: []string{
 				"--controller-mode=harness-v2",
@@ -1269,6 +1292,7 @@ func TestStaticChartRejectsControllerWatchScopeChangesOnUpgrade(t *testing.T) {
 }
 
 func TestStaticChartRejectsHarnessV2IdentityChangesOnUpgrade(t *testing.T) {
+	t.Parallel()
 	staticControllerArgs := []string{
 		"--controller-mode=harness-v2",
 		"--watch-namespace=orka-test",
@@ -1308,6 +1332,7 @@ func TestStaticChartRejectsHarnessV2IdentityChangesOnUpgrade(t *testing.T) {
 }
 
 func TestStaticChartRejectsAgentExecutionSnapshotIdentityChangesOnUpgrade(t *testing.T) {
+	t.Parallel()
 	staticControllerArgs := []string{
 		"--controller-mode=harness-v2",
 		"--watch-namespace=orka-test",
@@ -1377,6 +1402,7 @@ func TestStaticChartRejectsAgentExecutionSnapshotIdentityChangesOnUpgrade(t *tes
 }
 
 func TestStaticChartAcceptsGeneratedAgentExecutionSnapshotIdentityOnUpgrade(t *testing.T) {
+	t.Parallel()
 	output, err := helmTemplateStaticChartWithExistingControllerSnapshot(
 		t,
 		generatedSnapshotUpgradeControllerArgs(),
@@ -1404,6 +1430,7 @@ func generatedSnapshotUpgradeControllerArgs() []string {
 }
 
 func TestStaticChartRejectsUpgradeWithoutStaticNamespaceIdentity(t *testing.T) {
+	t.Parallel()
 	output, err := helmTemplateStaticChart(t, "--is-upgrade")
 	if err == nil || !strings.Contains(output, "controller mode identity is missing or incompatible") {
 		t.Fatalf("helm render error = %v, want missing static namespace identity rejection:\n%s", err, output)
@@ -1411,6 +1438,7 @@ func TestStaticChartRejectsUpgradeWithoutStaticNamespaceIdentity(t *testing.T) {
 }
 
 func TestStaticChartRejectsIncompleteProviderProxyConfiguration(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		args      []string
@@ -1462,6 +1490,7 @@ func TestStaticChartRejectsIncompleteProviderProxyConfiguration(t *testing.T) {
 }
 
 func TestStaticChartProviderProxyURLValidation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		url   string
 		valid bool
@@ -1503,7 +1532,6 @@ func TestStaticChartProviderProxyURLValidation(t *testing.T) {
 		{url: "http://gateway.example.test/%25invalid"},
 	} {
 		t.Run(test.url, func(t *testing.T) {
-			// A values file preserves backslashes that Helm's --set parser would consume.
 			values, err := yaml.Marshal(map[string]any{
 				"providerProxy": map[string]string{"upstreamBaseURL": test.url},
 			})
@@ -1523,6 +1551,7 @@ func TestStaticChartProviderProxyURLValidation(t *testing.T) {
 }
 
 func TestStaticChartUsesRegisteredContextTokenTTSEndpointFlag(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t,
 		"--set-string", "controller.contextToken.tts.endpoint=https://tts.example.test/oauth/token",
 		"--show-only", "templates/deployment.yaml",
@@ -1537,6 +1566,7 @@ func TestStaticChartUsesRegisteredContextTokenTTSEndpointFlag(t *testing.T) {
 }
 
 func TestStaticChartRendersPublisherWorkspaceLimits(t *testing.T) {
+	t.Parallel()
 	defaults := requireHelmRender(t, "--show-only", "templates/publisher-deployment.yaml")
 	if strings.Contains(defaults, "ORKA_PUBLISHER_WORKSPACE_") {
 		t.Fatalf("default publisher deployment overrides built-in workspace limits:\n%s", defaults)
@@ -1570,6 +1600,7 @@ func TestStaticChartRendersPublisherWorkspaceLimits(t *testing.T) {
 }
 
 func TestStaticChartRendersByteLimitsAsDecimalIntegers(t *testing.T) {
+	t.Parallel()
 	publisher := requireHelmRender(t, "--show-only", "templates/publisher-deployment.yaml")
 	scmProxy := requireHelmRender(t, "--show-only", "templates/scm-egress-proxy-deployment.yaml")
 
@@ -1593,6 +1624,7 @@ func TestStaticChartRendersByteLimitsAsDecimalIntegers(t *testing.T) {
 }
 
 func TestStaticChartAuthRolloutNoncesTargetOnlyCredentialConsumers(t *testing.T) {
+	t.Parallel()
 	args := []string{
 		"--set-string", "publisher.auth.rolloutNonce=publisher-v2",
 		"--set-string", "scmEgressProxy.auth.rolloutNonce=scm-v3",

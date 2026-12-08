@@ -22,6 +22,7 @@ import (
 )
 
 func TestReclaimSessionBeforeFirstMutationLease(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	const name = "cancelled-before-runtime-admission"
@@ -62,6 +63,7 @@ func TestReclaimSessionBeforeFirstMutationLease(t *testing.T) {
 }
 
 func TestReleaseChatTurnPreservesSessionCleanupIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	const name = "failed-chat-with-control"
@@ -73,7 +75,6 @@ func TestReleaseChatTurnPreservesSessionCleanupIdentity(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("AcquireChatTurn(first turn): created=%v, err=%v", created, err)
 	}
-	// Control creation binds the transcript after the chat turn created it.
 	control, err := kubeStore.CreateSessionControl(ctx, &controlstore.SessionControl{
 		Namespace: session.Namespace, SessionName: name, SessionUID: name + "-uid",
 		RequestDigest: testDigest(name), Availability: controlstore.SessionAvailable, CreatedAt: testNow,
@@ -124,6 +125,7 @@ func TestReleaseChatTurnPreservesSessionCleanupIdentity(t *testing.T) {
 }
 
 func TestReclaimSessionDeletesPublishedCrossStoreStateAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, sqliteStore, db, fence := newSessionCleanupTestStore(t, nil)
 	control, claim := seedPublishedSessionCleanupState(t, ctx, kubeStore, sqliteStore, db, fence, "session-cleanup")
@@ -188,6 +190,7 @@ func TestReclaimSessionDeletesPublishedCrossStoreStateAndIsIdempotent(t *testing
 }
 
 func TestReclaimSessionCompletionDetectsRawKubernetesOwnershipReappearance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	control, _ := seedSessionCleanupState(t, ctx, kubeStore, sqliteStore, fence, "session-reappeared-raw")
@@ -215,6 +218,7 @@ func TestReclaimSessionCompletionDetectsRawKubernetesOwnershipReappearance(t *te
 }
 
 func TestReclaimSessionFailsClosedWhenLateSessionClaimAppears(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	control, original := seedSessionCleanupState(t, ctx, kubeStore, sqliteStore, fence, "session-late-claim")
@@ -266,6 +270,7 @@ func TestReclaimSessionFailsClosedWhenLateSessionClaimAppears(t *testing.T) {
 }
 
 func TestResumeSessionCleanupsCompletesCrashAfterKubernetesReclamation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	injectedErr := errors.New("simulated SQLite completion outage")
 	persistence := &failOnceSessionCleanupPersistence{err: injectedErr}
@@ -293,6 +298,7 @@ func TestResumeSessionCleanupsCompletesCrashAfterKubernetesReclamation(t *testin
 }
 
 func TestReclaimSessionRecoversLegacyKubernetesOrphanAfterTranscriptDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	control, claim := seedSessionCleanupState(t, ctx, kubeStore, sqliteStore, fence, "session-legacy-orphan")
@@ -319,6 +325,7 @@ func TestReclaimSessionRecoversLegacyKubernetesOrphanAfterTranscriptDeletion(t *
 }
 
 func TestReclaimSessionRejectsPreCutoverReplacementWithOldKubernetesIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, sqliteStore, db, fence := newSessionCleanupTestStore(t, nil)
 	control, _ := seedSessionCleanupState(t, ctx, kubeStore, sqliteStore, fence, "session-precutover-replacement")
@@ -363,6 +370,7 @@ func TestReclaimSessionRejectsPreCutoverReplacementWithOldKubernetesIdentity(t *
 }
 
 func TestReclaimSessionRecoversBindBeforeControlCrash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, sqliteStore, _, fence := newSessionCleanupTestStore(t, nil)
 	const (
@@ -395,6 +403,7 @@ func TestReclaimSessionRecoversBindBeforeControlCrash(t *testing.T) {
 }
 
 func TestReclaimSessionUsesLegacyTurnUIDAsIdentityProof(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, sqliteStore, db, fence := newSessionCleanupTestStore(t, nil)
 	control, _ := seedPublishedSessionCleanupState(t, ctx, kubeStore, sqliteStore, db, fence, "session-legacy-turn-proof")
@@ -535,6 +544,7 @@ func seedPublishedSessionCleanupState(
 }
 
 func TestReclaimSessionRejectsWhitespaceAliasedIdentity(t *testing.T) {
+	t.Parallel()
 	request := controlstore.ReclaimSessionRequest{
 		Namespace: "tenant-a", SessionName: "session-cleanup ",
 		Fence:       controlstore.ControllerEpochFence{Name: controlstore.DefaultControllerEpochName, Epoch: 1, HolderID: "controller-a"},

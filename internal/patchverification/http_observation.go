@@ -29,8 +29,6 @@ type httpObservation struct {
 	Body   string `json:"body"`
 }
 
-// CheckExecutable selects the declared untrusted executable, never an observer.
-// Runners must explicitly support HTTP checks; this is not an execution fallback.
 func CheckExecutable(check Check) []string {
 	if check.HTTP != nil {
 		return check.HTTP.ServerCommand
@@ -38,8 +36,6 @@ func CheckExecutable(check Check) []string {
 	return check.Command
 }
 
-// HTTPExpectation is the canonical status/body encoding shared by the frozen
-// expectations and the trusted observer. Exit code zero belongs to the observer.
 func HTTPExpectation(status int, body string) (Expectation, error) {
 	if status < 200 || status > 599 || len(body) > MaxHTTPResponseBytes || !utf8.ValidString(body) {
 		return Expectation{}, errors.New("HTTP observations require a final status and bounded UTF-8 body")
@@ -51,8 +47,6 @@ func HTTPExpectation(status int, body string) (Expectation, error) {
 	return Expectation{Stdout: string(content)}, nil
 }
 
-// MatchedHTTPOutput reconstructs only already-frozen bytes whose digest, length,
-// and exit code match a usable protected observation. Unknown output stays absent.
 func MatchedHTTPOutput(check Check, observation Observation) (string, bool) {
 	if check.ID != observation.CheckID || ValidateHTTPCheck(check) != nil || !usableCheck(check, observation) {
 		return "", false
@@ -80,8 +74,6 @@ func validateHTTPExpectation(expectation Expectation) error {
 	return nil
 }
 
-// ValidateHTTPCheck rejects executable or in-process oracles. It does not
-// establish that the declared external observations adequately test a report.
 func ValidateHTTPCheck(check Check) error {
 	if check.HTTP == nil || check.HTTP.Version != HTTPCheckVersion {
 		return errors.New("a supported protected HTTP observation contract is required")
@@ -154,8 +146,6 @@ func validateHTTPManifest(manifest Manifest) error {
 	return nil
 }
 
-// ObserveHTTP connects only to the supervisor-assigned IPv6 loopback listener.
-// Returned bytes are a complete observation, never subject stdout or a verdict.
 func ObserveHTTP(ctx context.Context, check Check, port int) ([]byte, error) {
 	if err := ValidateHTTPCheck(check); err != nil {
 		return nil, err

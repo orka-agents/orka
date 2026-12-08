@@ -52,8 +52,6 @@ type normalizer struct {
 	technicalBody bool
 }
 
-// Parse selects technical content from a supplied report. Input is untrusted;
-// normalization neither authorizes model disclosure nor confirms the report.
 func Parse(data []byte) (Report, error) {
 	value, err := decodeJSON(data, &jsonBudget{})
 	if err != nil {

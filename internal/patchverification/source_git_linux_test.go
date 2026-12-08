@@ -40,9 +40,6 @@ func sourceFixtureWrite(t *testing.T, filename, content string, mode os.FileMode
 	require.NoError(t, os.WriteFile(filename, []byte(content), mode))
 }
 
-// Only synthetic local object tests use this launcher. The sole production
-// caller fixes /worker --validation-git, whose native hard limits are tested in
-// workers/general and whose isolation is qualified in the Kubernetes lane.
 func sourceTestGit(t *testing.T, format string) *sourceGit {
 	t.Helper()
 	git, err := sourceNewGitLauncher(t.Context(), t.TempDir(), format, []string{"/usr/bin/env"})

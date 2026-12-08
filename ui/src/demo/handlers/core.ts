@@ -22,13 +22,16 @@ const secrets = [
   { name: 'datadog-api-keys', type: 'Opaque' },
 ].map((secret) => ({ ...secret, namespace: DEMO_NAMESPACE }))
 
-/** Sign-in, chat configuration, providers, and secrets. */
 export const coreHandlers = [
-  // Only the demo credential signs in, so the demo never stores a real token
-  // a visitor pastes or links in.
   http.get(api('/auth/validate'), ({ request }) =>
     request.headers.get('Authorization') === `Bearer ${DEMO_TOKEN}`
       ? HttpResponse.json({ valid: true, subject: 'demo-user' })
+      : apiError(401, 'the demo signs in only with its own sample credential'),
+  ),
+
+  http.get(api('/auth/whoami'), ({ request }) =>
+    request.headers.get('Authorization') === `Bearer ${DEMO_TOKEN}`
+      ? HttpResponse.json({ authenticated: true, authType: 'demo', username: 'demo-user', namespace: DEMO_NAMESPACE })
       : apiError(401, 'the demo signs in only with its own sample credential'),
   ),
 

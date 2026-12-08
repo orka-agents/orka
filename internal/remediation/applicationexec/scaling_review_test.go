@@ -137,8 +137,6 @@ func TestReplicaDeploymentRendererForServerDryRun(t *testing.T) {
 	content, err := json.Marshal(deployment)
 	require.NoError(t, err)
 	require.NotContains(t, string(content), "activeDeadlineSeconds")
-	// This is the production renderer, not server validation. The parent can
-	// submit this logged zero-replica object using --dry-run=server.
 	t.Logf("APPLICATION_REPLICA_DEPLOYMENT=%s", content)
 }
 

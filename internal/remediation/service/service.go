@@ -1,5 +1,3 @@
-// Package service coordinates one durable report/reproduce/fix/verify run.
-// Model replies propose inputs; only sealed runner observations gate progress.
 package service
 
 import (
@@ -44,26 +42,18 @@ type SourceReader interface {
 }
 
 type Config struct {
-	Client    client.Client
-	Reader    client.Reader
-	Namespace string
-	AgentName string
-	// AIWorkerImage must match the controller's digest-pinned --ai-worker-image.
-	// The operator must select an updated worker that implements the memory
-	// opt-outs; image identity alone cannot prove an arbitrary image honors them.
-	// BoundedExecution additionally requires the durable model-permit protocol
-	// and physical HTTP-attempt guard in that qualified worker image.
-	AIWorkerImage string
-	Results       store.ResultStore
-	Backend       contract.ExecutionBackend
-	Source        SourceReader
-	PollInterval  time.Duration
-	RunTimeout    time.Duration
-	// BoundedExecution freezes the single-active-run, single-attempt-per-role
-	// native worker policy. Existing source-harness runs retain their policy.
+	Client           client.Client
+	Reader           client.Reader
+	Namespace        string
+	AgentName        string
+	AIWorkerImage    string
+	Results          store.ResultStore
+	Backend          contract.ExecutionBackend
+	Source           SourceReader
+	PollInterval     time.Duration
+	RunTimeout       time.Duration
 	BoundedExecution bool
-	// PrepareBackend runs under elected controller ownership before admission.
-	PrepareBackend func(context.Context) error
+	PrepareBackend   func(context.Context) error
 }
 
 type Coordinator struct {
@@ -74,7 +64,6 @@ type Coordinator struct {
 	prepared  atomic.Bool
 }
 
-// Service is the controller-manager coordinator used by server composition.
 type Service = Coordinator
 
 var _ contract.Service = (*Coordinator)(nil)
@@ -120,8 +109,6 @@ func New(config Config) (*Coordinator, error) {
 	}, nil
 }
 
-// CheckReady must run before exposing submission. It also prevents restart with
-// changed authority while accepted work still depends on the old configuration.
 func (s *Coordinator) CheckReady(ctx context.Context) error {
 	current, err := s.agentAuthority(ctx)
 	if err != nil {
@@ -133,9 +120,6 @@ func (s *Coordinator) CheckReady(ctx context.Context) error {
 	return s.checkBackendCapability()
 }
 
-// CheckConfiguredAuthority compares retained native/backend authority before
-// an opt-in backend performs startup qualification or recovery. The explicit
-// scope is used only for this comparison, never to grant admission or evidence.
 func CheckConfiguredAuthority(ctx context.Context, config Config, expectedScope contract.EvidenceScope) error {
 	if !expectedScope.Valid() {
 		return contract.ErrInvalid
@@ -251,8 +235,6 @@ func (s *Coordinator) backendEvidenceScope() contract.EvidenceScope {
 }
 
 func authorityMatches(saved, current authority) bool {
-	// Legacy executions keep their original bytes and digests, and remain
-	// unlabelled. They may resume only under the existing source-harness backend.
 	if saved.EvidenceScope == "" && current.EvidenceScope == contract.SourceHarness {
 		current.EvidenceScope = ""
 	}

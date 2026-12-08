@@ -43,8 +43,6 @@ func (b *Backend) apiBaselinesFromCreate(r *run, effectKey string, created clien
 			if actual := response.GroupVersionKind(); !actual.Empty() && actual != gvk {
 				return nil, contract.ErrConflict
 			}
-			// Typed client responses may omit TypeMeta. Restore only the GVK
-			// established by the concrete registered type, never UID/RV/status.
 			response.SetGroupVersionKind(gvk)
 			identity, err := pv.ApplicationAPIIdentityFromObject(response,
 				created.GetNamespace(), *target, r.state.Request.ApplicationPolicy)

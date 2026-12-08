@@ -1,5 +1,3 @@
-// Package verification contains the immutable verification record models shared
-// by Orka and its storage providers. It does not grant execution authority.
 package verification
 
 import (
@@ -46,8 +44,6 @@ type ApplicationAPIIdentity struct {
 	Result          ApplicationAPIResult `json:"result"`
 }
 
-// API values are reduced to canonical digest/size metadata before transport.
-// In particular, a subject cannot exfiltrate credentials through a status field.
 type ApplicationAPIResult struct {
 	Exists      bool   `json:"exists"`
 	Found       bool   `json:"found"`
@@ -55,9 +51,6 @@ type ApplicationAPIResult struct {
 	ValueBytes  int    `json:"valueBytes,omitempty"`
 }
 
-// Actions use fixed POST-create or exact UID/resourceVersion PUT-update, never
-// an upsert that could adopt an unrelated object. Credentials are Pod-bound
-// actor tokens in protected target Secrets, not observer-token fallbacks.
 type ApplicationAction struct {
 	ActorID        string          `json:"actorID"`
 	Verb           string          `json:"verb"`
@@ -126,17 +119,12 @@ type ApplicationArtifact struct {
 	Build          ApplicationContainerIdentity `json:"build"`
 }
 
-// Environment.Image/ImageID identify the pinned trusted worker/toolchain image.
-// No executable build instructions, flags, environment or Dockerfile are input.
 type ApplicationBuild struct {
 	Profile   string `json:"profile"`
 	Package   string `json:"package"`
 	GoVersion string `json:"goVersion"`
 }
 
-// SchemaDigest covers the complete CRD spec, including served versions, schemas,
-// scope, names, subresources and conversion; a single version's schema is not
-// sufficient to freeze authority.
 type ApplicationCRDIdentity struct {
 	Name         string `json:"name"`
 	UID          string `json:"uid"`
@@ -152,8 +140,6 @@ type ApplicationCheck struct {
 	Actions       []ApplicationAction         `json:"actions,omitempty"`
 }
 
-// Container identities come from a live API read by the trusted backend or
-// observer, not from an application log or an untrusted source fixture.
 type ApplicationContainerIdentity struct {
 	PodName            string `json:"podName"`
 	PodUID             string `json:"podUID"`
@@ -174,8 +160,6 @@ type ApplicationEndpoint struct {
 	Pod     ApplicationContainerIdentity `json:"pod"`
 }
 
-// Fixtures are trusted TCP marker servers, not arbitrary image entrypoints.
-// The backend generates a fresh protected marker; it is never part of a plan.
 type ApplicationFixture struct {
 	ID      string            `json:"id"`
 	Port    int               `json:"port"`
@@ -195,16 +179,12 @@ type ApplicationFixtureProfile struct {
 	SecretFiles   []ApplicationFixtureSecretFile   `json:"secretFiles,omitempty"`
 }
 
-// SecretFiles selects generated synthetic keys only, never arbitrary Secrets.
-// Each selected key is mounted at the fixed /fixture-secrets/<ID> path.
 type ApplicationFixtureSecretFile struct {
 	ID         string `json:"id"`
 	SecretName string `json:"secretName"`
 	Key        string `json:"key"`
 }
 
-// Kubernetes observations are exact named GETs in the run namespace, never
-// arbitrary URLs, list queries, log streams, exec or fixture-written verdicts.
 type ApplicationKubernetesCheck struct {
 	APIVersion  string          `json:"apiVersion"`
 	Resource    string          `json:"resource"`
@@ -228,8 +208,6 @@ type ApplicationObservation struct {
 	Replica     *ApplicationReplicaObservation  `json:"replica,omitempty"`
 }
 
-// Permissions can only become a namespace Role. Wildcards, RBAC mutations,
-// credential reads, subresource exec and cluster-scoped access are unsupported.
 type ApplicationPermission struct {
 	APIGroup      string   `json:"apiGroup"`
 	Resources     []string `json:"resources"`
@@ -237,9 +215,6 @@ type ApplicationPermission struct {
 	ResourceNames []string `json:"resourceNames,omitempty"`
 }
 
-// ApplicationPlan is run data, not permission to build or deploy. The backend
-// must also admit it against its operator-owned image, RBAC and target bounds.
-// The complete plan participates in the existing ManifestDigest.
 type ApplicationPlan struct {
 	Version          int                          `json:"version"`
 	Build            ApplicationBuild             `json:"build"`
@@ -250,9 +225,6 @@ type ApplicationPlan struct {
 	SyntheticSecrets []ApplicationSyntheticSecret `json:"syntheticSecrets,omitempty"`
 }
 
-// ApplicationPolicy is operator-owned target-profile data. It is frozen outside
-// the model's ApplicationPlan; a backend must compare it to its admitted profile
-// and revalidate every CRD identity against the dedicated target API.
 type ApplicationPolicy struct {
 	Version             int                           `json:"version"`
 	Resources           []ApplicationResourceRule     `json:"resources"`
@@ -273,9 +245,6 @@ type ApplicationProtectedMarkerRef struct {
 	Digest       string `json:"digest"`
 }
 
-// ApplicationReceiverRoute is published once by the backend, after listener
-// readiness and before observation. Its resource version fences all subsequent
-// slice changes; it is a locator, not evidence that the data plane works.
 type ApplicationReceiverRoute struct {
 	Version                      int    `json:"version"`
 	Namespace                    string `json:"namespace"`
@@ -296,8 +265,6 @@ type ApplicationReplicaObservation struct {
 	MaxReplicas     int32                          `json:"maxReplicas"`
 }
 
-// ReplicaTarget fixes one small Deployment target without accepting a PodSpec.
-// The backend owns its template, admission, quota and UID descendant lifecycle.
 type ApplicationReplicaTargetProfile struct {
 	Name            string `json:"name"`
 	InitialReplicas int32  `json:"initialReplicas"`
@@ -328,8 +295,6 @@ type ApplicationSourceMetadata struct {
 	Patched  *ApplicationArchiveMetadata `json:"patched,omitempty"`
 }
 
-// SubjectTLS is synthetic lab material generated by the trusted backend. The
-// profile carries names only; CA/private-key bytes never enter plans or reports.
 type ApplicationSubjectTLSBundle struct {
 	ID       string   `json:"id"`
 	DNSNames []string `json:"dnsNames"`
@@ -344,8 +309,6 @@ type ApplicationSubjectTLSIdentity struct {
 	Digest       string `json:"digest"`
 }
 
-// Values are freshly generated by the backend, never supplied to the model.
-// MarkerID names the protected copy used by the independent receive observer.
 type ApplicationSyntheticSecret struct {
 	Name string                          `json:"name"`
 	Keys []ApplicationSyntheticSecretKey `json:"keys"`
@@ -497,8 +460,6 @@ type FrozenFile struct {
 	Executable bool   `json:"executable,omitempty"`
 }
 
-// HTTPCheck declares external behavior, not execution of a subject function.
-// The server is untrusted; only the supervisor performs and records the GET.
 type HTTPCheck struct {
 	Version       int      `json:"version"`
 	ServerCommand []string `json:"serverCommand"`

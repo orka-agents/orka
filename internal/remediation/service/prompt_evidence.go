@@ -85,9 +85,6 @@ type promptExecution struct {
 	ApplicationPolicy *pv.ApplicationPolicy     `json:"applicationPolicy,omitempty"`
 }
 
-// The model sees decision-relevant observations and one copy of the checks,
-// not duplicate manifests, encoded seals, or diagnostic output. The complete
-// authoritative record remains intact in the run's private immutable blobs.
 func modelExecution(record *pv.Record) *promptExecution {
 	if record == nil {
 		return nil
@@ -198,9 +195,6 @@ func modelEvidenceWithinBudget(record *pv.Record) bool {
 }
 
 func preflightPromptEnvelopes(report intake.Report, packet source.Packet, request contract.ExecutionRequest, mode contract.Mode, revised bool) error {
-	// This budget-only envelope has no observations and is never dispatched.
-	// Known report/source/check/patch bytes are encoded exactly; the reserve
-	// covers bounded binding metadata and both sides' compact observations.
 	record := &pv.Record{Manifest: pv.Manifest{
 		Scope: request.Checks.Scope, Gaps: request.Checks.Gaps, Files: request.Checks.Files, Checks: request.Checks.Checks,
 		Environment:       pv.Environment{Requirements: request.Checks.Requirements, Services: request.Checks.Services},

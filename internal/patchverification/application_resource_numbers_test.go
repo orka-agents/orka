@@ -45,8 +45,6 @@ func TestApplicationCustomResourcePreservesKubernetesNumericValues(t *testing.T)
 			require.Equal(t, float64(1.25), nested["fraction"])
 			require.NotPanics(t, func() { object.DeepCopy() }, "values must remain Kubernetes-unstructured compatible")
 
-			// Compare serialized spec with a number-preserving view of the
-			// frozen JSON, independent of the decoder being tested.
 			decoder := json.NewDecoder(bytes.NewReader([]byte(spec)))
 			decoder.UseNumber()
 			var expected map[string]any

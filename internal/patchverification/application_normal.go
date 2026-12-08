@@ -12,8 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// Replica controls already prove a non-initial count through their independently
-// verified descendants. Other API controls need an exact initial API revision.
 func ApplicationUsesAPINormalTransition(check Check, policy *ApplicationPolicy) bool {
 	if check.Kind != Normal || check.Application == nil || check.Application.Kubernetes == nil {
 		return false

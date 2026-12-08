@@ -67,7 +67,6 @@ func TestPreparationIsolationReasonWhitelistAndRedaction(t *testing.T) {
 	require.NotContains(t, string(content), "private.invalid")
 	require.NotContains(t, string(content), `"reason"`)
 	require.LessOrEqual(t, len(content), MaxPreparationDiagnosticBytes)
-	// Text that looks identical to a trusted preflight message is not a type.
 	lookalike := PreparationFailure(PreparationIsolation, errors.New(workerCgroupPIDs.Error()))
 	require.Empty(t, decodeFailure(t, lookalike).Reason)
 	for _, diagnostic := range []preparationDiagnostic{

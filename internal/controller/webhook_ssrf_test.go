@@ -19,6 +19,7 @@ import (
 )
 
 func TestIsAllowedWebhookURL_ValidURLs(t *testing.T) {
+	t.Parallel()
 	validURLs := []string{
 		"https://example.com/webhook",
 		"http://public.example.org/notify",
@@ -36,6 +37,7 @@ func TestIsAllowedWebhookURL_ValidURLs(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_AllowsSameNamespaceClusterIPService(t *testing.T) {
+	t.Parallel()
 	kubeClient := newWebhookValidationClient(t, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "receiver", Namespace: "default"},
 		Spec: corev1.ServiceSpec{
@@ -59,6 +61,7 @@ func TestIsAllowedWebhookURL_AllowsSameNamespaceClusterIPService(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_BlockedURLs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		url  string
@@ -102,6 +105,7 @@ func TestIsAllowedWebhookURL_BlockedURLs(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_InvalidURLs(t *testing.T) {
+	t.Parallel()
 	invalidURLs := []string{
 		"not-a-url",
 		"://missing-scheme",
@@ -119,6 +123,7 @@ func TestIsAllowedWebhookURL_InvalidURLs(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_BlocksOtherNamespaceServices(t *testing.T) {
+	t.Parallel()
 	url := "http://receiver.other.svc.cluster.local/webhook"
 	if err := isAllowedWebhookURL(context.Background(), nil, url); err == nil {
 		t.Fatalf("isAllowedWebhookURL(%q) should reject services outside the task namespace", url)
@@ -126,6 +131,7 @@ func TestIsAllowedWebhookURL_BlocksOtherNamespaceServices(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_BlocksExternalNameServices(t *testing.T) {
+	t.Parallel()
 	kubeClient := newWebhookValidationClient(t, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "receiver", Namespace: "default"},
 		Spec: corev1.ServiceSpec{
@@ -141,6 +147,7 @@ func TestIsAllowedWebhookURL_BlocksExternalNameServices(t *testing.T) {
 }
 
 func TestIsAllowedWebhookURL_BlocksSelectorlessServices(t *testing.T) {
+	t.Parallel()
 	kubeClient := newWebhookValidationClient(t, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "receiver", Namespace: "default"},
 		Spec: corev1.ServiceSpec{
@@ -155,9 +162,6 @@ func TestIsAllowedWebhookURL_BlocksSelectorlessServices(t *testing.T) {
 	}
 }
 
-// isAllowedWebhookURL applies the production destination policy that runs
-// before any network I/O; public names are checked again at dial time.
-// Every case runs as a Task in the default namespace.
 func isAllowedWebhookURL(ctx context.Context, kubeClient ctrlclient.Reader, rawURL string) error {
 	_, err := resolveWebhookTarget(ctx, kubeClient, rawURL, defaultNS, taskwebhook.PublicAddressPolicy)
 	return err

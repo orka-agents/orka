@@ -37,6 +37,7 @@ import (
 const gatewayResourceName = "gateways"
 
 func TestGatewayIngressUsesGatewayAuthRoute(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = gatewayv1alpha1.AddToScheme(scheme)
@@ -54,6 +55,7 @@ func TestGatewayIngressUsesGatewayAuthRoute(t *testing.T) {
 }
 
 func TestGatewayIngressRejectsWatchNamespaceMismatch(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{
 		WatchNamespace: "allowed",
 		GatewayService: &gatewayruntime.Service{Config: gatewayruntime.DefaultConfig()},
@@ -72,6 +74,7 @@ func TestGatewayIngressRejectsWatchNamespaceMismatch(t *testing.T) {
 }
 
 func TestGatewayIngressRateLimitsBeforeServiceAdmission(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{
 		GatewayService: &gatewayruntime.Service{Config: gatewayruntime.Config{Enabled: false}},
 	})
@@ -96,6 +99,7 @@ func TestGatewayIngressRateLimitsBeforeServiceAdmission(t *testing.T) {
 }
 
 func TestGatewayIngressRateLimitCannotRotateGatewayNames(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{
 		GatewayService: &gatewayruntime.Service{Config: gatewayruntime.Config{Enabled: false}},
 	})
@@ -120,6 +124,7 @@ func TestGatewayIngressRateLimitCannotRotateGatewayNames(t *testing.T) {
 }
 
 func TestGatewayIngressRejectsOversizedBodyAtTransport(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{
 		GatewayService: &gatewayruntime.Service{Config: gatewayruntime.Config{Enabled: false}},
 	})
@@ -144,6 +149,7 @@ func TestGatewayIngressRejectsOversizedBodyAtTransport(t *testing.T) {
 }
 
 func TestGatewayRequestBodyLimitPreservesEscapedSlash(t *testing.T) {
+	t.Parallel()
 	header := &fasthttp.RequestHeader{}
 	header.SetMethod(http.MethodPost)
 	header.SetRequestURI("/api/v1/gateways/default/x%2Fy/events")
@@ -154,6 +160,7 @@ func TestGatewayRequestBodyLimitPreservesEscapedSlash(t *testing.T) {
 }
 
 func TestGatewayRequestBodyLimitMatchesAbsoluteFormURI(t *testing.T) {
+	t.Parallel()
 	header := &fasthttp.RequestHeader{}
 	header.SetMethod(http.MethodPost)
 	header.SetRequestURI("http://example.com/API/V1/GATEWAYS/default/chat/EVENTS?source=test")
@@ -170,6 +177,7 @@ func (c listFailingClient) List(context.Context, client.ObjectList, ...client.Li
 }
 
 func TestGatewayResourceListsUseAPIReader(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := gatewayv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -200,8 +208,6 @@ func TestGatewayResourceListsUseAPIReader(t *testing.T) {
 	}
 }
 
-// continueRejectingReader answers every list the way the API server answers
-// an unusable continue token.
 type continueRejectingReader struct {
 	client.Reader
 	err error
@@ -212,6 +218,7 @@ func (r continueRejectingReader) List(context.Context, client.ObjectList, ...cli
 }
 
 func TestGatewayResourceListsPreserveContinueTokenErrors(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := gatewayv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -250,6 +257,7 @@ func TestGatewayResourceListsPreserveContinueTokenErrors(t *testing.T) {
 }
 
 func TestGatewayResourceListsFallBackToUnlimitedCachedList(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := gatewayv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -305,6 +313,7 @@ func TestGatewayResourceListsFallBackToUnlimitedCachedList(t *testing.T) {
 }
 
 func TestGatewayOperatorRoutesRequireExternalAuth(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = gatewayv1alpha1.AddToScheme(scheme)
@@ -325,6 +334,7 @@ func TestGatewayOperatorRoutesRequireExternalAuth(t *testing.T) {
 }
 
 func TestGatewayContextTokenScopesDefaultFailClosed(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatal(err)
@@ -338,6 +348,7 @@ func TestGatewayContextTokenScopesDefaultFailClosed(t *testing.T) {
 }
 
 func TestGatewayLedgerCursorRoundTrip(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	events, cursor := paginateGatewayEvents([]store.GatewayEvent{
 		{ID: "third", CreatedAt: now.Add(2 * time.Second)},
@@ -374,6 +385,7 @@ func TestGatewayLedgerCursorRoundTrip(t *testing.T) {
 }
 
 func TestGatewayLedgerKubernetesAuthorizationUsesSubjectAccessReview(t *testing.T) {
+	t.Parallel()
 	clientset := denyingSubjectAccessReviewClient(t, nil, func(review *authorizationv1.SubjectAccessReview) {
 		attrs := review.Spec.ResourceAttributes
 		if attrs == nil || attrs.Namespace != defaultNamespace || attrs.Verb != gatewayVerbList ||
@@ -393,6 +405,7 @@ func TestGatewayLedgerKubernetesAuthorizationUsesSubjectAccessReview(t *testing.
 }
 
 func TestGatewayStoreHTTPErrorPreservesServiceAvailabilityStatus(t *testing.T) {
+	t.Parallel()
 	err := gatewayStoreHTTPError(&gatewayruntime.HTTPError{
 		Code: http.StatusServiceUnavailable, Message: "gateway delivery processing is disabled",
 	}, "retry gateway delivery")
@@ -404,6 +417,7 @@ func TestGatewayStoreHTTPErrorPreservesServiceAvailabilityStatus(t *testing.T) {
 }
 
 func TestRetryGatewayDeliveryRequiresContextTokenReadScope(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{
 		Mode: ContextTokenAuthorizationModeEnforce,
 	})
@@ -435,6 +449,7 @@ func TestRetryGatewayDeliveryRequiresContextTokenReadScope(t *testing.T) {
 }
 
 func TestRetryGatewayDeliveryRequiresKubernetesReadPermission(t *testing.T) {
+	t.Parallel()
 	storeFixture, delivery := newGatewayHandlerDeliveryStore(t)
 	h := NewHandlers(HandlersConfig{
 		Client:    newGatewayIdentityClient(t, "namespace-uid", delivery.GatewayUID),
@@ -465,6 +480,7 @@ func TestRetryGatewayDeliveryRequiresKubernetesReadPermission(t *testing.T) {
 }
 
 func TestGetGatewayEventAuthorizesAssociatedGatewayName(t *testing.T) {
+	t.Parallel()
 	storeFixture := newGatewayHandlerStore(t)
 	now := time.Now().UTC()
 	event := store.GatewayEvent{
@@ -503,6 +519,7 @@ func TestGetGatewayEventAuthorizesAssociatedGatewayName(t *testing.T) {
 }
 
 func TestGatewayLedgerListsSupportZeroLimit(t *testing.T) {
+	t.Parallel()
 	storeFixture, delivery := newGatewayHandlerDeliveryStore(t)
 	now := time.Now().UTC()
 	event := store.GatewayEvent{
@@ -564,6 +581,7 @@ func TestGatewayLedgerListsSupportZeroLimit(t *testing.T) {
 }
 
 func TestFilteredGatewayEventListUsesNamedAuthorization(t *testing.T) {
+	t.Parallel()
 	h := NewHandlers(HandlersConfig{
 		Client:            newGatewayIdentityClient(t, "namespace-uid", "gateway-uid"),
 		APIReader:         newGatewayIdentityClient(t, "namespace-uid", "gateway-uid"),
@@ -590,6 +608,7 @@ func TestFilteredGatewayEventListUsesNamedAuthorization(t *testing.T) {
 }
 
 func TestGatewayEventRejectsRecreatedResourceIdentity(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		namespaceUID string
@@ -632,6 +651,7 @@ func TestGatewayEventRejectsRecreatedResourceIdentity(t *testing.T) {
 }
 
 func TestUnfilteredGatewayLedgersExcludeRecreatedGatewayRecords(t *testing.T) {
+	t.Parallel()
 	storeFixture := newGatewayHandlerStore(t)
 	now := time.Now().UTC()
 	event := store.GatewayEvent{
@@ -704,6 +724,7 @@ func (r failingGatewayIdentityReader) List(context.Context, client.ObjectList, .
 }
 
 func TestGatewayIdentityLookupErrorsPropagate(t *testing.T) {
+	t.Parallel()
 	storeFixture := newGatewayHandlerStore(t)
 	now := time.Now().UTC()
 	event := store.GatewayEvent{

@@ -19,8 +19,6 @@ func activeStateValue(st *state) string {
 }
 
 func listPendingStates(ctx context.Context, reader client.Reader, namespace string) ([]corev1.ConfigMap, error) {
-	// !=false includes pre-label records during upgrades and excludes settled
-	// state bodies on the API server, not after transferring their report data.
 	selector, err := kubelabels.Parse(stateLabel + "=v1," + activeLabel + "!=" + boolFalse)
 	if err != nil {
 		return nil, contract.ErrInvalid
@@ -42,8 +40,6 @@ func (s *Coordinator) prepareListedRun(ctx context.Context, object *corev1.Confi
 		return nil, err
 	}
 	if object.Labels[activeLabel] != activeStateValue(&r.state) {
-		// A CAS update re-derives the label from the latest state; an old
-		// settled snapshot must not hide a concurrent cancellation cleanup.
 		return s.update(ctx, r.state.ID, func(*run) error { return nil })
 	}
 	return r, nil

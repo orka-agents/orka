@@ -6,15 +6,6 @@ import (
 	"github.com/orka-agents/orka/pkg/storage/v1/verification"
 )
 
-// VerificationStore retains private, immutable verification inputs and evidence.
-// It does not grant Kubernetes authority or execute a candidate. Initialization
-// is an idempotent bootstrap operation; every evidence or lifecycle mutation,
-// including reads that durably invalidate corrupt evidence, uses a write envelope.
-//
-// Verification-family refusals may record an incident and invalidate a run.
-// Their exact domain error and result are committed with the operation receipt,
-// so replay preserves that outcome. Storage-contract errors remain refusals that
-// commit nothing. Public Task artifact deletion must not delete these records.
 type VerificationStore interface {
 	InitializePatchVerificationStore(context.Context) error
 	InitializeKubernetesValidationStore(context.Context) error

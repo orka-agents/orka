@@ -28,6 +28,7 @@ import (
 const mcpUpstreamPrivateDiagnostic = "private-upstream-diagnostic-must-not-reach-agent"
 
 func TestACPMCPBrokerCustomToolFailureAllowsRecovery(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -97,6 +98,7 @@ func TestACPMCPBrokerCustomToolFailureAllowsRecovery(t *testing.T) {
 }
 
 func TestACPMCPBrokerDoesNotRecoverInfrastructureFailures(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unauthorized", "forbidden", "malformed response", "outbound policy", "descriptor drift"} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -144,6 +146,7 @@ func TestACPMCPBrokerDoesNotRecoverInfrastructureFailures(t *testing.T) {
 }
 
 func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -215,6 +218,7 @@ func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
 }
 
 func TestACPMCPBrokerPromptCancellationDoesNotBecomeToolError(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"deadline", "cancellation"} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -242,6 +246,7 @@ func TestACPMCPBrokerPromptCancellationDoesNotBecomeToolError(t *testing.T) {
 }
 
 func TestACPMCPBrokerToolFailureStillRequiresPromptAuthority(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -324,17 +329,13 @@ func newMCPExecutionErrorTestBroker(
 	return broker, request
 }
 
-// A missing or unusable linked account stops the call before anything is
-// sent, so the broker returns Orka's reason, which names the fix, as a tool
-// result instead of an opaque failed call.
 func TestACPMCPToolExecutionResultReportsAConnectionTheRequesterMustLink(t *testing.T) {
+	t.Parallel()
 	descriptor := harnessv2.MCPToolDescriptor{Name: "azure_arm", Source: harnessv2.MCPToolSourceBrokeredCustom, Effect: harnessv2.MCPToolEffectReadOnly}
 	refusal := &outboundaccess.ConnectionRequiredError{Kind: outboundaccess.ConnectionNotLinked, Provider: "azure", DisplayName: "Azure", Namespace: "team-a"}
 	reason := refusal.Error()
 	err := &tools.NoEffectError{Summary: "The tool stopped before sending its request.", Err: fmt.Errorf("resolve outbound access policy: %w", refusal)}
 	result, resultErr := acpMCPToolExecutionResult(context.Background(), descriptor, "", err)
-	// The refusal is typed, so approval settlement can trust that nothing
-	// was sent; a direct call gets its result.
 	typed, ok := errors.AsType[*acpMCPRefusedWithoutEffect](resultErr)
 	if !ok || string(typed.Result) != string(result) || typed.Code != harnessv2.MCPToolErrorCodeConnectionRequired || typed.Reason != reason {
 		t.Fatalf("acpMCPToolExecutionResult() error = %v, want the typed refusal", resultErr)
@@ -349,9 +350,8 @@ func TestACPMCPToolExecutionResultReportsAConnectionTheRequesterMustLink(t *test
 	}
 }
 
-// A registry argument rejection happens before the tool runs, so the broker
-// returns it as a tool result the agent can correct, not a failed call.
 func TestACPMCPToolExecutionResultReportsArgumentErrors(t *testing.T) {
+	t.Parallel()
 	descriptor := harnessv2.MCPToolDescriptor{Name: "wait_for_tasks", Source: harnessv2.MCPToolSourceBrokeredBuiltin, Effect: harnessv2.MCPToolEffectReadOnly}
 	result, err := acpMCPToolExecutionResult(context.Background(), descriptor, "", &tools.ToolArgumentError{Field: "timeout", Want: "a whole number", Got: "a non-numeric string"})
 	if err != nil {

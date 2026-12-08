@@ -11,9 +11,6 @@ import (
 	"github.com/orka-agents/orka/internal/remediation/contract"
 )
 
-// Publish revocation on the exact inert parent before persisting cancellation.
-// A backend recovering before the coordinator starts must see the cancellation
-// without relying on process-local driver state.
 func (s *Coordinator) markParentCancelled(ctx context.Context, r *run) error {
 	if r.state.Parent.UID == "" {
 		return nil

@@ -15,11 +15,6 @@ const (
 	MaxInventoryBytes   = 4 << 20
 )
 
-// Entry contains no source content. Regular files have mode 100644 or 100755.
-// A 040000 entry identifies an excluded dependency directory: its BlobSHA is
-// the tree identity, not a blob. InventoryPaths can explicitly expand it.
-// Sizes are API metadata, not part of Git tree hashes; Packet verifies actual
-// blob sizes and bytes before admitting any selected content.
 type Entry struct {
 	Path    string `json:"path"`
 	Mode    string `json:"mode"`
@@ -27,27 +22,10 @@ type Entry struct {
 	BlobSHA string `json:"blobSHA"`
 }
 
-// Inventory revalidates public visibility and the exact commit/tree association
-// before walking cryptographically verified Git trees. It exposes
-// only portable regular-file metadata, omits Git metadata, symlinks and gitlinks,
-// and defers dependency directories until explicitly requested. No blobs,
-// subprocesses, credentials, checkout, or filesystem staging are involved.
-//
-// The root is nonrecursive so top-level vendor directories remain deferred.
-// Other subtrees use one bounded recursive request and reconstruct every tree
-// hash before exposing metadata. Truncated subtrees fall back to verified
-// nonrecursive traversal, never accept a prefix. Each operation has a 20-second
-// deadline, at most 128 traversal batches, 32,768 tree/output entries, and 4 MiB
-// of tree/output metadata. Ordinary replies are capped at 1 MiB; recursive
-// subtree replies are capped at 4 MiB.
 func (c Client) Inventory(ctx context.Context, target Target) ([]Entry, error) {
 	return c.inventory(ctx, target, nil)
 }
 
-// InventoryPaths explicitly expands 1-32 dependency directories omitted by
-// Inventory. The caller must select these from that exact target's inventory.
-// The public target and every ancestor tree are independently revalidated here.
-// Git metadata is never expandable.
 func (c Client) InventoryPaths(ctx context.Context, target Target, directories []string) ([]Entry, error) {
 	if err := validatePacketPaths(directories); err != nil {
 		return nil, err

@@ -16,9 +16,8 @@ import (
 	"github.com/orka-agents/orka/internal/tools"
 )
 
-// The chart forces enforce mode. These exercise the existing controller deputy
-// with that mode: a context token is a separate grant, not the worker's RBAC.
 func TestRestrictedWorkerContextGrantHTTP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, scope, namespace, taskType string
 		want                             int
@@ -59,6 +58,7 @@ func TestRestrictedWorkerContextGrantHTTP(t *testing.T) {
 }
 
 func TestRestrictedWorkerContextGrantProxyTool(t *testing.T) {
+	t.Parallel()
 	for _, profile := range []compatProxyToolContextProfile{openAICompatProxyToolContextProfile, anthropicCompatProxyToolContextProfile} {
 		for _, tc := range []struct {
 			name, scope, taskType string

@@ -217,8 +217,6 @@ func TestDelayedNoEffectsProofCannotResetLaterAdmission(t *testing.T) {
 			if err := c.Update(ctx, object, options...); err != nil {
 				return err
 			}
-			// The reset committed, but its acknowledgement is lost. Simulate a
-			// new leader beginning the next admission before the old retry.
 			current := new(corev1.ConfigMap)
 			if err := c.Get(ctx, client.ObjectKeyFromObject(object), current); err != nil {
 				return err
@@ -290,8 +288,6 @@ func TestUnpersistedNoEffectsDoesNotAuthorizeReplayAfterProcessLoss(t *testing.T
 	saved, err := f.service.load(t.Context(), request.RequestID)
 	require.NoError(t, err)
 	require.True(t, saved.state.Executions["original"].Attempted)
-	// A fresh process has no trustworthy in-memory proof. Durable uncertainty
-	// remains non-replayable even though the previous process knew more.
 	f.service, err = New(f.service.config)
 	require.NoError(t, err)
 	f.start()

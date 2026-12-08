@@ -66,10 +66,17 @@ help: ## Display this help.
 
 .PHONY: manifests
 manifests: controller-gen kustomize workspace-crds ## Generate canonical and staged manifests.
+	# controller-gen leaves the CRD of a removed kind behind, so generate CRDs
+	# into an empty directory and replace the bases only once it succeeds.
+	# workspace-crds has already copied the workspace.orka.ai CRDs in.
 	# A module pattern excludes nested provider checkouts used by local conformance.
-	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd:allowDangerousTypes=true webhook paths="github.com/orka-agents/orka/..." output:crd:artifacts:config=config/crd/bases
-	# controller-gen leaves removed kinds behind; Core no longer serves these provider APIs.
-	rm -f config/crd/bases/acp.workspace.orka.ai_*.yaml config/crd/bases/fake.workspace.orka.ai_*.yaml
+	@set -euo pipefail; \
+		crds="$$(mktemp -d)"; \
+		trap 'rm -rf "$$crds"' EXIT; \
+		"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd:allowDangerousTypes=true webhook paths="github.com/orka-agents/orka/..." output:crd:artifacts:config="$$crds"; \
+		rm -f "$$crds"/acp.workspace.orka.ai_*.yaml "$$crds"/fake.workspace.orka.ai_*.yaml; \
+		find config/crd/bases -name '*.yaml' ! -name 'workspace.orka.ai_*' -delete; \
+		cp "$$crds"/*.yaml config/crd/bases/
 	@set -euo pipefail; \
 		tmp="$$(mktemp -d .manifest_staging.tmp.XXXXXX)"; \
 		backup=""; \
@@ -150,13 +157,30 @@ sync-helm-crds: ## Synchronize generated CRDs into the promoted Helm chart while
 	scripts/sync-helm-crds.sh
 
 .PHONY: generate
-generate: controller-gen ## Generate DeepCopy implementations and the storage client's write envelope decorators.
+generate: controller-gen generate-storage ## Generate DeepCopy implementations, the storage client's write envelope decorators, the storage fault wrappers and the orka.storage.v1 wire code.
 	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="github.com/orka-agents/orka/..."
-	go generate ./internal/storageclient
+	go generate ./internal/storageclient ./internal/storageclient/storagefault
+
+.PHONY: verify-generated
+verify-generated: ## Fail when `make generate manifests` changes any file. Needs a clean working tree.
+	MAKE="$(MAKE)" scripts/verify-generated.sh
+
+# The storage contract is a nested Go module (pkg/storage). The root module's
+# ./... patterns do not include it, so its targets run with go -C.
+STORAGE_MODULE := pkg/storage
+
+.PHONY: generate-storage
+generate-storage: ## Generate the orka.storage.v1 protobuf code and the Go-to-wire mapping.
+	scripts/generate-storage-proto.sh generate
+
+.PHONY: verify-storage-generated
+verify-storage-generated: ## Check that the orka.storage.v1 generated code matches its sources.
+	scripts/generate-storage-proto.sh verify
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
+	go -C $(STORAGE_MODULE) fmt ./...
 
 .PHONY: ensure-ui-embed
 ensure-ui-embed: ## Create stub UI embed directory if not present (for go vet/build without full UI build).
@@ -168,6 +192,7 @@ ensure-ui-embed: ## Create stub UI embed directory if not present (for go vet/bu
 .PHONY: vet
 vet: ensure-ui-embed ## Run go vet against code.
 	go vet ./...
+	go -C $(STORAGE_MODULE) vet ./...
 
 
 .PHONY: repository-monitor-fake-e2e
@@ -185,6 +210,7 @@ GO_TEST_TIMEOUT ?= 20m
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
+	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
 
 .PHONY: test-remediation-worker
 test-remediation-worker: ## Run the native Git launcher and validation supervisor/guard in bounded offline containers.
@@ -246,12 +272,23 @@ test-e2e-setup-only: setup-test-e2e docker-build-all ## Set up Kind cluster and 
 	$(KIND) load docker-image $(WORKSPACE_PUBLISHER_IMG) --name $(KIND_CLUSTER)
 
 .PHONY: lint
-lint: ensure-ui-embed golangci-lint ## Run golangci-lint linter
+lint: ensure-ui-embed golangci-lint lint-comments ## Run golangci-lint linter
 	"$(GOLANGCI_LINT)" run --new
+	cd $(STORAGE_MODULE) && "$(GOLANGCI_LINT)" run --new
+
+.PHONY: lint-comments
+lint-comments: ## Fail when a Go, shell, or Python file's comment count differs from hack/commentlint/baseline.json
+	go run ./hack/commentlint check
+
+.PHONY: comment-baseline
+comment-baseline: ## Lower hack/commentlint/baseline.json and ui/eslint-suppressions.json after deleting comments; never raises them
+	go run ./hack/commentlint baseline
+	cd ui && bun run lint:prune-comment-baseline
 
 .PHONY: lint-fix
 lint-fix: ensure-ui-embed golangci-lint ## Run golangci-lint linter and perform fixes
 	"$(GOLANGCI_LINT)" run --fix --new
+	cd $(STORAGE_MODULE) && "$(GOLANGCI_LINT)" run --fix --new
 
 ##@ Demos
 
@@ -604,6 +641,11 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.14.0
+# golangci-lint refuses to lint a module that targets a newer Go than the one it
+# was built with, and takes the target from go.mod's toolchain line when there is
+# one. `go install tool@version` ignores this module's go.mod and builds with the
+# host's Go, so build it with that toolchain explicitly. pkg/storage pins the same one.
+GOLANGCI_LINT_GOTOOLCHAIN ?= $(shell awk '$$1 == "toolchain" { t = $$2 } $$1 == "go" { g = "go" $$2 } END { print (t != "" ? t : g) }' go.mod)
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -629,23 +671,29 @@ $(ENVTEST): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
+ifeq ($(GOLANGCI_LINT),$(LOCALBIN)/golangci-lint)
+.PHONY: $(GOLANGCI_LINT)
 $(GOLANGCI_LINT): $(LOCALBIN)
-	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
+	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION),$(GOLANGCI_LINT_GOTOOLCHAIN))
+endif
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary
 # $2 - package url which can be installed
 # $3 - specific version of package
+# $4 - optional Go toolchain to build it with, such as go1.27.2 (a newer one is used if the
+#      package needs it); part of the installed file name, so changing it rebuilds the tool
 define go-install-tool
-@[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$(1)-$(3)" ] || { \
+@installed="$(1)-$(3)$(if $(4),-$(4))" ;\
+[ -f "$$installed" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$(realpath "$$installed")" ] || { \
 set -e; \
 package=$(2)@$(3) ;\
-echo "Downloading $${package}" ;\
+echo "Downloading $${package}$(if $(4), with $(4))" ;\
 rm -f "$(1)" ;\
-GOBIN="$(LOCALBIN)" go install $${package} ;\
-mv "$(LOCALBIN)/$$(basename "$(1)")" "$(1)-$(3)" ;\
+$(if $(4),GOTOOLCHAIN="$(4)+auto" )GOBIN="$(LOCALBIN)" go install $${package} ;\
+mv "$(LOCALBIN)/$$(basename "$(1)")" "$$installed" ;\
 } ;\
-ln -sf "$$(realpath "$(1)-$(3)")" "$(1)"
+ln -sf "$$(realpath "$$installed")" "$(1)"
 endef
 
 define gomodver

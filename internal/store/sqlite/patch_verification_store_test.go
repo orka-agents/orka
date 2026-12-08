@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -884,6 +885,10 @@ func TestPatchVerificationProcessWriter(test *testing.T) {
 		test.Skip("subprocess helper")
 	}
 	storage := openPatchVerificationTestStore(test, path)
+	if os.Getenv("ORKA_PATCH_VERIFICATION_WAIT_STDIN") == "1" {
+		_, _ = os.Stdout.WriteString("READY\n")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	}
 	manifest, binding, provenance, evidence := patchVerificationFixture(test)
 	if err := storage.CreatePatchVerificationRun(test.Context(), manifest, binding, provenance); err != nil {
 		test.Fatal(err)
@@ -898,28 +903,64 @@ func TestPatchVerificationProcessWriter(test *testing.T) {
 func TestPatchVerificationMultipleProcesses(test *testing.T) {
 	path := filepath.Join(test.TempDir(), "process.sqlite")
 	storage := openPatchVerificationTestStore(test, path)
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	var workers sync.WaitGroup
-	for range 2 {
-		workers.Go(func() {
-			<-start
-			command := exec.CommandContext(test.Context(), os.Args[0], "-test.run=^TestPatchVerificationProcessWriter$", "-test.count=1")
-			command.Env = append(os.Environ(), "ORKA_PATCH_VERIFICATION_TEST_DB="+path)
-			output, err := command.CombinedOutput()
-			if err != nil {
-				results <- fmt.Errorf("subprocess failed: %w: %s", err, output)
-				return
-			}
-			results <- nil
-		})
+	type proc struct {
+		cmd     *exec.Cmd
+		stdin   io.Closer
+		output  *bytes.Buffer
+		drained <-chan struct{}
 	}
-	close(start)
-	workers.Wait()
-	close(results)
-	for err := range results {
+	procs := make([]proc, 0, 2)
+	for range 2 {
+		command := exec.CommandContext(test.Context(), os.Args[0], "-test.run=^TestPatchVerificationProcessWriter$", "-test.count=1")
+		command.Env = append(os.Environ(), "ORKA_PATCH_VERIFICATION_TEST_DB="+path, "ORKA_PATCH_VERIFICATION_WAIT_STDIN=1")
+		stdin, err := command.StdinPipe()
 		if err != nil {
 			test.Fatal(err)
+		}
+		stdout, err := command.StdoutPipe()
+		if err != nil {
+			test.Fatal(err)
+		}
+		var output bytes.Buffer
+		command.Stderr = &output
+		if err := command.Start(); err != nil {
+			test.Fatal(err)
+		}
+		ready := make(chan error, 1)
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			var marker [6]byte
+			_, readErr := io.ReadFull(stdout, marker[:])
+			if readErr != nil {
+				_, _ = io.Copy(&output, stdout)
+				ready <- readErr
+				return
+			}
+			if string(marker[:]) != "READY\n" {
+				_, _ = io.Copy(&output, stdout)
+				ready <- fmt.Errorf("unexpected ready marker %q", string(marker[:]))
+				return
+			}
+			ready <- nil
+			_, _ = io.Copy(&output, stdout)
+		}()
+		if err := <-ready; err != nil {
+			_ = stdin.Close()
+			_ = command.Wait()
+			<-drained
+			test.Fatalf("subprocess failed before barrier: %v: %s", err, output.String())
+		}
+		procs = append(procs, proc{cmd: command, stdin: stdin, output: &output, drained: drained})
+	}
+	for _, p := range procs {
+		_ = p.stdin.Close()
+	}
+	for _, p := range procs {
+		err := p.cmd.Wait()
+		<-p.drained
+		if err != nil {
+			test.Fatalf("subprocess failed: %v: %s", err, p.output.String())
 		}
 	}
 	_, binding, _, evidence := patchVerificationFixture(test)

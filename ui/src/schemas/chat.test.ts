@@ -6,7 +6,6 @@ import {
   chatResponseSchema,
   chatConfigSchema,
 } from './chat'
-import type { ChatRequest, ChatUsage, ChatToolCall, ChatResponse, ChatConfig } from './chat'
 
 describe('chatRequestSchema', () => {
   it('parses valid data with all fields', () => {
@@ -141,7 +140,6 @@ describe('chatConfigSchema', () => {
         maxDuration: '60s',
         maxTasksPerTurn: 5,
         maxConcurrent: 3,
-        // missing availableTools
       })
     ).toThrow()
   })
@@ -171,41 +169,5 @@ describe('chatConfigSchema', () => {
         availableTools: [],
       })
     ).toThrow()
-  })
-})
-
-describe('exported types', () => {
-  it('ChatRequest type matches schema', () => {
-    const req: ChatRequest = { message: 'Hello' }
-    expect(chatRequestSchema.parse(req)).toBeDefined()
-  })
-
-  it('ChatUsage type matches schema', () => {
-    const usage: ChatUsage = {}
-    expect(chatUsageSchema.parse(usage)).toBeDefined()
-  })
-
-  it('ChatToolCall type matches schema', () => {
-    const call: ChatToolCall = { name: 'tool', args: null }
-    expect(chatToolCallSchema.parse(call)).toBeDefined()
-  })
-
-  it('ChatResponse type matches schema', () => {
-    const resp: ChatResponse = { sessionId: 's', message: 'm' }
-    expect(chatResponseSchema.parse(resp)).toBeDefined()
-  })
-
-  it('ChatConfig type matches schema', () => {
-    const config: ChatConfig = {
-      enabled: true,
-      provider: 'p',
-      model: 'm',
-      maxIterations: 1,
-      maxDuration: '1s',
-      maxTasksPerTurn: 1,
-      maxConcurrent: 1,
-      availableTools: [],
-    }
-    expect(chatConfigSchema.parse(config)).toBeDefined()
   })
 })

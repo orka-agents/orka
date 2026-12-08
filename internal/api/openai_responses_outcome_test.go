@@ -20,6 +20,7 @@ import (
 )
 
 func TestResponsesProductionEmptyOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{true, false} {
 		for _, stream := range []bool{false, true} {
 			for _, outcome := range []string{"max_output_tokens", "completed", "content_filter", "truncated call"} {
@@ -47,7 +48,6 @@ func TestResponsesProductionEmptyOutcomes(t *testing.T) {
 							require.NoError(t, json.NewEncoder(w).Encode(response))
 						}
 					})
-					// Budget exhaustion is terminal even without a goal-state sentinel.
 					server.openaiHandler.config.MaxPrematureEndRetries = 2
 					url := listenResponsesApp(t, server.app)
 					body := fmt.Sprintf(`{"model":"fixture/test-model","store":false,"stream":%t,"max_output_tokens":3,"input":"hello"}`, stream)
@@ -85,6 +85,7 @@ func TestResponsesProductionEmptyOutcomes(t *testing.T) {
 }
 
 func TestResponsesProductionExplicitTextAndChatHistory(t *testing.T) {
+	t.Parallel()
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {
 			captured := make(chan map[string]any, 1)
@@ -135,6 +136,7 @@ func TestResponsesProductionExplicitTextAndChatHistory(t *testing.T) {
 }
 
 func TestResponsesProductionEmptyBudgetCoordinatorPaths(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, path := range []string{"final round", "stream required"} {
 			t.Run(fmt.Sprintf("stream=%t/%s", stream, path), func(t *testing.T) {
@@ -192,6 +194,7 @@ func TestResponsesProductionEmptyBudgetCoordinatorPaths(t *testing.T) {
 }
 
 func TestResponsesProductionCoordinatorHistoryTruncation(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, trigger := range []string{"configured", "context overflow"} {
 			t.Run(fmt.Sprintf("stream=%t/%s", stream, trigger), func(t *testing.T) {
@@ -201,8 +204,6 @@ func TestResponsesProductionCoordinatorHistoryTruncation(t *testing.T) {
 					var request map[string]any
 					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 					items := request["input"].([]any)
-					// Production coordinator normalization runs before either truncation path.
-					// Client calls/results must never reach the coordinator or become orphans.
 					for _, raw := range items {
 						item := raw.(map[string]any)
 						require.NotEqual(t, "function_call", item["type"])

@@ -43,7 +43,6 @@ func TestPreparationFailureWritesSameBoundedRecordAndKeepsGenericFailure(t *test
 	require.Equal(t, stderr.Bytes(), termination.Bytes())
 	require.LessOrEqual(t, stderr.Len(), pv.MaxPreparationDiagnosticBytes)
 	require.JSONEq(t, `{"version":1,"stage":"workspace","category":"io","errno":28}`, stderr.String())
-	// This is the field already retained by the existing Pod-status collector.
 	status := map[string]any{"state": map[string]any{"terminated": map[string]any{
 		"exitCode": 1, "message": termination.String(),
 	}}}

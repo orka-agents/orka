@@ -154,8 +154,6 @@ func TestDecodePacketByteBudgetsIncludeEscapedAndUTF8Text(t *testing.T) {
 func TestDecodePacketDoesNotAttestRemoteBinding(t *testing.T) {
 	fixture := newPacketFixture(t, 40, packetNode{name: "file", content: []byte("source\n")})
 	packet := fixture.packet("file")
-	// Local integrity is deliberately not a membership proof. A caller must
-	// obtain remote binding from Client.Packet, not from this decoder's success.
 	packet.Target.Tree = fixtureTree
 	decoded, err := DecodePacket([]byte(packetJSON(t, packet)))
 	require.NoError(t, err)

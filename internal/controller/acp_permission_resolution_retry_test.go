@@ -20,6 +20,7 @@ import (
 )
 
 func TestACPDispatcherPermissionResolutionRetriesUnsentPreflight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		started := time.Now().UTC()
@@ -54,6 +55,7 @@ func TestACPDispatcherPermissionResolutionRetriesUnsentPreflight(t *testing.T) {
 }
 
 func TestACPDispatcherPermissionResolutionDoesNotReplayUncertainWrite(t *testing.T) {
+	t.Parallel()
 	for _, readBody := range []bool{false, true} {
 		name := "custom transport with unknown write"
 		if readBody {
@@ -91,6 +93,7 @@ func TestACPDispatcherPermissionResolutionDoesNotReplayUncertainWrite(t *testing
 }
 
 func TestACPDispatcherPermissionResolutionRejectsDefinitivePreflight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		preflights, writes := 0, 0
@@ -114,6 +117,7 @@ func TestACPDispatcherPermissionResolutionRejectsDefinitivePreflight(t *testing.
 }
 
 func TestACPDispatcherPermissionResolutionRetryBounds(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name           string
 		callerDeadline time.Duration
@@ -136,8 +140,6 @@ func TestACPDispatcherPermissionResolutionRetryBounds(t *testing.T) {
 				preflights, writes := 0, 0
 				runtimeClient := permissionResolutionRetryClient(t, func(context.Context, string) error {
 					preflights++
-					// Deliver a known-unsent result close to expiry without giving
-					// the retry loop a new operation or a fresh validity window.
 					time.Sleep(test.preflightDelay)
 					return harnessv2.MarkPreMutationRetryable(errors.New("synthetic authority lookup unavailable"))
 				}, func(*http.Request) (*http.Response, error) {
@@ -160,6 +162,7 @@ func TestACPDispatcherPermissionResolutionRetryBounds(t *testing.T) {
 }
 
 func TestACPDispatcherPermissionResolutionReturnsLastUnsentError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		preflights, writes := 0, 0
@@ -220,7 +223,7 @@ func newPermissionResolutionRetryFixture() permissionResolutionRetryFixture {
 }
 
 func (f permissionResolutionRetryFixture) resolve(ctx context.Context, runtimeClient *harnessv2.Client) error {
-	return (&ACPDispatcher{}).resolvePromptPermission(ctx, runtimeClient, "permission-runtime-session", f.task, f.fence, f.policy, "claude", f.event)
+	return (&ACPDispatcher{}).resolvePromptPermission(ctx, ctx, runtimeClient, "permission-runtime-session", f.task, f.fence, f.policy, "claude", f.event)
 }
 
 func (f permissionResolutionRetryFixture) request(t *testing.T, expiresAt time.Time) harnessv2.ResolvePermissionRequest {

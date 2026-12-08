@@ -57,8 +57,6 @@ func (b *Backend) ensureReceiverRoute(ctx context.Context, r *run, side, role st
 		if !retained {
 			return false, contract.ErrConflict
 		}
-		// Native endpoints withdraw after a successful worker exits. The final
-		// worker receipt must attest the frozen route before closing its listener.
 		if err := b.confirmCompletedReceiverPublication(ctx, r, key, role, current, receipt); err != nil {
 			return false, err
 		}

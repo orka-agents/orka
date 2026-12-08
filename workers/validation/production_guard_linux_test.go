@@ -18,9 +18,6 @@ import (
 	pv "github.com/orka-agents/orka/internal/patchverification"
 )
 
-// Opt in with CGO_ENABLED=0 and ORKA_VALIDATION_LIVE_TOOL_IMAGE set to an
-// already-present immutable C compiler tool image. Network-none isolates this
-// guard/HTTP phase without mocking its process, capabilities, or listener.
 func TestProductionHTTPGuardContainer(t *testing.T) {
 	if os.Getenv("ORKA_VALIDATION_PRODUCTION_GUARD_CHILD") == "1" {
 		runProductionHTTPGuard(t)

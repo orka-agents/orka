@@ -9,8 +9,6 @@ import (
 
 var ErrEvidence = errors.New("verification evidence is invalid")
 
-// Missing scope must not become newly admitted cluster authority through Go's
-// zero bool value. The ordinary wire format still includes the existing field.
 func (rule *ApplicationResourceRule) UnmarshalJSON(content []byte) error {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(content, &fields) != nil {

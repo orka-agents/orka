@@ -18,6 +18,7 @@ import (
 )
 
 func TestRepositoryMonitorReadinessStatusLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, auto := range []bool{false, true} {
 		t.Run(fmt.Sprint("github_auto_merge_", auto), func(t *testing.T) {
 			ctx := context.Background()
@@ -98,7 +99,6 @@ func TestRepositoryMonitorReadinessStatusLifecycle(t *testing.T) {
 				t.Fatalf("non-idempotent initial statuses: %+v", writes)
 			}
 
-			// A queued rerun must revoke old success before its Task has started.
 			action := &store.WorkAction{ID: "new-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: sha, DesiredAction: "review", Status: "queued"}
 			if err := db.CreateWorkAction(ctx, action); err != nil {
 				t.Fatal(err)
@@ -110,7 +110,6 @@ func TestRepositoryMonitorReadinessStatusLifecycle(t *testing.T) {
 			}
 			reconcile(repositoryMonitorStatusSuccess)
 
-			// Simulate a successful pending POST followed by a failed durable audit.
 			action.Status = "queued"
 			if err := db.UpdateWorkAction(ctx, action); err != nil {
 				t.Fatal(err)
@@ -153,6 +152,7 @@ func (s *readinessStatusAuditFailureStore) UpdateGitHubMutationRecord(ctx contex
 }
 
 func TestRepositoryMonitorCIExcludesOnlyPersistedOwnedStatusIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("first")
@@ -176,7 +176,6 @@ func TestRepositoryMonitorCIExcludesOnlyPersistedOwnedStatusIDs(t *testing.T) {
 			if failedCheck {
 				conclusion = "failure"
 			}
-			// A check-run ID matching a status ID must never be excluded.
 			_, _ = fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"id":10,"name":"tests","status":"completed","conclusion":%q}]}`, conclusion)
 			return
 		}
@@ -207,6 +206,7 @@ func TestRepositoryMonitorCIExcludesOnlyPersistedOwnedStatusIDs(t *testing.T) {
 }
 
 func TestRepositoryMonitorStopGuardSurvivesInventory(t *testing.T) {
+	t.Parallel()
 	monitor, _ := repositoryMonitorInventoryTestObjects("stop-audit")
 	old := &store.MonitorItem{HeadSHA: "head", SkipReason: repositoryMonitorIssueSkipStoppedByCommand, RepairState: repositoryMonitorRepairPhaseFailed}
 	current := repositoryMonitorItemFromPullRequest(monitor, repositoryMonitorPullRequest{Number: 1, HeadSHA: "head"}, old)
@@ -219,6 +219,7 @@ func TestRepositoryMonitorStopGuardSurvivesInventory(t *testing.T) {
 	}
 }
 func TestRepositoryMonitorOldFailureDoesNotBlockNewHead(t *testing.T) {
+	t.Parallel()
 	monitor, _ := repositoryMonitorInventoryTestObjects("head-audit")
 	old := &store.MonitorItem{HeadSHA: "old", RepairState: repositoryMonitorRepairPhaseFailed}
 	current := repositoryMonitorItemFromPullRequest(monitor, repositoryMonitorPullRequest{Number: 1, HeadSHA: "new"}, old)
@@ -228,6 +229,7 @@ func TestRepositoryMonitorOldFailureDoesNotBlockNewHead(t *testing.T) {
 }
 
 func TestRepositoryMonitorCommitStatusPagination(t *testing.T) {
+	t.Parallel()
 	for _, truncated := range []bool{false, true} {
 		t.Run(fmt.Sprint("truncated_", truncated), func(t *testing.T) {
 			calls := 0
@@ -269,6 +271,7 @@ func TestRepositoryMonitorCommitStatusPagination(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessContextSeparatesNamespaces(t *testing.T) {
+	t.Parallel()
 	first, _ := repositoryMonitorInventoryTestObjects("same-name")
 	second := first.DeepCopy()
 	second.Namespace = "another-namespace"
@@ -277,7 +280,66 @@ func TestRepositoryMonitorReadinessContextSeparatesNamespaces(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorReadinessRefreshQueuesConflictRepair(t *testing.T) {
+func TestRepositoryMonitorReadinessRefreshQueuesBehindBranchUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	monitor, secret := repositoryMonitorInventoryTestObjects("fresh-behind")
+	monitor.Spec.Repair.Enabled = true
+	monitor.Spec.Review.Publish.Enabled = true
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build(), Store: db}
+	writes := 0
+	latest := repositoryMonitorCommitStatus{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/pulls/31"):
+			_, _ = w.Write([]byte(`{"number":31,"state":"open","mergeable_state":"behind","head":{"ref":"feature","sha":"head","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"base":{"ref":"main"}}`))
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/check-runs"):
+			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":99,"name":"tests","status":"completed","conclusion":"success"}]}`))
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/status"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "statuses": []repositoryMonitorCommitStatus{latest}})
+		case req.Method == http.MethodPost && strings.Contains(req.URL.Path, "/statuses/"):
+			var status repositoryMonitorCommitStatus
+			if err := json.NewDecoder(req.Body).Decode(&status); err != nil {
+				t.Error(err)
+			}
+			writes++
+			status.ID = int64(writes)
+			latest = status
+			_ = json.NewEncoder(w).Encode(status)
+		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/actions/runs":
+			_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
+		default:
+			t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
+			http.Error(w, "unexpected", 500)
+		}
+	}))
+	defer server.Close()
+	r.GitHubAPIBaseURL = server.URL
+	pr := repositoryMonitorPullRequest{Number: 31, State: "open", HeadSHA: "head", BaseBranch: "main", HeadRepo: "orka-agents/orka"}
+	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
+	item.LastReviewID = seedRepositoryMonitorAutomergeReview(t, ctx, db, monitor.Name, pr.Number, pr.HeadSHA)
+	item.LastReviewedHeadSHA, item.LastVerdict = pr.HeadSHA, repositoryMonitorReviewVerdictPassed
+	if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item, []repositoryMonitorPullRequest{pr}); err != nil {
+		t.Fatal(err)
+	}
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-behind-run"}, "orka-agents", "orka", pr, item, false)
+	if err != nil || !handled {
+		t.Fatalf("behind branch update selection: handled=%v err=%v", handled, err)
+	}
+	commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})
+	if err != nil || len(commands) != 1 || commands[0].Intent != repositoryMonitorCommandIntentUpdateBranch {
+		t.Fatalf("behind PR did not queue update-branch: commands=%+v err=%v", commands, err)
+	}
+}
+
+func TestRepositoryMonitorReadinessDirtyConflictDoesNotQueueUpdateBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("fresh-conflict")
@@ -327,20 +389,21 @@ func TestRepositoryMonitorReadinessRefreshQueuesConflictRepair(t *testing.T) {
 	if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item, []repositoryMonitorPullRequest{pr}); err != nil {
 		t.Fatal(err)
 	}
-	if latest.State != repositoryMonitorStatusPending {
-		t.Fatalf("conflict readiness=%+v, want pending", latest)
+	if latest.State != repositoryMonitorStatusFailure {
+		t.Fatalf("conflict readiness=%+v, want failure", latest)
 	}
-	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item)
-	if err != nil || !handled {
-		t.Fatalf("conflict repair selection: handled=%v err=%v", handled, err)
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item, false)
+	if err != nil || handled {
+		t.Fatalf("dirty conflict must not queue update-branch: handled=%v err=%v", handled, err)
 	}
 	commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})
-	if err != nil || len(commands) != 1 || commands[0].Intent != repositoryMonitorCommandIntentUpdateBranch {
-		t.Fatalf("conflict did not queue update-branch: commands=%+v err=%v", commands, err)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("dirty conflict queued unexpected commands=%+v err=%v", commands, err)
 	}
 }
 
 func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
+	t.Parallel()
 	for _, verdict := range []string{"", repositoryMonitorReviewVerdictNeedsChanges} {
 		t.Run("verdict="+verdict, func(t *testing.T) {
 			db := setupControllerSQLiteStore(t)
@@ -361,7 +424,7 @@ func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
 			pr := repositoryMonitorPullRequest{Number: 31, State: "open", HeadSHA: "head", BaseBranch: "main", HeadRepo: "orka-agents/orka", MergeableState: "clean"}
 			item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 			item.LastVerdict, item.LastReviewedHeadSHA, item.LastReviewID = verdict, pr.HeadSHA, "review"
-			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item)
+			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
 			if err != nil || handled || requests != 0 {
 				t.Fatalf("agent repair without repairer: handled=%v requests=%d err=%v", handled, requests, err)
 			}
@@ -374,6 +437,7 @@ func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryReusesReadinessPullRequestList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("reuse-pr-inventory")
@@ -429,6 +493,7 @@ func TestRepositoryMonitorInventoryReusesReadinessPullRequestList(t *testing.T) 
 
 //nolint:gocyclo // Exercise blockers, ordering, idempotency, inventory reuse, and peer closure on one shared head.
 func TestRepositoryMonitorReadinessAggregatesSharedHeads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("shared-head")
@@ -511,8 +576,6 @@ func TestRepositoryMonitorReadinessAggregatesSharedHeads(t *testing.T) {
 	if writes != 2 {
 		t.Fatalf("identical blocking outcome wrote %d statuses, want pending then failure", writes)
 	}
-	// Different persistent blockers must produce one deterministic status,
-	// regardless of the PR being reconciled or the inventory response order.
 	firstDraft = true
 	reconcile(items[0], repositoryMonitorStatusFailure)
 	stableWrites := writes
@@ -524,7 +587,6 @@ func TestRepositoryMonitorReadinessAggregatesSharedHeads(t *testing.T) {
 	if writes != stableWrites {
 		t.Fatalf("unchanged distinct blockers wrote %d extra statuses", writes-stableWrites)
 	}
-	// Reusing inventory must preserve the peer's blocker without another list.
 	beforeLists := lists
 	inventory := []repositoryMonitorPullRequest{
 		{Number: 1, HeadSHA: "head", State: "open", BaseBranch: "main", Draft: firstDraft},
@@ -536,8 +598,6 @@ func TestRepositoryMonitorReadinessAggregatesSharedHeads(t *testing.T) {
 		t.Fatalf("inventory reuse changed the shared outcome: lists=%d writes=%d", lists-beforeLists, writes-stableWrites)
 	}
 	firstDraft = false
-	// Once the peer closes, the shared audit must permit a fresh success. A
-	// per-PR digest would incorrectly suppress it as an unchanged old success.
 	peerClosed = true
 	reconcile(items[0], repositoryMonitorStatusSuccess)
 	records, _, err := db.ListGitHubMutationRecords(ctx, store.GitHubMutationRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Operation: repositoryMonitorReadinessOperation})

@@ -18,6 +18,8 @@ import (
 
 const (
 	riskLevelMedium        = "medium"
+	confidenceHigh         = "high"
+	titleDirRoot           = "root"
 	familyProcessExecution = "process-execution"
 	familyService          = "service"
 	familySupplyChain      = "supply-chain"
@@ -26,14 +28,31 @@ const (
 type MapperOptions struct {
 	RepositoryScan string
 	SubPath        string
-	// Investigations become cross-component review slices.
 	Investigations []security.SecurityInvestigation
-	// BaselineAudit adds one independent repository-wide review slice.
-	BaselineAudit bool
+	BaselineAudit  bool
 }
 
 const (
 	extGo               = ".go"
+	extRust             = ".rs"
+	extC                = ".c"
+	extHeader           = ".h"
+	extCPP              = ".cpp"
+	extCC               = ".cc"
+	extCXX              = ".cxx"
+	extHPP              = ".hpp"
+	extHH               = ".hh"
+	extHXX              = ".hxx"
+	extASM              = ".s"
+	extWIT              = ".wit"
+	extCSharp           = ".cs"
+	extJava             = ".java"
+	extKotlin           = ".kt"
+	extRuby             = ".rb"
+	extPHP              = ".php"
+	extSwift            = ".swift"
+	extScala            = ".scala"
+	extZig              = ".zig"
 	extTS               = ".ts"
 	extTSX              = ".tsx"
 	extJS               = ".js"
@@ -49,6 +68,7 @@ const (
 	extJSON             = ".json"
 	packageJSONFile     = "package.json"
 	goModFile           = "go.mod"
+	cargoTomlFile       = "Cargo.toml"
 	pyprojectFile       = "pyproject.toml"
 	requirementsTxtFile = "requirements.txt"
 
@@ -58,7 +78,6 @@ const (
 	maxReviewSliceTests       = 24
 )
 
-// MapRepository returns deterministic review slices for a repository checkout.
 func MapRepository(root string, opts MapperOptions) ([]store.ReviewSlice, error) {
 	files, err := collectFiles(root)
 	if err != nil {
@@ -67,6 +86,7 @@ func MapRepository(root string, opts MapperOptions) ([]store.ReviewSlice, error)
 
 	builder := newSliceBuilder(opts.RepositoryScan)
 	addGoSlices(builder, files)
+	addRustSlices(builder, files)
 	addNodeSlices(builder, root, files)
 	addPythonSlices(builder, files)
 	addWorkflowAndScriptSlices(builder, files)
@@ -76,7 +96,9 @@ func MapRepository(root string, opts MapperOptions) ([]store.ReviewSlice, error)
 	if opts.BaselineAudit {
 		addBaselineAuditSlice(builder, files)
 	}
-	return builder.slices(), nil
+	slices := builder.slices()
+	annotateGoSliceBlastRadius(root, files, slices)
+	return slices, nil
 }
 
 type repoFile struct {
@@ -102,7 +124,7 @@ func collectFiles(root string) ([]repoFile, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if shouldSkipDir(rel, entry) {
+			if shouldSkipDir(filePath, rel, entry) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -128,7 +150,7 @@ func collectFiles(root string) ([]repoFile, error) {
 	return files, nil
 }
 
-func shouldSkipDir(rel string, entry fs.DirEntry) bool {
+func shouldSkipDir(fullPath, rel string, entry fs.DirEntry) bool {
 	if entry.Type()&os.ModeSymlink != 0 {
 		return true
 	}
@@ -137,9 +159,13 @@ func shouldSkipDir(rel string, entry fs.DirEntry) bool {
 	case ".git", ".hg", ".svn", "node_modules", "vendor", "third_party", ".cache", ".turbo", ".venv", "venv",
 		"__pycache__", ".pytest_cache", "dist", "coverage", ".next":
 		return true
-	case "build", "target", "bin":
-		// These are build output at the repository root, but nested ones,
-		// such as pkg/target or cmd/build, are usually source.
+	case "target":
+		if !strings.Contains(rel, "/") {
+			return true
+		}
+		_, err := os.Stat(filepath.Join(filepath.Dir(fullPath), cargoTomlFile))
+		return err == nil
+	case "build", "bin":
 		return !strings.Contains(rel, "/")
 	default:
 		return false
@@ -180,7 +206,9 @@ func likelySecretDirName(name string) bool {
 
 func isSourceCodePath(rel string) bool {
 	switch strings.ToLower(path.Ext(rel)) {
-	case extGo, extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh:
+	case extGo, extRust, extC, extHeader, extCPP, extCC, extCXX, extHPP, extHH, extHXX,
+		extASM, extWIT, extCSharp, extJava, extKotlin, extRuby, extPHP, extSwift, extScala, extZig,
+		extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh:
 		return true
 	default:
 		return false
@@ -189,17 +217,19 @@ func isSourceCodePath(rel string) bool {
 
 func isReviewableFile(rel string) bool {
 	name := path.Base(rel)
-	if name == "package-lock.json" || name == "yarn.lock" || name == "pnpm-lock.yaml" || name == "bun.lock" {
+	if name == "package-lock.json" || name == "yarn.lock" || name == "pnpm-lock.yaml" || name == "bun.lock" || name == "Cargo.lock" {
 		return false
 	}
+	if isSourceCodePath(rel) {
+		return true
+	}
 	switch strings.ToLower(path.Ext(rel)) {
-	case extGo, extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh,
-		extYAML, extYML, extJSON, ".toml", ".cfg":
+	case extYAML, extYML, extJSON, ".toml", ".cfg":
 		return true
 	}
 	switch name {
 	case "Dockerfile", "Containerfile", "Makefile", "Taskfile.yml", "Taskfile.yaml", goModFile, "go.sum",
-		packageJSONFile, pyprojectFile, "setup.py", "setup.cfg", requirementsTxtFile:
+		cargoTomlFile, packageJSONFile, pyprojectFile, "setup.py", "setup.cfg", requirementsTxtFile:
 		return true
 	default:
 		return false
@@ -237,15 +267,14 @@ func (b *sliceBuilder) add(slice store.ReviewSlice) {
 		slice.Status = "pending"
 	}
 	normalizeSliceFiles(&slice)
-	// A package's tests are its context; no fallback slice reviews them.
-	for _, test := range slice.Tests {
-		b.claimed[test.Path] = struct{}{}
-	}
 	for _, bounded := range boundedReviewSlices(slice) {
 		if bounded.ID == "" {
 			bounded.ID = sliceID(b.repositoryScan, bounded.Source, bounded.Title)
 		}
 		b.byID[bounded.ID] = bounded
+		for _, test := range bounded.Tests {
+			b.claimed[test.Path] = struct{}{}
+		}
 		for _, file := range bounded.OwnedFiles {
 			b.claimed[file.Path] = struct{}{}
 		}
@@ -343,6 +372,138 @@ func testRef(file repoFile, command string) store.ReviewSliceTest {
 	return store.ReviewSliceTest{Path: file.Path, Command: command}
 }
 
+func addRustSlices(builder *sliceBuilder, files []repoFile) {
+	crateRoots := rustCrateRoots(files)
+	byCrate := map[string][]repoFile{}
+	for _, file := range files {
+		if file.Ext != extRust {
+			continue
+		}
+		crateDir := nearestParentDir(file.Dir, crateRoots)
+		if crateDir == "" {
+			continue
+		}
+		byCrate[crateDir] = append(byCrate[crateDir], file)
+	}
+	for crateDir, crateFiles := range byCrate {
+		addRustCrateSlice(builder, crateDir, crateFiles, files)
+	}
+}
+
+func rustCrateRoots(files []repoFile) map[string]struct{} {
+	roots := map[string]struct{}{}
+	for _, file := range files {
+		if file.Name == cargoTomlFile {
+			roots[file.Dir] = struct{}{}
+		}
+	}
+	return roots
+}
+
+func nearestParentDir(dir string, candidates map[string]struct{}) string {
+	cur := dir
+	for {
+		if _, ok := candidates[cur]; ok {
+			return cur
+		}
+		if cur == "." || cur == "/" || cur == "" {
+			return ""
+		}
+		parent := path.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
+}
+
+func isRustTestFile(crateDir string, file repoFile) bool {
+	rel := file.Path
+	if crateDir != "." {
+		rel = strings.TrimPrefix(file.Path, crateDir+"/")
+	}
+	if strings.HasPrefix(rel, "tests/") || strings.HasPrefix(rel, "benches/") || strings.HasPrefix(rel, "examples/") {
+		return true
+	}
+	return strings.HasSuffix(file.Name, "_test.rs") || strings.HasSuffix(file.Name, "_tests.rs")
+}
+
+func addRustCrateSlice(builder *sliceBuilder, crateDir string, crateFiles, allFiles []repoFile) {
+	owned := []store.ReviewSliceFile{}
+	entrypoints := []store.ReviewSliceFile{}
+	contextFiles := []store.ReviewSliceFile{}
+	tests := []store.ReviewSliceTest{}
+	testCmd := "cargo test"
+	if crateDir != "." {
+		testCmd = "cargo test --manifest-path " + shellSingleQuote(path.Join(crateDir, cargoTomlFile))
+	}
+	for _, file := range crateFiles {
+		if isRustTestFile(crateDir, file) {
+			contextFiles = append(contextFiles, fileRef(file, "crate test"))
+			tests = append(tests, testRef(file, testCmd))
+			continue
+		}
+		ref := fileRef(file, "rust crate source")
+		owned = append(owned, ref)
+		if file.Name == "lib.rs" || file.Name == "main.rs" || file.Name == "build.rs" {
+			entrypoints = append(entrypoints, ref)
+		}
+	}
+	if len(owned) == 0 {
+		return
+	}
+	for _, file := range allFiles {
+		if file.Dir == crateDir && file.Name == cargoTomlFile {
+			contextFiles = append(contextFiles, fileRef(file, "crate manifest"))
+		}
+	}
+	if len(entrypoints) == 0 {
+		entrypoints = []store.ReviewSliceFile{owned[0]}
+	}
+	builder.add(store.ReviewSlice{
+		Source:          "deterministic-rust-crate",
+		Title:           "Rust crate " + crateDir,
+		Summary:         "Rust crate source, entrypoints, and tests.",
+		Kind:            "package",
+		Entrypoints:     entrypoints,
+		OwnedFiles:      owned,
+		ContextFiles:    contextFiles,
+		Tests:           dedupeTests(tests),
+		Tags:            []string{"language:rust", "project-root:" + crateDir},
+		TrustBoundaries: rustTrustBoundaries(crateFiles),
+		Confidence:      confidenceHigh,
+	})
+}
+
+func shellSingleQuote(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r'\"\\$`!&|;()<>*?[]{}~#") {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func rustTrustBoundaries(files []repoFile) []string {
+	boundaries := map[string]struct{}{}
+	for _, file := range files {
+		lower := strings.ToLower(file.Path)
+		if strings.Contains(lower, "hypervisor") || strings.Contains(lower, "sandbox") || strings.Contains(lower, "guest") || strings.Contains(lower, "vm") {
+			boundaries["isolation"] = struct{}{}
+		}
+		if strings.Contains(lower, "ffi") || strings.Contains(lower, "unsafe") || strings.Contains(lower, "mem") || strings.Contains(lower, "snapshot") {
+			boundaries["memory-safety"] = struct{}{}
+		}
+		if strings.Contains(lower, "api") || strings.Contains(lower, "http") || strings.Contains(lower, "net") {
+			boundaries["network"] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(boundaries))
+	for boundary := range boundaries {
+		out = append(out, boundary)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func addGoSlices(builder *sliceBuilder, files []repoFile) {
 	byDir := map[string][]repoFile{}
 	for _, file := range files {
@@ -368,7 +529,7 @@ func addGoSlices(builder *sliceBuilder, files []repoFile) {
 		}
 		titleDir := dir
 		if titleDir == "." {
-			titleDir = "root"
+			titleDir = titleDirRoot
 		}
 		builder.add(store.ReviewSlice{
 			Source:          "deterministic-go-package",
@@ -381,7 +542,7 @@ func addGoSlices(builder *sliceBuilder, files []repoFile) {
 			Tests:           dedupeTests(tests),
 			Tags:            []string{"language:go", "project-root:."},
 			TrustBoundaries: goTrustBoundaries(dirFiles),
-			Confidence:      "high",
+			Confidence:      confidenceHigh,
 		})
 	}
 }
@@ -443,8 +604,6 @@ func addNodeSlices(builder *sliceBuilder, root string, files []repoFile) {
 			}
 		}
 		for _, candidate := range nodeFiles {
-			// Tests are context, as for Go packages: they get excerpts only
-			// after the package's own source.
 			if isTestFile(candidate) {
 				tests = append(tests, store.ReviewSliceTest{Path: candidate.Path, Command: testCommand})
 				continue
@@ -453,7 +612,7 @@ func addNodeSlices(builder *sliceBuilder, root string, files []repoFile) {
 		}
 		titleDir := file.Dir
 		if titleDir == "." {
-			titleDir = "root"
+			titleDir = titleDirRoot
 		}
 		builder.add(store.ReviewSlice{
 			Source:          "deterministic-node-package",
@@ -610,7 +769,7 @@ func addWorkflowAndScriptSlices(builder *sliceBuilder, files []repoFile) {
 			OwnedFiles:      workflows,
 			Tags:            []string{"workflow", "ci-cd"},
 			TrustBoundaries: []string{familyProcessExecution, familySupplyChain},
-			Confidence:      "high",
+			Confidence:      confidenceHigh,
 		})
 	}
 	if len(scripts) > 0 {
@@ -632,7 +791,7 @@ func addConfigSlices(builder *sliceBuilder, files []repoFile) {
 	owned := []store.ReviewSliceFile{}
 	for _, file := range files {
 		switch file.Name {
-		case "Dockerfile", "Containerfile", "Makefile", "go.mod", packageJSONFile, pyprojectFile, requirementsTxtFile:
+		case "Dockerfile", "Containerfile", "Makefile", "go.mod", cargoTomlFile, packageJSONFile, pyprojectFile, requirementsTxtFile:
 			owned = append(owned, fileRef(file, "security-relevant config"))
 		}
 	}
@@ -686,7 +845,9 @@ func addGenericFallbackSlices(builder *sliceBuilder, files []repoFile) {
 
 func genericSourceExtension(ext string) bool {
 	switch ext {
-	case extGo, extTS, extTSX, extJS, extJSX, extPython, extShell, extYAML, extYML:
+	case extGo, extRust, extC, extHeader, extCPP, extCC, extCXX, extHPP, extHH, extHXX,
+		extASM, extWIT, extCSharp, extJava, extKotlin, extRuby, extPHP, extSwift, extScala, extZig,
+		extTS, extTSX, extJS, extJSX, extMJS, extCJS, extPython, extShell, extBash, extZsh, extYAML, extYML:
 		return true
 	default:
 		return false

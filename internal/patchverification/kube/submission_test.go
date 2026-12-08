@@ -8,8 +8,6 @@ import (
 	pv "github.com/orka-agents/orka/internal/patchverification"
 )
 
-// Legacy-shaped records are fixtures for the shared evidence engine, not a
-// production admission path. Production submissions require worker preparation.
 func (s *Service) Submit(ctx context.Context, namespace, submittedBy string, manifest pv.Manifest, provenance map[string][]byte) (*pv.KubernetesSubmission, error) {
 	requestID := "vr-" + uuid.NewString()
 	suffix := strings.ReplaceAll(requestID[3:], "-", "")[:16]

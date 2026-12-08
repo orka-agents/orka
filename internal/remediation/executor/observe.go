@@ -58,8 +58,6 @@ func (b *Backend) observePreparation(ctx context.Context, input pv.PreparationIn
 	if report.TaskUID != string(task.UID) || report.PodUID != string(pod.UID) || pv.ValidatePreparationReport(input, report) != nil {
 		return nil, false, contract.ErrConflict
 	}
-	// Re-read the Pod after log transport so a name replacement cannot attach
-	// another container's evidence to the previously observed UID.
 	current := &corev1.Pod{}
 	if err := b.reader.Get(ctx, client.ObjectKeyFromObject(pod), current); err != nil {
 		return nil, false, safeError(contract.ErrUnavailable, err)

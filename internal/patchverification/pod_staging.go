@@ -11,9 +11,6 @@ import (
 	"strings"
 )
 
-// StagePodInput materializes only the validated archive and frozen check files.
-// Its destinations must be empty, private, runner-owned directories. No child
-// process may run until this function succeeds.
 func StagePodInput(ctx context.Context, input PodInput, sourceDirectory, checksDirectory string) error {
 	if _, err := ValidatePodInput(input); err != nil {
 		return errors.New("invalid frozen pod input")
@@ -80,8 +77,6 @@ func StagePodInput(ctx context.Context, input PodInput, sourceDirectory, checksD
 }
 
 func stagePodArchive(ctx context.Context, archive []byte, sourceDirectory string) error {
-	// Extract on the source volume itself, so promotion also works when the
-	// source and input EmptyDirs are different filesystems.
 	staged := filepath.Join(sourceDirectory, ".orka-source-"+rand.Text())
 	if err := sourceExtractArchive(ctx, archive, staged); err != nil {
 		return errors.New("source archive could not be safely staged")
@@ -102,8 +97,6 @@ func stagePodArchive(ctx context.Context, archive []byte, sourceDirectory string
 			return errors.New("source snapshot has conflicting paths")
 		}
 		oldPath := filepath.Join(staged, entry.Name())
-		// Moving a directory updates its ".." entry. The observer intentionally
-		// has no CAP_DAC_OVERRIDE, so temporarily permit its owner to do that.
 		if entry.IsDir() && os.Chmod(oldPath, 0700) != nil {
 			return errors.New("source snapshot parent permissions could not be set")
 		}

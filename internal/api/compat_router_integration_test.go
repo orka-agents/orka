@@ -74,7 +74,7 @@ func newCompatRouterIntegration(t *testing.T) *compatRouterIntegration {
 			&corev1alpha1.Provider{
 				ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: namespace},
 				Spec: corev1alpha1.ProviderSpec{Type: corev1alpha1.ProviderTypeOpenAI, BaseURL: model.URL + "/v1", DefaultModel: namespace + "-catalog",
-					SecretRef: corev1alpha1.ProviderSecretRef{Name: "same-secret", Key: "api-key"}},
+					SecretRef: &corev1alpha1.ProviderSecretRef{Name: "same-secret", Key: "api-key"}},
 			},
 			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "same-secret", Namespace: namespace}, Data: map[string][]byte{"api-key": []byte("fixture-" + namespace)}},
 			&corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "same-agent", Namespace: namespace}, Spec: corev1alpha1.AgentSpec{Model: &corev1alpha1.ModelConfig{Provider: "openai", Name: namespace + "-agent"}}},
@@ -89,8 +89,6 @@ func newCompatRouterIntegration(t *testing.T) *compatRouterIntegration {
 				}
 				if task, ok := obj.(*corev1alpha1.Task); ok {
 					f.created.Add(1)
-					// Complete the fixture immediately; deployed tests separately
-					// require a real controller, worker Pod and persisted result.
 					task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 					task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
 					if err := c.Status().Update(ctx, task); err != nil {
@@ -128,6 +126,7 @@ func newCompatRouterIntegration(t *testing.T) *compatRouterIntegration {
 }
 
 func TestCompatRouterInstallationMisconfiguredRoute(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	authClient := compatRouterTokenClient(t, map[string]string{f.tokens["team-a/editor"]: "system:serviceaccount:team-a:editor"})
 	router, err := NewCompatRouter(authClient, map[string]string{"team-a": f.backends["team-b"]})
@@ -197,6 +196,7 @@ func (f *compatRouterIntegration) request(t *testing.T, namespace, role, path, p
 }
 
 func TestCompatRouterInstallationIsolation(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	t.Run("concurrent namespaces and APIs", func(t *testing.T) {
 		for _, namespace := range []string{"team-a", "team-b"} {
@@ -255,6 +255,7 @@ func TestCompatRouterInstallationIsolation(t *testing.T) {
 }
 
 func TestCompatRouterInstallationRBACAndMissingProvider(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	for _, namespace := range []string{"team-a", "team-b"} {
 		for _, path := range []string{"/openai/v1/chat/completions", "/anthropic/v1/messages", "/openai/v1/models", "/anthropic/v1/models"} {
@@ -273,7 +274,6 @@ func TestCompatRouterInstallationRBACAndMissingProvider(t *testing.T) {
 			require.Zero(t, f.created.Load(), "chat permission must not confer Task creation permission")
 		}
 	}
-	// The other installation still has the same Provider and Secret names.
 	require.NoError(t, f.clients["team-a"].Delete(t.Context(), &corev1alpha1.Provider{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "team-a"}}))
 	for _, path := range []string{"/openai/v1/chat/completions", "/anthropic/v1/messages"} {
 		before := f.modelCalls.Load()

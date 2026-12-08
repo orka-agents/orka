@@ -229,7 +229,6 @@ func (manager *processManager) waitReady(ctx context.Context, process *childProc
 		}
 		select {
 		case <-process.stdout.ready:
-			// Readiness is necessary, not a substitute for an observed live fixture.
 			if manager.poll() != nil || !manager.fixturesAlive() {
 				return errors.New("local fixture was not alive at declared readiness")
 			}

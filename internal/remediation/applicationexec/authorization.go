@@ -68,8 +68,6 @@ func (principals runPrincipals) matches(subjects []rbacv1.Subject, bindingNamesp
 	return false
 }
 
-// Namespace Roles are not an RBAC upper bound. Audit additive grants before
-// effects; only exact retained custom-read grants bypass the public-rule filter.
 func (b *Backend) auditAuthorization(ctx context.Context, r *run) error {
 	principals := principalsFor(r)
 	authority, err := b.auditClusterBindings(ctx, r, principals)

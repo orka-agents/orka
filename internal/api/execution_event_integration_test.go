@@ -28,6 +28,7 @@ import (
 )
 
 func TestSubmitListExecutionEventSQLite(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	app := setupExecutionEventIntegrationApp(
 		t,
@@ -94,6 +95,7 @@ func TestSubmitListExecutionEventSQLite(t *testing.T) {
 }
 
 func TestTaskEventsSQLiteReadsPersistedEvents(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
 		Namespace:  "default",
@@ -121,6 +123,7 @@ func TestTaskEventsSQLiteReadsPersistedEvents(t *testing.T) {
 }
 
 func TestTaskLifecycleEventsQueryableThroughAPI(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	for _, typ := range []string{
 		events.ExecutionEventTypeTaskJobCreated,
@@ -166,6 +169,7 @@ func TestTaskLifecycleEventsQueryableThroughAPI(t *testing.T) {
 }
 
 func TestStreamTaskEventsSQLiteReplayLiveAndTerminal(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-stream", events.ExecutionEventTypeTaskStarted)
 
@@ -222,6 +226,7 @@ func TestStreamTaskEventsSQLiteReplayLiveAndTerminal(t *testing.T) {
 }
 
 func TestReconnectSkipsSeenExecutionEventsSQLite(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-reconnect", events.ExecutionEventTypeTaskStarted)
 	appendIntegrationTaskEvent(t, eventStore, "task-reconnect", events.ExecutionEventTypeTaskSucceeded)
@@ -242,6 +247,7 @@ func TestReconnectSkipsSeenExecutionEventsSQLite(t *testing.T) {
 }
 
 func TestReconnectAfterTerminalExecutionEventCompletesSQLite(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-terminal-reconnect", events.ExecutionEventTypeTaskStarted)
 	appendIntegrationTaskEvent(t, eventStore, "task-terminal-reconnect", events.ExecutionEventTypeTaskSucceeded)
@@ -264,6 +270,7 @@ func TestReconnectAfterTerminalExecutionEventCompletesSQLite(t *testing.T) {
 }
 
 func TestStreamTaskEventsFilteredSQLiteCompletesAfterTerminal(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered", events.ExecutionEventTypeToolCallCompleted)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered", events.ExecutionEventTypeTaskSucceeded)
@@ -289,6 +296,7 @@ func TestStreamTaskEventsFilteredSQLiteCompletesAfterTerminal(t *testing.T) {
 }
 
 func TestStreamTaskEventsFilteredSQLiteCompletesWhenMatchingEventFollowsTerminal(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered-post-terminal", events.ExecutionEventTypeToolCallCompleted)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered-post-terminal", events.ExecutionEventTypeTaskSucceeded)
@@ -315,6 +323,7 @@ func TestStreamTaskEventsFilteredSQLiteCompletesWhenMatchingEventFollowsTerminal
 }
 
 func TestStreamTaskEventsFilteredSQLiteReconnectCompletesAfterPostTerminalMatch(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered-reconnect", events.ExecutionEventTypeToolCallCompleted)
 	appendIntegrationTaskEvent(t, eventStore, "task-filtered-reconnect", events.ExecutionEventTypeTaskSucceeded)
@@ -339,6 +348,7 @@ func TestStreamTaskEventsFilteredSQLiteReconnectCompletesAfterPostTerminalMatch(
 }
 
 func TestStreamTaskEventsCompletesWhenTaskDeleted(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	task := testTask("default", "task-delete-stream")
 	h, app := setupTaskEventHandlers(t, eventStore, task)
@@ -360,6 +370,7 @@ func TestStreamTaskEventsCompletesWhenTaskDeleted(t *testing.T) {
 }
 
 func TestStreamTaskEventsReconnectCatchUpSQLite(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	postApp := setupExecutionEventIntegrationApp(
 		t,
@@ -447,6 +458,7 @@ func TestStreamTaskEventsReconnectCatchUpSQLite(t *testing.T) {
 }
 
 func TestSSEExecutionEventFromInternalPostSQLite(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	app := setupExecutionEventIntegrationApp(
 		t,
@@ -476,6 +488,7 @@ func TestSSEExecutionEventFromInternalPostSQLite(t *testing.T) {
 }
 
 func TestEventAuthListAndStream(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-auth", events.ExecutionEventTypeTaskSucceeded)
 
@@ -520,6 +533,7 @@ func TestEventAuthListAndStream(t *testing.T) {
 }
 
 func TestEventNamespaceIsolationPublicAndInternal(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	appendIntegrationTaskEvent(t, eventStore, "task-other", events.ExecutionEventTypeTaskStarted)
 
@@ -557,6 +571,7 @@ func TestEventNamespaceIsolationPublicAndInternal(t *testing.T) {
 }
 
 func TestEventRedactPublicDTO(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	app := setupExecutionEventIntegrationApp(
 		t,
@@ -595,6 +610,7 @@ func TestEventRedactPublicDTO(t *testing.T) {
 }
 
 func TestEventRedactionAuditPersistsAndServesRedactedPayloads(t *testing.T) {
+	t.Parallel()
 	eventStore := newExecutionEventClientForTest(t)
 	app := setupExecutionEventIntegrationApp(
 		t,
@@ -743,8 +759,6 @@ func setupAuthenticatedExecutionEventApp(
 	return app
 }
 
-// newExecutionEventClientForTest serves a fresh SQLite store through the
-// storage client, which runs fenced task data access.
 func newExecutionEventClientForTest(t *testing.T) *storageclient.Client {
 	t.Helper()
 	return testStorageClient(newSQLiteExecutionEventStoreForTest(t))
@@ -925,6 +939,7 @@ func (s *terminalAppearsBetweenStreamQueriesStore) DeleteExecutionEvents(context
 }
 
 func TestSSEExecutionEventTerminalRaceDeliversTerminalFrame(t *testing.T) {
+	t.Parallel()
 	eventStore := &terminalAppearsBetweenStreamQueriesStore{}
 	h, app := setupTaskEventHandlers(t, eventStore, testTask("default", "task-terminal-race"))
 	configureShortTaskEventStream(h)

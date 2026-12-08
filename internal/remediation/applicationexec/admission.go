@@ -15,10 +15,6 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// Admission is intentionally narrower than protocol syntax. Subject writes are
-// limited to exact, precreated data objects. Namespace RBAC alone cannot safely
-// authorize workload creation, CRDs, cluster roles, credentials, or arbitrary
-// admission-affecting resources; those are not supported by this backend.
 func (b *Backend) admit(request contract.ExecutionRequest) error {
 	plan := request.Checks.Application
 	if !b.validApplicationRequestShape(request) {
@@ -42,8 +38,6 @@ func (b *Backend) admit(request contract.ExecutionRequest) error {
 			}
 			key := object.GetAPIVersion() + "/" + object.GetKind() + "/" + object.GetName()
 			if actionObjects[key] {
-				// An update cannot freeze the UID of an object that another
-				// action in this same observer has not created yet.
 				return contract.ErrInvalid
 			}
 			actionObjects[key] = true
@@ -70,8 +64,6 @@ func (b *Backend) admit(request contract.ExecutionRequest) error {
 		}
 		key := object.GetAPIVersion() + "/" + object.GetKind() + "/" + object.GetName()
 		if names[key] {
-			// A check may add a new named fixture, but cannot overwrite another
-			// check's inputs or an already-observed resource identity.
 			return contract.ErrInvalid
 		}
 		names[key] = true
@@ -129,13 +121,9 @@ func subjectRules(plan *pv.ApplicationPlan, checks []pv.Check, policy *pv.Applic
 	for _, permission := range plan.Permissions {
 		for _, resource := range permission.Resources {
 			if scalingPermission(permission.APIGroup, resource) {
-				// Scale/HPA authority is granted separately only after live
-				// fail-closed admission has passed positive/negative dry runs.
 				continue
 			}
 			if clusterReadResource(policy, permission.APIGroup, resource) != nil {
-				// Cluster-scoped reads are never made effective by pretending
-				// that a namespace RoleBinding can authorize them.
 				continue
 			}
 			for _, verb := range permission.Verbs {
@@ -143,8 +131,6 @@ func subjectRules(plan *pv.ApplicationPlan, checks []pv.Check, policy *pv.Applic
 					ResourceNames: slices.Clone(permission.ResourceNames)}
 				switch verb {
 				case verbGet, verbList, verbWatch:
-					// These are data/Pod observations within the exact owned
-					// namespace. Secrets, RBAC and exec are never in this list.
 					allowedSecret := permission.APIGroup == "" && resource == "secrets" && policy != nil && len(plan.SyntheticSecrets) != 0
 					if !allowedReadResource(permission.APIGroup, resource) && !policyResource(permission.APIGroup, resource, policy) && !allowedSecret {
 						return nil, contract.ErrInvalid

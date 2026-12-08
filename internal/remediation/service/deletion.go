@@ -32,8 +32,6 @@ func (s *Coordinator) reconcileDeletingTask(ctx context.Context, task *corev1alp
 	if err := s.recordDeletingTask(ctx, current); err != nil {
 		return ctrl.Result{}, true, err
 	}
-	// The ordinary controller owns finalizer cleanup. Use the authoritative
-	// deleting UID/status, never a stale cached Job name or a live orphan.
 	*task = *current
 	return ctrl.Result{}, false, nil
 }

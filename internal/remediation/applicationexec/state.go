@@ -333,10 +333,6 @@ func objectDigest(object client.Object) (string, error) {
 	return pv.Digest(content), nil
 }
 
-// ensureObject records the attempt before crossing the API boundary. An intent
-// without a UID is deliberately not a retry authorization: an API timeout may
-// have committed the create. That ambiguity remains visible and blocks cleanup
-// completion instead of adopting or deleting a potentially replaced object.
 func (b *Backend) ensureObject(ctx context.Context, r *run, key string, expected client.Object) (client.Object, error) {
 	if err := b.authorizeEffect(ctx, r); err != nil {
 		return nil, err
@@ -380,8 +376,6 @@ func (b *Backend) ensureObject(ctx context.Context, r *run, key string, expected
 	}
 	created := expected.DeepCopyObject().(client.Object)
 	if err := b.target.Create(ctx, created); err != nil {
-		// Record only a safe classification, not an API error containing a
-		// submitted object, credential, synthetic marker, or admission payload.
 		failure, kind := "create-outcome-unknown", ErrUncertain
 		if definitivelyRejectedCreate(err) {
 			failure, kind = effectCreateRejected, contract.ErrConflict

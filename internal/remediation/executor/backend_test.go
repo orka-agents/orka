@@ -30,8 +30,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// This store supplies deterministic observer fixtures, not runtime proof. All
-// production binding, evidence validation, assessment, and sealing remain real.
 type finishingStore struct {
 	*sqlite.Store
 	finish  bool

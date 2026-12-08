@@ -168,8 +168,6 @@ func (receiver *applicationReceiver) verifyEndpointSlice(ctx context.Context, ro
 	return ErrBinding
 }
 
-// API Endpoint readiness alone is not data-plane readiness. A fresh private
-// nonce proves the Service routes to this exact listener before actor stimuli.
 func (receiver *applicationReceiver) verifyServiceDataPlane(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -248,8 +246,6 @@ func (receiver *applicationReceiver) verifyServiceDataPlane(ctx context.Context)
 
 func (receiver *applicationReceiver) readConnectionFrame(connection *net.TCPConn, subject bool) ([]byte, error) {
 	if !subject {
-		// Readiness probes close without data; their empty connections must
-		// neither count as subject behavior nor block another accepted frame.
 		content, err := io.ReadAll(io.LimitReader(connection, 1))
 		if len(content) != 0 {
 			return nil, ErrBinding

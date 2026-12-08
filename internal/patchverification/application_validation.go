@@ -485,8 +485,6 @@ func applicationNormalControlMatches(reproduction, control Check) bool {
 	return false
 }
 
-// ValidateApplicationResource intentionally admits data objects only. Subjects,
-// marker Pods, ServiceAccounts and Roles must be constructed by trusted code.
 func ValidateApplicationResource(raw json.RawMessage) (*unstructured.Unstructured, error) {
 	if len(raw) == 0 || len(raw) > 32<<10 || ContainsCredentialMaterial(raw) {
 		return nil, ErrLimit

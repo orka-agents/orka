@@ -196,8 +196,6 @@ func (s *Coordinator) ensureTask(ctx context.Context, r *run, role, prompt strin
 	}
 	if err := s.config.Reader.Get(ctx, client.ObjectKeyFromObject(expected), task); err != nil {
 		if apierrors.IsNotFound(err) {
-			// A persisted create intent is never permission to recreate an
-			// absent Task, including a crash just before the original request.
 			return nil, false, uncertain()
 		}
 		return nil, false, contract.ErrUnavailable
@@ -283,8 +281,6 @@ func (s *Coordinator) agentOutput(ctx context.Context, r *run, role, prompt stri
 	}
 }
 
-// IsParentTask identifies the inert controller-owned envelope, never an agent
-// execution. Main must install the interceptor before ordinary Task dispatch.
 func IsParentTask(task *corev1alpha1.Task) bool {
 	return task != nil && task.Labels[runLabel] != "" && task.Labels[roleLabel] == parentRole
 }
@@ -430,8 +426,6 @@ func (s *Coordinator) settleParent(ctx context.Context, r *run) (bool, error) {
 	if err != nil || !ready {
 		return false, err
 	}
-	// Do not let disablement remove the interceptor while an inert parent
-	// still looks executable to the ordinary Task controller.
 	if err := s.projectParent(ctx, r, parent); err != nil {
 		return false, err
 	}

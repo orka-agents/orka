@@ -25,8 +25,6 @@ func (b *Backend) rejectCancellationFence(ctx context.Context, namespace, name s
 	return contract.ErrConflict
 }
 
-// The cancellation fence deliberately outlives both Tasks. Parent garbage
-// collection must not authorize another preparation after receipt settlement.
 func (b *Backend) ensureCancellationFence(ctx context.Context, receipt contract.ExecutionReceipt) error {
 	expected := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Name: pv.PreparationCancellationFenceName(receipt.TaskName), Namespace: receipt.Namespace},

@@ -25,8 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Each string denotes one upstream output item, including adjacent messages.
-// Streaming starts items in index order, then completes them in reverse order.
 func orderedResponsesWire(order []string, name, arguments string) (map[string]any, []map[string]any) {
 	response := responsesFixtureResponse("")
 	output := make([]any, 0, len(order))
@@ -92,6 +90,7 @@ func responsesItemOrder(t *testing.T, items []any) []string {
 }
 
 func TestResponsesProductionPreservesMixedOutputOrder(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, order := range [][]string{{"call-one", "after"}, {"before", "call-one", "after"}, {"before", "after"}, {"call-one", "call-two"}} {
 			t.Run(fmt.Sprintf("stream=%t/%v", stream, order), func(t *testing.T) {
@@ -165,6 +164,7 @@ func TestResponsesProductionPreservesMixedOutputOrder(t *testing.T) {
 }
 
 func TestResponsesProductionOrderedCoordinatorContinuation(t *testing.T) {
+	t.Parallel()
 	for _, clientStream := range []bool{false, true} {
 		for _, streamRequired := range []bool{false, true} {
 			t.Run(fmt.Sprintf("clientStream=%t/streamRequired=%t", clientStream, streamRequired), func(t *testing.T) {
@@ -221,6 +221,7 @@ func TestResponsesProductionOrderedCoordinatorContinuation(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalOnlyCallsKeepOrder(t *testing.T) {
+	t.Parallel()
 	order := []string{"call-one", "middle", "call-two"}
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 		response, _ := orderedResponsesWire(order, "client_tool", `{}`)
@@ -239,6 +240,7 @@ func TestResponsesProductionTerminalOnlyCallsKeepOrder(t *testing.T) {
 }
 
 func TestResponsesProductionOrderedStreamRejectsLateOutput(t *testing.T) {
+	t.Parallel()
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, events := orderedResponsesWire([]string{"before"}, "", "")
 		terminal := events[len(events)-1]
@@ -253,9 +255,8 @@ func TestResponsesProductionOrderedStreamRejectsLateOutput(t *testing.T) {
 	require.NotContains(t, string(data), "unexpected late text")
 }
 
-// Only the unsupported Stream method is substituted here. This exercises the
-// fallback completion through the real SSE writer and HTTP serialization.
 func TestResponsesNonStreamingProviderOrderedFallback(t *testing.T) {
+	t.Parallel()
 	call := llm.ToolCall{ID: "call-one", Name: "client_tool", Arguments: json.RawMessage(`{}`)}
 	provider := &oaiMockProvider{streamErr: fmt.Errorf("streaming unsupported"), resp: &llm.CompletionResponse{
 		Content: "beforeafter", ToolCalls: []llm.ToolCall{call}, StopReason: "tool_calls",
@@ -277,6 +278,7 @@ func TestResponsesNonStreamingProviderOrderedFallback(t *testing.T) {
 }
 
 func TestResponsesProductionOrderedCoordinatorTruncation(t *testing.T) {
+	t.Parallel()
 	for _, overflow := range []bool{false, true} {
 		t.Run(fmt.Sprint(overflow), func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "orka-responses-order-truncate-")
@@ -336,6 +338,7 @@ func TestResponsesProductionOrderedCoordinatorTruncation(t *testing.T) {
 }
 
 func TestResponsesProductionOrderedIncompleteItem(t *testing.T) {
+	t.Parallel()
 	for _, itemDone := range []bool{false, true} {
 		t.Run(fmt.Sprint(itemDone), func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -367,6 +370,7 @@ func TestResponsesProductionOrderedIncompleteItem(t *testing.T) {
 }
 
 func TestResponsesNonStreamingProviderIncompleteFallback(t *testing.T) {
+	t.Parallel()
 	for _, ordered := range []bool{false, true} {
 		t.Run(fmt.Sprint(ordered), func(t *testing.T) {
 			completion := &llm.CompletionResponse{Content: "partial", StopReason: "length", OutputTokens: 3}
@@ -412,6 +416,7 @@ func TestResponsesNonStreamingProviderIncompleteFallback(t *testing.T) {
 }
 
 func TestResponsesProductionStreamMetadataOrder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"known-item", "unknown-item", "contradictory-index", "unindexed-before-indexed", "unindexed-terminal-mixed", "legacy-text"} {
 		t.Run(mode, func(t *testing.T) {
 			order := []string{"call-one", "middle", "call-two"}

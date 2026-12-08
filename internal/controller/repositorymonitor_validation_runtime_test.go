@@ -41,6 +41,7 @@ import (
 )
 
 func TestRepositoryMonitorValidationShellWrapperSuppressesOutputWithoutBreakingCommand(t *testing.T) {
+	t.Parallel()
 	payload := `printf visible; printf hidden >&2`
 	if gorruntime.GOOS == "linux" {
 		payload += `; printf parent-stdout >"/proc/$PPID/fd/1"; printf parent-stderr >"/proc/$PPID/fd/2"`
@@ -77,6 +78,7 @@ func TestRepositoryMonitorValidationShellWrapperSuppressesOutputWithoutBreakingC
 }
 
 func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	task.Annotations[labels.AnnotationTransactionTokenSecret] = "injected-token-secret"
 	job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
@@ -93,6 +95,7 @@ func TestRepositoryMonitorValidationJobIsReadOnlyAndNetworkGated(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationJobRequiresTaskUIDForProcessIsolation(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	task.UID = ""
 	if _, err := setupJobBuilder().Build(context.Background(), task, nil, nil); err == nil || !strings.Contains(err.Error(), "task UID is required") {
@@ -101,6 +104,7 @@ func TestRepositoryMonitorValidationJobRequiresTaskUIDForProcessIsolation(t *tes
 }
 
 func TestRepositoryMonitorValidationRunAsUserIsTaskScoped(t *testing.T) {
+	t.Parallel()
 	first := repositoryMonitorValidationRuntimeTask()
 	second := repositoryMonitorValidationRuntimeTask()
 	second.UID = types.UID("different-validation-task-uid")
@@ -322,6 +326,7 @@ func assertRepositoryMonitorValidationOutputAndStorage(t *testing.T, job *batchv
 }
 
 func TestRepositoryMonitorValidationUsesDurableProvenanceAfterMetadataMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
@@ -351,6 +356,7 @@ func TestRepositoryMonitorValidationUsesDurableProvenanceAfterMetadataMutation(t
 }
 
 func TestRepositoryMonitorValidationBoundOwnerReadErrorsRemainRetryable(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"monitor", "review-task"} {
 		t.Run(target, func(t *testing.T) {
 			ctx := context.Background()
@@ -395,6 +401,7 @@ func TestRepositoryMonitorValidationBoundOwnerReadErrorsRemainRetryable(t *testi
 }
 
 func TestRepositoryMonitorValidationHeuristicLookupErrorRemainsRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingErr := errors.New("validation binding store unavailable")
 	task := &corev1alpha1.Task{
@@ -433,6 +440,7 @@ func TestRepositoryMonitorValidationHeuristicLookupErrorRemainsRetryable(t *test
 }
 
 func TestRepositoryMonitorValidationBypassesNamespaceTaskLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-namespace-limit")
@@ -461,6 +469,7 @@ func TestRepositoryMonitorValidationBypassesNamespaceTaskLimit(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingErr := errors.New("validation binding store unavailable")
 	task := &corev1alpha1.Task{
@@ -511,6 +520,7 @@ func TestRepositoryMonitorValidationClassificationOutageRetriesOrdinaryTaskCompl
 }
 
 func TestRepositoryMonitorValidationDeletionWaitsForForegroundJobCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
@@ -537,6 +547,7 @@ func TestRepositoryMonitorValidationDeletionWaitsForForegroundJobCleanup(t *test
 }
 
 func TestRepositoryMonitorValidationResultCollectionSuppressesOutput(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	resultStore := &repositoryMonitorValidationResultStoreProbe{}
 	reconciler := &TaskReconciler{ResultStore: resultStore}
@@ -570,6 +581,7 @@ func (s *repositoryMonitorValidationResultStoreProbe) DeleteResult(context.Conte
 }
 
 func TestRepositoryMonitorValidationJobRequiresExactOwnerAndSpec(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	builder := setupJobBuilder()
@@ -585,7 +597,6 @@ func TestRepositoryMonitorValidationJobRequiresExactOwnerAndSpec(t *testing.T) {
 	if err := defaultExpectedRepositoryMonitorValidationJob(actual, actual); err != nil {
 		t.Fatal(err)
 	}
-	// The API also fills the legacy alias when only serviceAccountName is set.
 	actual.Spec.Template.Spec.DeprecatedServiceAccount = actual.Spec.Template.Spec.ServiceAccountName
 	if err := validateRepositoryMonitorValidationJobAgainstExpected(task, actual, expected); err != nil {
 		t.Fatalf("valid API-defaulted Job rejected: %v", err)
@@ -627,6 +638,7 @@ func TestRepositoryMonitorValidationJobRequiresExactOwnerAndSpec(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	expected, err := setupJobBuilder().BuildWithOptions(context.Background(), task, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true})
@@ -636,6 +648,10 @@ func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing
 	if err := controllerutil.SetControllerReference(task, expected, scheme); err != nil {
 		t.Fatal(err)
 	}
+	expected.Spec.Template.Spec.Containers[0].Env = append(expected.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{
+		Name:      "ORKA_TEST_POD_NAMESPACE",
+		ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}},
+	})
 	actual := expected.DeepCopy()
 	actual.UID = types.UID("validation-job-uid")
 	if err := defaultExpectedRepositoryMonitorValidationJob(actual, actual); err != nil {
@@ -643,9 +659,6 @@ func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing
 	}
 	actual.Spec.Template.Spec.DeprecatedServiceAccount = actual.Spec.Template.Spec.ServiceAccountName
 
-	// The API server, not Orka's normalizer, sets apiVersion on stored fieldRefs.
-	// Set it here independently so the test fails if the normalizer stops
-	// matching what Kubernetes stores.
 	fieldRefs := 0
 	for _, containers := range [][]corev1.Container{actual.Spec.Template.Spec.InitContainers, actual.Spec.Template.Spec.Containers} {
 		for i := range containers {
@@ -676,6 +689,7 @@ func TestRepositoryMonitorValidationJobAcceptsAPIDefaultedEnvFieldRef(t *testing
 }
 
 func TestRepositoryMonitorValidationPodRequiresExactJobOwnerAndSpec(t *testing.T) {
+	t.Parallel()
 	task := repositoryMonitorValidationRuntimeTask()
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, setupJobBuilder())
@@ -691,7 +705,6 @@ func TestRepositoryMonitorValidationPodRequiresExactJobOwnerAndSpec(t *testing.T
 			pod.Spec.DeprecatedServiceAccount = pod.Spec.ServiceAccountName
 		}, wantMatch: true},
 		{name: "API defaulted memory pressure toleration", mutate: func(pod *corev1.Pod) {
-			// Kubernetes adds this toleration to non-BestEffort Pods at admission.
 			toleration := corev1.Toleration{
 				Key: corev1.TaintNodeMemoryPressure, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule,
 			}
@@ -765,6 +778,7 @@ func TestRepositoryMonitorValidationPodRequiresExactJobOwnerAndSpec(t *testing.T
 }
 
 func TestRepositoryMonitorValidationConfinementLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bindingStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-confinement")
@@ -863,18 +877,29 @@ func TestRepositoryMonitorValidationConfinementLifecycle(t *testing.T) {
 }
 
 func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name              string
 		workerFailed      bool
 		workerUnavailable bool
 		workerEvicted     bool
 		workerTimedOut    bool
+		workerExitCode    int32
+		workerReason      string
 		wantExecutionInfo bool
+		wantExitCode      *int32
+		wantReason        string
+		wantMessage       string
 	}{
 		{name: "command materializer failure remains unavailable"},
 		{name: "wrapper startup failure remains unavailable", workerUnavailable: true},
+		{name: "wrapper start error remains unavailable", workerFailed: true, workerExitCode: 1, workerReason: "StartError"},
 		{name: "evicted worker remains unavailable", workerEvicted: true},
-		{name: "validation command failure records execution", workerFailed: true, wantExecutionInfo: true},
+		{name: "validation command failure records execution", workerFailed: true, wantExecutionInfo: true, wantExitCode: new(int32(1)), wantReason: "Error"},
+		{name: "validation command exit 10 records exit code and reason", workerFailed: true, workerExitCode: 10, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(10)), wantReason: "Error"},
+		{name: "validation OOMKilled records exit code and reason", workerFailed: true, workerExitCode: 137, workerReason: "OOMKilled", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "OOMKilled", wantMessage: "validation container OOMKilled (memory limit "},
+		{name: "validation SIGKILL without OOMKilled is not reported as OOM", workerFailed: true, workerExitCode: 137, workerReason: "Error", wantExecutionInfo: true, wantExitCode: new(int32(137)), wantReason: "Error", wantMessage: "job failed: container exited with code 137 (reason=Error)"},
+		{name: "unrepresentable termination is omitted", workerFailed: true, workerExitCode: -1, workerReason: "Bad Reason", wantExecutionInfo: true},
 		{name: "validation command timeout records execution", workerTimedOut: true, wantExecutionInfo: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -913,7 +938,13 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 					{Name: repositoryMonitorValidationNetworkGateContainer, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}},
 				}
 				if tt.workerFailed || tt.workerUnavailable || tt.workerEvicted {
-					exitCode := int32(1)
+					exitCode, reason := int32(1), "Error"
+					if tt.workerExitCode != 0 {
+						exitCode = tt.workerExitCode
+					}
+					if tt.workerReason != "" {
+						reason = tt.workerReason
+					}
 					if tt.workerUnavailable {
 						exitCode = int32(workerenv.RepositoryValidationUnavailableExitCode)
 					}
@@ -924,7 +955,7 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 					pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
 						Name: "worker",
 						State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-							ExitCode: exitCode, Reason: "Error", StartedAt: startedAt,
+							ExitCode: exitCode, Reason: reason, StartedAt: startedAt,
 						}},
 					}}
 				} else {
@@ -972,6 +1003,14 @@ func TestRepositoryMonitorValidationFailureOutcomeRequiresStartedWorker(t *testi
 			}
 			if got := updated.Status.ExecutionOutcome != nil; got != tt.wantExecutionInfo {
 				t.Fatalf("execution outcome = %#v, presence = %v, want %v", updated.Status.ExecutionOutcome, got, tt.wantExecutionInfo)
+			}
+			if outcome := updated.Status.ExecutionOutcome; outcome != nil {
+				if !reflect.DeepEqual(outcome.ExitCode, tt.wantExitCode) || outcome.TerminationReason != tt.wantReason {
+					t.Fatalf("execution outcome exit code/reason = %v/%q, want %v/%q", outcome.ExitCode, outcome.TerminationReason, tt.wantExitCode, tt.wantReason)
+				}
+			}
+			if tt.wantMessage != "" && !strings.HasPrefix(updated.Status.Message, tt.wantMessage) {
+				t.Fatalf("message = %q, want prefix %q", updated.Status.Message, tt.wantMessage)
 			}
 		})
 	}

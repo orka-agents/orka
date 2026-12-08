@@ -86,8 +86,6 @@ func (b *Backend) cancelAbsentPreparation(ctx context.Context, receipt contract.
 				}
 				return contract.ErrConflict
 			}
-			// A second authoritative observation catches a late or replaced
-			// Job before returning settlement to the coordinator.
 			computeDone, err = b.cleanupPreparationJobState(ctx, task, job, &jobUID, true)
 			if err != nil {
 				return err

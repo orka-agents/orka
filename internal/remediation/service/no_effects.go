@@ -78,9 +78,6 @@ func (s *Coordinator) flushNoEffects(ctx context.Context, id string) error {
 }
 
 func (s *Coordinator) persistNoEffects(ctx context.Context, key noEffectsKey, proof noEffectsProof) (bool, error) {
-	// Only the captured proof authorizes this bookkeeping. Keep it in memory
-	// across bounded persistence windows; process loss leaves durable uncertainty
-	// fail-closed rather than inventing permission for another Start.
 	accounting, cancel := context.WithTimeout(context.WithoutCancel(ctx), noEffectsSettlementTimeout)
 	defer cancel()
 	backoff := noEffectsInitialBackoff
@@ -91,8 +88,6 @@ func (s *Coordinator) persistNoEffects(ctx context.Context, key noEffectsKey, pr
 			err = errNoEffectsObsolete
 		}
 		if err == nil || errors.Is(err, errNoEffectsObsolete) {
-			// Obsolete or permanently rejected proof releases only its matching
-			// memory entry, never durable admission state or a newer proof.
 			s.mu.Lock()
 			if s.noEffects[key] == proof {
 				delete(s.noEffects, key)
@@ -157,8 +152,6 @@ func (s *Coordinator) persistNoEffectsOnce(ctx context.Context, key noEffectsKey
 	if err != nil {
 		return false, errNoEffectsObsolete
 	}
-	// Preserve API error classification here; the generic run update helper
-	// deliberately exposes sanitized domain errors to API callers.
 	if err := s.config.Client.Update(ctx, updated); err != nil {
 		return false, err
 	}

@@ -3,7 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
-	"crypto/sha1" // Git SHA-1 object identities; packet content digests use SHA-256.
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -144,7 +144,6 @@ func packetTreeContent(entries []packetTreeEntry, identityLength int) (map[strin
 		}
 		tree[entry.Path] = entry
 	}
-	// Git sorts trees as if their names ended in '/', not as JSON object keys.
 	slices.SortFunc(entries, func(first, second packetTreeEntry) int {
 		return strings.Compare(packetTreeOrder(first), packetTreeOrder(second))
 	})

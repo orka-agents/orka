@@ -18,8 +18,6 @@ func main() {
 func workerMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	// No flag parser diagnostics, child streams, or observer errors go to logs:
-	// the controller consumes the entire container log as one bounded report.
 	if len(os.Args) != 3 || os.Args[1] != "--input" || os.Args[2] != "/input/bundle.gz" {
 		return 125
 	}

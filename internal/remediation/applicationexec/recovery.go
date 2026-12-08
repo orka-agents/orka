@@ -13,9 +13,6 @@ import (
 
 var ErrActive = errors.New("application execution has unsettled retained effects")
 
-// EnsureNoActive guards disabling the backend or changing to source-harness.
-// Readiness Tasks exist before coordinator runs, so looking only at coordinator
-// state is insufficient to establish that removing target credentials is safe.
 func EnsureNoActive(ctx context.Context, reader client.Reader, namespace string) error {
 	if reader == nil {
 		return contract.ErrInvalid
@@ -70,9 +67,6 @@ func (b *Backend) recoverRetained(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Refuse configuration/target changes before doing anything. Cleanup must
-	// be drained with the prior configuration rather than redirected to a new
-	// API by a reused namespace or workload name.
 	for _, r := range runs {
 		if r.state.Configuration != b.ConfigurationDigest() || r.state.ControlUID != b.config.ControlClusterUID ||
 			r.state.TargetUID != b.config.TargetClusterUID {

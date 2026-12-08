@@ -28,9 +28,6 @@ var (
 	errToolchainIdentity = errors.New("application pinned Go compiler version does not match")
 )
 
-// buildCommand is deliberately not configurable beyond a validated package.
-// In particular no repository build script, go generate, toolexec, CGO,
-// network module resolution, workspace or inherited GOFLAGS is executed.
 func buildCommand(input pv.ApplicationWorkerInput) ([]string, []string, error) {
 	if pv.ValidateApplicationWorkerInput(input) != nil {
 		return nil, nil, pv.ErrEvidence

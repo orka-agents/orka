@@ -34,11 +34,8 @@ func (s *generationCommitFailureStore) CommitSessionRuntimeGeneration(ctx contex
 	return s.DurableControlStore.CommitSessionRuntimeGeneration(ctx, request)
 }
 
-// A failure between RuntimeSession creation and prompt submission requeues
-// the Task with the provider process preserved. The retry reuses a process
-// that never received a prompt, so the toolbox note is still due; it stops
-// being due only once a prompt is accepted.
 func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	creates, prompts := 0, 0
@@ -86,9 +83,8 @@ func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
 	require.False(t, acpToolboxNoteDue(&acpTaskSession{Binding: *binding, Reused: true}))
 }
 
-// Continuation turns reuse a live binding with its delivery record, so the
-// note is not repeated; any replacement process starts without it.
 func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
+	t.Parallel()
 	profileDigest := harnessv2.ProfileDigest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
 	rotatedDigest := harnessv2.ProfileDigest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
 	mcpDigest := "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -122,11 +118,8 @@ func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
 	}
 }
 
-// A Reserved Session Task whose interrupted preparation still holds an open
-// SessionTurn is failed with ToolboxUnavailable only after the turn is
-// recovered and finalized, so the next Session Task is not blocked on the
-// mutation lease.
 func TestACPDispatcherToolboxUnavailableFinalizesRecoveredSessionTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "toolbox-turn.db"))
 	defer closeStore()

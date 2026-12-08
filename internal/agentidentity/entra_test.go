@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,19 +19,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/entraclient"
 	"github.com/orka-agents/orka/internal/outboundaccess"
 )
 
 const testControllerToken = "controller-sa-token"
 
-// fakeEntra records token requests and answers like the blueprint flow.
 type fakeEntra struct {
 	mu       sync.Mutex
 	requests []url.Values
 	paths    []string
 	refuse   bool
-	// disabled refuses only the identity's own requests, as Entra does for
-	// a disabled agent identity while still issuing the blueprint's token.
 	disabled string
 }
 
@@ -156,12 +153,6 @@ func TestEntraRefusalCarriesOnlyTheErrorCode(t *testing.T) {
 	}
 }
 
-// TestEntraRefusalNamesOnlyKnownErrorCodes covers an issuer or proxy that
-// puts arbitrary text in the OAuth error field: only a known code reaches the
-// returned error, which feeds Agent status and a metric label.
-// TestEntraUnreadableResponseIsAnOutage covers an authority proxy that
-// answers with HTML, or a truncated body: neither proves anything about the
-// identity, so the issuer counts as unavailable, not as refusing it.
 func TestEntraUnreadableResponseIsAnOutage(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int
@@ -204,7 +195,7 @@ func TestEntraRefusalNamesOnlyKnownErrorCodes(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unknown_error") || strings.Contains(err.Error(), "eyJsecret") {
 		t.Fatalf("error = %v, want unknown_error and none of the response text", err)
 	}
-	if got := entraOAuthErrorCode(" invalid_grant "); got != "invalid_grant" {
+	if got := entraclient.OAuthErrorCode(" invalid_grant "); got != "invalid_grant" {
 		t.Fatalf("known code = %q", got)
 	}
 }
@@ -232,8 +223,6 @@ func TestSourceRefusesAChangedIssuerInstanceAndOtherModes(t *testing.T) {
 	if _, err := source.AgentIdentityToken(context.Background(), delegated); err == nil {
 		t.Fatal("an unsupported mode must be refused")
 	}
-	// After a restart without Agent use enforcement, a Task bound earlier
-	// gets no token, and the issuer is not asked.
 	before := fake.count()
 	unenforced := &Source{Config: configuredConfig(), Entra: source.Entra}
 	unenforced.Config.AgentUseAuthorization = false
@@ -265,10 +254,6 @@ func TestSourceVerifyRequestsTheIdentitysOwnToken(t *testing.T) {
 	}
 }
 
-// A verification is fresh proof: a token the cache still holds, from an
-// earlier verification or a Tool call, never stands in for Entra's answer, so
-// an Agent edit right after cannot renew trust in an identity Entra has since
-// disabled.
 func TestSourceVerifyNeverAnswersFromTheTokenCache(t *testing.T) {
 	fake := &fakeEntra{}
 	now := time.Now()
@@ -354,33 +339,6 @@ func TestEntraScopeKeepsTheResourceAsConfigured(t *testing.T) {
 	}
 }
 
-func TestEntraTokenCacheIsBounded(t *testing.T) {
-	now := time.Now()
-	issuer := &EntraIssuer{Now: func() time.Time { return now }}
-	fetch := func(context.Context) (string, time.Duration, error) { return "t", time.Hour, nil }
-	for i := range 10 {
-		if _, err := issuer.cached(context.Background(), fmt.Sprint("expiring-", i), fetch); err != nil {
-			t.Fatal(err)
-		}
-	}
-	now = now.Add(maxCachedTokenLifetime)
-	if _, err := issuer.cached(context.Background(), "fresh", fetch); err != nil {
-		t.Fatal(err)
-	}
-	if len(issuer.cache) != 1 {
-		t.Fatalf("cache holds %d entries, want expired entries reclaimed", len(issuer.cache))
-	}
-	for i := range maxCachedTokens + 10 {
-		now = now.Add(time.Millisecond)
-		if _, err := issuer.cached(context.Background(), fmt.Sprint("key-", i), fetch); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(issuer.cache) != maxCachedTokens {
-		t.Fatalf("cache holds %d entries, want at most %d", len(issuer.cache), maxCachedTokens)
-	}
-}
-
 func TestSourceCachesTokensPerPolicyUIDAndGeneration(t *testing.T) {
 	fake := &fakeEntra{}
 	now := time.Now()
@@ -456,8 +414,6 @@ func TestEntraUnavailabilityIsDistinctFromRefusal(t *testing.T) {
 	}
 }
 
-// blockingEntra answers every token request only once released, counting
-// requests.
 type blockingEntra struct {
 	mu       sync.Mutex
 	requests int
@@ -508,8 +464,6 @@ func TestEntraConcurrentMissesShareOneRequest(t *testing.T) {
 			results[n] <- outcome{token, err}
 		}()
 	}
-	// The cancelled caller leads: it starts the app-token flight and, inside
-	// it, the exchange-token flight, before anyone else asks.
 	start(0, cancelled)
 	<-joined
 	<-joined
@@ -550,9 +504,6 @@ func TestEntraCallerDeadlineWhileWaitingIsIssuerUnavailable(t *testing.T) {
 	}
 }
 
-// TestFileCredentialFailuresAreUnavailable covers a missing or empty projected
-// token: Entra was never asked, so verification must back off and retry
-// rather than keep a refusal of the identity.
 func TestFileCredentialFailuresAreUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty")

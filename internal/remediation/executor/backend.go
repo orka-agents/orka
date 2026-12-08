@@ -59,8 +59,6 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 					"orka.remediation.run-timeout":      b.config.RunTimeout.String(),
 				}},
 		}}
-	// Omitted scope is reserved for retained pre-contract executions. Do not
-	// rewrite their input digest or promote their unrecorded scope on resume.
 	if request.EvidenceScope != "" {
 		input.Manifest.Environment.Dependencies[contract.EvidenceScopeKey] = string(b.EvidenceScope())
 	}
@@ -74,8 +72,6 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 	if err != nil {
 		return pv.PreparationInput{}, "", safeError(contract.ErrInvalid, err)
 	}
-	// Request slices and maps belong to the caller; freeze a private copy before
-	// the first callback or Kubernetes effect can yield control.
 	content, err := json.Marshal(input)
 	var frozen pv.PreparationInput
 	if err != nil || json.Unmarshal(content, &frozen) != nil {
@@ -84,8 +80,6 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 	return frozen, digest, nil
 }
 
-// RequestDigest performs the same pure validation as Start, without reading or
-// creating any workload. Coordinators can reject input before marking admission.
 func (b *Backend) RequestDigest(request contract.ExecutionRequest) (string, error) {
 	_, digest, err := b.requestInput(request)
 	return digest, err
@@ -167,8 +161,6 @@ func (b *Backend) Recover(ctx context.Context, request contract.ExecutionRequest
 		}
 		return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, err)
 	}
-	// Only the Create response's durably recorded UID is authority; observing
-	// a matching Task name or spec cannot recover an unacknowledged create.
 	uid := marker.Data["taskUID"]
 	if marker.UID == "" || !marker.DeletionTimestamp.IsZero() || marker.Immutable == nil || !*marker.Immutable ||
 		uid == "" || len(marker.Data) != 2 || len(marker.BinaryData) != 0 ||

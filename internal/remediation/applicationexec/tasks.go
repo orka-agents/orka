@@ -61,8 +61,6 @@ func (b *Backend) settleRootWithoutExecution(ctx context.Context, r *run, reject
 	if !rejected {
 		r.state.Cancelled, r.state.Failed = true, taskNeverDispatched
 	}
-	// This CAS races the dispatch-intent CAS; a winning Attempted write
-	// cannot be overwritten as an abandoned reservation.
 	return b.save(ctx, r)
 }
 
@@ -95,7 +93,6 @@ func (b *Backend) task(r *run, side string) *corev1alpha1.Task {
 }
 
 func (b *Backend) ensureTask(ctx context.Context, r *run, side string) error {
-	// Settlement may have fenced this reservation since the caller loaded it.
 	if err := b.fresh(ctx, r); err != nil {
 		return err
 	}
@@ -296,7 +293,6 @@ func (b *Backend) finishTasks(ctx context.Context, r *run) error {
 	return nil
 }
 
-// Target workloads are never rendered into a control-cluster Job.
 func (b *Backend) BuildValidationJob(_ context.Context, task *corev1alpha1.Task) (*batchv1.Job, error) {
 	if task.Annotations[pv.ValidationBackendKey] == backendName {
 		return nil, contract.ErrForbidden

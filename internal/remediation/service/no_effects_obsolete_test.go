@@ -72,8 +72,6 @@ func TestObsoleteNoEffectsProofReleasesDriveWithoutReplay(t *testing.T) {
 			require.True(t, before.Executions["original"].Attempted)
 			require.Nil(t, before.Executions["original"].Receipt)
 
-			// Keep replacement/corrupt records out of the queue so this test
-			// observes release of the existing drive, not a newly queued one.
 			object.Labels[activeLabel] = boolFalse
 			switch mutation {
 			case "deleted":

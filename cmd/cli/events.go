@@ -140,20 +140,18 @@ the list, and exits 0. It exits non-zero if the task finishes first
 	return cmd
 }
 
-// watchForApproval polls the task's approvals until one is pending, then
-// prints the list once. A task that finishes first is an error, because no
-// request is coming; a --timeout deadline that elapses before the list is
-// printed is an error too. An interrupt is not. The task's phase is checked
-// on every poll, before a pending request is accepted: the server keeps
-// reporting a request as pending after the task finishes, but refuses
-// decisions on it, so it is not actionable. The same goes for a task that
-// is being deleted while its phase is not yet terminal. The phase and the
-// deleting state come from the approvals response itself, the same Task
-// read that filtered the list, so a Task recreated under the same name
-// between two calls cannot pair an old request with a new Task's phase. A
-// server that predates those fields falls back to a separate Task read.
 func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client, task, path, format string, wide bool, interval time.Duration) error {
+	osc := newTerminalOSC(cmd.ErrOrStderr())
+	if format != outputTable {
+		osc = &terminalOSC{}
+	}
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateWorking,
+		Title: task,
+		Msg:   "Waiting for approval request",
+	})
 	waiting := false
+	pendingSummary := ""
 	done, err := watchLoop(ctx, cmd.OutOrStdout(), interval, format, func(ctx context.Context) (watchFrame, error) {
 		result, err := c.DoJSON(ctx, http.MethodGet, path, nil, nil)
 		if err != nil {
@@ -176,6 +174,7 @@ func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client,
 			}
 			return watchFrame{}, nil
 		}
+		pendingSummary = firstPendingApprovalSummary(result)
 		var buf bytes.Buffer
 		if format != outputTable {
 			if err := printStructuredTo(&buf, format, result); err != nil {
@@ -187,24 +186,51 @@ func watchForApproval(ctx context.Context, cmd *cobra.Command, c *client.Client,
 		return watchFrame{Key: approvalStatusPending, Text: buf.String(), Done: true}, nil
 	})
 	if err != nil {
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: task, Msg: err.Error()})
 		return err
 	}
 	if !done && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("timed out waiting for task %s to request approval", task)
+		err := fmt.Errorf("timed out waiting for task %s to request approval", task)
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: task, Msg: err.Error()})
+		return err
+	}
+	if done {
+		msg := pendingSummary
+		if msg == "" {
+			msg = "Approval request pending"
+		}
+		osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: task, Msg: msg})
+	} else {
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: task})
 	}
 	return nil
 }
 
-// taskApprovalState is what decides whether a pending request can still be
-// acted on: the Task's phase and whether it is being deleted.
+func firstPendingApprovalSummary(value any) string {
+	m, _ := value.(map[string]any)
+	for _, item := range anySliceToMaps(m["approvals"]) {
+		if strings.EqualFold(firstString(item, "status"), approvalStatusPending) {
+			tool := firstString(item, "targetTool", "action", "toolName", "tool")
+			summary := firstString(item, "summary", "riskSummary")
+			if tool != "" && summary != "" {
+				return "Approval required: " + tool + " - " + summary
+			}
+			if tool != "" {
+				return "Approval required: " + tool
+			}
+			if summary != "" {
+				return "Approval required: " + summary
+			}
+		}
+	}
+	return ""
+}
+
 type taskApprovalState struct {
 	phase    string
 	deleting bool
 }
 
-// approvalsTaskState returns the state of the Task an approvals response was
-// filtered against, reading the Task separately only when the server did
-// not include it.
 func approvalsTaskState(ctx context.Context, c *client.Client, task string, result any) (taskApprovalState, error) {
 	m, _ := result.(map[string]any)
 	if phase := firstString(m, "taskPhase"); phase != "" {
@@ -221,8 +247,6 @@ func approvalsTaskState(ctx context.Context, c *client.Client, task string, resu
 	}, nil
 }
 
-// hasPendingApproval reports whether any request in an approvals response is
-// still waiting for a decision.
 func hasPendingApproval(value any) bool {
 	m, _ := value.(map[string]any)
 	for _, item := range anySliceToMaps(m["approvals"]) {
@@ -250,10 +274,6 @@ request. The full ID is sent to the server.`,
 					"/approvals/" + url.PathEscape(approvalID) + "/decision"
 				return c.DoJSON(context.Background(), http.MethodPost, path, nil, body)
 			}
-			// A full ID goes straight to the decision endpoint, so a caller
-			// whose permissions cover decisions but not reading the task keeps
-			// working. Only an unknown ID is treated as a prefix and resolved
-			// against the task's approval list.
 			result, err := decide(args[1])
 			if err != nil && strings.Contains(err.Error(), "HTTP 404") {
 				approvalID, resolveErr := resolveApprovalID(context.Background(), c, args[0], args[1])
@@ -275,8 +295,6 @@ request. The full ID is sent to the server.`,
 	return cmd
 }
 
-// shortApprovalID is the first 12 characters after the last ":" in an
-// approval ID (digest-style IDs), or the first 12 characters otherwise.
 func shortApprovalID(id string) string {
 	id = strings.TrimSpace(id)
 	if colon := strings.LastIndex(id, ":"); colon >= 0 {
@@ -288,9 +306,6 @@ func shortApprovalID(id string) string {
 	return id
 }
 
-// resolveApproval finds the one approval whose full ID, short ID, or a
-// prefix of either matches the argument. An exact full-ID match wins
-// outright; otherwise exactly one prefix match is required.
 func resolveApproval(list any, arg string) (map[string]any, error) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
@@ -324,8 +339,6 @@ func resolveApproval(list any, arg string) (map[string]any, error) {
 	return nil, fmt.Errorf("%q matches %d approvals; use a longer prefix:\n%s", arg, len(matches), strings.Join(lines, "\n"))
 }
 
-// resolveApprovalID lists a task's approvals and returns the full ID for a
-// possibly abbreviated argument.
 func resolveApprovalID(ctx context.Context, c *client.Client, task, arg string) (string, error) {
 	path := "/api/v1/tasks/" + url.PathEscape(task) + "/approvals"
 	result, err := c.DoJSON(ctx, http.MethodGet, path, nil, nil)
@@ -348,10 +361,6 @@ func newTaskForkCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bodyMap := map[string]any{}
-			// Forward an explicitly-set --after (including negatives) so the
-			// server can validate it. Distinguishing "flag set" from the
-			// default sentinel ensures `--after -5` returns a 400 instead of
-			// being silently dropped and forking from latest.
 			if cmd.Flags().Changed("after") {
 				bodyMap["afterSeq"] = after
 			}
@@ -466,8 +475,6 @@ the filters, so "what did the agent say last?" is:
 	return cmd
 }
 
-// canonicalEventTypes maps case-insensitive --type values to their exact
-// event type names and rejects unknown ones with the list of valid names.
 func canonicalEventTypes(values []string) ([]string, error) {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
@@ -485,9 +492,6 @@ func canonicalEventTypes(values []string) ([]string, error) {
 
 const eventsTailPageSize = 500
 
-// fetchEventsTail reads the stream to its latest sequence in pages and keeps
-// the last n matching events. The response keeps the list shape so json
-// output is the same as an untailed page.
 func fetchEventsTail(ctx context.Context, c *client.Client, path string, after int64, eventTypes []string, n int) (any, error) {
 	var last map[string]any
 	var kept []any
@@ -520,7 +524,6 @@ func fetchEventsTail(ctx context.Context, c *client.Client, path string, after i
 	if kept == nil {
 		kept = []any{}
 	}
-	// The envelope describes the caller's request, not the last page read.
 	last["afterSeq"] = after
 	last["events"] = kept
 	return last, nil
@@ -537,6 +540,29 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			c := newClientFromCmd(cmd)
+			osc := newTerminalOSC(cmd.ErrOrStderr())
+			isSessionFollow := strings.HasSuffix(basePath, "/sessions")
+			canResume := !hasSensitiveResumeFlags(cmd)
+			reportFollowResume := func(seq int64) {
+				if !canResume {
+					return
+				}
+				subcmd := cliTaskCommand
+				if isSessionFollow {
+					subcmd = "session"
+				}
+				argv := []string{resumeProgramName(), subcmd, "follow", args[0]}
+				if seq > 0 {
+					argv = append(argv, "--after", strconv.FormatInt(seq, 10))
+				}
+				for _, typ := range eventTypes {
+					if strings.TrimSpace(typ) != "" {
+						argv = append(argv, "--type", strings.TrimSpace(typ))
+					}
+				}
+				argv = appendSafeGlobalResumeFlags(cmd, argv)
+				osc.ReportResume(argv)
+			}
 			query := map[string]string{queryAfter: strconv.FormatInt(after, 10)}
 			path := basePath + "/" + url.PathEscape(args[0]) + "/stream"
 			body, err := c.Stream(ctx, appendRepeatedTypes(path, query, eventTypes), nil)
@@ -544,8 +570,18 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 				return err
 			}
 			defer body.Close() //nolint:errcheck
+			reportFollowResume(after)
+			defer osc.ClearResume()
+			osc.ReportStatus(oscStatusReport{
+				State: oscStateWorking,
+				Title: args[0],
+				Msg:   "Following events",
+			})
 			reader := client.NewSSEReader(body)
 			lastSeq := after
+			finalState := ""
+			finalMsg := ""
+			streamCompleted := false
 			for {
 				evt, ok := reader.Next()
 				if !ok {
@@ -558,31 +594,119 @@ func newExecutionFollowCmd(use, short, basePath string) *cobra.Command {
 					}
 					if seq := int64Field(data, "seq"); seq > lastSeq {
 						lastSeq = seq
+						reportFollowResume(lastSeq)
 					}
+					evtType := anyString(data["type"])
+					summary := anyString(data["summary"])
 					_, _ = fmt.Fprintf(
 						cmd.OutOrStdout(),
 						"%d\t%s\t%s\t%s\n",
 						lastSeq,
-						anyString(data["type"]),
+						evtType,
 						anyString(data["severity"]),
-						anyString(data["summary"]),
+						summary,
 					)
+					if state, msg := handleFollowEventOSC(osc, args[0], evtType, summary, isSessionFollow); state != "" {
+						finalState, finalMsg = state, msg
+					}
 				}
 				if evt.Event == "stream_complete" {
+					streamCompleted = true
+					lastSeq, finalState, finalMsg = applyFollowStreamComplete(evt.Data, lastSeq, finalState, finalMsg)
 					fmt.Fprintln(cmd.OutOrStdout(), "stream complete") //nolint:errcheck
 					break
 				}
 			}
 			if ctx.Err() != nil {
+				osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: args[0]})
 				fmt.Fprintf(cmd.ErrOrStderr(), "Resume with --after %d\n", lastSeq) //nolint:errcheck
 				return nil
 			}
-			return reader.Err()
+			if err := reader.Err(); err != nil {
+				osc.ReportStatus(oscStatusReport{State: oscStateError, Title: args[0], Msg: err.Error()})
+				return err
+			}
+			if finalState != "" {
+				osc.ReportStatus(oscStatusReport{State: finalState, Title: args[0], Msg: finalMsg})
+			} else if streamCompleted {
+				osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: args[0], Msg: "Stream complete"})
+			}
+			return nil
 		},
 	}
 	cmd.Flags().Int64Var(&after, "after", 0, "Resume after this sequence")
 	cmd.Flags().StringArrayVar(&eventTypes, "type", nil, "Filter by event type (repeatable)")
 	return cmd
+}
+
+func handleFollowEventOSC(osc *terminalOSC, title, evtType, summary string, isSessionFollow bool) (string, string) {
+	switch evtType {
+	case events.ExecutionEventTypeTaskCreated, events.ExecutionEventTypeTaskStarted:
+		if isSessionFollow {
+			osc.ReportStatus(oscStatusReport{
+				State: oscStateWorking,
+				Title: title,
+				Msg:   firstNonEmpty(summary, evtType),
+			})
+		}
+	case events.ExecutionEventTypeApprovalRequested:
+		osc.ReportStatus(oscStatusReport{
+			State: oscStateBlocked,
+			Kind:  oscBlockedPermission,
+			Title: title,
+			Msg:   firstNonEmpty(summary, "Approval requested"),
+		})
+	case events.ExecutionEventTypeApprovalApproved,
+		events.ExecutionEventTypeApprovalDeclined,
+		events.ExecutionEventTypeApprovalExpired,
+		events.ExecutionEventTypeApprovalCancelled:
+		osc.ReportStatus(oscStatusReport{
+			State: oscStateWorking,
+			Title: title,
+			Msg:   summary,
+		})
+	case events.ExecutionEventTypeTaskSucceeded:
+		msg := firstNonEmpty(summary, "Task succeeded")
+		if isSessionFollow {
+			osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: title, Msg: msg})
+			return "", ""
+		}
+		return oscStateDone, msg
+	case events.ExecutionEventTypeTaskFailed, events.ExecutionEventTypeTaskCancelled:
+		msg := firstNonEmpty(summary, evtType)
+		if isSessionFollow {
+			osc.ReportStatus(oscStatusReport{State: oscStateError, Title: title, Msg: msg})
+			return "", ""
+		}
+		return oscStateError, msg
+	}
+	return "", ""
+}
+
+func applyFollowStreamComplete(raw string, lastSeq int64, finalState, finalMsg string) (int64, string, string) {
+	var complete struct {
+		LastSeq int64  `json:"lastSeq"`
+		Type    string `json:"type"`
+	}
+	if json.Unmarshal([]byte(raw), &complete) != nil {
+		return lastSeq, finalState, finalMsg
+	}
+	if complete.LastSeq > lastSeq {
+		lastSeq = complete.LastSeq
+	}
+	switch complete.Type {
+	case events.ExecutionEventTypeTaskSucceeded:
+		finalState = oscStateDone
+		if finalMsg == "" {
+			finalMsg = "Task succeeded"
+		}
+	case events.ExecutionEventTypeTaskFailed, events.ExecutionEventTypeTaskCancelled, "TaskDeleted", "SessionDeleted":
+		finalState = oscStateError
+		if finalMsg == "" {
+			finalMsg = complete.Type
+		}
+	}
+	return lastSeq, finalState, finalMsg
 }
 
 func appendRepeatedTypes(path string, query map[string]string, eventTypes []string) string {
@@ -618,16 +742,10 @@ func printExecutionEventsTable(cmd *cobra.Command, value any, includeTask, wide 
 		fmt.Fprintln(cmd.OutOrStdout(), "No events found.") //nolint:errcheck
 		return nil
 	}
-	// Reserve the width of the other columns so the summary column is the
-	// only one cut and every event stays on one line.
 	headers := []string{columnSeq, columnType, columnSeverity}
 	if !includeTask {
 		headers = []string{columnSeq, "TASK", "TASKSEQ", columnType, columnSeverity}
 	}
-	// The task column is capped from the terminal budget too, so one long
-	// Task name cannot push a row past the terminal on its own: whatever the
-	// other fixed columns leave, minus the summary minimum, goes to the task
-	// column, within [8, 32] runes.
 	taskCap := eventTaskColumnMaxWidth
 	if !includeTask && !wide {
 		otherRows := make([][]string, 0, len(items))
@@ -655,9 +773,6 @@ func printExecutionEventsTable(cmd *cobra.Command, value any, includeTask, wide 
 		}
 	}
 	summaryWidth := max(terminalWidth()-fixedColumnsWidth(headers, fixedRows), eventSummaryMinWidth)
-	// A model message carries what the agent said in contentText; its
-	// summary is often just "model returned message". Show the content when
-	// there is any, cut to the terminal unless --wide.
 	summary := func(event map[string]any) string {
 		text := firstNonEmpty(anyString(event["contentText"]), anyString(event["summary"]))
 		if wide {
@@ -718,14 +833,10 @@ func printTraceSummary(cmd *cobra.Command, value any) error {
 
 const approvalArgsMinWidth = 24
 
-// printApprovalsTable shows what each request asks for: the tool, its
-// arguments cut to the terminal width, and the time left on a pending
-// request. --wide adds severity, the risk summary, and the decision.
 func printApprovalsTable(cmd *cobra.Command, value any, wide bool, now time.Time) error {
 	return renderApprovalsTable(cmd.OutOrStdout(), value, wide, now)
 }
 
-// renderApprovalsTable writes the approvals table to out.
 func renderApprovalsTable(out io.Writer, value any, wide bool, now time.Time) error {
 	m, _ := value.(map[string]any)
 	items := anySliceToMaps(m["approvals"])
@@ -785,8 +896,6 @@ func renderApprovalsTable(out io.Writer, value any, wide bool, now time.Time) er
 	return w.Flush()
 }
 
-// approvalTool is the tool a request wants to run, or its action when the
-// request is not for a tool.
 func approvalTool(item map[string]any) string {
 	return dash(firstString(item, "targetTool", "action"))
 }

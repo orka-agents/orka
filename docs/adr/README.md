@@ -59,10 +59,10 @@ not do with a running agent's memory. See
 | --- | --- | --- |
 | [0024](0024-acp-execution-workspace-runtime-pools.md) | Workspace-provider-backed ACP RuntimePools | Accepted |
 | [0025](0025-substrate-backed-runtime-pools.md) | Substrate-backed pools, without suspension | Accepted |
-| [0026](0026-acp-class-backed-execution-workspaces.md) | Class-backed execution workspaces | Accepted |
-| [0027](0027-substrate-data-only-suspension.md) | Substrate data-only cold suspension and resume | Accepted |
+| [0026](0026-acp-class-backed-execution-workspaces.md) | Class-backed execution workspaces | Accepted, amended by 0055 and 0057 |
+| [0027](0027-substrate-data-only-suspension.md) | Substrate data-only cold suspension and resume | Accepted, amended by 0055 and 0057 |
 | [0028](0028-agent-sandbox-pvc-cold-resume.md) | Agent Sandbox PVC-backed cold suspension and resume | Accepted |
-| [0029](0029-acp-workspace-retention.md) | Bounded retention for ACP execution workspaces | Accepted |
+| [0029](0029-acp-workspace-retention.md) | Bounded retention for ACP execution workspaces | Accepted, amended by 0055 and 0057 |
 | [0031](0031-native-substrate-checkpoints.md) | Native upstream Tags, cold restore, and checkpoint ownership | Accepted, partly superseded by 0049 |
 | [0030](0030-substrate-full-memory-restore-gate.md) | The security gate before full-memory restore is ever allowed | Accepted |
 | [0049](0049-agent-substrate-v1.md) | Move to Agent Substrate v1.0.0: Orka-issued Actor credentials, router-only ingress, allowlisted egress | Accepted |
@@ -70,6 +70,8 @@ not do with a running agent's memory. See
 | [0044](0044-operator-workspace-access.md) | Audited, taint-on-write operator exec and copy into ACP workspaces | Accepted |
 | [0045](0045-substrate-egress-credential-injection.md) | Inject the provider-proxy token and MCP upstream credentials at the Substrate egress gateway | Accepted |
 | [0046](0046-substrate-upgrade-and-eviction.md) | Survive Substrate 1.x upgrades and worker eviction: digest-pinned image follow, eviction drain and suspension | Accepted |
+| [0055](0055-substrate-warm-detach-window.md) | Keep a detached Substrate workspace warm before suspending it | Accepted, amended by 0057 |
+| [0057](0057-substrate-continuation-latency.md) | Start a workspace runtime before its attachment settles, with operator-configured default warm windows | Accepted |
 
 ### The Substrate control plane
 
@@ -118,11 +120,13 @@ How Orka accepts work from and returns work to external systems exactly once. Se
 | [0039](0039-agent-identities.md) | Give Agents an external identity, starting with Microsoft Entra | Proposed |
 | [0040](0040-forwarded-cli-requests.md) | Let command-line clients reach services through forwarding Tools, starting with the Azure CLI | Proposed |
 | [0042](0042-signed-durable-task-webhooks.md) | Sign Task webhooks and deliver them from durable Task status | Accepted, partly superseded by 0054 |
-| [0043](0043-control-plane-mcp-server.md) | Serve a control-plane MCP server by replaying REST routes | Accepted |
+| [0043](0043-control-plane-mcp-server.md) | Serve a control-plane MCP server by replaying REST routes | Accepted, partly superseded by 0055 |
 | [0048](0048-agent-runtime-ceilings.md) | Agent runtime ceilings bound what Tasks may request | Accepted |
 | [0051](0051-offline-memory-consolidation.md) | Consolidate memory offline into reviewed proposals | Accepted, landing in stages |
 | [0053](0053-approval-webhook-events.md) | Opt-in signed approval webhook events from durable approval transitions | Accepted, partly superseded by 0054 |
 | [0054](0054-task-webhook-delivery-workers.md) | Deliver Task webhooks from a worker pool, not the Task reconcile | Accepted |
+| [0055](0055-mcp-oauth-protected-resource-metadata.md) | Serve OAuth protected-resource metadata for the MCP server | Accepted |
+| [0058](0058-keyless-azure-openai-providers.md) | Keyless Azure OpenAI Providers authenticate in the controller | Accepted |
 
 ### Agent hosts and the Agent Host Protocol
 
@@ -131,6 +135,7 @@ and serving the Agent Host Protocol from Orka itself.
 
 | # | Decision | Status |
 | --- | --- | --- |
+| [0034](0034-agent-host-protocol-api.md) | Serve the Agent Host Protocol as an Orka client API | Proposed |
 | [0035](0035-agent-hosts.md) | Run per-user agent hosts as Orka-owned Pods, relay first | Proposed |
 | [0036](0036-agent-hosts-from-connections.md) | Provision agent hosts from GitHub Connections | Proposed |
 | [0037](0037-github-sign-in.md) | Sign people in with GitHub | Proposed |
@@ -142,6 +147,32 @@ How monitors review and repair pull requests.
 | # | Decision | Status |
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
+| [0071](0071-repository-monitor-review-requesters.md) | Gate repository monitor review requests on code owners or named teams | Accepted |
+
+### Repository security scans
+
+How security scans decide which findings report the same bug.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0072](0072-security-finding-sink-identity.md) | Keep security findings with different sinks separate | Accepted |
+
+### Code comments
+
+Why the code carries no comments, and the decisions recovered from the comments it used to
+carry. Each cleanup round adds catalog records.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0062](0062-code-carries-no-comments.md) | Code carries no comments; decisions live in ADRs | Accepted |
+| [0063](0063-code-comment-decisions-round-1.md) | Decisions recovered from code comments, round 1 | Accepted |
+| [0064](0064-code-comment-decisions-controller.md) | Decisions recovered from code comments: the controllers | Accepted |
+| [0065](0065-code-comment-decisions-api.md) | Decisions recovered from code comments: the API server | Accepted |
+| [0066](0066-code-comment-decisions-acp-runtime.md) | Decisions recovered from code comments: the ACP runtime and agent hosts | Accepted |
+| [0067](0067-code-comment-decisions-storage.md) | Decisions recovered from code comments: storage | Accepted |
+| [0068](0068-code-comment-decisions-platform-packages.md) | Decisions recovered from code comments: the other platform packages | Accepted |
+| [0069](0069-code-comment-decisions-commands-scripts-tests.md) | Decisions recovered from code comments: commands, scripts, and tests | Accepted |
+| [0070](0070-code-comment-decisions-ui.md) | Decisions recovered from code comments: the UI | Accepted |
 
 ## Writing a new one
 

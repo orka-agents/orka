@@ -272,8 +272,6 @@ func TestSQLiteMigrationRollsBackOptionalDriftAtEveryTransition(t *testing.T) {
 				steps := schemaMigrations()
 				steps[index].sql += ";" + test.change
 				if index+1 < len(steps) && test.restore != "" {
-					// A final-layout-only check would miss an intermediate change
-					// that the following step undoes, including deleted data.
 					steps[index+1].sql += ";" + test.restore
 				}
 				require.ErrorContains(t, runSchemaMigrations(t.Context(), conn, schema149, optional, steps), "unexpected layout")

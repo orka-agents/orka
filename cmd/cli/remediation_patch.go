@@ -12,9 +12,6 @@ import (
 
 var errRemediationPatch = errors.New("candidate response is not a valid bounded Git or unified patch")
 
-// The worker's changed-line reader uses this unified-hunk grammar. Downloads
-// additionally account for every body line: extracting a range is not enough to
-// distinguish an actual patch from a partial diff or an error response.
 var remediationHunkHeader = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(?:[ \t].*)?$`)
 var remediationIndexHeader = regexp.MustCompile(`^([0-9a-f]{4,64})\.\.([0-9a-f]{4,64})(?: ([0-7]{6}))?$`)
 
@@ -214,8 +211,6 @@ func (m *remediationPatchMetadata) matchesGitHeader(header string) bool {
 		newPath, ok := remediationWholeDiffPath(rest[1:])
 		return ok && remediationSameGitPath(oldPath, newPath)
 	}
-	// For a non-renaming canonical Git header the two unquoted names differ
-	// only in their equal-length a/ and b/ prefixes (or have no prefixes).
 	middle := len(header) / 2
 	if len(header)%2 != 1 || header[middle] != ' ' {
 		return false

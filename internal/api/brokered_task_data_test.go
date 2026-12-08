@@ -26,13 +26,12 @@ import (
 	"github.com/orka-agents/orka/internal/tools"
 )
 
-// The Task/ancestry unit tests isolate their own policy checks. The broker
-// regressions below exercise the real prompt guard and Kubernetes control store.
 func allowBrokeredTaskData(ctx context.Context, access func(context.Context) error) error {
 	return access(ctx)
 }
 
 func TestBrokeredDataRejectsAttemptSettledBeforeAccess(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []tools.Tool{tools.NewSendMessageTool(), tools.NewCheckMessagesTool(), tools.NewSearchTranscriptTool()} {
 		t.Run(tool.Name(), func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tool)
@@ -54,11 +53,10 @@ func TestBrokeredDataRejectsAttemptSettledBeforeAccess(t *testing.T) {
 }
 
 func TestBrokeredDataSerializesWithPromptSettlement(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []tools.Tool{tools.NewSendMessageTool(), tools.NewCheckMessagesTool(), tools.NewSearchTranscriptTool()} {
 		t.Run(tool.Name(), func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tool)
-			// A separate store instance proves this uses the durable Lease,
-			// rather than only the original store's in-process semaphore.
 			other, err := storekube.NewComposite(fixture.kube, "orka-system", fixture.data, storekube.WithAPIReader(fixture.kube))
 			require.NoError(t, err)
 			attempts := 0
@@ -73,7 +71,6 @@ func TestBrokeredDataSerializesWithPromptSettlement(t *testing.T) {
 			fixture.probe.beforeTransaction = func(ctx context.Context) error {
 				bounded, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 				defer cancel()
-				// Authorization must still leave the SQLite writer available.
 				require.NoError(t, fixture.data.SaveResult(bounded, fixture.task.Namespace, "unrelated", []byte("progress")))
 				return checkSettlementBlocked(ctx)
 			}
@@ -92,6 +89,7 @@ func TestBrokeredDataSerializesWithPromptSettlement(t *testing.T) {
 }
 
 func TestBrokeredDataRechecksImmutableAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"session generation", "runtime instance", "Task identity", "epoch takeover", "tool policy", "missing epoch guard"} {
 		t.Run(change, func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tools.NewSearchTranscriptTool())

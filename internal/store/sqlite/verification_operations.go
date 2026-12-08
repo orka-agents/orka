@@ -65,8 +65,6 @@ func verificationOutcomeError(code string) error {
 }
 
 func writeVerificationOperation[T any](ctx context.Context, s *Store, method string, body func(context.Context) (T, error)) (T, error) {
-	// Evidence refusals can intentionally record tampering. Keep their domain
-	// outcome with the commit so envelope replay neither drops nor repeats it.
 	result, err := writeOperation(ctx, s, method, nil, func(ctx context.Context) (verificationOperationResult[T], error) {
 		value, err := body(ctx)
 		code, known := verificationErrorCode(err)

@@ -23,15 +23,12 @@ func finishValidationPreparation(runErr error, stderr io.Writer, termination fun
 	terminationErr := termination(record)
 	n, stderrErr := stderr.Write(record)
 	if terminationErr != nil || stderrErr != nil || n != len(record) {
-		// Never replace the primary failure or print a sink's arbitrary error.
 		_, _ = io.WriteString(stderr, preparationDiagnosticDeliveryFailed)
 	}
 	return errValidationPreparation
 }
 
 func writePreparationTermination(record []byte) error {
-	// Only this container's PID1 may write its existing Kubernetes termination
-	// mount. Host invocation cannot create or overwrite an unrelated file.
 	if os.Getpid() != 1 || len(record) == 0 || len(record) > pv.MaxPreparationDiagnosticBytes {
 		return errPreparationDiagnosticWrite
 	}

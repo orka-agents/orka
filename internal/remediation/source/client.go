@@ -1,6 +1,3 @@
-// Package source selects public GitHub revisions and reads bounded, verified
-// source over anonymous HTTP without running it or materializing a checkout.
-// It does not accept credentials or private sources.
 package source
 
 import (
@@ -35,8 +32,6 @@ var (
 	errSourceReplyLimit = errors.New("GitHub reply exceeds the response limit")
 )
 
-// Repository is public repository metadata confirmed by the anonymous API.
-// Archived repositories remain selectable; Archived is not an admission rule.
 type Repository struct {
 	URL           string `json:"url"`
 	Owner         string `json:"owner"`
@@ -45,7 +40,6 @@ type Repository struct {
 	Archived      bool   `json:"archived"`
 }
 
-// Target freezes a selected ref to full, lowercase Git object identities.
 type Target struct {
 	Repository Repository `json:"repository"`
 	Ref        string     `json:"ref"`
@@ -53,19 +47,11 @@ type Target struct {
 	Tree       string     `json:"tree"`
 }
 
-// Client uses anonymous HTTPS against GitHub by default. APIBaseURL may instead
-// name an explicit loopback HTTP(S) test server. HTTPClient may supply a standard
-// *http.Transport (for example httptest.Server.Client's TLS roots); cookies,
-// proxies, client certificates, and redirects are disabled on a private clone.
-// Resolution has a 20-second deadline and a 1-MiB limit per JSON reply.
 type Client struct {
 	HTTPClient *http.Client
 	APIBaseURL string
 }
 
-// Resolve accepts only https://github.com/owner/repository[.git]. An explicitly
-// empty ref selects the confirmed default branch. Other refs are never replaced
-// by a default, a release guess, or a version-range interpretation.
 func (c Client) Resolve(ctx context.Context, repositoryURL, ref string) (Target, error) {
 	if err := ctx.Err(); err != nil {
 		return Target{}, err
@@ -200,8 +186,6 @@ type repositoryReply struct {
 }
 
 func (reply repositoryReply) repository(requested Repository) (Repository, error) {
-	// Both signals must be present and agree. A missing boolean must not become
-	// a successful public-source authorization through Go's zero value.
 	if reply.Private == nil || *reply.Private || reply.Visibility != "public" {
 		return Repository{}, errors.New("GitHub did not confirm a PUBLIC, nonprivate repository")
 	}
@@ -391,7 +375,6 @@ func jsonValue(decoder *json.Decoder, depth int) bool {
 			if !ok || strings.ContainsFunc(name, func(char rune) bool { return char > 127 }) {
 				return false
 			}
-			// encoding/json also accepts case-insensitive struct field matches.
 			name = strings.ToLower(name)
 			if seen[name] {
 				return false

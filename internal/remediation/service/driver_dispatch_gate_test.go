@@ -15,8 +15,6 @@ import (
 	"github.com/orka-agents/orka/internal/remediation/contract"
 )
 
-// The gate hides only replacement dispatch candidates. Gets and writes remain
-// untouched so an old driver can still expose a broken UID fence.
 type recreatedRunDispatchGate struct {
 	client.Reader
 	mu  sync.Mutex
@@ -129,8 +127,6 @@ func TestServiceFixtureRejectsStaleRecreatedStateWrite(t *testing.T) {
 	fresh, err := fixture.service.load(t.Context(), request.RequestID)
 	require.NoError(t, err)
 	require.NotEqual(t, old.object.UID, fresh.object.UID)
-	// Per-object fake resource versions restart at creation and let this stale
-	// update restore the deleted UID, which the API server would reject.
 	ctx := bindRunIdentity(t.Context(), runIdentity{namespace: "private", id: request.RequestID, uid: old.object.UID})
 	require.ErrorIs(t, fixture.service.save(ctx, old), contract.ErrConflict)
 	after, err := fixture.service.load(t.Context(), request.RequestID)

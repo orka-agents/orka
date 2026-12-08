@@ -37,7 +37,7 @@ func (m OperationMetadata) validateFor(operation Operation) error {
 			return invalidRequest("workspace operation requires exactly one Task identity", nil)
 		}
 	case OperationPublicationPreflight, OperationPublicationPrepare, OperationPublicationPublish,
-		OperationPublicationVerify, OperationPublicationReclaim, OperationPullRequestReconcile:
+		OperationPublicationVerify, OperationPublicationReclaim, OperationPullRequestReconcile, OperationBranchRebase:
 		if m.PublicationID == "" || m.TaskID != "" {
 			return invalidRequest("publication operation requires exactly one Publication identity", nil)
 		}
@@ -65,7 +65,7 @@ func validateCredentialReference(reference *CredentialReference, expected Creden
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference kind is invalid for this operation", 400, false, nil)
 	}
 	switch reference.Role {
-	case "", CredentialRoleSourceRead, CredentialRoleTargetRead, CredentialRoleTargetWrite, CredentialRoleForge:
+	case "", CredentialRoleSourceRead, CredentialRoleTargetRead, CredentialRoleTargetWrite, CredentialRoleForge, CredentialRoleCommitSign:
 	default:
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference role is invalid", 400, false, nil)
 	}
@@ -133,8 +133,6 @@ func validateSourceRef(ref string) error {
 	return validateBranchRef(ref)
 }
 
-// CanonicalWorkspaceSourceRef validates a workspace source selector while
-// preserving bare names for repository-aware branch/tag disambiguation.
 func CanonicalWorkspaceSourceRef(ref string) (string, error) {
 	if validateObjectID(ref) == nil {
 		return ref, nil
@@ -212,6 +210,10 @@ func validateObjectID(value string) error {
 		return invalidRequest("Git object ID is invalid", err)
 	}
 	return nil
+}
+
+func isRootGitmodulesPath(value string) bool {
+	return value == ".gitmodules"
 }
 
 func validateWorkspacePath(value string, maxBytes int) error {

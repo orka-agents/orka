@@ -18,10 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// priorReleaseStore stores the sealed writes of a storage client without the
-// client's write envelope, as the earlier releases whose layout a fixture
-// loads stored them. Those releases wrote without envelopes, and the store
-// refuses an envelope for a layout it cannot serve.
 type priorReleaseStore struct{ *Store }
 
 func (s priorReleaseStore) CreateSealedAgentExecutionSnapshot(_ context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
@@ -40,8 +36,6 @@ func (s priorReleaseStore) StageSealedNativeSessionImport(
 	return s.Store.StageSealedNativeSessionImport(context.Background(), request)
 }
 
-// priorReleaseFence is the fence the client puts on the envelopes that
-// priorReleaseStore drops.
 type priorReleaseFence struct{}
 
 func (priorReleaseFence) WriteFence(context.Context, string) (string, storagev1.ControllerEpochFence, error) {
@@ -53,8 +47,6 @@ func loadPriorSchemaFixture(t *testing.T) string {
 	path, db := historicalSchemaDB(t, "abd2c040")
 	seedMigrationRecords(t, db, path)
 	s := NewStore(db, path)
-	// The storage client seals with the record formats earlier releases used;
-	// the pre-metadata layout has no bootstrap history to complete.
 	prior := priorReleaseStore{Store: s}
 	c, err := storageclient.New(storageclient.Options{State: prior, Artifacts: prior, Embedded: prior, Fences: priorReleaseFence{}})
 	require.NoError(t, err)
@@ -64,8 +56,6 @@ func loadPriorSchemaFixture(t *testing.T) string {
 		TaskUID: "fixture-task-uid", Digest: store.CanonicalAgentExecutionSnapshotDigest(body), SchemaVersion: 1, Body: body,
 	}))
 	require.NoError(t, c.PutConnectorCredential(t.Context(), testCredentialRef(), store.ConnectorCredential{AccessToken: "fixture-token-not-a-credential"}))
-	// Written through SQL that the historical layout accepts: the current
-	// store's statements only fit the current layout.
 	_, err = db.Exec(`INSERT INTO artifacts(namespace, task_name, filename, content_type, size, data) VALUES('fixture', 'task', 'proof.txt', 'text/plain', 17, ?)`,
 		[]byte("retained artifact"))
 	require.NoError(t, err)
@@ -75,8 +65,6 @@ func loadPriorSchemaFixture(t *testing.T) string {
 	return path
 }
 
-// Capture every application/control/artifact table, not just records selected
-// for round-trip assertions. No plaintext from encrypted rows is emitted.
 func applicationRows(t *testing.T, db *sql.DB) map[string][]string {
 	t.Helper()
 	rows, err := db.Query(`SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name <> 'store_dataset' ORDER BY name`)
@@ -115,14 +103,12 @@ func applicationRows(t *testing.T, db *sql.DB) map[string][]string {
 }
 
 func TestDatasetAdoptsPinnedPopulatedSchemaWithoutDataLoss(t *testing.T) {
+	t.Parallel()
 	path := loadPriorSchemaFixture(t)
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	before := applicationRows(t, raw)
 	require.NoError(t, raw.Close())
-	// The upgrade drops the empty harness v1 tables, adds an empty operation
-	// receipt table and gives existing results and artifacts the write stamp
-	// (0, 0); every other value is unchanged.
 	for _, retired := range []string{"harness_v1_attempts", "runtime_sessions"} {
 		require.Contains(t, before, retired)
 		require.Empty(t, before[retired])
@@ -131,6 +117,8 @@ func TestDatasetAdoptsPinnedPopulatedSchemaWithoutDataLoss(t *testing.T) {
 	require.NotContains(t, before, "operation_receipts")
 	before["operation_receipts"] = nil
 	before = runTableApplicationRows(consolidatedApplicationRows(t, stampedApplicationRows(t, before)))
+	addAHPTables(t, before)
+	addSignInTables(t, before)
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
@@ -173,6 +161,7 @@ func TestDatasetAdoptsPinnedPopulatedSchemaWithoutDataLoss(t *testing.T) {
 }
 
 func TestDatasetFreshAndInterruptedBootstrap(t *testing.T) {
+	t.Parallel()
 	for _, existingFile := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absent", true: "zero-byte"}[existingFile], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "store.db")
@@ -207,9 +196,6 @@ func TestDatasetFreshAndInterruptedBootstrap(t *testing.T) {
 	}
 }
 
-// immutable=1 reads only the main database, without replaying or checkpointing
-// its WAL. This proves metadata has crossed the startup synchronization boundary
-// while the production store is still open, rather than on graceful close.
 func requireCheckpointedDataset(t *testing.T, path, id string, complete bool) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path+"?immutable=1")
@@ -225,6 +211,7 @@ func requireCheckpointedDataset(t *testing.T, path, id string, complete bool) {
 }
 
 func TestDatasetMetadataSynchronizedBeforeStartupReturns(t *testing.T) {
+	t.Parallel()
 	for _, adopted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "fresh", true: "adopted"}[adopted], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "store.db")
@@ -249,6 +236,7 @@ func TestDatasetMetadataSynchronizedBeforeStartupReturns(t *testing.T) {
 }
 
 func TestDatasetCompletionCheckpointBusyFailsClosedAndRetries(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	info, err := s.DatasetInfo()
 	require.NoError(t, err)
@@ -264,19 +252,16 @@ func TestDatasetCompletionCheckpointBusyFailsClosedAndRetries(t *testing.T) {
 	require.Zero(t, complete)
 	_, err = s.db.Exec(`PRAGMA busy_timeout=20`)
 	require.NoError(t, err)
-	// Startup closes the store when completion fails, so consumers never
-	// receive a store whose bootstrap history is not synchronized.
 	_, err = activateSnapshotKey(t, s, testSnapshotKey)
 	require.ErrorContains(t, err, "checkpoint incomplete")
 	requireCheckpointedDataset(t, s.dbPath, info.ID, false)
 	require.NoError(t, tx.Rollback())
-	// The first completion transaction committed. A retry must synchronize even
-	// when its read already observes bootstrap_complete=1.
 	activateTestKey(t, s)
 	requireCheckpointedDataset(t, s.dbPath, info.ID, true)
 }
 
 func TestDatasetUnbootstrappedDataRequiresExistingKey(t *testing.T) {
+	t.Parallel()
 	for name, statement := range map[string]string{
 		"application":         `INSERT INTO results(namespace,task_name,data) VALUES('ns','task',X'01')`,
 		"control":             `INSERT INTO task_job_revocations(namespace,task_uid,job_uid) VALUES('ns','task','job')`,
@@ -295,6 +280,7 @@ func TestDatasetUnbootstrappedDataRequiresExistingKey(t *testing.T) {
 }
 
 func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
+	t.Parallel()
 	for name, statement := range map[string]string{
 		"newer":                         fmt.Sprintf(`PRAGMA user_version=%d`, SchemaVersion+1),
 		"version 1":                     `PRAGMA user_version=1`,
@@ -303,6 +289,9 @@ func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
 		"version 4":                     `PRAGMA user_version=4`,
 		"version 5":                     `PRAGMA user_version=5`,
 		"version 6":                     `PRAGMA user_version=6`,
+		"version 7":                     `PRAGMA user_version=7`,
+		"version 8":                     `PRAGMA user_version=8`,
+		"version 9":                     `PRAGMA user_version=9`,
 		"unknown":                       `PRAGMA user_version=2147483647`,
 		"negative":                      `PRAGMA user_version=-1`,
 		"version reset":                 `PRAGMA user_version=0`,
@@ -351,6 +340,7 @@ func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
 }
 
 func TestDatasetRejectsCorruptFileWithoutReplacement(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 	data := []byte("this is not a SQLite database")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
@@ -363,6 +353,7 @@ func TestDatasetRejectsCorruptFileWithoutReplacement(t *testing.T) {
 }
 
 func TestDatasetFreshnessUsesTableTypeNotSQLFormatting(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	replaceSchemaObject(t, s.db, "results", "CREATE TABLE results (", "create\n table \"results\"(")
 	require.NoError(t, s.SaveResult(t.Context(), "ns", "task", []byte("retained")))
@@ -372,6 +363,7 @@ func TestDatasetFreshnessUsesTableTypeNotSQLFormatting(t *testing.T) {
 }
 
 func TestDatasetAdoptedEmptyLayoutStillRequiresExistingKey(t *testing.T) {
+	t.Parallel()
 	path := loadPriorSchemaFixture(t)
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)

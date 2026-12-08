@@ -21,6 +21,7 @@ import (
 )
 
 func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	task.Status.Phase = corev1alpha1.TaskPhaseRunning
 	task.Status.JobName, task.Status.JobUID = "failed-job", "failed-job-uid"
@@ -45,7 +46,6 @@ func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
 		Namespace: task.Namespace, TaskUID: string(task.UID), JobUID: string(oldJob.UID),
 	}), store.ErrTaskJobRevoked)
 
-	// A new reconciler has only persisted Task state, as after a restart.
 	restarted := &TaskReconciler{Client: r.Client, APIReader: r.Client, Scheme: r.Scheme, JobBuilder: r.JobBuilder,
 		Recorder: r.Recorder, ResultStore: r.ResultStore, ExecutionEventStore: r.ExecutionEventStore, Mode: executionmode.HarnessV2}
 	for _, reconciler := range []*TaskReconciler{r, restarted} {
@@ -69,8 +69,6 @@ func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
 		}
 	}
 
-	// Move only the test clock anchor into the past; no sleeping is needed to
-	// prove that an expired retry deadline admits exactly the next attempt.
 	meta.FindStatusCondition(current.Status.Conditions, ConditionTypeJobCreated).LastTransitionTime = metav1.NewTime(time.Now().Add(-31 * time.Second))
 	require.NoError(t, r.Status().Update(t.Context(), current))
 	_, err = restarted.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
@@ -86,6 +84,7 @@ func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
 }
 
 func TestRetryTaskBackoffUsesLatestTaskBeforeJobCreation(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	r := newUnitReconciler(newTestScheme(), task)
 	r.APIReader = r.Client
@@ -105,6 +104,7 @@ func TestRetryTaskBackoffUsesLatestTaskBeforeJobCreation(t *testing.T) {
 }
 
 func TestRetryTaskBackoffPreservesCancellationAndDeletion(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"cancelled", "cancellation outcome", "deleted"} {
 		t.Run(terminal, func(t *testing.T) {
 			task := retryPendingTaskFixture(time.Now().UTC())
@@ -142,6 +142,7 @@ func TestRetryTaskBackoffPreservesCancellationAndDeletion(t *testing.T) {
 }
 
 func TestRetryTaskBackoffDoesNotDelayInitialJob(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	task.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending}
 	r := newUnitReconciler(newTestScheme(), task,
@@ -156,6 +157,7 @@ func TestRetryTaskBackoffDoesNotDelayInitialJob(t *testing.T) {
 }
 
 func TestRetryTaskBackoffDeadlineBoundary(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, time.September, 19, 3, 47, 56, 0, time.UTC)
 	r := &TaskReconciler{}
 	task := retryPendingTaskFixture(at)
@@ -166,12 +168,12 @@ func TestRetryTaskBackoffDeadlineBoundary(t *testing.T) {
 	require.Equal(t, time.Nanosecond, r.remainingRetryDelay(task, deadline.Add(-time.Nanosecond)))
 	require.Zero(t, r.remainingRetryDelay(task, deadline))
 	require.Zero(t, r.remainingRetryDelay(task, deadline.Add(time.Nanosecond)))
-	// ACP and harness-v1 attempts own their retry/admission lifecycle.
 	task.Spec.Type = corev1alpha1.TaskTypeAgent
 	require.Zero(t, r.remainingRetryDelay(task, at))
 }
 
 func TestRetryTaskBackoffSurvivesTimestampSerialization(t *testing.T) {
+	t.Parallel()
 	r := &TaskReconciler{}
 	for _, offset := range []time.Duration{0, 817197 * time.Microsecond, time.Second - time.Nanosecond} {
 		for _, delay := range []time.Duration{0, time.Nanosecond, 100 * time.Millisecond, 30 * time.Second} {

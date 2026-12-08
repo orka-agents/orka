@@ -112,9 +112,6 @@ func (b *Backend) ensureScalingAdmission(ctx context.Context, r *run, side strin
 		}
 		return true, nil
 	}
-	// Policy existence/typechecking is not proof of enforcement. The same
-	// authorized management identity must pass bounded positive dry runs and
-	// be denied for both wrong targets and out-of-bound desired replica values.
 	if err := b.probeScalingAdmission(ctx, deployment, maximum); err != nil {
 		return false, err
 	}

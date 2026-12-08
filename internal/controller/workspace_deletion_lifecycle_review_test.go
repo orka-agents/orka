@@ -35,8 +35,6 @@ func preRequestDeletionFixture(t *testing.T) (*externalRuntimePoolFixture, *core
 	if err := f.r.Update(ctx, &pool); err != nil {
 		t.Fatal(err)
 	}
-	// Core can create its private credentials and stop before publishing the
-	// first public workload request. No provider allocation has existed yet.
 	cfg, err := f.r.runtimePoolConfig(&pool)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +93,7 @@ func assertPreRequestResourcesGone(t *testing.T, f *externalRuntimePoolFixture, 
 }
 
 func TestExecutionWorkspacePreRequestDeletionCleansCoreCredentialsWithExactOwnership(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		foreign string
@@ -187,6 +186,7 @@ func TestExecutionWorkspacePreRequestDeletionCleansCoreCredentialsWithExactOwner
 }
 
 func TestWorkspaceMaxLifetimePoolFirstReconcileDeletesAndFinalizesWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, secret, lease := preRequestDeletionFixture(t)
 	w := f.currentWorkspace(t)
@@ -234,10 +234,9 @@ func TestWorkspaceMaxLifetimePoolFirstReconcileDeletesAndFinalizesWorkspace(t *t
 }
 
 func TestDeletedDesiredStateDeletesAndFinalizesWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, secret, lease := preRequestDeletionFixture(t)
-	// Deleting a linked RuntimePool retires the workspace this way without
-	// deleting the object.
 	w := f.currentWorkspace(t)
 	w.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredDeleted
 	w.Spec.Attachment = nil

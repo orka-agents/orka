@@ -35,9 +35,6 @@ func ApplicationResolvedImageID(value string) string {
 	return ""
 }
 
-// ObserveApplication runs only in the independently authenticated observer Pod.
-// The subject's image, container, running instance and target endpoint are read
-// again after observation; a replaced/restarted subject cannot produce success.
 func ObserveApplication(ctx context.Context, input ApplicationWorkerInput, kube kubernetes.Interface, resources dynamic.Interface, marker []byte) (ExecutionEvidence, error) {
 	return ObserveApplicationWithActors(ctx, input, kube, resources, marker, nil, nil)
 }
@@ -370,8 +367,6 @@ func validateApplicationLiveStatus(statuses []corev1.ContainerStatus, identity A
 	return errors.New("application container has no live runtime identity")
 }
 
-// ReadApplicationContainerIdentity is for the trusted observer's own downward-
-// API-fenced Pod only. Subject and build identities must be frozen by the backend.
 func ReadApplicationContainerIdentity(ctx context.Context, kube kubernetes.Interface, target ApplicationTarget, name, uid, containerName string) (ApplicationContainerIdentity, error) {
 	pod, err := kube.CoreV1().Pods(target.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil || pod == nil || string(pod.UID) != uid || pod.DeletionTimestamp != nil {
@@ -429,9 +424,6 @@ func ObserveApplicationAPIWithPolicy(ctx context.Context, resources dynamic.Inte
 	return identity, content, nil
 }
 
-// ApplicationAPIIdentityFromObject reduces an authoritative API response to
-// bounded metadata. For initial evidence callers must supply the Create/Update
-// response itself, not a later GET which may already include reconciliation.
 func ApplicationAPIIdentityFromObject(object *unstructured.Unstructured, namespace string,
 	check ApplicationKubernetesCheck, policy *ApplicationPolicy) (*ApplicationAPIIdentity, error) {
 	if !applicationName(namespace) || !applicationName(check.Name) || !applicationJSONPointer(check.Pointer) ||
@@ -482,9 +474,6 @@ func applicationPointerValue(value any, pointer string) (any, bool) {
 	return value, true
 }
 
-// ObserveApplicationTCP captures an entire bounded EOF-terminated response.
-// A timeout, refused connection, read error or oversized response never proves
-// marker absence. Only marker-match and digest/size metadata leave this function.
 func ObserveApplicationTCP(ctx context.Context, check ApplicationTCPCheck, endpoint ApplicationEndpoint, marker []byte) (*ApplicationTCPIdentity, []byte, error) {
 	if endpoint.ID != check.Target || endpoint.Port != check.Port || net.ParseIP(endpoint.Address) == nil ||
 		len(marker) < 32 || len(marker) > 128 || len(marker) > check.MaxBytes ||

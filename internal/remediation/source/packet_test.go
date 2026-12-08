@@ -122,7 +122,6 @@ func fixturePacketTree(t *testing.T, fixture *packetFixture, parent string, node
 		tree = append(tree, identity...)
 	}
 	identity := fixtureObjectID("tree", tree, identityLength)
-	// Preserve the caller's JSON order, which need not be Git's object order.
 	fixture.replies[fixturePrefix+"/git/trees/"+identity] = apiReply{http.StatusOK, packetJSON(t, map[string]any{
 		"sha": identity, "tree": replies, "truncated": false,
 	})}

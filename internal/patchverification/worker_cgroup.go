@@ -45,9 +45,6 @@ func (e workerCgroupFailure) PreparationIsolationReason() string {
 	}
 }
 
-// CheckWorkerCgroupBounds reads the executing container's kernel controls on
-// every invocation. RLIMIT_NPROC counts the real UID across containers, so it
-// cannot replace this per-container descendant limit or be a safe low ceiling.
 func CheckWorkerCgroupBounds() error {
 	return checkWorkerCgroupBounds(os.ReadFile)
 }

@@ -26,8 +26,6 @@ func openRegular(name string) (*os.File, error) {
 	return file, nil
 }
 
-// Kubernetes projected files are symlinks beneath a trusted read-only mount.
-// Their path is fixed by the caller, never supplied by a plan or repository.
 func openProjected(name string) (*os.File, error) {
 	file, err := os.Open(name)
 	if err != nil {

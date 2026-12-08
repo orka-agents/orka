@@ -24,6 +24,7 @@ import (
 )
 
 func TestUnknownReadSessionDoesNotSkipRuntimeSettlement(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "unknown-read", UID: types.UID("unknown-read-uid")},
 		Spec:       corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: "conversation"}},
@@ -35,9 +36,6 @@ func TestUnknownReadSessionDoesNotSkipRuntimeSettlement(t *testing.T) {
 			RuntimeInstanceID: "runtime-instance", RuntimeSessionSupervisorBootID: "runtime-boot",
 		}},
 	}
-	// A continued read Session may have completed natively just as the
-	// controller lost its result. It is not proven settled/retired merely
-	// because it did not request publication.
 	readErr := errors.New("exact runtime authority read unavailable")
 	dispatcher := &ACPDispatcher{APIReader: &validationRecoveryUnavailableReader{err: readErr}}
 	ready, err := dispatcher.reconcileRecoveredTaskScopedRuntimeSession(context.Background(), task, task.UID, false)
@@ -56,6 +54,7 @@ func (r *validationRecoveryUnavailableReader) Get(context.Context, client.Object
 }
 
 func TestUnknownReadSessionRemainsCleanupPending(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: "task-uid"}, Spec: corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: "conversation"}}, Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateOutcomeUnknown, RuntimeSessionUID: "resident-session", RuntimeSessionGeneration: 1, RuntimeInstanceID: "old-instance", Attempt: 1}}}
 	if taskScopedRuntimeSessionCleanupComplete(task) {
 		t.Fatal("unknown read Session was considered reusable without exact cleanup proof")
@@ -97,10 +96,18 @@ func (s *validationRecoveryStore) GetControllerEpochFence(context.Context, strin
 
 func validationRecoveryFixture(t *testing.T, git bool) (*ACPDispatcher, *corev1alpha1.Task, *validationRecoveryStore, harnessv2.Fence) {
 	t.Helper()
+	return newValidationRecoveryFixture(t, git, true)
+}
+
+func newValidationRecoveryFixture(t *testing.T, git, sessionBacked bool) (*ACPDispatcher, *corev1alpha1.Task, *validationRecoveryStore, harnessv2.Fence) {
+	t.Helper()
 	ctx := context.Background()
 	task := bindingTestTask()
 	task.Spec.Workspace = nil
-	task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "recovery-conversation", Create: true}
+	task.Spec.SessionRef = nil
+	if sessionBacked {
+		task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "recovery-conversation", Create: true}
+	}
 	if git {
 		task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/orka-agents/orka.git", Branch: "removed-branch", Intent: corev1alpha1.WorkspaceIntentWrite}
 	}
@@ -127,7 +134,10 @@ func validationRecoveryFixture(t *testing.T, git bool) (*ACPDispatcher, *corev1a
 	if err != nil {
 		t.Fatal(err)
 	}
-	control := &validationRecoveryStore{fence: fence, session: &store.SessionControl{Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: task.Status.Execution.RuntimeSessionUID}}
+	control := &validationRecoveryStore{fence: fence}
+	if sessionBacked {
+		control.session = &store.SessionControl{Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: task.Status.Execution.RuntimeSessionUID}
+	}
 	id, err := promptAttemptIDFromTask(task)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +160,11 @@ func validationRecoveryFixture(t *testing.T, git bool) (*ACPDispatcher, *corev1a
 		workspace = harnessv2.WorkspaceSpec{Intent: harnessv2.WorkspaceIntentWrite, Baseline: harnessv2.WorkspaceBaseline{RepositoryIdentity: prepared.RepositoryID, Revision: prepared.BaselineOID, TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact}}
 		sourceRef = prepared.SourceRef
 	} else {
-		_, workspace, err = emptyRuntimeWorkspace(task, task.Status.Execution.RuntimeSessionUID)
+		scope := string(task.UID)
+		if sessionBacked {
+			scope = task.Status.Execution.RuntimeSessionUID
+		}
+		_, workspace, err = emptyRuntimeWorkspace(task, scope)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,11 +178,10 @@ func validationRecoveryFixture(t *testing.T, git bool) (*ACPDispatcher, *corev1a
 }
 
 func TestRecoveredValidationWorkspaceUsesOnlyFrozenEvidence(t *testing.T) {
+	t.Parallel()
 	for _, git := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "git"}[git], func(t *testing.T) {
 			d, task, _, _ := validationRecoveryFixture(t, git)
-			// A later input edit must never retarget a pending validation or refetch a
-			// branch. There is deliberately no Publisher/credential resolver here.
 			task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/unrelated/repository.git", Intent: corev1alpha1.WorkspaceIntentRead, SubPath: "different"}
 			baseline, workspace, err := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
 			if err != nil {
@@ -185,6 +198,7 @@ func TestRecoveredValidationWorkspaceUsesOnlyFrozenEvidence(t *testing.T) {
 }
 
 func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"missing preparation", "response digest", "effect identity", "workspace digest", "binding digest", "wrong task UID"} {
 		t.Run(name, func(t *testing.T) {
 			d, task, control, _ := validationRecoveryFixture(t, true)
@@ -211,9 +225,14 @@ func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.
 }
 
 func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.T) {
-	for _, scenario := range []string{"read", "write-empty", "write-prepared"} {
+	t.Parallel()
+	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy"} {
 		t.Run(scenario, func(t *testing.T) {
-			d, task, control, fence := validationRecoveryFixture(t, scenario != "read")
+			git := scenario == "write-empty" || scenario == "write-prepared"
+			d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy")
+			if scenario == "task-scoped-legacy" {
+				task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
+			}
 			baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
 			if baselineErr != nil {
 				t.Fatal(baselineErr)
@@ -303,6 +322,7 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 }
 
 func TestRecoverAbandonedValidationRejectsChangedTerminalAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"successful attempt", "publication in flight", "different session", "different instance", "different boot", "different runtime profile", "future epoch", "changed snapshot"} {
 		t.Run(change, func(t *testing.T) {
 			d, task, control, fence := validationRecoveryFixture(t, false)
@@ -357,6 +377,7 @@ func (s *validationRecoveryStore) WithControllerEpochMutation(ctx context.Contex
 }
 
 func TestRecoverAbandonedValidationRetriesLostCancellationWithFreshIdentity(t *testing.T) {
+	t.Parallel()
 	d, task, _, fence := validationRecoveryFixture(t, false)
 	operations := map[harnessv2.OperationID]bool{}
 	cancelCalls := 0
@@ -428,6 +449,7 @@ func validationRecoveryPoolForServer(t *testing.T, d *ACPDispatcher, task *corev
 }
 
 func TestCurrentEpochAbandonedValidationRejectsTakeoverBeforeSend(t *testing.T) {
+	t.Parallel()
 	d, task, control, fence := validationRecoveryFixture(t, false)
 	mutations := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -450,6 +472,7 @@ func TestCurrentEpochAbandonedValidationRejectsTakeoverBeforeSend(t *testing.T) 
 }
 
 func TestRecoveredValidationAcceptsKubernetesJSONReordering(t *testing.T) {
+	t.Parallel()
 	d, task, control, _ := validationRecoveryFixture(t, true)
 	var reordered map[string]any
 	if err := json.Unmarshal(control.preparation.Response, &reordered); err != nil {
@@ -495,6 +518,7 @@ func TestRecoveredValidationAcceptsKubernetesJSONReordering(t *testing.T) {
 }
 
 func TestCurrentEpochAbandonedValidationKeepsWorkspacePoolsOffNativeCleanupAuthority(t *testing.T) {
+	t.Parallel()
 	d, task, _, _ := validationRecoveryFixture(t, false)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
 	defer server.Close()
@@ -503,8 +527,6 @@ func TestCurrentEpochAbandonedValidationKeepsWorkspacePoolsOffNativeCleanupAutho
 	if err := d.Client.Update(t.Context(), pool); err != nil {
 		t.Fatal(err)
 	}
-	// The retained cleanup client is native-only. A same-epoch workspace pool
-	// must keep its ordinary current-epoch path instead of failing there.
 	_, err := d.reconcileRecoveredTaskScopedRuntimeSession(t.Context(), task, task.UID, false)
 	if err != nil && strings.Contains(err.Error(), "retained native runtime cleanup authority is incomplete") {
 		t.Fatalf("workspace pool recovery used native-only retained cleanup authority: %v", err)

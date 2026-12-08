@@ -183,8 +183,6 @@ func (b *Backend) cleanupPreparationJobState(ctx context.Context, task *corev1al
 	case err != nil:
 		return false, safeError(contract.ErrUnavailable, err)
 	default:
-		// Configuration or admission drift must prevent evidence, not prevent
-		// stopping the exact owned workload that the caller already accepted.
 		if job.UID == "" || !metav1.IsControlledBy(job, task) ||
 			(*jobUID != "" && job.UID != *jobUID) {
 			return false, contract.ErrConflict

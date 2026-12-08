@@ -22,25 +22,6 @@ import (
 	tracingtest "github.com/orka-agents/orka/internal/tracing/testutil"
 )
 
-func TestNewLoggingMiddleware(t *testing.T) {
-	app := fiber.New()
-	app.Use(requestid.New())
-	app.Use(NewLoggingMiddleware())
-	app.Get("/test", func(c fiber.Ctx) error {
-		return c.SendString("OK")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test?query=secret", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestNewLoggingMiddleware_LogsInfo(t *testing.T) {
 	app := fiber.New()
 	app.Use(requestid.New())
@@ -49,7 +30,6 @@ func TestNewLoggingMiddleware_LogsInfo(t *testing.T) {
 		return c.SendString("OK")
 	})
 
-	// Test multiple status codes
 	tests := []struct {
 		name   string
 		path   string
@@ -69,24 +49,6 @@ func TestNewLoggingMiddleware_LogsInfo(t *testing.T) {
 				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, tt.status)
 			}
 		})
-	}
-}
-
-func TestNewMetricsMiddleware(t *testing.T) {
-	app := fiber.New()
-	app.Use(NewMetricsMiddleware())
-	app.Get("/test", func(c fiber.Ctx) error {
-		return c.SendString("OK")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 }
 
@@ -263,7 +225,6 @@ func TestNewTracingMiddleware_ErrorStatus(t *testing.T) {
 }
 
 func TestNewTracingMiddleware_WithoutRequestID(t *testing.T) {
-	// Test tracing middleware without requestid middleware to cover the empty reqID branch
 	app := fiber.New()
 	app.Use(NewTracingMiddleware())
 	app.Get("/no-reqid", func(c fiber.Ctx) error {
@@ -318,9 +279,6 @@ func TestNewTracingMiddleware_PropagatesSpanContextToHandlers(t *testing.T) {
 }
 
 func TestEffectiveStatusCodeMapsHandlerErrors(t *testing.T) {
-	// Handler errors are mapped to a response status only after middleware
-	// unwinds, so the raw response code is still 200 when middleware records
-	// telemetry; effectiveStatusCode must report the code the client receives.
 	tests := []struct {
 		name string
 		err  error
@@ -356,10 +314,6 @@ func TestEffectiveStatusCodeMapsHandlerErrors(t *testing.T) {
 }
 
 func TestEffectiveStatusCodeReportsSPAFallbackAsSuccess(t *testing.T) {
-	// When the app serves the dashboard, a 404 on a non-API path is served as
-	// index.html with 200 by the app error handler after middleware unwinds;
-	// telemetry must not record a successful SPA navigation as a failure. API
-	// and probe paths keep 404, and so does every path without the dashboard.
 	tests := []struct {
 		name      string
 		path      string

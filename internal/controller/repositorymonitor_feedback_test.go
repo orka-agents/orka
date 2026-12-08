@@ -16,6 +16,7 @@ import (
 )
 
 func TestRepositoryMonitorWorkflowRequeueRequiresPullRequestTarget(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			monitor, _ := repositoryMonitorInventoryTestObjects("poll-target")
@@ -53,6 +54,7 @@ func TestRepositoryMonitorWorkflowRequeueRequiresPullRequestTarget(t *testing.T)
 }
 
 func TestRepositoryMonitorPublishOnlyWorkflowPoll(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("publish-only")
@@ -71,6 +73,7 @@ func TestRepositoryMonitorPublishOnlyWorkflowPoll(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairProjectionIgnoresQueuedOldHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("queued-old-head")
@@ -89,6 +92,7 @@ func TestRepositoryMonitorRepairProjectionIgnoresQueuedOldHead(t *testing.T) {
 }
 
 func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("update-budget")
@@ -96,7 +100,7 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 	limit := int32(2)
 	monitor.Spec.Repair.MaxRepairsPerPR, monitor.Spec.Repair.MaxRepairsPerHead = &limit, &limit
 	r := &RepositoryMonitorReconciler{Store: db}
-	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka", MergeableState: "dirty"}
+	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "head", HeadRepo: "orka-agents/orka", MergeableState: "behind"}
 	for i, phase := range []string{repositoryMonitorRunPhaseFailed, repositoryMonitorRunPhaseSucceeded} {
 		if err := db.CreateGitHubMutationRecord(ctx, &store.GitHubMutationRecord{ID: fmt.Sprint("update-", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Operation: repositoryMonitorUpdateBranchOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: "head", Status: phase, CreatedAt: time.Now().Add(time.Duration(i) * time.Second)}); err != nil {
 			t.Fatal(err)
@@ -106,10 +110,8 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 			t.Fatalf("update outcome=%s err=%v, want %s", state, err, phase)
 		}
 		if i == 0 {
-			// A terminal failed update must receive a new bounded command, not
-			// resurrect its terminal action as permanently queued.
 			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "head", RepairState: state}
-			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item); err != nil || !handled {
+			if handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 				t.Fatalf("bounded retry handled=%v err=%v", handled, err)
 			}
 			commands, _, err := db.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name})
@@ -132,6 +134,7 @@ func TestRepositoryMonitorUpdateBranchBudgetAndOutcome(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessOwnershipSurvivesDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("deleted-owner")

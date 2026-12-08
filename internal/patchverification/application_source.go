@@ -3,7 +3,7 @@ package patchverification
 import (
 	"bytes"
 	"context"
-	"crypto/sha1" // Git's SHA-1 object format is an identity format, not a new security primitive.
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,8 +19,6 @@ import (
 	verificationv1 "github.com/orka-agents/orka/pkg/storage/v1/verification"
 )
 
-// Application preparation retains the existing provenance/Manifest protocol;
-// unlike the bounded model source packet it always imports the complete tree.
 type ApplicationPreparationInput = PreparationInput
 
 type ApplicationSourceMetadata = verificationv1.ApplicationSourceMetadata
@@ -97,8 +95,6 @@ func ValidateApplicationPreparationReport(input ApplicationPreparationInput, rep
 	return nil
 }
 
-// ExtractApplicationSource checks both the archive digest and its reconstructed
-// Git tree, so a valid archive hash cannot bless a filtered or substituted tree.
 func ExtractApplicationSource(ctx context.Context, archive []byte, source SourceIdentity, directory string, expected ...ApplicationArchiveMetadata) error {
 	if !gitIdentityPattern.MatchString(source.Tree) || len(archive) > MaxApplicationSourceBytes ||
 		Digest(archive) != source.ArchiveDigest {
@@ -172,10 +168,6 @@ func validApplicationArchiveMetadata(metadata ApplicationArchiveMetadata) bool {
 		metadata.Entries > 0 && metadata.Entries <= MaxApplicationSourceEntries
 }
 
-// RequiredProvenanceDigests preserves legacy archive retention, while application
-// runs retain only canonical source metadata and the bounded patch/diff. Actual
-// complete archives remain on the exact run-owned target PVC and are measured
-// independently again by the compiler worker.
 func RequiredProvenanceDigests(manifest Manifest) ([]string, error) {
 	required := map[string]bool{}
 	if manifest.Application == nil {

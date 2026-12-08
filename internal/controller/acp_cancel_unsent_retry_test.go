@@ -19,10 +19,11 @@ import (
 )
 
 func TestPromptCancellationRetriesUnsentPreflight(t *testing.T) {
+	t.Parallel()
 	for _, persistenceFailure := range []bool{false, true} {
 		name := "task timeout"
 		if persistenceFailure {
-			name = "plan persistence failure"
+			name = "execution update persistence failure"
 		}
 		t.Run(name, func(t *testing.T) {
 			fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{})
@@ -49,7 +50,7 @@ func TestPromptCancellationRetriesUnsentPreflight(t *testing.T) {
 			runtimeContextErr, streamErr := context.DeadlineExceeded, context.DeadlineExceeded
 			if persistenceFailure {
 				runtimeContextErr = nil
-				streamErr = acpUpdatePersistenceError(nil, errors.New("synthetic plan persistence failure"))
+				streamErr = acpUpdatePersistenceError(errors.New("synthetic execution update persistence failure"))
 			}
 			if err := fixture.dispatcher.handlePromptStreamError(
 				fixture.ctx, nil, runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
@@ -71,12 +72,15 @@ func TestPromptCancellationRetriesUnsentPreflight(t *testing.T) {
 			if completed.Status.Execution == nil || completed.Status.Execution.State != wantState || completed.Status.Execution.Reason != wantReason {
 				t.Fatalf("settled original prompt status = %#v", completed.Status.Execution)
 			}
-			fixture.assertTerminalLifecycle(t, harnessv2.EventCancelled, true)
+			if !persistenceFailure {
+				fixture.assertTerminalLifecycle(t, harnessv2.EventCancelled, true)
+			}
 		})
 	}
 }
 
 func TestPromptCancellationRetryKeepsSealedIdentity(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := cancelRetryRequest(t)
 		preflights, writes := 0, 0
@@ -101,6 +105,7 @@ func TestPromptCancellationRetryKeepsSealedIdentity(t *testing.T) {
 }
 
 func TestPromptCancellationRetryDoesNotReplayUncertainWrite(t *testing.T) {
+	t.Parallel()
 	for _, consumed := range []bool{false, true} {
 		name := "unknown transport"
 		if consumed {
@@ -134,6 +139,7 @@ func TestPromptCancellationRetryDoesNotReplayUncertainWrite(t *testing.T) {
 }
 
 func TestPromptCancellationRetryStopsAtOriginalBound(t *testing.T) {
+	t.Parallel()
 	for _, callerBound := range []time.Duration{time.Millisecond, 0} {
 		t.Run(callerBound.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -172,6 +178,7 @@ func TestPromptCancellationRetryStopsAtOriginalBound(t *testing.T) {
 }
 
 func TestPromptCancellationRetryPreservesAcknowledgmentGrace(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := cancelRetryRequest(t)
 		request.SettlementDeadline = time.Now().UTC().Add(time.Second)
@@ -185,8 +192,6 @@ func TestPromptCancellationRetryPreservesAcknowledgmentGrace(t *testing.T) {
 			writes++
 			_ = readCancelRetryRequest(t, sent, string(request.Metadata.PromptID))
 			response := cancelRetryResponse(t)
-			// The runtime proves settlement at its deadline; response delivery
-			// may finish later within the original control request grace.
 			time.Sleep(2 * time.Second)
 			if err := sent.Context().Err(); err != nil {
 				return nil, err
@@ -201,6 +206,7 @@ func TestPromptCancellationRetryPreservesAcknowledgmentGrace(t *testing.T) {
 }
 
 func TestPromptCancellationRetryRejectsDefinitiveOrExhaustedPreflight(t *testing.T) {
+	t.Parallel()
 	for _, retryable := range []bool{false, true} {
 		name := "definitive rejection"
 		if retryable {

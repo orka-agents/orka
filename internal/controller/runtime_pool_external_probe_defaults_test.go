@@ -11,13 +11,12 @@ import (
 )
 
 func TestExternalRuntimePoolAttestsDefaultedProbeProtocol(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.materialize(t)
 	frozen := workspace.Spec.Workload.DeepCopy()
 	container := &pod.Spec.Containers[0]
 	for _, probe := range []*corev1.Probe{container.LivenessProbe, container.ReadinessProbe, container.StartupProbe} {
-		// Kubernetes writes HTTP1 when H2CContainerProbe is enabled. Core's
-		// published template omits Protocol but already means HTTP/1.1.
 		probe.HTTPGet.Protocol = new(corev1.HTTPProtocolHTTP1)
 	}
 	if err := f.r.Update(t.Context(), &pod); err != nil {
@@ -35,6 +34,7 @@ func TestExternalRuntimePoolAttestsDefaultedProbeProtocol(t *testing.T) {
 }
 
 func TestExternalRuntimePoolRejectsProbeDriftBeforeCredentials(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1.Container)

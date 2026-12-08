@@ -34,20 +34,6 @@ func createRelativeSymlink(t *testing.T, target, link string) {
 	}
 }
 
-func TestFileWriteTool_Name(t *testing.T) {
-	tool := NewFileWriteTool()
-	if got := tool.Name(); got != fileWriteToolName {
-		t.Errorf("Name() = %v, want %v", got, fileWriteToolName)
-	}
-}
-
-func TestFileWriteTool_Description(t *testing.T) {
-	tool := NewFileWriteTool()
-	if desc := tool.Description(); desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestFileWriteTool_Parameters(t *testing.T) {
 	tool := NewFileWriteTool()
 	params := tool.Parameters()
@@ -89,7 +75,6 @@ func TestFileWriteTool_Execute_Write(t *testing.T) {
 		t.Errorf("mode = %q, want %q", writeResult.Mode, "write")
 	}
 
-	// Verify file content
 	content, err := os.ReadFile(filepath.Join(tmpDir, "test.txt"))
 	if err != nil {
 		t.Fatalf("failed to read file: %v", err)
@@ -107,7 +92,6 @@ func TestFileWriteTool_Execute_Append(t *testing.T) {
 		allowedPaths: []string{tmpDir},
 	}
 
-	// Write initial content
 	filePath := filepath.Join(tmpDir, "append.txt")
 	if err := os.WriteFile(filePath, []byte("line1\n"), 0644); err != nil {
 		t.Fatalf("failed to write initial file: %v", err)

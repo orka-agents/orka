@@ -52,8 +52,6 @@ func (s *Coordinator) observeNativeJob(ctx context.Context, r *run, role string,
 		if !apierrors.IsNotFound(err) {
 			return false, contract.ErrUnavailable
 		}
-		// TTL cleanup may remove a completed Job, but cannot substitute a new
-		// image for the exact Job identity observed and durably retained earlier.
 		if op.Job != nil {
 			return true, nil
 		}

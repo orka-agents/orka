@@ -36,16 +36,12 @@ var (
 	errPacketSecret    = errors.New("source packet cannot contain credentials")
 )
 
-// Packet is a version-1, ordered selection of source files, not a complete
-// checkout or a proof of repository provenance. Content remains untrusted input.
 type Packet struct {
 	Version int          `json:"version"`
 	Target  Target       `json:"target"`
 	Files   []PacketFile `json:"files"`
 }
 
-// PacketFile preserves exact bytes as UTF-8 text. SHA256 is the lowercase,
-// unprefixed SHA-256 of Content. BlobSHA includes Git's blob header when hashed.
 type PacketFile struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
@@ -53,21 +49,6 @@ type PacketFile struct {
 	BlobSHA string `json:"blobSHA"`
 }
 
-// Packet anonymously revalidates the public Target's commit-to-tree linkage and
-// selects regular files through nonrecursive Git trees, never the contents API.
-// Both tree identities and blob identities are verified against their bytes.
-//
-// Select 1-32 portable ASCII relative paths, without traversal, case aliases, or
-// file/directory conflicts. Content must be nonempty UTF-8 text ending in LF, at
-// most 256 KiB per file and in total. Source is screened with the repository's
-// CredentialMatcher, which rejects known credential patterns but is not an
-// exhaustive secret detector. Unknown credentials are not made safe by hashing.
-//
-// The whole request has a 20-second deadline and the usual 1-MiB API reply
-// limit. Tree lookups are cached only within this request, bounded to 128 trees
-// and 32,768 entries / 8 MiB of raw tree data in total. Unselected symlinks,
-// gitlinks, and large files do not require materialization. No Git subprocess or
-// filesystem staging is used.
 func (c Client) Packet(ctx context.Context, target Target, selected []string) (Packet, error) {
 	if err := ctx.Err(); err != nil {
 		return Packet{}, err
@@ -128,11 +109,6 @@ func (c Client) Packet(ctx context.Context, target Target, selected []string) (P
 	return packet, nil
 }
 
-// DecodePacket checks a bounded version-1 document's exact required JSON fields,
-// paths, text, credential screening, and file self-digests. It makes no network
-// requests. Valid self-digests DO NOT establish a file's inclusion in Target's
-// tree or its public GitHub origin; obtain remote binding through Client.Packet.
-// The JSON envelope is limited to 2 MiB to accommodate escaped bounded text.
 func DecodePacket(data []byte) (Packet, error) {
 	if len(data) > packetMaxJSONBytes {
 		return Packet{}, errPacketLimit
@@ -227,8 +203,6 @@ func validatePacketPaths(selected []string) error {
 	if len(selected) > packetMaxFiles {
 		return errPacketLimit
 	}
-	// Track prefixes as well as full names: A/one and a/two alias a directory,
-	// and file "a" conflicts with file "a/two" even though their strings differ.
 	seen := make(map[string]struct {
 		path string
 		file bool

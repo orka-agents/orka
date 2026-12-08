@@ -22,8 +22,6 @@ import (
 	"github.com/orka-agents/orka/internal/taskwebhook"
 )
 
-// parkedWebhookHarness drives a parked Task's wait with the real wait
-// reconciler and its webhook with the real notifier, over one fake API.
 type parkedWebhookHarness struct {
 	*taskWaitHarness
 	receiver *webhookReceiver
@@ -37,8 +35,6 @@ func newParkedWebhookHarness(t *testing.T, task *corev1alpha1.Task) *parkedWebho
 	return &parkedWebhookHarness{taskWaitHarness: newTaskWaitHarness(t, task), receiver: receiver, keys: newWebhookTestKeys(t)}
 }
 
-// deliver runs one webhook reconcile for name with a fresh notifier, as a
-// restarted controller would: all delivery state comes from Task status.
 func (h *parkedWebhookHarness) deliver(name string) {
 	h.t.Helper()
 	notifier := newTestWebhookNotifier(h.t, h.keys, nil)
@@ -48,8 +44,6 @@ func (h *parkedWebhookHarness) deliver(name string) {
 	}
 }
 
-// assertOneNotice checks that exactly one signed notice was received for
-// task, with the expected event, and returns its payload.
 func (h *parkedWebhookHarness) assertOneNotice(task *corev1alpha1.Task, eventType string) WebhookPayload {
 	h.t.Helper()
 	receipts := h.receiver.all()
@@ -76,8 +70,6 @@ func (h *parkedWebhookHarness) assertOneNotice(task *corev1alpha1.Task, eventTyp
 	return payload
 }
 
-// assertParkedNothingSent checks that the parked Task neither sent nor
-// recorded a notice.
 func (h *parkedWebhookHarness) assertParkedNothingSent() {
 	h.t.Helper()
 	if got := len(h.receiver.all()); got != 0 {
@@ -89,9 +81,9 @@ func (h *parkedWebhookHarness) assertParkedNothingSent() {
 }
 
 func TestParkedTurnSendsNoSucceededNoticeWhileItsWaitIsArmed(t *testing.T) {
+	t.Parallel()
 	h := newParkedWebhookHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded))
 
-	// The turn settled Succeeded while its wait is still Requested.
 	h.deliver("parked")
 	h.assertParkedNothingSent()
 
@@ -104,6 +96,7 @@ func TestParkedTurnSendsNoSucceededNoticeWhileItsWaitIsArmed(t *testing.T) {
 }
 
 func TestParkedTurnContinuationReportsTheChainOutcome(t *testing.T) {
+	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	resumeAt := metav1.NewTime(taskWaitTestNow.Add(10 * time.Minute))
 	task.Status.Wait.ResumeAt = &resumeAt
@@ -117,7 +110,6 @@ func TestParkedTurnContinuationReportsTheChainOutcome(t *testing.T) {
 	if parked.Status.Wait.State != corev1alpha1.TaskWaitStateResumed {
 		t.Fatalf("wait state = %s, want Resumed", parked.Status.Wait.State)
 	}
-	// The resumed parked Task owes no notice of its own, across restarts.
 	h.deliver("parked")
 	h.deliver("parked")
 	h.assertParkedNothingSent()
@@ -143,6 +135,7 @@ func TestParkedTurnContinuationReportsTheChainOutcome(t *testing.T) {
 }
 
 func TestParkedTurnWhoseWaitExpiresDeliversOneFailedNoticeAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Spec.Timeout = &metav1.Duration{Duration: 10*time.Minute + 30*time.Second}
 	h := newParkedWebhookHarness(t, task)
@@ -151,7 +144,6 @@ func TestParkedTurnWhoseWaitExpiresDeliversOneFailedNoticeAcrossRestarts(t *test
 	h.deliver("parked")
 	h.assertParkedNothingSent()
 
-	// A restarted wait reconciler expires the wait; a restarted notifier sends.
 	h.r = &TaskWaitReconciler{
 		Client: h.client, APIReader: h.client, ExecutionEvents: h.events, TaskProvenanceProtected: true,
 		Now: func() time.Time { return taskWaitTestNow.Add(time.Minute) },
@@ -172,6 +164,7 @@ func TestParkedTurnWhoseWaitExpiresDeliversOneFailedNoticeAcrossRestarts(t *test
 }
 
 func TestParkedTurnWhoseWaitIsCancelledDeliversOneCancelledNotice(t *testing.T) {
+	t.Parallel()
 	h := newParkedWebhookHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded))
 	h.settle("parked")
 	h.deliver("parked")
@@ -192,6 +185,7 @@ func TestParkedTurnWhoseWaitIsCancelledDeliversOneCancelledNotice(t *testing.T) 
 }
 
 func TestParkedTurnThatFailsDeliversItsOwnPhase(t *testing.T) {
+	t.Parallel()
 	h := newParkedWebhookHarness(t, parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseFailed))
 	h.deliver("parked")
 	h.assertParkedNothingSent()
@@ -313,6 +307,7 @@ func TestParkedTurnPendingNoticeFromAnEarlierControllerIsNeverSentAsSucceeded(t 
 }
 
 func TestHandleCompletedDefersAParkedTurnNoticeWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	task := parkedTestTask(corev1alpha1.TaskWaitKindTimer, corev1alpha1.TaskPhaseSucceeded)
 	task.Spec.WebhookURL = receiver.server.URL

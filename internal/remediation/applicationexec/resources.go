@@ -30,8 +30,6 @@ func namespaceName(r *run, side string) string {
 
 func (b *Backend) ensureClaim(ctx context.Context, r *run) error {
 	holder, _ := json.Marshal([]string{r.state.ControlUID, string(r.object.UID), string(r.state.Task.UID)})
-	// This fixed target-side lease never expires or transfers on a timer.
-	// Another run cannot acquire the cluster while any owned effect is unknown.
 	claim := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "orka-application-execution", Namespace: metav1.NamespaceSystem},
 		Spec: coordinationv1.LeaseSpec{HolderIdentity: new(string(holder))}}
 	object, err := b.ensureObject(ctx, r, "target-claim", claim)
@@ -202,8 +200,6 @@ func (b *Backend) networkPolicies(r *run, side string, application bool) []*netw
 		Ports: []networkingv1.NetworkPolicyPort{netPort(apiPort)}}
 	for _, name := range []string{roleObserver, rolePositive, roleSubject} {
 		policy := newPolicy("orka-"+name, role(name))
-		// Subject API access is only to the independently pinned target API.
-		// Even a plan with no permissions is probed with its unprivileged SA.
 		policy.Spec.Egress = append(policy.Spec.Egress, apiRule)
 		if name == rolePositive {
 			canary, _ := netip.ParseAddr(b.config.CanaryHost)

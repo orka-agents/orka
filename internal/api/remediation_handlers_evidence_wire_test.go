@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Keep this wire regression usable on the pre-contract tree: its assertions use
-// raw JSON and existing helpers rather than new evidence fields or constants.
 func TestRemediationEvidenceRequirementWireContract(t *testing.T) {
 	base := `{"requestID":"scope-request","mode":"generate","report":{"title":"Synthetic check","problem":"Check synthetic behavior."},"repository":"https://github.com/example/project","ref":"v1"}`
 	for _, mode := range []string{"generate", "validate"} {

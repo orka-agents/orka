@@ -34,6 +34,7 @@ func acpTestSkillAgent(skills ...corev1alpha1.AgentRuntimeSkill) *corev1alpha1.A
 }
 
 func TestToolboxPolicyValidateAgentSkills(t *testing.T) {
+	t.Parallel()
 	policy := acpTestSkillPolicy()
 	if err := policy.ValidateAgentSkills(acpTestSkillAgent()); err != nil {
 		t.Fatalf("agent without skills: %v", err)
@@ -132,6 +133,7 @@ func TestToolboxPolicyValidateAgentSkills(t *testing.T) {
 }
 
 func TestAgentReconcilerValidateAgentRejectsSkillsUnderPolicy(t *testing.T) {
+	t.Parallel()
 	reconciler := &AgentReconciler{Mode: executionmode.HarnessV2}
 	agent := acpTestSkillAgent(acpTestSkill("code-review"))
 	agent.Spec.Runtime.ContractVersion = nil
@@ -145,6 +147,7 @@ func TestAgentReconcilerValidateAgentRejectsSkillsUnderPolicy(t *testing.T) {
 }
 
 func TestPlanAgentExecutionRejectsSkillCombinations(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: types.UID("task-uid"), Generation: 1},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},
@@ -167,7 +170,6 @@ func TestPlanAgentExecutionRejectsSkillCombinations(t *testing.T) {
 		!strings.Contains(plan.rejectionReason, "external runtimeRef") {
 		t.Fatalf("runtimeRef with skills must be rejected before the AgentRuntime lookup, got %#v", plan)
 	}
-	// An Agent admitted earlier must still be rejected once the gate closes.
 	disabled := &TaskReconciler{Mode: executionmode.HarnessV2, ACPToolboxPolicy: acpTestToolboxPolicy()}
 	if plan := disabled.planAgentExecution(t.Context(), task, acpTestSkillAgent(acpTestSkill("a"))); plan.path != agentExecutionPathRejected ||
 		!strings.Contains(plan.rejectionReason, "disabled on this controller") {
@@ -176,6 +178,7 @@ func TestPlanAgentExecutionRejectsSkillCombinations(t *testing.T) {
 }
 
 func TestPlanACPRuntimeFreezesSkillsIntoTheProfile(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -228,9 +231,6 @@ func TestPlanACPRuntimeFreezesSkillsIntoTheProfile(t *testing.T) {
 		seen[variant.Digest] = name
 	}
 
-	// A Task binds the RuntimePool profile frozen at planning time. Editing
-	// the Agent afterwards produces a different profile and pool; the frozen
-	// projection keeps the original skills.
 	frozen := RuntimePoolProfileFromPlan(first)
 	edited := plan(acpTestSkill("code-review"))
 	if edited.PoolName == first.PoolName {
@@ -242,6 +242,7 @@ func TestPlanACPRuntimeFreezesSkillsIntoTheProfile(t *testing.T) {
 }
 
 func TestSkillProfileRoundTripsThroughEveryConversion(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -329,6 +330,7 @@ func runtimePoolTestSkills() []harnessv2.RuntimeSkill {
 }
 
 func TestRuntimePoolPodTemplateCopyModeWiresSkills(t *testing.T) {
+	t.Parallel()
 	skills := runtimePoolTestSkills()
 	pool := runtimePoolSkillTestObject(t, skills...)
 	policy := acpTestSkillPolicy()
@@ -397,6 +399,7 @@ func assertSkillRuntimeMount(t *testing.T, template corev1.PodTemplateSpec, inde
 }
 
 func TestRuntimePoolPodTemplateSkillsShareToolboxWiring(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolSkillTestObject(t, runtimePoolTestSkills()...)
 	profile, err := runtimePoolHarnessProfile(pool.Spec.Runtime.Profile)
 	if err != nil {
@@ -432,6 +435,7 @@ func TestRuntimePoolPodTemplateSkillsShareToolboxWiring(t *testing.T) {
 }
 
 func TestRuntimePoolPodTemplateSkillImageVolumeMode(t *testing.T) {
+	t.Parallel()
 	skills := runtimePoolTestSkills()
 	pool := runtimePoolSkillTestObject(t, skills...)
 	policy := acpTestSkillPolicy()
@@ -464,12 +468,8 @@ func TestRuntimePoolPodTemplateSkillImageVolumeMode(t *testing.T) {
 	assertRuntimeContainerProtections(t, template)
 }
 
-// TestRuntimePoolSkillStartupProbeOutlastsSkillCheck covers the supervisor's
-// bounded skill check, which runs before it serves and after any toolbox
-// check, with either mount method. The startup probe must allow each check on
-// top of the normal allowance, or kubelet restarts the container before the
-// check reports a classified failure.
 func TestRuntimePoolSkillStartupProbeOutlastsSkillCheck(t *testing.T) {
+	t.Parallel()
 	startupBudget := func(template corev1.PodTemplateSpec) time.Duration {
 		probe := template.Spec.Containers[0].StartupProbe
 		return time.Duration(probe.FailureThreshold*probe.PeriodSeconds) * time.Second
@@ -505,7 +505,6 @@ func TestRuntimePoolSkillStartupProbeOutlastsSkillCheck(t *testing.T) {
 	if got, want := startupBudget(bothTemplate), base+toolbox.ImageVolumeCheckTimeout+acpskill.StartupCheckTimeout; got < want {
 		t.Fatalf("image volume skills with toolboxes: startup probe allows %s, want at least %s", got, want)
 	}
-	// Copy mode has no supervisor-side toolbox check to allow for.
 	_, bothCopyTemplate := renderToolboxTemplate(t, withToolboxes, acpTestSkillPolicy())
 	if got, want := startupBudget(bothCopyTemplate), base+acpskill.StartupCheckTimeout; got != want {
 		t.Fatalf("copied skills with toolboxes: startup probe allows %s, want %s", got, want)
@@ -519,12 +518,8 @@ func TestRuntimePoolSkillStartupProbeOutlastsSkillCheck(t *testing.T) {
 	}
 }
 
-// TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage covers the
-// private skill copies every resident session receives under /sessions. The
-// sessions volume and the container's ephemeral storage must grow with the
-// pool's resident capacity and skill count, with either mount method, or a
-// pool at capacity exhausts the fixed volume on skill copies alone.
 func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
+	t.Parallel()
 	sessionsLimit := func(template corev1.PodTemplateSpec) int64 {
 		for _, volume := range template.Spec.Volumes {
 			if volume.Name == runtimePoolSessionsVolume {
@@ -562,8 +557,6 @@ func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
 				t.Fatalf("%s, %d residents: sessions volume limit %d, want %d", name, residents, got, want)
 			}
 		}
-		// Everything else in the two templates is equal, so the difference in
-		// ephemeral storage is exactly the extra residents' skill copies.
 		want := int64(129-10) * int64(len(skills)) * perSkill
 		smallResources, largeResources := small.Spec.Containers[0].Resources, large.Spec.Containers[0].Resources
 		if got := ephemeral(largeResources.Requests) - ephemeral(smallResources.Requests); got != want {
@@ -572,7 +565,6 @@ func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
 		if got := ephemeral(largeResources.Limits) - ephemeral(smallResources.Limits); got != want {
 			t.Fatalf("%s: ephemeral-storage limit grew by %d for 119 more residents, want %d", name, got, want)
 		}
-		// The sessions volume must fit inside the container's own storage limit.
 		if limit := ephemeral(largeResources.Limits); limit < sessionsLimit(large) {
 			t.Fatalf("%s: ephemeral-storage limit %d is below the sessions volume limit %d", name, limit, sessionsLimit(large))
 		}
@@ -580,6 +572,7 @@ func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
 }
 
 func TestRuntimePoolSkillAdmissionFailsClosed(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolSkillTestObject(t, runtimePoolTestSkills()...)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
 	cfg, err := r.runtimePoolConfig(pool)
@@ -618,6 +611,7 @@ func TestRuntimePoolSkillAdmissionFailsClosed(t *testing.T) {
 }
 
 func TestRuntimePoolSkillFailureClassification(t *testing.T) {
+	t.Parallel()
 	images := runtimePoolBoundImages(nil, runtimePoolTestSkills())
 	copyFailure := []corev1.Pod{{Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{
 		Name: runtimePoolSkillCopyContainerName(1),
@@ -651,6 +645,7 @@ func TestRuntimePoolSkillFailureClassification(t *testing.T) {
 }
 
 func TestRuntimePoolSkillsFromEnvironment(t *testing.T) {
+	t.Parallel()
 	if skills, err := runtimePoolSkillsFromEnvironment(map[string]string{}); err != nil || skills != nil {
 		t.Fatalf("absent = %#v, %v", skills, err)
 	}
@@ -669,6 +664,7 @@ func TestRuntimePoolSkillsFromEnvironment(t *testing.T) {
 }
 
 func TestAgentRuntimeSkillsSurviveJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	skill := acpTestSkill("code-review")
 	skill.Path = "/skills/bundle/code-review"
 	agent := acpTestSkillAgent(skill)

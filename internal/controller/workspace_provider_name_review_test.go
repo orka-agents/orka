@@ -26,6 +26,7 @@ func unsupportedWorkspaceProviderName() string {
 }
 
 func TestWorkspaceProviderNameCompatibilityAtGenericAdmission(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"provider", strings.Repeat("a", 63), unsupportedWorkspaceProviderName()} {
 		t.Run(name, func(t *testing.T) {
 			class, provider, w := workspacePolicyReviewFixture(t)
@@ -47,7 +48,6 @@ func checkProviderNameWorkspaceAdmission(t *testing.T, c client.Client, w *works
 	t.Helper()
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(w)}
 	r := &ExecutionWorkspaceReconciler{Client: c, APIReader: c, RESTMapper: mapper}
-	// Already-published Ready conditions must not bypass live validation.
 	for range 4 {
 		if _, err := r.Reconcile(t.Context(), request); err != nil {
 			t.Fatal(err)
@@ -103,6 +103,7 @@ func checkProviderNameRegistrationAdmission(t *testing.T, c client.Client, provi
 }
 
 func TestWorkspaceProviderNameLimitIsCoreCompatibilityNotKubernetesNameValidity(t *testing.T) {
+	t.Parallel()
 	object := metav1.ObjectMeta{Name: unsupportedWorkspaceProviderName()}
 	if errors := metadata.ValidateObjectMeta(&object, false, metadata.NameIsDNSSubdomain, field.NewPath("metadata")); len(errors) != 0 {
 		t.Fatalf("long DNS-subdomain registration is not a valid Kubernetes object: %v", errors)
@@ -114,6 +115,7 @@ func TestWorkspaceProviderNameLimitIsCoreCompatibilityNotKubernetesNameValidity(
 }
 
 func TestExternalACPProviderNameRejectedBeforeTaskWorkspaceCreation(t *testing.T) {
+	t.Parallel()
 	r, class, provider, config := externalACPFixture(t, true)
 	if err := r.Delete(t.Context(), provider); err != nil {
 		t.Fatal(err)
@@ -150,6 +152,7 @@ func TestExternalACPProviderNameRejectedBeforeTaskWorkspaceCreation(t *testing.T
 }
 
 func TestUnsupportedWorkspaceProviderNameDoesNotBlockExistingCleanup(t *testing.T) {
+	t.Parallel()
 	class, provider, w := workspacePolicyReviewFixture(t)
 	provider.Name, class.Spec.ProviderRef.Name, w.Spec.ProviderBinding.Name = unsupportedWorkspaceProviderName(), unsupportedWorkspaceProviderName(), unsupportedWorkspaceProviderName()
 	refreshWorkspacePolicyReviewProfile(t, class, provider, w)
@@ -172,7 +175,6 @@ func TestUnsupportedWorkspaceProviderNameDoesNotBlockExistingCleanup(t *testing.
 	if admitted := workspaceprovider.FindCondition(got.Status.Conditions, string(workspace.ConditionWorkspaceAdmitted)); admitted == nil || admitted.Status != metav1.ConditionTrue {
 		t.Fatalf("existing exact cleanup binding was rejected: %#v", admitted)
 	}
-	// Registration finalization is likewise independent of new admission.
 	provider.Finalizers = []string{executionWorkspaceProviderFinalizer}
 	isolated := fake.NewClientBuilder().WithScheme(testWorkspaceScheme(t)).WithObjects(provider).Build()
 	if err := isolated.Delete(t.Context(), provider); err != nil {
@@ -187,6 +189,7 @@ func TestUnsupportedWorkspaceProviderNameDoesNotBlockExistingCleanup(t *testing.
 }
 
 func TestWorkspaceCheckpointUnsupportedProviderNameClosesOnlyNewRouting(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"new request", "disabled", "cache-only", "routed", "retained artifact", "legacy pending"} {
 		t.Run(mode, func(t *testing.T) {
 			f, checkpoint := unsupportedProviderCheckpointFixture(t, mode)

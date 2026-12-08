@@ -24,6 +24,7 @@ import (
 )
 
 func TestRepositoryMonitorPullRequestIncludeLabels(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.Branch = "main"
 	labelled := repositoryMonitorPullRequest{State: "open", BaseBranch: "main", Labels: []string{"Orka:Review"}}
@@ -44,6 +45,7 @@ func TestRepositoryMonitorPullRequestIncludeLabels(t *testing.T) {
 }
 
 func TestRepositoryMonitorIncludeLabelsRejectIssueImplementation(t *testing.T) {
+	t.Parallel()
 	spec := corev1alpha1.RepositoryMonitorSpec{}
 	spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
 	if err := validateRepositoryMonitorSupportedTargets(spec); err != nil {
@@ -62,6 +64,7 @@ func TestRepositoryMonitorIncludeLabelsRejectIssueImplementation(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -79,7 +82,6 @@ func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.
 	t.Cleanup(server.Close)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-labels")
 	monitor.Spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
-	// PR #2's repair was still running when its include label was removed.
 	repair := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "repair-2", Namespace: "default", Labels: map[string]string{
 		labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
 		labels.LabelGitHubTarget:      labels.SelectorValue(repositoryMonitorPullRequestKind),
@@ -91,8 +93,6 @@ func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.
 		WithObjects(append(repositoryMonitorControllerObjects(monitor, secret), repair)...).
 		Build()
 	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore, GitHubAPIBaseURL: server.URL}
-	// PRs #2 and #3 were tracked before their include labels were removed;
-	// #3 had been stopped by a command.
 	for _, item := range []*store.MonitorItem{
 		{MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "2", Number: 2, State: repositoryMonitorItemStateOpen, HeadSHA: "sha2"},
 		{MonitorNamespace: "default", MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "3", Number: 3, State: repositoryMonitorItemStateOpen, HeadSHA: "sha3", SkipReason: repositoryMonitorIssueSkipStoppedByCommand},
@@ -137,6 +137,7 @@ func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.
 }
 
 func TestRepositoryMonitorFixCommandBlockedWithoutIncludeLabel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -181,6 +182,7 @@ func TestRepositoryMonitorFixCommandBlockedWithoutIncludeLabel(t *testing.T) {
 }
 
 func TestRepositoryMonitorIncludeLabelsScopeReadinessStatuses(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-ready")
@@ -259,8 +261,6 @@ func TestRepositoryMonitorIncludeLabelsScopeReadinessStatuses(t *testing.T) {
 	if latest["head1"].State != repositoryMonitorStatusSuccess || writes["head2"] != 0 {
 		t.Fatalf("statuses = %+v writes = %v, want success on the labelled head only", latest, writes)
 	}
-	// The label-removal webhook queues a targeted run, which never reaches
-	// missing-item cleanup; it must still revoke readiness and settle work.
 	action := &store.WorkAction{ID: "wa-include-ready-1", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: "head1", Intent: "review", DesiredAction: "pr_review", Status: "running"}
 	if err := db.CreateWorkAction(ctx, action); err != nil {
 		t.Fatal(err)
@@ -281,6 +281,7 @@ func TestRepositoryMonitorIncludeLabelsScopeReadinessStatuses(t *testing.T) {
 }
 
 func TestRepositoryMonitorCommandBlockedWhenIncludeLabelLeavesDuringRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -299,7 +300,6 @@ func TestRepositoryMonitorCommandBlockedWhenIncludeLabelLeavesDuringRun(t *testi
 		path := req.URL.Path
 		switch {
 		case req.Method == http.MethodGet && path == "/repos/orka-agents/orka/pulls/31":
-			// The label is removed after the command's first read.
 			reads++
 			if reads == 1 {
 				_, _ = w.Write([]byte(prBody(`[{"name":"orka:review"}]`)))
@@ -347,6 +347,7 @@ func TestRepositoryMonitorCommandBlockedWhenIncludeLabelLeavesDuringRun(t *testi
 }
 
 func TestRepositoryMonitorPublicationRetrySkipsRetiredItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("include-retry")
@@ -355,7 +356,6 @@ func TestRepositoryMonitorPublicationRetrySkipsRetiredItems(t *testing.T) {
 	if err := db.UpsertMonitorItem(ctx, &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOutOfScope, SkipReason: repositoryMonitorSkipReasonNotIncluded, HeadSHA: "head7", LastReviewID: review, LastReviewedHeadSHA: "head7", LastVerdict: repositoryMonitorVerdictSkipped}); err != nil {
 		t.Fatal(err)
 	}
-	// No client or GitHub: a retired item must not reach the publish attempt.
 	published, err := (&RepositoryMonitorReconciler{Store: db}).publishPendingRepositoryMonitorReviewRecords(ctx, monitor)
 	if err != nil || published {
 		t.Fatalf("publishPendingRepositoryMonitorReviewRecords() = %t, %v; want a retired item skipped", published, err)
@@ -371,6 +371,7 @@ func assertRepositoryMonitorWorkActionStatus(t *testing.T, db store.RepositoryMo
 }
 
 func TestRepositoryMonitorExcludedPullRequestsReuseTheRunInventory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-batch")
@@ -445,6 +446,7 @@ func TestRepositoryMonitorExcludedPullRequestsReuseTheRunInventory(t *testing.T)
 
 //nolint:gocyclo // One fake GitHub serves the inventory, CI, and readiness status calls the retirement pass makes.
 func TestRepositoryMonitorExcludedPullRequestFailureDoesNotBlockOthers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-isolate")
@@ -537,6 +539,7 @@ func TestRepositoryMonitorExcludedPullRequestFailureDoesNotBlockOthers(t *testin
 }
 
 func TestRepositoryMonitorRefreshedPullRequestWithoutIncludeLabelIsRetired(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-refresh")
@@ -561,7 +564,6 @@ func TestRepositoryMonitorRefreshedPullRequestWithoutIncludeLabelIsRetired(t *te
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/pulls"):
-			// The list still shows the label the detail read no longer has.
 			_ = json.NewEncoder(w).Encode([]any{pr("orka:review")})
 		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/pulls/1"):
 			_ = json.NewEncoder(w).Encode(pr())

@@ -20,6 +20,7 @@ import (
 )
 
 func TestAISoulBindingAndLiteralDelivery(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func (s soulStateStore) ReadSessionSoul(context.Context, string, string, string,
 }
 
 func TestAISoulSessionRevisionContract(t *testing.T) {
+	t.Parallel()
 	binding := &corev1alpha1.TaskSoulBinding{TaskGeneration: 1, AgentUID: "agent", AgentGeneration: 1, SoulDigest: agentcontext.Digest("soul"), PromptDigest: agentcontext.Digest("role and soul")}
 	digest := agentcontext.SessionDigest(binding)
 	for _, test := range []struct {
@@ -125,6 +127,7 @@ func TestAISoulSessionRevisionContract(t *testing.T) {
 }
 
 func TestAISoulIntroductionAfterExecutionIsRejected(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	for _, test := range []struct {
 		name   string
@@ -173,7 +176,6 @@ func TestAISoulIntroductionAfterExecutionIsRejected(t *testing.T) {
 					t.Fatal("rejected introduction persisted a soul binding")
 				}
 
-				// Unconfigured legacy retries keep their original behavior.
 				agent.Spec.Soul = nil
 				prepared, err := r.prepareAISoul(ctx, stored, agent)
 				if err != nil || prepared != nil || stored.Status.SoulBinding != nil {
@@ -184,10 +186,8 @@ func TestAISoulIntroductionAfterExecutionIsRejected(t *testing.T) {
 	}
 }
 
-// A control-field edit such as spec.suspend advances the Task generation
-// without changing its execution inputs, so the binding must keep matching for
-// the next autonomous iteration. An input edit must not.
 func TestAISoulBindingSurvivesControlFieldEdits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
@@ -234,8 +234,6 @@ func TestAISoulBindingSurvivesControlFieldEdits(t *testing.T) {
 		t.Fatal("a Job could launch with inputs the binding did not freeze")
 	}
 
-	// A binding recorded before the inputs digest existed keeps the exact
-	// generation check.
 	legacy := paused.DeepCopy()
 	legacy.Status.SoulBinding = task.Status.SoulBinding.DeepCopy()
 	legacy.Status.SoulBinding.InputsDigest = ""
@@ -244,9 +242,8 @@ func TestAISoulBindingSurvivesControlFieldEdits(t *testing.T) {
 	}
 }
 
-// A pause that lands after an autonomous iteration finished, while the next
-// one waits in Pending, must stop it before a Job starts.
 func TestAutonomousPauseBetweenIterationsStopsDispatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
@@ -283,10 +280,8 @@ func TestAutonomousPauseBetweenIterationsStopsDispatch(t *testing.T) {
 	}
 }
 
-// A memory consolidation run sends none of its Agent's prompts, so the
-// Agent's soul is neither read nor bound: a soul whose ConfigMap is missing
-// cannot block the run.
 func TestMemoryConsolidationRunNeverBindsTheAgentsSoul(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

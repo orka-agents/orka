@@ -49,13 +49,13 @@ func requireGatewayTaskCleanupReceipt(t *testing.T, s *Store, event store.Gatewa
 }
 
 func TestGatewayTaskCleanupReceiptRequiresRetentionCompaction(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	event := admitGatewayTaskCleanupTestEvent(t, s, gatewayTaskCleanupTestEvent(now.Add(-2*time.Hour), "retention-receipt"))
 	cutoff := now.Add(-time.Hour)
 
-	// A linked Task alone is not retention evidence, even when it is old.
 	result, err := s.MaintainGatewayRecords(ctx, event.Namespace, now, cutoff)
 	require.NoError(t, err)
 	require.Zero(t, result.DeletedEvents)
@@ -92,6 +92,7 @@ func TestGatewayTaskCleanupReceiptRequiresRetentionCompaction(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptWaitsForDeliveryRetention(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -135,6 +136,7 @@ func TestGatewayTaskCleanupReceiptWaitsForDeliveryRetention(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -164,8 +166,6 @@ func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T)
 	s = NewStore(reopened, s.dbPath)
 	require.Equal(t, originalReceipt, requireGatewayTaskCleanupReceipt(t, s, event, now))
 
-	// A later admission deliberately reuses the external ID and Task name,
-	// but its distinct Task UID must retain separate cleanup evidence.
 	fresh := gatewayTaskCleanupTestEvent(afterExpiry, "persistent-receipt")
 	fresh.TaskUID = "replacement-task-uid"
 	fresh = admitGatewayTaskCleanupTestEvent(t, s, fresh)
@@ -184,8 +184,6 @@ func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T)
 	require.NoError(t, s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM gateway_task_cleanup_receipts`).Scan(&receipts))
 	require.Equal(t, 2, receipts)
 
-	// Once the original Task is gone, removing its exact receipt must preserve
-	// the replacement's authority and both Sessions' independent completions.
 	for _, identity := range [][3]string{
 		{"other", event.TaskName, event.TaskUID},
 		{event.Namespace, "other-task", event.TaskUID},
@@ -209,6 +207,7 @@ func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T)
 }
 
 func TestGatewayTaskCleanupReceiptRollsBackWithCompaction(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name    string
 		trigger string
@@ -258,6 +257,7 @@ func TestGatewayTaskCleanupReceiptRollsBackWithCompaction(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRefusesContradictoryOwnership(t *testing.T) {
+	t.Parallel()
 	for _, change := range []struct {
 		name   string
 		mutate func(*store.GatewayEvent)
@@ -281,8 +281,6 @@ func TestGatewayTaskCleanupReceiptRefusesContradictoryOwnership(t *testing.T) {
 			require.NoError(t, err)
 			original := requireGatewayTaskCleanupReceipt(t, s, event, now)
 
-			// Exercise an exact retry and a contradictory writer inside the same
-			// transaction boundary used by maintenance. Neither may rewrite evidence.
 			tx, err := s.db.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			require.NoError(t, archiveGatewayTaskCleanupReceiptTx(ctx, tx, &event, now.Add(time.Hour)))
@@ -303,6 +301,7 @@ func TestGatewayTaskCleanupReceiptRefusesContradictoryOwnership(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRequiresLinkedTask(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []string{"Task name", "Task UID", "both"} {
 		t.Run(missing, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -330,6 +329,7 @@ func TestGatewayTaskCleanupReceiptRequiresLinkedTask(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRejectsInvalidReads(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -372,6 +372,7 @@ func TestGatewayTaskCleanupReceiptRejectsInvalidReads(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptReadPropagatesStoreError(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -382,6 +383,7 @@ func TestGatewayTaskCleanupReceiptReadPropagatesStoreError(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptPagesUseExactCursor(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -426,6 +428,7 @@ func TestGatewayTaskCleanupReceiptPagesUseExactCursor(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptMaintenanceRejectsInvalidInputAndStoreErrors(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	for _, filter := range []store.GatewayTaskCleanupReceiptFilter{
 		{Limit: 0}, {Limit: -1}, {Limit: 101},

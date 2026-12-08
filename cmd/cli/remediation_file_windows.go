@@ -50,7 +50,6 @@ func validateRemediationWindowsFileSecurity(sd *windows.SECURITY_DESCRIPTOR, use
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || uintptr(ace.Header.AceSize) < unsafe.Sizeof(*ace) {
 			return errors.New("private file has an unsupported access-control entry")
 		}
-		// Windows stores the variable-length SID inline after the ACE mask.
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		if ace.Mask != 0 && !trusted(sid) {
 			return errors.New("private file access must be limited to the current user, SYSTEM, and Administrators")

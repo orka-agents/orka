@@ -43,8 +43,6 @@ func (s *Coordinator) acquireRunSlot(ctx context.Context, r *run) error {
 	if slotMatches(slot, r) {
 		return nil
 	}
-	// A deadline is not proof of cleanup. Only the exact retained, settled run
-	// can release its slot; missing state is an operator-visible conflict.
 	previous, err := s.load(contextWithoutRunIdentity(ctx), slot.Data["id"])
 	if err != nil || !slotMatches(slot, previous) || !previous.state.Settled ||
 		!contract.TerminalPhase(previous.state.Status.Phase) {
@@ -101,8 +99,6 @@ func (s *Coordinator) deleteRunSlot(ctx context.Context, slot *corev1.ConfigMap)
 	return nil
 }
 
-// Inspecting the slot's previous owner must not inherit the new driver's UID.
-// Cancellation and deadlines are preserved.
 func contextWithoutRunIdentity(ctx context.Context) context.Context {
 	return context.WithValue(ctx, runIdentityContextKey{}, nil)
 }

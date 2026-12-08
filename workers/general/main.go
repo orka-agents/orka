@@ -45,7 +45,7 @@ func main() {
 }
 
 func generalWorkerExitCode(err error) int {
-	if errors.Is(err, errValidationCommandUnavailable) {
+	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
 	}
 	return 1
@@ -67,6 +67,9 @@ func run() (err error) {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--prepare-workspace-only" {
 		return prepareWorkspace(ctx)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--apply-workspace-delta" {
+		return applyWorkspaceDeltaInit(ctx, os.Args[2:])
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--materialize-validation-command" {
 		return materializeValidationCommand(os.Args[2:])
@@ -104,7 +107,6 @@ func run() (err error) {
 		return err
 	}
 
-	// Get command from arguments or environment
 	var command []string
 	if len(os.Args) > 1 {
 		command = os.Args[1:]
@@ -120,8 +122,6 @@ func run() (err error) {
 		return fmt.Errorf("command cannot be empty")
 	}
 
-	// Execute the command and print output to stdout/stderr.
-	// The controller captures pod logs and writes them to a result ConfigMap.
 	var stdout, stderr bytes.Buffer
 
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
@@ -179,7 +179,6 @@ func finishGeneralWorkerRun(
 	if runErr == nil {
 		runErr = ctx.Err()
 	}
-	// Settle the outcome before publishing; a lost response must not change it.
 	if runErr == nil {
 		common.RecordEventWithTimeout(recorder, "WorkerCompleted", 0,
 			common.WithEventTaskName(taskName),
@@ -321,6 +320,13 @@ func runSecurityMapper(ctx context.Context) error {
 	if workDir == "" {
 		return fmt.Errorf("security mapper requires a git workspace")
 	}
+	baseCommit := strings.TrimSpace(os.Getenv(security.EnvScanBaseCommit))
+	headCommit := strings.TrimSpace(os.Getenv(security.EnvScanHeadCommit))
+	if headCommit != "" && safeGitCommitID(headCommit) {
+		if err := checkoutPinnedSecurityMapperCommit(ctx, workDir, headCommit); err != nil {
+			return fmt.Errorf("checkout pinned scan head commit %s: %w", headCommit, err)
+		}
+	}
 	repositoryScan := strings.TrimSpace(os.Getenv(security.EnvRepositoryScanName))
 	var investigations []security.SecurityInvestigation
 	if raw := strings.TrimSpace(os.Getenv(security.EnvInvestigations)); raw != "" {
@@ -342,8 +348,6 @@ func runSecurityMapper(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	baseCommit := strings.TrimSpace(os.Getenv(security.EnvScanBaseCommit))
-	headCommit := strings.TrimSpace(os.Getenv(security.EnvScanHeadCommit))
 	changedFilesComputed, changedFiles, changedLineRanges, diffSummary, changedFilesError, resolvedHeadCommit :=
 		changedFilesForSecurityScan(ctx, workDir, baseCommit, headCommit)
 	if headCommit == "" {
@@ -352,8 +356,6 @@ func runSecurityMapper(ctx context.Context) error {
 	contextSlices := make([]store.ReviewSlice, len(slices))
 	for i := range slices {
 		contextSlices[i] = slices[i]
-		// BuildReviewContext only reads these; sharing keeps memory flat
-		// when many slices see a large diff.
 		contextSlices[i].ChangedFiles = changedFiles
 		contextSlices[i].ChangedLineRanges = changedLineRanges
 	}
@@ -372,14 +374,10 @@ func runSecurityMapper(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The uploader skips a file over its per-file limit, which would leave
-	// the run without its slices.
 	if len(data) > common.MaxArtifactFileBytes {
 		return fmt.Errorf("security slices artifact is %d bytes, above the %d byte artifact limit",
 			len(data), common.MaxArtifactFileBytes)
 	}
-	// The contexts share the upload limit with the slices artifact; keep
-	// headroom for the run's other artifacts.
 	const otherArtifactsBytes = 2 << 20
 	encoded, err := security.BuildReviewContexts(workDir, contextSlices, references,
 		min(security.MaxReviewContextsBytes, common.MaxArtifactTotalBytes-otherArtifactsBytes-len(data)))
@@ -397,6 +395,25 @@ func runSecurityMapper(ctx context.Context) error {
 	output := fmt.Sprintf("security mapper wrote %d review slices\n", len(slices))
 	fmt.Print(output)
 	return submitResult(ctx, workDir, output)
+}
+
+func checkoutPinnedSecurityMapperCommit(ctx context.Context, workDir, headCommit string) error {
+	currentOut, err := exec.CommandContext(ctx, "git", "-C", workDir, "rev-parse", "HEAD").CombinedOutput()
+	if err == nil && strings.EqualFold(strings.TrimSpace(string(currentOut)), headCommit) {
+		return nil
+	}
+	if err := ensureCommitAvailableForDiff(ctx, workDir, headCommit); err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", workDir, "checkout", "--detach", headCommit).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("git checkout --detach %s: %s", headCommit, msg)
+	}
+	return nil
 }
 
 func changedFilesForSecurityScan(

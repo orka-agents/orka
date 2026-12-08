@@ -53,8 +53,6 @@ func (b *Backend) verifyOwnedTarget(ctx context.Context, r *run) error {
 				return ErrIsolation
 			}
 		case metav1.NamespaceSystem, "local-path-storage":
-			// The dedicated kind control plane, CNI and dynamic provisioner
-			// are operator-owned prerequisites, not application fixtures.
 		default:
 			if namespace.Labels[runLabel] != string(r.object.UID) {
 				return ErrIsolation

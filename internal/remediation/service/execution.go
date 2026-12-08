@@ -268,8 +268,6 @@ func jsonEqual(first, second any) bool {
 	return aErr == nil && bErr == nil && string(a) == string(b)
 }
 
-// checkRecord independently recomputes conclusions from exact bound
-// observations. Neither a model verdict nor a record's summary is authority.
 func checkRecord(request contract.ExecutionRequest, record *pv.Record) error {
 	if (request.EvidenceScope != "" && !request.EvidenceScope.Valid()) ||
 		record == nil || record.State != pv.RunFinalized || record.Seal == nil || len(record.Incidents) != 0 ||

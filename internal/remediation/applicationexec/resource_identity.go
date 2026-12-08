@@ -60,9 +60,6 @@ func staticObjectMatches(expected, observed client.Object) bool {
 		actual, ok := observed.(*coordinationv1.Lease)
 		return ok && reflect.DeepEqual(wanted.Spec, actual.Spec)
 	default:
-		// Jobs receive a complete execution-policy comparison at ensureJob.
-		// Mutable Service/Ingress data is independently observed, never trusted
-		// as authority for workload, credential, or network policy admission.
 		return reflect.TypeOf(expected) == reflect.TypeOf(observed)
 	}
 }
@@ -92,7 +89,6 @@ func pvcObjectMatches(wanted *corev1.PersistentVolumeClaim, observed client.Obje
 		return false
 	}
 	spec := *actual.Spec.DeepCopy()
-	// Binding is controller-owned; record its exact PV UID separately.
 	spec.VolumeName = wanted.Spec.VolumeName
 	return apiequality.Semantic.DeepEqual(wanted.Spec, spec)
 }
@@ -106,7 +102,6 @@ func configMapObjectMatches(wanted *corev1.ConfigMap, observed client.Object) bo
 		return ptr.Deref(actual.Immutable, false) && reflect.DeepEqual(wanted.Data, actual.Data) &&
 			reflect.DeepEqual(wanted.BinaryData, actual.BinaryData)
 	}
-	// Mutable data fixtures are UID-fenced, not expected-verdict-fenced.
 	return true
 }
 

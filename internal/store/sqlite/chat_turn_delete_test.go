@@ -10,6 +10,7 @@ import (
 )
 
 func TestReleaseChatTurnPreservesPendingCleanup(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	session := &store.SessionRecord{
@@ -57,6 +58,7 @@ func TestReleaseChatTurnPreservesPendingCleanup(t *testing.T) {
 }
 
 func TestDeleteSessionChatTurnLease(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		expired   bool
@@ -85,7 +87,6 @@ func TestDeleteSessionChatTurnLease(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tt.expired {
-				// Simulate a process exiting before release, without a timing-dependent sleep.
 				if _, err := s.db.Exec(`UPDATE sessions SET chat_turn_expires_at = ?
 					WHERE namespace = ? AND name = ?`, time.Now().UTC().Add(-time.Minute), session.Namespace, session.Name); err != nil {
 					t.Fatal(err)

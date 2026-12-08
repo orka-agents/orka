@@ -86,10 +86,6 @@ func runSubject(ctx context.Context, input pv.ApplicationWorkerInput) error {
 			return pv.ErrEvidence
 		}
 	}
-	// Execute the already measured inode, not a path that can be swapped after
-	// measurement. The FD is close-on-exec and the artifact mount is read-only.
-	// After exec, only the backend's persisted Job deadline/cleanup is a trusted
-	// wall-clock boundary; a timer inside the candidate cannot enforce it.
 	if err := ctx.Err(); err != nil {
 		return err
 	}

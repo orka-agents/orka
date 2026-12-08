@@ -13,8 +13,6 @@ import (
 	"github.com/orka-agents/orka/internal/remediation/contract"
 )
 
-// These literal and delta fixtures were produced by git diff --no-index
-// --binary from disposable synthetic files, not by the decoder under test.
 const remediationLiteralPatch = `diff --git a/literal.bin b/literal.bin
 index eaf36c1daccfdf325514461cd1a2ffbc139b5464..82ae0e33690b082386b8b25a3b10eba15c20285b 100644
 GIT binary patch

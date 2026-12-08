@@ -49,7 +49,6 @@ func TestSandboxDataFinalizesBeforeItsSubjectStops(t *testing.T) {
 	running := &batchv1.Job{}
 	require.NoError(t, f.target.Get(t.Context(), client.ObjectKeyFromObject(subject), running))
 	require.True(t, running.DeletionTimestamp.IsZero(), "the responsible application must remain able to finalize data")
-	// Simulate that controller's bounded finalization, not backend stripping.
 	current.Finalizers = nil
 	require.NoError(t, f.target.Update(t.Context(), current))
 	require.NoError(t, f.backend.Cancel(t.Context(), r.receipt()))

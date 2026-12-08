@@ -1,5 +1,3 @@
-// Package executor runs trusted preparation and protected verification through
-// controller-owned Orka Tasks and Kubernetes Jobs, never controller subprocesses.
 package executor
 
 import (
@@ -128,8 +126,6 @@ func (b *Backend) EvidenceScope() contract.EvidenceScope {
 	return contract.SourceHarness
 }
 
-// ConfigurationDigest is frozen in coordinator state. Normalized configuration
-// and policy versions define the compatibility boundary for resumed authority.
 func (b *Backend) ConfigurationDigest() string {
 	if b == nil || !b.config.Enabled {
 		return ""

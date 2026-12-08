@@ -33,6 +33,7 @@ import (
 )
 
 func TestACPUpgradeDrainOptionsBindManifestFlags(t *testing.T) {
+	t.Parallel()
 	options := DefaultACPUpgradeDrainOptions()
 	flags := flag.NewFlagSet("upgrade-drain", flag.ContinueOnError)
 	options.BindFlags(flags)
@@ -59,6 +60,7 @@ func TestACPUpgradeDrainOptionsBindManifestFlags(t *testing.T) {
 }
 
 func TestACPUpgradeDrainRequiresWatchNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	options := testUpgradeDrainOptions()
@@ -82,6 +84,7 @@ func TestACPUpgradeDrainRequiresWatchNamespace(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorCompletesExactInstanceDrain(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
@@ -151,6 +154,7 @@ func TestACPUpgradeDrainCoordinatorCompletesExactInstanceDrain(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorDrainsPreservedOldGenerationInstance(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	pool.Generation++
@@ -199,6 +203,7 @@ func TestACPUpgradeDrainCoordinatorDrainsPreservedOldGenerationInstance(t *testi
 }
 
 func TestACPUpgradeDrainRequiresStoppedAgentSandboxLifecycleWithoutActiveInstance(t *testing.T) {
+	t.Parallel()
 	pool, _, _, _ := upgradeDrainRuntimePoolFixture(t)
 	pool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{
 		Provider:      corev1alpha1.WorkspaceProviderAgentSandbox,
@@ -220,6 +225,7 @@ func TestACPUpgradeDrainRequiresStoppedAgentSandboxLifecycleWithoutActiveInstanc
 }
 
 func TestACPUpgradeDrainRejectsStaleIdentityAndInvalidCredentials(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*corev1alpha1.RuntimePool, *corev1.Secret)
@@ -283,6 +289,7 @@ func TestACPUpgradeDrainRejectsStaleIdentityAndInvalidCredentials(t *testing.T) 
 }
 
 func TestACPUpgradeDrainPreservesQueuedWorkAcrossPlannedHandoff(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -340,6 +347,7 @@ func TestACPUpgradeDrainPreservesQueuedWorkAcrossPlannedHandoff(t *testing.T) {
 }
 
 func TestACPUpgradeDrainDeletingPoolWaitsForLivePodQuiescence(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	now := metav1.Now()
@@ -386,6 +394,7 @@ func TestACPUpgradeDrainDeletingPoolWaitsForLivePodQuiescence(t *testing.T) {
 }
 
 func TestACPUpgradeDrainScopesRuntimePoolsBeforeMutation(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -441,6 +450,7 @@ func TestACPUpgradeDrainScopesRuntimePoolsBeforeMutation(t *testing.T) {
 }
 
 func TestACPUpgradeDrainRequiresStableQuiescentRecheck(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 31, HolderID: "controller-31"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -481,6 +491,7 @@ func TestACPUpgradeDrainRequiresStableQuiescentRecheck(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorTimeoutFallsBackToUnplanned(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 11, HolderID: "controller-11"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -525,6 +536,7 @@ func TestACPUpgradeDrainCoordinatorTimeoutFallsBackToUnplanned(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorEpochLossCannotWriteCompletion(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 19, HolderID: "controller-19"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -561,6 +573,7 @@ func TestACPUpgradeDrainCoordinatorEpochLossCannotWriteCompletion(t *testing.T) 
 }
 
 func TestACPUpgradeDrainCompletionLosesCASWhenEpochTurnsOver(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 29, HolderID: "controller-29"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -595,6 +608,7 @@ func TestACPUpgradeDrainCompletionLosesCASWhenEpochTurnsOver(t *testing.T) {
 }
 
 func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	objects := []client.Object{
 		&corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Name: "queued", Namespace: "tenant-a"}, Status: corev1alpha1.PromptAttemptStatus{ExecutionState: corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionQueued), DeliveryState: corev1alpha1.PromptAttemptDeliveryState(store.PromptDeliveryNotRequested)}},
@@ -608,8 +622,6 @@ func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
 		&corev1alpha1.Publication{ObjectMeta: metav1.ObjectMeta{Name: "foreign-preparing", Namespace: "tenant-b"}, Status: corev1alpha1.PublicationStatus{State: corev1alpha1.PublicationControlState(store.PublicationPreparing)}},
 		&corev1alpha1.ExternalEffect{ObjectMeta: metav1.ObjectMeta{Name: "pending", Namespace: "tenant-a"}, Status: corev1alpha1.ExternalEffectStatus{State: corev1alpha1.ExternalEffectControlState(store.ExternalEffectPending)}},
 		&corev1alpha1.ExternalEffect{ObjectMeta: metav1.ObjectMeta{Name: "succeeded", Namespace: "tenant-a"}, Status: corev1alpha1.ExternalEffectStatus{State: corev1alpha1.ExternalEffectControlState(store.ExternalEffectSucceeded)}},
-		// Boot evidence reservations an interrupted controller left empty are
-		// local proofs, not in-flight external work.
 		&corev1alpha1.ExternalEffect{ObjectMeta: metav1.ObjectMeta{Name: "empty-boot-preparation", Namespace: "tenant-a"},
 			Spec:   corev1alpha1.ExternalEffectSpec{Kind: runtimePoolBootPreparationKind},
 			Status: corev1alpha1.ExternalEffectStatus{State: corev1alpha1.ExternalEffectControlState(store.ExternalEffectPending)}},
@@ -635,6 +647,7 @@ func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
 }
 
 func TestKubernetesACPUpgradeDrainBarrierObserverFencesOutboxMigration(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	counts := []int64{1, 0}
@@ -659,6 +672,7 @@ func TestKubernetesACPUpgradeDrainBarrierObserverFencesOutboxMigration(t *testin
 }
 
 func TestACPUpgradeDrainHandlerSupportsSameBinaryPreStop(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 23, HolderID: "controller-23"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -690,6 +704,7 @@ func TestACPUpgradeDrainHandlerSupportsSameBinaryPreStop(t *testing.T) {
 }
 
 func TestRequestACPUpgradeDrainUsesLoopbackSameBinaryEndpoint(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != DefaultACPUpgradeDrainPath {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
@@ -708,6 +723,7 @@ func TestRequestACPUpgradeDrainUsesLoopbackSameBinaryEndpoint(t *testing.T) {
 }
 
 func TestUpgradeDrainSupervisorQuiescenceIsStrict(t *testing.T) {
+	t.Parallel()
 	status := harnessv2.StatusResponse{Drain: harnessv2.DrainStatus{Requested: true, AcceptingNewSessions: false}}
 	if !upgradeDrainSupervisorIsQuiescent(status) {
 		t.Fatal("zero authenticated drain status was not quiescent")
@@ -927,6 +943,7 @@ func (s *fakeUpgradeDrainSupervisor) drainCallCount() int {
 }
 
 func TestRuntimeSessionControlAvailableWithoutLeaseIsQuiescent(t *testing.T) {
+	t.Parallel()
 	control := &corev1alpha1.RuntimeSessionControl{Status: corev1alpha1.RuntimeSessionControlStatus{
 		Availability: corev1alpha1.RuntimeSessionControlAvailability(store.SessionAvailable),
 	}}
@@ -939,8 +956,6 @@ func TestRuntimeSessionControlAvailableWithoutLeaseIsQuiescent(t *testing.T) {
 	}
 }
 
-// ReadACPUpgradeDrainMarker returns the marker atomically ordered on the
-// authoritative controller-epoch Lease.
 func ReadACPUpgradeDrainMarker(
 	ctx context.Context,
 	reader client.Reader,
@@ -960,8 +975,6 @@ func ReadACPUpgradeDrainMarker(
 	return marker, nil
 }
 
-// ACPUpgradeDrainCompletedForEpoch is the only planned-takeover predicate. A
-// timeout or merely persisted intent intentionally returns false.
 func ACPUpgradeDrainCompletedForEpoch(
 	ctx context.Context,
 	reader client.Reader,

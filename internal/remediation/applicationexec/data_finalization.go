@@ -49,8 +49,6 @@ func (b *Backend) finalizeSandboxData(ctx context.Context, r *run) (bool, error)
 	if err != nil || len(remaining) == 0 {
 		return err == nil, err
 	}
-	// Finalizer ownership cannot be inferred from a client-chosen name. Never
-	// strip operator, storage, or namespace finalizers to manufacture settlement.
 	if !r.state.DataFinalizationBlocked {
 		r.state.DataFinalizationBlocked = true
 		if r.state.Failed == "" {

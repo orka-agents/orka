@@ -106,6 +106,7 @@ func startFiberMCPApproval(t *testing.T, f *mcpApprovalFixture) <-chan *httptest
 }
 
 func TestACPMCPApprovalLeaseEndsBeforePromptCleanup(t *testing.T) {
+	t.Parallel()
 	for _, end := range []string{"cancelled", "expired"} {
 		t.Run(end, func(t *testing.T) {
 			f, control, fence, registry := newKubernetesMCPApprovalLeaseFixture(t)
@@ -121,10 +122,6 @@ func TestACPMCPApprovalLeaseEndsBeforePromptCleanup(t *testing.T) {
 			registerApprovalLease(t, registry, leaseCtx, f.request)
 			done := startFiberMCPApproval(t, f)
 			pending := f.pending()
-			// Keep the production attempt Running and its registration present,
-			// as while output flushing or remote cancellation has not returned.
-			// The epoch guard makes the decision race deterministic without
-			// replacing the production control-store interlock with a fake mutex.
 			require.NoError(t, control.WithControllerEpochMutation(t.Context(), fence, func(context.Context) error {
 				if end == "cancelled" {
 					cancelLease()
@@ -148,6 +145,7 @@ func TestACPMCPApprovalLeaseEndsBeforePromptCleanup(t *testing.T) {
 }
 
 func TestACPMCPApprovalHeldCallUsesRenewedLease(t *testing.T) {
+	t.Parallel()
 	f, _, _, registry := newKubernetesMCPApprovalLeaseFixture(t)
 	f.request.Authorization.ExpiresAt = time.Now().UTC().Add(time.Second)
 	f.request.Metadata.ExpiresAt = f.request.Authorization.ExpiresAt
@@ -176,6 +174,7 @@ func (e approvalLeaseValidationExecutor) ValidateACPMCPTool(ctx context.Context,
 }
 
 func TestACPMCPApprovalRechecksLeaseAfterFinalToolRead(t *testing.T) {
+	t.Parallel()
 	f, control, _, registry := newKubernetesMCPApprovalLeaseFixture(t)
 	leaseCtx, cancelLease := context.WithCancel(t.Context())
 	t.Cleanup(cancelLease)
@@ -210,9 +209,6 @@ func TestACPMCPApprovalRechecksLeaseAfterFinalToolRead(t *testing.T) {
 				return err
 			}
 			if effect.State == store.ExternalEffectInFlight {
-				// The broker has already authorized this start. End the prompt
-				// lease during its final Kubernetes Tool read, before the
-				// asynchronous authority watcher can observe cancellation.
 				finalRead.Store(true)
 				cancelLease()
 			}
@@ -262,6 +258,7 @@ func startApprovalLeaseRenewalLoop(t *testing.T, ctx context.Context, cancelRunt
 }
 
 func TestRenewPromptLeaseLoopUpdatesOnlyConfirmedApprovalAuthority(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		delay time.Duration
@@ -310,6 +307,7 @@ func TestRenewPromptLeaseLoopUpdatesOnlyConfirmedApprovalAuthority(t *testing.T)
 }
 
 func TestRenewPromptLeaseLoopDoesNotCancelCompletedStreamDuringRenewal(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := approvalLeaseCall(t)
 		request.Authorization.ExpiresAt = time.Now().UTC().Add(2 * time.Second)
@@ -326,8 +324,6 @@ func TestRenewPromptLeaseLoopDoesNotCancelCompletedStreamDuringRenewal(t *testin
 		var cancelled atomic.Bool
 		done := startApprovalLeaseRenewalLoop(t, leaseCtx, func() { cancelled.Store(true) }, runtimeClient, request, entry)
 		<-entered
-		// StreamPrompt received its terminal result while the renewal RPC was
-		// still pending. stopLease must only end renewal and broker authority.
 		stopLease()
 		synctest.Wait()
 		<-done

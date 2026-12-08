@@ -265,7 +265,6 @@ func TestChangedEvidenceCannotBecomeRuntimeProof(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			f := newFixture(t)
-			// Cleanup safety here is not a one-second benchmark under race instrumentation.
 			f.backend.config.CleanupTimeout = 10 * time.Second
 			f.backend.qualified.Store(true)
 			f.reportHook = func(mode string, report any) {

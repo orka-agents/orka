@@ -92,9 +92,6 @@ func (s *Coordinator) publishCompletion(ctx context.Context, r *run) error {
 			return contract.ErrUnavailable
 		}
 	}
-	// The ordinary Task result and its availability marker precede the
-	// externally visible terminal run status. A lost write acknowledgement
-	// retries the same bytes, never overwrites a different name-only result.
 	_, err = s.update(ctx, r.state.ID, func(current *run) error {
 		if current.state.Parent.UID != string(parent.UID) || current.state.ParentDeleted ||
 			current.state.Result.Digest != r.state.Result.Digest || !jsonEqual(current.state.Final, r.state.Final) {

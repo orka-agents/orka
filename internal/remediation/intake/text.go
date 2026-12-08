@@ -158,8 +158,6 @@ func htmlText(raw string) (string, string, bool, error) {
 				if len(stack) >= 64 {
 					return "", "", false, errors.New("technical HTML exceeds the nesting limit")
 				}
-				// In HTML, a self-closing slash does not close non-void
-				// elements. Keep their content suppression fail-closed.
 				stack = append(stack, frame)
 			}
 		case html.EndTagToken:
@@ -237,8 +235,6 @@ func scrubText(text string) string {
 	return guidPattern.ReplaceAllString(text, redactionMarker)
 }
 
-// Candidate discovery deliberately discards quoted strings as well as
-// Markdown code. A repository literal in a reproduction is not a source grant.
 func proseWithoutCode(text string) string {
 	var prose strings.Builder
 	var fence byte

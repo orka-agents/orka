@@ -20,8 +20,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		// Subprocess/API errors can contain source or credential-bearing bytes.
-		// Only the fixed mode and failure class are exported.
 		if errors.Is(err, errObserverReported) {
 			os.Exit(125)
 		}

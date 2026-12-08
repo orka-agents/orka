@@ -38,7 +38,6 @@ func (capture *outputCapture) Write(content []byte) (int, error) {
 		capture.readyText = nil
 		close(capture.ready)
 	}
-	// Always drain the pipe; truncation must not deadlock the child or observer.
 	return len(content), nil
 }
 

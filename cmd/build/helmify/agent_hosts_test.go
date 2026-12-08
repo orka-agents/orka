@@ -22,6 +22,7 @@ import (
 const agentHostTestNamespace = "orka-agent-hosts"
 
 func TestStaticChartAgentHostsAreOffByDefault(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 	for _, unwanted := range []string{
 		"--enable-agent-hosts",
@@ -41,6 +42,7 @@ func agentHostsEnabled() []string {
 }
 
 func TestStaticChartAgentHostControllerFlags(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/deployment.yaml")...)
 	var deployment appsv1.Deployment
 	if err := yaml.Unmarshal([]byte(rendered), &deployment); err != nil {
@@ -57,13 +59,13 @@ func TestStaticChartAgentHostControllerFlags(t *testing.T) {
 			t.Errorf("controller args are missing %s:\n%s", want, strings.Join(container.Args, "\n"))
 		}
 	}
-	// Each host's NetworkPolicy admits only Pods with this label.
 	if got := deployment.Spec.Template.Labels["orka.ai/network-role"]; got != "controller" {
 		t.Fatalf("controller Pod label orka.ai/network-role = %q, want controller", got)
 	}
 }
 
 func TestStaticChartAgentHostExplicitAgentImage(t *testing.T) {
+	t.Parallel()
 	image := "registry.example.com/orka@sha256:" + strings.Repeat("a", 64)
 	rendered := requireHelmRender(t, append(agentHostsEnabled(),
 		"--set-string", "controller.agentHosts.agentImage="+image,
@@ -74,6 +76,7 @@ func TestStaticChartAgentHostExplicitAgentImage(t *testing.T) {
 }
 
 func TestStaticChartAgentHostNamespaceIsRestricted(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/agent-host-namespace.yaml")...)
 	var namespace corev1.Namespace
 	if err := yaml.Unmarshal([]byte(rendered), &namespace); err != nil {
@@ -93,6 +96,7 @@ func TestStaticChartAgentHostNamespaceIsRestricted(t *testing.T) {
 }
 
 func TestStaticChartAgentHostRoleMatchesKustomize(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(), "--show-only", "templates/rbac.yaml")...)
 	var role, binding *workerRBACDocument
 	docs := decodeWorkerRBACDocuments(t, rendered)
@@ -110,8 +114,6 @@ func TestStaticChartAgentHostRoleMatchesKustomize(t *testing.T) {
 	if role == nil || binding == nil {
 		t.Fatalf("render has no Role and RoleBinding in %s", agentHostTestNamespace)
 	}
-	// Like the namespace, they outlive a change of host namespace, so the
-	// controller can still clean up the hosts left in the old one.
 	for _, doc := range []*workerRBACDocument{role, binding} {
 		if got := doc.Metadata.Annotations["helm.sh/resource-policy"]; got != "keep" {
 			t.Errorf("%s helm.sh/resource-policy = %q, want keep", doc.Kind, got)
@@ -141,6 +143,7 @@ func TestStaticChartAgentHostRoleMatchesKustomize(t *testing.T) {
 }
 
 func TestStaticChartAgentHostWebhookIsReleaseLocal(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostsEnabled(),
 		"--show-only", "templates/controller-validating-webhook.yaml")...)
 	var configuration admissionregistrationv1.ValidatingWebhookConfiguration
@@ -174,6 +177,7 @@ func TestStaticChartAgentHostWebhookIsReleaseLocal(t *testing.T) {
 }
 
 func TestStaticChartRejectsInvalidAgentHostValues(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -225,10 +229,8 @@ func TestStaticChartRejectsInvalidAgentHostValues(t *testing.T) {
 	}
 }
 
-// Helm and Kustomize enforce the same AgentHost admission, and only the
-// controller whose identity the Deployment names may create a host fed by a
-// Connection.
 func TestStaticChartAgentHostPolicyMatchesSharedAdmission(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "policy", "workspace_class_use_policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -261,9 +263,6 @@ func TestStaticChartAgentHostPolicyMatchesSharedAdmission(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(chartDoc), &chartPolicy); err != nil {
 		t.Fatal(err)
 	}
-	// The chart's controller check names one release's controller, so its
-	// policy covers only that release's namespace; with Kustomize there is
-	// one controller, whose watch namespace can change.
 	selector := chartPolicy.Spec.MatchConstraints.NamespaceSelector
 	releaseOnly := map[string]string{"kubernetes.io/metadata.name": "orka-test"}
 	if selector == nil || !reflect.DeepEqual(selector.MatchLabels, releaseOnly) || len(selector.MatchExpressions) != 0 {
@@ -284,9 +283,8 @@ func agentHostGitHubValues(extra ...string) []string {
 	), extra...)
 }
 
-// People's Connections outlive an uninstall and hold the provider, so Helm
-// keeps the provider, its template and the client Secret the chart created.
 func TestStaticChartAgentHostGitHubOutlivesAnUninstall(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.value=not-a-real-secret"),
 		"--show-only", "templates/agent-host-github.yaml")...)
@@ -301,10 +299,8 @@ func TestStaticChartAgentHostGitHubOutlivesAnUninstall(t *testing.T) {
 	}
 }
 
-// Names YAML would read as numbers stay strings, as Kubernetes requires. The
-// render is decoded untyped: decoding into the typed objects would convert
-// them by the field's type, while the API server receives the YAML's.
 func TestStaticChartAgentHostGitHubQuotesItsNames(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.providerName=123",
 		"--set", "controller.agentHosts.template.name=456",
@@ -347,9 +343,8 @@ func TestStaticChartAgentHostGitHubQuotesItsNames(t *testing.T) {
 	}
 }
 
-// One helm install gives people hosts from GitHub: the chart renders the
-// provider and the copilotd template, which is the sample's, unchanged.
 func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.value=not-a-real-secret"),
 		"--show-only", "templates/agent-host-github.yaml")...)
@@ -396,7 +391,6 @@ func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
 		t.Fatal("hosts fed by a Connection need a Relay template")
 	}
 
-	// An existing Secret is named instead of rendered.
 	existing := requireHelmRender(t, append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.existingSecret=github-app"),
 		"--show-only", "templates/agent-host-github.yaml")...)
@@ -404,9 +398,6 @@ func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
 		t.Fatalf("existing Secret render:\n%s", existing)
 	}
 
-	// A Secret key YAML would read as another type stays a string. Decoding
-	// into the typed objects would hide this: it converts by the field's type,
-	// while the API server receives the YAML's.
 	for _, source := range []string{"existingSecret=github-app", "value=not-a-real-secret"} {
 		rendered := requireHelmRender(t, append(agentHostGitHubValues(
 			"--set", "controller.agentHosts.github.clientSecret."+source,
@@ -423,6 +414,7 @@ func TestStaticChartAgentHostGitHubRendersTheProviderAndTemplate(t *testing.T) {
 }
 
 func TestStaticChartAgentHostTemplateImagesMatchRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	args := append(agentHostGitHubValues(
 		"--set", "controller.agentHosts.github.clientSecret.existingSecret=github-app"),
 		"--show-only", "templates/agent-host-github.yaml")
@@ -494,9 +486,9 @@ func TestStaticChartAgentHostTemplateImagesMatchRuntimePolicy(t *testing.T) {
 }
 
 func TestStaticChartAgentHostTemplateImagesIgnoredWhenDisabled(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []string{"false", "true"} {
 		t.Run("agent hosts enabled="+enabled, func(t *testing.T) {
-			// Without the GitHub provider, no chart-managed template uses these images.
 			rendered := requireHelmRender(t,
 				"--set", "controller.agentHosts.enabled="+enabled,
 				"--set-string", "controller.agentHosts.template.copilotdImage=registry.example.com/copilotd:latest",
@@ -509,6 +501,7 @@ func TestStaticChartAgentHostTemplateImagesIgnoredWhenDisabled(t *testing.T) {
 }
 
 func TestStaticChartAgentHostGitHubRefusesIncompleteSettings(t *testing.T) {
+	t.Parallel()
 	for name, args := range map[string][]string{
 		"no client secret": agentHostGitHubValues(),
 		"both client secrets": agentHostGitHubValues(
@@ -538,8 +531,8 @@ func TestStaticChartAgentHostGitHubRefusesIncompleteSettings(t *testing.T) {
 	}
 }
 
-// With the Tailscale operator, the API is served on the tailnet.
 func TestStaticChartIngressForTailscale(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--set", "ingress.enabled=true", "--set", "ingress.className=tailscale",
 		"--set", "ingress.tls[0].hosts[0]=orka", "--show-only", "templates/ingress.yaml")
 	var ingress networkingv1.Ingress
@@ -555,7 +548,6 @@ func TestStaticChartIngressForTailscale(t *testing.T) {
 	if _, err := helmTemplateStaticChart(t, "--show-only", "templates/ingress.yaml"); err == nil {
 		t.Fatal("the default render must not create an Ingress")
 	}
-	// A class name YAML would read as a number or a boolean stays a string.
 	for _, className := range []string{"123", "true"} {
 		rendered := requireHelmRender(t, "--set", "ingress.enabled=true", "--set", "ingress.className="+className,
 			"--show-only", "templates/ingress.yaml")
@@ -569,9 +561,8 @@ func TestStaticChartIngressForTailscale(t *testing.T) {
 	}
 }
 
-// An upgrade that reuses an older release's values has no ingress map and no
-// agent-host template or GitHub defaults; it renders as a fresh install would.
 func TestStaticChartAgentHostGitHubRendersFromReusedValues(t *testing.T) {
+	t.Parallel()
 	if _, err := helmTemplateStaticChart(t, "--set", "ingress=null"); err != nil {
 		t.Fatalf("a release without an ingress map must render: %v", err)
 	}
@@ -609,5 +600,47 @@ func TestStaticChartAgentHostGitHubRendersFromReusedValues(t *testing.T) {
 	if provider.Name != "github" || provider.Spec.DisplayName != "GitHub" ||
 		provider.Spec.OAuth.ClientSecretRef.Key != "clientSecret" {
 		t.Fatalf("provider = %+v", provider)
+	}
+}
+
+func TestStaticChartGitHubSignIn(t *testing.T) {
+	t.Parallel()
+	signIn := agentHostGitHubValues("--set", "controller.agentHosts.github.clientSecret.value=x",
+		"--set", "controller.githubSignIn.enabled=true",
+		"--set", "controller.githubSignIn.allowedOrgs[0]=acme",
+		"--set", "controller.githubSignIn.allowedTeams[0]=beta/agents")
+	rendered := requireHelmRender(t, append(signIn, "--show-only", "templates/deployment.yaml")...)
+	var deployment appsv1.Deployment
+	if err := yaml.Unmarshal([]byte(rendered), &deployment); err != nil {
+		t.Fatal(err)
+	}
+	args := deployment.Spec.Template.Spec.Containers[0].Args
+	for _, want := range []string{
+		"--github-sign-in-enabled=true", "--github-sign-in-provider=github", "--github-sign-in-allowed-orgs=acme",
+		"--github-sign-in-allowed-teams=beta/agents", "--github-sign-in-create-hosts=true",
+	} {
+		if !containsString(args, want) {
+			t.Errorf("controller args lack %s", want)
+		}
+	}
+	noHosts := requireHelmRender(t, append(append(signIn, "--set", "controller.githubSignIn.createHosts=false"),
+		"--show-only", "templates/deployment.yaml")...)
+	if !strings.Contains(noHosts, "--github-sign-in-create-hosts=false") {
+		t.Fatal("createHosts=false must reach the controller")
+	}
+	for name, args := range map[string][]string{
+		"no allow-list": agentHostGitHubValues("--set", "controller.agentHosts.github.clientSecret.value=x",
+			"--set", "controller.githubSignIn.enabled=true"),
+		"no agent-host GitHub App": {
+			"--set", "controller.githubSignIn.enabled=true", "--set", "controller.githubSignIn.allowedOrgs[0]=acme",
+		},
+	} {
+		if _, err := helmTemplateStaticChart(t, args...); err == nil {
+			t.Fatalf("%s: the chart rendered a sign-in it cannot run", name)
+		}
+	}
+	defaults := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
+	if strings.Contains(defaults, "github-sign-in") {
+		t.Fatal("sign-in is off by default")
 	}
 }

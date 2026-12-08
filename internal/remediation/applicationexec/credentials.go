@@ -25,10 +25,6 @@ type credentialReceipt struct {
 
 func actorSecretName(role string) string { return jobName(role) + "-actors" }
 
-// Bound TokenRequests are required: projecting the observer's own SA token
-// repeatedly under different file names would not create alternate identities.
-// Tokens are delivered only through a protected-namespace Secret bound to this
-// exact observer Pod. They never enter Task specs, control ledgers or reports.
 func (b *Backend) ensureActorCredentials(ctx context.Context, r *run, side, role string,
 	pod *corev1.Pod, actors []pv.ApplicationActorIdentity) error {
 	if len(actors) == 0 {

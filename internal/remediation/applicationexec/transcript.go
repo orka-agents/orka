@@ -91,8 +91,6 @@ func (b *Backend) observerTranscript(ctx context.Context, r *run, side, role str
 	if err != nil {
 		return nil, false, err
 	}
-	// Complete prefix frames are cleanup receipts even when the worker or
-	// transport failed later. Neither a prefix nor a failure is runtime proof.
 	if closeErr != nil || decodeErr != nil && !errors.Is(decodeErr, io.ErrUnexpectedEOF) {
 		return nil, false, safeError(contract.ErrUnavailable, errors.Join(closeErr, decodeErr))
 	}
@@ -197,8 +195,6 @@ func (b *Backend) collectStoppingGroup(ctx context.Context, r *run, group action
 	} else {
 		receiptErr = b.rejectUndispatchedActions(ctx, r, group.Side, group.Role)
 	}
-	// A failed optimistic save can leave an outcome only in the local struct.
-	// Only the reread durable ledger can release the Pod's log-retention fence.
 	if err := b.fresh(ctx, r); err != nil {
 		return pendingReceipts(err)
 	}
@@ -230,8 +226,6 @@ func pendingReceipts(cause error) error {
 	return errors.Join(errReceiptsPending, safeError(contract.ErrUnavailable, cause))
 }
 
-// Completed observers are stopped before another receive window can select the
-// same Service. This also promptly destroys their short-lived actor token files.
 func (b *Backend) stopObserver(ctx context.Context, r *run, side, role string) (bool, error) {
 	physicalSide := observerSide(r, side)
 	key := resourceKey(physicalSide, role)

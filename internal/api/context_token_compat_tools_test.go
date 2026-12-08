@@ -27,11 +27,13 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/llm"
+	"github.com/orka-agents/orka/internal/llm/anthropic/anthropictest"
 	"github.com/orka-agents/orka/internal/metrics"
 	toolspkg "github.com/orka-agents/orka/internal/tools"
 )
 
 func TestContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handler, app := setupTestOpenAIHandler()
@@ -71,6 +73,7 @@ func TestContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
 }
 
 func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 1)
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -102,7 +105,7 @@ func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testi
 			Type:         corev1alpha1.ProviderTypeOpenAI,
 			DefaultModel: "gpt-4o-mini",
 			BaseURL:      mockAPI.URL,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "openai-secret", Key: "api-key"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "openai-secret", Key: "api-key"},
 		},
 	}
 	secret := &corev1.Secret{
@@ -153,6 +156,7 @@ func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testi
 }
 
 func TestAnthropicCompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 1)
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/messages") {
@@ -168,8 +172,7 @@ func TestAnthropicCompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *te
 		case captured <- body:
 		default:
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"id":"msg_test","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+		_ = anthropictest.WriteMessage(w, `{"id":"msg_test","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 	}))
 	defer mockAPI.Close()
 
@@ -179,7 +182,7 @@ func TestAnthropicCompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *te
 			Type:         corev1alpha1.ProviderTypeAnthropic,
 			DefaultModel: "claude-sonnet-4-20250514",
 			BaseURL:      mockAPI.URL,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
 		},
 	}
 	secret := &corev1.Secret{
@@ -271,6 +274,7 @@ func assertCompatToolNames(t *testing.T, got, want []string) {
 }
 
 func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handler, app := setupTestOpenAIHandler()
@@ -304,8 +308,6 @@ func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
 		}
 	}
 
-	// tools:use alone offers the coordinator tools but not the person's
-	// linked accounts; execution is refused the same way.
 	probe(ContextTokenScopeToolsUse)
 	if slices.Contains(gotNames, "list_connections") || !slices.Contains(gotNames, "create_agent_task") || !gateDenied {
 		t.Fatalf("tools:use only: names = %v denied = %t", gotNames, gateDenied)
@@ -316,10 +318,8 @@ func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
 	}
 }
 
-// TestConnectorReadToolAuthorizerRecordsAuditFailures allows list_connections
-// in audit mode for a token without the connector-read scope but records the
-// failure, as the connector routes do; enforce mode refuses and records it.
 func TestConnectorReadToolAuthorizerRecordsAuditFailures(t *testing.T) {
+	t.Parallel()
 	ui := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: "https://issuer.example.test",
 		ContextToken: &ContextToken{Subject: "alice", Issuer: "https://issuer.example.test", Scopes: []string{ContextTokenScopeToolsUse}}}
 	counter := func(result string) float64 {
@@ -360,8 +360,6 @@ func TestConnectorReadToolAuthorizerRecordsAuditFailures(t *testing.T) {
 	}
 }
 
-// fakeLinkedAccounts reports every catalog built-in as bound and counts
-// the resolutions that reached it.
 type fakeLinkedAccounts struct{ calls *int }
 
 func (f fakeLinkedAccounts) BuiltinToolCredential(context.Context, string) (toolspkg.LinkedAccountCredential, bool, error) {
@@ -369,12 +367,8 @@ func (f fakeLinkedAccounts) BuiltinToolCredential(context.Context, string) (tool
 	return toolspkg.LinkedAccountCredential{AccessToken: "linked"}, true, nil
 }
 
-// TestScopedLinkedAccountsFollowConnectorReadBoundary covers the linked
-// GitHub tools of chat and the compatibility proxies: under enforcement a
-// delegated token without the connector-read scope uses no linked account
-// and never reaches the resolver, audit mode resolves the link and records
-// the missing scope, and a token carrying the scope is not narrowed.
 func TestScopedLinkedAccountsFollowConnectorReadBoundary(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
 	narrowed := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: requester.Issuer,
 		ContextToken: &ContextToken{Subject: "alice", Issuer: requester.Issuer, Scopes: []string{ContextTokenScopeToolsUse}}}
@@ -414,10 +408,8 @@ func TestScopedLinkedAccountsFollowConnectorReadBoundary(t *testing.T) {
 	}
 }
 
-// TestResponsesWiresConnectorSettings covers the OpenAI Responses endpoint:
-// it offers list_connections and resolves linked accounts exactly as Chat
-// Completions does when connectors are enabled.
 func TestResponsesWiresConnectorSettings(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	handler.config.ConnectorsEnabled = true
 	var factoryCalls int

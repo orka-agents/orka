@@ -113,7 +113,6 @@ func applicationReplicaTestEvidence(t *testing.T, initial, healthy, failure int3
 	require.NoError(t, err)
 	check.Failure, err = ApplicationAPIExpectation(ApplicationAPIValue{Exists: true, Found: true, Value: raw})
 	require.NoError(t, err)
-	// The separate reproduction still requires its own normal control.
 	control := applicationTestManifest(t).Checks[1]
 	control.ID = "api-normal"
 	manifest.Checks = append(manifest.Checks, control)

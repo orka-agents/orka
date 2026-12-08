@@ -65,9 +65,6 @@ func (t *modelBudgetTransport) RoundTrip(request *http.Request) (*http.Response,
 	return t.send(request)
 }
 
-// A fresh HTTP/1 connection cannot silently replay a POST on a stale pooled
-// connection. Redirects, SDK retries, API probing fallbacks and loop retries
-// all encounter the same one-shot transport before another outbound attempt.
 func singleAttemptTransport() *http.Transport {
 	transport := new(http.Transport)
 	if standard, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -143,9 +140,6 @@ func modelCallPermitFromEnvironment(getenv func(string) string) (func(context.Co
 			if response.StatusCode != http.StatusServiceUnavailable || attempt == 4 {
 				return errModelCallBudget
 			}
-			// A fast worker may precede the controller's Job-UID status write.
-			// Retrying a permit never replays a model request; consumed permits
-			// are not re-granted, even after an uncertain API acknowledgement.
 			timer := time.NewTimer(200 * time.Millisecond)
 			select {
 			case <-ctx.Done():

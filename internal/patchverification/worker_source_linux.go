@@ -8,9 +8,6 @@ import (
 	"path/filepath"
 )
 
-// PrepareWorkerSource is called only by the isolated general worker. launcher
-// installs process rlimits before exec; the Pod separately enforces cgroup and
-// tmpfs limits. Neither candidate code nor a worktree checkout is executed.
 func PrepareWorkerSource(ctx context.Context, input PreparationInput, root, launcher string) (*PreparationReport, error) {
 	if input.Manifest.Application != nil || launcher != "/worker" || root != "/workspace" {
 		return nil, PreparationFailure(PreparationInputDecode, ErrEvidence)

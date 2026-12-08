@@ -33,6 +33,7 @@ func externalDiscoveryTestFixture(t *testing.T) (*externalRuntimePoolFixture, *e
 }
 
 func TestExternalDiscoveryPreservesSameKeyForeignObjects(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"Service", "PodDisruptionBudget"} {
 		for _, recorded := range []bool{false, true} {
 			t.Run(kind+map[bool]string{false: "/preseed", true: "/replacement"}[recorded], func(t *testing.T) {
@@ -118,7 +119,6 @@ func (c *externalDiscoveryWriteFailureClient) Patch(ctx context.Context, object 
 		}
 	}
 	if fail && c.unrelatedWrite {
-		// Another writer bumps the pool, so the optimistic lock really conflicts.
 		c.fired = true
 		current := &corev1alpha1.RuntimePool{}
 		if err := c.Get(ctx, client.ObjectKeyFromObject(pool), current); err != nil {
@@ -145,6 +145,7 @@ func (c *externalDiscoveryWriteFailureClient) Patch(ctx context.Context, object 
 }
 
 func TestExternalDiscoveryReceiptLossNeverAdoptsUnknownUID(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"Service", "PodDisruptionBudget"} {
 		for _, stage := range []string{"intent", "issued", "create", "uid"} {
 			for _, accepted := range []bool{false, true} {
@@ -157,8 +158,6 @@ func TestExternalDiscoveryReceiptLossNeverAdoptsUnknownUID(t *testing.T) {
 						t.Fatal("write failure not exercised")
 					}
 					currentPool := runtimePoolTestGetPool(t, f.r, f.pool)
-					// Receipt writes are re-read and retried in place; only a lost
-					// create response leaves the UID unknown.
 					if stage != "create" {
 						if err != nil {
 							t.Fatalf("receipt write failure was not retried: %v", err)
@@ -197,6 +196,7 @@ func TestExternalDiscoveryReceiptLossNeverAdoptsUnknownUID(t *testing.T) {
 }
 
 func TestExternalDiscoveryUIDReceiptSurvivesUnrelatedPoolWrite(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"Service", "PodDisruptionBudget"} {
 		t.Run(kind, func(t *testing.T) {
 			f, c, pool, cfg := externalDiscoveryTestFixture(t)
@@ -218,6 +218,7 @@ func TestExternalDiscoveryUIDReceiptSurvivesUnrelatedPoolWrite(t *testing.T) {
 }
 
 func TestExternalDiscoveryReceiptClearPreservesConcurrentAnnotation(t *testing.T) {
+	t.Parallel()
 	f, c, _, cfg := externalDiscoveryTestFixture(t)
 	current := runtimePoolTestGetPool(t, f.r, f.pool)
 	current.Annotations = map[string]string{externalDiscoveryIntentsAnnotation: `[{"namespace":"separate-runtime","name":"` + cfg.baseName + `","kind":"Service"}]`}
@@ -239,6 +240,7 @@ func TestExternalDiscoveryReceiptClearPreservesConcurrentAnnotation(t *testing.T
 }
 
 func TestExternalDiscoveryReceiptRefusesConcurrentReceiptChange(t *testing.T) {
+	t.Parallel()
 	f, c, pool, cfg := externalDiscoveryTestFixture(t)
 	current := runtimePoolTestGetPool(t, f.r, f.pool)
 	current.Annotations[externalDiscoveryIntentsAnnotation] = `[{"namespace":"separate-runtime","name":"` + cfg.baseName + `","kind":"Service"}]`
@@ -273,6 +275,7 @@ func assertExternalDiscoveryExactCleanup(t *testing.T, f *externalRuntimePoolFix
 }
 
 func TestExternalDiscoveryCleanupRejectsCorruptedReceipts(t *testing.T) {
+	t.Parallel()
 	f, _, pool, cfg := externalDiscoveryTestFixture(t)
 	pool.Annotations[externalDiscoveryIntentsAnnotation] = "not-json"
 	if _, err := f.r.deleteExternalCoreDiscoveryResources(t.Context(), pool, cfg); !errors.Is(err, workspaceprovider.ErrStaleIdentity) {

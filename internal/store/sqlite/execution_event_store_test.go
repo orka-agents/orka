@@ -20,6 +20,7 @@ const concurrentDedupeTaskName = "task-dedupe-concurrent"
 
 //nolint:gocyclo // Keeps append/list/latest/delete coverage together for store lifecycle readability.
 func TestExecutionEventStoreAppendListLatestDelete(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 
@@ -137,6 +138,7 @@ func TestExecutionEventStoreAppendListLatestDelete(t *testing.T) {
 }
 
 func TestExecutionEventStoreListDefaultAndMaxLimit(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	for i := range store.MaxExecutionEventLimit + 5 {
@@ -167,6 +169,7 @@ func TestExecutionEventStoreListDefaultAndMaxLimit(t *testing.T) {
 }
 
 func TestEventSecretRedactionPersistedRows(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	secrets := executionEventAuditSecrets()
@@ -223,11 +226,13 @@ func TestEventSecretRedactionPersistedRows(t *testing.T) {
 }
 
 func TestExecutionEventStoreConcurrentSameStreamAppends(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	assertConcurrentExecutionEventAppends(t, s)
 }
 
 func TestExecutionEventStoreConcurrentSameStreamAppendsMultiConnection(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "multi-conn.db")
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -255,6 +260,7 @@ func TestExecutionEventStoreConcurrentSameStreamAppendsMultiConnection(t *testin
 }
 
 func TestExecutionEventStoreAppendIfAbsentConcurrentAcrossStoreInstances(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	stores := []*Store{s, NewStore(s.db, s.dbPath)}
 	ctx := context.Background()
@@ -310,6 +316,7 @@ func TestExecutionEventStoreAppendIfAbsentConcurrentAcrossStoreInstances(t *test
 }
 
 func TestExecutionEventStoreAtomicallyPersistsPlanProjection(t *testing.T) {
+	t.Parallel()
 	const (
 		firstPlanSummary  = "first"
 		secondPlanSummary = "second"
@@ -444,6 +451,7 @@ func executionEventAuditSecrets() map[string]string {
 }
 
 func TestExecutionEventStoreRejectsDuplicateTerminalApproval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		content    json.RawMessage
@@ -478,6 +486,7 @@ func TestExecutionEventStoreRejectsDuplicateTerminalApproval(t *testing.T) {
 }
 
 func TestExecutionEventStoreListSessionExecutionEvents(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
@@ -514,6 +523,7 @@ func TestExecutionEventStoreListSessionExecutionEvents(t *testing.T) {
 }
 
 func TestExecutionEventStoreListSessionCursorSurvivesDeletionAndReopen(t *testing.T) {
+	t.Parallel()
 	const taskC = "task-c"
 	s := setupDiskStore(t)
 	ctx := context.Background()
@@ -573,6 +583,7 @@ func TestExecutionEventStoreListSessionCursorSurvivesDeletionAndReopen(t *testin
 }
 
 func TestExecutionEventStoreListSessionTypeFilterPreservesCursor(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	for _, item := range []struct {
@@ -597,5 +608,31 @@ func TestExecutionEventStoreListSessionTypeFilterPreservesCursor(t *testing.T) {
 	}
 	if latest != 2 || len(listed) != 1 || listed[0].SessionSeq != 2 {
 		t.Fatalf("latest=%d listed=%#v, want latest 2 and preserved session seq 2", latest, listed)
+	}
+}
+
+func TestExecutionEventDedupeKeyLookupSearchesTheDedupeIndex(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+executionEventByDedupeKeySQL, "tenant", "task", "task-a", "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 1 || !strings.Contains(plan[0], "USING INDEX idx_execution_events_stream_dedupe_key") ||
+		!strings.Contains(plan[0], "dedupe_key=?") {
+		t.Fatalf("deduplication key lookup plan = %q, want a search of idx_execution_events_stream_dedupe_key by key", plan)
 	}
 }

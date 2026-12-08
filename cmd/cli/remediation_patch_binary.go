@@ -9,9 +9,6 @@ import (
 	"strings"
 )
 
-// Match the source-preparation worker's Git base85/zlib checks without running
-// Git, applying a patch, or materializing source. Expansion shares one budget
-// across the entire response, including forward and reverse binary hunks.
 func (p *remediationPatchParser) binary() bool {
 	p.position++
 	blocks := 0

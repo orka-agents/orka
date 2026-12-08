@@ -341,9 +341,6 @@ func (b *Backend) fail(ctx context.Context, r *run, reason string, cause error) 
 	return errors.Join(cause, err)
 }
 
-// CheckReadiness executes actual bounded probes through an Orka Task. Merely
-// finding a NetworkPolicy, a namespace, a CNI DaemonSet, or a ready Node never
-// advertises application-runtime. Each later application run repeats the proof.
 func (b *Backend) CheckReadiness(ctx context.Context) error {
 	if b == nil || !b.config.Enabled {
 		return contract.ErrDisabled

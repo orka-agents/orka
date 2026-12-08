@@ -18,22 +18,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-const testCancelTaskName = cancelTaskToolName
-
-func TestCancelTaskTool_Name(t *testing.T) {
-	tool := NewCancelTaskTool()
-	if got := tool.Name(); got != testCancelTaskName {
-		t.Errorf("Name() = %v, want %v", got, testCancelTaskName)
-	}
-}
-
-func TestCancelTaskTool_Description(t *testing.T) {
-	tool := NewCancelTaskTool()
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCancelTaskTool_Parameters(t *testing.T) {
 	tool := NewCancelTaskTool()
 	params := tool.Parameters()
@@ -66,8 +50,6 @@ type cancelTaskRequest struct {
 	method, path, auth, reason string
 }
 
-// startCancelTaskController serves the controller's cancel endpoint and
-// records every request it receives.
 func startCancelTaskController(t *testing.T, status int, body string) *[]cancelTaskRequest {
 	t.Helper()
 	var requests []cancelTaskRequest

@@ -42,9 +42,6 @@ func applicationCloseOnCancel(ctx context.Context, closer io.Closer) func() {
 	}
 }
 
-// Capture begins after route/nonce qualification, before any actor can trigger
-// the subject. The later observation call arms an additional full window; it
-// never resets traffic counters or discards actions/settling-period frames.
 func (receiver *applicationReceiver) startCapture(ctx context.Context) error {
 	deadline, bounded := ctx.Deadline()
 	if receiver.route == nil || receiver.capture != nil || ctx.Err() != nil || !bounded ||

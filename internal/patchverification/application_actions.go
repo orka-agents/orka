@@ -6,8 +6,6 @@ import (
 	"slices"
 )
 
-// Implementations use actor-specific HTTP authentication. The interface is a
-// trusted worker adapter, never a model-defined hook or executable callback.
 type ApplicationActorClient interface {
 	Apply(context.Context, string, ApplicationAction, ApplicationActionTarget) (ApplicationActionObservation, error)
 }

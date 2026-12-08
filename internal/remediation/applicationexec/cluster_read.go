@@ -60,9 +60,6 @@ func subjectClusterRules(plan *pv.ApplicationPlan, policy *pv.ApplicationPolicy)
 					return nil, contract.ErrInvalid
 				}
 			}
-			// Only the subject's startup informers receive these reads. The
-			// operator's exact custom API group/resource replaces any generic
-			// cluster-reader/admin role or grant to actor/observer identities.
 			rules = append(rules, rbacv1.PolicyRule{APIGroups: []string{permission.APIGroup}, Resources: []string{resource},
 				Verbs: slices.Clone(permission.Verbs), ResourceNames: slices.Clone(permission.ResourceNames)})
 			if len(rules) > 32 {
@@ -106,9 +103,6 @@ func (b *Backend) ensureSubjectClusterReads(ctx context.Context, r *run, side st
 	return err
 }
 
-// ownedClusterReadGrant recognizes only exact persisted role/binding UIDs and
-// the unchanged operator-admitted rules. Matching a name or label alone never
-// exempts a cluster binding from the additive-authority audit.
 func (b *Backend) ownedClusterReadGrant(r *run, role *rbacv1.ClusterRole, binding *rbacv1.ClusterRoleBinding) (bool, error) {
 	for _, side := range pv.ActionSides(r.state.Request.Action) {
 		roleEntry := r.effect(resourceKey(side, "cluster-read-role"))
@@ -139,10 +133,6 @@ func (b *Backend) ownedClusterReadGrant(r *run, role *rbacv1.ClusterRole, bindin
 	return false, nil
 }
 
-// The cluster objects themselves are never created or mutated here. A bounded
-// metadata-only snapshot prevents ambient shared-object changes from explaining
-// an apparent original/candidate improvement. List resourceVersion is omitted:
-// it can advance because unrelated namespace work changed the global revision.
 func (b *Backend) verifyClusterReadSet(ctx context.Context, r *run) error {
 	plan, policy := r.state.Request.Checks.Application, r.state.Request.ApplicationPolicy
 	if r.state.Qualification || plan == nil || policy == nil {

@@ -57,10 +57,12 @@ func TestAgentSessionConfigurationValidation(t *testing.T) {
 	if err := base.Validate(); err != nil {
 		t.Fatalf("AgentSessionConfiguration.Validate() error = %v", err)
 	}
-	codexNone := base
-	codexNone.ReasoningEffort = "none"
-	if err := codexNone.Validate(); err != nil {
-		t.Fatalf("Codex none reasoning effort validation error = %v", err)
+	for _, effort := range []string{"none", "max"} {
+		codex := base
+		codex.ReasoningEffort = effort
+		if err := codex.Validate(); err != nil {
+			t.Fatalf("Codex %s reasoning effort validation error = %v", effort, err)
+		}
 	}
 	claudeMax := base
 	claudeMax.ProviderKind = "claude"
@@ -90,7 +92,6 @@ func TestAgentSessionConfigurationValidation(t *testing.T) {
 			configuration.ProviderKind = "claude"
 			configuration.ReasoningEffort = "none"
 		}, wantErr: "claude provider does not support"},
-		{name: "codex max effort", mutate: func(configuration *AgentSessionConfiguration) { configuration.ReasoningEffort = "max" }, wantErr: "codex provider does not support"},
 		{name: "copilot effort", mutate: func(configuration *AgentSessionConfiguration) {
 			configuration.ProviderKind = "copilot"
 			configuration.ReasoningEffort = "high"
@@ -356,7 +357,6 @@ func TestPromptLeaseRenewalIsBoundedByTheLeaseItRenews(t *testing.T) {
 	current := PromptLease{Generation: 4, IssuedAt: testNow, ExpiresAt: testNow.Add(30 * time.Second)}
 	issued := testNow.Add(10 * time.Second)
 	proposed := PromptLease{Generation: 5, IssuedAt: issued, ExpiresAt: issued.Add(45 * time.Second)}
-	// A replayed or slow renewal arrives seconds after it was issued.
 	if err := ValidatePromptLeaseRenewal(current, proposed, 4, issued.Add(15*time.Second), time.Minute); err != nil {
 		t.Fatalf("late renewal error = %v", err)
 	}
@@ -368,7 +368,6 @@ func TestPromptLeaseRenewalIsBoundedByTheLeaseItRenews(t *testing.T) {
 	if err := ValidatePromptLeaseRenewal(current, proposed, 4, issued.Add(-2*time.Second), time.Minute); err == nil || !strings.Contains(err.Error(), "clock skew") {
 		t.Fatalf("future-issued renewal error = %v", err)
 	}
-	// Arriving late never lengthens the lease beyond its own duration.
 	if err := ValidatePromptLeaseRenewal(current, proposed, 4, issued.Add(46*time.Second), time.Minute); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("expired renewal error = %v", err)
 	}

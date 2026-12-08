@@ -32,8 +32,6 @@ func responsesEventHasRefusal(evt responses.ResponseStreamEventUnion) bool {
 		evt.Part.Type == stopReasonRefusal || responsesHaveRefusal([]responses.ResponseOutputItemUnion{evt.Item}) || responsesHaveRefusal(evt.Response.Output)
 }
 
-// This validation belongs only to callers of Orka's Responses endpoint.
-// Other provider consumers retain their existing normalization policy.
 func validateResponsesItemType(item responses.ResponseOutputItemUnion) error {
 	switch item.Type {
 	case eventTypeFunctionCall:
@@ -56,9 +54,6 @@ func validateResponsesItemType(item responses.ResponseOutputItemUnion) error {
 	}
 }
 
-// SDK field validity permits coercion of numbers and booleans into strings.
-// Validate the wire type while preserving explicitly empty text and synthetic
-// in-process events that have no decoded JSON metadata.
 func invalidResponseStringField(rawObject string, field respjson.Field) bool {
 	return rawObject != "" && (!field.Valid() || !strings.HasPrefix(strings.TrimSpace(field.Raw()), "\""))
 }
@@ -91,8 +86,6 @@ func validateResponsesOutput(output []responses.ResponseOutputItemUnion) error {
 	return nil
 }
 
-// Compatible snapshots may omit required identities for recovery.
-// Explicitly cleared or mistyped values cannot restore an earlier identity.
 func invalidResponseMetadataString(value string, field respjson.Field) bool {
 	return field.Raw() != "" && (!field.Valid() || value == "")
 }
@@ -107,12 +100,34 @@ func validateResponseFunctionMetadata(item responses.ResponseOutputItemUnion) er
 	return nil
 }
 
+func responseEventFunctionName(evt responses.ResponseStreamEventUnion) (name string, invalid bool) {
+	raw := evt.RawJSON()
+	if raw == "" {
+		return "", false
+	}
+	var fields struct {
+		Name json.RawMessage `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields.Name == nil {
+		return "", false
+	}
+	if err := json.Unmarshal(fields.Name, &name); err != nil || name == "" {
+		return "", true
+	}
+	return name, false
+}
+
+func responseEventFunctionNameInvalid(evt responses.ResponseStreamEventUnion) bool {
+	_, invalid := responseEventFunctionName(evt)
+	return invalid
+}
+
 func validateResponseFunctionEventMetadata(evt responses.ResponseStreamEventUnion) error {
 	if evt.JSON.OutputIndex.Raw() != "" && (!evt.JSON.OutputIndex.Valid() || evt.OutputIndex < 0) {
 		return fmt.Errorf("response function call has an invalid output index")
 	}
 	if evt.Type == eventTypeResponseFunctionCallArgumentsDelta || evt.Type == eventTypeResponseFunctionCallArgumentsDone {
-		if invalidResponseMetadataString(evt.ItemID, evt.JSON.ItemID) || invalidResponseMetadataString(evt.Name, evt.JSON.Name) {
+		if invalidResponseMetadataString(evt.ItemID, evt.JSON.ItemID) || responseEventFunctionNameInvalid(evt) {
 			return fmt.Errorf("response function call has invalid metadata")
 		}
 		arguments := evt.JSON.Arguments
@@ -139,8 +154,6 @@ func (t *responseFuncCallTracker) getChecked(itemID string, index int64, hasInde
 		if hasIndex {
 			states = append(states, t.byOutputIndex[index])
 		}
-		// Validate every partial state before get merges or mutates any of
-		// them. The incoming event may bridge previously separate records.
 		for i, state := range states {
 			for _, other := range states[:i] {
 				if err := validateResponseFunctionMerge(state, other); err != nil {
@@ -210,8 +223,6 @@ func (t *responseFuncCallTracker) prepareEvent(evt *responses.ResponseStreamEven
 				return err
 			}
 		}
-		// Reject an unfinished item before exposing an executable call, even
-		// if the terminal snapshot later omits that status.
 		if evt.Type == eventTypeResponseOutputItemDone && evt.Item.Type == eventTypeFunctionCall &&
 			evt.Item.Status != "" && evt.Item.Status != stopReasonCompleted {
 			return fmt.Errorf("provider returned an unfinished Responses function call")
@@ -226,8 +237,6 @@ func (t *responseFuncCallTracker) prepareEvent(evt *responses.ResponseStreamEven
 			(evt.Type == eventTypeResponseIncomplete && evt.Response.Status != stopReasonIncomplete) {
 			return fmt.Errorf("response terminal status does not match its event type")
 		}
-		// A terminal may omit fields already supplied by the same call.
-		// Recover only absent fields, then validate the complete output.
 		for i, item := range evt.Response.Output {
 			if item.Type != eventTypeFunctionCall {
 				continue

@@ -28,6 +28,8 @@ func (f MCPBrokerFunc) Call(ctx context.Context, request harnessv2.MCPBrokerCall
 	return f(ctx, request)
 }
 
+const mcpBrokerErrorBodyLimit = 4 << 10
+
 type controllerMCPBrokerClient struct {
 	endpoint         *url.URL
 	client           *http.Client
@@ -47,9 +49,6 @@ func NewControllerMCPBrokerClient(baseURL, namespace, bearer string, capabilityS
 		return nil, fmt.Errorf("MCP broker identity is invalid")
 	}
 	transport := &http.Transport{
-		// Broker requests target the in-cluster controller endpoint with the
-		// controller bearer and operation capability in headers; environment
-		// proxies must never carry them.
 		Proxy:                  nil,
 		DialContext:            (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:      true,
@@ -62,12 +61,7 @@ func NewControllerMCPBrokerClient(baseURL, namespace, bearer string, capabilityS
 	return &controllerMCPBrokerClient{
 		endpoint: parsed,
 		client: &http.Client{
-			Transport: transport,
-			// The broker does not write response headers until the authorized tool
-			// finishes. A client-wide timeout would therefore override longer tool
-			// deadlines such as wait_for_tasks' 10-minute default. Request-context
-			// cancellation and its deadline remain authoritative for the complete
-			// call; the transport independently bounds connection setup.
+			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		namespace: namespace, controllerBearer: bearer,
@@ -103,38 +97,38 @@ func (c *controllerMCPBrokerClient) Call(ctx context.Context, request harnessv2.
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+c.controllerBearer)
 	httpRequest.Header.Set(harnessv2.OperationCapabilityHeader, capability)
-	// Carry the non-secret pool identity so the broker can verify the bearer
-	// before reading the body.
 	httpRequest.Header.Set(harnessv2.MCPBrokerPoolNamespaceHeader, request.Namespace)
 	httpRequest.Header.Set(harnessv2.MCPBrokerPoolUIDHeader, string(request.Metadata.Fence.RuntimePoolUID))
-	// Trace context is transport metadata, outside the sealed call and capability.
 	propagation.TraceContext{}.Inject(ctx, propagation.HeaderCarrier(httpRequest.Header))
 	response, err := c.client.Do(httpRequest)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return harnessv2.MCPBrokerCallResponse{}, context.Canceled
 		}
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker transport failed")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Code: harnessv2.MCPBrokerErrorUnreachable}
 	}
 	defer response.Body.Close() //nolint:errcheck
-	data, err := io.ReadAll(io.LimitReader(response.Body, int64(harnessv2.MaxMCPResultBytes+(64<<10))))
 	if response.StatusCode != http.StatusOK {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker rejected the tool call")
+		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, mcpBrokerErrorBodyLimit))
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{
+			Status: response.StatusCode, Code: harnessv2.DecodeMCPBrokerErrorCode(errorBody),
+		}
 	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(harnessv2.MaxMCPResultBytes+(64<<10))))
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return harnessv2.MCPBrokerCallResponse{}, context.Canceled
 		}
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker rejected the tool call")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorUnreachable}
 	}
 	var decoded harnessv2.MCPBrokerCallResponse
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&decoded); err != nil || decoded.CallID != request.Call.CallID {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker response is invalid")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorInvalidResponse}
 	}
 	if err := decoded.Validate(); err != nil {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker response is invalid")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorInvalidResponse}
 	}
 	return decoded, nil
 }

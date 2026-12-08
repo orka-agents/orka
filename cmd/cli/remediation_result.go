@@ -21,8 +21,7 @@ import (
 
 const (
 	remediationMaxTaskResultBytes = 1 << 20
-	// The ordinary Task result endpoint JSON-escapes the stored result string.
-	remediationMaxTaskWireBytes = 6*remediationMaxTaskResultBytes + 1024
+	remediationMaxTaskWireBytes   = 6*remediationMaxTaskResultBytes + 1024
 )
 
 type remediationTaskTransport struct {
@@ -43,8 +42,6 @@ func printRemediationTaskResult(ctx context.Context, cmd *cobra.Command, api *re
 	if err != nil {
 		return err
 	}
-	// Ordinary Task reads may use the controller cache. The remediation service
-	// checks the retained parent identity against its authoritative API reader.
 	confirmed, err := api.statusRequest(ctx, http.MethodGet, "/"+status.ID, status.ID, nil)
 	if err != nil {
 		return fmt.Errorf("parent Task output could not be confirmed: %w", err)

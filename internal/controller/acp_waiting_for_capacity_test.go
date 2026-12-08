@@ -37,6 +37,7 @@ func capacityTestTask() *corev1alpha1.Task {
 }
 
 func TestDesiredWaitingForCapacityConditionMapsCapacityReasons(t *testing.T) {
+	t.Parallel()
 	pool := desiredWaitingForCapacityCondition(capacityTestTask())
 	if pool == nil || pool.Status != metav1.ConditionTrue || pool.Reason != corev1alpha1.TaskWaitingForCapacityReasonRuntimeCapacityUnavailable {
 		t.Fatalf("RuntimePool capacity must be reported, got %+v", pool)
@@ -74,6 +75,7 @@ func TestDesiredWaitingForCapacityConditionMapsCapacityReasons(t *testing.T) {
 }
 
 func TestSyncACPWaitingForCapacityRecordsTransitionsOnce(t *testing.T) {
+	t.Parallel()
 	task := capacityTestTask()
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	r := &TaskReconciler{Client: c, APIReader: c}
@@ -115,6 +117,7 @@ func TestSyncACPWaitingForCapacityRecordsTransitionsOnce(t *testing.T) {
 }
 
 func TestACPAdmissionRetryReasonTreatsANonAdmittingPoolAsACapacityWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		cause   error
 		reason  corev1alpha1.TaskExecutionReason
@@ -133,9 +136,6 @@ func TestACPAdmissionRetryReasonTreatsANonAdmittingPoolAsACapacityWait(t *testin
 	}
 }
 
-// promptRateLimitedTestTask is the status the built-in RuntimePool prompt-429
-// path in executeReservedTask writes: still Submitting and Pending, since the
-// runtime proved it did not accept the prompt.
 func promptRateLimitedTestTask() *corev1alpha1.Task {
 	task := capacityTestTask()
 	task.Status.Execution.State = corev1alpha1.TaskExecutionStateSubmitting
@@ -144,6 +144,7 @@ func promptRateLimitedTestTask() *corev1alpha1.Task {
 }
 
 func TestPromptRateLimitedSubmittingTaskIsWaitingForCapacity(t *testing.T) {
+	t.Parallel()
 	if got := desiredWaitingForCapacityCondition(promptRateLimitedTestTask()); got == nil || got.Status != metav1.ConditionTrue ||
 		got.Reason != corev1alpha1.TaskWaitingForCapacityReasonRuntimeCapacityUnavailable {
 		t.Fatalf("a prompt-429 Submitting Task must wait for capacity, got %+v", got)

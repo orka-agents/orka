@@ -16,8 +16,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Admission and listing share a bound so long-running submissions cannot hide
-// newer work behind a permanently full oldest-first reconciliation batch.
 const maxActiveKubernetesValidationSubmissions = 1000
 
 func kubernetesValidationTableStatements() []string {
@@ -82,8 +80,6 @@ func migrateKubernetesValidationSubmissions(ctx context.Context, tx *sql.Tx) err
 	if !oldConstraint.MatchString(definition) {
 		return nil
 	}
-	// SQLite cannot drop a table-level UNIQUE constraint. Rebuild transactionally
-	// from the existing definition, preserving every other constraint and index.
 	definition = oldConstraint.ReplaceAllString(definition, "")
 	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_master
 		WHERE tbl_name='validation_submissions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name`)
@@ -231,10 +227,6 @@ func (storage *Store) GetKubernetesValidationSubmissionByRun(ctx context.Context
 		` FROM validation_submissions WHERE namespace=? AND run_id=?`, namespace, runID))
 }
 
-// ListActiveKubernetesValidationSubmissions returns only Namespace, RequestID,
-// State, and CreatedAt. Manifest, provenance, binding, and other fields are omitted
-// to keep reconciliation sweeps bounded independently of payload size. Callers
-// must reload each entry with GetKubernetesValidationSubmission before processing.
 func (storage *Store) ListActiveKubernetesValidationSubmissions(ctx context.Context, namespace string) ([]verification.KubernetesSubmission, error) {
 	if strings.TrimSpace(namespace) == "" {
 		return nil, verification.ErrBinding
@@ -250,8 +242,6 @@ func (storage *Store) ListActiveKubernetesValidationSubmissions(ctx context.Cont
 	submissions := make([]verification.KubernetesSubmission, 0)
 	for rows.Next() {
 		if len(submissions) == maxActiveKubernetesValidationSubmissions {
-			// Pre-cap POC databases may already exceed admission. Never silently
-			// omit their newest submissions from every reconciliation pass.
 			return nil, verification.ErrLimit
 		}
 		var submission verification.KubernetesSubmission
@@ -267,8 +257,6 @@ func (storage *Store) ListActiveKubernetesValidationSubmissions(ctx context.Cont
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// RFC3339Nano has variable precision, so lexical SQL ordering alone is not
-	// chronological for timestamps with and without fractional seconds.
 	sort.Slice(submissions, func(left, right int) bool {
 		if submissions[left].CreatedAt.Equal(submissions[right].CreatedAt) {
 			return submissions[left].RequestID < submissions[right].RequestID
@@ -351,8 +339,6 @@ func (storage *Store) bindKubernetesValidationTasksWrite(ctx context.Context, na
 	})
 }
 
-// AttachCancelledKubernetesValidationRun links a stopped preparatory run for audit.
-// It only accepts cancelling submissions and never changes their execution state.
 func (storage *Store) attachCancelledKubernetesValidationRunWrite(ctx context.Context, namespace, requestID string, binding verification.Binding) error {
 	if strings.TrimSpace(namespace) == "" || requestID == "" {
 		return verification.ErrBinding
@@ -432,8 +418,6 @@ func (storage *Store) recordKubernetesValidationTaskUIDWrite(ctx context.Context
 			}
 			return verification.ErrConflict
 		}
-		// Cancellation may race Task creation before its UID is journaled.
-		// Retain that identity for fenced cleanup without reopening execution.
 		if submission.State != verification.SubmissionPreparing && submission.State != verification.SubmissionCancelling {
 			return verification.ErrClosed
 		}
@@ -478,8 +462,6 @@ func (storage *Store) requestKubernetesValidationCancellationWrite(ctx context.C
 			if err != nil {
 				return err
 			}
-			// Fence finalization under the same write lock as the submission
-			// marker; polling the marker later cannot prevent a favorable seal.
 			if record.State == verification.RunRunning {
 				reason := patchVerificationTerminalAssessment(record, verification.RunCancelled).Reason
 				if err := patchVerificationIncident(ctx, tx, record, string(verification.RunCancelled),

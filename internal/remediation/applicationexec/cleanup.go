@@ -287,8 +287,6 @@ func (b *Backend) settlePod(ctx context.Context, r *run, pod *corev1.Pod, owners
 		}
 	}
 	if owner.UID == "" {
-		// No candidate has Pod-create authority. An unexplained Pod in
-		// a run-owned namespace is a boundary failure, not ours to adopt.
 		return contract.ErrConflict
 	}
 	if owner.Kind == jobKind && !ownedByJob(pod, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: owner.Name, UID: owner.UID}}) ||
@@ -352,8 +350,6 @@ func (b *Backend) settleVolumes(ctx context.Context, r *run) (bool, error) {
 			volume.Spec.PersistentVolumeReclaimPolicy != corev1.PersistentVolumeReclaimDelete {
 			return false, contract.ErrConflict
 		}
-		// The configured provisioner, not a model or this backend, owns PV
-		// destruction. Keep the target claim until its exact UID is absent.
 		allGone = false
 	}
 	return allGone, nil
@@ -393,8 +389,6 @@ func (b *Backend) cleanup(ctx context.Context, r *run) (bool, error) {
 	if !dataGone {
 		return false, dataErr
 	}
-	// A PVC can bind while its Pod is still pending. Capture those controller-
-	// created PV identities even when no container was ever observed running.
 	if err := b.capturePendingVolumes(ctx, r); err != nil {
 		return false, err
 	}
@@ -442,8 +436,6 @@ func (b *Backend) stopExecution(ctx context.Context, r *run) (bool, error) {
 }
 
 func (b *Backend) revokeExecutionGrants(ctx context.Context, r *run) (bool, error) {
-	// Bindings grant authority to names, not immutable service-account UIDs.
-	// Revoke only recorded grants, even when unrelated data prevents settlement.
 	gone := true
 	var failures []error
 	for _, kind := range []string{"ClusterRoleBinding", "RoleBinding", clusterRoleKind, roleKind} {
@@ -487,9 +479,6 @@ func (b *Backend) deleteRemainingResources(ctx context.Context, r *run) (bool, e
 	return gone, nil
 }
 
-// ReconcileCleanup is suitable for a leader-elected periodic sweep in addition
-// to Task deletion reconciliation. It covers parent removal, forced Task
-// removal, and an expired process even when no caller is currently resuming it.
 func (b *Backend) ReconcileCleanup(ctx context.Context) error {
 	if b == nil || !b.config.Enabled {
 		return contract.ErrDisabled
@@ -545,8 +534,6 @@ func (r cleanupRunnable) Start(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		if err := r.backend.ReconcileCleanup(ctx); err != nil && ctx.Err() == nil {
-			// Detailed API errors may contain submitted objects. The durable
-			// ledger retains safe failure classes and exact cleanup identities.
 			log.FromContext(ctx).Error(contract.ErrUnavailable, "application cleanup remains unsettled")
 		}
 		select {

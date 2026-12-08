@@ -286,7 +286,6 @@ func stateObject(r *run) (*corev1.ConfigMap, error) {
 
 func (s *Coordinator) update(ctx context.Context, id string, change func(*run) error) (*run, error) {
 	for range 5 {
-		// Every retry rechecks the driver's UID fence, not just the first read.
 		r, err := s.load(ctx, id)
 		if err != nil {
 			return nil, err
@@ -343,8 +342,6 @@ func (s *Coordinator) putBlob(ctx context.Context, r *run, data []byte) (blob, e
 				return blob{}, err
 			}
 			err = s.config.Client.Create(ctx, expected)
-			// An uncertain artifact acknowledgement can be recovered by its
-			// content, without authorizing any execution.
 			if err == nil {
 				object = expected
 			} else {
@@ -407,8 +404,6 @@ func (s *Coordinator) readBlob(ctx context.Context, r *run, reference blob) ([]b
 	return data, nil
 }
 
-// EnsureNoActiveRuns rejects disablement while retained work still needs its
-// coordinator. Terminal but unsettled cancellation also retains authority.
 func EnsureNoActiveRuns(ctx context.Context, reader client.Reader, namespace string) error {
 	if reader == nil || namespace == "" {
 		return contract.ErrUnavailable

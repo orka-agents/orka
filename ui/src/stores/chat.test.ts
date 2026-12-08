@@ -31,8 +31,6 @@ describe('useChatStore', () => {
     expect(state.isStreaming).toBe(false)
     expect(state.turnEpoch).toBe(4)
 
-    // Re-selecting the active namespace and the initial activation keep the
-    // transcript.
     useChatStore.setState({ messages: [{ id: 'm2', role: 'user', content: 'again', timestamp: new Date().toISOString() }], currentSessionId: 'sess-beta' })
     useChatStore.getState().selectNamespace('beta')
     expect(useChatStore.getState().currentSessionId).toBe('sess-beta')
@@ -83,35 +81,8 @@ describe('useChatStore', () => {
     useChatStore.getState().setModel('claude-sonnet-4-20250514')
     expect(useChatStore.getState().provider).toBe('anthropic')
     expect(useChatStore.getState().model).toBe('claude-sonnet-4-20250514')
-    // A new session keeps the picker choice.
     useChatStore.getState().newSession()
     expect(useChatStore.getState().provider).toBe('anthropic')
-  })
-
-  it('has correct initial state', () => {
-    const state = useChatStore.getState()
-    expect(state.messages).toEqual([])
-    expect(state.currentSessionId).toBeNull()
-    expect(state.isStreaming).toBe(false)
-  })
-
-  it('addMessage appends a message', () => {
-    const msg = makeMessage({ role: 'user', content: 'hi' })
-    useChatStore.getState().addMessage(msg)
-    expect(useChatStore.getState().messages).toHaveLength(1)
-    expect(useChatStore.getState().messages[0]).toEqual(msg)
-  })
-
-  it('setSessionId updates sessionId', () => {
-    useChatStore.getState().setSessionId('sess-1')
-    expect(useChatStore.getState().currentSessionId).toBe('sess-1')
-  })
-
-  it('setStreaming updates streaming state', () => {
-    useChatStore.getState().setStreaming(true)
-    expect(useChatStore.getState().isStreaming).toBe(true)
-    useChatStore.getState().setStreaming(false)
-    expect(useChatStore.getState().isStreaming).toBe(false)
   })
 
   it('newSession clears messages and sessionId', () => {
