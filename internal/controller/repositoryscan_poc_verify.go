@@ -677,12 +677,15 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 	if !workerMatched || !pocPodSpecConfinementInitPresent(spec) || !pocDependencyBundleVolumeAllowed(spec.Volumes, task) {
 		return false
 	}
-	ws := effectiveWorkspace(task)
+	return pocPodSpecWorkspaceInitMatchesTask(spec.InitContainers, effectiveWorkspace(task))
+}
+
+func pocPodSpecWorkspaceInitMatchesTask(initContainers []corev1.Container, ws *corev1alpha1.WorkspaceConfig) bool {
 	if ws == nil {
 		return false
 	}
-	for i := range spec.InitContainers {
-		ic := &spec.InitContainers[i]
+	for i := range initContainers {
+		ic := &initContainers[i]
 		if ic.Name != workspacePreparationInitContainerName {
 			continue
 		}
@@ -693,13 +696,9 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 			return false
 		}
 		if ws.SubPath != "" {
-			if !hasSubPath || subPath != ws.SubPath {
-				return false
-			}
-		} else if hasSubPath && subPath != "" {
-			return false
+			return hasSubPath && subPath == ws.SubPath
 		}
-		return true
+		return !hasSubPath || subPath == ""
 	}
 	return false
 }
