@@ -124,6 +124,12 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 	harness := ""
 	if len(harnesses) == 1 {
 		harness = harnesses[0]
+	} else if len(harnesses) > 1 && !input.Succeeded {
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassSetupFailed,
+			ValidAssertionProof: false,
+			Message:             "compound verification command exited non-zero without recording a failing test assertion",
+		}
 	}
 	if input.Succeeded {
 		return VerificationExitAssessment{
@@ -586,68 +592,81 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 	}, true
 }
 
-func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	sawNoTests := false
-	sawExecutedPkg := false
-	sawVerbosePass := false
-	sawVerboseSkip := false
-	sawFail := false
-	sawBuildFail := false
-	sawMissingDeps := false
-	sawTimeout := false
+type plainGoTestScanState struct {
+	sawNoTests     bool
+	sawExecutedPkg bool
+	sawVerbosePass bool
+	sawVerboseSkip bool
+	sawFail        bool
+	sawBuildFail   bool
+	sawSetupFail   bool
+	sawMissingDeps bool
+	sawTimeout     bool
+}
+
+func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
+	var s plainGoTestScanState
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "{") {
 			continue
 		}
 		if isGoTestRunnerTimeoutLine(line) {
-			sawTimeout = true
+			s.sawTimeout = true
 		}
 		if !succeeded && looksLikeMissingDependencies(trimmed) {
-			sawMissingDeps = true
+			s.sawMissingDeps = true
+		}
+		if !succeeded && isGoToolchainCompatibilityLine(trimmed) {
+			s.sawSetupFail = true
 		}
 		if strings.HasPrefix(trimmed, "FAIL\t") || strings.HasPrefix(trimmed, "FAIL ") {
 			if strings.Contains(trimmed, "[build failed]") || strings.Contains(trimmed, "[setup failed]") {
-				sawBuildFail = true
+				s.sawBuildFail = true
 			} else {
-				sawFail = true
+				s.sawFail = true
 			}
 			continue
 		}
 		if strings.HasPrefix(trimmed, "--- FAIL:") || trimmed == "FAIL" {
-			sawFail = true
+			s.sawFail = true
 			continue
 		}
 		if strings.Contains(trimmed, "[no tests to run]") || strings.Contains(trimmed, "[no test files]") || strings.Contains(trimmed, "testing: warning: no tests to run") {
-			sawNoTests = true
+			s.sawNoTests = true
 			continue
 		}
 		if strings.HasPrefix(trimmed, "--- PASS:") {
-			sawVerbosePass = true
-			sawExecutedPkg = true
+			s.sawVerbosePass = true
+			s.sawExecutedPkg = true
 			continue
 		}
 		if strings.HasPrefix(trimmed, "--- SKIP:") {
-			sawVerboseSkip = true
+			s.sawVerboseSkip = true
 			continue
 		}
 		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") {
-			sawExecutedPkg = true
+			s.sawExecutedPkg = true
 		}
 	}
-	if sawTimeout {
+	return s
+}
+
+func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
+	s := scanPlainGoTestOutput(stdout, succeeded)
+	if s.sawTimeout {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassTimeout,
 			Message:        "go test timed out before completing test execution",
 		}, true
 	}
-	if !succeeded && sawMissingDeps {
+	if !succeeded && s.sawMissingDeps {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassMissingDeps,
 			Message:        "go test could not resolve dependencies in the offline environment",
 		}, true
 	}
-	if sawBuildFail {
+	if s.sawBuildFail {
 		msg := "go test failed during build or setup before test assertions ran"
 		if succeeded {
 			msg = "go test reported build or setup failure despite a zero exit status"
@@ -657,17 +676,23 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 			Message:        msg,
 		}, true
 	}
+	if !succeeded && s.sawSetupFail {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "go test failed due to incompatible local Go toolchain version",
+		}, true
+	}
 	if !succeeded {
 		return VerificationExitAssessment{}, false
 	}
-	if sawFail {
+	if s.sawFail {
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
 			ValidAssertionProof: false,
 			Message:             "go test reported failing tests despite a zero exit status",
 		}, true
 	}
-	if (sawNoTests && !sawExecutedPkg) || (sawVerboseSkip && !sawVerbosePass) {
+	if (s.sawNoTests && !s.sawExecutedPkg) || (s.sawVerboseSkip && !s.sawVerbosePass) {
 		zero := 0
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
@@ -693,6 +718,7 @@ type pytestSummaryCounts struct {
 func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
 	var lastSummary pytestSummaryCounts
 	sawSummary := false
+	anyZeroTests := false
 	anyErrors := 0
 	anyFailed := 0
 	totalExecuted := 0
@@ -707,6 +733,10 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 		}
 		sawSummary = true
 		lastSummary = counts
+		if counts.passed == 0 && counts.failed == 0 && counts.errors == 0 &&
+			(counts.skipped > 0 || counts.xfailed > 0 || counts.deselected > 0 || counts.noTestsRan) {
+			anyZeroTests = true
+		}
 		anyErrors += counts.errors
 		anyFailed += counts.failed
 		totalExecuted += counts.passed + counts.failed + counts.xfailed + counts.xpassed
@@ -753,7 +783,7 @@ func classifyPytestOutput(stdout string, succeeded bool, exitCode *int) (Verific
 	if !succeeded {
 		return VerificationExitAssessment{}, false
 	}
-	if lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0 || lastSummary.deselected > 0 || lastSummary.noTestsRan) {
+	if anyZeroTests || (lastSummary.passed == 0 && (lastSummary.skipped > 0 || lastSummary.xfailed > 0 || lastSummary.deselected > 0 || lastSummary.noTestsRan)) {
 		zero := 0
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
@@ -842,8 +872,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
 			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
 				if plain, plainOK := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); plainOK &&
-					plain.Classification != VerificationFailureClassPassed &&
-					plain.Classification != VerificationFailureClassZeroTests {
+					plain.Classification != VerificationFailureClassPassed {
 					if parsed.Classification == VerificationFailureClassPassed ||
 						plain.Classification == VerificationFailureClassBuildFailed ||
 						plain.Classification == VerificationFailureClassSetupFailed ||
@@ -1150,6 +1179,13 @@ func looksLikeUnattributedMissingDependencies(stdout string) bool {
 		}
 	}
 	return false
+}
+
+func isGoToolchainCompatibilityLine(trimmed string) bool {
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(lower, "requires go >=") ||
+		strings.Contains(lower, "gotoolchain=local") ||
+		strings.Contains(lower, "invalid go version")
 }
 
 func looksLikeMissingDependencies(text string) bool {

@@ -655,6 +655,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "example.com/p::TestErrMsg",
 		},
 		{
+			name: "pytest chained zero-tests suite before passing smoke suite is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_regression.py; pytest -q tests/test_smoke.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "no tests ran in 0.01s\n. [100%]\n1 passed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json passing smoke followed by plain no tests to run is zero_tests",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke && go test ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\ntesting: warning: no tests to run\nok  \texample.com/auth\t0.001s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test GOTOOLCHAIN=local version incompatibility exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -mod=vendor ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",
