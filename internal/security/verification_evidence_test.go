@@ -1090,6 +1090,16 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "go test and cargo test both zero tests before false is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:  "go test -json ./... -run Absent && cargo test --offline -- --exact absent && false",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
