@@ -196,6 +196,9 @@ func (t *RunValidationTool) validateParent(ctx context.Context, toolCtx *ToolCon
 	if !ValidRepositoryValidationImage(image) {
 		return nil, "", "", fmt.Errorf("repository validation image must be digest-pinned")
 	}
+	if _, _, err := repositoryValidationSettingsFromParent(parent); err != nil {
+		return nil, "", "", fmt.Errorf("review task validation settings are invalid: %w", err)
+	}
 	headSHA := strings.TrimSpace(parent.Annotations[labels.AnnotationMonitorHeadSHA])
 	workspace := parent.Spec.Workspace
 	if headSHA == "" || workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentRead || strings.TrimSpace(workspace.GitRepo) == "" || strings.TrimSpace(workspace.Ref) != headSHA {
@@ -230,6 +233,11 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 	workspace.RejectSecretLikeContent = false
 
 	timeout := metav1.Duration{Duration: RepositoryValidationTimeout}
+	var resources corev1.ResourceRequirements
+	if settings, frozen, err := repositoryValidationSettingsFromParent(parent); err == nil && frozen {
+		timeout = metav1.Duration{Duration: settings.Timeout}
+		resources = settings.Resources
+	}
 	annotations := map[string]string{
 		labels.AnnotationParentTaskName:            parent.Name,
 		labels.AnnotationParentTaskUID:             string(parent.UID),
@@ -268,6 +276,7 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 			Command:   []string{"/bin/sh", "-c"},
 			Args:      []string{repositoryValidationTaskPlaceholder},
 			Timeout:   &timeout,
+			Resources: resources,
 			Workspace: workspace,
 		},
 	}
@@ -277,6 +286,18 @@ func buildRepositoryValidationTask(parent *corev1alpha1.Task, monitor *corev1alp
 	}
 	inheritTaskProvenance(validationTask, parent)
 	return validationTask
+}
+
+func repositoryValidationSettingsFromParent(parent *corev1alpha1.Task) (RepositoryValidationSettings, bool, error) {
+	encoded, ok := parent.Annotations[labels.AnnotationRepositoryValidationSettings]
+	if !ok {
+		return RepositoryValidationSettings{}, false, nil
+	}
+	settings, err := DecodeRepositoryValidationSettings(encoded)
+	if err != nil {
+		return RepositoryValidationSettings{}, false, err
+	}
+	return settings, true, nil
 }
 
 func buildRepositoryValidationCommandSecret(parent, validationTask *corev1alpha1.Task, command string) *corev1.Secret {
@@ -363,6 +384,9 @@ func repositoryValidationTaskMatches(existing, expected *corev1alpha1.Task) bool
 
 func RepositoryValidationTaskSpecMatches(parent *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, validationTask *corev1alpha1.Task, image, headSHA string) bool {
 	if parent == nil || monitor == nil || validationTask == nil || parent.Spec.Workspace == nil {
+		return false
+	}
+	if _, _, err := repositoryValidationSettingsFromParent(parent); err != nil {
 		return false
 	}
 	expected := buildRepositoryValidationTask(parent, monitor, image, headSHA)

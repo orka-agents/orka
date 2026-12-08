@@ -570,6 +570,11 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	}
 	if image := strings.TrimSpace(monitor.Spec.Validation.Image); image != "" {
 		annotations[labels.AnnotationRepositoryValidationImage] = image
+		settings, settingsErr := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
+		if settingsErr != nil {
+			return "", false, settingsErr
+		}
+		annotations[labels.AnnotationRepositoryValidationSettings] = settings
 	}
 	if plan.Mode != repositoryMonitorReviewModeFull {
 		annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode

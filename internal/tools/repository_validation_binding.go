@@ -47,6 +47,7 @@ type repositoryValidationReviewBinding struct {
 	HeadSHA              string `json:"headSHA"`
 	WorkspaceDigest      string `json:"workspaceDigest"`
 	ReviewTaskSpecDigest string `json:"reviewTaskSpecDigest"`
+	ValidationSettings   string `json:"validationSettings,omitempty"`
 }
 
 type repositoryValidationWorkspaceIdentity struct {
@@ -91,6 +92,7 @@ func RepositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monit
 		HeadSHA:              headSHA,
 		WorkspaceDigest:      workspaceDigest,
 		ReviewTaskSpecDigest: reviewTaskSpecDigest,
+		ValidationSettings:   reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings],
 	}
 	metadata, err := json.Marshal(binding)
 	if err != nil {

@@ -847,7 +847,7 @@ func copyTolerations(in []corev1.Toleration) []corev1.Toleration {
 
 func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1.Agent) corev1.ResourceRequirements {
 	if task.Spec.Resources.Limits != nil || task.Spec.Resources.Requests != nil {
-		return task.Spec.Resources
+		return *task.Spec.Resources.DeepCopy()
 	}
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {

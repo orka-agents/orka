@@ -68,6 +68,7 @@ const (
 	repositoryMonitorReasonGitSecretInvalid           = "GitSecretInvalid"
 	repositoryMonitorReasonLegacyValidationCommands   = "LegacyValidationCommandsUnsupported"
 	repositoryMonitorReasonValidationImageInvalid     = "InvalidValidationImage"
+	repositoryMonitorReasonValidationSettingsInvalid  = "ValidationSettingsInvalid"
 	repositoryMonitorReasonInvalidSchedule            = "InvalidSchedule"
 	repositoryMonitorReasonRunFailed                  = "RunFailed"
 )
@@ -224,6 +225,16 @@ func ParseRepositoryMonitorSchedule(monitor *corev1alpha1.RepositoryMonitor) (cr
 
 const repositoryMonitorReasonUnsupportedReviewerAgent = "UnsupportedReviewerAgent"
 
+func repositoryMonitorValidationSpecProblem(spec corev1alpha1.RepositoryMonitorValidationSpec) (string, string) {
+	if image := spec.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
+		return repositoryMonitorReasonValidationImageInvalid, "spec.validation.image must be a valid digest-pinned OCI image reference with sha256"
+	}
+	if err := tools.ValidateRepositoryValidationSettings(spec); err != nil {
+		return repositoryMonitorReasonValidationSettingsInvalid, err.Error()
+	}
+	return "", ""
+}
+
 func (r *RepositoryMonitorReconciler) validateRepositoryMonitorSpec(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (string, string, bool, time.Duration, error) {
 	owner, repository, err := security.ParseGitHubRepositoryURL(monitor.Spec.RepoURL)
 	if err != nil {
@@ -239,9 +250,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorSpec(ctx context.
 		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonLegacyValidationCommands, message)
 		return "", "", true, 0, updateErr
 	}
-	if image := monitor.Spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
-		message := "spec.validation.image must be a valid digest-pinned OCI image reference with sha256"
-		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonValidationImageInvalid, message)
+	if reason, message := repositoryMonitorValidationSpecProblem(monitor.Spec.Validation); reason != "" {
+		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, reason, message)
 		return "", "", true, 0, updateErr
 	}
 	if repositoryMonitorPullRequestsEnabled(monitor.Spec) && (monitor.Spec.Agents.Reviewer == nil || strings.TrimSpace(monitor.Spec.Agents.Reviewer.Name) == "") {

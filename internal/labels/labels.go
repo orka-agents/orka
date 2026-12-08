@@ -95,6 +95,7 @@ const (
 	AnnotationMonitorItemNumber               = "orka.ai/monitor-item-number"
 	AnnotationMonitorHeadSHA                  = "orka.ai/monitor-head-sha"
 	AnnotationRepositoryValidationImage       = "orka.ai/repository-validation-image"
+	AnnotationRepositoryValidationSettings    = "orka.ai/repository-validation-settings"
 	AnnotationValidationDeltaDigest           = "orka.ai/validation-delta-digest"
 	AnnotationValidationDeltaSize             = "orka.ai/validation-delta-size"
 	AnnotationValidationDeltaRelativeRoot     = "orka.ai/validation-delta-relative-root"

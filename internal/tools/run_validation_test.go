@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -327,6 +328,89 @@ func TestRunValidationToolRejectsMutatedReviewSpec(t *testing.T) {
 	}
 }
 
+func TestRunValidationToolRejectsFrozenSettingsChangedAfterBinding(t *testing.T) {
+	raised := frozenValidationSettings(t, validationSettingsSpec(nil,
+		&corev1alpha1.RepositoryMonitorValidationResourceList{CPU: validationQuantity("32"), Memory: validationQuantity("128Gi")}, "90m"))
+	tests := []struct {
+		name   string
+		frozen string
+		mutate func(*corev1alpha1.Task)
+	}{
+		{
+			name:   "raised after binding",
+			frozen: frozenValidationSettings(t, validationSettingsSpec(nil, &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: validationQuantity("4Gi")}, "")),
+			mutate: func(parent *corev1alpha1.Task) {
+				parent.Annotations[labels.AnnotationRepositoryValidationSettings] = raised
+			},
+		},
+		{
+			name: "added after binding",
+			mutate: func(parent *corev1alpha1.Task) {
+				parent.Annotations[labels.AnnotationRepositoryValidationSettings] = raised
+			},
+		},
+		{
+			name:   "removed after binding",
+			frozen: raised,
+			mutate: func(parent *corev1alpha1.Task) {
+				delete(parent.Annotations, labels.AnnotationRepositoryValidationSettings)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			monitor, parent := runValidationFixtures()
+			if tt.frozen != "" {
+				parent.Annotations[labels.AnnotationRepositoryValidationSettings] = tt.frozen
+			}
+			bindingStore := newRunValidationBindingStore()
+			ctx := context.Background()
+			seedRepositoryValidationReviewBindingForTest(t, ctx, bindingStore, parent, monitor)
+			tt.mutate(parent)
+			k8sClient := newFakeClient(monitor, parent)
+			toolCtx := WithToolContext(ctx, &ToolContext{
+				Brokered: true, Namespace: parent.Namespace, TaskID: parent.Name, TaskUID: string(parent.UID),
+				RepositoryValidationBindings: bindingStore,
+			})
+
+			result, err := NewRunValidationTool(k8sClient).Execute(toolCtx, json.RawMessage(`{"command":"go test ./..."}`))
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			parsed := parseRunValidationResult(t, result)
+			if parsed.Success || parsed.ErrorType != "validation_not_authorized" || !strings.Contains(parsed.Error, "controller binding") {
+				t.Fatalf("Execute() = %#v, want a binding rejection", parsed)
+			}
+			var tasks corev1alpha1.TaskList
+			if err := k8sClient.List(toolCtx, &tasks); err != nil {
+				t.Fatal(err)
+			}
+			if len(tasks.Items) != 1 {
+				t.Fatalf("changed settings created a validation Task: %#v", tasks.Items)
+			}
+		})
+	}
+}
+
+func TestRepositoryValidationReviewBindingOmitsSettingsForPreUpgradeReviewTask(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	event, err := RepositoryValidationReviewBindingEvent(parent, monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(event.MetadataJSON, "validationSettings") {
+		t.Fatalf("binding metadata = %s, want no settings field so existing bindings keep their identity", event.MetadataJSON)
+	}
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	withSettings, err := RepositoryValidationReviewBindingEvent(parent, monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withSettings.ID == event.ID || !strings.Contains(withSettings.MetadataJSON, "validationSettings") {
+		t.Fatalf("binding ignores the frozen settings: %s", withSettings.MetadataJSON)
+	}
+}
+
 func TestRepositoryValidationReviewBindingNormalizesOneShotSchedulingDefaults(t *testing.T) {
 	monitor, parent := runValidationFixtures()
 	bindingStore := newRunValidationBindingStore()
@@ -544,6 +628,131 @@ func runValidationFixtures() (*corev1alpha1.RepositoryMonitor, *corev1alpha1.Tas
 		},
 	}
 	return monitor, parent
+}
+
+func frozenValidationSettings(t *testing.T, spec corev1alpha1.RepositoryMonitorValidationSpec) string {
+	t.Helper()
+	encoded, err := EncodeRepositoryValidationSettings(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func TestBuildRepositoryValidationTaskUsesFrozenSettings(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t,
+		validationSettingsSpec(nil, &corev1alpha1.RepositoryMonitorValidationResourceList{CPU: validationQuantity("4"), Memory: validationQuantity("8Gi")}, "60m"))
+
+	task := buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+
+	cpuLimit, memoryLimit := task.Spec.Resources.Limits[corev1.ResourceCPU], task.Spec.Resources.Limits[corev1.ResourceMemory]
+	cpuRequest, memoryRequest := task.Spec.Resources.Requests[corev1.ResourceCPU], task.Spec.Resources.Requests[corev1.ResourceMemory]
+	if cpuLimit.String() != "4" || memoryLimit.String() != "8Gi" || cpuRequest.String() != "100m" || memoryRequest.String() != "512Mi" {
+		t.Fatalf("validation Task resources = %#v", task.Spec.Resources)
+	}
+	if len(task.Spec.Resources.Limits) != 2 || len(task.Spec.Resources.Requests) != 2 || len(task.Spec.Resources.Claims) != 0 {
+		t.Fatalf("validation Task resources carry more than CPU and memory: %#v", task.Spec.Resources)
+	}
+	if task.Spec.Timeout == nil || task.Spec.Timeout.Duration != time.Hour {
+		t.Fatalf("validation Task timeout = %v, want 1h", task.Spec.Timeout)
+	}
+}
+
+func TestBuildRepositoryValidationTaskDefaultsWithoutSettings(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+
+	task := buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+
+	if task.Spec.Resources.Limits != nil || task.Spec.Resources.Requests != nil || task.Spec.Resources.Claims != nil {
+		t.Fatalf("validation Task resources = %#v, want empty so the job builder applies its defaults", task.Spec.Resources)
+	}
+	if task.Spec.Timeout == nil || task.Spec.Timeout.Duration != RepositoryValidationTimeout {
+		t.Fatalf("validation Task timeout = %v, want %v", task.Spec.Timeout, RepositoryValidationTimeout)
+	}
+}
+
+func TestRunValidationRejectsInvalidFrozenSettings(t *testing.T) {
+	invalid := map[string]string{
+		"unknown key":          `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"2Gi"}},"timeout":"45m0s","gpu":1}`,
+		"timeout out of range": `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"2Gi"}},"timeout":"3h0m0s"}`,
+		"empty value":          ``,
+	}
+	for name, annotation := range invalid {
+		t.Run(name, func(t *testing.T) {
+			monitor, parent := runValidationFixtures()
+			parent.Annotations[labels.AnnotationRepositoryValidationSettings] = annotation
+			k8sClient := newFakeClient(monitor, parent)
+			bindingStore := newRunValidationBindingStore()
+			ctx := WithToolContext(context.Background(), &ToolContext{
+				Brokered: true, Namespace: parent.Namespace, TaskID: parent.Name, TaskUID: string(parent.UID),
+				RepositoryValidationBindings: bindingStore,
+			})
+
+			result, err := NewRunValidationTool(k8sClient).Execute(ctx, json.RawMessage(`{"command":"go test ./..."}`))
+			if err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			parsed := parseRunValidationResult(t, result)
+			if parsed.Success || parsed.ErrorType != "validation_not_authorized" {
+				t.Fatalf("Execute() = %#v, want validation_not_authorized", parsed)
+			}
+			var tasks corev1alpha1.TaskList
+			if err := k8sClient.List(ctx, &tasks); err != nil {
+				t.Fatal(err)
+			}
+			if len(tasks.Items) != 1 {
+				t.Fatalf("invalid settings created a validation Task: %#v", tasks.Items)
+			}
+		})
+	}
+}
+
+func TestRepositoryValidationTaskSpecMatchesAfterMonitorEdit(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	monitor.Spec.Validation.Resources = &corev1alpha1.RepositoryMonitorValidationResources{
+		Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: validationQuantity("8Gi")},
+	}
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	validationTask := buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+
+	monitor.Spec.Validation.Resources.Limits.Memory = validationQuantity("4Gi")
+	monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: 10 * time.Minute}
+
+	if !RepositoryValidationTaskSpecMatches(parent, monitor, validationTask, runValidationTestImage, runValidationTestHeadSHA) {
+		t.Fatal("validation Task no longer matches its review Task after the monitor was edited")
+	}
+	memoryLimit := validationTask.Spec.Resources.Limits[corev1.ResourceMemory]
+	if memoryLimit.String() != "8Gi" {
+		t.Fatalf("validation Task memory limit = %s, want the frozen 8Gi", memoryLimit.String())
+	}
+}
+
+func TestRepositoryValidationTaskSpecMatchesRejectsAlteredSettings(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t,
+		validationSettingsSpec(nil, &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: validationQuantity("8Gi")}, ""))
+	validationTask := buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+
+	validationTask.Spec.Resources.Limits[corev1.ResourceMemory] = *validationQuantity("16Gi")
+	if RepositoryValidationTaskSpecMatches(parent, monitor, validationTask, runValidationTestImage, runValidationTestHeadSHA) {
+		t.Fatal("validation Task with a raised memory limit matched its review Task")
+	}
+
+	validationTask = buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = `{"unknown":true}`
+	if RepositoryValidationTaskSpecMatches(parent, monitor, validationTask, runValidationTestImage, runValidationTestHeadSHA) {
+		t.Fatal("validation Task matched a review Task with invalid frozen settings")
+	}
+}
+
+func TestRepositoryValidationTaskSpecMatchesPreUpgradeReviewTask(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	validationTask := buildRepositoryValidationTask(parent, monitor, runValidationTestImage, runValidationTestHeadSHA)
+
+	if !RepositoryValidationTaskSpecMatches(parent, monitor, validationTask, runValidationTestImage, runValidationTestHeadSHA) {
+		t.Fatal("a validation Task built without frozen settings no longer matches")
+	}
 }
 
 func parseRunValidationResult(t *testing.T, value string) ChatToolResult {

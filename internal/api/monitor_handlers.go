@@ -151,6 +151,9 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	if image := spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.validation.image must be digest-pinned with sha256")
 	}
+	if err := tools.ValidateRepositoryValidationSettings(spec.Validation); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
 	if repositoryMonitorPullRequestsEnabled(spec) && (spec.Agents.Reviewer == nil || strings.TrimSpace(spec.Agents.Reviewer.Name) == "") {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.agents.reviewer.name is required when pull request monitoring is enabled")
 	}
