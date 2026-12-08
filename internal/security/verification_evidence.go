@@ -1384,19 +1384,22 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 	failedTotal := 0
 	sawSummary := false
 	buildFailed := false
+	compilerError := false
 	setupFailed := false
 	missingDeps := false
 	firstFailedTest := ""
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if isCargoDiagnosticLine(trimmed) && looksLikeMissingDependencies(trimmed) {
+		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
 			missingDeps = true
 		}
 		if strings.HasPrefix(trimmed, "error: could not compile") ||
 			strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
-			strings.HasPrefix(trimmed, "error[E") ||
 			trimmed == "Couldn't compile the test." {
 			buildFailed = true
+		}
+		if strings.HasPrefix(trimmed, "error[E") {
+			compilerError = true
 		}
 		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
 			setupFailed = true
@@ -1420,7 +1423,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		}, true
 	}
 	if !sawSummary {
-		if buildFailed {
+		if buildFailed || compilerError {
 			return VerificationExitAssessment{
 				Classification: VerificationFailureClassBuildFailed,
 				Message:        "cargo test failed to compile crate or test target",
@@ -1445,7 +1448,7 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 	}
 	executed := passedTotal + failedTotal
 	failed := failedTotal
-	if buildFailed {
+	if buildFailed || (compilerError && (!succeeded || failedTotal > 0)) {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassBuildFailed,
 			TestsExecuted:  &executed,
@@ -1538,6 +1541,25 @@ func parseCargoTestResultCounts(line string) (passed, failed int) {
 	return passed, failed
 }
 
+func looksLikeCargoMissingDependencies(text string) bool {
+	if looksLikeMissingDependencies(text) {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(text))
+	for _, needle := range []string{
+		"failed to select a version for the requirement",
+		"no matching package named",
+		"failed to get `",
+		"attempting to make an http request, but --offline was specified",
+		"failed to download",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func looksLikeMissingDependencies(text string) bool {
 	if strings.TrimSpace(text) == "" {
 		return false
@@ -1550,11 +1572,6 @@ func looksLikeMissingDependencies(text string) bool {
 		"missing go.sum entry",
 		"go.mod file not found",
 		"no required module provides package",
-		"failed to select a version for the requirement",
-		"no matching package named",
-		"failed to get `",
-		"attempting to make an http request, but --offline was specified",
-		"failed to download",
 		"cannot find module",
 		"modulenotfounderror",
 		"importerror:",
