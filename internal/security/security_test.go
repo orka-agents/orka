@@ -324,10 +324,11 @@ func TestBuildValidationResultPromptGuidesPoCExecutionWhenEnabled(t *testing.T) 
 	}
 	got := BuildValidationResultPrompt(scan, finding, testResultBinding())
 	for _, want := range []string{
-		"CONTROLLER POC EXECUTION IS ENABLED (allowed harnesses: go-test, sh)",
+		"CONTROLLER DEFENSIVE REGRESSION VERIFICATION IS ENABLED (allowed harnesses: go-test, sh)",
+		"Allowed validation keys ONLY",
 		"validation.poc",
 		"control_command",
-		"even if the toolchain is not installed in your agent environment",
+		"even if the language toolchain is not installed in your agent environment",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("BuildValidationResultPrompt() missing %q:\n%s", want, got)
