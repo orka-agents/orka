@@ -269,6 +269,11 @@ func (b *fixtureBackend) Cancel(_ context.Context, receipt contract.ExecutionRec
 
 func executionRecord(t *testing.T, request contract.ExecutionRequest, original, candidate string) *pv.Record {
 	t.Helper()
+	profile := pv.LocalServices
+	hasHTTP := slices.ContainsFunc(request.Checks.Checks, func(check pv.Check) bool { return check.HTTP != nil })
+	if !hasHTTP && len(request.Checks.Services) == 0 {
+		profile = pv.Offline
+	}
 	manifest := pv.Manifest{
 		Version: pv.SchemaVersion, Action: request.Action, Problem: request.Problem,
 		Scope: request.Checks.Scope, Gaps: request.Checks.Gaps,
@@ -277,9 +282,11 @@ func executionRecord(t *testing.T, request contract.ExecutionRequest, original, 
 		}, Paths: slices.Clone(request.Source.Paths)},
 		Environment: pv.Environment{
 			Image:   "registry.example/tool@sha256:" + strings.Repeat("1", 64),
-			ImageID: "sha256:" + strings.Repeat("2", 64), Platform: "linux/amd64", Profile: pv.LocalServices,
-			Dependencies: map[string]string{"orka.kubernetes.policy": pv.KubernetesPolicyVersion},
-			Requirements: request.Checks.Requirements, Services: request.Checks.Services,
+			ImageID: "sha256:" + strings.Repeat("2", 64), Platform: "linux/amd64", Profile: profile,
+			BuildCommand:        slices.Clone(request.Checks.BuildCommand),
+			BuildTimeoutSeconds: request.Checks.BuildTimeoutSeconds,
+			Dependencies:        map[string]string{"orka.kubernetes.policy": pv.KubernetesPolicyVersion},
+			Requirements:        request.Checks.Requirements, Services: request.Checks.Services,
 		},
 		Files: request.Checks.Files, Checks: request.Checks.Checks, DeclaredChanges: request.DeclaredChanges,
 	}
@@ -314,14 +321,14 @@ func executionRecord(t *testing.T, request contract.ExecutionRequest, original, 
 			if side == pv.Patched {
 				taskUID, tree = binding.PatchedTaskID, manifest.Sources.Patched.Tree
 			}
-			exit := 0
+			exit := expected.ExitCode
 			observation := pv.Observation{
 				RunID: binding.RunID, AttemptID: binding.AttemptID, TaskID: taskUID, ManifestDigest: binding.ManifestDigest,
 				Side: side, CheckID: check.ID, SourceTree: tree, ImageID: manifest.Environment.ImageID,
 				ContainerID: "container-" + side + "-" + check.ID, JobUID: "job-" + side + "-" + check.ID,
 				PodUID: "pod-" + side + "-" + check.ID, Origin: "runner",
 				StartedAt: time.Unix(1000, 0).UTC(), FinishedAt: time.Unix(1001, 0).UTC(),
-				Executed: true, HTTPCompleted: true, ExitCode: &exit,
+				Executed: true, HTTPCompleted: check.HTTP != nil, ExitCode: &exit,
 				StdoutDigest: pv.Digest([]byte(expected.Stdout)), StdoutBytes: len(expected.Stdout),
 				StderrDigest: pv.Digest(nil),
 			}

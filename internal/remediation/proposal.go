@@ -22,13 +22,15 @@ type ProposedFile struct {
 }
 
 type CheckProposal struct {
-	Scope        []string                    `json:"scope"`
-	Gaps         []string                    `json:"gaps"`
-	Requirements []pv.EnvironmentRequirement `json:"requirements"`
-	Files        []ProposedFile              `json:"files"`
-	Checks       []pv.Check                  `json:"checks"`
-	Services     []pv.Service                `json:"services"`
-	Application  *pv.ApplicationPlan         `json:"application,omitempty"`
+	Scope               []string                    `json:"scope"`
+	Gaps                []string                    `json:"gaps"`
+	Requirements        []pv.EnvironmentRequirement `json:"requirements"`
+	BuildCommand        []string                    `json:"buildCommand,omitempty"`
+	BuildTimeoutSeconds int                         `json:"buildTimeoutSeconds,omitempty"`
+	Files               []ProposedFile              `json:"files"`
+	Checks              []pv.Check                  `json:"checks"`
+	Services            []pv.Service                `json:"services"`
+	Application         *pv.ApplicationPlan         `json:"application,omitempty"`
 }
 
 type PatchProposal struct {
@@ -192,7 +194,8 @@ func decodeCheckProposal(raw string, policy *pv.ApplicationPolicy) (CheckProposa
 }
 
 func validateApplicationCheckProposal(proposal *CheckProposal, policy *pv.ApplicationPolicy) error {
-	if len(proposal.Files) != 0 || len(proposal.Services) != 0 || len(proposal.Requirements) != 0 {
+	if len(proposal.Files) != 0 || len(proposal.Services) != 0 || len(proposal.Requirements) != 0 ||
+		len(proposal.BuildCommand) != 0 || proposal.BuildTimeoutSeconds != 0 {
 		return errors.New("application plans cannot add executable check files, services, or ambient requirements")
 	}
 	if err := canonicalApplicationResources(proposal); err != nil {
@@ -226,16 +229,31 @@ func validateSourceCheckProposal(proposal CheckProposal) error {
 		}
 		files[file.Path] = file.Executable
 	}
-	commands := make([][]string, 0, len(proposal.Checks)+len(proposal.Services))
+	if len(proposal.BuildCommand) == 0 {
+		if proposal.BuildTimeoutSeconds != 0 {
+			return errors.New("buildTimeoutSeconds requires buildCommand")
+		}
+	} else if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 600 {
+		return errors.New("buildCommand or buildTimeoutSeconds exceeds its bounds")
+	}
+	commands := make([][]string, 0, len(proposal.Checks)+len(proposal.Services)+1)
+	if len(proposal.BuildCommand) > 0 {
+		commands = append(commands, proposal.BuildCommand)
+	}
+	httpCount := 0
 	for _, check := range proposal.Checks {
 		if check.Application != nil {
 			return errors.New("application checks require an application plan")
 		}
 		if check.HTTP != nil {
+			httpCount++
 			commands = append(commands, check.HTTP.ServerCommand)
 		} else {
 			commands = append(commands, check.Command)
 		}
+	}
+	if httpCount != 0 && httpCount != len(proposal.Checks) {
+		return errors.New("checks cannot mix HTTP and command execution contracts")
 	}
 	for _, service := range proposal.Services {
 		commands = append(commands, service.Command)
@@ -315,15 +333,6 @@ func normalizeApplicationExpectations(check *pv.Check) {
 			*expectation = frozen
 		}
 	}
-}
-
-func requireProtectedChecks(proposal CheckProposal) error {
-	for _, check := range proposal.Checks {
-		if check.HTTP == nil {
-			return errors.New("automatic remediation requires protected HTTP observations; in-process or command-only assertions are unsupported")
-		}
-	}
-	return nil
 }
 
 func DecodePatchProposal(raw string) (PatchProposal, error) {

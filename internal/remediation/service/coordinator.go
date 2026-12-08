@@ -185,7 +185,7 @@ func (s *Coordinator) advance(ctx context.Context, r *run) error {
 		return s.readPacket(ctx, r)
 	case "checks":
 		return s.proposeChecks(ctx, r, report)
-	case "baseline":
+	case stepBaseline:
 		return s.runChecks(ctx, r, report, false)
 	case contract.StageReproduce:
 		return s.assessReproduction(ctx, r, report)
@@ -221,7 +221,29 @@ func (s *Coordinator) resolveSource(ctx context.Context, r *run) error {
 	if err != nil {
 		return err
 	}
-	r.state.Inventory, r.state.Step = reference, "select"
+	r.state.Inventory = reference
+	if r.input.Checks != nil {
+		checksRef, err := s.putJSON(ctx, r, *r.input.Checks)
+		if err != nil {
+			return err
+		}
+		r.state.Checks = checksRef
+		if r.input.Mode == contract.Verify {
+			patchRef, err := s.putBlob(ctx, r, []byte(r.input.Patch))
+			if err != nil {
+				return err
+			}
+			r.state.Candidate = patchRef
+			r.state.Changes = declaredChangesFromPatch(r.input.Patch)
+			r.state.Status.PatchReady = true
+			r.state.Status.Stage = contract.StageVerify
+			r.state.Step = stepCompare
+			return s.save(ctx, r)
+		}
+		r.state.Step = stepBaseline
+		return s.save(ctx, r)
+	}
+	r.state.Step = "select"
 	return s.save(ctx, r)
 }
 
@@ -316,7 +338,7 @@ func (s *Coordinator) proposeChecks(ctx context.Context, r *run, report intake.R
 	if err := s.freezeChecks(ctx, r, proposal); err != nil {
 		return err
 	}
-	r.state.Step = "baseline"
+	r.state.Step = stepBaseline
 	return s.save(ctx, r)
 }
 
@@ -365,6 +387,7 @@ func (s *Coordinator) freezeChecks(ctx context.Context, r *run, proposal remedia
 	}
 	checks := contract.Checks{
 		Scope: proposal.Scope, Gaps: proposal.Gaps, Requirements: proposal.Requirements,
+		BuildCommand: proposal.BuildCommand, BuildTimeoutSeconds: proposal.BuildTimeoutSeconds,
 		Files: files, Checks: proposal.Checks, Services: proposal.Services, Application: proposal.Application,
 	}
 	reference, err := s.putJSON(ctx, r, checks)
@@ -392,7 +415,12 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 		ID: r.object.Name + "-" + key, Namespace: s.config.Namespace,
 		ParentTaskName: r.state.Parent.Name, ParentTaskUID: r.state.Parent.UID,
 		Action: action, Problem: string(problem),
-		Source: contract.Source{Repository: r.state.Source.Repository.URL, Commit: r.state.Source.Commit, Tree: r.state.Source.Tree},
+		Source: contract.Source{
+			Repository:   r.state.Source.Repository.URL,
+			Commit:       r.state.Source.Commit,
+			Tree:         r.state.Source.Tree,
+			FullCheckout: r.state.Authority.EvidenceScope != contract.ApplicationRuntime,
+		},
 		Checks: checks, EvidenceScope: r.state.Authority.EvidenceScope,
 	}
 	if request.EvidenceScope == contract.ApplicationRuntime {
@@ -411,31 +439,56 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 		}
 		request.Patch, request.DeclaredChanges = string(patch), r.state.Changes
 	}
-	var packet source.Packet
-	if err := s.readJSON(ctx, r, r.state.Packet, &packet); err != nil {
-		return err
-	}
-	var inventory []source.Entry
-	if err := s.readJSON(ctx, r, r.state.Inventory, &inventory); err != nil {
-		return err
-	}
-	if request.EvidenceScope != contract.ApplicationRuntime {
-		request.Source.Paths = scopedPreparationPaths(inventory, packet, request.Patch)
-	}
-	if err := preflightPromptEnvelopes(report, packet, request, r.input.Mode, r.state.ReviewRound != 0); err != nil {
-		return err
+	if !r.state.Packet.empty() {
+		var packet source.Packet
+		if err := s.readJSON(ctx, r, r.state.Packet, &packet); err != nil {
+			return err
+		}
+		if err := preflightPromptEnvelopes(report, packet, request, r.input.Mode, r.state.ReviewRound != 0); err != nil {
+			return err
+		}
 	}
 	record, ready, err := s.execution(ctx, r, key, request)
 	if err != nil || !ready {
 		return err
 	}
+	if record == nil {
+		return fail("original-evidence-invalid")
+	}
+	if r.input.Checks != nil {
+		if !candidate {
+			r.state.Baseline = r.state.Executions[key].Record
+			if originalReady(record) {
+				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeReproduced, "report-reproduced")
+			}
+			if record.Assessment.Conclusion == pv.NotReproduced {
+				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
+			}
+			return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnableToValidate, "original-setup-failed")
+		}
+		r.state.Comparison = r.state.Executions[key].Record
+		if !originalReady(record) {
+			if record.Assessment.Conclusion == pv.NotReproduced {
+				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
+			}
+			return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnableToValidate, "original-setup-failed")
+		}
+		if record.Assessment.Conclusion == pv.Verified {
+			return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeVerified, "verified")
+		}
+		reason := reasonCandidateUnverified
+		switch record.Assessment.Conclusion {
+		case pv.NotFixed, pv.PartiallyFixed:
+			reason = reasonCandidateNotFixed
+		case pv.Regression:
+			reason = reasonCandidateRegression
+		}
+		return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnverified, reason)
+	}
 	if candidate {
 		r.state.Comparison, r.state.Step = r.state.Executions[key].Record, "verify"
 	} else {
 		r.state.Baseline, r.state.Step = r.state.Executions[key].Record, contract.StageReproduce
-	}
-	if record == nil {
-		return fail("original-evidence-invalid")
 	}
 	return s.save(ctx, r)
 }
@@ -503,6 +556,15 @@ func (s *Coordinator) assessReproduction(ctx context.Context, r *run, report int
 	switch r.input.Mode {
 	case contract.Validate:
 		return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeReproduced, "report-reproduced")
+	case contract.Verify:
+		patchRef, err := s.putBlob(ctx, r, []byte(r.input.Patch))
+		if err != nil {
+			return err
+		}
+		r.state.Candidate = patchRef
+		r.state.Changes = declaredChangesFromPatch(r.input.Patch)
+		r.state.Status.PatchReady = true
+		r.state.Step, r.state.Status.Stage = stepCompare, contract.StageVerify
 	case contract.Generate:
 		r.state.Step, r.state.Status.Stage = contract.StageGenerate, contract.StageGenerate
 	default:
@@ -587,12 +649,12 @@ func (s *Coordinator) assessCandidate(ctx context.Context, r *run, report intake
 	if *review.Approved && originalReady(&record) && record.Assessment.Conclusion == pv.Verified {
 		return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeVerified, "verified")
 	}
-	reason := "candidate-unverified"
+	reason := reasonCandidateUnverified
 	switch record.Assessment.Conclusion {
 	case pv.NotFixed, pv.PartiallyFixed:
-		reason = "candidate-not-fixed"
+		reason = reasonCandidateNotFixed
 	case pv.Regression:
-		reason = "candidate-regression"
+		reason = reasonCandidateRegression
 	case pv.Verified:
 		reason = "validation-rejected"
 	}
@@ -785,4 +847,62 @@ func patchReferencedPaths(patch string) []string {
 		}
 	}
 	return paths
+}
+
+func declaredChangesFromPatch(patch string) []pv.DeclaredChange {
+	seen := map[string]bool{}
+	var paths []string
+	for _, name := range patchReferencedPaths(patch) {
+		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") ||
+			strings.ContainsAny(name, "\\\x00\r\n") || seen[name] {
+			continue
+		}
+		seen[name] = true
+		paths = append(paths, name)
+	}
+	slices.Sort(paths)
+	if len(paths) == 0 || len(paths) > 128 {
+		return nil
+	}
+	return []pv.DeclaredChange{{
+		Kind:        "source",
+		Paths:       paths,
+		Description: "caller-supplied unified diff",
+	}}
+}
+
+func validateSuppliedChecks(checks contract.Checks) error {
+	if checks.Application != nil {
+		return contract.ErrInvalid
+	}
+	proposal := remediation.CheckProposal{
+		Scope:               checks.Scope,
+		Gaps:                checks.Gaps,
+		Requirements:        checks.Requirements,
+		BuildCommand:        checks.BuildCommand,
+		BuildTimeoutSeconds: checks.BuildTimeoutSeconds,
+		Checks:              checks.Checks,
+		Services:            checks.Services,
+		Files:               make([]remediation.ProposedFile, 0, len(checks.Files)),
+	}
+	for _, file := range checks.Files {
+		if file.Digest != pv.Digest(file.Content) {
+			return contract.ErrInvalid
+		}
+		proposal.Files = append(proposal.Files, remediation.ProposedFile{
+			Path: file.Path, Content: string(file.Content), Executable: file.Executable,
+		})
+	}
+	raw, err := json.Marshal(proposal)
+	if err != nil {
+		return contract.ErrInvalid
+	}
+	decoded, err := remediation.DecodeCheckProposal(string(raw))
+	if err != nil {
+		return contract.ErrInvalid
+	}
+	if _, err := remediation.FreezeProposalFiles(decoded); err != nil {
+		return contract.ErrInvalid
+	}
+	return nil
 }

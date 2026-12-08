@@ -13,6 +13,7 @@ import (
 type outputCapture struct {
 	mu        sync.Mutex
 	content   []byte
+	limit     int
 	truncated bool
 	readyText []byte
 	ready     chan struct{}
@@ -20,13 +21,24 @@ type outputCapture struct {
 }
 
 func newCapture(ready string, overflow func()) *outputCapture {
-	return &outputCapture{readyText: []byte(ready), ready: make(chan struct{}), overflow: overflow}
+	return newBoundedCapture(ready, pv.MaxOutputBytes, overflow)
+}
+
+func newBoundedCapture(ready string, limit int, overflow func()) *outputCapture {
+	if limit <= 0 {
+		limit = pv.MaxOutputBytes
+	}
+	return &outputCapture{limit: limit, readyText: []byte(ready), ready: make(chan struct{}), overflow: overflow}
 }
 
 func (capture *outputCapture) Write(content []byte) (int, error) {
 	capture.mu.Lock()
 	defer capture.mu.Unlock()
-	remaining := pv.MaxOutputBytes - len(capture.content)
+	maxBytes := capture.limit
+	if maxBytes <= 0 {
+		maxBytes = pv.MaxOutputBytes
+	}
+	remaining := maxBytes - len(capture.content)
 	capture.content = append(capture.content, content[:min(remaining, len(content))]...)
 	if len(content) > remaining && !capture.truncated {
 		capture.truncated = true

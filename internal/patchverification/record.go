@@ -23,6 +23,7 @@ const (
 	MaxFrozenFiles      = verificationv1.MaxFrozenFiles
 	MaxServices         = verificationv1.MaxServices
 	MaxIncidents        = verificationv1.MaxIncidents
+	SideDispatchCheckID = verificationv1.SideDispatchCheckID
 )
 
 var (

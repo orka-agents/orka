@@ -116,15 +116,20 @@ func TestRemediationRequiredInputsAndModes(t *testing.T) {
 		{"trailing-json", remediationSyntheticReport + `{}`, "generate", ""},
 		{"not-object", `[]`, "generate", ""},
 		{"invalid-mode", remediationSyntheticReport, "retry", ""},
-		{"unsupported-verify-mode", remediationSyntheticReport, "verify", ""},
+		{"verify-requires-patch", remediationSyntheticReport, "verify", ""},
 		{"generate-rejects-patch", remediationSyntheticReport, "generate", patch},
 		{"validate-rejects-patch", remediationSyntheticReport, "validate", patch},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := remediationTestFile(t, directory, tc.name+".json", tc.report)
+			if tc.name == "verify-requires-patch" {
+				_, _, err := remediationCLI(t, "start", "--input", input, "--mode", tc.mode)
+				require.ErrorContains(t, err, "--mode verify requires --patch")
+				return
+			}
 			if tc.patch != "" {
 				_, _, err := remediationCLI(t, "start", "--input", input, "--mode", tc.mode, "--patch", tc.patch)
-				require.ErrorContains(t, err, "invalid remediation flags")
+				require.ErrorContains(t, err, "--patch requires --mode verify or omitted --mode")
 				return
 			}
 			_, err := readRemediationInput(input, contract.Mode(tc.mode), "request-one")
@@ -133,6 +138,8 @@ func TestRemediationRequiredInputsAndModes(t *testing.T) {
 			require.NotContains(t, err.Error(), password)
 		})
 	}
+	_, _, conflictErr := remediationCLI(t, "start", "--input", remediationTestFile(t, directory, "both.json", remediationSyntheticReport), "--validate-only", "--patch", patch)
+	require.ErrorContains(t, conflictErr, "--validate-only and --patch cannot be combined")
 	description := remediationTestFile(t, directory, "description.json", strings.Replace(remediationSyntheticReport, `"problem":`, `"description":`, 1))
 	request, err := readRemediationInput(description, contract.Validate, "request-one")
 	require.NoError(t, err)
@@ -148,7 +155,7 @@ func TestRemediationStartSingleSubmission(t *testing.T) {
 	directory := remediationTestDirectory(t)
 	input := remediationTestFile(t, directory, "report.json", remediationSyntheticReport)
 	token := remediationTestFile(t, directory, "token", "synthetic-private-token\n")
-	for _, mode := range []contract.Mode{contract.Generate, contract.Validate} {
+	for _, mode := range []contract.Mode{contract.Generate, contract.Validate, contract.Verify} {
 		t.Run(string(mode), func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,14 +171,26 @@ func TestRemediationStartSingleSubmission(t *testing.T) {
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 				require.Equal(t, "request-one", request.RequestID)
 				require.Equal(t, mode, request.Mode)
+				if mode == contract.Verify {
+					require.Equal(t, remediationSyntheticPatch, request.Patch)
+				}
 				require.JSONEq(t, remediationSyntheticReport, string(request.Report))
 				require.Equal(t, "https://github.com/example/synthetic", request.Repository)
 				require.Equal(t, "v1.0.0", request.Ref)
 				remediationReply(w, http.StatusAccepted, request.RequestID, contract.PhasePending, contract.StageReproduce, "", false)
 			}))
 			defer server.Close()
-			args := []string{"start", "--input", input, "--mode", string(mode), "--request-id", "request-one",
+			args := []string{"start", "--input", input, "--request-id", "request-one",
 				"--server", server.URL, "--namespace", "testing", "--token-file", token}
+			switch mode {
+			case contract.Validate:
+				args = append(args, "--validate-only")
+			case contract.Verify:
+				patchPath := remediationTestFile(t, directory, "verify.patch", remediationSyntheticPatch)
+				args = append(args, "--patch", patchPath)
+			default:
+				args = append(args, "--mode", string(mode))
+			}
 			output, diagnostic, err := remediationCLI(t, args...)
 			require.NoError(t, err)
 			require.Equal(t, int32(1), calls.Load())

@@ -96,6 +96,7 @@ func modelExecution(record *pv.Record) *promptExecution {
 		ApplicationPolicy: record.Manifest.ApplicationPolicy,
 		Checks: remediation.CheckProposal{
 			Scope: record.Manifest.Scope, Gaps: record.Manifest.Gaps, Requirements: record.Manifest.Environment.Requirements,
+			BuildCommand: record.Manifest.Environment.BuildCommand, BuildTimeoutSeconds: record.Manifest.Environment.BuildTimeoutSeconds,
 			Checks: record.Manifest.Checks, Services: record.Manifest.Environment.Services,
 			Application: record.Manifest.Application,
 		},
@@ -120,6 +121,10 @@ func modelExecution(record *pv.Record) *promptExecution {
 		if item.Rejection == "" {
 			for _, check := range record.Manifest.Checks {
 				if output, matched := pv.MatchedHTTPOutput(check, observation); matched {
+					observedStdout = output
+					break
+				}
+				if output, matched := pv.MatchedCommandOutput(check, observation); matched {
 					observedStdout = output
 					break
 				}
@@ -197,7 +202,12 @@ func modelEvidenceWithinBudget(record *pv.Record) bool {
 func preflightPromptEnvelopes(report intake.Report, packet source.Packet, request contract.ExecutionRequest, mode contract.Mode, revised bool) error {
 	record := &pv.Record{Manifest: pv.Manifest{
 		Scope: request.Checks.Scope, Gaps: request.Checks.Gaps, Files: request.Checks.Files, Checks: request.Checks.Checks,
-		Environment:       pv.Environment{Requirements: request.Checks.Requirements, Services: request.Checks.Services},
+		Environment: pv.Environment{
+			Requirements:        request.Checks.Requirements,
+			Services:            request.Checks.Services,
+			BuildCommand:        request.Checks.BuildCommand,
+			BuildTimeoutSeconds: request.Checks.BuildTimeoutSeconds,
+		},
 		Application:       request.Checks.Application,
 		ApplicationPolicy: request.ApplicationPolicy,
 	}}

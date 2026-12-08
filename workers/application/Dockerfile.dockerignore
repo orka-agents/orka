@@ -14,6 +14,8 @@ pkg/storage/v1/**
 !internal
 !internal/patchverification
 !internal/patchverification/**
+!internal/workspacedelta
+!internal/workspacedelta/**
 !workers
 !workers/application
 !workers/application/**

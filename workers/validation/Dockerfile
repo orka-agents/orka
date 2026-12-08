@@ -9,6 +9,7 @@ RUN mkdir -p /build/work /artifacts
 COPY go.mod go.sum ./
 COPY pkg/storage/go.mod pkg/storage/go.sum ./pkg/storage/
 COPY internal/patchverification/ ./internal/patchverification/
+COPY internal/workspacedelta/ ./internal/workspacedelta/
 COPY pkg/storage/v1/verification/ ./pkg/storage/v1/verification/
 COPY workers/validation/ ./workers/validation/
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \

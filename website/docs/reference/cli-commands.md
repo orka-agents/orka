@@ -3673,12 +3673,15 @@ Usage:
   orka remediate start [flags]
 
 Flags:
+      --checks string                    optional frozen check proposal JSON file for deterministic validate or verify runs
   -h, --help                             help for start
       --input string                     report JSON: title, problem or description, repository, and ref (required)
-      --mode string                      generate or validate (report only) (default "generate")
+      --mode string                      generate, validate (report only), or verify (requires --patch) (default "generate")
+      --patch string                     existing unified diff file to verify across Original and Patched without LLM patch generation
       --request-id string                stable request ID; reuse only with the identical request
       --required-evidence-scope string   source-harness (default) or application-runtime (strict; requires an operator-qualified application backend)
       --timeout duration                 command deadline; expiry does not cancel the remote run (default 45m0s)
+      --validate-only                    validate report reproduction and normal controls on Original without patch generation
       --wait                             wait and print the normal parent Task result; progress goes to stderr, without resubmitting
 
 Global Flags:

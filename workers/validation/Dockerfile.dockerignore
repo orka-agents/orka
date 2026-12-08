@@ -20,6 +20,9 @@ internal/**
 !internal/patchverification/
 internal/patchverification/**
 !internal/patchverification/*.go
+!internal/workspacedelta/
+internal/workspacedelta/**
+!internal/workspacedelta/*.go
 
 !workers/
 workers/**

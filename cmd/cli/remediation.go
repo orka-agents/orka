@@ -37,8 +37,8 @@ func newRemediationCmd() *cobra.Command {
 }
 
 func newRemediationStartCmd() *cobra.Command {
-	var input, requestID, mode, requiredEvidenceScope string
-	var wait bool
+	var input, requestID, mode, patchFile, checksFile, requiredEvidenceScope string
+	var validateOnly, wait bool
 	var timeout time.Duration
 	command := &cobra.Command{
 		Use:   "start",
@@ -54,9 +54,27 @@ func newRemediationStartCmd() *cobra.Command {
 			if cmd.Flags().Changed("required-evidence-scope") && !contract.EvidenceScope(requiredEvidenceScope).Valid() {
 				return errors.New("--required-evidence-scope must be source-harness or application-runtime")
 			}
-			request, err := readRemediationInput(input, contract.Mode(mode), requestID)
+			resolvedMode, err := resolveRemediationStartMode(cmd, mode, validateOnly, patchFile)
 			if err != nil {
 				return err
+			}
+			request, err := readRemediationInput(input, resolvedMode, requestID)
+			if err != nil {
+				return err
+			}
+			if patchFile != "" {
+				patchBytes, err := readRemediationSuppliedPatch(patchFile)
+				if err != nil {
+					return err
+				}
+				request.Patch = string(patchBytes)
+			}
+			if checksFile != "" {
+				checks, err := readRemediationSuppliedChecks(checksFile, resolvedMode)
+				if err != nil {
+					return err
+				}
+				request.Checks = checks
 			}
 			request.RequiredEvidenceScope = contract.EvidenceScope(requiredEvidenceScope)
 			api, err := remediationAPI(cmd)
@@ -100,12 +118,39 @@ func newRemediationStartCmd() *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&input, "input", "", "report JSON: title, problem or description, repository, and ref (required)")
-	command.Flags().StringVar(&mode, "mode", string(contract.Generate), "generate or validate (report only)")
+	command.Flags().StringVar(&mode, "mode", string(contract.Generate), "generate, validate (report only), or verify (requires --patch)")
+	command.Flags().BoolVar(&validateOnly, "validate-only", false, "validate report reproduction and normal controls on Original without patch generation")
+	command.Flags().StringVar(&patchFile, "patch", "", "existing unified diff file to verify across Original and Patched without LLM patch generation")
+	command.Flags().StringVar(&checksFile, "checks", "", "optional frozen check proposal JSON file for deterministic validate or verify runs")
 	command.Flags().StringVar(&requiredEvidenceScope, "required-evidence-scope", "", "source-harness (default) or application-runtime (strict; requires an operator-qualified application backend)")
 	command.Flags().StringVar(&requestID, "request-id", "", "stable request ID; reuse only with the identical request")
 	command.Flags().BoolVar(&wait, "wait", false, "wait and print the normal parent Task result; progress goes to stderr, without resubmitting")
 	command.Flags().DurationVar(&timeout, "timeout", 45*time.Minute, "command deadline; expiry does not cancel the remote run")
 	return command
+}
+
+func resolveRemediationStartMode(cmd *cobra.Command, modeFlag string, validateOnly bool, patchFile string) (contract.Mode, error) {
+	modeChanged := cmd.Flags().Changed("mode")
+	if validateOnly && patchFile != "" {
+		return "", errors.New("--validate-only and --patch cannot be combined")
+	}
+	if validateOnly {
+		if modeChanged && contract.Mode(modeFlag) != contract.Validate {
+			return "", errors.New("--validate-only conflicts with --mode")
+		}
+		return contract.Validate, nil
+	}
+	if patchFile != "" {
+		if modeChanged && contract.Mode(modeFlag) != contract.Verify {
+			return "", errors.New("--patch requires --mode verify or omitted --mode")
+		}
+		return contract.Verify, nil
+	}
+	resolved := contract.Mode(modeFlag)
+	if resolved == contract.Verify {
+		return "", errors.New("--mode verify requires --patch")
+	}
+	return resolved, nil
 }
 
 func newRemediationStatusCmd() *cobra.Command {

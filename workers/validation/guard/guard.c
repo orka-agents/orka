@@ -459,7 +459,7 @@ static int install_resource_limits(void) {
     // NPROC is charged to the real UID across containers. The supervisor
     // verifies this container's finite pids.max before launching any role.
     return bounded_limit(RLIMIT_CORE, 0) != 0 ||
-           bounded_limit(RLIMIT_NOFILE, 256) != 0 ||
+           bounded_limit(RLIMIT_NOFILE, 2048) != 0 ||
            bounded_limit(RLIMIT_FSIZE, 256 * 1024 * 1024) != 0 ? -1 : 0;
 }
 

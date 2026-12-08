@@ -119,17 +119,22 @@ func (s *Service) verifyPreparedInputsGone(ctx context.Context, submission *pv.K
 		return true, nil
 	}
 	gone := true
+	checkIDs := dispatchCheckIDs(submission.Manifest)
 	for _, side := range pv.ActionSides(submission.Manifest.Action) {
 		uid := submission.OriginalTaskUID
 		if side == pv.Patched {
 			uid = submission.PatchedTaskUID
 		}
-		for _, check := range submission.Manifest.Checks {
-			name := validationJobName(submission.RunID, side, check.ID)
-			for _, object := range []client.Object{
+		for _, checkID := range checkIDs {
+			name := validationJobName(submission.RunID, side, checkID)
+			objects := []client.Object{
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: submission.Namespace, Name: name + "-input"}},
 				&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: submission.Namespace, Name: name}},
-			} {
+			}
+			if checkID == pv.SideDispatchCheckID {
+				objects = append(objects, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: submission.Namespace, Name: name + "-gate"}})
+			}
+			for _, object := range objects {
 				err := s.reader.Get(ctx, client.ObjectKeyFromObject(object), object)
 				if apierrors.IsNotFound(err) {
 					continue

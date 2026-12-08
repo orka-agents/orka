@@ -21,7 +21,7 @@ import (
 func validationNetworkPolicy(task *corev1alpha1.Task, jobName string) *networkingv1.NetworkPolicy {
 	return &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: task.Namespace},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"patchverification.orka.ai/job": jobName}},
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{validationJobLabel: jobName}},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 		}}
 }

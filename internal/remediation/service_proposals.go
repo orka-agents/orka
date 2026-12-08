@@ -109,27 +109,8 @@ func freezeProposalFiles(proposal CheckProposal, policy *pv.ApplicationPolicy) (
 		}
 		return nil, nil
 	}
-	if err := requireProtectedChecks(proposal); err != nil {
+	if err := validateFrozenSourceProposalChecks(proposal); err != nil {
 		return nil, err
-	}
-	if len(proposal.Services) != 0 {
-		return nil, errors.New("protected HTTP checks cannot declare additional services")
-	}
-	reproduction, normal := false, false
-	for _, check := range proposal.Checks {
-		if err := pv.ValidateHTTPCheck(check); err != nil {
-			return nil, err
-		}
-		reproduction = reproduction || check.Kind == pv.Reproduction
-		normal = normal || check.Kind == pv.Normal
-	}
-	if !reproduction || !normal {
-		return nil, errors.New("reproduction and normal behavior checks are both required")
-	}
-	for _, requirement := range proposal.Requirements {
-		if requirement.Kind != "process" {
-			return nil, errors.New("requested environment cannot be provided by the protected HTTP runner")
-		}
 	}
 	files := make([]pv.FrozenFile, 0, len(proposal.Files))
 	total := 0
@@ -144,4 +125,59 @@ func freezeProposalFiles(proposal CheckProposal, policy *pv.ApplicationPolicy) (
 		})
 	}
 	return files, nil
+}
+
+func validateCommandProposalCheck(check pv.Check) error {
+	if check.Application != nil || len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
+		check.TimeoutSeconds < 1 || check.TimeoutSeconds > 300 ||
+		check.Healthy.ExitCode < 0 || check.Healthy.ExitCode > 124 ||
+		check.Failure.ExitCode < 0 || check.Failure.ExitCode > 124 ||
+		len(check.Healthy.Services) != 0 || len(check.Failure.Services) != 0 ||
+		len(check.Healthy.Stdout) > pv.MaxObservationBytes || len(check.Failure.Stdout) > pv.MaxObservationBytes ||
+		(check.Healthy.ExitCode == check.Failure.ExitCode && check.Healthy.Stdout == check.Failure.Stdout) {
+		return errors.New("command check requires distinct bounded healthy and failure expectations")
+	}
+	return nil
+}
+
+func validateFrozenSourceProposalChecks(proposal CheckProposal) error {
+	if len(proposal.Services) != 0 {
+		return errors.New("source-harness checks cannot declare additional services")
+	}
+	if len(proposal.BuildCommand) == 0 && proposal.BuildTimeoutSeconds != 0 {
+		return errors.New("buildTimeoutSeconds requires buildCommand")
+	}
+	if len(proposal.BuildCommand) > 128 || proposal.BuildTimeoutSeconds < 0 || proposal.BuildTimeoutSeconds > 600 {
+		return errors.New("buildCommand exceeds execution bounds")
+	}
+	useHTTP := len(proposal.Checks) > 0 && proposal.Checks[0].HTTP != nil
+	seenIDs := make(map[string]bool, len(proposal.Checks))
+	reproduction, normal := false, false
+	for _, check := range proposal.Checks {
+		if seenIDs[check.ID] {
+			return errors.New("duplicate check ID")
+		}
+		seenIDs[check.ID] = true
+		if (check.HTTP != nil) != useHTTP {
+			return errors.New("checks cannot mix HTTP and command execution contracts")
+		}
+		if useHTTP {
+			if err := pv.ValidateHTTPCheck(check); err != nil {
+				return err
+			}
+		} else if err := validateCommandProposalCheck(check); err != nil {
+			return err
+		}
+		reproduction = reproduction || check.Kind == pv.Reproduction
+		normal = normal || check.Kind == pv.Normal
+	}
+	if !reproduction || !normal {
+		return errors.New("reproduction and normal behavior checks are both required")
+	}
+	for _, requirement := range proposal.Requirements {
+		if requirement.Kind != "process" {
+			return errors.New("requested environment cannot be provided by the confined source runner")
+		}
+	}
+	return nil
 }

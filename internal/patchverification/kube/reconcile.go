@@ -131,6 +131,28 @@ func (s *Service) advanceChecks(ctx context.Context, submission *pv.KubernetesSu
 		if !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
 			return s.store.RequestKubernetesValidationCancellation(ctx, submission.Namespace, submission.RequestID)
 		}
+		if pv.IsFullCheckoutManifest(submission.Manifest) {
+			dispatch, err := s.store.GetKubernetesValidationDispatch(ctx, submission.RunID, side, pv.SideDispatchCheckID)
+			if errors.Is(err, pv.ErrRunNotFound) {
+				return s.createSideJob(ctx, submission, task, side)
+			}
+			if err != nil {
+				return err
+			}
+			switch dispatch.State {
+			case pv.DispatchPlanned:
+				return s.resumePlannedSideJob(ctx, submission, task, dispatch)
+			case pv.DispatchCreated, pv.DispatchObserved:
+				_, err := s.observeSideJob(ctx, submission, task, dispatch)
+				return err
+			case pv.DispatchRecorded:
+				continue
+			case pv.DispatchFailed:
+				return s.failSubmission(ctx, submission, dispatch.Failure)
+			default:
+				return s.failSubmission(ctx, submission, "validation dispatch has an unsupported state")
+			}
+		}
 		for _, check := range submission.Manifest.Checks {
 			dispatch, err := s.store.GetKubernetesValidationDispatch(ctx, submission.RunID, side, check.ID)
 			if errors.Is(err, pv.ErrRunNotFound) {
@@ -345,17 +367,267 @@ func (s *Service) recordPodEvidence(
 	return ctrl.Result{RequeueAfter: s.config.ReconcileInterval}, nil
 }
 
+func (s *Service) createSideJob(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task, side string) error {
+	if s.renderJob == nil {
+		return fmt.Errorf("validation Job renderer is unavailable")
+	}
+	job, err := s.renderJob(ctx, task)
+	if err != nil {
+		return err
+	}
+	expected, err := s.buildSideJob(submission, task)
+	if err != nil {
+		return err
+	}
+	if job == nil || job.Name != expected.Name || job.Namespace != expected.Namespace ||
+		!metav1.IsControlledBy(job, task) || !jobExecutionMatches(expected, job) {
+		return fmt.Errorf("validation Job renderer changed the bound workload")
+	}
+	spec, err := json.Marshal(job.Spec)
+	if err != nil {
+		return err
+	}
+	dispatch := pv.KubernetesDispatch{
+		RunID: submission.RunID, Side: side, CheckID: pv.SideDispatchCheckID,
+		JobName: job.Name, SpecDigest: pv.Digest(spec), State: pv.DispatchPlanned,
+	}
+	if err := s.store.CreateKubernetesValidationDispatch(ctx, dispatch); err != nil {
+		return err
+	}
+	return s.resumePlannedSideJob(ctx, submission, task, &dispatch)
+}
+
+func (s *Service) resumePlannedSideJob(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task, dispatch *pv.KubernetesDispatch) error {
+	job, err := s.buildSideJob(submission, task)
+	if err != nil {
+		return err
+	}
+	spec, err := json.Marshal(job.Spec)
+	if err != nil || pv.Digest(spec) != dispatch.SpecDigest {
+		return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "frozen Job specification changed")
+	}
+	existing := &batchv1.Job{}
+	err = s.reader.Get(ctx, client.ObjectKeyFromObject(job), existing)
+	if err == nil {
+		if existing.UID == "" || !metav1.IsControlledBy(existing, task) || !jobExecutionMatches(job, existing) {
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "existing Job identity or execution specification changed")
+		}
+		return s.store.MarkKubernetesValidationDispatchCreated(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, string(existing.UID))
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	if s.config.CanaryHost != "" && s.config.CanaryPort > 0 {
+		if err := s.checkCanary(ctx); err != nil {
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "trusted network canary is not reachable from the controller")
+		}
+	}
+	bundle, checkoutJSON, delta, err := s.validationSideInputData(submission, dispatch.Side, string(task.UID))
+	if err != nil {
+		return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "side input bundle creation failed")
+	}
+	binaryData := map[string][]byte{"bundle.gz": bundle}
+	if len(delta) > 0 {
+		binaryData["delta.tar"] = delta
+	}
+	input := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-input", Namespace: job.Namespace},
+		Immutable:  new(true),
+		BinaryData: binaryData,
+		Data:       map[string]string{"checkout.json": string(checkoutJSON)},
+	}
+	if err := s.OwnObject(task, input); err != nil {
+		return err
+	}
+	if err := s.client.Create(ctx, input); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		if preparedSubmission(submission) {
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "accepted validation Job admission cannot be replayed")
+		}
+	}
+	gate := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-gate", Namespace: job.Namespace},
+		Data:       map[string]string{"ready": "false"},
+	}
+	if err := s.OwnObject(task, gate); err != nil {
+		return err
+	}
+	if err := s.client.Create(ctx, gate); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	if err := s.client.Create(ctx, job); err != nil {
+		if permanentAPIError(err) {
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Kubernetes rejected validation Job admission")
+		}
+		return err
+	}
+	if job.UID == "" {
+		return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Kubernetes API returned Job without UID")
+	}
+	return s.store.MarkKubernetesValidationDispatchCreated(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, string(job.UID))
+}
+
+func (s *Service) releaseSideNetworkGate(ctx context.Context, task *corev1alpha1.Task, jobName string) error {
+	gate := &corev1.ConfigMap{}
+	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: jobName + "-gate"}, gate); err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(gate, task) {
+		return fmt.Errorf("side network gate is not controlled by validation Task")
+	}
+	if gate.Data["ready"] == "true" {
+		return nil
+	}
+	base := gate.DeepCopy()
+	if gate.Data == nil {
+		gate.Data = make(map[string]string, 1)
+	}
+	gate.Data["ready"] = "true"
+	return s.client.Patch(ctx, gate, client.MergeFrom(base))
+}
+
+func (s *Service) reconcileSideCheckoutGate(ctx context.Context, task *corev1alpha1.Task, expected *batchv1.Job, pod *corev1.Pod) (string, error) {
+	for _, initStatus := range pod.Status.InitContainerStatuses {
+		if initStatus.Name == checkoutContainerName && initStatus.State.Terminated != nil {
+			if initStatus.State.Terminated.ExitCode != 0 {
+				return "side checkout or workspace delta preparation failed", nil
+			}
+			if err := s.ensureNetworkPolicy(ctx, task, expected); err != nil {
+				if permanentAPIError(err) {
+					return "Kubernetes rejected network isolation policy", nil
+				}
+				return "", err
+			}
+			if err := s.releaseSideNetworkGate(ctx, task, expected.Name); err != nil {
+				return "", err
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) observeSideJob(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task, dispatch *pv.KubernetesDispatch) (ctrl.Result, error) {
+	job := &batchv1.Job{}
+	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: dispatch.JobName}, job); err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "created Job disappeared")
+		}
+		return ctrl.Result{}, err
+	}
+	if string(job.UID) != dispatch.JobUID || !metav1.IsControlledBy(job, task) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Job identity changed")
+	}
+	expected, err := s.buildSideJob(submission, task)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !jobExecutionMatches(expected, job) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Job execution specification changed")
+	}
+	deadline := time.Duration(sideJobDeadlineSeconds(submission.Manifest, s.config.RunTimeout)+60) * time.Second
+	pods := &corev1.PodList{}
+	if err := s.reader.List(ctx, pods, client.InNamespace(task.Namespace), client.MatchingLabels{"job-name": job.Name}); err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(pods.Items) == 0 {
+		if job.Status.Failed > 0 || time.Since(job.CreationTimestamp.Time) > deadline {
+			return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Job failed without a usable Pod")
+		}
+		return ctrl.Result{RequeueAfter: s.config.ReconcileInterval}, nil
+	}
+	if len(pods.Items) != 1 {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Job created multiple Pods")
+	}
+	pod := &pods.Items[0]
+	if !metav1.IsControlledBy(pod, job) || !labelsMatch(expected.Spec.Template.Labels, pod.Labels) ||
+		!podExecutionMatches(expected.Spec.Template.Spec, pod.Spec) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Pod identity or security spec changed")
+	}
+	if failureReason, gateErr := s.reconcileSideCheckoutGate(ctx, task, expected, pod); gateErr != nil || failureReason != "" {
+		if gateErr != nil {
+			return ctrl.Result{}, gateErr
+		}
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, failureReason)
+	}
+	status, terminated := validationContainerStatus(pod)
+	if !terminated {
+		if pod.Status.Phase == corev1.PodFailed || time.Since(job.CreationTimestamp.Time) > deadline {
+			return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Pod setup or execution deadline failed")
+		}
+		return ctrl.Result{RequeueAfter: s.config.ReconcileInterval}, nil
+	}
+	if !runtimeIdentityMatches(submission, status, pod) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "runtime image identity mismatch")
+	}
+	if dispatch.State == pv.DispatchObserved && (dispatch.PodUID != string(pod.UID) || dispatch.ContainerID != status.ContainerID) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "observed Pod identity changed")
+	}
+	if dispatch.State == pv.DispatchCreated {
+		if err := s.store.MarkKubernetesValidationDispatchObserved(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, dispatch.JobUID, string(pod.UID), status.ContainerID); err != nil {
+			return ctrl.Result{}, err
+		}
+		dispatch.PodUID, dispatch.ContainerID, dispatch.State = string(pod.UID), status.ContainerID, pv.DispatchObserved
+	}
+	return s.recordSidePodEvidence(ctx, submission, task, dispatch, pod, status)
+}
+
+func (s *Service) recordSidePodEvidence(
+	ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task,
+	dispatch *pv.KubernetesDispatch, pod *corev1.Pod, status corev1.ContainerStatus,
+) (ctrl.Result, error) {
+	report, err := s.readPodReport(ctx, pod.Namespace, pod.Name)
+	if err != nil {
+		if ctx.Err() != nil || IsTransientError(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "terminal Pod report unavailable")
+	}
+	if report.Version != pv.PodProtocolVersion || report.TaskUID != string(task.UID) || report.PodUID != string(pod.UID) ||
+		len(report.CheckEvidence) != len(submission.Manifest.Checks) {
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "terminal Pod report identity mismatch")
+	}
+	for index, check := range submission.Manifest.Checks {
+		ev := report.CheckEvidence[index]
+		if ev.Observation.RunID != submission.RunID || ev.Observation.CheckID != check.ID ||
+			ev.Observation.Side != dispatch.Side || ev.Observation.ImageID != submission.Manifest.Environment.ImageID {
+			return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "terminal Pod check observation mismatch")
+		}
+		ev.Observation.JobUID = dispatch.JobUID
+		ev.Observation.PodUID = string(pod.UID)
+		ev.Observation.ContainerID = status.ContainerID
+		if err := s.store.RecordPatchVerificationEvidence(ctx, *submission.Binding, ev); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if err := s.store.MarkKubernetesValidationDispatchRecorded(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, dispatch.JobUID, string(pod.UID)); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: s.config.ReconcileInterval}, nil
+}
+
+func containerTerminatedZeroWithDigest(status corev1.ContainerStatus, expectedName, expectedDigest string) bool {
+	return (expectedName == "" || status.Name == expectedName) &&
+		status.ContainerID != "" && status.RestartCount == 0 &&
+		status.State.Terminated != nil && status.State.Terminated.ExitCode == 0 &&
+		expectedDigest != "" && imageDigest(status.ImageID) == expectedDigest
+}
+
 func runtimeIdentityMatches(submission *pv.KubernetesSubmission, status corev1.ContainerStatus, pod *corev1.Pod) bool {
 	helperID := imageDigest(submission.Manifest.Environment.Dependencies[helperImageIDKey])
-	if len(pod.Status.InitContainerStatuses) != 1 || helperID == "" {
+	mainID := imageDigest(submission.Manifest.Environment.ImageID)
+	if !containerTerminatedZeroWithDigest(status, "", mainID) {
 		return false
 	}
-	helper := pod.Status.InitContainerStatuses[0]
-	return imageDigest(status.ImageID) == imageDigest(submission.Manifest.Environment.ImageID) &&
-		status.ContainerID != "" && status.RestartCount == 0 && status.State.Terminated != nil &&
-		status.State.Terminated.ExitCode == 0 && helper.Name == "install-runner" && helper.ContainerID != "" &&
-		helper.RestartCount == 0 && helper.State.Terminated != nil && helper.State.Terminated.ExitCode == 0 &&
-		imageDigest(helper.ImageID) == helperID
+	if pv.IsFullCheckoutManifest(submission.Manifest) {
+		generalID := imageDigest(submission.Manifest.Environment.Dependencies["orka.remediation.general-image-id"])
+		return len(pod.Status.InitContainerStatuses) == 2 &&
+			containerTerminatedZeroWithDigest(pod.Status.InitContainerStatuses[0], checkoutContainerName, generalID) &&
+			containerTerminatedZeroWithDigest(pod.Status.InitContainerStatuses[1], installRunnerContainerName, helperID)
+	}
+	return len(pod.Status.InitContainerStatuses) == 1 &&
+		containerTerminatedZeroWithDigest(pod.Status.InitContainerStatuses[0], installRunnerContainerName, helperID)
 }
 
 func jobExecutionMatches(expected, actual *batchv1.Job) bool {
@@ -505,6 +777,17 @@ func validationCleanupPhase(submission *pv.KubernetesSubmission, record *pv.Reco
 	return corev1alpha1.TaskPhaseFailed
 }
 
+func dispatchCheckIDs(manifest pv.Manifest) []string {
+	if pv.IsFullCheckoutManifest(manifest) {
+		return []string{pv.SideDispatchCheckID}
+	}
+	ids := make([]string, 0, len(manifest.Checks))
+	for _, check := range manifest.Checks {
+		ids = append(ids, check.ID)
+	}
+	return ids
+}
+
 func (s *Service) cleanupTaskObjects(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task) (bool, error) {
 	if submission.RunID == "" {
 		return true, nil
@@ -513,11 +796,12 @@ func (s *Service) cleanupTaskObjects(ctx context.Context, submission *pv.Kuberne
 	if task.Name == submission.PatchedTaskName {
 		side = pv.Patched
 	}
+	checkIDs := dispatchCheckIDs(submission.Manifest)
 	gone := true
 	jobUIDs := make(map[string]bool)
-	jobNames := make([]string, 0, len(submission.Manifest.Checks))
-	for _, check := range submission.Manifest.Checks {
-		dispatch, err := s.store.GetKubernetesValidationDispatch(ctx, submission.RunID, side, check.ID)
+	jobNames := make([]string, 0, len(checkIDs))
+	for _, checkID := range checkIDs {
+		dispatch, err := s.store.GetKubernetesValidationDispatch(ctx, submission.RunID, side, checkID)
 		if errors.Is(err, pv.ErrRunNotFound) {
 			continue
 		}
@@ -559,12 +843,16 @@ func (s *Service) cleanupTaskObjects(ctx context.Context, submission *pv.Kuberne
 	if hasPods {
 		return false, nil
 	}
-	for _, check := range submission.Manifest.Checks {
-		jobName := validationJobName(submission.RunID, side, check.ID)
-		for _, object := range []client.Object{
+	for _, checkID := range checkIDs {
+		jobName := validationJobName(submission.RunID, side, checkID)
+		objects := []client.Object{
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: jobName + "-input", Namespace: task.Namespace}},
 			validationNetworkPolicy(task, jobName),
-		} {
+		}
+		if checkID == pv.SideDispatchCheckID {
+			objects = append(objects, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: jobName + "-gate", Namespace: task.Namespace}})
+		}
+		for _, object := range objects {
 			if err := s.reader.Get(ctx, client.ObjectKeyFromObject(object), object); err != nil {
 				if apierrors.IsNotFound(err) {
 					continue

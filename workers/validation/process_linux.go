@@ -47,6 +47,7 @@ type processSpec struct {
 	fixture     bool
 	readyOutput string
 	listener    *os.File
+	outputLimit int
 }
 
 type processManager struct {
@@ -127,7 +128,8 @@ func (manager *processManager) start(spec processSpec) (*childProcess, error) {
 	manager.processes = append(manager.processes, process)
 	manager.noChildren = false
 	onOverflow := func() { manager.overflowed.Do(func() { close(manager.overflow) }) }
-	process.stdout, process.stderr = newCapture(spec.readyOutput, onOverflow), newCapture("", onOverflow)
+	process.stdout = newBoundedCapture(spec.readyOutput, spec.outputLimit, onOverflow)
+	process.stderr = newBoundedCapture("", spec.outputLimit, onOverflow)
 	for _, stream := range []struct {
 		reader  *os.File
 		capture *outputCapture

@@ -422,7 +422,7 @@ func TestRemediationInputValidationBeforeSubmission(t *testing.T) {
 }
 
 func TestRemediationModesAndIdentityPreserved(t *testing.T) {
-	for _, mode := range []contract.Mode{contract.Generate, contract.Validate} {
+	for _, mode := range []contract.Mode{contract.Generate, contract.Validate, contract.Verify} {
 		t.Run(string(mode), func(t *testing.T) {
 			service := newRemediationServiceStub()
 			var reviews []authorizationv1.SubjectAccessReviewSpec
@@ -430,6 +430,9 @@ func TestRemediationModesAndIdentityPreserved(t *testing.T) {
 			app := remediationHandlerApp(h, remediationTestUser())
 			request := remediationTestRequest()
 			request.Mode = mode
+			if mode == contract.Verify {
+				request.Patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
+			}
 			body := remediationRequestJSON(t, request)
 			for range 2 {
 				status, result, _ := remediationHTTPCall(t, app, http.MethodPost, "/api/v1/remediations", body)

@@ -582,7 +582,9 @@ func requireKubernetesValidationDispatchBinding(ctx context.Context, tx *sql.Tx,
 		(side == verification.Patched && submission.Manifest.Action == verification.ValidateReport) {
 		return nil, nil, verification.ErrBinding
 	}
-	found := false
+	found := checkID == verification.SideDispatchCheckID &&
+		submission.Manifest.Application == nil &&
+		submission.Manifest.Environment.Dependencies["orka.kubernetes.checkout"] == "full-checkout-v1"
 	for _, check := range submission.Manifest.Checks {
 		found = found || check.ID == checkID
 	}
@@ -727,18 +729,27 @@ func (storage *Store) markKubernetesValidationDispatchRecordedWrite(ctx context.
 		if submission.State != verification.SubmissionRunning {
 			return verification.ErrClosed
 		}
-		recorded := false
-		for _, evidence := range record.Evidence {
-			observation := evidence.Observation
-			if observation.Side == side && observation.CheckID == checkID &&
-				observation.ContainerID == dispatch.ContainerID && evidence.Rejection == "" &&
-				patchVerificationObservationIdentity(*submission.Binding, observation) {
-				recorded = true
-				break
+		requiredChecks := []string{checkID}
+		if checkID == verification.SideDispatchCheckID {
+			requiredChecks = make([]string, 0, len(submission.Manifest.Checks))
+			for _, check := range submission.Manifest.Checks {
+				requiredChecks = append(requiredChecks, check.ID)
 			}
 		}
-		if !recorded {
-			return verification.ErrEvidence
+		for _, requiredID := range requiredChecks {
+			recorded := false
+			for _, evidence := range record.Evidence {
+				observation := evidence.Observation
+				if observation.Side == side && observation.CheckID == requiredID &&
+					observation.ContainerID == dispatch.ContainerID && evidence.Rejection == "" &&
+					patchVerificationObservationIdentity(*submission.Binding, observation) {
+					recorded = true
+					break
+				}
+			}
+			if !recorded {
+				return verification.ErrEvidence
+			}
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE validation_dispatches SET state=?
 			WHERE run_id=? AND side=? AND check_id=? AND state=? AND job_uid=? AND pod_uid=?`,

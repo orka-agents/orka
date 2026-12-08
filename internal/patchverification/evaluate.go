@@ -149,6 +149,9 @@ func ValidateManifest(manifest Manifest) error {
 	if manifest.Application != nil {
 		return nil
 	}
+	if err := ValidateApplicationSourceMetadata(manifest); err != nil {
+		return err
+	}
 	if err := validateHTTPManifest(manifest); err != nil {
 		return err
 	}
@@ -180,7 +183,7 @@ func validateActionSources(manifest Manifest) error {
 		!gitIdentityPattern.MatchString(sources.Original.Tree) || !sha256Pattern.MatchString(sources.Original.ArchiveDigest) {
 		return fmt.Errorf("report validation requires an exact original source identity")
 	}
-	if sources.Patched != (SourceIdentity{}) || sources.PatchDigest != "" || sources.DiffDigest != "" {
+	if sources.Patched != (SourceIdentity{}) || sources.PatchDigest != "" || sources.DiffDigest != "" || sources.DeltaDigest != "" {
 		return fmt.Errorf("report validation cannot contain a patch")
 	}
 	return nil
@@ -223,6 +226,29 @@ func validateManifestSources(sources Sources) error {
 	if sources.PatchDigest != "" && !sha256Pattern.MatchString(sources.PatchDigest) {
 		return fmt.Errorf("patch digest must be SHA-256")
 	}
+	if sources.DeltaDigest != "" && !sha256Pattern.MatchString(sources.DeltaDigest) {
+		return fmt.Errorf("delta digest must be SHA-256")
+	}
+	return nil
+}
+
+func validateEnvironmentBuildCommand(environment Environment) error {
+	if len(environment.BuildCommand) == 0 {
+		if environment.BuildTimeoutSeconds != 0 {
+			return fmt.Errorf("build timeout requires a build command")
+		}
+		return nil
+	}
+	if len(environment.BuildCommand) > 128 || !strings.HasPrefix(environment.BuildCommand[0], "/checks/") ||
+		!sourceValidPath(strings.TrimPrefix(environment.BuildCommand[0], "/checks/")) ||
+		environment.BuildTimeoutSeconds < 0 || environment.BuildTimeoutSeconds > 600 {
+		return fmt.Errorf("build command must execute a frozen check script with bounded timeout")
+	}
+	for _, arg := range environment.BuildCommand {
+		if len(arg) > 8192 || strings.ContainsRune(arg, 0) || !utf8.ValidString(arg) {
+			return fmt.Errorf("build command contains an invalid argument")
+		}
+	}
 	return nil
 }
 
@@ -230,6 +256,9 @@ func validateManifestEnvironment(environment Environment, protectedHTTP bool) (m
 	imageParts := strings.Split(environment.Image, "@")
 	if len(imageParts) != 2 || imageParts[0] == "" || !sha256Pattern.MatchString(imageParts[1]) || !validResolvedImageID(environment.ImageID) || environment.Platform == "" {
 		return nil, fmt.Errorf("digest-pinned tool image, resolved image identity, and platform are required")
+	}
+	if err := validateEnvironmentBuildCommand(environment); err != nil {
+		return nil, err
 	}
 	if environment.Profile != Offline && environment.Profile != LocalServices {
 		return nil, fmt.Errorf("unsupported test network profile")
@@ -279,7 +308,11 @@ func validateManifestChecks(checks []Check, services map[string]bool, action Act
 		default:
 			return fmt.Errorf("unsupported check kind")
 		}
-		if reflect.DeepEqual(check.Healthy, check.Failure) || check.Healthy.ExitCode < 0 || check.Healthy.ExitCode > 124 || check.Failure.ExitCode < 0 || check.Failure.ExitCode > 124 || len(check.Healthy.Stdout) > 8192 || len(check.Failure.Stdout) > 8192 {
+		maxStdout := MaxObservationBytes
+		if check.HTTP != nil {
+			maxStdout = 8192
+		}
+		if reflect.DeepEqual(check.Healthy, check.Failure) || check.Healthy.ExitCode < 0 || check.Healthy.ExitCode > 124 || check.Failure.ExitCode < 0 || check.Failure.ExitCode > 124 || len(check.Healthy.Stdout) > maxStdout || len(check.Failure.Stdout) > maxStdout {
 			return fmt.Errorf("checks require distinct bounded healthy and failure observations without reserved exit codes")
 		}
 		for _, expectation := range []Expectation{check.Healthy, check.Failure} {

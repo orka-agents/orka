@@ -342,7 +342,7 @@ func validateApplicationManifest(manifest Manifest) error {
 }
 
 func validateAbsentApplicationPlan(manifest Manifest) error {
-	if manifest.ApplicationPolicy != nil || manifest.ApplicationSourceMetadata != nil {
+	if manifest.ApplicationPolicy != nil || (manifest.ApplicationSourceMetadata != nil && !IsFullCheckoutManifest(manifest)) {
 		return ErrEvidence
 	}
 	for _, check := range manifest.Checks {
@@ -359,6 +359,7 @@ func validateAbsentApplicationPlan(manifest Manifest) error {
 func validateApplicationEnvironment(manifest Manifest) error {
 	env := manifest.Environment
 	if manifest.Action == "" || len(manifest.Sources.Paths) != 0 || len(manifest.Files) != 0 ||
+		len(env.BuildCommand) != 0 || env.BuildTimeoutSeconds != 0 ||
 		!publicRepositoryPattern.MatchString(manifest.Sources.Repository) ||
 		env.Profile != ApplicationRuntimeProfile || len(env.Services) != 0 || len(env.Variables) != 0 ||
 		(env.Platform != "linux/amd64" && env.Platform != "linux/arm64") ||

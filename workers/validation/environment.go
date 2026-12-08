@@ -4,22 +4,39 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
+const prewarmedGoModCacheDir = "/opt/orka-go-mod"
+
 func childEnvironment(variables map[string]string, privateDirectory string, fixture bool) ([]string, error) {
+	return childEnvironmentWithOptions(variables, privateDirectory, fixture, false)
+}
+
+func childEnvironmentWithOptions(
+	variables map[string]string, privateDirectory string, fixture, fullCheckout bool,
+) ([]string, error) {
+	goModCache := filepath.Join(privateDirectory, "go-mod")
+	if fullCheckout && validPrewarmedCache(prewarmedGoModCacheDir) {
+		goModCache = prewarmedGoModCacheDir
+	}
 	values := map[string]string{
 		"PATH": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
 		"HOME": privateDirectory, "TMPDIR": privateDirectory,
 		"LANG": "C", "LC_ALL": "C",
 		"GOCACHE":     filepath.Join(privateDirectory, "go-build"),
-		"GOMODCACHE":  filepath.Join(privateDirectory, "go-mod"),
+		"GOMODCACHE":  goModCache,
 		"GOPATH":      filepath.Join(privateDirectory, "go"),
 		"GOMAXPROCS":  "2",
 		"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
 		"PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+	}
+	if fullCheckout {
+		values["ORKA_SHARED_WORK"] = "/work/shared"
 	}
 	for name, value := range variables {
 		switch name {
@@ -45,4 +62,17 @@ func childEnvironment(variables map[string]string, privateDirectory string, fixt
 		result = append(result, name+"="+values[name])
 	}
 	return result, nil
+}
+
+func validPrewarmedCache(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 || stat.Gid != 0 {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
 }

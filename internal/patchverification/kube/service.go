@@ -281,7 +281,7 @@ func (s *Service) validationTask(submission *pv.KubernetesSubmission, side, name
 			pv.ValidationRequestKey: submission.RequestID, pv.ValidationSideKey: side,
 			pv.ValidationManifestKey: mustManifestDigest(submission.Manifest), pv.ValidationBackendKey: pv.KubernetesBackend,
 		}}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: submission.Manifest.Environment.Image,
-		Command: []string{"/bin/sh", "-c"}, Args: []string{"exit 125"},
+		Command: []string{shellBinaryPath, "-c"}, Args: []string{"exit 125"},
 		Priority: ptr.To[int32](500), ConcurrencyPolicy: corev1alpha1.ConcurrencyPolicy("Forbid"),
 		StartingDeadlineSeconds: ptr.To[int64](100), SuccessfulRunsHistoryLimit: ptr.To[int32](3), FailedRunsHistoryLimit: ptr.To[int32](1),
 		RetryPolicy: &corev1alpha1.RetryPolicy{MaxRetries: 0, BackoffMultiplier: 2}}}

@@ -420,14 +420,16 @@ type EarlierValidationReference struct {
 }
 
 type Environment struct {
-	Image        string                   `json:"image"`
-	ImageID      string                   `json:"imageID"`
-	Platform     string                   `json:"platform"`
-	Profile      string                   `json:"profile"`
-	Variables    map[string]string        `json:"variables,omitempty"`
-	Dependencies map[string]string        `json:"dependencies,omitempty"`
-	Services     []Service                `json:"services,omitempty"`
-	Requirements []EnvironmentRequirement `json:"requirements,omitempty"`
+	Image               string                   `json:"image"`
+	ImageID             string                   `json:"imageID"`
+	Platform            string                   `json:"platform"`
+	Profile             string                   `json:"profile"`
+	BuildCommand        []string                 `json:"buildCommand,omitempty"`
+	BuildTimeoutSeconds int                      `json:"buildTimeoutSeconds,omitempty"`
+	Variables           map[string]string        `json:"variables,omitempty"`
+	Dependencies        map[string]string        `json:"dependencies,omitempty"`
+	Services            []Service                `json:"services,omitempty"`
+	Requirements        []EnvironmentRequirement `json:"requirements,omitempty"`
 }
 
 type EnvironmentRequirement struct {
@@ -595,6 +597,7 @@ type Sources struct {
 	Paths       []string       `json:"paths,omitempty"`
 	PatchDigest string         `json:"patchDigest,omitempty"`
 	DiffDigest  string         `json:"diffDigest"`
+	DeltaDigest string         `json:"deltaDigest,omitempty"`
 }
 
 type SubmissionState string

@@ -17,4 +17,5 @@ const (
 	MaxFrozenFiles      = 128
 	MaxServices         = 8
 	MaxIncidents        = 256
+	SideDispatchCheckID = "*"
 )

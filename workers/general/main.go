@@ -51,6 +51,32 @@ func generalWorkerExitCode(err error) int {
 	return 1
 }
 
+func dispatchGeneralWorkerSubcommand(ctx context.Context, args []string) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	switch args[0] {
+	case "--prepare-validation-source":
+		return true, runValidationSourcePreparation(ctx, args[1:])
+	case "--prepare-validation-checkout":
+		return true, runValidationSideCheckout(ctx, args[1:])
+	case "--prepare-workspace-only":
+		return true, prepareWorkspace(ctx)
+	case "--apply-workspace-delta":
+		return true, applyWorkspaceDeltaInit(ctx, args[1:])
+	case "--materialize-validation-command":
+		return true, materializeValidationCommand(args[1:])
+	case "--wait-for-validation-network-access":
+		return true, waitForValidationNetworkAccess(ctx, args[1:])
+	case "--wait-for-validation-network-policy":
+		return true, waitForValidationNetworkPolicy(ctx, args[1:])
+	case "--security-mapper":
+		return true, runSecurityMapper(ctx)
+	default:
+		return false, nil
+	}
+}
+
 func run() (err error) {
 	if len(os.Args) > 1 && os.Args[1] == "--validation-git" {
 		return runBoundedValidationGit(os.Args[2:])
@@ -62,26 +88,8 @@ func run() (err error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
-	if len(os.Args) > 1 && os.Args[1] == "--prepare-validation-source" {
-		return runValidationSourcePreparation(ctx, os.Args[2:])
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--prepare-workspace-only" {
-		return prepareWorkspace(ctx)
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--apply-workspace-delta" {
-		return applyWorkspaceDeltaInit(ctx, os.Args[2:])
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--materialize-validation-command" {
-		return materializeValidationCommand(os.Args[2:])
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--wait-for-validation-network-access" {
-		return waitForValidationNetworkAccess(ctx, os.Args[2:])
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--wait-for-validation-network-policy" {
-		return waitForValidationNetworkPolicy(ctx, os.Args[2:])
-	}
-	if len(os.Args) > 1 && os.Args[1] == "--security-mapper" {
-		return runSecurityMapper(ctx)
+	if handled, modeErr := dispatchGeneralWorkerSubcommand(ctx, os.Args[1:]); handled {
+		return modeErr
 	}
 
 	baseEnv := workerenv.ParseBaseEnv(os.Getenv)

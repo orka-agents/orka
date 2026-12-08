@@ -14,3 +14,7 @@ func runBoundedValidationGit([]string) error {
 func runValidationSourcePreparation(context.Context, []string) error {
 	return errors.New("isolated public-source preparation requires Linux")
 }
+
+func runValidationSideCheckout(context.Context, []string) error {
+	return errors.New("isolated public-source preparation requires Linux")
+}

@@ -26,6 +26,22 @@ func PreparedTaskNames(taskUID, inputDigest string) (original, patched string) {
 	return "pv-" + suffix + "-original", "pv-" + suffix + "-patched"
 }
 
+func validPreparedEnvironment(config Config, env pv.Environment, fullCheckout bool) bool {
+	allowedProfile := env.Profile == config.Profile ||
+		(fullCheckout && config.Profile == pv.LocalServices && env.Profile == pv.Offline)
+	if env.Image != config.ToolImage || env.ImageID != config.ToolImageID ||
+		!allowedProfile || env.Platform != config.Platform ||
+		env.Dependencies[helperImageKey] != config.HelperImage ||
+		env.Dependencies[helperImageIDKey] != config.HelperImageID {
+		return false
+	}
+	if fullCheckout {
+		return digestPinned(env.Dependencies["orka.remediation.general-image"]) &&
+			imageDigest(env.Dependencies["orka.remediation.general-image-id"]) != ""
+	}
+	return true
+}
+
 func (s *Service) SubmitPrepared(ctx context.Context, task *corev1alpha1.Task, input pv.PreparationInput, report pv.PreparationReport) (*pv.KubernetesSubmission, error) {
 	if s == nil || !s.config.Enabled || task == nil || task.UID == "" || task.Namespace != s.config.Namespace ||
 		task.Namespace != input.Namespace || string(task.UID) != input.TaskUID || pv.ValidatePreparationReport(input, report) != nil ||
@@ -34,10 +50,7 @@ func (s *Service) SubmitPrepared(ctx context.Context, task *corev1alpha1.Task, i
 	}
 	digest, err := pv.PreparationInputDigest(input)
 	if err != nil || task.Annotations[pv.PreparationInputAnnotation] != digest ||
-		report.Manifest.Environment.Image != s.config.ToolImage || report.Manifest.Environment.ImageID != s.config.ToolImageID ||
-		report.Manifest.Environment.Profile != s.config.Profile || report.Manifest.Environment.Platform != s.config.Platform ||
-		report.Manifest.Environment.Dependencies[helperImageKey] != s.config.HelperImage ||
-		report.Manifest.Environment.Dependencies[helperImageIDKey] != s.config.HelperImageID {
+		!validPreparedEnvironment(s.config, report.Manifest.Environment, pv.IsFullCheckoutManifest(report.Manifest)) {
 		return nil, pv.ErrBinding
 	}
 	manifest := report.Manifest

@@ -204,7 +204,7 @@ func decodeRemediationRequest(body []byte) (contract.Request, error) {
 	}
 	for name := range fields {
 		switch name {
-		case "requestID", "mode", "report", remediationRepositoryField, remediationRefField, "requiredEvidenceScope":
+		case "requestID", "mode", "report", remediationRepositoryField, remediationRefField, commandIntentPatch, "checks", "requiredEvidenceScope":
 		default:
 			return request, contract.ErrInvalid
 		}
@@ -215,7 +215,20 @@ func decodeRemediationRequest(body []byte) (contract.Request, error) {
 	}
 	switch request.Mode {
 	case contract.Generate, contract.Validate:
+		if _, hasPatch := fields[commandIntentPatch]; hasPatch || request.Patch != "" {
+			return request, contract.ErrInvalid
+		}
+	case contract.Verify:
+		if strings.TrimSpace(request.Patch) == "" || len(request.Patch) > maxRemediationPatchBytes ||
+			!utf8.ValidString(request.Patch) || strings.ContainsRune(request.Patch, 0) ||
+			!strings.Contains(request.Patch, "--- ") || !strings.Contains(request.Patch, "+++ ") ||
+			!strings.Contains(request.Patch, "@@ ") {
+			return request, contract.ErrInvalid
+		}
 	default:
+		return request, contract.ErrInvalid
+	}
+	if _, hasChecks := fields["checks"]; hasChecks && (request.Checks == nil || request.Mode == contract.Generate) {
 		return request, contract.ErrInvalid
 	}
 	if !validRemediationTarget(request.Repository, request.Ref) || !validRemediationReport(request) {

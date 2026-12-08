@@ -125,8 +125,77 @@ func unavailablePreparationPolicy(reason preparationIsolationFailure) error {
 	return fmt.Errorf("%w: %w", errValidationPreparation, reason)
 }
 
+func runValidationSideCheckout(ctx context.Context, args []string) error {
+	if len(args) != 1 || args[0] != "/bundle/checkout.json" {
+		return errValidationPreparation
+	}
+	if err := validationSideCheckoutPolicy(true); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(args[0])
+	if err != nil || len(raw) > pv.MaxPreparationInputBytes {
+		return errValidationPreparation
+	}
+	var input pv.SideCheckoutInput
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
+		return errValidationPreparation
+	}
+	if input.TaskUID == "" || os.Getenv("ORKA_VALIDATION_TASK_UID") != input.TaskUID {
+		return errValidationPreparation
+	}
+	var delta []byte
+	if input.Side == pv.Patched {
+		delta, err = os.ReadFile("/bundle/delta.tar")
+		if err != nil || len(delta) == 0 || len(delta) > pv.MaxPreparationPatchBytes {
+			return errValidationPreparation
+		}
+	}
+	operation, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	return pv.PrepareSideCheckout(operation, input, delta, "/workspace", "/src", "/worker")
+}
+
+func validationSideCheckoutPolicy(leader bool) error {
+	if (leader && os.Getpid() != 1) || os.Getuid() != 1000 || os.Geteuid() != 1000 ||
+		os.Getgid() != 1000 || os.Getegid() != 1000 {
+		return unavailablePreparationPolicy(preparationIsolationIdentity)
+	}
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return unavailablePreparationPolicy(preparationIsolationStatus)
+	}
+	fields := map[string]string{}
+	for line := range strings.SplitSeq(string(status), "\n") {
+		if key, value, ok := strings.Cut(line, ":"); ok {
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	for _, key := range []string{"CapEff", "CapPrm", "CapBnd", "CapInh", "CapAmb"} {
+		if value, err := strconv.ParseUint(fields[key], 16, 64); err != nil || value != 0 {
+			return unavailablePreparationPolicy(preparationIsolationCapabilities)
+		}
+	}
+	if fields["NoNewPrivs"] != "1" || fields["Seccomp"] != "2" {
+		return unavailablePreparationPolicy(preparationIsolationProcessSecurity)
+	}
+	var root unix.Statfs_t
+	if unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 {
+		return unavailablePreparationPolicy(preparationIsolationFilesystem)
+	}
+	if _, err := os.Lstat("/var/run/secrets/kubernetes.io/serviceaccount/token"); !os.IsNotExist(err) {
+		return unavailablePreparationPolicy(preparationIsolationCredentials)
+	}
+	if err := pv.CheckWorkerCgroupBounds(); err != nil {
+		return fmt.Errorf("%w: %w", errValidationPreparation, err)
+	}
+	return nil
+}
+
 func runBoundedValidationGit(args []string) error {
-	if len(args) < 2 || args[0] != "/usr/bin/git" || validationPreparationPolicy(false) != nil {
+	if len(args) < 2 || args[0] != "/usr/bin/git" ||
+		(validationPreparationPolicy(false) != nil && validationSideCheckoutPolicy(false) != nil) {
 		return errValidationPreparation
 	}
 	const launcher = "/usr/local/libexec/orka-validation-git"

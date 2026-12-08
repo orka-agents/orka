@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	pv "github.com/orka-agents/orka/internal/patchverification"
+	"github.com/orka-agents/orka/internal/remediation"
 	"github.com/orka-agents/orka/internal/remediation/contract"
 )
 
@@ -22,9 +25,9 @@ func readRemediationInput(input string, mode contract.Mode, requestID string) (c
 		return request, errors.New("--request-id must be a canonical DNS subdomain of at most 63 characters")
 	}
 	switch mode {
-	case contract.Generate, contract.Validate:
+	case contract.Generate, contract.Validate, contract.Verify:
 	default:
-		return request, errors.New("--mode must be generate or validate")
+		return request, errors.New("--mode must be generate, validate, or verify")
 	}
 	raw, err := readRemediationFile(input, remediationMaxReportBytes, false)
 	if err != nil {
@@ -45,7 +48,7 @@ func readRemediationInput(input string, mode contract.Mode, requestID string) (c
 	}
 	request.Repository, request.Ref = text("repository"), text("ref")
 	repository, err := url.Parse(request.Repository)
-	if err != nil || repository.Scheme != "https" || repository.Hostname() == "" || repository.User != nil ||
+	if err != nil || repository.Scheme != httpsScheme || repository.Hostname() == "" || repository.User != nil ||
 		repository.RawQuery != "" || repository.Fragment != "" || len(request.Repository) > 2048 {
 		return request, errors.New("report requires an HTTPS repository URL without credentials, query parameters, or a fragment")
 	}
@@ -55,6 +58,51 @@ func readRemediationInput(input string, mode contract.Mode, requestID string) (c
 	}
 	request.Report = raw
 	return request, nil
+}
+
+func readRemediationSuppliedPatch(filename string) ([]byte, error) {
+	raw, err := readRemediationFile(filename, remediationMaxPatchBytes, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		raw = append(raw, '\n')
+	}
+	if err := validateRemediationPatch(raw); err != nil {
+		return nil, errors.New("--patch must be a valid bounded unified or Git diff")
+	}
+	if pv.ContainsCredentialMaterial(raw) {
+		return nil, errors.New("--patch contains credential-like material")
+	}
+	return raw, nil
+}
+
+func readRemediationSuppliedChecks(filename string, mode contract.Mode) (*contract.Checks, error) {
+	if mode == contract.Generate {
+		return nil, errors.New("--checks is supported only with --validate-only or --patch")
+	}
+	raw, err := readRemediationFile(filename, 256<<10, false)
+	if err != nil {
+		return nil, err
+	}
+	proposal, err := remediation.DecodeCheckProposal(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("--checks is invalid: %w", err)
+	}
+	files, err := remediation.FreezeProposalFiles(proposal)
+	if err != nil {
+		return nil, fmt.Errorf("--checks is invalid: %w", err)
+	}
+	return &contract.Checks{
+		Scope:               proposal.Scope,
+		Gaps:                proposal.Gaps,
+		Requirements:        proposal.Requirements,
+		BuildCommand:        proposal.BuildCommand,
+		BuildTimeoutSeconds: proposal.BuildTimeoutSeconds,
+		Files:               files,
+		Checks:              proposal.Checks,
+		Services:            proposal.Services,
+	}, nil
 }
 
 func remediationJSONObject(raw []byte) (map[string]json.RawMessage, error) {

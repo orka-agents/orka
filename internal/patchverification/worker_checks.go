@@ -61,7 +61,10 @@ func validateWorkerCheckFiles(frozenFiles []FrozenFile, checksDir string) (map[s
 }
 
 func validateWorkerCommands(manifest Manifest, files map[string]FrozenFile, checksDir string) error {
-	commands := make([][]string, 0, len(manifest.Checks)+len(manifest.Environment.Services))
+	commands := make([][]string, 0, len(manifest.Checks)+len(manifest.Environment.Services)+1)
+	if len(manifest.Environment.BuildCommand) > 0 {
+		commands = append(commands, manifest.Environment.BuildCommand)
+	}
 	for _, check := range manifest.Checks {
 		if len(check.Stdin) > MaxOutputBytes {
 			return errors.New("check input exceeds the worker limit")

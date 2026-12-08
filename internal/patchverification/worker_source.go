@@ -70,6 +70,18 @@ func ValidatePreparationInput(input PreparationInput) error {
 		return ErrEvidence
 	}
 	manifest.Sources.Original.ArchiveDigest = Digest(nil)
+	if IsFullCheckoutManifest(manifest) {
+		meta := &ApplicationSourceMetadata{
+			Version:  ApplicationProtocolVersion,
+			Original: ApplicationArchiveMetadata{ArchiveDigest: Digest(nil), ArchiveBytes: 512, Entries: 1},
+		}
+		if manifest.Action == VerifyPatch {
+			patchedMeta := ApplicationArchiveMetadata{ArchiveDigest: Digest(nil), ArchiveBytes: 512, Entries: 1}
+			meta.Patched = &patchedMeta
+			manifest.Sources.DeltaDigest = Digest(nil)
+		}
+		manifest.ApplicationSourceMetadata = meta
+	}
 	if manifest.Action == VerifyPatch {
 		manifest.Sources.Patched = SourceIdentity{Tree: manifest.Sources.Original.Tree, ArchiveDigest: Digest(nil)}
 		manifest.Sources.PatchDigest, manifest.Sources.DiffDigest = Digest(input.Patch), Digest(nil)
@@ -138,7 +150,7 @@ func validPreparationIdentity(input PreparationInput) bool {
 		strings.HasSuffix(name, ".git") || !sourceValidCommit(source.Original.Commit) ||
 		!sourceValidCommit(source.Original.Tree) || len(source.Original.Commit) != len(source.Original.Tree) ||
 		source.Original.ArchiveDigest != "" || source.Patched != (SourceIdentity{}) ||
-		source.DiffDigest != "" || source.PatchDigest != "" {
+		source.DiffDigest != "" || source.PatchDigest != "" || source.DeltaDigest != "" {
 		return false
 	}
 	return true
@@ -149,12 +161,16 @@ func validPreparationContract(input PreparationInput) bool {
 	if manifest.Application != nil {
 		return validApplicationPreparationContract(input)
 	}
+	fullCheckout := IsFullCheckoutManifest(manifest)
+	validProfile := manifest.Environment.Profile == LocalServices || (fullCheckout && manifest.Environment.Profile == Offline)
 	if (manifest.Action != ValidateReport && manifest.Action != VerifyPatch) ||
 		(manifest.Action == ValidateReport && len(input.Patch) != 0) ||
 		(manifest.Action == VerifyPatch && len(input.Patch) == 0) ||
 		len(input.Patch) > MaxPreparationPatchBytes || !sourceCleanText(string(input.Patch)) ||
 		len(manifest.Files) == 0 || len(manifest.Files) > MaxFrozenFiles ||
-		manifest.EarlierValidation != nil || manifest.Environment.Profile != LocalServices ||
+		manifest.EarlierValidation != nil || manifest.ApplicationSourceMetadata != nil ||
+		(fullCheckout && len(manifest.Sources.Paths) != 0) ||
+		!validProfile ||
 		len(manifest.Environment.Services) != 0 || len(manifest.Environment.Variables) != 0 ||
 		!sha256Pattern.MatchString(manifest.Environment.Dependencies[PreparationConfigurationKey]) ||
 		manifest.Environment.Dependencies[PreparationPolicyKey] != PreparationPolicy {
@@ -180,8 +196,24 @@ func validatePreparationFiles(manifest Manifest) error {
 		}
 		files[file.Path] = file
 	}
+	if len(manifest.Environment.BuildCommand) > 0 {
+		if file, declared := files[strings.TrimPrefix(manifest.Environment.BuildCommand[0], "/checks/")]; !declared || !file.Executable {
+			return ErrEvidence
+		}
+	}
+	fullCheckout := IsFullCheckoutManifest(manifest)
 	for _, check := range manifest.Checks {
-		if ValidateHTTPCheck(check) != nil {
+		if check.HTTP == nil && fullCheckout {
+			if check.Application != nil || len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
+				!strings.HasPrefix(check.Command[0], "/checks/") || !sourceValidPath(strings.TrimPrefix(check.Command[0], "/checks/")) {
+				return ErrEvidence
+			}
+			for _, arg := range check.Command {
+				if len(arg) > 8192 || !sourceCleanText(arg) {
+					return ErrEvidence
+				}
+			}
+		} else if ValidateHTTPCheck(check) != nil {
 			return ErrEvidence
 		}
 		if file, declared := files[strings.TrimPrefix(CheckExecutable(check)[0], "/checks/")]; !declared || !file.Executable {
@@ -202,12 +234,18 @@ func ValidatePreparationReport(input PreparationInput, report PreparationReport)
 	}
 	expected := input.Manifest
 	expected.Sources = report.Manifest.Sources
+	if IsFullCheckoutManifest(input.Manifest) {
+		expected.ApplicationSourceMetadata = report.Manifest.ApplicationSourceMetadata
+	}
 	if !reflect.DeepEqual(expected, report.Manifest) ||
 		report.Manifest.Sources.Repository != input.Manifest.Sources.Repository ||
 		report.Manifest.Sources.Original.Commit != input.Manifest.Sources.Original.Commit ||
 		report.Manifest.Sources.Original.Tree != input.Manifest.Sources.Original.Tree ||
 		!slices.Equal(report.Manifest.Sources.Paths, input.Manifest.Sources.Paths) {
 		return ErrBinding
+	}
+	if IsFullCheckoutManifest(input.Manifest) {
+		return validateFullCheckoutPreparationReport(input, report)
 	}
 	required := map[string]bool{report.Manifest.Sources.Original.ArchiveDigest: true}
 	for _, file := range report.Manifest.Files {
@@ -235,6 +273,32 @@ func ValidatePreparationReport(input PreparationInput, report PreparationReport)
 		return ErrLimit
 	}
 
+	return nil
+}
+
+func validateFullCheckoutPreparationReport(input PreparationInput, report PreparationReport) error {
+	if input.Manifest.Action == VerifyPatch &&
+		(report.Manifest.Sources.Patched.Commit != "" || report.Manifest.Sources.PatchDigest != Digest(input.Patch)) {
+		return ErrBinding
+	}
+	requiredList, err := RequiredProvenanceDigests(report.Manifest)
+	if err != nil || len(requiredList) != len(report.Provenance) {
+		return ErrEvidence
+	}
+	metadata, err := json.Marshal(report.Manifest.ApplicationSourceMetadata)
+	if err != nil || !bytes.Equal(metadata, report.Provenance[Digest(metadata)]) {
+		return ErrBinding
+	}
+	for _, id := range requiredList {
+		blob, ok := report.Provenance[id]
+		if !ok || Digest(blob) != id || len(blob) > MaxPreparationInputBytes || ContainsCredentialMaterial(blob) {
+			return ErrEvidence
+		}
+	}
+	content, err := json.Marshal(report)
+	if err != nil || len(content)+1 > MaxPreparationReportBytes || ContainsCredentialMaterial(content) {
+		return ErrLimit
+	}
 	return nil
 }
 

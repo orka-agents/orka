@@ -25,13 +25,25 @@ func workerMain() int {
 	if err != nil {
 		return 125
 	}
-	check, err := pv.ValidatePodInput(input)
-	if err != nil {
-		return 125
-	}
 	podUID := os.Getenv("ORKA_VALIDATION_POD_UID")
 	if !uidPattern.MatchString(podUID) {
 		podUID = ""
+	}
+	if input.FullCheckout {
+		checks, _, _, err := pv.ValidatePodSideInput(input)
+		if err != nil {
+			return 125
+		}
+		report := newSideReport(input, checks, podUID)
+		runBoundSideInput(ctx, input, checks, &report)
+		if writeReport(os.Stdout, report) != nil {
+			return 125
+		}
+		return 0
+	}
+	check, err := pv.ValidatePodInput(input)
+	if err != nil {
+		return 125
 	}
 	report := newReport(input, podUID)
 	runBoundInput(ctx, input, check, &report)

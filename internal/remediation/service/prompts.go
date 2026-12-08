@@ -15,7 +15,7 @@ const (
 	ReproductionMarker      = "ORKA_REMEDIATION_REPRODUCE_V1"
 	GenerationMarker        = "ORKA_REMEDIATION_GENERATE_V1"
 	VerificationMarker      = "ORKA_REMEDIATION_VERIFY_V1"
-	observationInstructions = "An observedStdout contains only frozen HTTP status/body or application API/TCP observation bytes whose SHA-256, byte length, " +
+	observationInstructions = "An observedStdout contains only frozen command stdout, HTTP status/body, or application API/TCP observation bytes whose SHA-256, byte length, " +
 		"and exit code exactly match a completed runner observation. It is reconstructed from that exact match, " +
 		"not a predicted response. Missing observedStdout is unavailable; never substitute an expectation or a conclusion label. "
 	applicationNormalReviewInstructions = "For non-replica application API normal controls, normalValue is the declared public " +
@@ -37,7 +37,7 @@ type promptInventoryEntry struct {
 }
 
 func selectionPrompt(report intake.Report, target source.Target, inventory []source.Entry) string {
-	omitTests := len(inventory) > 64
+	omitTests := len(inventory) > 1200
 	regular := make([]promptInventoryEntry, 0, len(inventory))
 	for _, entry := range inventory {
 		if entry.Mode == "100644" || entry.Mode == "100755" {
@@ -48,7 +48,7 @@ func selectionPrompt(report intake.Report, target source.Target, inventory []sou
 		}
 	}
 	return prompt(SelectionMarker,
-		"Select 1-32 regular text files (at most 64 KiB total size across selected files) needed to understand the reported behavior and ordinary behavior. "+
+		"Select 1-32 regular text files (at most 64 KiB total size across selected files) needed to understand the reported behavior, ordinary behavior, and existing test patterns. "+
 			"Return exactly {\"files\":[\"relative/path\"]}. Select only inventory paths; no directories, tools, or commands. "+
 			"The source identity is already frozen and cannot be changed.",
 		struct {
@@ -61,29 +61,16 @@ func selectionPrompt(report intake.Report, target source.Target, inventory []sou
 func checksPrompt(report intake.Report, packet source.Packet) string {
 	return prompt(ChecksMarker,
 		"Propose independently observable checks for the report and normal behavior on this exact source. "+
-			"Return {\"scope\":[\"...\"],\"gaps\":[],\"requirements\":[{\"kind\":\"process\",\"name\":\"python3\",\"description\":\"...\"}],"+
-			"\"files\":[{\"path\":\"server.py\",\"content\":\"...\",\"executable\":true}],"+
-			"\"checks\":[{\"id\":\"...\",\"kind\":\"reproduction or normal\",\"command\":[], "+
-			"\"http\":{\"version\":1,\"serverCommand\":[\"/checks/server.py\"],\"path\":\"/...\"},"+
-			"\"healthy\":{\"exitCode\":0,\"stdout\":\"{\\\"status\\\":200,\\\"body\\\":\\\"...\\\"}\"},"+
-			"\"failure\":{\"exitCode\":0,\"stdout\":\"{\\\"status\\\":200,\\\"body\\\":\\\"...\\\"}\"},"+
-			"\"timeoutSeconds\":30}],\"services\":[]}. "+
-			"At least one reproduction AND one normal check are required, with distinct canonical HTTP status/body expectations. "+
-			"Check IDs and requirement names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$, with no spaces or slashes. "+
-			"Use unique short requirement names; put explanations in description (at most 4096 bytes), not name. "+
-			"Execute or inspect the supplied source, not a hard-coded simulated implementation or a claimed outcome. "+
-			"The untrusted server inherits one pre-opened IPv6 loopback listening descriptor via ORKA_LISTEN_FD=3. "+
-			"accept/accept4 is allowed only on FD 3; creating listeners or outbound sockets is denied. "+
-			"In Python use socket.socket(fileno=3), never socket.fromfd: socket.fromfd and Go net.FileListener duplicate "+
-			"the descriptor and the duplicate cannot accept connections. Source is read-only at /src, checks are at /checks, "+
-			"and the actual cwd is private writable /work/<roleUID>, not the source root. Use absolute /src paths, or "+
-			"explicitly chdir('/src') for read-only access; HOME and TMPDIR are private scratch directories. "+
-			"Only the selected files in source.files are guaranteed to be staged at /src/<path> (unselected packages and vendor trees are omitted for large repositories), "+
-			"and bind/listen/connect syscalls are denied by seccomp. If the reported behavior requires omitted source, a live cluster, authorization checks, or external services, declare the actual missing requirements; do not substitute a source-only harness for that behavior. "+
-			"All outputs and check files are screened by a strict regex credential scanner that rejects any identifier, struct field, or map key ending in password, api_key, apikey, access_token, refresh_token, client_secret, or authorization assigned a non-empty literal value (even synthetic canary strings such as \"password\": []byte(\"...\") or Password: \"canary\"). In check files and test doubles, use neutral synthetic key names such as \"canary_item\" or \"test_entry\" and never assign non-empty literals to fields or map keys named *Password, *Token, *Secret, or *Key. "+
-			"The server must handle SIGTERM, stop and close cleanly, and exit 0 within 2 seconds; uncaught SIGTERM, "+
-			"ignored shutdown, leftover processes, or another exit status invalidate the observation. "+
-			"Check entrypoints need a shebang. The tool image supports only installed tools, no network downloads. "+
+			"The complete pinned repository checkout (including all packages, vendor trees, templates, and tests) is mounted read-only at /src inside the confined execution Pod; checks are mounted at /checks; shared read-only build artifacts are at /work/shared; and the actual cwd is private writable /work/<roleUID>, not the source root (HOME and TMPDIR are private scratch directories). "+
+			"Prefer direct CLI or compiled-test command checks (\"http\" omitted): return {\"scope\":[\"...\"],\"gaps\":[],\"requirements\":[{\"kind\":\"process\",\"name\":\"python3\",\"description\":\"...\"}],\"buildCommand\":[\"/checks/build.sh\"],\"buildTimeoutSeconds\":180,\"files\":[{\"path\":\"build.sh\",\"content\":\"...\",\"executable\":true},{\"path\":\"run.sh\",\"content\":\"...\",\"executable\":true}],\"checks\":[{\"id\":\"...\",\"kind\":\"reproduction or normal\",\"command\":[\"/checks/run.sh\",\"case\"],\"healthy\":{\"exitCode\":0,\"stdout\":\"PASS\\n\"},\"failure\":{\"exitCode\":1,\"stdout\":\"FAIL\\n\"},\"timeoutSeconds\":30}],\"services\":[]}. "+
+			"For Go repositories, compile the target package test binary once in buildCommand into /work/shared (using -mod=vendor when vendor/ exists, and -overlay=$TMPDIR/overlay.json mapping /src/<pkg>/orka_check_test.go to /checks/<test>.go because /src is read-only; exit 125 on unexpected setup errors) and invoke that compiled binary in each check command; for policy templates (such as Gatekeeper ConstraintTemplates), invoke the installed CLI (such as gator verify or gator test) directly in command checks. "+
+			"Protected loopback HTTP checks (\"command\":[], \"http\":{\"version\":1,\"serverCommand\":[\"/checks/server.py\"],\"path\":\"/...\"}) are also supported when testing an HTTP server on pre-opened ORKA_LISTEN_FD=3 (in Python use socket.socket(fileno=3), never socket.fromfd: socket.fromfd and Go net.FileListener duplicate the descriptor and the duplicate cannot accept connections; the server must handle SIGTERM, stop and close cleanly, and exit 0 within 2 seconds); do not mix HTTP and command checks in one proposal. "+
+			"At least one reproduction AND one normal check are required, with distinct bounded healthy and failure exitCode/stdout expectations (<32 KiB, exitCode 0..124). "+
+			"NEVER inspect source text at /src with grep, rg, awk, sed, regexes, or static token scanners as a substitute for executing the compiled code, test binary, or policy CLI; static source-text checks are rejected. "+
+			"Check IDs and requirement names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$, with no spaces or slashes. Use unique short requirement names; put explanations in description (at most 4096 bytes), not name. "+
+			"If the reported behavior requires a live cluster, authorization checks, or external services, declare the actual missing requirements; do not substitute a source-only harness for that behavior. "+
+			"All outputs and check files are screened by a strict regex credential scanner that rejects any identifier, struct field, or map key ending in password, api_key, apikey, access_token, refresh_token, client_secret, or authorization assigned a non-empty literal value. Use neutral synthetic key names such as \"canary_item\" or \"test_entry\" and never assign non-empty literals to fields or map keys named *Password, *Token, *Secret, or *Key. "+
+			"Check entrypoints and buildCommand scripts need a shebang. The tool image supports only installed tools, no network downloads. "+
 			"Do not read outcome labels, synthesize runner reports, change source, access credentials, or require external services. "+
 			"If the environment is unsupported, declare the actual requirement rather than inventing a passing check.",
 		struct {
@@ -95,7 +82,7 @@ func checksPrompt(report intake.Report, packet source.Packet) string {
 func reproductionPrompt(report intake.Report, packet source.Packet, record *pv.Record) string {
 	return prompt(ReproductionMarker,
 		"Independently assess whether these actual original-side observations reproduce the report and establish normal behavior. "+
-			"Inspect the frozen check files for whether they really exercise the stated behavior. "+
+			"Inspect the frozen check files for whether they really execute the stated behavior against the code or policy engine rather than scanning source text with grep/regexes/tokenizers; reject static source-text substitutes with reproduced=false. "+
 			"For runtime checks inspect the operator policy, actual actor receipts and subject-originated receiver/status evidence; "+
 			"a privileged substitute actor, fixture-only traffic or unexecuted authorization claim does not reproduce the report. "+
 			"Source-level observations do not establish unexecuted cluster, authorization, or network behavior. "+

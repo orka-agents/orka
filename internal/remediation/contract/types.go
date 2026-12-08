@@ -13,6 +13,7 @@ type Mode string
 const (
 	Generate Mode = "generate"
 	Validate Mode = "validate"
+	Verify   Mode = "verify"
 )
 
 type Request struct {
@@ -21,6 +22,8 @@ type Request struct {
 	Report                json.RawMessage `json:"report"`
 	Repository            string          `json:"repository"`
 	Ref                   string          `json:"ref"`
+	Patch                 string          `json:"patch,omitempty"`
+	Checks                *Checks         `json:"checks,omitempty"`
 	RequiredEvidenceScope EvidenceScope   `json:"requiredEvidenceScope,omitempty"`
 }
 
@@ -38,20 +41,23 @@ type Status struct {
 }
 
 type Source struct {
-	Repository string   `json:"repository"`
-	Commit     string   `json:"commit"`
-	Tree       string   `json:"tree"`
-	Paths      []string `json:"paths,omitempty"`
+	Repository   string   `json:"repository"`
+	Commit       string   `json:"commit"`
+	Tree         string   `json:"tree"`
+	Paths        []string `json:"paths,omitempty"`
+	FullCheckout bool     `json:"fullCheckout,omitempty"`
 }
 
 type Checks struct {
-	Scope        []string                    `json:"scope"`
-	Gaps         []string                    `json:"gaps,omitempty"`
-	Requirements []pv.EnvironmentRequirement `json:"requirements,omitempty"`
-	Files        []pv.FrozenFile             `json:"files"`
-	Checks       []pv.Check                  `json:"checks"`
-	Services     []pv.Service                `json:"services,omitempty"`
-	Application  *pv.ApplicationPlan         `json:"application,omitempty"`
+	Scope               []string                    `json:"scope"`
+	Gaps                []string                    `json:"gaps,omitempty"`
+	Requirements        []pv.EnvironmentRequirement `json:"requirements,omitempty"`
+	BuildCommand        []string                    `json:"buildCommand,omitempty"`
+	BuildTimeoutSeconds int                         `json:"buildTimeoutSeconds,omitempty"`
+	Files               []pv.FrozenFile             `json:"files"`
+	Checks              []pv.Check                  `json:"checks"`
+	Services            []pv.Service                `json:"services,omitempty"`
+	Application         *pv.ApplicationPlan         `json:"application,omitempty"`
 }
 
 type ExecutionRequest struct {

@@ -38,6 +38,26 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 	if err != nil {
 		return pv.PreparationInput{}, "", contract.ErrInvalid
 	}
+	profile := b.config.Profile
+	deps := map[string]string{
+		"orka.kubernetes.policy":            pv.KubernetesPolicyVersion,
+		"orka.kubernetes.helper-image":      b.config.HelperImage,
+		"orka.kubernetes.helper-image-id":   b.config.HelperImageID,
+		"orka.remediation.general-image":    b.config.GeneralWorkerImage,
+		pv.PreparationPolicyKey:             pv.PreparationPolicy,
+		"orka.remediation.general-image-id": b.config.GeneralWorkerImageID,
+		pv.PreparationConfigurationKey:      b.ConfigurationDigest(),
+		"orka.kubernetes.node-selector":     b.config.NodeSelectorKey + "=" + b.config.NodeSelectorValue,
+		"orka.kubernetes.network-canary":    net.JoinHostPort(b.config.CanaryHost, strconv.Itoa(b.config.CanaryPort)),
+		"orka.remediation.run-timeout":      b.config.RunTimeout.String(),
+	}
+	if request.Source.FullCheckout {
+		deps[pv.FullCheckoutPolicyKey] = pv.FullCheckoutPolicy
+		hasHTTP := slices.ContainsFunc(request.Checks.Checks, func(check pv.Check) bool { return check.HTTP != nil })
+		if !hasHTTP && len(request.Checks.Services) == 0 {
+			profile = pv.Offline
+		}
+	}
 	input := pv.PreparationInput{Version: pv.PreparationProtocolVersion, ID: request.ID, Namespace: request.Namespace,
 		ParentTaskName: request.ParentTaskName, ParentTaskUID: request.ParentTaskUID, Patch: []byte(request.Patch),
 		Manifest: pv.Manifest{Version: pv.SchemaVersion, Action: request.Action, Problem: request.Problem, ReportDigest: reportDigest,
@@ -47,17 +67,12 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 				Original: pv.SourceIdentity{Commit: request.Source.Commit, Tree: request.Source.Tree},
 				Paths:    slices.Clone(request.Source.Paths)},
 			Environment: pv.Environment{Image: b.config.ToolImage, ImageID: b.config.ToolImageID,
-				Platform: b.config.Platform, Profile: b.config.Profile, Services: request.Checks.Services,
-				Requirements: request.Checks.Requirements, Dependencies: map[string]string{
-					"orka.kubernetes.policy": pv.KubernetesPolicyVersion, "orka.kubernetes.helper-image": b.config.HelperImage,
-					"orka.kubernetes.helper-image-id": b.config.HelperImageID,
-					"orka.remediation.general-image":  b.config.GeneralWorkerImage, pv.PreparationPolicyKey: pv.PreparationPolicy,
-					"orka.remediation.general-image-id": b.config.GeneralWorkerImageID,
-					pv.PreparationConfigurationKey:      b.ConfigurationDigest(),
-					"orka.kubernetes.node-selector":     b.config.NodeSelectorKey + "=" + b.config.NodeSelectorValue,
-					"orka.kubernetes.network-canary":    net.JoinHostPort(b.config.CanaryHost, strconv.Itoa(b.config.CanaryPort)),
-					"orka.remediation.run-timeout":      b.config.RunTimeout.String(),
-				}},
+				Platform: b.config.Platform, Profile: profile,
+				BuildCommand:        slices.Clone(request.Checks.BuildCommand),
+				BuildTimeoutSeconds: request.Checks.BuildTimeoutSeconds,
+				Services:            request.Checks.Services,
+				Requirements:        request.Checks.Requirements,
+				Dependencies:        deps},
 		}}
 	if request.EvidenceScope != "" {
 		input.Manifest.Environment.Dependencies[contract.EvidenceScopeKey] = string(b.EvidenceScope())

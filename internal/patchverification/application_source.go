@@ -137,28 +137,54 @@ func ExtractApplicationSource(ctx context.Context, archive []byte, source Source
 	return nil
 }
 
+const (
+	FullCheckoutPolicyKey = "orka.kubernetes.checkout"
+	FullCheckoutPolicy    = "full-checkout-v1"
+)
+
+func IsFullCheckoutManifest(manifest Manifest) bool {
+	return manifest.Application == nil && manifest.Environment.Dependencies[FullCheckoutPolicyKey] == FullCheckoutPolicy
+}
+
 func ValidateApplicationSourceMetadata(manifest Manifest) error {
 	metadata := manifest.ApplicationSourceMetadata
-	if manifest.Application == nil {
+	fullCheckout := IsFullCheckoutManifest(manifest)
+	if manifest.Application == nil && !fullCheckout {
 		if metadata != nil {
 			return ErrEvidence
 		}
 		return nil
 	}
+	validArchive := validApplicationArchiveMetadata
+	if fullCheckout {
+		validArchive = validFullCheckoutArchiveMetadata
+	}
 	if metadata == nil || metadata.Version != ApplicationProtocolVersion ||
 		metadata.Original.ArchiveDigest != manifest.Sources.Original.ArchiveDigest ||
-		!validApplicationArchiveMetadata(metadata.Original) {
+		!validArchive(metadata.Original) {
 		return ErrBinding
 	}
 	if manifest.Action == ValidateReport {
-		if metadata.Patched != nil {
+		if metadata.Patched != nil || manifest.Sources.DeltaDigest != "" {
 			return ErrBinding
 		}
-	} else if metadata.Patched == nil || !validApplicationArchiveMetadata(*metadata.Patched) ||
-		metadata.Patched.ArchiveDigest != manifest.Sources.Patched.ArchiveDigest {
-		return ErrBinding
+	} else {
+		if metadata.Patched == nil || !validArchive(*metadata.Patched) ||
+			metadata.Patched.ArchiveDigest != manifest.Sources.Patched.ArchiveDigest {
+			return ErrBinding
+		}
+		if fullCheckout && !sha256Pattern.MatchString(manifest.Sources.DeltaDigest) {
+			return ErrBinding
+		}
 	}
 	return nil
+}
+
+func validFullCheckoutArchiveMetadata(metadata ApplicationArchiveMetadata) bool {
+	return sha256Pattern.MatchString(metadata.ArchiveDigest) && metadata.ArchiveBytes >= 512 &&
+		metadata.ArchiveBytes <= MaxApplicationSourceBytes && metadata.ContentBytes >= 0 &&
+		metadata.ContentBytes <= MaxApplicationSourceContentBytes && metadata.ContentBytes <= metadata.ArchiveBytes &&
+		metadata.Entries > 0 && metadata.Entries <= MaxApplicationSourceEntries
 }
 
 func validApplicationArchiveMetadata(metadata ApplicationArchiveMetadata) bool {
@@ -170,7 +196,7 @@ func validApplicationArchiveMetadata(metadata ApplicationArchiveMetadata) bool {
 
 func RequiredProvenanceDigests(manifest Manifest) ([]string, error) {
 	required := map[string]bool{}
-	if manifest.Application == nil {
+	if manifest.Application == nil && !IsFullCheckoutManifest(manifest) {
 		required[manifest.Sources.Original.ArchiveDigest] = true
 		if manifest.Action != ValidateReport {
 			required[manifest.Sources.Patched.ArchiveDigest] = true
@@ -189,6 +215,9 @@ func RequiredProvenanceDigests(manifest Manifest) ([]string, error) {
 		required[manifest.Sources.DiffDigest] = true
 		if manifest.Sources.PatchDigest != "" {
 			required[manifest.Sources.PatchDigest] = true
+		}
+		if manifest.Sources.DeltaDigest != "" {
+			required[manifest.Sources.DeltaDigest] = true
 		}
 	}
 	for _, file := range manifest.Files {

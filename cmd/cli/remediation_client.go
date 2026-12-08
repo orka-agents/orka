@@ -40,7 +40,7 @@ type remediationClient struct {
 }
 
 func remediationAPI(cmd *cobra.Command) (*remediationClient, error) {
-	for _, flag := range []string{"token", "txn-token", "txn-token-file", "kubeconfig"} {
+	for _, flag := range []string{authTokenFormatToken, "txn-token", "txn-token-file", "kubeconfig"} {
 		if cmd.Flags().Changed(flag) {
 			return nil, errors.New("remediation uses saved login or --token-file with --server and --namespace; inline tokens, transaction tokens, and kubeconfig are not supported")
 		}
@@ -72,7 +72,7 @@ func remediationAPI(cmd *cobra.Command) (*remediationClient, error) {
 		return nil, errors.New("namespace must be a canonical DNS label")
 	}
 	base, err := url.Parse(server)
-	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") ||
+	if err != nil || base.Hostname() == "" || (base.Scheme != plainHTTPScheme && base.Scheme != httpsScheme) ||
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Opaque != "" {
 		return nil, errors.New("server must be an HTTP(S) URL without credentials, query parameters, or a fragment")
 	}

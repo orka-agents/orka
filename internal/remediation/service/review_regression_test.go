@@ -243,7 +243,7 @@ func TestChecksPromptStatesActualWorkerContract(t *testing.T) {
 		"/src", "/work/<roleUID>", "socket.socket(fileno=3)", "socket.fromfd", "net.FileListener", "SIGTERM", "exit 0", "2 seconds",
 		`"name":"python3","description":"..."`, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`,
 		"no spaces or slashes", "description (at most 4096 bytes)",
-		"Only the selected files in source.files are guaranteed to be staged at /src/<path>",
+		"The complete pinned repository checkout",
 	} {
 		require.Contains(t, text, required)
 	}

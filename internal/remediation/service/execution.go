@@ -329,6 +329,8 @@ func manifestMatchesRequest(manifest *pv.Manifest, request contract.ExecutionReq
 		jsonEqual(manifest.ApplicationPolicy, request.ApplicationPolicy) &&
 		jsonEqual(manifest.Environment.Requirements, request.Checks.Requirements) &&
 		jsonEqual(manifest.Environment.Services, request.Checks.Services) &&
+		slices.Equal(manifest.Environment.BuildCommand, request.Checks.BuildCommand) &&
+		manifest.Environment.BuildTimeoutSeconds == request.Checks.BuildTimeoutSeconds &&
 		manifest.Environment.Dependencies[contract.EvidenceScopeKey] == string(request.EvidenceScope) &&
 		jsonEqual(manifest.DeclaredChanges, request.DeclaredChanges)
 }

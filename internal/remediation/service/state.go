@@ -23,25 +23,29 @@ import (
 )
 
 const (
-	runLabel               = "remediation.orka.ai/run"
-	stateLabel             = "remediation.orka.ai/state"
-	activeLabel            = "remediation.orka.ai/active"
-	roleLabel              = "remediation.orka.ai/role"
-	operationLabel         = "remediation.orka.ai/operation"
-	digestAnnotation       = "remediation.orka.ai/input-digest"
-	stateVersion           = 1
-	maxInputBytes          = 768 << 10
-	maxStateBytes          = 128 << 10
-	maxBlobBytes           = 4 << 20
-	blobPartBytes          = 256 << 10
-	stepSource             = "source"
-	stepCompare            = "compare"
-	parentRole             = "parent"
-	reasonCancelled        = "cancelled"
-	reasonDeadlineExceeded = "deadline-exceeded"
-	reasonIdentityConflict = "identity-conflict"
-	boolTrue               = "true"
-	boolFalse              = "false"
+	runLabel                  = "remediation.orka.ai/run"
+	stateLabel                = "remediation.orka.ai/state"
+	activeLabel               = "remediation.orka.ai/active"
+	roleLabel                 = "remediation.orka.ai/role"
+	operationLabel            = "remediation.orka.ai/operation"
+	digestAnnotation          = "remediation.orka.ai/input-digest"
+	stateVersion              = 1
+	maxInputBytes             = 768 << 10
+	maxStateBytes             = 128 << 10
+	maxBlobBytes              = 4 << 20
+	blobPartBytes             = 256 << 10
+	stepSource                = "source"
+	stepBaseline              = "baseline"
+	stepCompare               = "compare"
+	parentRole                = "parent"
+	reasonCancelled           = "cancelled"
+	reasonDeadlineExceeded    = "deadline-exceeded"
+	reasonIdentityConflict    = "identity-conflict"
+	reasonCandidateUnverified = "candidate-unverified"
+	reasonCandidateNotFixed   = "candidate-not-fixed"
+	reasonCandidateRegression = "candidate-regression"
+	boolTrue                  = "true"
+	boolFalse                 = "false"
 )
 
 type input struct {
@@ -50,6 +54,8 @@ type input struct {
 	Report                []byte                 `json:"report"`
 	Repository            string                 `json:"repository"`
 	Ref                   string                 `json:"ref"`
+	Patch                 string                 `json:"patch,omitempty"`
+	Checks                *contract.Checks       `json:"checks,omitempty"`
 	SubjectDigest         string                 `json:"subjectDigest"`
 	RequiredEvidenceScope contract.EvidenceScope `json:"requiredEvidenceScope,omitempty"`
 }
@@ -244,7 +250,7 @@ func validStatus(status contract.Status) bool {
 	reasons := []string{"accepted", "source-unavailable", "source-too-large", "agent-configuration-changed",
 		"agent-task-failed", "agent-output-invalid", "checks-invalid", "environment-unsupported",
 		"original-not-reproduced", "original-evidence-invalid", "original-setup-failed", "report-reproduced",
-		"candidate-invalid", "candidate-unverified", "candidate-not-fixed", "candidate-regression",
+		"candidate-invalid", reasonCandidateUnverified, reasonCandidateNotFixed, reasonCandidateRegression,
 		"validation-rejected", "validation-invalid", "verified", reasonCancelled, reasonDeadlineExceeded,
 		"execution-unavailable", reasonIdentityConflict, "state-conflict", contract.ReasonEvidenceScopeUnsupported,
 		"model-call-budget-exhausted"}

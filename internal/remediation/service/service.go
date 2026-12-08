@@ -241,6 +241,29 @@ func authorityMatches(saved, current authority) bool {
 	return saved == current
 }
 
+func validateRequestModeAndInputs(request contract.Request) error {
+	switch request.Mode {
+	case contract.Generate, contract.Validate:
+		if request.Patch != "" {
+			return contract.ErrInvalid
+		}
+	case contract.Verify:
+		if strings.TrimSpace(request.Patch) == "" || len(request.Patch) > MaxPatchBytes ||
+			!utf8.ValidString(request.Patch) || strings.ContainsRune(request.Patch, '\x00') ||
+			!strings.Contains(request.Patch, "--- ") || !strings.Contains(request.Patch, "+++ ") ||
+			(pv.CredentialMatcher{}).MatchString(request.Patch) ||
+			len(declaredChangesFromPatch(request.Patch)) == 0 {
+			return contract.ErrInvalid
+		}
+	default:
+		return contract.ErrInvalid
+	}
+	if request.Checks != nil && (request.Mode == contract.Generate || validateSuppliedChecks(*request.Checks) != nil) {
+		return contract.ErrInvalid
+	}
+	return nil
+}
+
 func validateRequest(request contract.Request) error {
 	if !validID(request.RequestID) || strings.TrimSpace(request.Repository) == "" ||
 		strings.TrimSpace(request.Ref) == "" || len(request.Repository) > 512 || len(request.Ref) > 1024 ||
@@ -249,10 +272,8 @@ func validateRequest(request contract.Request) error {
 		(request.RequiredEvidenceScope != "" && !request.RequiredEvidenceScope.Valid()) {
 		return contract.ErrInvalid
 	}
-	switch request.Mode {
-	case contract.Generate, contract.Validate:
-	default:
-		return contract.ErrInvalid
+	if err := validateRequestModeAndInputs(request); err != nil {
+		return err
 	}
 	report, err := intake.Parse(request.Report)
 	if err != nil || report.Title == "" || !slices.ContainsFunc(report.Sections, func(section intake.Section) bool {
@@ -289,7 +310,8 @@ func (s *Coordinator) Submit(ctx context.Context, namespace, subject string, req
 	}
 	in := input{
 		ID: request.RequestID, Mode: request.Mode, Report: bytes.Clone(request.Report), Repository: request.Repository,
-		Ref: request.Ref, SubjectDigest: pv.Digest([]byte(subject)), RequiredEvidenceScope: request.RequiredEvidenceScope,
+		Ref: request.Ref, Patch: request.Patch, Checks: request.Checks,
+		SubjectDigest: pv.Digest([]byte(subject)), RequiredEvidenceScope: request.RequiredEvidenceScope,
 	}
 	inputData, err := json.Marshal(in)
 	if err != nil || len(inputData) > maxInputBytes {

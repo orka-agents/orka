@@ -20,13 +20,17 @@ import (
 )
 
 const (
-	guardPath       = "/runner/orka-validation-guard"
-	firstRoleUID    = 20000
-	setupTimeout    = 30 * time.Second
-	shutdownTimeout = 2 * time.Second
-	cleanupTimeout  = 5 * time.Second
-	canaryTimeout   = 2 * time.Second
-	supervisorCaps  = 1<<unix.CAP_CHOWN | 1<<unix.CAP_FOWNER | 1<<unix.CAP_KILL | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETUID
+	guardPath           = "/runner/orka-validation-guard"
+	firstRoleUID        = 20000
+	buildRoleUID        = firstRoleUID + pv.MaxServices + 1
+	defaultBuildTimeout = 180 * time.Second
+	canarySyncBudget    = 15 * time.Second
+	setupTimeout        = 30 * time.Second
+	shutdownTimeout     = 2 * time.Second
+	cleanupTimeout      = 5 * time.Second
+	canaryTimeout       = 2 * time.Second
+	supervisorCaps      = 1<<unix.CAP_CHOWN | 1<<unix.CAP_FOWNER |
+		1<<unix.CAP_KILL | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETUID
 )
 
 func protectDirectory(name string, mode os.FileMode) error {
@@ -81,6 +85,10 @@ func verifySupervisorProcessPolicy() error {
 }
 
 func supervisorPreflight() error {
+	return supervisorPreflightWithMode(false)
+}
+
+func supervisorPreflightWithMode(fullCheckout bool) error {
 	if err := verifySupervisorPolicies(verifySupervisorProcessPolicy, pv.CheckWorkerCgroupBounds); err != nil {
 		return err
 	}
@@ -104,11 +112,15 @@ func supervisorPreflight() error {
 	if err != nil {
 		return err
 	}
+	srcMode := os.FileMode(0700)
+	if fullCheckout {
+		srcMode = 0555
+	}
 	for _, mount := range []struct {
 		name string
 		mode os.FileMode
 	}{
-		{"/input", 0700}, {"/runner", 0500}, {"/src", 0700},
+		{"/input", 0700}, {"/runner", 0500}, {"/src", srcMode},
 		{"/checks", 0700}, {"/work", 0711}, {"/tmp", 0711},
 	} {
 		if err := protectDirectory(mount.name, mount.mode); err != nil {
@@ -136,7 +148,7 @@ func supervisorPreflight() error {
 	}
 	for _, process := range inventory {
 		for _, uid := range process.uids {
-			if uid >= firstRoleUID && uid <= firstRoleUID+pv.MaxServices {
+			if uid >= firstRoleUID && uid <= buildRoleUID {
 				return errors.New("validation role identities are already in use")
 			}
 		}
@@ -231,6 +243,15 @@ func startSandbox(
 	manager *processManager, input pv.PodInput, command []string, uid int,
 	service *pv.Service, stdin string, activatedListener *os.File,
 ) (*childProcess, error) {
+	return startSandboxWithProfile(
+		manager, input, input.Manifest.Environment.Profile, command, uid, service, stdin, activatedListener, 0,
+	)
+}
+
+func startSandboxWithProfile(
+	manager *processManager, input pv.PodInput, profile string, command []string, uid int,
+	service *pv.Service, stdin string, activatedListener *os.File, outputLimit int,
+) (*childProcess, error) {
 	if activatedListener != nil && service == nil {
 		return nil, errors.New("an activated listener requires an accept-only server role")
 	}
@@ -239,11 +260,16 @@ func startSandbox(
 		return nil, err
 	}
 	fixture := service != nil
-	environment, err := childEnvironment(input.Manifest.Environment.Variables, scratch, fixture)
+	environment, err := childEnvironmentWithOptions(
+		input.Manifest.Environment.Variables, scratch, fixture, input.FullCheckout,
+	)
 	if err != nil {
 		return nil, err
 	}
-	spec := processSpec{environment: environment, directory: "/", stdin: stdin, uid: uid, fixture: fixture}
+	spec := processSpec{
+		environment: environment, directory: "/", stdin: stdin,
+		uid: uid, fixture: fixture, outputLimit: outputLimit,
+	}
 	role, port := "subject", 0
 	if fixture {
 		role, port, spec.readyOutput = "fixture", service.Port, service.ReadyOutput
@@ -256,7 +282,7 @@ func startSandbox(
 			defer func() { _ = spec.listener.Close() }()
 		}
 	}
-	spec.command = append([]string{guardPath, strconv.Itoa(uid), input.Manifest.Environment.Profile,
+	spec.command = append([]string{guardPath, strconv.Itoa(uid), profile,
 		role, strconv.Itoa(port), "--"}, command...)
 	return manager.start(spec)
 }
@@ -411,6 +437,319 @@ func runBoundInput(ctx context.Context, input pv.PodInput, check pv.Check, repor
 	}
 	if ctx.Err() != nil {
 		fail(errors.New("validation was canceled before evidence collection completed"))
+	}
+}
+
+func verifyCanaryWithRetry(ctx context.Context, host string, port int) error {
+	deadlineCtx, cancel := context.WithTimeout(ctx, canarySyncBudget)
+	defer cancel()
+	for {
+		err := verifyCanary(deadlineCtx, host, port, canaryTimeout)
+		if err == nil {
+			return nil
+		}
+		if deadlineCtx.Err() != nil {
+			return err
+		}
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-deadlineCtx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+	}
+}
+
+func reclaimOwnedTree(target string) error {
+	info, err := os.Lstat(target)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	if os.Chown(target, 0, 0) != nil {
+		return errors.New("role path ownership could not be reclaimed")
+	}
+	if !info.IsDir() {
+		return os.Chmod(target, 0600)
+	}
+	if os.Chmod(target, 0700) != nil {
+		return errors.New("role directory permissions could not be reclaimed")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := reclaimOwnedTree(filepath.Join(target, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resetRoleDirectories(uid int) error {
+	directory := strconv.Itoa(uid)
+	for _, root := range []string{filepath.Join("/work", directory), filepath.Join("/tmp", directory)} {
+		if err := reclaimOwnedTree(root); err != nil {
+			return errors.New("validation role scratch directories could not be reclaimed")
+		}
+		if err := os.RemoveAll(root); err != nil {
+			return errors.New("validation role scratch directories could not be cleaned")
+		}
+	}
+	return nil
+}
+
+func sealSharedBuildDirectory(sharedDir string) error {
+	info, err := os.Lstat(sharedDir)
+	if err != nil {
+		return errors.New("shared build directory could not be inspected")
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("shared build directory cannot contain symlinks")
+	}
+	if os.Chown(sharedDir, 0, 0) != nil {
+		return errors.New("shared build artifact ownership could not be sealed")
+	}
+	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return errors.New("shared build directory contains a non-regular file")
+		}
+		perm := os.FileMode(0444)
+		if info.Mode().Perm()&0111 != 0 {
+			perm = 0555
+		}
+		if os.Chmod(sharedDir, perm) != nil {
+			return errors.New("shared build file permissions could not be sealed")
+		}
+		return nil
+	}
+	if os.Chmod(sharedDir, 0700) != nil {
+		return errors.New("shared build directory permissions could not be opened")
+	}
+	entries, err := os.ReadDir(sharedDir)
+	if err != nil {
+		return errors.New("shared build directory contents could not be read")
+	}
+	for _, entry := range entries {
+		if err := sealSharedBuildDirectory(filepath.Join(sharedDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	if os.Chmod(sharedDir, 0555) != nil {
+		return errors.New("shared build directory permissions could not be sealed")
+	}
+	return nil
+}
+
+func runSideBuildStep(ctx context.Context, input pv.PodInput) error {
+	const sharedDir = "/work/shared"
+	if len(input.Manifest.Environment.BuildCommand) == 0 {
+		if os.Mkdir(sharedDir, 0555) != nil || os.Chown(sharedDir, 0, 0) != nil || os.Chmod(sharedDir, 0555) != nil {
+			return errors.New("shared work directory could not be prepared")
+		}
+		return nil
+	}
+	if os.Mkdir(sharedDir, 0700) != nil ||
+		os.Chown(sharedDir, buildRoleUID, buildRoleUID) != nil ||
+		os.Chmod(sharedDir, 0700) != nil {
+		return errors.New("shared build directory could not be prepared")
+	}
+	defer func() { _ = resetRoleDirectories(buildRoleUID) }()
+	timeout := defaultBuildTimeout
+	if input.Manifest.Environment.BuildTimeoutSeconds > 0 {
+		timeout = time.Duration(input.Manifest.Environment.BuildTimeoutSeconds) * time.Second
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	manager := newProcessManager()
+	process, err := startSandboxWithProfile(
+		manager, input, pv.Offline, input.Manifest.Environment.BuildCommand,
+		buildRoleUID, nil, "", nil, pv.MaxOutputBytes,
+	)
+	if err == nil {
+		err = manager.waitGuard(buildCtx, process)
+	}
+	if err == nil {
+		err = manager.waitSubject(buildCtx, process)
+	}
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), cleanupTimeout)
+	cleanupErr := manager.cleanup(cleanupCtx)
+	drainErr := manager.drain(cleanupCtx)
+	cancelCleanup()
+	if err != nil || cleanupErr != nil || drainErr != nil {
+		return errors.New("side build command failed or timed out")
+	}
+	if !process.executed || !process.waited || !process.status.Exited() || process.status.ExitStatus() != 0 {
+		return errors.New("side build command exited with a non-zero status")
+	}
+	if remaining, descErr := manager.hasDescendants(buildRoleUID); descErr != nil || remaining {
+		return errors.New("side build command left descendants running")
+	}
+	return sealSharedBuildDirectory(sharedDir)
+}
+
+func runSingleCheckInSide(ctx context.Context, input pv.PodInput, check pv.Check, evidence *pv.ExecutionEvidence) {
+	for roleOffset := range pv.MaxServices + 1 {
+		if err := resetRoleDirectories(firstRoleUID + roleOffset); err != nil {
+			evidence.Observation.SetupError = err.Error()
+			return
+		}
+	}
+	defer func() {
+		for roleOffset := range pv.MaxServices + 1 {
+			_ = resetRoleDirectories(firstRoleUID + roleOffset)
+		}
+	}()
+	fail := func(err error) {
+		if err == nil {
+			return
+		}
+		if evidence.Observation.SetupError == "" {
+			evidence.Observation.SetupError = err.Error()
+		}
+		evidence.Observation.HTTPCompleted = false
+	}
+	manager := newProcessManager()
+	services := make(map[string]*childProcess)
+	var subject *childProcess
+	var httpServer *childProcess
+	defer func() {
+		fail(manager.completeEvidence(ctx, evidence, subject, services))
+		if httpServer != nil {
+			fail(captureHTTPDiagnostics(evidence, httpServer))
+		}
+	}()
+	if check.HTTP != nil {
+		var err error
+		httpServer, err = runHTTPCheck(ctx, manager, input, check, evidence)
+		fail(err)
+		return
+	}
+	setup, cancelSetup := context.WithTimeout(ctx, setupTimeout)
+	defer cancelSetup()
+	for index, service := range input.Manifest.Environment.Services {
+		process, err := startSandboxWithProfile(
+			manager, input, input.Manifest.Environment.Profile, service.Command,
+			firstRoleUID+1+index, &service, "", nil, pv.MaxObservationBytes,
+		)
+		if err != nil {
+			fail(err)
+			return
+		}
+		services[service.ID] = process
+		if err := manager.waitGuard(setup, process); err != nil {
+			fail(err)
+			return
+		}
+		if err := manager.waitReady(setup, process); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if manager.poll() != nil || !manager.fixturesAlive() || setup.Err() != nil {
+		fail(errors.New("validation setup did not remain healthy"))
+		return
+	}
+	running, cancelRunning := context.WithTimeout(ctx, time.Duration(check.TimeoutSeconds)*time.Second)
+	defer cancelRunning()
+	var err error
+	subject, err = startSandboxWithProfile(
+		manager, input, input.Manifest.Environment.Profile, check.Command,
+		firstRoleUID, nil, check.Stdin, nil, pv.MaxObservationBytes,
+	)
+	if err == nil {
+		err = manager.waitGuard(running, subject)
+	}
+	if err == nil {
+		err = manager.waitSubject(running, subject)
+	}
+	evidence.Observation.TimedOut = errors.Is(running.Err(), context.DeadlineExceeded)
+	if err != nil {
+		fail(err)
+		return
+	}
+	evidence.Observation.Skipped, err = validateSubjectExit(subject, check)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if remaining, err := manager.hasDescendants(subject.uid); err != nil || remaining {
+		fail(errors.New("check left descendants running or their cleanup could not be observed"))
+		return
+	}
+	if err := manager.stopFixtures(ctx); err != nil {
+		fail(err)
+		return
+	}
+	if ctx.Err() != nil {
+		fail(errors.New("validation was canceled before evidence collection completed"))
+	}
+}
+
+func runBoundSideInput(ctx context.Context, input pv.PodInput, checks []pv.Check, report *pv.PodReport) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	failAll := func(err error) {
+		if err == nil {
+			return
+		}
+		empty := pv.Digest(nil)
+		for index := range report.CheckEvidence {
+			obs := &report.CheckEvidence[index].Observation
+			if obs.SetupError == "" {
+				obs.SetupError = err.Error()
+			}
+			obs.HTTPCompleted = false
+			obs.StdoutDigest, obs.StderrDigest = empty, empty
+			report.CheckEvidence[index].Blobs[empty] = []byte{}
+		}
+	}
+	if os.Getenv("ORKA_VALIDATION_TASK_UID") != report.TaskUID || !uidPattern.MatchString(report.PodUID) {
+		failAll(errors.New("validation task or pod identity is missing or mismatched"))
+		return
+	}
+	if input.Manifest.Environment.Platform != "linux/"+runtime.GOARCH ||
+		input.Manifest.Environment.Dependencies["orka.kubernetes.policy"] != pv.KubernetesPolicyVersion {
+		failAll(errors.New("validation platform or frozen Kubernetes policy does not match the worker"))
+		return
+	}
+	if len(pv.MissingRequirements(input.Manifest.Environment)) != 0 {
+		failAll(errors.New("a declared validation environment requirement is unavailable"))
+		return
+	}
+	if err := supervisorPreflightWithMode(true); err != nil {
+		failAll(err)
+		return
+	}
+	if input.CanaryHost != "" || input.Manifest.Environment.Profile == pv.LocalServices {
+		if err := verifyCanaryWithRetry(ctx, input.CanaryHost, input.CanaryPort); err != nil {
+			failAll(err)
+			return
+		}
+	}
+	setup, cancelSetup := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancelSetup()
+	if err := pv.StagePodSideInput(setup, input, "/src", "/checks"); err != nil {
+		failAll(err)
+		return
+	}
+	if err := runSideBuildStep(ctx, input); err != nil {
+		failAll(err)
+		return
+	}
+	for index, check := range checks {
+		if ctx.Err() != nil {
+			failAll(errors.New("validation was canceled before all side checks completed"))
+			return
+		}
+		runSingleCheckInSide(ctx, input, check, &report.CheckEvidence[index])
 	}
 }
 

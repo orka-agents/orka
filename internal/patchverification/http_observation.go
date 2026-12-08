@@ -59,6 +59,18 @@ func MatchedHTTPOutput(check Check, observation Observation) (string, bool) {
 	return "", false
 }
 
+func MatchedCommandOutput(check Check, observation Observation) (string, bool) {
+	if check.ID != observation.CheckID || check.HTTP != nil || check.Application != nil || !usableCheck(check, observation) {
+		return "", false
+	}
+	for _, expectation := range []Expectation{check.Healthy, check.Failure} {
+		if matches(observation, expectation) {
+			return expectation.Stdout, true
+		}
+	}
+	return "", false
+}
+
 func validateHTTPExpectation(expectation Expectation) error {
 	var observation httpObservation
 	decoder := json.NewDecoder(strings.NewReader(expectation.Stdout))
