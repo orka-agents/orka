@@ -135,6 +135,9 @@ func buildDesiredDependencyResolverTaskWithSubPath(
 		return nil, "", err
 	}
 	workspace := repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, commitSHA)
+	if workspace != nil {
+		workspace.SubPath = strings.Trim(strings.TrimSpace(subPath), "/")
+	}
 	if useTargetRepo {
 		if strings.TrimSpace(scan.Spec.ForkRepo) != "" {
 			workspace.GitRepo = security.CanonicalRepositoryCloneURL(scan.Spec.ForkRepo)
@@ -212,10 +215,26 @@ func (r *RepositoryScanReconciler) ensureDependencyBundleResolved(
 	commitSHA string,
 	useTargetRepo bool,
 ) (bool, string, string, error) {
+	subPath := ""
+	if scan != nil {
+		subPath = scan.Spec.SubPath
+	}
+	return r.ensureDependencyBundleResolvedWithSubPath(ctx, scan, spec, phase, commitSHA, subPath, useTargetRepo)
+}
+
+func (r *RepositoryScanReconciler) ensureDependencyBundleResolvedWithSubPath(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	spec *corev1alpha1.RepositoryScanDependencyResolutionSpec,
+	phase string,
+	commitSHA string,
+	subPath string,
+	useTargetRepo bool,
+) (bool, string, string, error) {
 	if spec == nil {
 		return false, "", "", nil
 	}
-	desired, digest, err := buildDesiredDependencyResolverTask(scan, spec, phase, commitSHA, useTargetRepo)
+	desired, digest, err := buildDesiredDependencyResolverTaskWithSubPath(scan, spec, phase, commitSHA, subPath, useTargetRepo)
 	if err != nil {
 		return false, "", fmt.Sprintf("build dependency resolver task: %v", err), nil
 	}

@@ -749,8 +749,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
 				sandboxMode := repositoryMonitorValidationSandboxWorkerMode
-				if isRepositoryScanPatchVerifyTask(task) &&
-					strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
+				if strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
 					sandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
 				}
 				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))

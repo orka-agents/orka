@@ -305,6 +305,36 @@ func TestBuildValidationResultPromptIncludesAttackPathAnalysis(t *testing.T) {
 	}
 }
 
+func TestBuildValidationResultPromptGuidesPoCExecutionWhenEnabled(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/project",
+			Branch:  "main",
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            "docker.io/example/verify@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				AllowedHarnesses: []string{PoCHarnessGoTest, PoCHarnessShell},
+			},
+		},
+	}
+	finding := &store.Finding{
+		ID:         "fnd_poc_1",
+		Title:      "Policy bypass",
+		Severity:   "medium",
+		Confidence: "high",
+	}
+	got := BuildValidationResultPrompt(scan, finding, testResultBinding())
+	for _, want := range []string{
+		"CONTROLLER POC EXECUTION IS ENABLED (allowed harnesses: go-test, sh)",
+		"validation.poc",
+		"control_command",
+		"even if the toolchain is not installed in your agent environment",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("BuildValidationResultPrompt() missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestBuildReviewPromptIncludesFindingQualityPolicy(t *testing.T) {
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/project", Branch: "main"}}
 	slice := store.ReviewSlice{ID: "slice_api", Title: "API", Kind: "package", RepositoryScan: "repo", Source: "mapper"}
