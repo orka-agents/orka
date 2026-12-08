@@ -898,6 +898,41 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo nocapture passing compile_fail doctest with failing runtime assertion stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\nerror[E0382]: borrow of moved value: `x`\ntest src/lib.rs - guard (line 5) - compile fail ... ok\ntest src/lib.rs - auth_check (line 19) ... FAILED\n\nfailures:\n---- src/lib.rs - auth_check (line 19) stdout ----\nassertion `left == right` failed\n  left: false\n right: true\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "src/lib.rs - auth_check (line 19)",
+		},
+		{
+			name: "cargo nocapture passing compile_fail doctest with parallel runtime doctest failure stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\nerror[E0382]: borrow of moved value: `x`\ntest src/lib.rs - auth_check (line 19) ... FAILED\ntest src/lib.rs - guard (line 5) - compile fail ... ok\n\nfailures:\n---- src/lib.rs - auth_check (line 19) stdout ----\nassertion `left == right` failed\n  left: false\n right: true\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "src/lib.rs - auth_check (line 19)",
+		},
+		{
+			name: "cargo nocapture passing compile_fail doctest alongside another failing compile doctest is build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline -- --nocapture",
+				ExitCode: intPtr(101),
+				Stdout:   "running 2 tests\nerror[E0382]: borrow of moved value: `x`\ntest src/lib.rs - guard (line 5) - compile fail ... ok\ntest src/lib.rs - broken (line 19) ... FAILED\n\nfailures:\n---- src/lib.rs - broken (line 19) stdout ----\nerror[E0425]: cannot find value `missing` in this scope\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "pytest failing assertion mentioning failed to download stays assertion_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessPytest,
