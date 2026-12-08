@@ -41,6 +41,7 @@ const (
 	verificationPytestErrorLabel            = "error"
 	verificationCargoTestExitCode           = 101
 	verificationCargoTestNoSummaryMessage   = "cargo test succeeded without any test result summary"
+	verificationTestSubcommand              = "test"
 )
 
 type VerificationPhaseEvidence struct {
@@ -1281,7 +1282,7 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 				subIdx++
 			}
 		}
-		if subIdx < len(fields) && fields[subIdx] == "test" {
+		if subIdx < len(fields) && fields[subIdx] == verificationTestSubcommand {
 			return PoCHarnessGoTest
 		}
 		return ""
@@ -1290,7 +1291,8 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 		return PoCHarnessPytest
 	}
 	if cmd == "cargo" {
-		if cargoSubcommand(fields[1:]) == "test" {
+		sub := cargoSubcommand(fields[1:])
+		if sub == verificationTestSubcommand || sub == "t" {
 			return PoCHarnessCargoTest
 		}
 		return ""
@@ -1455,7 +1457,7 @@ func (s *cargoTestScanState) observeLine(trimmed string) {
 		s.inFailureSection = false
 		s.inDocTestFailureSection = false
 	}
-	if strings.HasPrefix(trimmed, "running ") && strings.Contains(trimmed, " test") {
+	if !s.inFailureSection && isCargoSuiteStartLine(trimmed) {
 		if s.pendingCompilerError {
 			s.buildFailed = true
 			s.pendingCompilerError = false
@@ -1620,6 +1622,21 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		TestsFailed:    &failed,
 		Message:        "cargo test failed without recording a failing test assertion",
 	}, true
+}
+
+func isCargoSuiteStartLine(trimmed string) bool {
+	rest, ok := strings.CutPrefix(trimmed, "running ")
+	if !ok {
+		return false
+	}
+	fields := strings.Fields(rest)
+	if len(fields) != 2 {
+		return false
+	}
+	if _, err := strconv.Atoi(fields[0]); err != nil {
+		return false
+	}
+	return fields[1] == verificationTestSubcommand || fields[1] == "tests"
 }
 
 func isCargoDocTestName(name string) bool {

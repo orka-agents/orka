@@ -1264,6 +1264,29 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo t alias rejects zero tests",
+			input: VerificationExitInput{
+				Command:   "cargo t --offline -- --exact absent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test printing running regression test inside captured stdout stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::regression ... FAILED\n\nfailures:\n---- auth::tests::regression stdout ----\nrunning regression test\nrunning 1 test\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    auth::tests::regression\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::regression",
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
