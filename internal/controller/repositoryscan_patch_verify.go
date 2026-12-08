@@ -297,10 +297,10 @@ func patchVerifyTaskName(scanName, findingID, patchTaskName, phase, commitSHA, i
 }
 
 func patchVerifyTaskNameWithPlatform(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform string, timeout time.Duration) string {
-	return patchVerifyTaskNameWithBindings(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform, "", "", "", timeout)
+	return patchVerifyTaskNameWithBindings(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform, "", "", "", "", timeout)
 }
 
-func patchVerifyTaskNameWithBindings(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform, depClaim, depEcosystem, depDigest string, timeout time.Duration) string {
+func patchVerifyTaskNameWithBindings(scanName, findingID, patchTaskName, phase, commitSHA, image, command, platform, backend, depClaim, depEcosystem, depDigest string, timeout time.Duration) string {
 	if timeout <= 0 {
 		timeout = patchVerifyTimeout
 	}
@@ -316,6 +316,9 @@ func patchVerifyTaskNameWithBindings(scanName, findingID, patchTaskName, phase, 
 	}
 	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
 		parts = append(parts, trimmedPlatform)
+	}
+	if trimmedBackend := strings.ToLower(strings.TrimSpace(backend)); trimmedBackend != "" && trimmedBackend != security.VerificationBackendConfinedK8sJob {
+		parts = append(parts, trimmedBackend)
 	}
 	if strings.TrimSpace(depDigest) != "" || strings.TrimSpace(depClaim) != "" || strings.TrimSpace(depEcosystem) != "" {
 		parts = append(parts,
@@ -903,8 +906,10 @@ func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 		depClaim = plan.dependencyResolution.BundleClaimName
 		depEco = plan.dependencyResolution.Ecosystem
 	}
-	if strings.TrimSpace(plan.platform) != "" || strings.TrimSpace(plan.dependencyDigest) != "" {
-		desired.Name = patchVerifyTaskNameWithBindings(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, depClaim, depEco, plan.dependencyDigest, plan.timeout)
+	if strings.TrimSpace(plan.platform) != "" ||
+		strings.TrimSpace(plan.dependencyDigest) != "" ||
+		(strings.TrimSpace(plan.backend) != "" && strings.TrimSpace(plan.backend) != security.VerificationBackendConfinedK8sJob) {
+		desired.Name = patchVerifyTaskNameWithBindings(scan.Name, finding.ID, patchTask.Name, phase, commitSHA, plan.image, command, plan.platform, plan.backend, depClaim, depEco, plan.dependencyDigest, plan.timeout)
 	}
 	applyVerificationPlatformExecution(desired, plan.platform)
 	applyVerificationBackendAnnotation(desired, plan.backend)
