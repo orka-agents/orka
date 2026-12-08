@@ -113,16 +113,16 @@ func TestRunValidationToolWindowHonoursChainDeadline(t *testing.T) {
 	}
 }
 
-func TestRunValidationToolWindowFallsBackToStartTimeWithoutCreationTime(t *testing.T) {
+func TestRunValidationToolWindowFailsClosedWithoutCreationTime(t *testing.T) {
 	monitor, parent := runValidationWindowFixtures(t, "90m", 0)
-	started := metav1.NewTime(time.Now().Add(-100 * time.Minute))
+	started := metav1.NewTime(time.Now().Add(-1 * time.Minute))
 	parent.CreationTimestamp = metav1.Time{}
 	parent.Status.StartTime = &started
 
 	parsed, tasks := executeRunValidationForWindowTest(t, monitor, parent)
 
-	if parsed.Success || parsed.ErrorType != runValidationWindowErrorType || tasks != 1 {
-		t.Fatalf("Execute() = %#v with %d Tasks, want a review without a creation time measured from its start", parsed, tasks)
+	if parsed.Success || parsed.ErrorType != runValidationWindowErrorType || !strings.Contains(parsed.Error, "unknown") || tasks != 1 {
+		t.Fatalf("Execute() = %#v with %d Tasks, want a review without a creation time refused even though its start time is recent", parsed, tasks)
 	}
 }
 
@@ -162,6 +162,10 @@ func TestRepositoryValidationFitsReviewWindow(t *testing.T) {
 	unbounded := &corev1alpha1.Task{}
 	if _, fits := repositoryValidationFitsReviewWindow(unbounded, 90*time.Minute, now); !fits {
 		t.Fatal("a review without a timeout has no window to exceed")
+	}
+	noCreation := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Timeout: &metav1.Duration{Duration: 2 * time.Hour}}}
+	if _, fits := repositoryValidationFitsReviewWindow(noCreation, time.Minute, now); fits {
+		t.Fatal("a bounded review without a creation time must not fit")
 	}
 	bounded := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Timeout: &metav1.Duration{Duration: 2 * time.Hour}}}
 	bounded.CreationTimestamp = started

@@ -139,9 +139,7 @@ func (t *RunValidationTool) Execute(ctx context.Context, raw json.RawMessage) (s
 			return classifyChatK8sErr(getErr)
 		}
 		if getErr != nil {
-			return ChatToolErrorResult(runValidationWindowErrorType,
-				fmt.Sprintf("this review has %s left, but validation needs up to %s plus %s to report the result", remaining.Round(time.Second), validationTask.Spec.Timeout.Duration, RepositoryValidationReportMargin),
-				"Do not retry; report validation as unavailable")
+			return ChatToolErrorResult(runValidationWindowErrorType, repositoryValidationWindowMessage(parent, remaining, validationTask.Spec.Timeout.Duration), "Do not retry; report validation as unavailable")
 		}
 	}
 	bindingEvent, err := RepositoryValidationCommandBindingEvent(parent, monitor, validationTask, image, headSHA, command)
@@ -307,16 +305,19 @@ func repositoryValidationFitsReviewWindow(parent *corev1alpha1.Task, validationT
 	if parent.Spec.Timeout == nil || parent.Spec.Timeout.Duration <= 0 {
 		return 0, true
 	}
-	start := now
-	switch {
-	case !parent.CreationTimestamp.IsZero():
-		start = parent.CreationTimestamp.Time
-	case parent.Status.StartTime != nil:
-		start = parent.Status.StartTime.Time
+	if parent.CreationTimestamp.IsZero() {
+		return 0, false
 	}
-	deadline := taskwait.ClampToChainDeadline(parent, start.Add(parent.Spec.Timeout.Duration))
+	deadline := taskwait.ClampToChainDeadline(parent, parent.CreationTimestamp.Add(parent.Spec.Timeout.Duration))
 	remaining := deadline.Sub(now)
 	return remaining, remaining >= validationTimeout+RepositoryValidationReportMargin
+}
+
+func repositoryValidationWindowMessage(parent *corev1alpha1.Task, remaining, validationTimeout time.Duration) string {
+	if parent.CreationTimestamp.IsZero() {
+		return "the creation time of this review is unknown, so the time left for validation cannot be established"
+	}
+	return fmt.Sprintf("this review has %s left, but validation needs up to %s plus %s to report the result", remaining.Round(time.Second), validationTimeout, RepositoryValidationReportMargin)
 }
 
 func repositoryValidationSettingsFromParent(parent *corev1alpha1.Task) (RepositoryValidationSettings, bool, error) {
