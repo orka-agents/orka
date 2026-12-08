@@ -156,6 +156,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		},
 	}
 
+	applyVerificationPlatformExecution(verifyTask, step.platform)
 	if err := d.ensurePrePushDeltaCapabilitySecret(ctx, scan, capabilitySecretName, authz.Capability); err != nil {
 		return err
 	}
@@ -166,7 +167,7 @@ func (d *ACPDispatcher) validateSecurityPatchDeltaBeforePublication(
 		return err
 	}
 
-	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, false)
+	return d.waitForPrePushDeltaValidation(ctx, scan, verifyTask, ensured.UID, step.harness, false)
 }
 
 func (d *ACPDispatcher) runPrePushBaselineVerification(
@@ -218,11 +219,30 @@ func (d *ACPDispatcher) runPrePushBaselineVerification(
 			Workspace: workspace.DeepCopy(),
 		},
 	}
+	applyVerificationPlatformExecution(baseTask, step.platform)
 	ensured, err := d.ensurePrePushValidationTask(ctx, scan, baseTask)
 	if err != nil {
 		return err
 	}
-	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, true)
+	return d.waitForPrePushDeltaValidation(ctx, scan, baseTask, ensured.UID, step.harness, true)
+}
+
+func applyVerificationPlatformExecution(task *corev1alpha1.Task, platform string) {
+	if task == nil || strings.TrimSpace(platform) == "" {
+		return
+	}
+	osName, arch, err := security.ParseVerificationPlatform(platform)
+	if err != nil || osName == "" || arch == "" {
+		return
+	}
+	if task.Spec.Execution == nil {
+		task.Spec.Execution = &corev1alpha1.ExecutionSpec{}
+	}
+	if task.Spec.Execution.NodeSelector == nil {
+		task.Spec.Execution.NodeSelector = map[string]string{}
+	}
+	task.Spec.Execution.NodeSelector["kubernetes.io/os"] = osName
+	task.Spec.Execution.NodeSelector["kubernetes.io/arch"] = arch
 }
 
 func (r *TaskReconciler) isVerifiedPrePushPatchVerifyTask(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
@@ -467,6 +487,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 	scan *corev1alpha1.RepositoryScan,
 	desired *corev1alpha1.Task,
 	expectedUID types.UID,
+	harness string,
 	expectNonZeroExit bool,
 ) error {
 	waitCtx, cancel := context.WithTimeout(ctx, prePushDeltaWaitTimeout)
@@ -527,7 +548,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 				stdout = string(raw)
 			}
 			if expectNonZeroExit {
-				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, stdout) {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, harness, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
@@ -540,6 +561,7 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 				exitCode := 0
 				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+					Harness:   harness,
 					Command:   strings.Join(current.Spec.Args, " "),
 					Succeeded: true,
 					ExitCode:  &exitCode,

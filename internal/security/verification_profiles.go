@@ -155,6 +155,9 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	if entry.Backend == "" {
 		entry.Backend = VerificationBackendConfinedK8sJob
 	}
+	if !isSupportedVerificationBackend(entry.Backend) {
+		return VerificationProfile{}, fmt.Errorf("verification profile %q backend %q is not supported", entry.Name, entry.Backend)
+	}
 	if !isDigestPinnedOCIImage(entry.Image) {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q image must be a digest-pinned OCI reference", entry.Name)
 	}
@@ -164,7 +167,31 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	if entry.Platform == "" {
 		entry.Platform = "linux/amd64"
 	}
+	if _, _, err := ParseVerificationPlatform(entry.Platform); err != nil {
+		return VerificationProfile{}, fmt.Errorf("verification profile %q platform %q is invalid: %w", entry.Name, entry.Platform, err)
+	}
 	return entry, nil
+}
+
+func isSupportedVerificationBackend(backend string) bool {
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case VerificationBackendConfinedK8sJob, VerificationBackendEnvtestK8sJob:
+		return true
+	default:
+		return false
+	}
+}
+
+func ParseVerificationPlatform(platform string) (osName, arch string, err error) {
+	trimmed := strings.TrimSpace(platform)
+	if trimmed == "" {
+		return "", "", nil
+	}
+	osName, arch, ok := strings.Cut(trimmed, "/")
+	if !ok || strings.TrimSpace(osName) == "" || strings.TrimSpace(arch) == "" || strings.Contains(arch, "/") {
+		return "", "", fmt.Errorf("expected os/arch format")
+	}
+	return strings.ToLower(strings.TrimSpace(osName)), strings.ToLower(strings.TrimSpace(arch)), nil
 }
 
 func isDigestPinnedOCIImage(image string) bool {
@@ -220,24 +247,22 @@ func DetectVerificationProfileInSubPath(repoRoot, subPath string) (VerificationP
 		}
 	}
 
-	if len(matchedManifests) == 0 {
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == "vendor" || entry.Name() == "testdata" {
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || entry.Name() == "vendor" || entry.Name() == "testdata" {
+			continue
+		}
+		childEntries, readErr := os.ReadDir(filepath.Join(targetRoot, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		for _, child := range childEntries {
+			if child.IsDir() {
 				continue
 			}
-			childEntries, readErr := os.ReadDir(filepath.Join(targetRoot, entry.Name()))
-			if readErr != nil {
-				continue
-			}
-			for _, child := range childEntries {
-				if child.IsDir() {
-					continue
-				}
-				if profile, ok := verificationProfileForManifestFile(child.Name()); ok {
-					matchedRoots = append(matchedRoots, entry.Name())
-					matchedManifests = append(matchedManifests, path.Join(entry.Name(), child.Name()))
-					matchedProfiles[profile] = struct{}{}
-				}
+			if profile, ok := verificationProfileForManifestFile(child.Name()); ok {
+				matchedRoots = append(matchedRoots, entry.Name())
+				matchedManifests = append(matchedManifests, path.Join(entry.Name(), child.Name()))
+				matchedProfiles[profile] = struct{}{}
 			}
 		}
 	}

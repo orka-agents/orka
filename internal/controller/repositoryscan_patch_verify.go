@@ -55,10 +55,6 @@ func isRepositoryScanPatchVerifyTask(task *corev1alpha1.Task) bool {
 		owner.Kind == "RepositoryScan"
 }
 
-func validateRepositoryScanPatchVerificationSpec(spec *corev1alpha1.RepositoryScanPatchVerificationSpec) string {
-	return validateRepositoryScanPatchVerificationSpecWithCatalog(spec, nil)
-}
-
 func validateRepositoryScanPatchVerificationSpecWithCatalog(
 	spec *corev1alpha1.RepositoryScanPatchVerificationSpec,
 	catalog *security.VerificationProfileCatalog,
@@ -257,15 +253,16 @@ func taskObjectName(task *corev1alpha1.Task) string {
 }
 
 func patchVerifyBaseCommandExitedNonZero(task *corev1alpha1.Task) bool {
-	return patchVerifyBaseCommandExitedNonZeroWithOutput(task, "")
+	return patchVerifyBaseCommandExitedNonZeroWithOutput(task, "", "")
 }
 
-func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, stdout string) bool {
+func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, harness, stdout string) bool {
 	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
 		return false
 	}
 	exitCode, termReason := patchVerifyTaskExitCodeAndReason(task)
 	assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+		Harness:           harness,
 		Command:           strings.Join(task.Spec.Args, " "),
 		Succeeded:         false,
 		Cancelled:         false,
@@ -529,7 +526,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		controlEvidence = baseResult.controlEvidence
 	}
 
-	patchedTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.image, plan.command, plan.timeout, true)
+	patchedTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedCommit, plan.command, plan, true)
 	if err != nil {
 		return false, nil, "", err
 	}
@@ -597,7 +594,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	patchedCommit string,
 	plan patchVerificationStep,
 ) (bool, patchVerifyBasePhaseResult, string, error) {
-	baseTask, problem, err := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.image, plan.command, plan.timeout, false)
+	baseTask, problem, err := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhaseBase, baseCommit, plan.command, plan, false)
 	if err != nil {
 		return false, patchVerifyBasePhaseResult{}, "", err
 	}
@@ -653,7 +650,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	}
 	var controlEvidence *security.VerificationPhaseEvidence
 	if strings.TrimSpace(plan.controlCommand) != "" {
-		controlTask, controlProblem, controlErr := r.ensurePatchVerifyTask(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.image, plan.controlCommand, plan.timeout, false)
+		controlTask, controlProblem, controlErr := r.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, pocVerifyPhaseControl, baseCommit, plan.controlCommand, plan, false)
 		if controlErr != nil {
 			return false, patchVerifyBasePhaseResult{}, "", controlErr
 		}
@@ -815,19 +812,27 @@ func patchVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, 
 	return reflect.DeepEqual(have, want)
 }
 
-func (r *RepositoryScanReconciler) ensurePatchVerifyTask(
+func (r *RepositoryScanReconciler) ensurePatchVerifyTaskWithPlan(
 	ctx context.Context,
 	scan *corev1alpha1.RepositoryScan,
 	patchTask *corev1alpha1.Task,
 	finding *store.Finding,
 	phase string,
 	commitSHA string,
-	image string,
 	command string,
-	timeoutDuration time.Duration,
+	plan patchVerificationStep,
 	useTargetRepo bool,
 ) (*corev1alpha1.Task, string, error) {
-	desired := buildDesiredPatchVerifyTask(scan, patchTask, finding, phase, commitSHA, image, command, timeoutDuration, useTargetRepo)
+	desired := buildDesiredPatchVerifyTask(scan, patchTask, finding, phase, commitSHA, plan.image, command, plan.timeout, useTargetRepo)
+	applyVerificationPlatformExecution(desired, plan.platform)
+	return r.reconcileDesiredPatchVerifyTask(ctx, scan, desired)
+}
+
+func (r *RepositoryScanReconciler) reconcileDesiredPatchVerifyTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	desired *corev1alpha1.Task,
+) (*corev1alpha1.Task, string, error) {
 	existing := &corev1alpha1.Task{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing)
 	if err == nil {

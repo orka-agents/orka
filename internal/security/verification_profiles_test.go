@@ -38,6 +38,12 @@ func TestVerificationProfileCatalogAndGoV1Template(t *testing.T) {
 	if _, err := NewVerificationProfileCatalog([]VerificationProfile{goProfile, goProfile}); err == nil {
 		t.Fatal("expected duplicate profile name to fail")
 	}
+	unsupported := goProfile
+	unsupported.Name = "remote-v1"
+	unsupported.Backend = VerificationBackendDisposableRemote
+	if _, err := NewVerificationProfileCatalog([]VerificationProfile{unsupported}); err == nil {
+		t.Fatal("expected unsupported disposable_remote_vm backend to be rejected")
+	}
 }
 
 func TestDefaultVerificationProfileCatalogFromEnv(t *testing.T) {
@@ -80,6 +86,24 @@ func TestDetectVerificationProfileInSubPath(t *testing.T) {
 	}
 	if !ambiguous.Ambiguous || ambiguous.Profile != "" || len(ambiguous.MatchedRoots) != 2 {
 		t.Fatalf("expected multi-root ambiguity, got %+v", ambiguous)
+	}
+
+	nestedRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nestedRoot, "go.mod"), []byte("module example.com/root\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(nestedRoot, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedRoot, "child", "go.mod"), []byte("module example.com/root/child\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nestedAmbiguous, err := DetectVerificationProfileInSubPath(nestedRoot, "")
+	if err != nil {
+		t.Fatalf("DetectVerificationProfileInSubPath nested failed: %v", err)
+	}
+	if !nestedAmbiguous.Ambiguous || nestedAmbiguous.Profile != "" || len(nestedAmbiguous.MatchedRoots) != 2 {
+		t.Fatalf("expected root + nested child go.mod to be marked ambiguous, got %+v", nestedAmbiguous)
 	}
 
 	emptyDir := t.TempDir()
@@ -154,4 +178,3 @@ func TestGoV1FixtureOfflineExecutionClassification(t *testing.T) {
 		t.Fatalf("expected missing_dependencies fixture classification, got %+v", missing)
 	}
 }
-
