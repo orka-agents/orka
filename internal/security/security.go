@@ -933,7 +933,7 @@ func BuildPatchPrompt(scan *corev1alpha1.RepositoryScan, finding *store.Finding,
 	prompt.WriteString("3. Keep the code diff as small and reviewable as possible.\n")
 	prompt.WriteString("4. Preserve existing behavior unless the vulnerability requires a behavior change.\n")
 	prompt.WriteString("5. Add or update a focused regression test in the diff that fails without the fix and passes with it whenever the repository has a runnable test harness.\n")
-	prompt.WriteString("6. Check sibling handlers, callers, or parsers in the same component for the same vulnerability pattern, and perform an adversarial self-check that an attacker cannot trivially bypass your fix.\n")
+	prompt.WriteString("6. Check sibling handlers, callers, or parsers in the same component for the same vulnerability pattern, and perform an adversarial self-check (re-attack) across at least three distinct root-cause bypass variants plus one benign control; record them in reattackChecks (outcome: blocked or control_passed; fix any bypass before returning).\n")
 	prompt.WriteString("7. Run focused tests when available and record only commands you actually executed in testsRun. All reported testsRun entries must pass (exitCode 0); leave testsRun empty if no tests could be run.\n")
 	prompt.WriteString("8. The changedFiles you report in the terminal result below must exactly match the workspace files you actually edited.\n")
 	prompt.WriteString("9. Do not commit, push, or open a pull request directly. Leave the final file changes in the workspace so Orka can create the commit and push it to the patch branch automatically.\n")
@@ -946,12 +946,18 @@ func BuildPatchPrompt(scan *corev1alpha1.RepositoryScan, finding *store.Finding,
 		Summary:        truncationSuffix,
 		ChangedFiles:   []string{"path/to/changed-file"},
 		TestsRun:       []PatchTestRun{{Command: "go test ./...", ExitCode: 0}},
-		Risk:           "low|medium|high",
+		ReattackChecks: []PatchReattackCheck{
+			{Variant: "bypass variant 1", Outcome: patchReattackOutcomeBlocked, Note: "variant 1 rejected by fix"},
+			{Variant: "bypass variant 2", Outcome: patchReattackOutcomeBlocked, Note: "variant 2 rejected by fix"},
+			{Variant: "bypass variant 3", Outcome: patchReattackOutcomeBlocked, Note: "variant 3 rejected by fix"},
+			{Variant: "benign control", Outcome: patchReattackOutcomeControlOK, Note: "legitimate request succeeds"},
+		},
+		Risk: "low|medium|high",
 	}
 	resultJSON, _ := json.Marshal(result)
 	prompt.WriteString("\nTERMINAL RESULT CONTRACT:\n")
 	prompt.WriteString("Do not write artifacts. Return exactly one JSON object and no markdown fence, commentary, or tool transcript.\n")
-	prompt.WriteString("Use this exact envelope and identity values; replace only summary, changedFiles, testsRun, and risk:\n")
+	prompt.WriteString("Use this exact envelope and identity values; replace only summary, changedFiles, testsRun, reattackChecks, and risk:\n")
 	prompt.Write(resultJSON)
 	prompt.WriteString("\n")
 	prompt.WriteString("changedFiles must list every file you changed, as repository-root-relative paths, and must exactly match the files in the published commit; Orka derives the reviewable diff from that commit, and a mismatch fails the proposal.\n")
