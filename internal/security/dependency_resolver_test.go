@@ -307,3 +307,79 @@ func TestCargoResolverScriptRejectsWorkspaceEscapesAndMultiBatchManifestEscapes(
 		t.Fatalf("unexpected multi-batch escaped-manifest rejection output:\n%s", string(batchOut))
 	}
 }
+
+func TestCargoResolverScriptSymlinkGuardAllowsWorkerArtifactsLinkOnly(t *testing.T) {
+	bundleParent := t.TempDir()
+	bundleDir := filepath.Join(bundleParent, "bundle")
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, ".orka-bundle-ready"), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script, err := BuildHookFreeDependencyResolverScript(
+		DependencyEcosystemCargoHome,
+		"sparse+https://crates.internal.example/index/",
+		DependencyBundleSubDir("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+	)
+	if err != nil {
+		t.Fatalf("BuildHookFreeDependencyResolverScript failed: %v", err)
+	}
+	script = strings.ReplaceAll(
+		script,
+		DependencyBundleMountPath+"/"+DependencyBundleSubDir("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+		bundleDir,
+	)
+
+	allowedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(allowedDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(allowedDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/tmp/artifacts", filepath.Join(allowedDir, ".orka-artifacts")); err != nil {
+		t.Fatal(err)
+	}
+	allowedCmd := exec.Command("sh", "-c", script)
+	allowedCmd.Dir = allowedDir
+	if out, runErr := allowedCmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("expected worker-owned .orka-artifacts -> /tmp/artifacts symlink to pass guard, got error %v:\n%s", runErr, string(out))
+	}
+
+	for _, tc := range []struct {
+		name   string
+		link   string
+		target string
+	}{
+		{"wrong target on .orka-artifacts", ".orka-artifacts", "/etc"},
+		{"repo symlink at root", "evil-link", "/tmp/artifacts"},
+		{"nested .orka-artifacts symlink", filepath.Join("sub", ".orka-artifacts"), "/tmp/artifacts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(badDir, "Cargo.toml"), []byte("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(badDir, "Cargo.lock"), []byte("version = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			linkPath := filepath.Join(badDir, tc.link)
+			if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.target, linkPath); err != nil {
+				t.Fatal(err)
+			}
+			badCmd := exec.Command("sh", "-c", script)
+			badCmd.Dir = badDir
+			out, runErr := badCmd.CombinedOutput()
+			if runErr == nil {
+				t.Fatalf("expected symlink %s -> %s to be rejected, got success:\n%s", tc.link, tc.target, string(out))
+			}
+			if !strings.Contains(string(out), "symlinks inside Cargo workspace are disallowed") {
+				t.Fatalf("unexpected symlink rejection output:\n%s", string(out))
+			}
+		})
+	}
+}
