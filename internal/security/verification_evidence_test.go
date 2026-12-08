@@ -1187,6 +1187,29 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo test wrapped passing target followed by abnormal process exit is setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--test crash`\nCaused by:\n  process didn't exit successfully: `target/debug/deps/crash-123` (signal: 11, SIGSEGV: invalid memory reference)\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo test assertion printing cargo error diagnostics inside captured stdout stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest build_log::tests::parses_diagnostics ... FAILED\n\nfailures:\n---- build_log::tests::parses_diagnostics stdout ----\nerror: failed to download `serde v1.0.219`\nerror: could not compile `fixture` (lib test)\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    build_log::tests::parses_diagnostics\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "build_log::tests::parses_diagnostics",
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
