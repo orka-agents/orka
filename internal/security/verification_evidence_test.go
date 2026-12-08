@@ -886,6 +886,29 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo passing compile_fail doctest with nocapture error code still passes",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessCargoTest,
+				Command:   "cargo test --offline -- --nocapture",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\nerror[E0382]: borrow of moved value: `x`\ntest src/lib.rs - guard (line 5) - compile fail ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest failing assertion mentioning failed to download stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessPytest,
+				Command:  "pytest tests/test_net.py",
+				ExitCode: intPtr(1),
+				Stdout:   "E       AssertionError: assert 'failed to download' == 'ok'\n1 failed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+		},
+		{
 			name: "cargo rustdoc test launch failure is setup_failed not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
