@@ -230,6 +230,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "pytest quiet all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_vuln.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound shell command emitting go test json zero tests rejected",
+			input: VerificationExitInput{
+				Command:   "cd services/api && go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json with failed test followed by runner timeout panic is timeout",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"panic: test timed out after 1s\\n\"}\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",

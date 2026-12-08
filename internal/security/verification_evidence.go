@@ -98,12 +98,14 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 	if harness == "" {
 		harness = inferVerificationHarnessFromCommand(input.Command)
 	}
-	if harness == PoCHarnessGoTest && strings.TrimSpace(input.Stdout) != "" {
+	if (harness == PoCHarnessGoTest || harness == "") && strings.TrimSpace(input.Stdout) != "" {
 		if parsed, ok := classifyGoTestJSONOutput(input.Stdout, input.Succeeded, input.ExitCode); ok {
 			return parsed
 		}
-		if parsed, ok := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); ok {
-			return parsed
+		if harness == PoCHarnessGoTest {
+			if parsed, ok := classifyPlainGoTestOutput(input.Stdout, input.Succeeded); ok {
+				return parsed
+			}
 		}
 	}
 	if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
@@ -278,6 +280,7 @@ type goTestJSONSummary struct {
 	testsFailed     int
 	buildFailed     bool
 	missingDeps     bool
+	timedOut        bool
 	firstFailedTest string
 	firstPassedTest string
 	firstRunTest    string
@@ -291,6 +294,9 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 			if !succeeded && looksLikeMissingDependencies(trimmed) {
 				summary.missingDeps = true
 			}
+			if !succeeded && strings.Contains(trimmed, "panic: test timed out") {
+				summary.timedOut = true
+			}
 			continue
 		}
 		var ev goTestJSONEvent
@@ -300,6 +306,9 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 		summary.parsedEvents++
 		if !succeeded && (ev.Action == "build-output" || ev.Action == "build-fail" || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
 			summary.missingDeps = true
+		}
+		if !succeeded && strings.Contains(ev.Output, "panic: test timed out") {
+			summary.timedOut = true
 		}
 		recordGoTestJSONEvent(&summary, ev)
 	}
@@ -359,6 +368,15 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			TestsFailed:    &failCount,
 			TestIdentity:   identity,
 			Message:        "go test could not resolve dependencies in the offline environment",
+		}, true
+	}
+	if summary.timedOut {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test timed out before completing test execution",
 		}, true
 	}
 	if summary.buildFailed {
@@ -464,7 +482,7 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 	skipped := 0
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "=") || !strings.HasSuffix(trimmed, "=") || !strings.Contains(trimmed, " in ") {
+		if !strings.Contains(trimmed, " in ") {
 			continue
 		}
 		p, s, ok := parsePytestSummaryCounts(trimmed)
@@ -489,7 +507,12 @@ func classifyPytestOutput(stdout string, succeeded bool) (VerificationExitAssess
 
 func parsePytestSummaryCounts(line string) (passed, skipped int, ok bool) {
 	cleaned := strings.Trim(line, "= \t")
-	fields := strings.Fields(cleaned)
+	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
+	afterFields := strings.Fields(afterIn)
+	if !hasIn || len(afterFields) == 0 || !strings.HasSuffix(afterFields[0], "s") {
+		return 0, 0, false
+	}
+	fields := strings.Fields(beforeIn)
 	for i := 0; i+1 < len(fields); i++ {
 		n, err := strconv.Atoi(fields[i])
 		if err != nil {
