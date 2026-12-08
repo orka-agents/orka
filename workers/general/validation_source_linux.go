@@ -19,6 +19,8 @@ import (
 
 var errValidationPreparation = errors.New("isolated public-source preparation is unavailable")
 
+const fullCheckoutEnabledValue = "true"
+
 func runValidationSourcePreparation(ctx context.Context, args []string) error {
 	err := prepareValidationSource(ctx, args, os.Stdout)
 	return finishValidationPreparation(err, os.Stderr, writePreparationTermination)
@@ -47,7 +49,16 @@ func prepareValidationSource(ctx context.Context, args []string, output io.Write
 	if podUID == "" || len(podUID) > 128 || strings.ContainsAny(podUID, "\r\n\x00 ") {
 		return pv.PreparationFailure(pv.PreparationIdentity, pv.ErrBinding)
 	}
-	operation, cancel := context.WithTimeout(ctx, 90*time.Second)
+	fullCheckout := pv.IsFullCheckoutManifest(input.Manifest)
+	if (fullCheckout && os.Getenv("ORKA_VALIDATION_FULL_CHECKOUT") != fullCheckoutEnabledValue) ||
+		(!fullCheckout && os.Getenv("ORKA_VALIDATION_FULL_CHECKOUT") != "") {
+		return pv.PreparationFailure(pv.PreparationIdentity, pv.ErrBinding)
+	}
+	prepBudget := 90 * time.Second
+	if fullCheckout {
+		prepBudget = 4 * time.Minute
+	}
+	operation, cancel := context.WithTimeout(ctx, prepBudget)
 	defer cancel()
 	report, err := pv.PrepareWorkerSource(operation, input, "/workspace", "/worker")
 	if err != nil {
@@ -106,16 +117,26 @@ func validationPreparationPolicy(leader bool) error {
 	if fields["NoNewPrivs"] != "1" || fields["Seccomp"] != "2" {
 		return unavailablePreparationPolicy(preparationIsolationProcessSecurity)
 	}
+	fullCheckoutEnv := os.Getenv("ORKA_VALIDATION_FULL_CHECKOUT")
+	if fullCheckoutEnv != "" && fullCheckoutEnv != fullCheckoutEnabledValue {
+		return unavailablePreparationPolicy(preparationIsolationIdentity)
+	}
+	maxWorkspaceBytes := uint64(256 << 20)
+	cgroupCheck := pv.CheckWorkerCgroupBounds
+	if fullCheckoutEnv == fullCheckoutEnabledValue {
+		maxWorkspaceBytes = 1 << 30
+		cgroupCheck = pv.CheckWorkerSideCgroupBounds
+	}
 	var root, work unix.Statfs_t
 	if unix.Statfs("/", &root) != nil || root.Flags&unix.ST_RDONLY == 0 ||
 		unix.Statfs("/workspace", &work) != nil || work.Type != unix.TMPFS_MAGIC ||
-		work.Bsize <= 0 || work.Blocks > (256<<20)/uint64(work.Bsize) {
+		work.Bsize <= 0 || work.Blocks > maxWorkspaceBytes/uint64(work.Bsize) {
 		return unavailablePreparationPolicy(preparationIsolationFilesystem)
 	}
 	if _, err := os.Lstat("/var/run/secrets/kubernetes.io/serviceaccount/token"); !os.IsNotExist(err) {
 		return unavailablePreparationPolicy(preparationIsolationCredentials)
 	}
-	if err := pv.CheckWorkerCgroupBounds(); err != nil {
+	if err := cgroupCheck(); err != nil {
 		return fmt.Errorf("%w: %w", errValidationPreparation, err)
 	}
 	return nil

@@ -239,6 +239,7 @@ func (b *Backend) boundTask(ctx context.Context, input pv.PreparationInput, rece
 		!reflect.DeepEqual(task.OwnerReferences, expected.OwnerReferences) ||
 		task.Annotations[pv.ValidationBackendKey] != preparationBackend ||
 		task.Annotations[pv.PreparationInputAnnotation] != digest ||
+		task.Annotations[preparationFullCheckout] != expected.Annotations[preparationFullCheckout] ||
 		task.Annotations[pv.PreparationCancelAnnotation] != "" || !task.DeletionTimestamp.IsZero() ||
 		task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
 		return nil, contract.ErrConflict

@@ -269,6 +269,31 @@ func TestSelectionPromptCompactsLargeInventoryAndPreservesScopedPaths(t *testing
 	packet := source.Packet{Files: []source.PacketFile{{Path: entries[1].Path, Content: "package main\n"}}}
 	paths := scopedPreparationPaths(entries, packet, "")
 	require.Equal(t, []string{entries[1].Path}, paths)
+
+	largeYAML := make([]source.Entry, 0, 2600)
+	for i := range 2200 {
+		largeYAML = append(largeYAML, source.Entry{
+			Path: "artifacthub/library/policy-" + strings.Repeat("0", 4) + string(rune('a'+i%26)) + "/" + string(rune('a'+(i/26)%26)) + "/artifacthub-pkg.yml",
+			Mode: "100644",
+			Size: 512,
+		})
+	}
+	targetPaths := []string{
+		"library/pod-security-policy/host-filesystem/template.yaml",
+		"library/pod-security-policy/host-filesystem/suite.yaml",
+		"src/pod-security-policy/host-filesystem/src.rego",
+	}
+	for _, p := range targetPaths {
+		largeYAML = append(largeYAML, source.Entry{Path: p, Mode: "100644", Size: 2048})
+	}
+	yamlPrompt := selectionPrompt(intake.Report{
+		Title:    "host-filesystem CEL prefix mismatch",
+		Sections: []intake.Section{{Kind: "problem", Text: "library/pod-security-policy/host-filesystem/template.yaml"}},
+	}, source.Target{}, largeYAML)
+	require.Less(t, len(yamlPrompt), maxPromptBytes)
+	for _, p := range targetPaths {
+		require.Contains(t, yamlPrompt, p)
+	}
 }
 
 func TestAggregateUsesNormalStructuredTaskResult(t *testing.T) {

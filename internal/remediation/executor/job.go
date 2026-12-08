@@ -21,6 +21,7 @@ import (
 const (
 	preparationBackend       = "public-source-preparation"
 	preparationJobUID        = pv.ValidationTaskPrefix + "preparation-job-uid"
+	preparationFullCheckout  = pv.ValidationTaskPrefix + "full-checkout"
 	preparationFinalizer     = pv.ValidationTaskPrefix + "preparation-cleanup"
 	preparationCleaned       = pv.ValidationTaskPrefix + "preparation-cleaned"
 	preparationMarkerSet     = "true"
@@ -30,10 +31,14 @@ const (
 
 func (b *Backend) preparationTask(input pv.PreparationInput, digest string) *corev1alpha1.Task {
 	nameDigest := pv.Digest([]byte(input.Namespace + "\x00" + input.ID + "\x00" + input.ParentTaskUID + "\x00" + string(input.Manifest.Action)))
+	annotations := map[string]string{pv.ValidationBackendKey: preparationBackend, pv.PreparationInputAnnotation: digest}
+	if pv.IsFullCheckoutManifest(input.Manifest) {
+		annotations[preparationFullCheckout] = preparationMarkerSet
+	}
 	return &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "rv-prep-" + strings.TrimPrefix(nameDigest, "sha256:")[:24], Namespace: input.Namespace,
 		Finalizers:  []string{preparationFinalizer},
-		Annotations: map[string]string{pv.ValidationBackendKey: preparationBackend, pv.PreparationInputAnnotation: digest},
+		Annotations: annotations,
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task", Name: input.ParentTaskName,
 			UID: types.UID(input.ParentTaskUID), Controller: new(true), BlockOwnerDeletion: new(true),
@@ -50,10 +55,38 @@ func (b *Backend) buildPreparationJob(task *corev1alpha1.Task) (*batchv1.Job, er
 		"kubernetes.io/arch":     strings.TrimPrefix(b.config.Platform, "linux/"),
 		b.config.NodeSelectorKey: b.config.NodeSelectorValue}
 	mode := int32(0440)
+	fullCheckout := task.Annotations[preparationFullCheckout] == preparationMarkerSet
 	workLimit := resource.MustParse("256Mi")
+	deadlineSeconds := min(int64(120), int64(b.config.RunTimeout/time.Second))
+	goMaxProcs := "1"
+	goMemLimit := "160MiB"
+	containerResources := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi"), corev1.ResourceEphemeralStorage: resource.MustParse("256Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi"), corev1.ResourceEphemeralStorage: resource.MustParse("256Mi")},
+	}
+	envVars := []corev1.EnvVar{
+		{Name: "ORKA_VALIDATION_TASK_UID", Value: string(task.UID)},
+		{Name: "ORKA_VALIDATION_POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
+		{Name: "HOME", Value: preparationWorkspace}, {Name: "TMPDIR", Value: preparationWorkspace},
+	}
+	if fullCheckout {
+		workLimit = resource.MustParse("1Gi")
+		deadlineSeconds = min(int64(300), int64(b.config.RunTimeout/time.Second))
+		goMaxProcs = "2"
+		goMemLimit = "768MiB"
+		containerResources = corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("512Mi")},
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
+		}
+		envVars = append(envVars, corev1.EnvVar{Name: "ORKA_VALIDATION_FULL_CHECKOUT", Value: preparationMarkerSet})
+	}
+	envVars = append(envVars,
+		corev1.EnvVar{Name: "GOMAXPROCS", Value: goMaxProcs},
+		corev1.EnvVar{Name: "GOMEMLIMIT", Value: goMemLimit},
+	)
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: task.Name, Namespace: task.Namespace,
 		Labels: map[string]string{pv.ValidationTaskPrefix + "preparation": string(task.UID)}},
-		Spec: batchv1.JobSpec{BackoffLimit: ptr.To[int32](0), ActiveDeadlineSeconds: new(min(int64(120), int64(b.config.RunTimeout/time.Second))),
+		Spec: batchv1.JobSpec{BackoffLimit: ptr.To[int32](0), ActiveDeadlineSeconds: new(deadlineSeconds),
 			PodReplacementPolicy: new(batchv1.Failed),
 			Completions:          ptr.To[int32](1), Parallelism: ptr.To[int32](1),
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
@@ -71,16 +104,9 @@ func (b *Backend) buildPreparationJob(task *corev1alpha1.Task) (*batchv1.Job, er
 							Medium: corev1.StorageMediumMemory, SizeLimit: &workLimit}}},
 					},
 					Containers: []corev1.Container{{Name: preparationContainerName, Image: b.config.GeneralWorkerImage, ImagePullPolicy: corev1.PullIfNotPresent,
-						Command: []string{"/worker", "--prepare-validation-source", "/input/request.json"},
-						Env: []corev1.EnvVar{
-							{Name: "ORKA_VALIDATION_TASK_UID", Value: string(task.UID)},
-							{Name: "ORKA_VALIDATION_POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
-							{Name: "HOME", Value: preparationWorkspace}, {Name: "TMPDIR", Value: preparationWorkspace},
-							{Name: "GOMAXPROCS", Value: "1"}, {Name: "GOMEMLIMIT", Value: "160MiB"},
-						},
-						Resources: corev1.ResourceRequirements{
-							Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi"), corev1.ResourceEphemeralStorage: resource.MustParse("256Mi")},
-							Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi"), corev1.ResourceEphemeralStorage: resource.MustParse("256Mi")}},
+						Command:   []string{"/worker", "--prepare-validation-source", "/input/request.json"},
+						Env:       envVars,
+						Resources: containerResources,
 						SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: new(false), ReadOnlyRootFilesystem: new(true),
 							RunAsUser: ptr.To[int64](1000), RunAsGroup: ptr.To[int64](1000), RunAsNonRoot: new(true),
 							Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},

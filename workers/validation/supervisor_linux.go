@@ -259,13 +259,13 @@ func startSandboxWithProfile(
 	if activatedListener != nil && service == nil {
 		return nil, errors.New("an activated listener requires an accept-only server role")
 	}
-	_, scratch, err := prepareRole(uid)
+	work, scratch, err := prepareRole(uid)
 	if err != nil {
 		return nil, err
 	}
 	fixture := service != nil
 	environment, err := childEnvironmentWithOptions(
-		input.Manifest.Environment.Variables, scratch, fixture, input.FullCheckout,
+		input.Manifest.Environment.Variables, work, scratch, fixture, input.FullCheckout,
 	)
 	if err != nil {
 		return nil, err
@@ -552,18 +552,18 @@ func sealSharedBuildDirectory(sharedDir string) error {
 	return nil
 }
 
-func runSideBuildStep(ctx context.Context, input pv.PodInput) error {
+func runSideBuildStep(ctx context.Context, input pv.PodInput) (*outputCapture, *outputCapture, error) {
 	const sharedDir = "/work/shared"
 	if len(input.Manifest.Environment.BuildCommand) == 0 {
 		if os.Mkdir(sharedDir, 0555) != nil || os.Chown(sharedDir, 0, 0) != nil || os.Chmod(sharedDir, 0555) != nil {
-			return errors.New("shared work directory could not be prepared")
+			return nil, nil, errors.New("shared work directory could not be prepared")
 		}
-		return nil
+		return nil, nil, nil
 	}
 	if os.Mkdir(sharedDir, 0700) != nil ||
 		os.Chown(sharedDir, buildRoleUID, buildRoleUID) != nil ||
 		os.Chmod(sharedDir, 0700) != nil {
-		return errors.New("shared build directory could not be prepared")
+		return nil, nil, errors.New("shared build directory could not be prepared")
 	}
 	defer func() { _ = resetRoleDirectories(buildRoleUID) }()
 	timeout := defaultBuildTimeout
@@ -575,7 +575,7 @@ func runSideBuildStep(ctx context.Context, input pv.PodInput) error {
 	manager := newProcessManager()
 	process, err := startSandboxWithProfile(
 		manager, input, pv.Offline, input.Manifest.Environment.BuildCommand,
-		buildRoleUID, nil, "", nil, pv.MaxOutputBytes,
+		buildRoleUID, nil, "", nil, pv.MaxObservationBytes,
 	)
 	if err == nil {
 		err = manager.waitGuard(buildCtx, process)
@@ -587,16 +587,20 @@ func runSideBuildStep(ctx context.Context, input pv.PodInput) error {
 	cleanupErr := manager.cleanup(cleanupCtx)
 	drainErr := manager.drain(cleanupCtx)
 	cancelCleanup()
+	var stdout, stderr *outputCapture
+	if process != nil {
+		stdout, stderr = process.stdout, process.stderr
+	}
 	if err != nil || cleanupErr != nil || drainErr != nil {
-		return errors.New("side build command failed or timed out")
+		return stdout, stderr, errors.New("side build command failed or timed out")
 	}
 	if !process.executed || !process.waited || !process.status.Exited() || process.status.ExitStatus() != 0 {
-		return errors.New("side build command exited with a non-zero status")
+		return stdout, stderr, errors.New("side build command exited with a non-zero status")
 	}
 	if remaining, descErr := manager.hasDescendants(buildRoleUID); descErr != nil || remaining {
-		return errors.New("side build command left descendants running")
+		return stdout, stderr, errors.New("side build command left descendants running")
 	}
-	return sealSharedBuildDirectory(sharedDir)
+	return nil, nil, sealSharedBuildDirectory(sharedDir)
 }
 
 func runSingleCheckInSide(ctx context.Context, input pv.PodInput, check pv.Check, evidence *pv.ExecutionEvidence) {
@@ -700,20 +704,36 @@ func runSingleCheckInSide(ctx context.Context, input pv.PodInput, check pv.Check
 func runBoundSideInput(ctx context.Context, input pv.PodInput, checks []pv.Check, report *pv.PodReport) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	failAll := func(err error) {
+	failAllWithOutput := func(err error, stdout, stderr *outputCapture) {
 		if err == nil {
 			return
 		}
 		empty := pv.Digest(nil)
 		for index := range report.CheckEvidence {
-			obs := &report.CheckEvidence[index].Observation
+			ev := &report.CheckEvidence[index]
+			obs := &ev.Observation
 			if obs.SetupError == "" {
 				obs.SetupError = err.Error()
 			}
 			obs.HTTPCompleted = false
-			obs.StdoutDigest, obs.StderrDigest = empty, empty
-			report.CheckEvidence[index].Blobs[empty] = []byte{}
+			if stdout != nil {
+				out := captureEvidence(ev, stdout)
+				obs.StdoutDigest, obs.StdoutBytes = out.Digest, out.Bytes
+			} else {
+				obs.StdoutDigest = empty
+				ev.Blobs[empty] = []byte{}
+			}
+			if stderr != nil {
+				errOut := captureEvidence(ev, stderr)
+				obs.StderrDigest, obs.StderrBytes = errOut.Digest, errOut.Bytes
+			} else {
+				obs.StderrDigest = empty
+				ev.Blobs[empty] = []byte{}
+			}
 		}
+	}
+	failAll := func(err error) {
+		failAllWithOutput(err, nil, nil)
 	}
 	if os.Getenv("ORKA_VALIDATION_TASK_UID") != report.TaskUID || !uidPattern.MatchString(report.PodUID) {
 		failAll(errors.New("validation task or pod identity is missing or mismatched"))
@@ -744,8 +764,8 @@ func runBoundSideInput(ctx context.Context, input pv.PodInput, checks []pv.Check
 		failAll(err)
 		return
 	}
-	if err := runSideBuildStep(ctx, input); err != nil {
-		failAll(err)
+	if buildOut, buildErrOut, err := runSideBuildStep(ctx, input); err != nil {
+		failAllWithOutput(err, buildOut, buildErrOut)
 		return
 	}
 	for index, check := range checks {

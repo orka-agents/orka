@@ -29,8 +29,12 @@ func (b *Backend) observePreparation(ctx context.Context, input pv.PreparationIn
 	if len(pods.Items) > 1 {
 		return nil, false, contract.ErrConflict
 	}
+	prepWait := 150 * time.Second
+	if pv.IsFullCheckoutManifest(input.Manifest) {
+		prepWait = 330 * time.Second
+	}
 	if len(pods.Items) == 0 {
-		if job.Status.Failed > 0 || time.Since(job.CreationTimestamp.Time) > 150*time.Second {
+		if job.Status.Failed > 0 || time.Since(job.CreationTimestamp.Time) > prepWait {
 			return nil, false, contract.ErrUnavailable
 		}
 		return nil, false, nil
@@ -41,7 +45,7 @@ func (b *Backend) observePreparation(ctx context.Context, input pv.PreparationIn
 		return nil, false, contract.ErrConflict
 	}
 	if len(pod.Status.ContainerStatuses) != 1 || pod.Status.ContainerStatuses[0].State.Terminated == nil {
-		if pod.Status.Phase == corev1.PodFailed || time.Since(job.CreationTimestamp.Time) > 150*time.Second {
+		if pod.Status.Phase == corev1.PodFailed || time.Since(job.CreationTimestamp.Time) > prepWait {
 			return nil, false, contract.ErrUnavailable
 		}
 		return nil, false, nil

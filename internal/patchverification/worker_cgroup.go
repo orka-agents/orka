@@ -50,7 +50,7 @@ func CheckWorkerCgroupBounds() error {
 }
 
 func CheckWorkerSideCgroupBounds() error {
-	return checkWorkerCgroupBoundsWithLimits(os.ReadFile, 8<<30, 512, 4)
+	return checkWorkerCgroupBoundsWithLimits(os.ReadFile, 8<<30, 32768, 4)
 }
 
 func checkWorkerCgroupBounds(readFile func(string) ([]byte, error)) error {

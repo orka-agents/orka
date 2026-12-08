@@ -269,7 +269,7 @@ done`},
 						Env:             validationEnv,
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("512Mi")},
-							Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("6Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("4Gi")},
+							Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("6Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("8Gi")},
 						},
 						SecurityContext: &corev1.SecurityContext{
 							RunAsUser: ptr.To[int64](0), RunAsGroup: ptr.To[int64](0),
@@ -408,7 +408,7 @@ func validationSideVolumes(jobName string) []corev1.Volume {
 	for _, name := range []string{runnerVolumeName, inputVolumeName, checksVolumeName, checkoutWorkVolumeName, sourceVolumeName, workVolumeName, tmpVolumeName} {
 		limit := resource.MustParse("64Mi")
 		if name == checkoutWorkVolumeName || name == sourceVolumeName || name == workVolumeName || name == tmpVolumeName {
-			limit = resource.MustParse("4Gi")
+			limit = resource.MustParse("6Gi")
 		}
 		volumes = append(volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &limit}}})
 	}

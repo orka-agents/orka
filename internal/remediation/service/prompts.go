@@ -1,7 +1,10 @@
 package service
 
 import (
+	"cmp"
 	"encoding/json"
+	"path"
+	"slices"
 	"strings"
 
 	pv "github.com/orka-agents/orka/internal/patchverification"
@@ -47,15 +50,109 @@ func selectionPrompt(report intake.Report, target source.Target, inventory []sou
 			regular = append(regular, promptInventoryEntry{Path: entry.Path, Size: entry.Size})
 		}
 	}
-	return prompt(SelectionMarker,
-		"Select 1-32 regular text files (at most 64 KiB total size across selected files) needed to understand the reported behavior, ordinary behavior, and existing test patterns. "+
-			"Return exactly {\"files\":[\"relative/path\"]}. Select only inventory paths; no directories, tools, or commands. "+
-			"The source identity is already frozen and cannot be changed.",
-		struct {
-			Report    intake.Report          `json:"report"`
-			Target    source.Target          `json:"target"`
-			Inventory []promptInventoryEntry `json:"inventory"`
-		}{report, target, regular})
+	render := func(items []promptInventoryEntry) string {
+		return prompt(SelectionMarker,
+			"Select 1-32 regular text files (at most 64 KiB total size across selected files) needed to understand the reported behavior, ordinary behavior, and existing test patterns. "+
+				"Return exactly {\"files\":[\"relative/path\"]}. Select only inventory paths; no directories, tools, or commands. "+
+				"The source identity is already frozen and cannot be changed.",
+			struct {
+				Report    intake.Report          `json:"report"`
+				Target    source.Target          `json:"target"`
+				Inventory []promptInventoryEntry `json:"inventory"`
+			}{report, target, items})
+	}
+	const promptHeadroom = 4096
+	if full := render(regular); len(full) <= maxPromptBytes-promptHeadroom {
+		return full
+	}
+	compacted := compactSelectionInventory(report, regular, maxPromptBytes-promptHeadroom-len(render(nil)))
+	return render(compacted)
+}
+
+func compactSelectionInventory(report intake.Report, entries []promptInventoryEntry, budgetBytes int) []promptInventoryEntry {
+	if budgetBytes <= 0 || len(entries) == 0 {
+		return nil
+	}
+	var textBuilder strings.Builder
+	textBuilder.WriteString(strings.ToLower(report.Title))
+	for _, sec := range report.Sections {
+		textBuilder.WriteByte('\n')
+		textBuilder.WriteString(strings.ToLower(sec.Text))
+	}
+	reportText := textBuilder.String()
+	tokenSet := map[string]struct{}{}
+	for _, field := range strings.FieldsFunc(reportText, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.'
+	}) {
+		trimmed := strings.Trim(field, ".-_")
+		if len(trimmed) >= 4 {
+			tokenSet[trimmed] = struct{}{}
+		}
+	}
+	type scoredEntry struct {
+		index int
+		score int
+		entry promptInventoryEntry
+		cost  int
+	}
+	bulkPrefixes := []string{"artifacthub/", "website/", "docs/", "charts/", "deploy/", "manifest_staging/", ".github/"}
+	scored := make([]scoredEntry, len(entries))
+	for idx, entry := range entries {
+		lowerPath := strings.ToLower(entry.Path)
+		score := 0
+		if strings.Contains(reportText, lowerPath) {
+			score += 1000
+		}
+		dir := strings.ToLower(path.Dir(entry.Path))
+		if dir != "." && len(dir) >= 4 && strings.Contains(reportText, dir) {
+			score += 500
+		}
+		base := strings.ToLower(path.Base(entry.Path))
+		if len(base) >= 4 && strings.Contains(reportText, base) {
+			score += 250
+		}
+		for seg := range strings.SplitSeq(lowerPath, "/") {
+			if _, ok := tokenSet[seg]; ok {
+				score += 60
+			}
+		}
+		if !strings.Contains(entry.Path, "/") {
+			score += 30
+		}
+		if score == 0 {
+			for _, prefix := range bulkPrefixes {
+				if strings.HasPrefix(lowerPath, prefix) {
+					score -= 200
+					break
+				}
+			}
+		}
+		encoded, _ := json.Marshal(entry)
+		scored[idx] = scoredEntry{index: idx, score: score, entry: entry, cost: len(encoded) + 1}
+	}
+	slices.SortFunc(scored, func(a, b scoredEntry) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+	chosen := make([]scoredEntry, 0, len(scored))
+	used := 2
+	for _, item := range scored {
+		if used+item.cost > budgetBytes {
+			continue
+		}
+		used += item.cost
+		chosen = append(chosen, item)
+	}
+	slices.SortFunc(chosen, func(a, b scoredEntry) int {
+		return cmp.Compare(a.index, b.index)
+	})
+	out := make([]promptInventoryEntry, len(chosen))
+	for i, item := range chosen {
+		out[i] = item.entry
+	}
+	return out
 }
 
 func checksPrompt(report intake.Report, packet source.Packet) string {
@@ -63,7 +160,7 @@ func checksPrompt(report intake.Report, packet source.Packet) string {
 		"Propose independently observable checks for the report and normal behavior on this exact source. "+
 			"The complete pinned repository checkout (including all packages, vendor trees, templates, and tests) is mounted read-only at /src inside the confined execution Pod; checks are mounted at /checks; shared read-only build artifacts are at /work/shared; and the actual cwd is private writable /work/<roleUID>, not the source root (HOME and TMPDIR are private scratch directories). "+
 			"Prefer direct CLI or compiled-test command checks (\"http\" omitted): return {\"scope\":[\"...\"],\"gaps\":[],\"requirements\":[{\"kind\":\"process\",\"name\":\"python3\",\"description\":\"...\"}],\"buildCommand\":[\"/checks/build.sh\"],\"buildTimeoutSeconds\":180,\"files\":[{\"path\":\"build.sh\",\"content\":\"...\",\"executable\":true},{\"path\":\"run.sh\",\"content\":\"...\",\"executable\":true}],\"checks\":[{\"id\":\"...\",\"kind\":\"reproduction or normal\",\"command\":[\"/checks/run.sh\",\"case\"],\"healthy\":{\"exitCode\":0,\"stdout\":\"PASS\\n\"},\"failure\":{\"exitCode\":1,\"stdout\":\"FAIL\\n\"},\"timeoutSeconds\":30}],\"services\":[]}. "+
-			"For Go repositories, compile the target package test binary once in buildCommand into /work/shared (using -mod=vendor when vendor/ exists, and -overlay=$TMPDIR/overlay.json mapping /src/<pkg>/orka_check_test.go to /checks/<test>.go because /src is read-only; exit 125 on unexpected setup errors) and invoke that compiled binary in each check command; for policy templates (such as Gatekeeper ConstraintTemplates), invoke the installed CLI (such as gator verify or gator test) directly in command checks. "+
+			"For Go repositories, compile the target package test binary once in buildCommand into /work/shared (using -mod=vendor when vendor/ exists, and -overlay=$TMPDIR/overlay.json mapping /src/<pkg>/orka_check_test.go to /checks/<test>.go and unrelated /src/<pkg>/*_test.go files to \"\" when unrelated package test init() functions start listeners under offline seccomp; exit 125 on unexpected setup errors) and invoke that compiled binary in each check command; for policy templates (such as Gatekeeper ConstraintTemplates), invoke the installed CLI (such as gator verify or gator test) directly in command checks. "+
 			"Protected loopback HTTP checks (\"command\":[], \"http\":{\"version\":1,\"serverCommand\":[\"/checks/server.py\"],\"path\":\"/...\"}) are also supported when testing an HTTP server on pre-opened ORKA_LISTEN_FD=3 (in Python use socket.socket(fileno=3), never socket.fromfd: socket.fromfd and Go net.FileListener duplicate the descriptor and the duplicate cannot accept connections; the server must handle SIGTERM, stop and close cleanly, and exit 0 within 2 seconds); do not mix HTTP and command checks in one proposal. "+
 			"At least one reproduction AND one normal check are required, with distinct bounded healthy and failure exitCode/stdout expectations (<32 KiB, exitCode 0..124). "+
 			"NEVER inspect source text at /src with grep, rg, awk, sed, regexes, or static token scanners as a substitute for executing the compiled code, test binary, or policy CLI; static source-text checks are rejected. "+

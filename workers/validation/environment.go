@@ -14,13 +14,16 @@ import (
 const prewarmedGoModCacheDir = "/opt/orka-go-mod"
 
 func childEnvironment(variables map[string]string, privateDirectory string, fixture bool) ([]string, error) {
-	return childEnvironmentWithOptions(variables, privateDirectory, fixture, false)
+	return childEnvironmentWithOptions(variables, privateDirectory, privateDirectory, fixture, false)
 }
 
 func childEnvironmentWithOptions(
-	variables map[string]string, privateDirectory string, fixture, fullCheckout bool,
+	variables map[string]string, workDirectory, privateDirectory string, fixture, fullCheckout bool,
 ) ([]string, error) {
-	goModCache := filepath.Join(privateDirectory, "go-mod")
+	if workDirectory == "" {
+		workDirectory = privateDirectory
+	}
+	goModCache := filepath.Join(workDirectory, "go-mod")
 	if fullCheckout && validPrewarmedCache(prewarmedGoModCacheDir) {
 		goModCache = prewarmedGoModCacheDir
 	}
@@ -28,9 +31,9 @@ func childEnvironmentWithOptions(
 		"PATH": "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
 		"HOME": privateDirectory, "TMPDIR": privateDirectory,
 		"LANG": "C", "LC_ALL": "C",
-		"GOCACHE":     filepath.Join(privateDirectory, "go-build"),
+		"GOCACHE":     filepath.Join(workDirectory, "go-build"),
 		"GOMODCACHE":  goModCache,
-		"GOPATH":      filepath.Join(privateDirectory, "go"),
+		"GOPATH":      filepath.Join(workDirectory, "go"),
 		"GOMAXPROCS":  "2",
 		"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
 		"PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
