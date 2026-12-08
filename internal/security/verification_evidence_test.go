@@ -263,6 +263,39 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "unrelated json action log does not trigger go test zero_tests",
+			input: VerificationExitInput{
+				Command:   "./verify.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"action\":\"verified\",\"status\":\"ok\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json package failure without tests in second package is build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/b\"}\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json piped through tee exiting 0 with failed test does not pass",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "unknown nonzero exit code 42 does not claim assertion proof",
 			input: VerificationExitInput{
 				Command:  "custom-check.sh",

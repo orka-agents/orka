@@ -267,10 +267,22 @@ func classifyPytestExitCode(code int) VerificationExitAssessment {
 }
 
 type goTestJSONEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-	Output  string `json:"Output"`
+	Action     string `json:"Action"`
+	Package    string `json:"Package"`
+	ImportPath string `json:"ImportPath"`
+	Test       string `json:"Test"`
+	Output     string `json:"Output"`
+}
+
+func isRecognizedGoTestJSONEvent(ev goTestJSONEvent) bool {
+	switch ev.Action {
+	case "start", "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
+		return ev.Package != "" || ev.Test != ""
+	case "build-output", "build-fail":
+		return ev.ImportPath != "" || ev.Package != "" || ev.Output != ""
+	default:
+		return false
+	}
 }
 
 type goTestJSONSummary struct {
@@ -278,6 +290,7 @@ type goTestJSONSummary struct {
 	testsRun        int
 	testsPassed     int
 	testsFailed     int
+	pkgTestsRun     map[string]int
 	buildFailed     bool
 	missingDeps     bool
 	timedOut        bool
@@ -287,7 +300,9 @@ type goTestJSONSummary struct {
 }
 
 func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
-	var summary goTestJSONSummary
+	summary := goTestJSONSummary{
+		pkgTestsRun: map[string]int{},
+	}
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
@@ -300,7 +315,7 @@ func parseGoTestJSONSummary(stdout string, succeeded bool) goTestJSONSummary {
 			continue
 		}
 		var ev goTestJSONEvent
-		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Action == "" {
+		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || !isRecognizedGoTestJSONEvent(ev) {
 			continue
 		}
 		summary.parsedEvents++
@@ -322,6 +337,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 	case "run":
 		if ev.Test != "" {
 			summary.testsRun++
+			summary.pkgTestsRun[ev.Package]++
 			if summary.firstRunTest == "" {
 				summary.firstRunTest = formatGoTestIdentity(ev.Package, ev.Test)
 			}
@@ -339,7 +355,7 @@ func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
 			if summary.firstFailedTest == "" {
 				summary.firstFailedTest = formatGoTestIdentity(ev.Package, ev.Test)
 			}
-		} else if summary.testsRun == 0 {
+		} else if summary.pkgTestsRun[ev.Package] == 0 {
 			summary.buildFailed = true
 		}
 	}
@@ -388,10 +404,11 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 			Message:        "go test failed during build or setup before test assertions ran",
 		}, true
 	}
-	if summary.testsFailed > 0 && !succeeded && exitCode != nil && *exitCode == 1 {
+	if summary.testsFailed > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == 1
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
-			ValidAssertionProof: true,
+			ValidAssertionProof: validProof,
 			TestsExecuted:       &runCount,
 			TestsFailed:         &failCount,
 			TestIdentity:        identity,
