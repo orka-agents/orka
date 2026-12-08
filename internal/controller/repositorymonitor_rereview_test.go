@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -286,6 +287,37 @@ func TestRepositoryMonitorRereviewFailureNoteOnFakeClock(t *testing.T) {
 	}
 	if got := repositoryMonitorReadinessDescriptionWithNote(repositoryMonitorStatusSuccess, repositoryMonitorReadinessSuccess, during); got != during {
 		t.Fatalf("success description = %q, want the note within the status limit", got)
+	}
+	longReason := strings.Repeat("a", repositoryMonitorRereviewFailureReasonMaxLength-1) + "界界"
+	if err := db.CreateWorkAction(ctx, &store.WorkAction{
+		ID: "failed-action", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA,
+		DesiredAction: repositoryMonitorReviewDesiredAction, Status: repositoryMonitorWorkActionStatusFailed, Error: longReason,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reason, err := r.repositoryMonitorLatestFailedReviewReason(ctx, monitor, pr); err != nil || !utf8.ValidString(reason) || !strings.HasSuffix(reason, "界…") {
+		t.Fatalf("failure reason = %q err=%v, want a whole rune before the ellipsis", reason, err)
+	}
+}
+
+func TestRepositoryMonitorReadinessDescriptionWithNote(t *testing.T) {
+	t.Parallel()
+	description := "Review passed."
+	unicodeNote := strings.Repeat("界", repositoryMonitorReadinessDescriptionLimit-utf8.RuneCountInString(description)-1)
+	for _, test := range []struct {
+		name, status, note, want string
+	}{
+		{"combined fits in runes", repositoryMonitorStatusSuccess, "\n\x00" + unicodeNote, description + " " + unicodeNote},
+		{"success keeps bounded note", repositoryMonitorStatusSuccess, "Review\n\x00failed " + strings.Repeat("界", 140), "Review failed " + strings.Repeat("界", 125) + "…"},
+		{"failure keeps description", repositoryMonitorStatusFailure, unicodeNote + "界", description},
+		{"invalid bytes are replaced", repositoryMonitorStatusSuccess, "Reason: \xff", description + " Reason: �"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := repositoryMonitorReadinessDescriptionWithNote(test.status, description, test.note); got != test.want {
+				t.Fatalf("description = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

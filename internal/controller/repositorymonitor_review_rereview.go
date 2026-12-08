@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -375,10 +376,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLatestFailedReviewReason(
 	if len(actions) > 0 && strings.TrimSpace(actions[0].Error) != "" {
 		reason = strings.TrimSpace(actions[0].Error)
 	}
-	if len(reason) > repositoryMonitorRereviewFailureReasonMaxLength {
-		reason = reason[:repositoryMonitorRereviewFailureReasonMaxLength]
-	}
-	return reason, nil
+	return boundedString(reason, repositoryMonitorRereviewFailureReasonMaxLength), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorStandingReviewCurrent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string, now time.Time) (bool, error) {
@@ -406,14 +404,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorUnreviewedHeadFailureRead
 }
 
 func repositoryMonitorReadinessDescriptionWithNote(status, description, note string) string {
-	if note == "" {
-		return description
+	if note != "" {
+		combined := repositoryMonitorNormalizeReadinessDescription(description + " " + note)
+		if utf8.RuneCountInString(combined) <= repositoryMonitorReadinessDescriptionLimit {
+			return combined
+		}
+		if status == repositoryMonitorStatusSuccess && repositoryMonitorNormalizeReadinessDescription(note) != "" {
+			description = note
+		}
 	}
-	if combined := description + " " + note; len(combined) <= repositoryMonitorReadinessDescriptionLimit {
-		return combined
-	}
-	if status == repositoryMonitorStatusSuccess {
-		return note
-	}
-	return description
+	return repositoryMonitorReadinessDescription(description)
 }

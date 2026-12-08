@@ -518,22 +518,34 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorExhaustivePassPending(ctx
 	if !added {
 		return false, nil
 	}
-	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+	filter := store.ReviewRecordFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: record.Number, HeadSHA: record.HeadSHA, Limit: 50,
-	})
-	if err != nil {
-		return false, err
 	}
-	var accepted []store.ReviewRecord
-	for _, candidate := range records {
-		if repositoryMonitorReviewVerdictMarksHeadFresh(candidate.Verdict) {
-			accepted = append(accepted, candidate)
+	var first store.ReviewRecord
+	accepted := 0
+	for {
+		records, next, err := r.Store.ListReviewRecords(ctx, filter)
+		if err != nil {
+			return false, err
 		}
+		for _, candidate := range records {
+			if !repositoryMonitorReviewVerdictMarksHeadFresh(candidate.Verdict) {
+				continue
+			}
+			accepted++
+			if (accepted == 1 && candidate.ID != record.ID) || accepted >= repositoryMonitorExhaustiveMaxPasses {
+				return false, nil
+			}
+			first = candidate
+		}
+		if next == "" {
+			break
+		}
+		filter.Cursor = next
 	}
-	if len(accepted) == 0 || accepted[0].ID != record.ID || len(accepted) >= repositoryMonitorExhaustiveMaxPasses {
+	if accepted == 0 {
 		return false, nil
 	}
-	first := accepted[len(accepted)-1]
 	var task corev1alpha1.Task
 	if err := r.Get(ctx, types.NamespacedName{Namespace: first.TaskNamespace, Name: first.TaskName}, &task); err != nil {
 		return false, client.IgnoreNotFound(err)

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -524,6 +525,50 @@ func TestRepositoryMonitorExhaustiveReviewPasses(t *testing.T) {
 	monitor.Spec.Review.Exhaustive = false
 	if pending(first) {
 		t.Fatal("exhaustive review is off")
+	}
+}
+
+func TestRepositoryMonitorExhaustiveReviewPendingPastManyFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	monitor, _ := repositoryMonitorInventoryTestObjects("exhaustive-many-failures")
+	monitor.Spec.Review.Exhaustive = true
+	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: "sha1"}
+	task := repositoryMonitorReviewIngestTestTask("pass-1", monitor.Name, pr.Number, pr.HeadSHA)
+	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build(), Store: db}
+	findingsJSON, err := repositoryMonitorReviewFindingsJSON([]repositoryMonitorReviewFinding{{ID: "f-new", Priority: "P2", FirstHead: pr.HeadSHA, FirstReview: "pass-1", Status: repositoryMonitorFindingStatusOpen}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed := store.ReviewRecord{
+		ID: "pass-1", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: pr.Number, HeadSHA: pr.HeadSHA, TaskName: task.Name, TaskNamespace: task.Namespace,
+		Verdict: repositoryMonitorReviewVerdictPassed, FindingsJSON: findingsJSON, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := db.CreateReviewRecord(ctx, &passed); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 51 {
+		failed := store.ReviewRecord{
+			ID: fmt.Sprintf("failed-%d", index), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+			Number: pr.Number, HeadSHA: pr.HeadSHA, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]",
+			CreatedAt: passed.CreatedAt.Add(time.Duration(index+1) * time.Second),
+		}
+		if err := db.CreateReviewRecord(ctx, &failed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending, err := r.repositoryMonitorHeadExhaustivePassPending(ctx, monitor, pr); err != nil || !pending {
+		t.Fatalf("head pass pending = %t err=%v, want true", pending, err)
+	}
+	item := &store.MonitorItem{Number: pr.Number, HeadSHA: pr.HeadSHA, LastReviewedHeadSHA: pr.HeadSHA, LastReviewID: passed.ID, LastVerdict: passed.Verdict}
+	if fresh, err := r.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, pr.HeadSHA); err != nil || fresh {
+		t.Fatalf("review fresh = %t err=%v, want false while the exhaustive pass is pending", fresh, err)
 	}
 }
 

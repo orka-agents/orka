@@ -18,12 +18,17 @@ const (
 )
 
 func repositoryMonitorReadinessDescription(text string) string {
-	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	text = repositoryMonitorNormalizeReadinessDescription(text)
 	if utf8.RuneCountInString(text) <= repositoryMonitorReadinessDescriptionLimit {
 		return text
 	}
 	runes := []rune(text)
 	return strings.TrimSpace(string(runes[:repositoryMonitorReadinessDescriptionLimit-1])) + "…"
+}
+
+func repositoryMonitorNormalizeReadinessDescription(text string) string {
+	text = strings.ToValidUTF8(text, "�")
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 func repositoryMonitorBlockedDescription(item *store.MonitorItem, label string) string {
