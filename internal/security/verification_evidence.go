@@ -1327,15 +1327,13 @@ func classifyCargoTestOutput(stdout string, succeeded bool, exitCode *int) (Veri
 		if isCargoDiagnosticLine(trimmed) && looksLikeCargoMissingDependencies(trimmed) {
 			missingDeps = true
 		}
-		if strings.HasPrefix(trimmed, "error: could not compile") ||
-			strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
-			trimmed == "Couldn't compile the test." {
+		if isCargoBuildFailureLine(trimmed) {
 			buildFailed = true
 		}
 		if strings.HasPrefix(trimmed, "error[E") {
 			compilerError = true
 		}
-		if strings.HasPrefix(trimmed, "Couldn't run the test:") {
+		if isCargoSetupFailureLine(trimmed) {
 			setupFailed = true
 		}
 		if firstFailedTest == "" {
@@ -1437,6 +1435,22 @@ func isCargoDiagnosticLine(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "error:") ||
 		strings.HasPrefix(trimmed, "Caused by:") ||
 		strings.HasPrefix(trimmed, "warning:")
+}
+
+func isCargoBuildFailureLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "error: could not compile") ||
+		strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
+		trimmed == "Couldn't compile the test."
+}
+
+func isCargoSetupFailureLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "Couldn't run the test:") ||
+		strings.HasPrefix(trimmed, "error: no bin target named") ||
+		strings.HasPrefix(trimmed, "error: no test target named") ||
+		strings.HasPrefix(trimmed, "error: no bench target named") ||
+		strings.HasPrefix(trimmed, "error: no example target named") ||
+		strings.HasPrefix(trimmed, "error: no library targets found") ||
+		strings.HasPrefix(trimmed, "error: package ID specification")
 }
 
 func parseCargoFailedTestName(trimmed string) (string, bool) {

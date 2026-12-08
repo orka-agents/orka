@@ -909,6 +909,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 		},
 		{
+			name: "cargo wrapped passing suite followed by missing bin target is setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline --bin missing || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: no bin target named `missing`.\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo rustdoc test launch failure is setup_failed not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,
