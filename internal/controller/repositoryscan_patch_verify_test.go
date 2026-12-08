@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/artifactcap"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
@@ -850,4 +853,180 @@ func TestRepositoryScanPatchVerificationProfileResolutionAndPoCDecoupling(t *tes
 	}, catalog); !strings.Contains(conflictErr, "mutually exclusive") {
 		t.Fatalf("expected mutual exclusivity error, got %q", conflictErr)
 	}
+}
+
+func TestProfilePlatformSchedulingAndTaskIdentityInPatchAndPrePushVerification(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	goImage := "ghcr.io/orka-agents/orka/verify-go@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	baseSHA := strings.Repeat("a", 40)
+	patchedSHA := strings.Repeat("b", 40)
+	deltaDigest := "sha256:" + strings.Repeat("1", 64)
+
+	makeCatalog := func(platform string) *security.VerificationProfileCatalog {
+		t.Helper()
+		profile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoV1, goImage)
+		if err != nil {
+			t.Fatalf("BuiltinVerificationProfileTemplate failed: %v", err)
+		}
+		profile.Platform = platform
+		catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{profile})
+		if err != nil {
+			t.Fatalf("NewVerificationProfileCatalog failed: %v", err)
+		}
+		return catalog
+	}
+
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-prof", Namespace: "default", UID: types.UID("scan-prof-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Profile: security.VerificationProfileGoV1,
+			},
+		},
+	}
+	patchTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "patch-prof-1",
+			Namespace:       "default",
+			UID:             types.UID("patch-prof-uid"),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(scan, corev1alpha1.GroupVersion.WithKind(repositoryScanResourceKind))},
+			Labels: map[string]string{
+				labels.LabelSecurityScanID:    "scan-run-1",
+				labels.LabelSecurityFindingID: "fnd-1",
+			},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent:  corev1alpha1.WorkspaceIntentWrite,
+				GitRepo: "https://github.com/orka-agents/example",
+				SubPath: "pkg",
+				Ref:     baseSHA,
+			},
+		},
+	}
+	finding := &store.Finding{ID: "fnd-1", ScanRunID: "scan-run-1"}
+
+	t.Run("post-publication patch verify sets OS/arch nodeSelector and changes Task name on platform change", func(t *testing.T) {
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		reconciler := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme}
+		amd64Step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, makeCatalog("linux/amd64"))
+		if errMsg != "" {
+			t.Fatalf("resolve amd64 step: %s", errMsg)
+		}
+		arm64Step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, makeCatalog("linux/arm64"))
+		if errMsg != "" {
+			t.Fatalf("resolve arm64 step: %s", errMsg)
+		}
+
+		amd64Task, problem, err := reconciler.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedSHA, amd64Step.command, amd64Step, true)
+		if err != nil || problem != "" {
+			t.Fatalf("ensure amd64 task: problem=%q err=%v", problem, err)
+		}
+		arm64Task, problem, err := reconciler.ensurePatchVerifyTaskWithPlan(ctx, scan, patchTask, finding, patchVerifyPhasePatched, patchedSHA, arm64Step.command, arm64Step, true)
+		if err != nil || problem != "" {
+			t.Fatalf("ensure arm64 task: problem=%q err=%v", problem, err)
+		}
+		if amd64Task.Name == arm64Task.Name {
+			t.Fatalf("expected different patch verify Task names when only catalog platform changes, both got %q", amd64Task.Name)
+		}
+		if amd64Task.Spec.Execution == nil || amd64Task.Spec.Execution.NodeSelector["kubernetes.io/os"] != "linux" || amd64Task.Spec.Execution.NodeSelector["kubernetes.io/arch"] != "amd64" {
+			t.Fatalf("unexpected amd64 nodeSelector: %#v", amd64Task.Spec.Execution)
+		}
+		if arm64Task.Spec.Execution == nil || arm64Task.Spec.Execution.NodeSelector["kubernetes.io/os"] != "linux" || arm64Task.Spec.Execution.NodeSelector["kubernetes.io/arch"] != "arm64" {
+			t.Fatalf("unexpected arm64 nodeSelector: %#v", arm64Task.Spec.Execution)
+		}
+	})
+
+	t.Run("pre-push validation sets OS/arch nodeSelector and changes Task name on platform change", func(t *testing.T) {
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(scan, patchTask).Build()
+		runPrePushForPlatform := func(platform string) *corev1alpha1.Task {
+			t.Helper()
+			runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			catalog := makeCatalog(platform)
+			step, errMsg := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, catalog)
+			if errMsg != "" {
+				t.Fatalf("resolve %s step: %s", platform, errMsg)
+			}
+			expectedName := prePushDeltaValidationTaskNameWithPlatform(
+				scan.Name,
+				patchTask.Name,
+				"patched",
+				baseSHA,
+				patchTask.Spec.Workspace.GitRepo,
+				patchTask.Spec.Workspace.SubPath,
+				deltaDigest,
+				step.image,
+				step.command,
+				step.platform,
+			)
+			resultStore := &stubPrePushResultStore{
+				results: map[string][]byte{
+					"default/" + expectedName: []byte("{\"Action\":\"start\",\"Package\":\"example.com/pkg\"}\n{\"Action\":\"run\",\"Package\":\"example.com/pkg\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/pkg\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/pkg\"}\n"),
+				},
+			}
+			dispatcher := &ACPDispatcher{
+				Client:                     cl,
+				APIReader:                  cl,
+				ResultStore:                resultStore,
+				VerificationProfileCatalog: catalog,
+				ArtifactCapabilitySecret:   []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
+				ArtifactReservations:       &stubArtifactReservationRecorder{},
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- dispatcher.validateSecurityPatchDeltaBeforePublication(
+					runCtx,
+					patchTask,
+					harnessv2.WorkspaceBaseline{Revision: baseSHA},
+					harnessv2.WorkspaceDeltaDescriptor{
+						RelativeRoot: "pkg",
+						Artifact: &harnessv2.ArtifactReference{
+							ArtifactID: "delta-1",
+							Digest:     deltaDigest,
+							SizeBytes:  256,
+							MediaType:  artifactcap.MediaTypeWorkspaceDelta,
+						},
+					},
+				)
+			}()
+			var created corev1alpha1.Task
+			found := false
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if err := cl.Get(runCtx, types.NamespacedName{Namespace: "default", Name: expectedName}, &created); err == nil {
+					found = true
+					created.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+					created.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+					if updateErr := cl.Status().Update(runCtx, &created); updateErr != nil {
+						t.Fatalf("update status for %s: %v", expectedName, updateErr)
+					}
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !found {
+				t.Fatalf("timed out waiting for pre-push Task %q to be created", expectedName)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("validateSecurityPatchDeltaBeforePublication(%s) error = %v", platform, err)
+			}
+			return &created
+		}
+
+		amd64Task := runPrePushForPlatform("linux/amd64")
+		arm64Task := runPrePushForPlatform("linux/arm64")
+		if amd64Task.Name == arm64Task.Name {
+			t.Fatalf("expected different pre-push Task names when only catalog platform changes, both got %q", amd64Task.Name)
+		}
+		if amd64Task.Spec.Execution == nil || amd64Task.Spec.Execution.NodeSelector["kubernetes.io/os"] != "linux" || amd64Task.Spec.Execution.NodeSelector["kubernetes.io/arch"] != "amd64" {
+			t.Fatalf("unexpected pre-push amd64 nodeSelector: %#v", amd64Task.Spec.Execution)
+		}
+		if arm64Task.Spec.Execution == nil || arm64Task.Spec.Execution.NodeSelector["kubernetes.io/os"] != "linux" || arm64Task.Spec.Execution.NodeSelector["kubernetes.io/arch"] != "arm64" {
+			t.Fatalf("unexpected pre-push arm64 nodeSelector: %#v", arm64Task.Spec.Execution)
+		}
+	})
 }
