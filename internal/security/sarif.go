@@ -133,7 +133,7 @@ func BuildSARIFLog(findings []store.Finding) SARIFLog {
 				"validationStatus": finding.ValidationStatus,
 			},
 		}
-		if state == "false_positive" || state == "wont_fix" || state == "dismissed" || state == "suppressed" {
+		if isSuppressedFindingState(state) {
 			result.Suppressions = []SARIFSuppression{{
 				Kind:          "external",
 				Status:        "accepted",
@@ -433,12 +433,21 @@ const (
 	maxDismissedFeedbackLineBytes = 200
 )
 
+func isSuppressedFindingState(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "false_positive", "wont_fix", "dismissed", "suppressed":
+		return true
+	default:
+		return false
+	}
+}
+
 func BuildDismissedFindingsFeedback(findings []store.Finding) string {
 	var lines []string
 	for i := range findings {
 		f := findings[i]
 		state := strings.ToLower(strings.TrimSpace(f.State))
-		if state != "false_positive" && state != "wont_fix" && state != "dismissed" && state != "suppressed" {
+		if !isSuppressedFindingState(state) {
 			continue
 		}
 		title := sanitizeDroppedSampleValue(redact.SensitiveText(f.Title))

@@ -142,13 +142,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestCIFailures(ctx
 	return failures, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, labels []string) (bool, string, error) {
-	present := map[string]struct{}{}
-	for _, label := range pr.Labels {
-		if repositoryMonitorMatchingLabel(labels, []string{label}) != "" {
-			present[strings.ToLower(strings.TrimSpace(label))] = struct{}{}
-		}
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorRole(ctx context.Context, baseURL, token, owner, repo, login string, gated bool) (string, *repositoryMonitorRequestersError, error) {
+	if gated {
+		return r.repositoryMonitorRequesterRepositoryRole(ctx, baseURL, token, owner, repo, login)
 	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, login)
+	return permission, nil, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, labels []string, reviewing bool) (bool, string, error) {
+	present := repositoryMonitorPresentLabels(pr.Labels, labels)
 	if len(present) == 0 {
 		return false, "", nil
 	}
@@ -156,62 +159,43 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted
 	if err != nil {
 		return false, "", err
 	}
-	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
-	if baseURL == "" {
-		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
-	}
-	actors := map[string]string{}
-	complete := false
-	for page := 1; page <= repositoryMonitorIssueEventPageLimit; page++ {
-		endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/events?per_page=%d&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repo), pr.Number, repositoryMonitorGitHubPerPage, page)
-		var events []struct {
-			Event string `json:"event"`
-			Actor struct {
-				Login string `json:"login"`
-			} `json:"actor"`
-			Label struct {
-				Name string `json:"name"`
-			} `json:"label"`
-		}
-		if err := r.fetchRepositoryMonitorAuthorizedJSON(ctx, endpoint, token, &events); err != nil {
-			return false, "", err
-		}
-		for _, event := range events {
-			name := strings.ToLower(strings.TrimSpace(event.Label.Name))
-			if _, ok := present[name]; !ok {
-				continue
-			}
-			switch event.Event {
-			case "labeled":
-				actors[name] = strings.TrimSpace(event.Actor.Login)
-			case "unlabeled":
-				delete(actors, name)
-			}
-		}
-		if len(events) < repositoryMonitorGitHubPerPage {
-			complete = true
-			break
-		}
-	}
-	if !complete {
-		return false, "", nil
+	baseURL := r.repositoryMonitorGitHubBaseURL()
+	requests, complete, err := r.repositoryMonitorStandingLabelRequests(ctx, baseURL, token, owner, repo, pr.Number, present)
+	if err != nil || !complete {
+		return false, "", err
 	}
 	strongest := ""
-	for _, actor := range actors {
-		if actor == "" {
+	gated := reviewing && repositoryMonitorReviewRequestersConfigured(monitor.Spec)
+	for _, request := range requests {
+		if request.actor == "" {
 			continue
 		}
-		permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repo, token, actor)
+		permission, problem, err := r.repositoryMonitorRepairLabelActorRole(ctx, baseURL, token, owner, repo, request.actor, gated)
 		if err != nil {
 			return false, "", err
 		}
-		if repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission) {
+		if problem != nil {
+			repositoryMonitorRequestersCacheFrom(ctx).record(problem)
+			continue
+		}
+		if !repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission) {
+			if permission == "" {
+				permission = repositoryMonitorNoRepositoryPermission
+			}
+			strongest = repositoryMonitorStrongerPermission(strongest, permission)
+			continue
+		}
+		if !gated {
 			return true, permission, nil
 		}
-		if permission == "" {
-			permission = repositoryMonitorNoRepositoryPermission
+		admitted, problem, err := r.repositoryMonitorRequesterAdmitted(ctx, monitor, baseURL, token, owner, repo, pr.BaseBranch, request.actor)
+		if err != nil {
+			return false, "", err
 		}
-		strongest = repositoryMonitorStrongerPermission(strongest, permission)
+		repositoryMonitorRequestersCacheFrom(ctx).record(problem)
+		if admitted {
+			return true, permission, nil
+		}
 	}
 	return false, strongest, nil
 }
@@ -278,12 +262,20 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPolicyRepairWithdrawnReas
 		return repositoryMonitorRepairSkipScopeWithdrawn, "", nil
 	}
 	if labelled {
-		permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
+		permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full), full)
 		if err != nil {
 			return "", "", err
 		}
 		if !permitted {
 			return repositoryMonitorRepairSkipLabelActorNotPermitted, permission, nil
+		}
+	} else if full {
+		decision, err := r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repo, pr)
+		if err != nil {
+			return "", "", err
+		}
+		if decision.gated && !decision.admitted {
+			return repositoryMonitorRepairSkipLabelActorNotPermitted, "", nil
 		}
 	}
 	if command.Intent == repositoryMonitorCommandIntentFixCI {

@@ -460,7 +460,7 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 				item.LastReviewID, item.LastVerdict, item.LastReviewedHeadSHA = record.ID, record.Verdict, record.HeadSHA
 			}
 			run := &store.MonitorRun{ID: "poll", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "workflow", StartedAt: time.Now()}
-			handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, "orka-agents", "orka", pr, item)
+			handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, "orka-agents", "orka", pr, item, false)
 			if err != nil {
 				t.Fatalf("tryRepositoryMonitorAutomaticRepair() error = %v", err)
 			}
@@ -482,7 +482,7 @@ func TestRepositoryMonitorAutomaticRepairFollowsRepairLabels(t *testing.T) {
 				t.Fatalf("item skip reason = %q, want %q", item.SkipReason, tt.wantSkip)
 			}
 			if tt.wantSkip != "" {
-				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, "orka-agents", "orka", pr, item); err != nil {
+				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, run, "orka-agents", "orka", pr, item, false); err != nil {
 					t.Fatal(err)
 				}
 				events, _, err := monitorStore.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorEventRepairRefused, Limit: 5})
@@ -565,9 +565,9 @@ func TestRepositoryMonitorInventoryReviewsHeadAfterRepairRefusal(t *testing.T) {
 	monitor.Spec.Repair.MaxRepairsPerPR = new(int32(0))
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-	server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, `[
+	server := newUnstartedRepositoryMonitorPullRequestInventoryServer(t, `[
 		{"number":1,"state":"open","base":{"ref":"main","sha":"base"},"head":{"ref":"first","sha":"head1","repo":{"full_name":"orka-agents/orka"}}}
-	]`)
+	]`, repositoryMonitorTestBearerHeader())
 	defer server.Close()
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -585,6 +585,7 @@ func TestRepositoryMonitorInventoryReviewsHeadAfterRepairRefusal(t *testing.T) {
 			original.ServeHTTP(w, req)
 		}
 	})
+	server.Start()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
 	if _, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "poll", TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka"); err != nil || created != 1 {
 		t.Fatalf("refused repair starved review: created=%d err=%v", created, err)
@@ -854,7 +855,7 @@ func TestRepositoryMonitorQueuedPolicyRepairRechecksItsGrantBeforeRunning(t *tes
 			}
 			item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 			poll := &store.MonitorRun{ID: "poll", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "workflow", StartedAt: time.Now()}
-			if handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, poll, "orka-agents", "orka", pr, item); err != nil || !handled {
+			if handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, poll, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 				t.Fatalf("tryRepositoryMonitorAutomaticRepair() = %t, %v, want a queued repair", handled, err)
 			}
 			commands, _, err := monitorStore.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: 10})

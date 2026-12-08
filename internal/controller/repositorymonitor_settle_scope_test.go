@@ -60,7 +60,7 @@ func TestRepositoryMonitorReadinessKeepsTerminalReviewOutcomeWhileSettling(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state != repositoryMonitorStatusFailure || description != "Review did not establish readiness." {
+	if state != repositoryMonitorStatusFailure || description != repositoryMonitorReviewOutcomeDescription(repositoryMonitorReviewVerdictFailed) {
 		t.Fatalf("readiness = %s %q, want the failed review outcome to stand while the head settles", state, description)
 	}
 }

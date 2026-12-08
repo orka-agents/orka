@@ -181,6 +181,30 @@ Before each new repair that a label grants, and again before a queued repair run
 
 Repair labels cannot be combined with issue implementation.
 
+### Limit who can request reviews
+
+A label gate lets anyone who can add labels start a review, and GitHub gives that to the Triage role. To limit review requests to the people who own the code, set `spec.review.requesters`:
+
+```yaml
+spec:
+  targets:
+    pullRequests:
+      includeLabels:
+        - orka:review
+  review:
+    trigger: open
+    requesters:
+      codeOwners: Repository
+      teams:
+        - my-org/maintainers
+```
+
+A labelled pull request is then reviewed only if an admitted account added one of its review labels (`targets.pullRequests.includeLabels` or `repair.includeLabels`). Orka checks the account that last added each review label still on the pull request, one admitted label is enough, and Orka checks that when selecting work. With `codeOwners: Repository`, an account is admitted if the CODEOWNERS file on the pull request's base branch names it on any rule, or names a visible team with write access to the repository where it has an active membership, and the account itself has write access to the repository, as GitHub requires of code owners. Each entry in `teams` admits that team's active members, whatever their repository role. Orka reads who added the label from the pull request's event history, so the check gives the same answer for scheduled and webhook runs. A repair label that causes reviews needs both this check and the permission check above. A refused review requester blocks full automatic repair, but a permitted account can still independently request CI-only repair with a `repair.ciOnlyLabels` label.
+
+When an admitted account removes a review label and adds it again after the last review started, Orka reviews the current head once more. That holds even if the head was already reviewed or `trigger: open` would otherwise skip it. A label added before the last review never triggers one, so turning the field on doesn't re-review existing pull requests. Whether the new review is published follows `review.publish.sameHeadPolicy`: with `skip`, a second review of an unchanged head is recorded but not posted. With `update`, Orka rewrites the published summary only when the re-review reaches a different verdict, and inline comments stay as first published, so a re-label that confirms the earlier verdict changes nothing visible.
+
+A pull request whose labeller is not admitted is skipped as `review_requester_not_authorized`. If Orka cannot complete the check, the pull request is skipped as `review_requesters_unavailable` and the monitor's `ReviewRequestersReady` condition is set to false. That happens when GitHub refuses a lookup (`GitHubPermissionMissing`), when there is no CODEOWNERS file on the base branch (`CodeOwnersUnavailable`), when a team is not visible to the credential (`TeamNotVisible`), or when the label history is longer than Orka reads or has no `labeled` event for a review label on the pull request (`EventHistoryIncomplete`). The credential needs Contents read permission for CODEOWNERS and organization Members read permission for team checks. Each skip records one `item_skipped` event when the pull request enters that state. A problem found by any run sets the condition to false. Only a run over every pull request sets it back to true, or to unknown (`NoRequestsChecked`) when no labelled pull request needed a check. If `targets.pullRequests.includeLabels` is empty, the API server rejects `review.requesters`, because every pull request would be reviewed and nothing would be gated. A review that was already queued when its label changed hands still runs. See [ADR 0071](https://github.com/orka-agents/orka/blob/main/docs/adr/0071-repository-monitor-review-requesters.md) for the design.
+
 If an existing monitor still uses `validation.mode` and `validation.commands`, migrate it before upgrading the controller. Apply the new CRD first, replace the legacy fields with a digest-pinned `validation.image`, and remove the old fields. The compatibility schema preserves a non-empty legacy command list long enough for the controller to report `LegacyValidationCommandsUnsupported`; it will not run the monitor with validation silently disabled.
 
 ## Run manually
@@ -336,7 +360,7 @@ With `spec.review.maxRounds`, Orka stops a pull request that keeps failing revie
 
 A review attempt that fails (the review Task failed or was cancelled, or its result was missing or malformed) is retried with backoff instead of on the next inventory poll. While a head is backing off it is skipped with reason `review_backoff` and readiness stays pending with the time of the next attempt. The first retry waits `spec.review.failedAttemptBackoff` (default `1m`); each further failure doubles the wait up to `spec.review.maxFailedAttemptBackoff` (default `1h`), with up to 25% jitter that stays within the cap. The backoff sets when a retry becomes due; the retry itself runs on the first inventory poll or repository event after that, so a monitor that only polls every 30 minutes retries on that schedule. After `spec.review.maxFailedAttempts` (default `3`) failures in a row on one head, Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. Orka counts the failures from the head's stored review records: any other review result on the head ends the run of failures, a `review` command on the pull request starts the count again, and a new head starts with no failures.
 
-With `spec.review.trigger: open`, Orka reviews each pull request once; later heads are reviewed only on a `review` command. `staleReviewTTL` still applies to the reviewed head, so an unchanged head is reviewed again once its review is older than the TTL; leave the TTL unset for strictly one review per pull request. Pull requests that automatic repair may fix are still reviewed on every push, because each pushed fix needs a review.
+With `spec.review.trigger: open`, Orka reviews each pull request once; later heads are reviewed only on a `review` command or, with [`review.requesters`](#limit-who-can-request-reviews) set, when an admitted account adds a review label again. `staleReviewTTL` still applies to the reviewed head, so an unchanged head is reviewed again once its review is older than the TTL; leave the TTL unset for strictly one review per pull request. Pull requests that automatic repair may fix are still reviewed on every push, because each pushed fix needs a review.
 
 ### Review metrics
 
@@ -367,7 +391,8 @@ orka monitor issues list orka-main --namespace orka-system
 
 Label commands — `orka:implement` to start the workflow and `orka:pause` to hold an item —
 are covered in [Issue-to-PR automation](issue-to-pr-automation.md#start-from-a-github-label).
-Maintainers can start the same issue intents with a comment such as `/orka plan`; see
+Maintainers can start the same issue intents with a comment such as `/orka plan`, or ask a
+read-only question about an issue or pull request with `/orka ask`; see
 [Start from a comment](issue-to-pr-automation.md#start-from-a-comment).
 Guard labels from `spec.policy.protectedLabels` and `spec.policy.pauseLabels` record blocked
 commands and do not queue work.

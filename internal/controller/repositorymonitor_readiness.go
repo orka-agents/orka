@@ -129,7 +129,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorUnreadyReviewDescription(
 	if envFailed {
 		return repositoryMonitorReadinessValidationEnvFailed, nil
 	}
-	return "Review did not establish readiness.", nil
+	return repositoryMonitorReviewOutcomeDescription(item.LastVerdict), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidationEnvironmentFailed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, headSHA string) (bool, error) {
@@ -150,27 +150,46 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidationEnvironme
 		strings.Contains(record.Summary, repositoryMonitorValidationEnvFailedSummary), nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorActiveNonAskWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, status string) (*store.WorkAction, error) {
+	cursor := ""
+	for {
+		actions, next, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Status: status, Limit: 50, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		for i := range actions {
+			if actions[i].DesiredAction != repositoryMonitorCommandIntentAsk {
+				return &actions[i], nil
+			}
+		}
+		if strings.TrimSpace(next) == "" || len(actions) == 0 {
+			return nil, nil
+		}
+		cursor = next
+	}
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReadyOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem) (string, string, error) {
-	if repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
-		return repositoryMonitorStatusFailure, "Automation is paused or blocked by repository policy.", nil
+	if label := repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels); label != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return repositoryMonitorStatusFailure, repositoryMonitorBlockedDescription(item, label), nil
 	}
 	if pr.Draft {
 		return repositoryMonitorStatusFailure, "The pull request is a draft.", nil
 	}
 	for _, phase := range store.RepositoryMonitorWorkActionActiveStatuses() {
-		actions, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA, Status: phase, Limit: 1})
+		action, err := r.repositoryMonitorActiveNonAskWorkAction(ctx, monitor, pr, phase)
 		if err != nil {
 			return "", "", err
 		}
-		if len(actions) > 0 {
-			return repositoryMonitorStatusPending, "Waiting for current-head workflow actions to finish.", nil
+		if action != nil {
+			return repositoryMonitorStatusPending, repositoryMonitorActiveActionDescription(*action), nil
 		}
 	}
 	if item.RepairState == repositoryMonitorRepairPhaseFailed {
 		return repositoryMonitorStatusFailure, "Repair did not complete successfully.", nil
 	}
 	if repositoryMonitorAutomergeRepairStateBlocks(item.RepairState) {
-		return repositoryMonitorStatusPending, "Repair is in progress.", nil
+		return repositoryMonitorStatusPending, repositoryMonitorRepairInProgressDescription(item.RepairState), nil
 	}
 	if state, description, err := r.repositoryMonitorNeedsChangesReadiness(ctx, monitor, pr, item); err != nil || state != "" {
 		return state, description, err
@@ -293,29 +312,31 @@ func repositoryMonitorPullRequestInScope(monitor *corev1alpha1.RepositoryMonitor
 	return pr.State == repositoryMonitorItemStateOpen && pr.BaseBranch == effectiveRepositoryMonitorBranch(monitor) && repositoryMonitorPullRequestReviewed(monitor.Spec, pr)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, currentItem *store.MonitorItem, peers []repositoryMonitorPullRequest, endpoint, token string) (string, string, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, currentItem *store.MonitorItem, peers []repositoryMonitorPullRequest, endpoint, token string) (string, string, bool, error) {
 	result, resultDescription, err := r.repositoryMonitorReadyOutcome(ctx, monitor, pr, currentItem)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
+	shared := false
 	for _, peer := range peers {
 		if peer.Number == pr.Number || peer.HeadSHA != pr.HeadSHA || !repositoryMonitorPullRequestInScope(monitor, peer) {
 			continue
 		}
 		peer, err = r.refreshRepositoryMonitorReadinessPullRequest(ctx, peer, endpoint, token)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		if peer.HeadSHA != pr.HeadSHA || !repositoryMonitorPullRequestInScope(monitor, peer) {
 			continue
 		}
+		shared = true
 		item, err := r.repositoryMonitorSharedHeadItem(ctx, monitor, peer)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		state, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, peer, item)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		if (state == repositoryMonitorStatusFailure && result != repositoryMonitorStatusFailure) ||
 			(result == repositoryMonitorStatusSuccess && state != repositoryMonitorStatusSuccess) ||
@@ -323,7 +344,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSharedHeadReadiness(ctx c
 			result, resultDescription = state, description
 		}
 	}
-	return result, resultDescription, nil
+	return result, resultDescription, shared, nil
 }
 
 func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorReadinessPullRequest(ctx context.Context, pr repositoryMonitorPullRequest, endpoint, token string) (repositoryMonitorPullRequest, error) {
@@ -411,11 +432,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorReadiness(ctx co
 			return err
 		}
 	}
-	state, description, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, endpoint, token)
+	state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, *pr, item, peers, endpoint, token)
 	if err != nil {
 		return err
 	}
-	if err := r.publishRepositoryMonitorReadinessStatus(ctx, monitor, mutation, endpoint, token, state, description); err != nil {
+	targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, pr.HeadSHA, shared)
+	if err != nil {
+		return err
+	}
+	if err := r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL); err != nil {
 		return err
 	}
 	want := repositoryMonitorAutomergeStatePending
@@ -477,11 +502,15 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDepartedHeadWith
 		if err != nil {
 			return err
 		}
-		state, description, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, endpoint, token)
+		state, description, shared, err := r.repositoryMonitorSharedHeadReadiness(ctx, monitor, peer, item, peers, endpoint, token)
 		if err != nil {
 			return err
 		}
-		return r.publishRepositoryMonitorReadinessStatus(ctx, monitor, mutation, endpoint, token, state, description)
+		targetURL, err := r.repositoryMonitorReadinessTargetURL(ctx, monitor, item, peer.HeadSHA, shared)
+		if err != nil {
+			return err
+		}
+		return r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, targetURL)
 	}
 	return r.revokeRepositoryMonitorReadiness(ctx, monitor, sha)
 }
@@ -551,7 +580,15 @@ func (r *RepositoryMonitorReconciler) ensureRepositoryMonitorReadinessStatus(ctx
 }
 
 func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatus(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, endpoint, token, state, description string) error {
-	digest := repositoryMonitorShortHash(state + "|" + description)
+	return r.publishRepositoryMonitorReadinessStatusWithTarget(ctx, monitor, mutation, endpoint, token, state, description, "")
+}
+
+func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatusWithTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, endpoint, token, state, description, targetURL string) error {
+	identity := state + "|" + description
+	if targetURL != "" {
+		identity += "|" + targetURL
+	}
+	digest := repositoryMonitorShortHash(identity)
 	if mutation.Status == repositoryMonitorRunPhaseSucceeded && mutation.RequestDigest == digest {
 		return nil
 	}
@@ -559,7 +596,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReadinessStatus(ct
 	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
 		return err
 	}
-	payload := repositoryMonitorCommitStatus{Context: repositoryMonitorReadinessContext(monitor), State: state, Description: description}
+	payload := repositoryMonitorCommitStatus{Context: repositoryMonitorReadinessContext(monitor), State: state, Description: repositoryMonitorReadinessDescription(description), TargetURL: targetURL}
 	result, err := r.writeRepositoryMonitorCommitStatus(ctx, endpoint+"/statuses/"+url.PathEscape(mutation.TargetSHA), token, payload)
 	if err != nil {
 		return err
