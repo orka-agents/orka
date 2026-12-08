@@ -695,6 +695,13 @@ func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (Verifica
 		}, true
 	}
 	if !succeeded {
+		if !s.sawFail && (s.sawExecutedPkg || s.sawNoTests || s.sawVerboseSkip) {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassSetupFailed,
+				ValidAssertionProof: false,
+				Message:             "go test exited non-zero without recording a failing test assertion",
+			}, true
+		}
 		return VerificationExitAssessment{}, false
 	}
 	if s.sawFail {

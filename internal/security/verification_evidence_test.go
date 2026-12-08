@@ -754,6 +754,16 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "plain go test passing output followed by failing helper exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./... && false",
+				ExitCode: intPtr(1),
+				Stdout:   "ok  \texample.com/smoke\t0.010s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",
 			input: VerificationExitInput{
 				Command:  "pytest tests/test_ok.py && false",
