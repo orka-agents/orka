@@ -95,6 +95,12 @@ func TestVerificationProfileRejectsMismatchedHarness(t *testing.T) {
 			t.Fatalf("expected mismatched harness %q for go test command to be rejected", harness)
 		}
 	}
+	multiHarness := goProfile
+	multiHarness.Name = "multi-harness"
+	multiHarness.Command = "pytest -q; go test -json -mod=vendor ./..."
+	if _, err := NewVerificationProfileCatalog([]VerificationProfile{multiHarness}); err == nil {
+		t.Fatal("expected multi-harness profile command to be rejected")
+	}
 }
 
 func TestDetectVerificationProfileInSubPath(t *testing.T) {

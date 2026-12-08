@@ -178,7 +178,7 @@ func normalizeVerificationProfile(entry VerificationProfile) (VerificationProfil
 	if entry.Command == "" {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q command is required", entry.Name)
 	}
-	if inferred := inferVerificationHarnessesFromCommand(entry.Command); len(inferred) > 0 && !slices.Contains(inferred, entry.Harness) {
+	if inferred := inferVerificationHarnessesFromCommand(entry.Command); len(inferred) > 1 || (len(inferred) == 1 && inferred[0] != entry.Harness) {
 		return VerificationProfile{}, fmt.Errorf("verification profile %q harness %q does not match detected command harness %q", entry.Name, entry.Harness, strings.Join(inferred, ","))
 	}
 	if entry.Platform == "" {
