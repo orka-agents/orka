@@ -1214,27 +1214,88 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 	}
 	parts, ops := splitShellCommandSegmentsWithOps(command)
 	found := false
+	negatedGroupDepth := 0
 	for i, seg := range parts {
+		if shellSegmentStartsNegatedGroup(seg) {
+			negatedGroupDepth++
+		}
 		isTarget := false
 		if inner, ok := extractWrappedShellCommand(seg); ok {
 			isTarget = compoundHarnessDeterminesExitCodeDepth(inner, harness, depth+1)
 		} else {
 			isTarget = inferVerificationHarnessFromSimpleCommand(seg) == harness
 		}
-		if !isTarget {
-			continue
-		}
-		if shellSegmentHasLeadingNegation(seg) {
-			return false
-		}
-		found = true
-		for j := i; j < len(ops); j++ {
-			if ops[j] != "&&" {
+		if isTarget {
+			if negatedGroupDepth > 0 || shellSegmentHasLeadingNegation(seg) {
 				return false
+			}
+			found = true
+			for j := i; j < len(ops); j++ {
+				if ops[j] != "&&" {
+					return false
+				}
+			}
+		}
+		if negatedGroupDepth > 0 {
+			negatedGroupDepth -= countShellGroupClosers(seg)
+			if negatedGroupDepth < 0 {
+				negatedGroupDepth = 0
 			}
 		}
 	}
 	return found
+}
+
+func shellSegmentStartsNegatedGroup(segment string) bool {
+	sawNegation := false
+	for _, field := range splitShellTokens(strings.TrimSpace(segment)) {
+		if field == "!" {
+			sawNegation = true
+			continue
+		}
+		if strings.HasPrefix(field, "!(") || strings.HasPrefix(field, "!{") {
+			return true
+		}
+		if sawNegation {
+			return strings.HasPrefix(field, "(") || strings.HasPrefix(field, "{")
+		}
+		if isShellCommandPrefixToken(field) {
+			continue
+		}
+		return false
+	}
+	return false
+}
+
+func countShellGroupClosers(segment string) int {
+	closers := 0
+	var quote byte
+	escaped := false
+	for i := 0; i < len(segment); i++ {
+		ch := segment[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		if ch == ')' || ch == '}' {
+			closers++
+		}
+	}
+	return closers
 }
 
 func isShellCommandPrefixToken(tok string) bool {
@@ -1682,6 +1743,9 @@ func (s *cargoTestScanState) observeOutsideFailureSectionLine(trimmed string) {
 			s.buildFailed = true
 		} else if isCargoDocTestSetupFailureLine(trimmed) {
 			s.setupFailed = true
+		} else if isCargoUnexpectedProcessExitLine(trimmed) {
+			s.sawUnexpectedProcessExit = true
+			s.activeSuiteRunning = false
 		}
 		return
 	}
@@ -1785,6 +1849,9 @@ func classifyCargoTestOutput(command, stdout string, succeeded bool, exitCode *i
 			}, true
 		}
 		validProof := !succeeded && exitCode != nil && *exitCode == verificationCargoTestExitCode
+		if validProof && countCargoTestInvocations(command) > 0 && !compoundHarnessDeterminesExitCode(command, PoCHarnessCargoTest) {
+			validProof = false
+		}
 		return VerificationExitAssessment{
 			Classification:      VerificationFailureClassAssertionFailed,
 			ValidAssertionProof: validProof,

@@ -1580,6 +1580,50 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
+		{
+			name: "single-harness cargo semicolon helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline; exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "single-harness negated cargo && helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "! cargo test --offline && exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "compound negated subshell group cargo failure before && helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "! ( pytest -q && cargo test --offline ) && exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "1 passed in 0.05s\nrunning 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "cargo no-fail-fast target crash before summary followed by assertion failure is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline --no-fail-fast",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\nerror: test failed, to rerun pass `--test crash`\nCaused by:\n  process didn't exit successfully: `target/debug/deps/crash-123` (signal: 11, SIGSEGV)\nrunning 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\nerror: 2 targets failed:\n    `--test crash`\n    `--lib`\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
 	}
 
 	for _, tc := range cases {
