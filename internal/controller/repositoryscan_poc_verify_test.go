@@ -1295,4 +1295,23 @@ func TestEvaluateControllerPoCVerificationCargoTestLifecycle(t *testing.T) {
 			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_failed for zero-test control", pending, ver, err)
 		}
 	})
+
+	t.Run("cargo control command without available result maps to poc_skipped", func(t *testing.T) {
+		controlCmd := "cargo test --offline -- --exact auth::tests::allows_admin"
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+		pocTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseFailed, 101, "Error", "cargo test --offline auth::tests::rejects_guest", pocVerifyPhasePoC)
+		ctrlTask := buildPoCTask(k8sClient, corev1alpha1.TaskPhaseSucceeded, 0, "Completed", controlCmd, pocVerifyPhaseControl)
+		ctrlTask.Status.ResultRef = nil
+		if err := k8sClient.Update(ctx, ctrlTask); err != nil {
+			t.Fatal(err)
+		}
+		resStore := &stubPoCResultStore{results: map[string][]byte{
+			pocTask.Name: []byte("running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+		}}
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: resStore}
+		pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, baseArtifact(controlCmd))
+		if err != nil || pending || ver == nil || ver.Status != pocVerifyStatusSkipped {
+			t.Fatalf("got (pending=%v, ver=%#v, err=%v), want poc_skipped when control output is unavailable", pending, ver, err)
+		}
+	})
 }
