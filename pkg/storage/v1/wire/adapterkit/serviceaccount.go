@@ -124,6 +124,7 @@ func inClusterServer() (string, error) {
 const (
 	tokenReviewTimeout          = 5 * time.Second
 	tokenReviewCacheSize        = 1024
+	maxPendingTokenReviews      = 64
 	maxPresentedTokenBytes      = 16 << 10
 	maxTokenReviewResponseBytes = 1 << 20
 	tokenReviewPath             = "/apis/authentication.k8s.io/v1/tokenreviews"
@@ -157,15 +158,16 @@ func (e *tokenRefusal) Unwrap() error {
 }
 
 type tokenReviewer struct {
-	config    ServiceAccountTokens
-	server    string
-	caFile    string
-	tokenFile string
-	metrics   *metrics
-	logger    *slog.Logger
-	now       func() time.Time
-	timeout   time.Duration
-	cacheSize int
+	config     ServiceAccountTokens
+	server     string
+	caFile     string
+	tokenFile  string
+	metrics    *metrics
+	logger     *slog.Logger
+	now        func() time.Time
+	timeout    time.Duration
+	cacheSize  int
+	maxPending int
 
 	client atomic.Pointer[http.Client]
 
@@ -199,7 +201,8 @@ func newTokenReviewer(config ServiceAccountTokens, api kubernetesAPI, metrics *m
 	r := &tokenReviewer{
 		config: config, server: strings.TrimSuffix(server, "/"), caFile: api.caFile, tokenFile: api.tokenFile,
 		metrics: metrics, logger: logger, now: time.Now, timeout: tokenReviewTimeout, cacheSize: tokenReviewCacheSize,
-		cache: map[[sha256.Size]byte]cachedReview{}, pending: map[[sha256.Size]byte]*pendingReview{},
+		maxPending: maxPendingTokenReviews,
+		cache:      map[[sha256.Size]byte]cachedReview{}, pending: map[[sha256.Size]byte]*pendingReview{},
 	}
 	if _, err := r.adapterToken(); err != nil {
 		return nil, err
@@ -267,6 +270,11 @@ func (r *tokenReviewer) authenticate(ctx context.Context, header metadata.MD) er
 	}
 	review, ok := r.pending[key]
 	if !ok {
+		if len(r.pending) >= r.maxPending {
+			r.mu.Unlock()
+			r.metrics.tokenRefused(refusedUnavailable)
+			return &tokenRefusal{reason: refusedUnavailable, detail: "too many tokens are already under review"}
+		}
 		review = &pendingReview{done: make(chan struct{})}
 		r.pending[key] = review
 		go r.run(key, token, review)

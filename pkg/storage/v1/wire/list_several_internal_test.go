@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -114,4 +115,30 @@ func TestSeveralListsSplitAndJoin(t *testing.T) {
 	fillList(seconds, paths[1], "second", 1, 0)
 	require.ErrorIs(t, appendListParts(without, seconds, paths), errListFraming,
 		"a part of a list whose record the first message left out is refused")
+}
+
+func TestSeveralListsRefuseAReturnToAnEarlierList(t *testing.T) {
+	desc := severalLists(t)
+	paths := listPathsOf(desc)
+	receive := func(first protoreflect.Message, later ...protoreflect.Message) error {
+		return receiveList(nil, first.Interface(), paths, 1+len(later), nil, func(part proto.Message) error {
+			if len(later) == 0 {
+				return io.EOF
+			}
+			proto.Merge(part, later[0].Interface())
+			later = later[1:]
+			return nil
+		})
+	}
+	message := func(list int, name string) protoreflect.Message {
+		message := dynamicpb.NewMessage(desc)
+		fillList(message, paths[list], name, 1, 0)
+		return message
+	}
+
+	require.NoError(t, receive(message(0, "first"), message(1, "second")), "lists cross in field order")
+	require.ErrorIs(t, receive(message(1, "second"), message(0, "first")), errListFraming,
+		"a part that returns to a list the first message passed is refused")
+	require.ErrorIs(t, receive(message(0, "first"), message(2, "extra"), message(1, "second")), errListFraming,
+		"a part that returns to a list a later message passed is refused")
 }
