@@ -1243,6 +1243,27 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "cargo empty target before false and pytest in compound command does not grant assertion proof",
+			input: VerificationExitInput{
+				Command:  "cargo test --offline && false && pytest -q",
+				ExitCode: intPtr(1),
+				Stdout:   "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "cargo wrapped passing suite followed by manifest parse error is setup_failed",
+			input: VerificationExitInput{
+				Command:   "cargo test --offline -p good; cargo test --offline -p broken || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "running 1 test\ntest ok_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: failed to parse manifest at `/workspace/broken/Cargo.toml`\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "cargo test failed summary with exit 143 is timeout not assertion proof",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,

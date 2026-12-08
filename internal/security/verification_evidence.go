@@ -1660,6 +1660,7 @@ func isCargoBuildFailureLine(trimmed string) bool {
 
 func isCargoSetupFailureLine(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "Couldn't run the test:") ||
+		strings.HasPrefix(trimmed, "error: failed to parse manifest at ") ||
 		strings.HasPrefix(trimmed, "error: no bin target named") ||
 		strings.HasPrefix(trimmed, "error: no test target named") ||
 		strings.HasPrefix(trimmed, "error: no bench target named") ||
