@@ -1118,7 +1118,7 @@ func extractWrappedShellCommand(segment string) (string, bool) {
 	idx := 0
 	for idx < len(tokens) {
 		tok := tokens[idx]
-		if tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
+		if isShellCommandPrefixToken(tok) {
 			idx++
 			continue
 		}
@@ -1224,6 +1224,9 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 		if !isTarget {
 			continue
 		}
+		if shellSegmentHasLeadingNegation(seg) {
+			return false
+		}
 		found = true
 		for j := i; j < len(ops); j++ {
 			if ops[j] != "&&" {
@@ -1232,6 +1235,28 @@ func compoundHarnessDeterminesExitCodeDepth(command, harness string, depth int) 
 		}
 	}
 	return found
+}
+
+func isShellCommandPrefixToken(tok string) bool {
+	return tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok)
+}
+
+func shellSegmentHasLeadingNegation(segment string) bool {
+	for _, field := range splitShellTokens(strings.TrimSpace(segment)) {
+		tok := strings.TrimLeft(field, "({")
+		tok = strings.TrimRight(tok, ")}")
+		if tok == "" {
+			continue
+		}
+		if tok == "!" {
+			return true
+		}
+		if isShellCommandPrefixToken(tok) {
+			continue
+		}
+		return false
+	}
+	return false
 }
 
 func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
@@ -1305,11 +1330,7 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 			continue
 		}
 		fields[idx] = tok
-		if tok == "env" || tok == "exec" || tok == "time" || tok == "!" {
-			idx++
-			continue
-		}
-		if isEnvAssignmentToken(tok) {
+		if isShellCommandPrefixToken(tok) || tok == "!" {
 			idx++
 			continue
 		}

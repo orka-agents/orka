@@ -1569,6 +1569,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: true,
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
+		{
+			name: "compound negated cargo failure before && helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Command:  "! cargo test --offline && pytest -q && exit 101",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n1 passed in 0.05s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
 	}
 
 	for _, tc := range cases {
