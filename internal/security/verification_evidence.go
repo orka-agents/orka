@@ -1283,13 +1283,24 @@ func skipEnvWrapperArgs(fields []string, idx int) int {
 }
 
 func commandHasNonShortCircuitShellOperators(command string) bool {
-	if commandHasUnquotedShellGroupOrNegation(command) {
+	return commandHasNonShortCircuitShellOperatorsDepth(command, 0)
+}
+
+func commandHasNonShortCircuitShellOperatorsDepth(command string, depth int) bool {
+	if depth > 2 || commandHasUnquotedShellGroupOrNegation(command) {
 		return true
 	}
-	_, ops := splitShellCommandSegmentsWithOps(command)
+	parts, ops := splitShellCommandSegmentsWithOps(command)
 	for _, op := range ops {
 		if op != "&&" {
 			return true
+		}
+	}
+	for _, seg := range parts {
+		if inner, ok := extractWrappedShellCommand(seg); ok {
+			if commandHasNonShortCircuitShellOperatorsDepth(inner, depth+1) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1368,11 +1379,26 @@ func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
 			cur.Reset()
 			continue
 		}
-		if ch == '&' || ch == '|' {
+		if ch == '&' {
+			if isShellRedirectionAmpersand(command, i) {
+				cur.WriteByte(ch)
+				continue
+			}
 			segments = append(segments, cur.String())
-			op := string(ch)
-			if i+1 < len(command) && command[i+1] == ch {
-				op += string(ch)
+			op := "&"
+			if i+1 < len(command) && command[i+1] == '&' {
+				op = "&&"
+				i++
+			}
+			ops = append(ops, op)
+			cur.Reset()
+			continue
+		}
+		if ch == '|' {
+			segments = append(segments, cur.String())
+			op := "|"
+			if i+1 < len(command) && command[i+1] == '|' {
+				op = "||"
 				i++
 			}
 			ops = append(ops, op)
@@ -1390,6 +1416,16 @@ func splitShellCommandSegmentsWithOps(command string) ([]string, []string) {
 func splitShellCommandSegments(command string) []string {
 	segments, _ := splitShellCommandSegmentsWithOps(command)
 	return segments
+}
+
+func isShellRedirectionAmpersand(command string, idx int) bool {
+	if idx > 0 && (command[idx-1] == '>' || command[idx-1] == '<') {
+		return true
+	}
+	if idx+1 < len(command) && command[idx+1] == '>' && (idx == 0 || command[idx-1] != '&') {
+		return true
+	}
+	return false
 }
 
 func inferVerificationHarnessFromSimpleCommand(segment string) string {

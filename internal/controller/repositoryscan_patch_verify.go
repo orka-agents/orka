@@ -381,7 +381,7 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		plans = append(plans, step)
 	}
-	if pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
+	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
@@ -395,6 +395,9 @@ func effectivePatchVerificationPlansWithCatalog(
 		duplicate := false
 		for i := range plans {
 			if plans[i].image == img && plans[i].command == pocCmd {
+				if plans[i].harness == "" {
+					plans[i].harness = pocHarness
+				}
 				plans[i].requireFailBeforePass = true
 				plans[i].fromPoC = true
 				plans[i].controlCommand = controlCmd
@@ -410,6 +413,7 @@ func effectivePatchVerificationPlansWithCatalog(
 				depResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
 			}
 			plans = append(plans, patchVerificationStep{
+				harness:               pocHarness,
 				image:                 img,
 				command:               pocCmd,
 				controlCommand:        controlCmd,

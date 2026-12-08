@@ -1126,4 +1126,62 @@ func TestBasePhaseTriggeredAssertionPreservesShellPoCExpectedExitCode(t *testing
 	if !triggered {
 		t.Fatal("expected shell PoC with expected exit code 42 to remain accepted when plan.harness is empty")
 	}
+
+	cargoShellScan := scan.DeepCopy()
+	cargoShellScan.Spec.PoCExecution = &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image:            testPatchVerificationImage,
+		AllowedHarnesses: []string{security.PoCHarnessShell},
+	}
+	validationJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessShell,
+			Command:          "cargo test --offline || exit 42",
+			ControlCommand:   "cargo test --offline -- --exact benign_control",
+			ExpectedExitCode: 42,
+		},
+		PoCVerification: &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusVerified,
+			Harness:      security.PoCHarnessShell,
+			PolicyDigest: pocExecutionPolicyDigest(cargoShellScan),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cargoShellFinding := &store.Finding{ID: "fnd-cargo-shell", ScanRunID: "run-shell", ValidationJSON: string(validationJSON)}
+	plans, problem := effectivePatchVerificationPlans(cargoShellScan, cargoShellFinding)
+	if problem != "" || len(plans) != 1 {
+		t.Fatalf("effectivePatchVerificationPlans() = (plans=%#v, problem=%q), want 1 shell plan", plans, problem)
+	}
+	if plans[0].harness != security.PoCHarnessShell {
+		t.Fatalf("plan.harness = %q, want %q", plans[0].harness, security.PoCHarnessShell)
+	}
+	cargoShellTask := buildDesiredPatchVerifyTask(cargoShellScan, patchTask, cargoShellFinding, patchVerifyPhaseBase, baseSHA, plans[0].image, plans[0].command, plans[0].timeout, false)
+	cargoShellTask.UID = types.UID("uid-base-cargo-shell")
+	cargoShellTask.Status = corev1alpha1.TaskStatus{
+		Phase:   corev1alpha1.TaskPhaseFailed,
+		JobName: cargoShellTask.Name + "-job",
+		JobUID:  "job-uid-base-cargo-shell",
+	}
+	k8sClient2 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cargoShellScan, cargoShellTask).Build()
+	createAttestedPoCVerifyJobAndPod(t, k8sClient2, cargoShellTask, testPoCVerifyPodSpec(cargoShellTask), cargoShellTask.Name+"-pod", 42, "Error")
+	reconciler2 := &RepositoryScanReconciler{Client: k8sClient2, APIReader: k8sClient2, Scheme: scheme}
+	exit42 := 42
+	cargoShellAssessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+		Harness:  plans[0].harness,
+		Command:  plans[0].command,
+		ExitCode: &exit42,
+		Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+	})
+	triggered, err = reconciler2.basePhaseTriggeredAssertion(ctx, cargoShellTask, plans[0], cargoShellAssessment)
+	if err != nil {
+		t.Fatalf("basePhaseTriggeredAssertion(cargo shell) error = %v", err)
+	}
+	if !triggered {
+		t.Fatalf("expected harness=sh PoC with cargo test || exit 42 to remain accepted, assessment=%+v", cargoShellAssessment)
+	}
 }

@@ -1661,6 +1661,30 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantIdentity:       "auth::tests::rejects_guest",
 		},
 		{
+			name: "declared cargo-test sh -c wrapper with semicolon helper exit 101 is not valid assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "sh -c './ci/run-cargo-tests.sh; exit 101'",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
+			name: "cargo test with 2>&1 redirection preserves valid assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessCargoTest,
+				Command:  "cargo test --offline 2>&1",
+				ExitCode: intPtr(101),
+				Stdout:   "running 1 test\ntest auth::tests::rejects_guest ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "auth::tests::rejects_guest",
+		},
+		{
 			name: "cargo no-fail-fast target crash before summary followed by assertion failure is setup_failed",
 			input: VerificationExitInput{
 				Harness:  PoCHarnessCargoTest,

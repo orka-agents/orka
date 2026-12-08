@@ -57,52 +57,53 @@ func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev
 	}
 }
 
-func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (command, controlCommand string, expectedExitCode int, problem string, ok bool) {
+func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (harness, command, controlCommand string, expectedExitCode int, problem string, ok bool) {
 	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	var artifact security.ValidationArtifact
 	if err := json.Unmarshal([]byte(finding.ValidationJSON), &artifact); err != nil {
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	if artifact.PoC == nil {
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	if artifact.PoCVerification == nil {
 		if scan != nil && scan.Spec.PoCExecution != nil {
-			return "", "", 0, "finding PoC has not been controller-verified under spec.pocExecution; re-validate finding before patching", false
+			return "", "", "", 0, "finding PoC has not been controller-verified under spec.pocExecution; re-validate finding before patching", false
 		}
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	if status := strings.TrimSpace(artifact.PoCVerification.Status); status != pocVerifyStatusVerified {
 		if scan != nil && scan.Spec.PoCExecution != nil {
-			return "", "", 0, fmt.Sprintf("finding PoC verification status is %q (requires %q under spec.pocExecution); re-validate finding before patching", status, pocVerifyStatusVerified), false
+			return "", "", "", 0, fmt.Sprintf("finding PoC verification status is %q (requires %q under spec.pocExecution); re-validate finding before patching", status, pocVerifyStatusVerified), false
 		}
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	cmd := strings.TrimSpace(artifact.PoC.Command)
 	if cmd == "" {
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	controlCmd := strings.TrimSpace(artifact.PoC.ControlCommand)
 	if scan == nil || scan.Spec.PoCExecution == nil {
-		return "", "", 0, "", false
+		return "", "", "", 0, "", false
 	}
 	if !pocHarnessAllowed(scan.Spec.PoCExecution, artifact.PoC.Harness) {
-		return "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
+		return "", "", "", 0, fmt.Sprintf("finding PoC harness %q is no longer permitted by spec.pocExecution.allowedHarnesses; re-validate finding before patching", artifact.PoC.Harness), false
 	}
 	if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
-		return "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
+		return "", "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
 	}
 	currentDigest := pocExecutionPolicyDigest(scan)
 	if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
-		return "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
+		return "", "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
 	}
 	expectedExitCode = artifact.PoC.ExpectedExitCode
-	if strings.EqualFold(strings.TrimSpace(artifact.PoC.Harness), security.PoCHarnessPytest) && expectedExitCode <= 0 {
+	normalizedHarness := strings.ToLower(strings.TrimSpace(artifact.PoC.Harness))
+	if normalizedHarness == security.PoCHarnessPytest && expectedExitCode <= 0 {
 		expectedExitCode = 1
 	}
-	return cmd, controlCmd, expectedExitCode, "", true
+	return normalizedHarness, cmd, controlCmd, expectedExitCode, "", true
 }
 
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
