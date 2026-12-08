@@ -330,6 +330,17 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
+			name: "plain go test compile failure exiting 1 is build_failed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "# example.com/app/pkg/auth [example.com/app/pkg/auth.test]\npkg/auth/auth_test.go:12:2: undefined: missingSymbol\nFAIL\texample.com/app/pkg/auth [build failed]\nFAIL\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
 			name: "plain go test verbose failure piped through tee is rejected",
 			input: VerificationExitInput{
 				Command:   "go test -v ./... | tee test.log",

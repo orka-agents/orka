@@ -472,17 +472,18 @@ func classifyGoTestJSONOutput(stdout string, succeeded bool, exitCode *int) (Ver
 }
 
 func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	if !succeeded {
-		return VerificationExitAssessment{}, false
-	}
 	sawNoTests := false
 	sawExecutedPkg := false
 	sawVerbosePass := false
 	sawVerboseSkip := false
 	sawFail := false
 	sawBuildFail := false
+	sawMissingDeps := false
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if !succeeded && looksLikeMissingDependencies(trimmed) {
+			sawMissingDeps = true
+		}
 		if strings.HasPrefix(trimmed, "FAIL\t") || strings.HasPrefix(trimmed, "FAIL ") {
 			if strings.Contains(trimmed, "[build failed]") || strings.Contains(trimmed, "[setup failed]") {
 				sawBuildFail = true
@@ -512,11 +513,24 @@ func classifyPlainGoTestOutput(stdout string, succeeded bool) (VerificationExitA
 			sawExecutedPkg = true
 		}
 	}
+	if !succeeded && sawMissingDeps {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "go test could not resolve dependencies in the offline environment",
+		}, true
+	}
 	if sawBuildFail {
+		msg := "go test failed during build or setup before test assertions ran"
+		if succeeded {
+			msg = "go test reported build or setup failure despite a zero exit status"
+		}
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassBuildFailed,
-			Message:        "go test reported build or setup failure despite a zero exit status",
+			Message:        msg,
 		}, true
+	}
+	if !succeeded {
+		return VerificationExitAssessment{}, false
 	}
 	if sawFail {
 		return VerificationExitAssessment{
