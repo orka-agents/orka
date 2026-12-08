@@ -203,7 +203,7 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 		info, err = s.artifacts.Describe(ctx)
 	}
 	if err != nil {
-		s.expire(seq)
+		s.expireUnlessEnded(ctx, seq, err)
 		return storagev1.ProviderInfo{}, seq, err
 	}
 	if info.DatasetID == "" {
@@ -255,6 +255,12 @@ func (s *Server) expire(seq uint64) {
 	}
 	s.published = seq
 	s.described.Store(nil)
+}
+
+func (s *Server) expireUnlessEnded(ctx context.Context, seq uint64, err error) {
+	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+		s.expire(seq)
+	}
 }
 
 func (s *Server) failedSince(seq uint64) bool {
