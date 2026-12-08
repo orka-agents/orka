@@ -1290,14 +1290,33 @@ func inferVerificationHarnessFromSimpleCommand(segment string) string {
 		return PoCHarnessPytest
 	}
 	if cmd == "cargo" {
-		subIdx := 1
-		if subIdx < len(fields) && strings.HasPrefix(fields[subIdx], "+") {
-			subIdx++
-		}
-		if subIdx < len(fields) && fields[subIdx] == "test" {
+		if cargoSubcommand(fields[1:]) == "test" {
 			return PoCHarnessCargoTest
 		}
 		return ""
+	}
+	return ""
+}
+
+func cargoSubcommand(args []string) string {
+	idx := 0
+	if idx < len(args) && strings.HasPrefix(args[idx], "+") {
+		idx++
+	}
+	for idx < len(args) {
+		tok := args[idx]
+		if tok == "--" {
+			return ""
+		}
+		if !strings.HasPrefix(tok, "-") {
+			return tok
+		}
+		switch tok {
+		case "-C", "--config", "--color", "-Z":
+			idx += 2
+			continue
+		}
+		idx++
 	}
 	return ""
 }
@@ -1636,7 +1655,7 @@ func isCargoDiagnosticLine(trimmed string) bool {
 func isCargoBuildFailureLine(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "error: could not compile") ||
 		strings.HasPrefix(trimmed, "error: failed to run custom build command for") ||
-		trimmed == "Couldn't compile the test."
+		strings.HasPrefix(trimmed, "Couldn't compile the test.")
 }
 
 func isCargoSetupFailureLine(trimmed string) bool {
