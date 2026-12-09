@@ -17,6 +17,7 @@ import (
 )
 
 func TestPrepareTaskSessionSkipsBootstrapForLiveRuntimeSessionReuse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "live-reuse.db"))
 	defer closeStore()
@@ -62,6 +63,7 @@ func TestPrepareTaskSessionSkipsBootstrapForLiveRuntimeSessionReuse(t *testing.T
 }
 
 func TestPrepareTaskSessionRetainsBootstrapWhenRuntimeSessionRecreationIsRequired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "recreate.db"))
 	defer closeStore()
@@ -112,6 +114,7 @@ func TestPrepareTaskSessionRetainsBootstrapWhenRuntimeSessionRecreationIsRequire
 }
 
 func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "durable-floor.db"))
 	defer closeStore()
@@ -162,6 +165,7 @@ func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBi
 }
 
 func TestPrepareTaskSessionAdvancesPastDurableSessionGenerationWithoutCachedBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	baseStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "durable-session-floor.db"))
 	defer closeStore()

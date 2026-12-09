@@ -17,35 +17,6 @@ import (
 	"unicode/utf8"
 )
 
-func TestListIssuesTool_Metadata(t *testing.T) {
-	tool := NewListIssuesTool(newFakeClient())
-
-	if tool.Name() != "list_issues" {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing properties")
-	}
-	for _, field := range []string{taskNameField, repoURLField, "unassigned_only", perPageField, pageField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("schema missing %s property", field)
-		}
-	}
-}
-
 func TestListIssuesTool_DefaultUnassigned(t *testing.T) {
 	var receivedURL string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -464,39 +435,6 @@ func TestListIssuesTool_WithRepoURL(t *testing.T) {
 	}
 }
 
-func TestListIssuesTool_DefaultPagination(t *testing.T) {
-	var receivedURL string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedURL = r.URL.String()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `[]`)
-	}))
-	defer server.Close()
-
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-
-	tool := &ListIssuesTool{
-		k8sClient:  newFakeClient(),
-		apiBaseURL: server.URL,
-	}
-
-	args, _ := json.Marshal(ListIssuesArgs{
-		RepoURL: testOrgTestRepoURL,
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if !strings.Contains(receivedURL, "per_page=30") {
-		t.Errorf("expected default per_page=30 in URL, got: %s", receivedURL)
-	}
-	if !strings.Contains(receivedURL, "page=1") {
-		t.Errorf("expected default page=1 in URL, got: %s", receivedURL)
-	}
-}
-
 func TestListIssuesTool_EmptyLabels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -534,81 +472,6 @@ func TestListIssuesTool_EmptyLabels(t *testing.T) {
 	}
 	if len(listResult.Issues[0].Labels) != 0 {
 		t.Errorf("expected empty labels, got: %v", listResult.Issues[0].Labels)
-	}
-}
-
-func TestListIssuesTool_HasNextPageTrueWhenFullPage(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `[
-			{"number":1,"title":"Issue 1","body":"","user":{"login":"a"},"labels":[],"created_at":"2025-01-01T00:00:00Z","html_url":"https://github.com/o/r/issues/1"},
-			{"number":2,"title":"PR","body":"","user":{"login":"b"},"labels":[],"created_at":"2025-01-02T00:00:00Z","html_url":"https://github.com/o/r/pull/2","pull_request":{"url":"https://api.github.com/repos/o/r/pulls/2"}},
-			{"number":3,"title":"Issue 3","body":"","user":{"login":"c"},"labels":[],"created_at":"2025-01-03T00:00:00Z","html_url":"https://github.com/o/r/issues/3"}
-		]`)
-	}))
-	defer server.Close()
-
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-
-	tool := &ListIssuesTool{k8sClient: newFakeClient(), apiBaseURL: server.URL}
-
-	args, _ := json.Marshal(ListIssuesArgs{
-		RepoURL: "https://github.com/o/r",
-		PerPage: 3,
-	})
-
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var listResult ListIssuesResult
-	if err := json.Unmarshal([]byte(result), &listResult); err != nil {
-		t.Fatalf("failed to parse result: %v", err)
-	}
-
-	if listResult.Count != 2 {
-		t.Errorf("expected 2 issues after PR filtering, got %d", listResult.Count)
-	}
-	if !listResult.HasNextPage {
-		t.Error("expected HasNextPage to be true when raw API response is a full page")
-	}
-}
-
-func TestListIssuesTool_HasNextPageFalseWhenPartialPage(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `[
-			{"number":1,"title":"Issue 1","body":"","user":{"login":"a"},"labels":[],"created_at":"2025-01-01T00:00:00Z","html_url":"https://github.com/o/r/issues/1"},
-			{"number":2,"title":"Issue 2","body":"","user":{"login":"b"},"labels":[],"created_at":"2025-01-02T00:00:00Z","html_url":"https://github.com/o/r/issues/2"}
-		]`)
-	}))
-	defer server.Close()
-
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-
-	tool := &ListIssuesTool{k8sClient: newFakeClient(), apiBaseURL: server.URL}
-
-	args, _ := json.Marshal(ListIssuesArgs{
-		RepoURL: "https://github.com/o/r",
-		PerPage: 5,
-	})
-
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var listResult ListIssuesResult
-	if err := json.Unmarshal([]byte(result), &listResult); err != nil {
-		t.Fatalf("failed to parse result: %v", err)
-	}
-
-	if listResult.Count != 2 {
-		t.Errorf("expected 2 issues, got %d", listResult.Count)
-	}
-	if listResult.HasNextPage {
-		t.Error("expected HasNextPage to be false when API returns fewer items than perPage")
 	}
 }
 

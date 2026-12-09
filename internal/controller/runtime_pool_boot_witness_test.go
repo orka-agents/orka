@@ -114,6 +114,7 @@ func (f *nativePoolBootFixture) assertNoReceipt(t *testing.T, task *corev1alpha1
 }
 
 func TestRuntimePoolBootTerminationRetiresHistoricalTurns(t *testing.T) {
+	t.Parallel()
 	for _, crossNamespace := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cross_namespace_%t", crossNamespace), func(t *testing.T) {
 			f := newNativePoolBootFixture(t, crossNamespace)
@@ -174,6 +175,7 @@ func TestRuntimePoolBootTerminationRetiresHistoricalTurns(t *testing.T) {
 }
 
 func TestRuntimePoolBootNoAbsenceBasedOrRetroactiveProof(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "missing-old-native-turn")
@@ -204,6 +206,7 @@ func TestRuntimePoolBootNoAbsenceBasedOrRetroactiveProof(t *testing.T) {
 }
 
 func TestRuntimePoolBootExactContainerEvidence(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	w := f.witness(t)
@@ -267,6 +270,7 @@ func (s *failingNativePoolEffectStore) TransitionExternalEffect(ctx context.Cont
 }
 
 func TestRuntimePoolBootEnrollmentAndRetirementCrashReplay(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{runtimePoolBootWitnessKind, runtimePoolBootRetirementKind} {
 		t.Run(kind, func(t *testing.T) {
 			f := newNativePoolBootFixture(t, false)
@@ -310,6 +314,7 @@ func TestRuntimePoolBootEnrollmentAndRetirementCrashReplay(t *testing.T) {
 }
 
 func TestRuntimePoolBootPreparationLossBeforeRetentionCannotAdmit(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.r.Client = interceptor.NewClient(f.r.Client.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, delegate client.WithWatch, object client.Object, patch client.Patch, options ...client.PatchOption) error {
@@ -342,6 +347,7 @@ func TestRuntimePoolBootPreparationLossBeforeRetentionCannotAdmit(t *testing.T) 
 }
 
 func TestRuntimePoolBootLeadershipLossRetainsPodAndReceipts(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "stale-leader-turn")
@@ -367,6 +373,7 @@ func TestRuntimePoolBootLeadershipLossRetainsPodAndReceipts(t *testing.T) {
 }
 
 func TestRuntimePoolBootAdmissionRejectsProbeContainerRace(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.supervisor.afterProbe = func() {
 		pod := &corev1.Pod{}
@@ -389,6 +396,7 @@ func TestRuntimePoolBootAdmissionRejectsProbeContainerRace(t *testing.T) {
 }
 
 func TestRuntimePoolBootReadOnlyGateRejectsAuthorityDrift(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "native-proof-authority")
@@ -433,6 +441,7 @@ func TestRuntimePoolBootReadOnlyGateRejectsAuthorityDrift(t *testing.T) {
 }
 
 func TestRuntimePoolBootProviderWorkspacesRemainExcluded(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	pool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{}
 	r := &RuntimePoolReconciler{}
@@ -449,6 +458,7 @@ func runtimePoolBootTestRequest(pool *corev1alpha1.RuntimePool) ctrl.Request {
 }
 
 func TestRuntimePoolBootRetirementRunsDuringDeletionAndCleanupOnly(t *testing.T) {
+	t.Parallel()
 	for _, deletingPool := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deleting_pool_%t", deletingPool), func(t *testing.T) {
 			f := newNativePoolBootFixture(t, true)
@@ -490,6 +500,7 @@ func TestRuntimePoolBootRetirementRunsDuringDeletionAndCleanupOnly(t *testing.T)
 }
 
 func TestRuntimePoolBootAuthenticatedDrainRequiresExactQuiescence(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "drain-native-turn")
@@ -521,6 +532,7 @@ func TestRuntimePoolBootAuthenticatedDrainRequiresExactQuiescence(t *testing.T) 
 }
 
 func TestRuntimePoolBootMissingWitnessAndPostAdmissionEnrollmentStayClosed(t *testing.T) {
+	t.Parallel()
 	for _, admissionStarted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("admitted_%t", admissionStarted), func(t *testing.T) {
 			f := newNativePoolBootFixture(t, false)
@@ -552,6 +564,7 @@ func TestRuntimePoolBootMissingWitnessAndPostAdmissionEnrollmentStayClosed(t *te
 }
 
 func TestRuntimePoolBootReceiptAndFinalizerWriteFailuresAreReplayable(t *testing.T) {
+	t.Parallel()
 	for _, failReceipt := range []bool{false, true} {
 		t.Run(fmt.Sprintf("receipt_%t", failReceipt), func(t *testing.T) {
 			f := newNativePoolBootFixture(t, false)
@@ -598,6 +611,7 @@ func TestRuntimePoolBootReceiptAndFinalizerWriteFailuresAreReplayable(t *testing
 }
 
 func TestRuntimePoolBootCorruptRetirementProofCannotRelease(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.task(t, "corrupt-retirement")
@@ -627,6 +641,7 @@ func TestRuntimePoolBootCorruptRetirementProofCannotRelease(t *testing.T) {
 }
 
 func TestRuntimePoolBootChangedEnrollmentTopologyRejected(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*corev1.Pod){
 		"privileged": func(p *corev1.Pod) { p.Spec.Containers[0].SecurityContext.Privileged = new(true) },
 		"namespace escape": func(p *corev1.Pod) {
@@ -657,6 +672,7 @@ func TestRuntimePoolBootChangedEnrollmentTopologyRejected(t *testing.T) {
 }
 
 func TestRuntimePoolBootLegacyDiagnosticPodDrainsWithoutEnrollment(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	deployment := runtimePoolTestDeployment(t, f.r, f.pool.Namespace, runtimePoolResourceName(f.pool.Namespace, f.pool.Name))
 	delete(deployment.Spec.Template.Annotations, runtimePoolBootEnrollmentAnnotation)
@@ -750,6 +766,7 @@ func TestRuntimePoolBootLegacyDiagnosticPodDrainsWithoutEnrollment(t *testing.T)
 }
 
 func TestRuntimePoolBootUnmarkedPodCannotEnterNativeAdmission(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	pod := &corev1.Pod{}
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(&f.pod), pod); err != nil {
@@ -769,6 +786,7 @@ func TestRuntimePoolBootUnmarkedPodCannotEnterNativeAdmission(t *testing.T) {
 }
 
 func TestRuntimePoolBootEnrollmentAcceptsAPIDefaultedTemplate(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	deployment := runtimePoolTestDeployment(t, f.r, f.pool.Namespace, runtimePoolResourceName(f.pool.Namespace, f.pool.Name))
 	revision := deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
@@ -801,6 +819,7 @@ func TestRuntimePoolBootEnrollmentAcceptsAPIDefaultedTemplate(t *testing.T) {
 }
 
 func TestRuntimePoolBootSupersededUnretainedPreparationAllowsLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, scaleDown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("scale_down_%t", scaleDown), func(t *testing.T) {
 			f, preparation := runtimePoolTestUnretainedPreparation(t)
@@ -869,6 +888,7 @@ func runtimePoolTestUnretainedPreparation(t *testing.T) (*nativePoolBootFixture,
 }
 
 func TestRuntimePoolBootUnretainedPreparationWithdrawsAfterMultipleRestarts(t *testing.T) {
+	t.Parallel()
 	f, preparation := runtimePoolTestUnretainedPreparation(t)
 	current := runtimePoolTestGetPool(t, f.r, f.pool)
 	generation := current.Generation
@@ -936,6 +956,7 @@ func (r *taskReadCounter) List(ctx context.Context, list client.ObjectList, opts
 }
 
 func TestRuntimePoolBootRetiredHistoryDoesNotRereadReceiptedTasks(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	tasks := []*corev1alpha1.Task{f.task(t, "receipted-turn-1"), f.task(t, "receipted-turn-2")}
@@ -960,6 +981,7 @@ func TestRuntimePoolBootRetiredHistoryDoesNotRereadReceiptedTasks(t *testing.T) 
 }
 
 func TestRuntimePoolBootTopologyAdmitsOnlyRenderedToolboxInitContainers(t *testing.T) {
+	t.Parallel()
 	for _, method := range []ACPToolboxMountMethod{ACPToolboxMountCopy, ACPToolboxMountImageVolume} {
 		t.Run(string(method), func(t *testing.T) {
 			policy := acpTestToolboxPolicy()

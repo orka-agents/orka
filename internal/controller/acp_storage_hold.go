@@ -19,17 +19,28 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-const promptResultReceiptRecord = "PromptResultReceipt"
+const (
+	promptResultReceiptRecord = "PromptResultReceipt"
+	promptAttemptRecord       = "PromptAttempt"
+	taskResultRecord          = "TaskResult"
+)
 
 type taskStorageRecordHold struct {
-	reason   string
-	record   string
-	key      string
-	expected string
+	reason       string
+	record       string
+	key          string
+	expected     string
+	terminalTask bool
+	afterLoss    string
+	taskUID      string
 }
 
 func (h taskStorageRecordHold) id() string {
-	sum := sha256.Sum256([]byte(h.reason + "\x00" + h.record + "\x00" + h.key + "\x00" + h.expected))
+	identity := h.reason + "\x00" + h.record + "\x00" + h.key + "\x00" + h.expected
+	if h.taskUID != "" {
+		identity += "\x00" + h.taskUID
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return "record-" + hex.EncodeToString(sum[:8])
 }
 
@@ -42,14 +53,21 @@ func (h taskStorageRecordHold) message() string {
 	if h.expected != "" {
 		expected = "expected digest " + h.expected
 	}
+	if h.terminalTask {
+		return fmt.Sprintf("hold %s: store record %s %q %s (%s); the Task keeps its terminal status and is not recovered again. "+
+			"After recovering storage, set the %s annotation to %s to continue, which resumes recovery if the record is found and otherwise %s",
+			h.id(), h.record, h.key, what, expected, corev1alpha1.StorageRecoveryAcknowledgedAnnotation, h.id(), h.afterLoss)
+	}
 	return fmt.Sprintf("hold %s: store record %s %q %s (%s); the prompt is not run again and success is not reported. "+
 		"After recovering storage, set the %s annotation to %s to continue, which records the outcome as unknown if the record is still missing",
 		h.id(), h.record, h.key, what, expected, corev1alpha1.StorageRecoveryAcknowledgedAnnotation, h.id())
 }
 
 type taskStorageRecordObservation struct {
-	fence   store.ControllerEpochFence
-	attempt store.PromptAttempt
+	fence          store.ControllerEpochFence
+	attempt        store.PromptAttempt
+	attemptMissing bool
+	recordMissing  func(context.Context) (bool, error)
 }
 
 type taskStorageRecordHoldError struct {
@@ -227,6 +245,15 @@ func (d *ACPDispatcher) requireTaskStorageRecordObservation(
 			latest.Namespace, latest.Name, latest.Status.Execution.ControllerEpoch, observed.fence.Epoch)
 	}
 	attempt, err := d.Store.GetPromptAttempt(ctx, observed.attempt.ID)
+	if observed.attemptMissing {
+		if err == nil {
+			return store.ConflictErrorf("prompt attempt %s appeared after recovery found it missing", observed.attempt.ID)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
 	if err != nil {
 		return err
 	}
@@ -235,5 +262,141 @@ func (d *ACPDispatcher) requireTaskStorageRecordObservation(
 		attempt.LastOperationDigest != observed.attempt.LastOperationDigest {
 		return store.ConflictErrorf("prompt attempt %s changed after recovery read its store record", observed.attempt.ID)
 	}
+	if observed.recordMissing != nil {
+		missing, err := observed.recordMissing(ctx)
+		if err != nil {
+			return err
+		}
+		if !missing {
+			return store.ConflictErrorf("a store record for prompt attempt %s appeared after recovery found it missing", observed.attempt.ID)
+		}
+	}
 	return nil
+}
+
+func terminalTaskMissingAttemptHold(attemptID string) taskStorageRecordHold {
+	return taskStorageRecordHold{
+		reason: corev1alpha1.StorageRecoveryMissingRecordReason, record: promptAttemptRecord, key: attemptID, terminalTask: true,
+		afterLoss: "adopts the Task under the current controller epoch without changing its terminal status",
+	}
+}
+
+func terminalTaskMissingResultHold(task *corev1alpha1.Task) taskStorageRecordHold {
+	return taskStorageRecordHold{
+		reason: corev1alpha1.StorageRecoveryMissingRecordReason, record: taskResultRecord,
+		key: task.Namespace + "/" + task.Name, taskUID: string(task.UID), terminalTask: true,
+		afterLoss: "reports the result unavailable and adopts the Task under the current controller epoch without changing its terminal status",
+	}
+}
+
+func terminalTaskRecordHolds(task *corev1alpha1.Task) []taskStorageRecordHold {
+	holds := []taskStorageRecordHold{terminalTaskMissingResultHold(task)}
+	if attemptID, err := promptAttemptIDFromTask(task); err == nil {
+		holds = append(holds, terminalTaskMissingAttemptHold(attemptID))
+	}
+	return holds
+}
+
+func (d *ACPDispatcher) settleTerminalTaskMissingAttempt(
+	ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence,
+) error {
+	observed := taskStorageRecordObservation{fence: fence, attempt: store.PromptAttempt{ID: attemptID}, attemptMissing: true}
+	return d.settleTerminalTaskMissingRecord(ctx, task, observed, terminalTaskMissingAttemptHold(attemptID))
+}
+
+func (d *ACPDispatcher) settleTerminalTaskMissingResult(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
+) (bool, error) {
+	if task.Spec.SessionRef != nil || !task.Status.Phase.IsTerminal() || !taskBehindRecoveryEpoch(task, fence) ||
+		!resultLossSettlesWithoutOtherRecords(attempt.DeliveryState) {
+		return false, nil
+	}
+	hold := terminalTaskMissingResultHold(task)
+	recordMissing := func(ctx context.Context) (bool, error) {
+		_, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return true, nil
+		}
+		return false, err
+	}
+	missing, err := recordMissing(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !missing {
+		if err := d.clearTerminalTaskRecordHold(ctx, task, hold, taskStorageRecordObservation{fence: fence, attempt: *attempt}); err != nil {
+			return false, err
+		}
+		if task.Status.ResultRef == nil || task.Status.ResultRef.Available {
+			return false, nil
+		}
+		return false, d.restoreTaskResultReference(ctx, task, fence)
+	}
+	observed := taskStorageRecordObservation{fence: fence, attempt: *attempt, recordMissing: recordMissing}
+	if err := d.settleTaskStorageRecordHold(ctx, task, observed, hold); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (d *ACPDispatcher) settleTerminalTaskMissingRecord(
+	ctx context.Context, task *corev1alpha1.Task, observed taskStorageRecordObservation, hold taskStorageRecordHold,
+) error {
+	if err := d.settleTaskStorageRecordHold(ctx, task, observed, hold); err != nil {
+		return err
+	}
+	cleanupComplete, err := d.cleanupRecoveredTaskScopedRuntimeSession(ctx, task)
+	if err != nil || !cleanupComplete {
+		return err
+	}
+	return d.patchRecoveredTerminalEpoch(ctx, task, observed.fence.Epoch)
+}
+
+func (d *ACPDispatcher) clearTerminalTaskMissingAttemptHold(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
+) error {
+	return d.clearTerminalTaskRecordHold(ctx, task, terminalTaskMissingAttemptHold(attempt.ID),
+		taskStorageRecordObservation{fence: fence, attempt: *attempt})
+}
+
+func (d *ACPDispatcher) clearTerminalTaskRecordHold(
+	ctx context.Context, task *corev1alpha1.Task, hold taskStorageRecordHold, observed taskStorageRecordObservation,
+) error {
+	if !terminalTaskRecordHoldRaised(task, hold) {
+		return nil
+	}
+	return d.clearTaskStorageRecordHold(ctx, task, observed)
+}
+
+func terminalTaskRecordHoldRaised(task *corev1alpha1.Task, hold taskStorageRecordHold) bool {
+	condition := meta.FindStatusCondition(task.Status.Conditions, corev1alpha1.ConditionStorageRecoveryRequired)
+	return condition != nil && condition.Status == metav1.ConditionTrue &&
+		condition.Reason == corev1alpha1.StorageRecoveryMissingRecordReason &&
+		strings.HasPrefix(condition.Message, "hold "+hold.id()+":")
+}
+
+func terminalTaskAwaitsRecordAcknowledgement(task *corev1alpha1.Task) bool {
+	if !task.Status.Phase.IsTerminal() {
+		return false
+	}
+	acknowledged := strings.TrimSpace(task.Annotations[corev1alpha1.StorageRecoveryAcknowledgedAnnotation])
+	for _, hold := range terminalTaskRecordHolds(task) {
+		if terminalTaskRecordHoldRaised(task, hold) && acknowledged != hold.id() {
+			return true
+		}
+	}
+	return false
+}
+
+func resultLossSettlesWithoutOtherRecords(state store.PromptDeliveryState) bool {
+	switch state {
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange:
+		return true
+	default:
+		return false
+	}
+}
+
+func taskBehindRecoveryEpoch(task *corev1alpha1.Task, fence store.ControllerEpochFence) bool {
+	return task.Status.Execution != nil && task.Status.Execution.ControllerEpoch < fence.Epoch
 }

@@ -84,6 +84,7 @@ func addRecoverySupervisorSecret(spec *corev1.PodSpec, source string) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretTypes(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		for _, secretType := range []corev1.SecretType{corev1.SecretTypeServiceAccountToken, corev1.SecretTypeOpaque} {
 			t.Run(source+"/"+string(secretType), func(t *testing.T) {
@@ -113,6 +114,7 @@ func TestAgentRuntimeRecoverySupervisorSecretTypes(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			spec := recoverySecretTestPodSpec()
@@ -133,6 +135,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsFailClosed(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsUseUncachedReader(t *testing.T) {
+	t.Parallel()
 	for _, authoritativeType := range []corev1.SecretType{corev1.SecretTypeServiceAccountToken, corev1.SecretTypeOpaque} {
 		t.Run(string(authoritativeType), func(t *testing.T) {
 			cachedType := corev1.SecretTypeOpaque
@@ -154,6 +157,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsUseUncachedReader(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsKeepBrokerIdentityAndDeduplicateConfig(t *testing.T) {
+	t.Parallel()
 	spec := foundryRecoveryPodSpec(recoverySecretTestPodSpec())
 	for _, source := range []string{"direct", "projected", "environment"} {
 		addRecoverySupervisorSecret(&spec, source)
@@ -200,6 +204,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsKeepBrokerIdentityAndDeduplicateCo
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsKeepPureTopologyGuards(t *testing.T) {
+	t.Parallel()
 	spec := recoverySecretTestPodSpec()
 	addRecoverySupervisorSecret(&spec, "direct")
 	spec.HostPID = true
@@ -215,6 +220,7 @@ func TestAgentRuntimeRecoverySupervisorSecretsKeepPureTopologyGuards(t *testing.
 }
 
 func TestAgentRuntimeRecoverySupervisorSecretsBlockBackendEnrollment(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"direct", "projected", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			registered := &corev1alpha1.AgentRuntime{ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "runtime", UID: "runtime-uid"},

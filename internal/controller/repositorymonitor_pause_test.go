@@ -50,6 +50,7 @@ func repositoryMonitorPauseTestReconciler(t *testing.T, paused bool) (*Repositor
 }
 
 func TestRepositoryMonitorPauseInventoryPreservesWorkflow(t *testing.T) {
+	t.Parallel()
 	for _, action := range []struct{ kind, phase string }{
 		{repositoryMonitorIssueActionTriage, repositoryMonitorIssuePhaseTriaging},
 		{repositoryMonitorIssueActionResearch, repositoryMonitorIssuePhaseResearching},
@@ -86,6 +87,7 @@ func TestRepositoryMonitorPauseInventoryPreservesWorkflow(t *testing.T) {
 }
 
 func TestRepositoryMonitorPauseRetainsTerminalResults(t *testing.T) {
+	t.Parallel()
 	for _, action := range []struct{ kind, verdict string }{
 		{repositoryMonitorIssueActionTriage, "actionable"},
 		{repositoryMonitorIssueActionResearch, "ready"},
@@ -117,6 +119,7 @@ func TestRepositoryMonitorPauseRetainsTerminalResults(t *testing.T) {
 }
 
 func TestRepositoryMonitorPauseStillReleasesFailedImplementationBudget(t *testing.T) {
+	t.Parallel()
 	r, monitor, issue := repositoryMonitorPauseTestReconciler(t, true)
 	item := repositoryMonitorItemFromIssue(monitor, issue, nil)
 	item.WorkflowPhase = repositoryMonitorIssuePhaseImplementing
@@ -153,6 +156,7 @@ func TestRepositoryMonitorPauseStillReleasesFailedImplementationBudget(t *testin
 }
 
 func TestRepositoryMonitorPauseRemovalReplaysResultBeforeNewCommand(t *testing.T) {
+	t.Parallel()
 	r, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
 	item := repositoryMonitorItemFromIssue(monitor, issue, nil)
 	item.WorkflowPhase = repositoryMonitorIssuePhasePaused
