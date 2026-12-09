@@ -46,6 +46,13 @@ func (d *ACPDispatcher) staleRecoveryCandidates(
 	return stale
 }
 
+func (d *ACPDispatcher) staleRecoveryInitialBackoff() time.Duration {
+	if d.Interval > 0 && d.Interval < acpStaleRecoveryInitialBackoff {
+		return d.Interval
+	}
+	return acpStaleRecoveryInitialBackoff
+}
+
 func (d *ACPDispatcher) recordStaleRecoveryAttempt(uid types.UID, failed bool, now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -53,7 +60,7 @@ func (d *ACPDispatcher) recordStaleRecoveryAttempt(uid types.UID, failed bool, n
 		delete(d.staleRecoveryRetries, uid)
 		return
 	}
-	delay := min(max(2*d.staleRecoveryRetries[uid].delay, acpStaleRecoveryInitialBackoff), acpStaleRecoveryMaxBackoff)
+	delay := min(max(2*d.staleRecoveryRetries[uid].delay, d.staleRecoveryInitialBackoff()), acpStaleRecoveryMaxBackoff)
 	if d.staleRecoveryRetries == nil {
 		d.staleRecoveryRetries = make(map[types.UID]acpStaleRecoveryRetry)
 	}
