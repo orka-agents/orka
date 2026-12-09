@@ -209,11 +209,12 @@ func scanSensitiveAssignmentValue(s string, valStart int, head string, parity *l
 	shellCtx := isShellAssignmentHead(head)
 	switch rest[0] {
 	case '`':
-		end, _ := scanBacktickTemplate(rest)
+		end, closed := scanBacktickTemplate(rest)
 		if end == 0 && strings.Contains(rest, "${") && !strings.Contains(rest, "${`") {
 			end = scanRawBacktickValue(rest)
+			closed = end > 0
 		}
-		if end > 0 {
+		if end > 0 && closed {
 			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
 				return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 			}
@@ -278,6 +279,13 @@ func scanRawBacktickValue(rest string) int {
 	end := idx + 2
 	if strings.IndexByte(rest[end:], '`') >= 0 {
 		return 0
+	}
+	if end < len(rest) {
+		switch rest[end] {
+		case '"', '\'', ',', ';', ')', ']', '}', '\r', '\n':
+		default:
+			return 0
+		}
 	}
 	return end
 }
@@ -431,6 +439,8 @@ func canStartJSRegex(before string) bool {
 	switch last {
 	case '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
 		return true
+	case ')':
+		return isControlStatementHeaderParen(trimmed)
 	}
 	if !isJSIdentChar(last) {
 		return false
@@ -441,6 +451,42 @@ func canStartJSRegex(before string) bool {
 	}
 	switch trimmed[start:] {
 	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", "await", "else", "do":
+		return true
+	default:
+		return false
+	}
+}
+
+func isControlStatementHeaderParen(trimmed string) bool {
+	depth := 0
+	openIdx := -1
+	for i := len(trimmed) - 1; i >= 0; i-- {
+		switch trimmed[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 {
+				openIdx = i
+			}
+		}
+		if openIdx >= 0 {
+			break
+		}
+	}
+	if openIdx <= 0 {
+		return false
+	}
+	prefix := strings.TrimRight(trimmed[:openIdx], " \t\r\n")
+	if prefix == "" || !isJSIdentChar(prefix[len(prefix)-1]) {
+		return false
+	}
+	start := len(prefix) - 1
+	for start > 0 && isJSIdentChar(prefix[start-1]) {
+		start--
+	}
+	switch prefix[start:] {
+	case "if", "while", "for", "with":
 		return true
 	default:
 		return false
@@ -688,6 +734,7 @@ type lineQuoteParity struct {
 	lineEnd        int
 	remDouble      int
 	remSingle      int
+	seenDouble     int
 	closeReady     bool
 	closeQuote     byte
 	closeLineStart int
@@ -817,12 +864,24 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 			switch s[p.cursor] {
 			case '"':
 				p.remDouble--
+				p.seenDouble++
 			case '\'':
 				p.remSingle--
 			}
 			p.cursor++
 		}
 		return
+	}
+	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	seenDouble := 0
+	for i := lineStart; i < pos; i++ {
+		if s[i] == '\\' && i+1 < pos && (s[i+1] == '\\' || s[i+1] == '"') {
+			i++
+			continue
+		}
+		if s[i] == '"' {
+			seenDouble++
+		}
 	}
 	end := pos
 	remDouble, remSingle := 0, 0
@@ -848,6 +907,7 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 	p.lineEnd = end
 	p.remDouble = remDouble
 	p.remSingle = remSingle
+	p.seenDouble = seenDouble
 }
 
 func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) bool {
@@ -859,15 +919,12 @@ func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) b
 		if p.remDouble < 2 || p.remDouble%2 != 0 {
 			return false
 		}
-	} else {
-		if p.remSingle < 2 || p.remSingle%2 != 0 {
+		if p.seenDouble%2 == 1 && looksLikeOuterClosingDelimiter(s[pos+1:]) {
 			return false
 		}
+		return true
 	}
-	if looksLikeOuterClosingQuote(s, pos, quote) {
-		return false
-	}
-	return true
+	return p.remSingle >= 2 && p.remSingle%2 == 0
 }
 
 func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity) bool {
@@ -877,33 +934,17 @@ func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity
 	return parity.canStartAdjacentQuote(s, pos, s[pos])
 }
 
-func looksLikeOuterClosingQuote(s string, pos int, quote byte) bool {
-	if quote == '"' && hasUnescapedOuterQuoteBefore(s, pos, quote) {
-		trimmed := strings.TrimLeft(s[pos+1:], " \t")
-		if trimmed == "" {
-			return true
-		}
-		switch trimmed[0] {
-		case ',', ';', ')', ']', '}', ':', '\r', '\n':
-			return true
-		}
+func looksLikeOuterClosingDelimiter(after string) bool {
+	trimmed := strings.TrimLeft(after, " \t")
+	if trimmed == "" {
+		return true
 	}
-	return false
-}
-
-func hasUnescapedOuterQuoteBefore(s string, pos int, quote byte) bool {
-	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
-	count := 0
-	for i := lineStart; i < pos; i++ {
-		if quote == '"' && s[i] == '\\' && i+1 < pos && (s[i+1] == '\\' || s[i+1] == '"') {
-			i++
-			continue
-		}
-		if s[i] == quote {
-			count++
-		}
+	switch trimmed[0] {
+	case ',', ';', ')', ']', '}', ':', '\r', '\n':
+		return true
+	default:
+		return false
 	}
-	return count%2 == 1
 }
 
 func continuesUnquotedAfterEscapedQuote(after string) bool {

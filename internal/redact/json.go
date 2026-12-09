@@ -1052,17 +1052,19 @@ func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int) bool {
 }
 
 func looksLikePEMKeyLine(text string) bool {
-	if len(text) < 16 {
-		return false
-	}
+	base64Chars := 0
 	for i := range len(text) {
 		c := text[i]
+		if c == '\r' || c == '\n' {
+			continue
+		}
 		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
+			base64Chars++
 			continue
 		}
 		return false
 	}
-	return true
+	return base64Chars >= 16
 }
 
 func findPEMSpans(text string) [][2]int {
