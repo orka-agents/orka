@@ -14,7 +14,7 @@ const (
 	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68               = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'|"(?:[^"\\\r\n]|\\(?:[^"\r\n]|"[^\s]))*(?:\\)?"|'(?:[^'\\\r\n]|\\(?:[^'\r\n]|'[^\s]))*(?:\\)?'|(?:[^\s"'\\]|\\[^\s"'])+`
+	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'|"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'|(?:[^\s"'\\]|\\[^\s"'])+`
 )
 
 var (
@@ -22,6 +22,7 @@ var (
 	authorizationHeaderRe       = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
 	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
 	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
+	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`)
 	sensitiveAssignmentRe       = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)(` + sensitiveValue + `)`)
 	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
 	wellKnownTokenRe            = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
@@ -45,10 +46,7 @@ func SensitiveText(s string) string {
 	s = authorizationHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = txnTokenHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = cookieHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
-	s = sensitiveAssignmentRe.ReplaceAllStringFunc(s, func(match string) string {
-		parts := sensitiveAssignmentRe.FindStringSubmatch(match)
-		return parts[1] + parts[2] + parts[3] + parts[4] + redactedAssignmentValue(parts[5])
-	})
+	s = redactSensitiveAssignments(s)
 	s = naturalLanguageSecretRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = urlCredentialRe.ReplaceAllString(s, `${1}`+redactedValue+`@`)
 	s = signedURLQueryRe.ReplaceAllString(s, `${1}`+redactedValue)
@@ -57,6 +55,71 @@ func SensitiveText(s string) string {
 	s = wellKnownTokenRe.ReplaceAllString(s, redactedValue)
 	s = jwtRe.ReplaceAllString(s, redactedValue)
 	return s
+}
+
+func redactSensitiveAssignments(s string) string {
+	var out strings.Builder
+	pos := 0
+	for pos < len(s) {
+		loc := sensitiveAssignmentRe.FindStringIndex(s[pos:])
+		if loc == nil {
+			out.WriteString(s[pos:])
+			break
+		}
+		matchStart := pos + loc[0]
+		matchEnd := pos + loc[1]
+		match := s[matchStart:matchEnd]
+		parts := sensitiveAssignmentRe.FindStringSubmatch(match)
+		val := parts[5]
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			if shrunk := shrinkSwallowedQuotedAssignment(val); shrunk > 0 && shrunk < len(val) {
+				matchEnd = matchStart + len(match) - len(val) + shrunk
+				val = val[:shrunk]
+			}
+		}
+		out.WriteString(s[pos:matchStart])
+		out.WriteString(parts[1] + parts[2] + parts[3] + parts[4] + redactedAssignmentValue(val))
+		pos = matchEnd
+	}
+	return out.String()
+}
+
+func shrinkSwallowedQuotedAssignment(val string) int {
+	quote := val[0]
+	for i := 1; i < len(val)-1; i++ {
+		if val[i] != quote {
+			continue
+		}
+		bs := 0
+		for j := i - 1; j >= 1 && val[j] == '\\'; j-- {
+			bs++
+		}
+		if bs%2 == 0 {
+			return i + 1
+		}
+		rest := val[i+1:]
+		if hasAssignmentBoundaryAfterQuote(rest) {
+			return i + 1
+		}
+	}
+	return len(val)
+}
+
+func hasAssignmentBoundaryAfterQuote(rest string) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	trimmed := strings.TrimLeft(rest, " \t;,)&|")
+	if len(trimmed) == len(rest) || trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
+		stripped := strings.TrimLeft(trimmed, "-")
+		loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped)
+		return loc != nil && loc[0] == 0
+	}
+	loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed)
+	return loc != nil && loc[0] == 0 && (rest[0] == ';' || rest[0] == ',' || rest[0] == ' ' || rest[0] == '\t')
 }
 
 func redactedAssignmentValue(value string) string {

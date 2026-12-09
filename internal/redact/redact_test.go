@@ -156,16 +156,19 @@ func TestSensitiveTextRedactsWebhookPathsAndConnectionStringKeys(t *testing.T) {
 func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
-		`const token = \"ab\\\"` + value + `\"`: `const token = \"[REDACTED]\"`,
-		`const token = "ab\"` + value + `"`:     `const token = "[REDACTED]"`,
-		`const token = \"` + value + `\"`:       `const token = \"[REDACTED]\"`,
-		`token = \'` + value + `\'`:       `token = \'[REDACTED]\'`,
-		`\"password\":\"` + value + `\"`:  `\"password\":\"[REDACTED]\"`,
-		`secret := "` + value + `"`:       `secret := "[REDACTED]"`,
-		`'api_key' => '` + value + `'`:    `'api_key' => '[REDACTED]'`,
-		`token=` + value + `\"`:           `token=[REDACTED]\"`,
-		`token=` + value + `\\"`:          `token=[REDACTED]"`,
-		`client_secret=` + value + `\n`:   `client_secret=[REDACTED]`,
+		`const token = \"ab\\\"` + value + `\"`:        `const token = \"[REDACTED]\"`,
+		`const token = "ab\"` + value + `"`:            `const token = "[REDACTED]"`,
+		`token = "foo\" ` + value + `"`:                `token = "[REDACTED]"`,
+		`password = "ab\""; api_key = "` + value + `"`: `password = "[REDACTED]"; api_key = "[REDACTED]"`,
+		`password = 'ab\''; api_key = '` + value + `'`: `password = '[REDACTED]'; api_key = '[REDACTED]'`,
+		`const token = \"` + value + `\"`:              `const token = \"[REDACTED]\"`,
+		`token = \'` + value + `\'`:                    `token = \'[REDACTED]\'`,
+		`\"password\":\"` + value + `\"`:               `\"password\":\"[REDACTED]\"`,
+		`secret := "` + value + `"`:                    `secret := "[REDACTED]"`,
+		`'api_key' => '` + value + `'`:                 `'api_key' => '[REDACTED]'`,
+		`token=` + value + `\"`:                        `token=[REDACTED]\"`,
+		`token=` + value + `\\"`:                       `token=[REDACTED]"`,
+		`client_secret=` + value + `\n`:                `client_secret=[REDACTED]`,
 	} {
 		got := SensitiveText(input)
 		if got != want {
@@ -211,7 +214,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 
 func TestJSONDocumentRedactsByValue(t *testing.T) {
 	value := "correct-horse-battery-staple"
-	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
+	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"tokenizer\": \"cl100k_base\",\n  \"pass\\u0077ord\": \"" + value + "\",\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
 		"  \"pin_secret\": 12345678,\n  \"Authorization\": \"Bearer " + value + "\",\n  \"proxy-authorization\": [\"Basic " + value + "\"],\n" +
 		"  \"secrets\": {\"a\": \"" + value + "\"},\n  \"quoted\": {\"password\": \"ab\\\"" + value + "\"},\n" +
 		"  \"note\": \"the token is " + value + "\",\n" +
@@ -238,7 +241,7 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 	}
 	steps := decoded["steps"].([]any)
 	command := steps[4].(map[string]any)["command"].(string)
-	if decoded["kind"] != "result" || decoded["count"] != float64(4096) || decoded["maxTokens"] != float64(4096) || decoded["note"] != "the token is "+redactedValue ||
+	if decoded["kind"] != "result" || decoded["count"] != float64(4096) || decoded["maxTokens"] != float64(4096) || decoded["tokenizer"] != "cl100k_base" || decoded["note"] != "the token is "+redactedValue ||
 		decoded["plain"] != "<a&b> unchanged é" || len(steps) != 5 || !strings.HasPrefix(command, `const token = "`+redactedValue+`"`) ||
 		decoded["quoted"].(map[string]any)["password"] != redactedValue {
 		t.Fatalf("JSONDocument() decoded to %#v", decoded)
@@ -255,14 +258,23 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 
 func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	body := "MIIEowIBAAKCAQEAcorrecthorsebatterystaple"
-	input := `{"kept":["first line","second line"],"lines":["-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----"],"count":[1,2]}`
+	input := `{"kept":["first line","second line"],"lines":["prefix","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","suffix"],"count":[1,2]}`
 	got, ok := JSONDocument(input, SensitiveText)
 	if !ok || strings.Contains(got, body) {
 		t.Fatalf("JSONDocument() = %s, %t, want the split key redacted", got, ok)
 	}
-	want := `{"kept":["first line","second line"],"lines":["[REDACTED]","[REDACTED]","[REDACTED]"],"count":[1,2]}`
+	want := `{"kept":["first line","second line"],"lines":["prefix","[REDACTED]","[REDACTED]","[REDACTED]","suffix"],"count":[1,2]}`
 	if got != want {
 		t.Fatalf("JSONDocument() = %s, want %s", got, want)
+	}
+	objInput := `{"ok":"kept","begin":"-----BEGIN RSA PRIVATE KEY-----","body":"` + body + `","end":"-----END RSA PRIVATE KEY-----","after":"also kept"}`
+	objGot, objOK := JSONDocument(objInput, SensitiveText)
+	if !objOK || strings.Contains(objGot, body) {
+		t.Fatalf("JSONDocument(object split PEM) = %s, %t, want the split key redacted", objGot, objOK)
+	}
+	objWant := `{"ok":"kept","begin":"[REDACTED]","body":"[REDACTED]","end":"[REDACTED]","after":"also kept"}`
+	if objGot != objWant {
+		t.Fatalf("JSONDocument(object split PEM) = %s, want %s", objGot, objWant)
 	}
 }
 
