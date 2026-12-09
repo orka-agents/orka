@@ -321,6 +321,10 @@ func (c *Client) responseError(m *method, err error) error {
 	return fmt.Errorf("%w: %s response cannot be decoded: %v", storagev1.ErrIncompatible, m.name, err)
 }
 
+func missingResult(field string) error {
+	return fmt.Errorf("the response omits %s", field)
+}
+
 func missingWriteBack(param string) error {
 	return fmt.Errorf("the response does not carry back %s", param)
 }

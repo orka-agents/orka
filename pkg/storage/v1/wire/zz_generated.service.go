@@ -1013,6 +1013,10 @@ func (client *Client) RegisterTaskDataFence(ctx context.Context, namespace strin
 		return storagev1.TaskDataFence{}, false, err
 	}
 	var r0 storagev1.TaskDataFence
+	if wireResponse.Fence == nil {
+		err = missingResult("fence")
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodRegisterTaskDataFence, err)
+	}
 	if r0, err = fromWireTaskDataFence(wireResponse.Fence, false); err != nil {
 		return storagev1.TaskDataFence{}, false, client.responseError(&methodRegisterTaskDataFence, err)
 	}
@@ -1054,6 +1058,10 @@ func (client *Client) ResolveTaskDataFence(ctx context.Context, namespace string
 		return storagev1.TaskDataFence{}, false, err
 	}
 	var r0 storagev1.TaskDataFence
+	if wireResponse.Fence == nil {
+		err = missingResult("fence")
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodResolveTaskDataFence, err)
+	}
 	if r0, err = fromWireTaskDataFence(wireResponse.Fence, false); err != nil {
 		return storagev1.TaskDataFence{}, false, client.responseError(&methodResolveTaskDataFence, err)
 	}
@@ -1110,6 +1118,10 @@ func (client *Client) Describe(ctx context.Context) (storagev1.ProviderInfo, err
 		return storagev1.ProviderInfo{}, err
 	}
 	var r0 storagev1.ProviderInfo
+	if wireResponse.Provider == nil {
+		err = missingResult("provider")
+		return storagev1.ProviderInfo{}, client.responseError(&methodDescribe, err)
+	}
 	if r0, err = fromWireProviderInfo(wireResponse.Provider, false); err != nil {
 		return storagev1.ProviderInfo{}, client.responseError(&methodDescribe, err)
 	}
@@ -1398,6 +1410,10 @@ func (client *Client) CountAgentExecutionSnapshotReferences(ctx context.Context,
 		return storagev1.AgentExecutionSnapshotReferenceCounts{}, err
 	}
 	var r0 storagev1.AgentExecutionSnapshotReferenceCounts
+	if wireResponse.Counts == nil {
+		err = missingResult("counts")
+		return storagev1.AgentExecutionSnapshotReferenceCounts{}, client.responseError(&methodCountAgentExecutionSnapshotReferences, err)
+	}
 	if r0, err = fromWireAgentExecutionSnapshotReferenceCounts(wireResponse.Counts, false); err != nil {
 		return storagev1.AgentExecutionSnapshotReferenceCounts{}, client.responseError(&methodCountAgentExecutionSnapshotReferences, err)
 	}
@@ -1962,6 +1978,10 @@ func (client *Client) GetGatewayQueueStats(ctx context.Context, namespace string
 		return storagev1.GatewayQueueStats{}, err
 	}
 	var r0 storagev1.GatewayQueueStats
+	if wireResponse.Stats == nil {
+		err = missingResult("stats")
+		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
+	}
 	if r0, err = fromWireGatewayQueueStats(wireResponse.Stats, false); err != nil {
 		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
 	}
@@ -2087,6 +2107,10 @@ func (client *Client) ListGatewaySessionCleanupCandidates(ctx context.Context, f
 		return storagev1.GatewaySessionCleanupPage{}, err
 	}
 	var r0 storagev1.GatewaySessionCleanupPage
+	if wireResponse.Page == nil {
+		err = missingResult("page")
+		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
+	}
 	if r0, err = fromWireGatewaySessionCleanupPage(wireResponse.Page, false); err != nil {
 		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
 	}
@@ -2142,6 +2166,10 @@ func (client *Client) MaintainGatewayRecords(ctx context.Context, namespace stri
 		return storagev1.GatewayMaintenanceResult{}, err
 	}
 	var r0 storagev1.GatewayMaintenanceResult
+	if wireResponse.Result == nil {
+		err = missingResult("result")
+		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
+	}
 	if r0, err = fromWireGatewayMaintenanceResult(wireResponse.Result, false); err != nil {
 		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
 	}
@@ -3850,6 +3878,10 @@ func (client *Client) AdvanceControllerEpoch(ctx context.Context, request storag
 		return storagev1.ControllerEpochMirrorState{}, err
 	}
 	var r0 storagev1.ControllerEpochMirrorState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodAdvanceControllerEpoch, err)
+	}
 	if r0, err = fromWireControllerEpochMirrorState(wireResponse.State, false); err != nil {
 		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodAdvanceControllerEpoch, err)
 	}
@@ -3870,6 +3902,10 @@ func (client *Client) AdvanceWriteWatermark(ctx context.Context) (storagev1.Writ
 		return storagev1.WriteWatermark{}, err
 	}
 	var r0 storagev1.WriteWatermark
+	if wireResponse.Watermark == nil {
+		err = missingResult("watermark")
+		return storagev1.WriteWatermark{}, client.responseError(&methodAdvanceWriteWatermark, err)
+	}
 	if r0, err = fromWireWriteWatermark(wireResponse.Watermark, false); err != nil {
 		return storagev1.WriteWatermark{}, client.responseError(&methodAdvanceWriteWatermark, err)
 	}
@@ -3892,6 +3928,10 @@ func (client *Client) BindDataset(ctx context.Context, request storagev1.BindDat
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodBindDataset, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodBindDataset, err)
 	}
@@ -3930,6 +3970,10 @@ func (client *Client) DetachDatasetBinding(ctx context.Context, request storagev
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodDetachDatasetBinding, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodDetachDatasetBinding, err)
 	}
@@ -3951,6 +3995,10 @@ func (client *Client) GetControllerEpochMirror(ctx context.Context, name string)
 		return storagev1.ControllerEpochMirrorState{}, err
 	}
 	var r0 storagev1.ControllerEpochMirrorState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodGetControllerEpochMirror, err)
+	}
 	if r0, err = fromWireControllerEpochMirrorState(wireResponse.State, false); err != nil {
 		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodGetControllerEpochMirror, err)
 	}
@@ -3972,6 +4020,10 @@ func (client *Client) GetDatasetBinding(ctx context.Context, datasetID string) (
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodGetDatasetBinding, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodGetDatasetBinding, err)
 	}
@@ -3992,6 +4044,10 @@ func (client *Client) GetWriteWatermark(ctx context.Context) (storagev1.WriteWat
 		return storagev1.WriteWatermark{}, err
 	}
 	var r0 storagev1.WriteWatermark
+	if wireResponse.Watermark == nil {
+		err = missingResult("watermark")
+		return storagev1.WriteWatermark{}, client.responseError(&methodGetWriteWatermark, err)
+	}
 	if r0, err = fromWireWriteWatermark(wireResponse.Watermark, false); err != nil {
 		return storagev1.WriteWatermark{}, client.responseError(&methodGetWriteWatermark, err)
 	}
@@ -4035,6 +4091,10 @@ func (client *Client) ResolveOperation(ctx context.Context, request storagev1.Re
 		return storagev1.OperationOutcome{}, err
 	}
 	var r0 storagev1.OperationOutcome
+	if wireResponse.Outcome == nil {
+		err = missingResult("outcome")
+		return storagev1.OperationOutcome{}, client.responseError(&methodResolveOperation, err)
+	}
 	if r0, err = fromWireOperationOutcome(wireResponse.Outcome, false); err != nil {
 		return storagev1.OperationOutcome{}, client.responseError(&methodResolveOperation, err)
 	}
@@ -4058,6 +4118,10 @@ func (client *Client) UpdateBindingKeyFingerprint(ctx context.Context, request s
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodUpdateBindingKeyFingerprint, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodUpdateBindingKeyFingerprint, err)
 	}
@@ -4814,6 +4878,10 @@ func (client *Client) ReadSessionSoul(ctx context.Context, namespace string, nam
 		return storagev1.SessionSoulState{}, err
 	}
 	var r0 storagev1.SessionSoulState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.SessionSoulState{}, client.responseError(&methodReadSessionSoul, err)
+	}
 	if r0, err = fromWireSessionSoulState(wireResponse.State, false); err != nil {
 		return storagev1.SessionSoulState{}, client.responseError(&methodReadSessionSoul, err)
 	}
@@ -5133,6 +5201,10 @@ func (client *Client) LoadUsage(ctx context.Context, filter storagev1.UsageFilte
 		return storagev1.UsageData{}, err
 	}
 	var r0 storagev1.UsageData
+	if wireResponse.Data == nil {
+		err = missingResult("data")
+		return storagev1.UsageData{}, client.responseError(&methodLoadUsage, err)
+	}
 	if r0, err = fromWireUsageData(wireResponse.Data, false); err != nil {
 		return storagev1.UsageData{}, client.responseError(&methodLoadUsage, err)
 	}
