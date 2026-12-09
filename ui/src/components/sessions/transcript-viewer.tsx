@@ -10,8 +10,12 @@ function parseTranscript(jsonl?: string): TranscriptMessage[] {
     .split('\n')
     .filter(Boolean)
     .flatMap((line) => {
-      try { return [JSON.parse(line) as TranscriptMessage] }
-      catch { return [] }
+      try {
+        const parsed: unknown = JSON.parse(line)
+        return parsed && typeof parsed === 'object' ? [parsed as TranscriptMessage] : []
+      } catch {
+        return []
+      }
     })
 }
 
