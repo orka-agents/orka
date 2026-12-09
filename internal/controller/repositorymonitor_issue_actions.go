@@ -67,6 +67,7 @@ const (
 	repositoryMonitorIssueSkipStoppedByCommand      = "stopped_by_command"
 	repositoryMonitorImplementationActiveBudget     = "implementation_active_budget_exhausted"
 	repositoryMonitorImplementationBudgetQueuePhase = "queued_for_active_slot"
+	repositoryMonitorImplementationDequeuedPhase    = "dequeued_for_active_slot"
 	repositoryMonitorIssuePlanReusedEvent           = "issue_plan_reused"
 
 	repositoryMonitorIssuePhaseTriageQueued         = "triage_queued"
@@ -405,9 +406,10 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	if err != nil {
 		return 0, err
 	}
-	if reason == repositoryMonitorImplementationActiveBudget {
+	queueable := command != nil && command.Kind == repositoryMonitorIssueKind && command.Intent == repositoryMonitorCommandIntentImplement
+	if reason == repositoryMonitorImplementationActiveBudget && queueable {
 		return 0, r.enqueueRepositoryMonitorImplementationForActiveSlot(ctx, monitor, run, command, item)
-	} else if reason == "" && command != nil {
+	} else if reason == "" && queueable {
 		older, err := r.repositoryMonitorImplementationShouldYieldSlot(ctx, monitor, command, existingTaskName)
 		if err != nil {
 			return 0, err

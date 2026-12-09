@@ -130,6 +130,37 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCommandAwaitingActiveSlot
 	return action.Status == repositoryMonitorWorkActionStatusQueued && action.Phase == repositoryMonitorImplementationBudgetQueuePhase, nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorCommandHoldsActiveSlotTurn(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command store.CommandEvent) (bool, error) {
+	if command.Kind != repositoryMonitorIssueKind || command.Intent != repositoryMonitorCommandIntentImplement {
+		return false, nil
+	}
+	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent)))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if action.Status != repositoryMonitorWorkActionStatusQueued {
+		return false, nil
+	}
+	switch action.Phase {
+	case repositoryMonitorImplementationBudgetQueuePhase:
+		return true, nil
+	case repositoryMonitorImplementationDequeuedPhase:
+		run, err := r.Store.GetMonitorRun(ctx, monitor.Namespace, repositoryMonitorCommandRunIDFromCommand(command.ID))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return false, nil
+			}
+			return false, err
+		}
+		return run.Phase == repositoryMonitorRunPhaseQueued || run.Phase == repositoryMonitorRunPhaseRunning, nil
+	default:
+		return false, nil
+	}
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorImplementationShouldYieldSlot(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, taskName string) (bool, error) {
 	if strings.TrimSpace(taskName) != "" {
 		if _, err := r.Store.GetImplementationJob(ctx, monitor.Namespace, repositoryMonitorImplementationJobID(taskName)); err == nil {
@@ -150,9 +181,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorOlderImplementationAwaiti
 		if commands[i].ID == command.ID {
 			return false, nil
 		}
-		awaiting, err := r.repositoryMonitorCommandAwaitingActiveSlot(ctx, monitor, commands[i])
-		if err != nil || awaiting {
-			return awaiting, err
+		holds, err := r.repositoryMonitorCommandHoldsActiveSlotTurn(ctx, monitor, commands[i])
+		if err != nil || holds {
+			return holds, err
 		}
 	}
 	return false, nil
@@ -229,7 +260,7 @@ func (r *RepositoryMonitorReconciler) tryReuseCurrentIssuePlan(ctx context.Conte
 	}
 	if commandContext, err := r.repositoryMonitorIssueCommandContext(ctx, monitor, command); err != nil {
 		return nil, err
-	} else if commandContext != nil && repositoryMonitorCommandContextForcesReplan(commandContext.Text) {
+	} else if commandContext != nil && strings.TrimSpace(commandContext.Text) != "" {
 		return nil, nil
 	}
 	plan, err := r.latestCurrentIssuePlan(ctx, monitor, item)
@@ -280,17 +311,4 @@ func (r *RepositoryMonitorReconciler) tryReuseCurrentIssuePlan(ctx context.Conte
 		return nil, err
 	}
 	return plan, nil
-}
-
-func repositoryMonitorCommandContextForcesReplan(text string) bool {
-	lower := strings.ToLower(strings.TrimSpace(text))
-	if lower == "" {
-		return false
-	}
-	for _, token := range []string{"--force", "force replan", "replan", "fresh plan"} {
-		if strings.Contains(lower, token) {
-			return true
-		}
-	}
-	return false
 }

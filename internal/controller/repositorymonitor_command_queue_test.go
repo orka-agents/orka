@@ -633,3 +633,51 @@ func TestRepositoryMonitorCommandQueueKeepsFIFOAgainstAnOlderFreshRun(t *testing
 	}
 	h.assertQueued("cmd-fifo-303")
 }
+
+func TestRepositoryMonitorCommandQueueDrainedCommandRoutedElsewhereDoesNotWedgeQueue(t *testing.T) {
+	t.Parallel()
+	h := newCommandQueueTestHarness(t, "cmd-queue-reroute", 1, nil, map[string]map[string]any{
+		"401": sampleOpenIssue(401, "Issue 401"),
+		"402": sampleOpenIssue(402, "Issue 402"),
+		"403": sampleOpenIssue(403, "Issue 403"),
+	})
+	baseTime := time.Now().Add(-time.Minute)
+	h.enqueueImplement("cmd-reroute-401", 401, baseTime)
+	h.enqueueImplement("cmd-reroute-402", 402, baseTime.Add(time.Second))
+	h.reconcileN(4)
+	h.assertQueued("cmd-reroute-402")
+
+	var monitor corev1alpha1.RepositoryMonitor
+	if err := h.client.Get(h.ctx, h.req.NamespacedName, &monitor); err != nil {
+		t.Fatal(err)
+	}
+	requirePlan := true
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = &requirePlan
+	if err := h.client.Update(h.ctx, &monitor); err != nil {
+		t.Fatal(err)
+	}
+	h.failIssueTask("401")
+	h.reconcileN(4)
+	if h.findTaskForIssue("402") != nil {
+		t.Fatal("issue 402 started an implementation without the plan it now requires")
+	}
+	action, err := h.store.GetWorkAction(h.ctx, h.monitor.Namespace, store.RepositoryMonitorWorkActionID("cmd-reroute-402", repositoryMonitorCommandIntentImplement))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action.Phase == repositoryMonitorImplementationBudgetQueuePhase {
+		t.Fatalf("drained command 402 still marked %s; it would be drained again on every pass", action.Phase)
+	}
+	runBefore, err := h.store.GetMonitorRun(h.ctx, h.monitor.Namespace, repositoryMonitorCommandRunIDFromCommand("cmd-reroute-402"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.reconcileN(3)
+	runAfter, err := h.store.GetMonitorRun(h.ctx, h.monitor.Namespace, repositoryMonitorCommandRunIDFromCommand("cmd-reroute-402"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runAfter.StartedAt.Equal(runBefore.StartedAt) {
+		t.Fatal("drained command 402 was re-queued again after it left the implementation path")
+	}
+}

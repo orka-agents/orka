@@ -164,6 +164,9 @@ func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueueWithS
 				*slotAvailable = avail
 			}
 			if *slotAvailable {
+				if err := r.setRepositoryMonitorWorkActionPhaseQueued(ctx, monitor, &command, repositoryMonitorIssueActionImplementation, repositoryMonitorImplementationDequeuedPhase, ""); err != nil {
+					return false, false, err
+				}
 				now := time.Now()
 				run.Phase = repositoryMonitorRunPhaseQueued
 				run.StartedAt = now
