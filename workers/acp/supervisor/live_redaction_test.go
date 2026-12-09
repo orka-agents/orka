@@ -102,6 +102,7 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		"multiline quoted assignment": {[]string{"export PASSWORD=\"first\n", "private-tail\n", "\" done"}, "private-tail"},
 		"multiline backtick value":    {[]string{"password = `first\n", "private-tail\n", "` done"}, "private-tail"},
 		"nested multiline template":   {[]string{"const password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
+		"nested password template":    {[]string{"password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
 		"escaped assignment":          {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
 		"operator assignment":         {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
 		"bearer header":               {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},

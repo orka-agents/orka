@@ -109,27 +109,8 @@ func hasOpenTemplateOrQuote(rest string) bool {
 	if len(rest) == 0 || rest[0] != '`' {
 		return false
 	}
-	return backtickTemplateDepthOpen(rest)
-}
-
-func backtickTemplateDepthOpen(rest string) bool {
-	for i := 1; i < len(rest); i++ {
-		if rest[i] == '$' && i+1 < len(rest) && rest[i+1] == '{' && countPrecedingBackslashes(rest, i)%2 == 0 {
-			end := skipTemplateExpression(rest, i+2)
-			if end < 0 {
-				return true
-			}
-			i = end
-			continue
-		}
-		if rest[i] != '`' {
-			continue
-		}
-		if isLiteralQuoteClose(rest, i, '`') {
-			return false
-		}
-	}
-	return true
+	_, closed := scanBacktickTemplate(rest)
+	return !closed
 }
 
 func scanSensitiveAssignmentValue(rest string) int {
@@ -144,7 +125,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 	switch rest[0] {
 	case '`':
-		if end := scanBacktickAssignmentValue(rest); end > 0 {
+		if end, ok := scanBacktickTemplate(rest); ok && end > 0 {
 			return end
 		}
 		return scanUnquotedAssignmentValue(rest)
@@ -155,58 +136,79 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 }
 
-func scanBacktickAssignmentValue(rest string) int {
-	first := -1
-	for i := 1; i < len(rest); i++ {
-		if rest[i] == '$' && i+1 < len(rest) && rest[i+1] == '{' && countPrecedingBackslashes(rest, i)%2 == 0 {
-			if end := skipTemplateExpression(rest, i+2); end >= 0 {
-				i = end
-				continue
-			}
-		}
-		if rest[i] != '`' {
-			continue
-		}
-		if first < 0 {
-			first = i
-		}
-		if isLiteralQuoteClose(rest, i, '`') {
-			return i + 1
-		}
-	}
-	if first > 0 {
-		return first + 1
-	}
-	return 0
+type templateScanFrame struct {
+	expr       bool
+	braceDepth int
 }
 
-func skipTemplateExpression(rest string, start int) int {
-	depth := 1
-	for i := start; i < len(rest); i++ {
-		switch rest[i] {
+func scanBacktickTemplate(rest string) (int, bool) {
+	stack := []templateScanFrame{{expr: false}}
+	firstOuter := -1
+	backslashes := 0
+	for i := 1; i < len(rest); i++ {
+		c := rest[i]
+		top := &stack[len(stack)-1]
+		if !top.expr {
+			if c == '\\' {
+				backslashes++
+				continue
+			}
+			evenBS := backslashes%2 == 0
+			backslashes = 0
+			if c == '$' && i+1 < len(rest) && rest[i+1] == '{' && evenBS {
+				stack = append(stack, templateScanFrame{expr: true, braceDepth: 1})
+				i++
+				continue
+			}
+			if c != '`' {
+				continue
+			}
+			if len(stack) == 1 {
+				if firstOuter < 0 {
+					firstOuter = i
+				}
+				if evenBS || isLiteralQuoteClose(rest, i, '`') {
+					return i + 1, true
+				}
+			} else if evenBS {
+				stack = stack[:len(stack)-1]
+			}
+			continue
+		}
+		backslashes = 0
+		switch c {
 		case '{':
-			depth++
+			top.braceDepth++
 		case '}':
-			depth--
-			if depth == 0 {
-				return i
+			top.braceDepth--
+			if top.braceDepth == 0 {
+				stack = stack[:len(stack)-1]
 			}
 		case '`':
-			if sub := scanBacktickAssignmentValue(rest[i:]); sub > 0 {
-				i += sub - 1
-			}
+			stack = append(stack, templateScanFrame{expr: false})
 		case '"', '\'':
-			quote := rest[i]
-			for j := i + 1; j < len(rest); j++ {
-				if rest[j] == '\\' {
-					j++
-					continue
-				}
-				if rest[j] == quote {
-					i = j
-					break
-				}
+			end := skipQuotedInTemplateExpr(rest, i)
+			if end < 0 {
+				return 0, false
 			}
+			i = end
+		}
+	}
+	if len(stack) == 1 && firstOuter > 0 {
+		return firstOuter + 1, true
+	}
+	return 0, false
+}
+
+func skipQuotedInTemplateExpr(rest string, start int) int {
+	quote := rest[start]
+	for j := start + 1; j < len(rest); j++ {
+		if rest[j] == '\\' {
+			j++
+			continue
+		}
+		if rest[j] == quote {
+			return j
 		}
 	}
 	return -1

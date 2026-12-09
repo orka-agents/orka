@@ -478,3 +478,14 @@ func TestJSONDocumentRedactsExactCredentialSplitAcrossLeaves(t *testing.T) {
 		t.Fatalf("JSONDocumentWithExactValues(contained) = %s, want %s", containedGot, containedWant)
 	}
 }
+
+func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T) {
+	input := "password = `" + strings.Repeat("${`", 200) + "secret-tail"
+	got := SensitiveText(input)
+	if strings.Contains(got, "secret-tail") {
+		t.Fatalf("SensitiveText() leaked unfinished nested template tail: %q", got)
+	}
+	if !HasOpenSensitiveAssignment(input) {
+		t.Fatal("HasOpenSensitiveAssignment() = false, want true for unfinished nested template")
+	}
+}
