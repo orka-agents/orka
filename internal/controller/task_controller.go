@@ -168,6 +168,8 @@ type TaskReconciler struct {
 	MaxConcurrentReconciles               int
 	usageRetainedMu                       sync.Mutex
 	usageRetained                         map[types.UID]usageTaskRetentionKey
+	terminalEventRecordedMu               sync.Mutex
+	terminalEventRecorded                 map[terminalLifecycleEventKey]struct{}
 }
 
 const (
@@ -672,12 +674,50 @@ func executionEventSeverityForTaskPhase(phase corev1alpha1.TaskPhase) string {
 	}
 }
 
+const maxTerminalEventCacheEntries = 4096
+
+type terminalLifecycleEventKey struct {
+	uid       types.UID
+	eventType string
+}
+
+func (r *TaskReconciler) hasRecordedTerminalLifecycleEvent(uid types.UID, eventType string) bool {
+	if uid == "" {
+		return false
+	}
+	r.terminalEventRecordedMu.Lock()
+	defer r.terminalEventRecordedMu.Unlock()
+	if r.terminalEventRecorded == nil {
+		return false
+	}
+	_, ok := r.terminalEventRecorded[terminalLifecycleEventKey{uid: uid, eventType: eventType}]
+	return ok
+}
+
+func (r *TaskReconciler) markRecordedTerminalLifecycleEvent(uid types.UID, eventType string) {
+	if uid == "" {
+		return
+	}
+	r.terminalEventRecordedMu.Lock()
+	defer r.terminalEventRecordedMu.Unlock()
+	if r.terminalEventRecorded == nil {
+		r.terminalEventRecorded = make(map[terminalLifecycleEventKey]struct{})
+	}
+	if len(r.terminalEventRecorded) >= maxTerminalEventCacheEntries {
+		clear(r.terminalEventRecorded)
+	}
+	r.terminalEventRecorded[terminalLifecycleEventKey{uid: uid, eventType: eventType}] = struct{}{}
+}
+
 func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.Context, task *corev1alpha1.Task) bool {
 	if r == nil || r.ExecutionEventStore == nil || task == nil {
 		return true
 	}
 	eventType := executionEventTypeForTaskPhase(task.Status.Phase)
 	if eventType == "" {
+		return true
+	}
+	if r.hasRecordedTerminalLifecycleEvent(task.UID, eventType) {
 		return true
 	}
 	listed, err := r.ExecutionEventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -698,15 +738,20 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 		return false
 	}
 	if len(listed) > 0 {
+		r.markRecordedTerminalLifecycleEvent(task.UID, eventType)
 		return true
 	}
-	return r.recordTaskLifecycleEvent(
+	if r.recordTaskLifecycleEvent(
 		ctx,
 		task,
 		eventType,
 		executionEventSeverityForTaskPhase(task.Status.Phase),
 		task.Status.Message,
-	) == nil
+	) != nil {
+		return false
+	}
+	r.markRecordedTerminalLifecycleEvent(task.UID, eventType)
+	return true
 }
 
 func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
