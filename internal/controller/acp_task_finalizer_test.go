@@ -3,12 +3,17 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -433,17 +438,25 @@ func promptAttemptReclaimFinalizerFixture(t *testing.T) (*corev1alpha1.Task, *st
 
 type promptAttemptReclaimControlStore struct {
 	store.DurableControlStore
-	attempt         *store.PromptAttempt
-	getAttemptIDs   []string
-	reclaimed       int
-	reclaimErr      error
-	reclaimRequests []store.ReclaimPromptAttemptsRequest
-	projection      *store.OutboxProjection
-	publication     *store.Publication
-	events          *[]string
+	attempt          *store.PromptAttempt
+	getAttemptIDs    []string
+	reclaimed        int
+	reclaimErr       error
+	reclaimRequests  []store.ReclaimPromptAttemptsRequest
+	projection       *store.OutboxProjection
+	publication      *store.Publication
+	events           *[]string
+	prepareErr       error
+	prepareErrUID    string
+	prepareUIDs      []string
+	prepareDeadline  []bool
+	extraProjections map[string]store.OutboxProjection
 }
 
 func (s *promptAttemptReclaimControlStore) GetOutboxProjection(_ context.Context, id string) (*store.OutboxProjection, error) {
+	if extra, ok := s.extraProjections[id]; ok {
+		return &extra, nil
+	}
 	if s.projection == nil || s.projection.ID != id {
 		return nil, store.ErrNotFound
 	}
@@ -451,9 +464,15 @@ func (s *promptAttemptReclaimControlStore) GetOutboxProjection(_ context.Context
 	return &copy, nil
 }
 
-func (s *promptAttemptReclaimControlStore) PreparePromptAttemptReclamation(context.Context, store.ReclaimPromptAttemptsRequest) error {
+func (s *promptAttemptReclaimControlStore) PreparePromptAttemptReclamation(ctx context.Context, request store.ReclaimPromptAttemptsRequest) error {
 	if s.events != nil {
 		*s.events = append(*s.events, "prepare-prompt-reclaim")
+	}
+	s.prepareUIDs = append(s.prepareUIDs, request.TaskUID)
+	_, hasDeadline := ctx.Deadline()
+	s.prepareDeadline = append(s.prepareDeadline, hasDeadline)
+	if s.prepareErr != nil && (s.prepareErrUID == "" || s.prepareErrUID == request.TaskUID) {
+		return s.prepareErr
 	}
 	return nil
 }
@@ -491,4 +510,262 @@ func readyPromptAttemptReclaimEpochManager() *ControllerEpochManager {
 	epochs.current = &store.ControllerEpoch{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "reclaim-controller"}
 	close(epochs.ready)
 	return epochs
+}
+
+func TestDeletingACPTaskCleanupBackoff(t *testing.T) {
+	t.Parallel()
+	conflict := fmt.Errorf("%w: restored terminal projection runtime instance does not match its source attempt", store.ErrConflict)
+
+	t.Run("repeated conflict grows to the cap without extra cleanup calls", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = conflict
+		fixture.fail(t, fixture.task)
+		want := []time.Duration{
+			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second,
+			64 * time.Second, 128 * time.Second, 256 * time.Second, 512 * time.Second, 10 * time.Minute, 10 * time.Minute,
+		}
+		for index, delay := range want {
+			result := fixture.reconcile(t, fixture.task)
+			if result.RequeueAfter != delay {
+				t.Fatalf("repeat %d RequeueAfter = %v, want %v", index+1, result.RequeueAfter, delay)
+			}
+			if got := fixture.prepareCount(fixture.task); got != index+2 {
+				t.Fatalf("repeat %d prepare calls = %d, want %d", index+1, got, index+2)
+			}
+			fixture.advance(delay / 2)
+			early := fixture.reconcile(t, fixture.task)
+			if early.RequeueAfter != delay-delay/2 || fixture.prepareCount(fixture.task) != index+2 {
+				t.Fatalf("reconcile inside window = %v after %d prepares, want %v without cleanup",
+					early, fixture.prepareCount(fixture.task), delay-delay/2)
+			}
+			fixture.advance(delay - delay/2)
+		}
+		fixture.assertRetained(t, fixture.task)
+	})
+
+	t.Run("relevant changes reset the delay", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = conflict
+		fixture.fail(t, fixture.task)
+		if result := fixture.reconcile(t, fixture.task); result.RequeueAfter != time.Second {
+			t.Fatalf("repeated conflict RequeueAfter = %v, want 1s", result.RequeueAfter)
+		}
+		changes := []struct {
+			name   string
+			change func()
+		}{
+			{"task revision", func() { fixture.task.ResourceVersion += "1" }},
+			{"task generation", func() { fixture.task.Generation++ }},
+			{"attempt version", func() { fixture.control.attempt.Version++ }},
+			{"controller epoch", func() { fixture.epochs.current.Epoch++ }},
+		}
+		for _, change := range changes {
+			before := fixture.prepareCount(fixture.task)
+			change.change()
+			fixture.fail(t, fixture.task)
+			if fixture.prepareCount(fixture.task) != before+1 {
+				t.Fatalf("after %s change: prepares %d -> %d, want an immediate retry", change.name, before, fixture.prepareCount(fixture.task))
+			}
+			if result := fixture.reconcile(t, fixture.task); result.RequeueAfter != time.Second {
+				t.Fatalf("after %s change: repeated RequeueAfter = %v, want reset to 1s", change.name, result.RequeueAfter)
+			}
+		}
+	})
+
+	t.Run("repeated preparation hold grows to the hold cap without gating wakes", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = fmt.Errorf("%w: runtime Session cleanup pending", store.ErrNotReady)
+		holds := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+		for index, delay := range holds {
+			result := fixture.reconcile(t, fixture.task)
+			if result.RequeueAfter != delay || fixture.prepareCount(fixture.task) != index+1 {
+				t.Fatalf("hold %d = %v after %d prepares, want %v", index+1, result.RequeueAfter, fixture.prepareCount(fixture.task), delay)
+			}
+		}
+		fixture.control.prepareErr = fmt.Errorf("%w: a different blocker", store.ErrNotReady)
+		if result := fixture.reconcile(t, fixture.task); result.RequeueAfter != 2*time.Second {
+			t.Fatalf("different hold RequeueAfter = %v, want reset to 2s", result.RequeueAfter)
+		}
+		fixture.assertRetained(t, fixture.task)
+	})
+
+	t.Run("transient failure retries promptly and success clears state", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = errors.New("temporary store failure")
+		fixture.fail(t, fixture.task)
+		result := fixture.reconcile(t, fixture.task)
+		if fixture.prepareCount(fixture.task) != 2 || result.RequeueAfter != time.Second {
+			t.Fatalf("immediate retry after transient failure: %d prepares, %v; want a prompt retry then 1s backoff",
+				fixture.prepareCount(fixture.task), result.RequeueAfter)
+		}
+		fixture.assertRetained(t, fixture.task)
+		fixture.control.prepareErr = nil
+		fixture.advance(time.Second)
+		fixture.reconcile(t, fixture.task)
+		fixture.assertFinalizer(t, fixture.task, false)
+		if fixture.reconciler.acpDeletionRetry.tracked(fixture.task.UID) {
+			t.Fatal("retry state retained after successful cleanup")
+		}
+	})
+
+	t.Run("healthy Task does not inherit another Task's delay", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t, "99999999-2222-3333-4444-555555555555")
+		healthy := fixture.extra[0]
+		fixture.control.prepareErr = conflict
+		fixture.control.prepareErrUID = string(fixture.task.UID)
+		fixture.fail(t, fixture.task)
+		fixture.reconcile(t, fixture.task)
+		result := fixture.reconcile(t, healthy)
+		if result.RequeueAfter != 0 || fixture.prepareCount(healthy) != 1 {
+			t.Fatalf("healthy Task = %v after %d prepares, want immediate cleanup", result, fixture.prepareCount(healthy))
+		}
+		fixture.assertFinalizer(t, healthy, false)
+		fixture.assertRetained(t, fixture.task)
+	})
+
+	t.Run("cleanup attempt carries a deadline", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = conflict
+		fixture.fail(t, fixture.task)
+		if len(fixture.control.prepareDeadline) != 1 || !fixture.control.prepareDeadline[0] {
+			t.Fatalf("prepare deadlines = %v, want a bounded cleanup attempt", fixture.control.prepareDeadline)
+		}
+	})
+
+	t.Run("distinct failures are logged once", func(t *testing.T) {
+		t.Parallel()
+		var state acpDeletionRetryState
+		now := time.Unix(1700000000, 0)
+		state.now = func() time.Time { return now }
+		evidence := acpDeletionEvidence{resourceVersion: "1"}
+		decisions := make([]acpDeletionRetryDecision, 0, 6)
+		for _, err := range []error{conflict, conflict, conflict, errors.New("temporary"), errors.New("temporary"), errors.New("temporary")} {
+			decisions = append(decisions, state.record("uid", acpDeletionOutcome{stage: "retire-artifacts", err: err}, evidence))
+		}
+		logged := make([]bool, 0, len(decisions))
+		returned := make([]bool, 0, len(decisions))
+		for _, decision := range decisions {
+			logged = append(logged, decision.log)
+			returned = append(returned, decision.returnError)
+		}
+		if !slices.Equal(logged, []bool{false, true, false, false, true, false}) ||
+			!slices.Equal(returned, []bool{true, false, false, true, false, false}) {
+			t.Fatalf("logged = %v, returned = %v; want each distinct failure returned once then logged once", logged, returned)
+		}
+	})
+
+	t.Run("obsolete entries are pruned", func(t *testing.T) {
+		t.Parallel()
+		var state acpDeletionRetryState
+		now := time.Unix(1700000000, 0)
+		state.now = func() time.Time { return now }
+		state.record("stale", acpDeletionOutcome{stage: "retire-artifacts", err: conflict}, acpDeletionEvidence{})
+		now = now.Add(acpDeletionRetryEntryTTL + time.Second)
+		state.record("current", acpDeletionOutcome{stage: "retire-artifacts", err: conflict}, acpDeletionEvidence{})
+		if state.tracked("stale") || !state.tracked("current") {
+			t.Fatal("obsolete retry entry was not pruned")
+		}
+	})
+}
+
+type deletionBackoffFixture struct {
+	reconciler *TaskReconciler
+	control    *promptAttemptReclaimControlStore
+	epochs     *ControllerEpochManager
+	task       *corev1alpha1.Task
+	extra      []*corev1alpha1.Task
+	now        time.Time
+}
+
+func newDeletionBackoffFixture(t *testing.T, extraUIDs ...string) *deletionBackoffFixture {
+	t.Helper()
+	task, attempt := promptAttemptReclaimFinalizerFixture(t)
+	task.Finalizers = []string{labels.TaskFinalizer}
+	fixture := &deletionBackoffFixture{
+		control: &promptAttemptReclaimControlStore{attempt: attempt, reclaimed: 1, projection: &store.OutboxProjection{
+			ID: standaloneTaskTerminalProjectionID(task, task.Status.Execution.Attempt), State: store.OutboxProjectionDelivered,
+		}},
+		epochs: readyPromptAttemptReclaimEpochManager(),
+		task:   task,
+		now:    time.Unix(1700000000, 0),
+	}
+	objects := make([]client.Object, 0, 1+len(extraUIDs))
+	objects = append(objects, task)
+	fixture.extra = make([]*corev1alpha1.Task, 0, len(extraUIDs))
+	fixture.control.extraProjections = make(map[string]store.OutboxProjection, len(extraUIDs))
+	for index, uid := range extraUIDs {
+		extra := task.DeepCopy()
+		extra.Name, extra.UID = fmt.Sprintf("%s-extra-%d", task.Name, index), types.UID(uid)
+		id := standaloneTaskTerminalProjectionID(extra, extra.Status.Execution.Attempt)
+		fixture.control.extraProjections[id] = store.OutboxProjection{ID: id, State: store.OutboxProjectionDelivered}
+		fixture.extra = append(fixture.extra, extra)
+		objects = append(objects, extra)
+	}
+	fixture.reconciler = newUnitReconciler(newTestScheme(), objects...)
+	fixture.reconciler.DurableControlStore = fixture.control
+	fixture.reconciler.ControllerEpochManager = fixture.epochs
+	fixture.reconciler.acpDeletionRetry.now = func() time.Time { return fixture.now }
+	for _, object := range objects {
+		if err := fixture.reconciler.ResultStore.SaveResult(context.Background(), object.GetNamespace(), object.GetName(), []byte("retained result")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fixture
+}
+
+func (f *deletionBackoffFixture) advance(duration time.Duration) {
+	f.now = f.now.Add(duration)
+}
+
+func (f *deletionBackoffFixture) reconcile(t *testing.T, task *corev1alpha1.Task) ctrl.Result {
+	t.Helper()
+	result, err := f.reconciler.handleDeletion(context.Background(), task)
+	if err != nil {
+		t.Fatalf("handleDeletion(%s) error = %v, want handled backoff", task.Name, err)
+	}
+	return result
+}
+
+func (f *deletionBackoffFixture) fail(t *testing.T, task *corev1alpha1.Task) {
+	t.Helper()
+	if _, err := f.reconciler.handleDeletion(context.Background(), task); err == nil {
+		t.Fatalf("handleDeletion(%s) error = nil, want the first failure returned to the workqueue", task.Name)
+	}
+}
+
+func (f *deletionBackoffFixture) assertRetained(t *testing.T, task *corev1alpha1.Task) {
+	t.Helper()
+	f.assertFinalizer(t, task, true)
+	if result, err := f.reconciler.ResultStore.GetResult(context.Background(), task.Namespace, task.Name); err != nil || string(result) != "retained result" {
+		t.Fatalf("%s result = %q, %v; want it retained while cleanup is blocked", task.Name, result, err)
+	}
+}
+
+func (f *deletionBackoffFixture) prepareCount(task *corev1alpha1.Task) int {
+	count := 0
+	for _, uid := range f.control.prepareUIDs {
+		if uid == string(task.UID) {
+			count++
+		}
+	}
+	return count
+}
+
+func (f *deletionBackoffFixture) assertFinalizer(t *testing.T, task *corev1alpha1.Task, want bool) {
+	t.Helper()
+	var stored corev1alpha1.Task
+	err := f.reconciler.Get(context.Background(), types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &stored)
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatalf("get %s: %v", task.Name, err)
+	}
+	present := err == nil && controllerutil.ContainsFinalizer(&stored, labels.TaskFinalizer)
+	if present != want {
+		t.Fatalf("%s finalizer present = %v, want %v", task.Name, present, want)
+	}
 }

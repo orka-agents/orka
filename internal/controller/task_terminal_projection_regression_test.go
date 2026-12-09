@@ -76,7 +76,7 @@ func TestDeletingSessionTaskPublishesTerminalEventBeforeCleanup(t *testing.T) {
 			}
 			for range 2 {
 				result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: clientObjectKey(task)})
-				if err != nil || result.RequeueAfter != 2*time.Second {
+				if err != nil || result.RequeueAfter < 2*time.Second {
 					t.Fatalf("reconcile = %#v, %v, want cleanup deferred", result, err)
 				}
 			}
