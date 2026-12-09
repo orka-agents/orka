@@ -160,6 +160,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`const token = "ab\"` + value + `"`:            `const token = "[REDACTED]"`,
 		`token = "foo\" ` + value + `"`:                `token = "[REDACTED]"`,
 		`password = "foo\" token=x ` + value + `"`:     `password = "[REDACTED]"`,
+		`password = "prefix\",` + value + `"`:          `password = "[REDACTED]"`,
+		`password = 'prefix\',` + value + `'`:          `password = '[REDACTED]'`,
 		`--password='` + value + `\'`:                  `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":          "password = `[REDACTED]`",
 		"export PASSWORD=\"first\n" + value + "\n\"":   "export PASSWORD=\"[REDACTED]\"",
@@ -307,6 +309,15 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	mcWant := `{"command":"export PASSWORD=\"[REDACTED]\""}`
 	if mcGot != mcWant {
 		t.Fatalf("JSONDocument(multiline quoted command) = %s, want %s", mcGot, mcWant)
+	}
+	punctCmd := `{"command":"password = \"prefix\\\",violet-meadow-copper-kettle\""}`
+	pcGot, pcOK := JSONDocument(punctCmd, SensitiveText)
+	if !pcOK || strings.Contains(pcGot, "violet-meadow-copper-kettle") || !json.Valid([]byte(pcGot)) {
+		t.Fatalf("JSONDocument(escaped quote + punctuation) = %s, %t, want valid JSON with secret redacted", pcGot, pcOK)
+	}
+	pcWant := `{"command":"password = \"[REDACTED]\""}`
+	if pcGot != pcWant {
+		t.Fatalf("JSONDocument(escaped quote + punctuation) = %s, want %s", pcGot, pcWant)
 	}
 }
 
