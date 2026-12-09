@@ -3778,6 +3778,38 @@ func TestRecoveredTerminalDeliveryStatusUsesTaskReceiptWithoutPublication(t *tes
 	}
 }
 
+func TestRecoveredTerminalDeliveryStatusFollowsTheAttemptWhenTheTaskReceiptIsStale(t *testing.T) {
+	t.Parallel()
+	storeValue, _, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "recovery-stale-receipt.db"))
+	defer closeStore()
+	dispatcher := &ACPDispatcher{Store: storeValue}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "stale-receipt", UID: types.UID("stale-receipt-uid")},
+		Status: corev1alpha1.TaskStatus{
+			Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt-stale-receipt"},
+			Delivery: &corev1alpha1.TaskDeliveryStatus{
+				State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
+			},
+		},
+	}
+	lost := &store.PromptAttempt{DeliveryState: store.PromptDeliveryConflict, TerminalReason: acpRecoveredWorkspaceLostMessage}
+	status, err := dispatcher.recoveredTerminalDeliveryStatus(context.Background(), task, lost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.PromptDeliveryState(status.State) != lost.DeliveryState || string(status.Outcome) != string(lost.DeliveryState) ||
+		status.Reason != acpRecoveredWorkspaceLostReason || status.Message != acpRecoveredWorkspaceLostMessage {
+		t.Fatalf("status = %#v, want the attempt's workspace-lost delivery conflict", status)
+	}
+	unexplained := &store.PromptAttempt{
+		ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryVerifiedExact,
+	}
+	err = dispatcher.patchRecoveredTerminalExecution(context.Background(), task, unexplained, 1)
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "recovered delivery does not match the authoritative terminal attempt") {
+		t.Fatalf("err = %v, want a stale receipt for an unexplained outcome rejected", err)
+	}
+}
+
 func TestRetireRecoveredRuntimeSessionBindingKeepsSessionBoundReadBindings(t *testing.T) {
 	t.Parallel()
 	const sessionUID = "acp-session-retire-test"
