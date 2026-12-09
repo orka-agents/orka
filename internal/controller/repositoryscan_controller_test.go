@@ -9703,48 +9703,6 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 		t.Fatalf("live task2 UID was unexpectedly evicted")
 	}
 
-	const manyTasks = 260
-	for i := 0; i < manyTasks; i++ {
-		uid := types.UID(fmt.Sprintf("val-live-%d", i))
-		if !reconciler.validationRejectionLog().markReported(scanKey, uid) {
-			t.Fatalf("markReported(live %d) first call = false, want true", i)
-		}
-	}
-	for i := 0; i < manyTasks; i++ {
-		uid := types.UID(fmt.Sprintf("val-live-%d", i))
-		if reconciler.validationRejectionLog().markReported(scanKey, uid) {
-			t.Fatalf("markReported(live %d) second call = true, want deduplicated", i)
-		}
-	}
-	const manyScans = 260
-	for i := 0; i < manyScans; i++ {
-		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
-		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
-		if !reconciler.validationRejectionLog().markReported(otherScan, uid) {
-			t.Fatalf("markReported(scan %d) first call = false, want true", i)
-		}
-	}
-	for i := 0; i < manyScans; i++ {
-		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
-		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
-		if reconciler.validationRejectionLog().markReported(otherScan, uid) {
-			t.Fatalf("markReported(scan %d) second call = true, want deduplicated", i)
-		}
-	}
-	if got := rejectedValidationLogReason(`unsupported validation.git_history_check.verdict "secret-verdict"`); got != "invalid_git_history_check" {
-		t.Fatalf("rejectedValidationLogReason(unsupported git_history_check.verdict) = %q, want invalid_git_history_check", got)
-	}
-	for input, want := range map[string]string{
-		`unsupported validation status "does not match"`: "unsupported_status",
-		`unsupported validation status "trailing JSON"`:  "unsupported_status",
-		`security task result contains trailing JSON`:    "invalid_json_result",
-		`security result scanId does not match task run`: "binding_mismatch",
-	} {
-		if got := rejectedValidationLogReason(input); got != want {
-			t.Fatalf("rejectedValidationLogReason(%q) = %q, want %q", input, got, want)
-		}
-	}
-
 	if err := cl.Delete(ctx, scan); err != nil {
 		t.Fatalf("Delete(scan) error = %v", err)
 	}
@@ -9753,5 +9711,50 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 	}
 	if _, exists := reconciler.validationRejectionLog().byScan[scanKey]; exists {
 		t.Fatalf("deleted scan entry remained in validationRejectionLog")
+	}
+}
+
+func TestRejectedValidationLogRetainsManyLiveEntriesAndClassifiesReasons(t *testing.T) {
+	t.Parallel()
+	logState := &reportedValidationRejectionLog{}
+	scanKey := types.NamespacedName{Namespace: defaultNS, Name: "kaset"}
+	const manyTasks = 260
+	for i := range manyTasks {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if !logState.markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) first call = false, want true", i)
+		}
+	}
+	for i := range manyTasks {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if logState.markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) second call = true, want deduplicated", i)
+		}
+	}
+	const manyScans = 260
+	for i := range manyScans {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if !logState.markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) first call = false, want true", i)
+		}
+	}
+	for i := range manyScans {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if logState.markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) second call = true, want deduplicated", i)
+		}
+	}
+	for input, want := range map[string]string{
+		`unsupported validation.git_history_check.verdict "secret-verdict"`: "invalid_git_history_check",
+		`unsupported validation status "does not match"`:                    "unsupported_status",
+		`unsupported validation status "trailing JSON"`:                     "unsupported_status",
+		`security task result contains trailing JSON`:                       "invalid_json_result",
+		`security result scanId does not match task run`:                    "binding_mismatch",
+	} {
+		if got := rejectedValidationLogReason(input); got != want {
+			t.Fatalf("rejectedValidationLogReason(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
