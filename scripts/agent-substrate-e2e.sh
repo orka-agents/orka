@@ -128,7 +128,7 @@ build_image() {
       mkdir -p "${E2E_BUILDX_CACHE_DEST}/${scope}"
       cache_args+=(--cache-to "type=local,dest=${E2E_BUILDX_CACHE_DEST}/${scope},mode=min,compression=zstd")
     fi
-    docker buildx build --load "${cache_args[@]}" -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+    BUILDX_CONFIG="${CACHE_BUILDX_CONFIG}" docker buildx build --load "${cache_args[@]}" -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
   else
     docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
   fi
@@ -282,7 +282,7 @@ main() {
   mkdir -p "${TMP_ROOT}/docker-config"
   chmod 700 "${TMP_ROOT}"
   if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
-    export BUILDX_CONFIG="${BUILDX_CONFIG:-${DOCKER_CONFIG:-${HOME}/.docker}/buildx}"
+    CACHE_BUILDX_CONFIG="${BUILDX_CONFIG:-${DOCKER_CONFIG:-${HOME}/.docker}/buildx}"
   fi
   export DOCKER_CONFIG="${TMP_ROOT}/docker-config"
   printf '{"auths":{}}\n' >"${DOCKER_CONFIG}/config.json"
