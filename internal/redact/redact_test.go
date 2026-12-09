@@ -165,6 +165,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`--password='` + value + `\'`:                  `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":          "password = `[REDACTED]`",
 		"const password = `prefix\\`" + value + "`":    "const password = `[REDACTED]`",
+		"const password = `prefix${`" + value + "`}`":  "const password = `[REDACTED]`",
 		"password = `C:\\keys\\`":                      "password = `[REDACTED]`",
 		"export PASSWORD=\"first\n" + value + "\n\"":   "export PASSWORD=\"[REDACTED]\"",
 		"export PASSWORD='first\n" + value + "\n'":     "export PASSWORD='[REDACTED]'",
@@ -192,15 +193,18 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
-		`--password="C:\keys\" --api-key="` + value + `"`:               `--password="[REDACTED]" --api-key="[REDACTED]"`,
-		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:               `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
-		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:              `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
-		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:      `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
-		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":                "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
-		"password = `C:\\keys\\`; api_key = `" + value + "`":            "password = `[REDACTED]`; api_key = `[REDACTED]`",
-		"const password = `C:\\keys\\`; const apiKey = `" + value + "`": "const password = `[REDACTED]`; const apiKey = `[REDACTED]`",
-		"PASSWORD=first\\\n" + value + " done":                          "PASSWORD=[REDACTED] done",
-		"PASSWORD=first\\\r\n" + value + " done":                        "PASSWORD=[REDACTED] done",
+		`--password="C:\keys\" --api-key="` + value + `"`:                                 `--password="[REDACTED]" --api-key="[REDACTED]"`,
+		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:                                 `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:                                `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
+		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:                        `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
+		`PASSWORD='C:\keys\'; TOKEN=one; API_KEY='` + value + `'`:                         `PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'`,
+		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":                                  "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
+		"password = `C:\\keys\\`; api_key = `" + value + "`":                              "password = `[REDACTED]`; api_key = `[REDACTED]`",
+		"const password = `C:\\keys\\`; const apiKey = `" + value + "`":                   "const password = `[REDACTED]`; const apiKey = `[REDACTED]`",
+		`map[string]string{"password": ` + "`C:\\keys\\`, \"api_key\": `" + value + "`}`": `map[string]string{"password": ` + "`[REDACTED]`, \"api_key\": `[REDACTED]`}`",
+		"PASSWORD=first\\\n" + value + " done":                                            "PASSWORD=[REDACTED] done",
+		"PASSWORD=first\\\r\n" + value + " done":                                          "PASSWORD=[REDACTED] done",
+		"PASSWORD=first\fAPI_KEY=\"" + value + "\"":                                       "PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\"",
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
@@ -365,6 +369,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `["password = \"prefix\\\"","violet-meadow-copper-kettle","suffix\"","violet-meadow-copper-kettle","tail"]`,
 			want:      `["[REDACTED]","[REDACTED]","[REDACTED]","violet-meadow-copper-kettle","tail"]`,
 			forbidden: nil,
+		},
+		{
+			name:      "nested JS template, comma-separated Go map, intervening assignment, and form feed",
+			input:     `{"js":"const password = ` + "`prefix${`violet-meadow-copper-kettle`}`" + `","go":"map[string]string{\"password\": ` + "`C:\\\\keys\\\\`, \\\"api_key\\\": `amber-orchard-silver-cup`" + `}","sh":"PASSWORD='C:\\keys\\'; TOKEN=one; API_KEY='violet-meadow-copper-kettle'","ff":"PASSWORD=first\fAPI_KEY=\"amber-orchard-silver-cup\""}`,
+			want:      `{"js":"const password = ` + "`[REDACTED]`" + `","go":"map[string]string{\"password\": ` + "`[REDACTED]`, \\\"api_key\\\": `[REDACTED]`" + `}","sh":"PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'","ff":"PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\""}`,
+			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup"},
 		},
 	}
 	for _, tc := range cases {

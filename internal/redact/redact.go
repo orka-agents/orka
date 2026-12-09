@@ -107,7 +107,68 @@ func scanSensitiveAssignmentValue(rest string) int {
 }
 
 func scanBacktickAssignmentValue(rest string) int {
-	return scanLiteralQuotedValue(rest, '`')
+	first := -1
+	for i := 1; i < len(rest); i++ {
+		if rest[i] == '$' && i+1 < len(rest) && rest[i+1] == '{' && countPrecedingBackslashes(rest, i)%2 == 0 {
+			if end := skipTemplateExpression(rest, i+2); end >= 0 {
+				i = end
+				continue
+			}
+		}
+		if rest[i] != '`' {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if isLiteralQuoteClose(rest, i, '`') {
+			return i + 1
+		}
+	}
+	if first > 0 {
+		return first + 1
+	}
+	return 0
+}
+
+func skipTemplateExpression(rest string, start int) int {
+	depth := 1
+	for i := start; i < len(rest); i++ {
+		switch rest[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		case '`':
+			if sub := scanBacktickAssignmentValue(rest[i:]); sub > 0 {
+				i += sub - 1
+			}
+		case '"', '\'':
+			quote := rest[i]
+			for j := i + 1; j < len(rest); j++ {
+				if rest[j] == '\\' {
+					j++
+					continue
+				}
+				if rest[j] == quote {
+					i = j
+					break
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func countPrecedingBackslashes(s string, idx int) int {
+	bs := 0
+	for j := idx - 1; j >= 1 && s[j] == '\\'; j-- {
+		bs++
+	}
+	return bs
 }
 
 func scanQuotedAssignmentValue(rest string) int {
@@ -120,11 +181,7 @@ func scanQuotedAssignmentValue(rest string) int {
 		if rest[i] != quote {
 			continue
 		}
-		bs := 0
-		for j := i - 1; j >= 1 && rest[j] == '\\'; j-- {
-			bs++
-		}
-		if bs%2 == 0 {
+		if countPrecedingBackslashes(rest, i)%2 == 0 {
 			return i + 1
 		}
 		if isQuotedAssignmentBoundary(rest[i+1:]) {
@@ -161,18 +218,14 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	if idx == len(rest)-1 {
 		return true
 	}
-	bs := 0
-	for j := idx - 1; j >= 1 && rest[j] == '\\'; j-- {
-		bs++
-	}
-	if bs%2 == 0 {
+	if countPrecedingBackslashes(rest, idx)%2 == 0 {
 		return true
 	}
 	after := rest[idx+1:]
 	if isQuotedAssignmentBoundary(after) {
 		return true
 	}
-	if after[0] == ';' || after[0] == '\r' || after[0] == '\n' {
+	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
 		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
@@ -195,8 +248,8 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 		return true
 	}
 	beforeNextQuote := trimmed[:nextQuote]
-	loc := sensitiveAssignmentHeadRe.FindStringIndex(beforeNextQuote)
-	return loc != nil && loc[1] == len(beforeNextQuote)
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
+	return len(locs) > 0 && locs[len(locs)-1][1] == len(beforeNextQuote)
 }
 
 func isQuotedAssignmentBoundary(rest string) bool {
@@ -220,7 +273,7 @@ func scanUnquotedAssignmentValue(rest string) int {
 	i := 0
 	for i < len(rest) {
 		c := rest[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' || c == '\'' {
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '"' || c == '\'' {
 			break
 		}
 		if c == '\\' {
@@ -236,7 +289,7 @@ func scanUnquotedAssignmentValue(rest string) int {
 				i += 3
 				continue
 			}
-			if next == ' ' || next == '\t' || next == '\r' || next == '"' || next == '\'' {
+			if next == ' ' || next == '\t' || next == '\r' || next == '\f' || next == '"' || next == '\'' {
 				break
 			}
 			i += 2
