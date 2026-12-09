@@ -506,7 +506,7 @@ func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
 		return true
 	}
 	switch trimmed[0] {
-	case ';', ',', ')', ']', '}', '+', '#', '\r', '\n':
+	case ';', ',', ')', ']', '}', '+', '|', '&', '?', ':', '=', '!', '#', '\r', '\n':
 		return true
 	default:
 		return false
@@ -528,6 +528,8 @@ func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
 				i = skipOtherQuotedOnLine(s, i, lineEnd)
 				continue
 			}
+		} else if i > 0 && s[i] == '/' && i+1 < lineEnd && s[i+1] == '/' && (s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == ';') {
+			break
 		}
 		if quote == '"' && s[i] == '\\' && i+1 < lineEnd {
 			if s[i+1] == '\\' {

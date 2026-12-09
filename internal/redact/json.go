@@ -299,6 +299,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	joinedRedacted := redactText(joined)
 	var redactedLeaves []string
 	var pemMask map[int]bool
+	var nonExactMask map[int]bool
 	if joinedRedacted == joined {
 		redactedLeaves = leaves
 	} else {
@@ -311,18 +312,28 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 				mask = make(map[int]bool)
 			}
 			pemMask = make(map[int]bool)
+			nonExactMask = make(map[int]bool)
 			markGlobalPEMSpans(leaves, joined, pemMask)
 			for idx := range pemMask {
 				mask[idx] = true
+				nonExactMask[idx] = true
 			}
 			for _, group := range arrayGroups {
+				groupBefore := len(mask)
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
+				if len(mask) > groupBefore {
+					for idx := group[0]; idx < group[1]; idx++ {
+						if mask[idx] && !exactMask[idx] {
+							nonExactMask[idx] = true
+						}
+					}
+				}
 			}
 		}
 	}
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, pemMask)
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, pemMask, nonExactMask)
 	}
 	if len(mask) == 0 {
 		mask = nil
@@ -330,7 +341,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	return leaves, redactedLeaves, mask, nil
 }
 
-func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, pemMask map[int]bool) map[int]bool {
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, pemMask, nonExactMask map[int]bool) map[int]bool {
 	flushRun := func(runStart, runEnd int) {
 		if runEnd-runStart < 2 {
 			return
@@ -342,7 +353,7 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 		if mask[i] {
 			flushRun(runStart, i)
 			if i+1 < end {
-				if spanEnd := extendContinuationSpan(leaves, redactedLeaves, i, end, pemMask); spanEnd-i >= 2 {
+				if spanEnd := extendContinuationSpan(leaves, redactedLeaves, i, end, pemMask, nonExactMask); spanEnd-i >= 2 {
 					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
 					i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
 					runStart = spanEnd
@@ -364,7 +375,7 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			if spanEnd := extendOpenTailSpan(leaves, redactedLeaves, i, end, pemMask); spanEnd-i >= 2 {
+			if spanEnd := extendOpenTailSpan(leaves, redactedLeaves, i, end, pemMask, nonExactMask); spanEnd-i >= 2 {
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
 				i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
 				runStart = spanEnd
@@ -378,22 +389,26 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	return mask
 }
 
-func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, stopMask map[int]bool) int {
+func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
 	if redactedLeaves[idx] == leaves[idx] && matchesToEnd(leaves[idx], sensitiveAssignmentHeadRe) {
-		return extendUnquotedAssignmentSpan(leaves, idx, end, stopMask)
+		return extendUnquotedAssignmentSpan(leaves, idx, end, pemMask)
 	}
 	if redactedLeaves[idx] != leaves[idx] {
-		return extendOpenTailSpan(leaves, redactedLeaves, idx, end, stopMask)
+		return extendOpenTailSpan(leaves, redactedLeaves, idx, end, pemMask, nonExactMask)
 	}
 	return idx + 1
 }
 
-func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, stopMask map[int]bool) int {
+func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
 	openHeader := hasSplitTailHeader(leaves[idx], redactedLeaves[idx])
 	openURL := hasSplitTailURL(leaves[idx])
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
 	if !openHeader && !openURL && !openWord {
 		return idx + 1
+	}
+	stopMask := pemMask
+	if openHeader {
+		stopMask = nonExactMask
 	}
 	spanEnd := idx + 1
 	for spanEnd < end && !stopMask[spanEnd] {
