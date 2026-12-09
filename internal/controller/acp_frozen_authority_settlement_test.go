@@ -25,6 +25,7 @@ import (
 
 //nolint:gocyclo // The regression keeps rotation/deletion settlement invariants in one lifecycle.
 func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		mutate       func(*corev1.Secret)

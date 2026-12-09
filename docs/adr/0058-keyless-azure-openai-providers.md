@@ -5,8 +5,10 @@ Date: 2026-11-20
 ## Status
 
 Accepted. Covers `Provider.spec.auth.entra` for `azure-openai` Providers in the
-controller and for `type: ai` Tasks through a controller relay. Other provider
-types, other Task types, and read-only AI Tasks stay key-based.
+controller and for `type: ai` Tasks through a controller relay, and keyless
+upstream authentication in the provider auth proxy for agent Tasks on built-in
+ACP runtimes. Other provider types, other Task types, and read-only AI Tasks
+stay key-based.
 
 ## Context
 
@@ -50,6 +52,69 @@ anything the Task runs could copy it and use it elsewhere until it expires.
   the token and filters headers both ways like the provider proxy.
 - Read-only AI Tasks, whose Pods have no ServiceAccount token, and other Task
   types fail with a clear message when they would use a keyless Provider.
+
+### Agent Tasks through the provider auth proxy
+
+Built-in ACP runtimes never use a Task's Provider: every model call goes
+through `orka-provider-auth-proxy`, so the proxy, not the Provider, decides
+where an agent Task's model calls go and with which credential.
+
+- The proxy's Entra mode (`upstreamEntra`, enabled by
+  `--upstream-entra-identities`, `--upstream-entra-identity` and
+  `--upstream-entra-token-file`) exchanges the proxy's own projected
+  ServiceAccount token for an Entra token of one identity, in the controller's
+  `--provider-identities` format. Only the proxy Pod holds that credential and
+  token; runtime and supervisor Pods keep only the proxy's shared bearer.
+- `newUpstreamEntra` refuses to start the proxy unless the upstream is https,
+  its origin is in the identity's allowed endpoints, and its path does not end
+  in `/v1`. Runtimes send `/v1/...` paths and `providerproxy.Target` appends
+  them to the upstream base, so the base must be the resource's `/openai` path;
+  a `/openai/v1` base would reach `/openai/v1/v1/...`.
+- `upstreamEntra.authenticate` checks every request's origin against the pinned
+  upstream origin before it attaches the token, even though `ServeHTTP` always
+  joins the request path onto the upstream base, so the token stays pinned if
+  that routing changes. The token is never logged or returned to the caller.
+- In Entra mode the proxy forwards only the model operations the OpenAI-style
+  runtimes use: `POST /v1/responses`, `POST /v1/responses/compact`,
+  `POST /v1/chat/completions` and `GET /v1/models`. `ServeHTTP` answers `403`
+  to any other method or path before it reads the body or obtains a token, and
+  `upstreamEntra.authenticate` checks the final upstream URL against the same
+  list. The identity's role on the resource is therefore used only for model
+  calls.
+- When no token can be obtained (`errUpstreamToken`), the proxy answers `503`
+  and forwards nothing.
+- The runtime's request body passes through unchanged, so each Agent's model or
+  deployment name reaches the upstream.
+- Agent Tasks never name a Provider: `validateTaskAgentCompatibility` and
+  `AgentReconciler.validateAgent` refuse an Agent that sets both `runtime` and
+  `providerRef`. The proxy alone decides where their model calls go, so the
+  controller has no Provider to match against the proxy's identity.
+- Azure OpenAI's `/openai` base serves the OpenAI APIs that the Codex, Copilot
+  and OpenCode runtimes call, not the Anthropic Messages API that Claude calls.
+  The chart passes `--acp-provider-proxy-entra-identity` to the controller in
+  Entra mode, and `checkBuiltInRuntimeServedByProviderProxy` then fails built-in
+  `claude` agent Tasks before a runtime starts, with a message that names the
+  Messages API. A Task bound before Entra mode was turned on skips planning, so
+  `queueACPRuntimeTask` applies the same check to the verified binding's frozen
+  runtime type (`checkBoundRuntimeServedByProviderProxy`) and fails it before it
+  is queued. Routing Claude to Foundry's Anthropic endpoint would need
+  protocol-aware routing in the proxy, which this mode does not do.
+- The proxy's ServiceAccount is federated with the identity, so anything that
+  runs as it, or obtains a token for it, can get the identity's Entra tokens
+  and use them wherever the identity has a role. The chart renders
+  `orka.serviceAccountProtectionPolicy`, the rules of
+  `config/admission/controller_serviceaccount_protection.yaml`, for the proxy's
+  ServiceAccount and Deployment as it does for the controller's: only that
+  Deployment's Pods may be created to run as it, only the kubelet may request
+  tokens, and token Secret creation is denied. Connect requests for exec or
+  attach do not carry the Pod, so the policy denies them in the release
+  namespace by name alone: the Deployment name plus `-` (truncated to 58
+  characters) also matches unrelated Pods with that prefix.
+  Follow the [proxy federation preflight](../../website/docs/guides/keyless-azure-openai.md#proxy-federation-preflight)
+  before federating. The admission binding is not enough: isolate the projected
+  token on every node that can host the proxy, and restrict writes to the proxy
+  Deployment to trusted operators and their release automation. Revoke the
+  federation before disabling or removing protection.
 
 ## Consequences
 

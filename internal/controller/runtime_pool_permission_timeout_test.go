@@ -18,6 +18,7 @@ func permissionTimeoutEnvironment(env []corev1.EnvVar) []string {
 }
 
 func TestRuntimePoolPermissionTimeoutReachesRuntimesOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		timeout time.Duration
 		want    []string

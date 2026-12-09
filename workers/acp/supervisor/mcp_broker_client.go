@@ -28,6 +28,8 @@ func (f MCPBrokerFunc) Call(ctx context.Context, request harnessv2.MCPBrokerCall
 	return f(ctx, request)
 }
 
+const mcpBrokerErrorBodyLimit = 4 << 10
+
 type controllerMCPBrokerClient struct {
 	endpoint         *url.URL
 	client           *http.Client
@@ -103,27 +105,30 @@ func (c *controllerMCPBrokerClient) Call(ctx context.Context, request harnessv2.
 		if errors.Is(err, context.Canceled) {
 			return harnessv2.MCPBrokerCallResponse{}, context.Canceled
 		}
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker transport failed")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Code: harnessv2.MCPBrokerErrorUnreachable}
 	}
 	defer response.Body.Close() //nolint:errcheck
-	data, err := io.ReadAll(io.LimitReader(response.Body, int64(harnessv2.MaxMCPResultBytes+(64<<10))))
 	if response.StatusCode != http.StatusOK {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker rejected the tool call")
+		errorBody, _ := io.ReadAll(io.LimitReader(response.Body, mcpBrokerErrorBodyLimit))
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{
+			Status: response.StatusCode, Code: harnessv2.DecodeMCPBrokerErrorCode(errorBody),
+		}
 	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(harnessv2.MaxMCPResultBytes+(64<<10))))
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return harnessv2.MCPBrokerCallResponse{}, context.Canceled
 		}
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker rejected the tool call")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorUnreachable}
 	}
 	var decoded harnessv2.MCPBrokerCallResponse
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&decoded); err != nil || decoded.CallID != request.Call.CallID {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker response is invalid")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorInvalidResponse}
 	}
 	if err := decoded.Validate(); err != nil {
-		return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("MCP broker response is invalid")
+		return harnessv2.MCPBrokerCallResponse{}, &harnessv2.MCPBrokerError{Status: response.StatusCode, Code: harnessv2.MCPBrokerErrorInvalidResponse}
 	}
 	return decoded, nil
 }

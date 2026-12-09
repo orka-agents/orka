@@ -20,6 +20,7 @@ import (
 const memoryTestTaskA = "task-a"
 
 func TestMemoryStore(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -101,6 +102,7 @@ func TestMemoryStore(t *testing.T) {
 }
 
 func TestMemoryProposalStore(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -179,6 +181,7 @@ func setupDiskStorePair(t *testing.T) (*Store, *Store) {
 }
 
 func TestApplyMemoryProposal(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -249,6 +252,7 @@ func TestApplyMemoryProposal(t *testing.T) {
 }
 
 func TestProposalNamingAMemoryCountsAsApplied(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{proposalStatusPending, proposalStatusAccepted} {
 		t.Run(status, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -275,6 +279,7 @@ func TestProposalNamingAMemoryCountsAsApplied(t *testing.T) {
 }
 
 func TestIsSQLiteRetryableErrorUsesStructuredSQLiteCodesFirst(t *testing.T) {
+	t.Parallel()
 	err := sqliteConstraintError(t)
 	code, ok := sqliteErrorCode(err)
 	if !ok {
@@ -330,6 +335,7 @@ func (s *signalAfterResolve) ResolveMemoryProposalApplication(
 }
 
 func TestApplyMemoryProposalConcurrentIdempotent(t *testing.T) {
+	t.Parallel()
 	s1, s2 := setupDiskStorePair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -435,6 +441,7 @@ func (s withoutEnvelopes) CommitMemoryProposalApplication(
 }
 
 func TestApplyMemoryProposalConcurrentIdempotentWithoutEnvelopes(t *testing.T) {
+	t.Parallel()
 	s1, s2 := setupDiskStorePair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -525,6 +532,7 @@ func TestApplyMemoryProposalConcurrentIdempotentWithoutEnvelopes(t *testing.T) {
 }
 
 func TestApplyMemoryProposalDoesNotOverwriteConcurrentStatusChangeWithoutEnvelopes(t *testing.T) {
+	t.Parallel()
 	s1, s2 := setupDiskStorePair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -625,6 +633,7 @@ func (s *archiveBeforeCommit) CommitMemoryProposalApplication(
 }
 
 func TestApplyMemoryProposalDoesNotOverwriteConcurrentStatusChange(t *testing.T) {
+	t.Parallel()
 	s1, s2 := setupDiskStorePair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -682,6 +691,7 @@ func TestApplyMemoryProposalDoesNotOverwriteConcurrentStatusChange(t *testing.T)
 }
 
 func TestArchiveMemoryProposalDoesNotOverwriteConcurrentApply(t *testing.T) {
+	t.Parallel()
 	s1, s2 := setupDiskStorePair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -770,6 +780,7 @@ func TestArchiveMemoryProposalDoesNotOverwriteConcurrentApply(t *testing.T) {
 }
 
 func TestApplyMemoryProposalValidation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -804,6 +815,7 @@ func TestApplyMemoryProposalValidation(t *testing.T) {
 }
 
 func TestTranscriptSearch(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)

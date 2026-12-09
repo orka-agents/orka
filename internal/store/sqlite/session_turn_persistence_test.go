@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionTurnFinalizationTaskOwnership(t *testing.T) {
+	t.Parallel()
 	const taskUID = "finalized-task-uid"
 	for _, persistenceOnly := range []bool{true, false} {
 		for _, tt := range []struct {
@@ -95,6 +96,7 @@ func TestSessionTurnFinalizationTaskOwnership(t *testing.T) {
 }
 
 func TestSessionTurnFinalizationRecordsTaskTokenUsageOnce(t *testing.T) {
+	t.Parallel()
 	const taskUID = "token-turn-task-uid"
 	for _, persistenceOnly := range []bool{true, false} {
 		t.Run(fmt.Sprintf("persistence=%v", persistenceOnly), func(t *testing.T) {

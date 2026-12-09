@@ -14,6 +14,7 @@ import (
 )
 
 func TestResponsesRejectsMalformedProviderText(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"missing", "null", "number", "boolean", "empty"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", value, stream), func(t *testing.T) {
@@ -68,6 +69,7 @@ func TestResponsesRejectsMalformedProviderText(t *testing.T) {
 }
 
 func TestResponsesRejectsMalformedProviderContentEvents(t *testing.T) {
+	t.Parallel()
 	for _, eventType := range []string{"response.content_part.added", "response.content_part.done", "response.output_text.delta", "response.output_text.done"} {
 		for _, value := range []string{"missing", "null", "number", "boolean", "empty"} {
 			t.Run(eventType+"/"+value, func(t *testing.T) {

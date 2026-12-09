@@ -29,12 +29,16 @@ var (
 	jwtRe                = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
 	urlCredentialRe      = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@`)
 	signedURLQueryRe     = regexp.MustCompile(`(?i)([?&](?:sig|signature|sas|x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|x-goog-credential)=)[^&#\s"'<>,;()\[\]]+`)
+	pemPrivateKeyRe      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+	pemPrivateHeadRe     = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*`)
 )
 
 func SensitiveText(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return s
 	}
+	s = pemPrivateKeyRe.ReplaceAllString(s, redactedValue)
+	s = pemPrivateHeadRe.ReplaceAllString(s, redactedValue)
 	s = authorizationQuotedHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = authorizationHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = txnTokenHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)

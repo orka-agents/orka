@@ -11,6 +11,7 @@ import (
 )
 
 func TestExternalRuntimePoolAttestsDefaultedProbeProtocol(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.materialize(t)
 	frozen := workspace.Spec.Workload.DeepCopy()
@@ -33,6 +34,7 @@ func TestExternalRuntimePoolAttestsDefaultedProbeProtocol(t *testing.T) {
 }
 
 func TestExternalRuntimePoolRejectsProbeDriftBeforeCredentials(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1.Container)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionSoulPinExplicitAbsence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Now().UTC()

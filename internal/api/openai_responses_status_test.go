@@ -17,6 +17,7 @@ import (
 )
 
 func TestResponsesProductionPerMessageStatus(t *testing.T) {
+	t.Parallel()
 	for _, statuses := range [][2]string{{"completed", "incomplete"}, {"incomplete", "completed"}, {"completed", "completed"}, {"completed", ""}, {"", ""}, {"", "completed"}, {"", "incomplete"}, {"completed", "in_progress"}} {
 		for _, mode := range []string{"json", "sse", "coordinator-json", "coordinator-sse", "stream-required", "stream-required-sse", "stream-unsupported"} {
 			t.Run(fmt.Sprintf("%s/%s/%s", mode, statuses[0], statuses[1]), func(t *testing.T) {
@@ -94,6 +95,7 @@ func TestResponsesProductionPerMessageStatus(t *testing.T) {
 }
 
 func TestResponsesProductionAddedItemStatuses(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"indexed", "unindexed", "late-index", "anonymous", "multi-message"} {
 		for _, itemStatus := range []string{"completed", "incomplete"} {
 			for _, ending := range []string{"completed", "incomplete"} {
@@ -162,6 +164,7 @@ func TestResponsesProductionAddedItemStatuses(t *testing.T) {
 }
 
 func TestResponsesProductionEmptyPredecessorRecovery(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]string{{"", "answer"}, {"", "", "answer"}, {"before", "", "answer"}, {"", "call-one"}} {
 		for _, snapshot := range []string{"explicit", "empty", "omitted"} {
 			t.Run(fmt.Sprintf("%v/%s", order, snapshot), func(t *testing.T) {
@@ -210,6 +213,7 @@ func TestResponsesProductionEmptyPredecessorRecovery(t *testing.T) {
 }
 
 func TestResponsesProductionAnonymousTextIdentity(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"metadata-after-text", "multiple-before", "multiple-after", "different-text-id"} {
 		t.Run(mode, func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -254,6 +258,7 @@ func TestResponsesProductionAnonymousTextIdentity(t *testing.T) {
 }
 
 func TestResponsesProductionAddedIncompleteCannotReleaseCalls(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"message-first", "call-queued-first", "function"} {
 		t.Run(mode, func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {

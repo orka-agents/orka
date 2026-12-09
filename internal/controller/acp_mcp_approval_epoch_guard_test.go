@@ -35,6 +35,7 @@ func (s *approvalEpochClaimBarrier) TransitionExternalEffect(ctx context.Context
 }
 
 func TestMCPApprovalAuthoritativeEpochLossStopsBeforeExecution(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"before_claim", "after_claim_before_start"} {
 		t.Run(stage, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)

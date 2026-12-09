@@ -119,6 +119,7 @@ func optionDecision(id string) harnessv2.PermissionDecision {
 }
 
 func TestPermissionHoldAppliesTheRequestersDecision(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		eventType string
@@ -163,6 +164,7 @@ func TestPermissionHoldAppliesTheRequestersDecision(t *testing.T) {
 }
 
 func TestPermissionHoldShowsTheCallInputLiveOnly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		f.event.PermissionRequested.RawInput = json.RawMessage(`{"command":"go test ./internal/secret-plan"}`)
@@ -197,6 +199,7 @@ func TestPermissionHoldShowsTheCallInputLiveOnly(t *testing.T) {
 }
 
 func TestPermissionHoldRefusesAnUnansweredRequestBeforeTheRuntimeTimesOut(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		started := time.Now()
@@ -218,6 +221,7 @@ func TestPermissionHoldRefusesAnUnansweredRequestBeforeTheRuntimeTimesOut(t *tes
 }
 
 func TestPermissionHoldEndsAtTheTaskDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		holdCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -233,6 +237,7 @@ func TestPermissionHoldEndsAtTheTaskDeadline(t *testing.T) {
 }
 
 func TestPermissionHoldIsCancelledWhenThePromptEnds(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		holdCtx, endPrompt := context.WithCancel(context.Background())
@@ -277,6 +282,7 @@ func (s *refusingCancelStore) AppendExecutionEventIfAbsent(
 }
 
 func TestPermissionHoldRecordsACancellationTheStoreRefusedAtFirst(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		refusing := &refusingCancelStore{FakeExecutionEventStore: f.events, refuse: 2}
@@ -319,6 +325,7 @@ func (s *refusingExpiryStore) AppendExecutionEventIfAbsent(
 }
 
 func TestPermissionHoldAnswersOnlyARecordedOutcome(t *testing.T) {
+	t.Parallel()
 	t.Run("expiry recorded late", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newPermissionHoldFixture(t)
@@ -362,6 +369,7 @@ func TestPermissionHoldAnswersOnlyARecordedOutcome(t *testing.T) {
 }
 
 func TestPermissionHoldDecisionThatWinsTheExpiryRaceIsHonoured(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		f.dispatcher.permissionHoldPollInterval = time.Hour
@@ -381,6 +389,7 @@ func TestPermissionHoldDecisionThatWinsTheExpiryRaceIsHonoured(t *testing.T) {
 }
 
 func TestPermissionHoldIsSkippedWhenPolicyDecidesOrNobodyCanAnswer(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*permissionHoldFixture)
@@ -425,6 +434,7 @@ func TestPermissionHoldIsSkippedWhenPolicyDecidesOrNobodyCanAnswer(t *testing.T)
 }
 
 func TestPermissionHoldIgnoresARepeatedRequest(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newPermissionHoldFixture(t)
 		holdCtx, endPrompt := context.WithCancel(context.Background())

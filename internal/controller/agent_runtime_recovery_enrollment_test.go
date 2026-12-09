@@ -37,6 +37,7 @@ func unadmittedRecoveryWitness(t *testing.T, f *runtimeRecoveryFixture) agentRun
 }
 
 func TestRecoveryEnrollmentPodLossBeforeRetention(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	base := f.r.Client.(client.WithWatch)
@@ -93,6 +94,7 @@ func (s *interruptedBootPublicationStore) TransitionExternalEffect(ctx context.C
 }
 
 func TestRecoveryEnrollmentResumesRetainedUnpublishedPod(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	fault := &interruptedBootPublicationStore{Store: f.control}
@@ -162,6 +164,7 @@ func deleteUnadmittedRecoveryRuntime(t *testing.T, f *runtimeRecoveryFixture) {
 }
 
 func TestRecoveryEnrollmentResumesPublicationBeforeConformance(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	fault := &interruptedBootPublicationStore{Store: f.control}
@@ -187,6 +190,7 @@ func TestRecoveryEnrollmentResumesPublicationBeforeConformance(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentPreparedMetadataCannotRebind(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"json", "unknown-field", "pod-uid", "runtime-uid", "boot", "owner", "missing-body", "missing-markers", "missing-finalizer", "pod-spec"} {
 		t.Run(change, func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)
@@ -275,6 +279,7 @@ func mutatePreparedRecoveryPod(t *testing.T, pod *corev1.Pod, change string) {
 }
 
 func TestRecoveryEnrollmentPreservesOperatorPodAnnotations(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	pod := &corev1.Pod{}
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), pod); err != nil {
@@ -297,6 +302,7 @@ func TestRecoveryEnrollmentPreservesOperatorPodAnnotations(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentLatePodRetentionCannotOutliveRuntime(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	base := f.r.Client.(client.WithWatch)
 	var delayedPod *corev1.Pod
@@ -352,6 +358,7 @@ func TestRecoveryEnrollmentLatePodRetentionCannotOutliveRuntime(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentPreparationDuringFinalizationRetainsOwner(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -407,6 +414,7 @@ func TestRecoveryEnrollmentPreparationDuringFinalizationRetainsOwner(t *testing.
 }
 
 func TestRecoveryEnrollmentFencesDelayedOwnerRemoval(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -501,6 +509,7 @@ func legacyRetainedRecoveryFixture(t *testing.T) (*runtimeRecoveryFixture, agent
 }
 
 func TestRecoveryEnrollmentResumesLegacyRetainedPod(t *testing.T) {
+	t.Parallel()
 	f, old := legacyRetainedRecoveryFixture(t)
 	f.restartContainer(t, true, false)
 	witness := unadmittedRecoveryWitness(t, f)
@@ -537,6 +546,7 @@ func TestRecoveryEnrollmentResumesLegacyRetainedPod(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentOwnerFenceFailureDoesNotRetainPod(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	base := f.r.Client.(client.WithWatch)
@@ -571,6 +581,7 @@ func TestRecoveryEnrollmentOwnerFenceFailureDoesNotRetainPod(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentLegacyRetentionRequiresRetirementAndOldFormat(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unretired", "new-format"} {
 		t.Run(state, func(t *testing.T) {
 			f, old := legacyRetainedRecoveryFixture(t)
@@ -615,6 +626,7 @@ func TestRecoveryEnrollmentLegacyRetentionRequiresRetirementAndOldFormat(t *test
 }
 
 func TestRecoveryEnrollmentOwnerRemovalBeforeLatePreparation(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -699,6 +711,7 @@ func TestRecoveryEnrollmentOwnerRemovalBeforeLatePreparation(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentResumesInterruptedLegacyMigration(t *testing.T) {
+	t.Parallel()
 	f, old := legacyRetainedRecoveryFixture(t)
 	base := f.r.Client.(client.WithWatch)
 	var interruptions atomic.Int32
@@ -736,6 +749,7 @@ func TestRecoveryEnrollmentResumesInterruptedLegacyMigration(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentReleasedOwnerPreservesRetentionBarriers(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unretained", "retained", "owner-marker", "witness-marker", "published"} {
 		t.Run(state, func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)
