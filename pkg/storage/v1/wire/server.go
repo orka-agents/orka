@@ -194,6 +194,12 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 
 func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, uint64, error) {
 	seq := s.describeSeq.Add(1)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.expire(seq)
+			panic(recovered)
+		}
+	}()
 	started := time.Now()
 	var info storagev1.ProviderInfo
 	var err error
