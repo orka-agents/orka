@@ -113,9 +113,25 @@ publish_worker_image() {
   (cd "${SUBSTRATE_DIR}" && KO_DOCKER_REPO="localhost:${KIND_REGISTRY_PORT}" ko build --platform="linux/$(go env GOARCH)" ./cmd/ateworker-gvisor)
 }
 build_image() {
-  local name="$1" dockerfile="$2" ref
+  local name="$1" dockerfile="$2" ref scope
   ref="localhost:${KIND_REGISTRY_PORT}/orka/${name}:native-conformance"
-  docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+    case "${name}" in
+      controller) scope="ghcr.io-orka-agents-orka-latest" ;;
+      *) scope="substrate-${name}" ;;
+    esac
+    local cache_args=()
+    if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" && -f "${E2E_BUILDX_CACHE_SRC}/${scope}/index.json" ]]; then
+      cache_args+=(--cache-from "type=local,src=${E2E_BUILDX_CACHE_SRC}/${scope}")
+    fi
+    if [[ -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+      mkdir -p "${E2E_BUILDX_CACHE_DEST}/${scope}"
+      cache_args+=(--cache-to "type=local,dest=${E2E_BUILDX_CACHE_DEST}/${scope},mode=min,compression=zstd")
+    fi
+    docker buildx build --load "${cache_args[@]}" -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  else
+    docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
+  fi
   docker push "${ref}" >&2
   docker inspect --format '{{index .RepoDigests 0}}' "${ref}"
 }

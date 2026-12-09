@@ -118,7 +118,22 @@ jobs:
       - name: Verify kind installation
         run: kind version
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Restore Buildx layer cache
+        id: buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-test-e2e-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            buildx-test-e2e-${{ runner.os }}-
+
       - name: Running Test e2e
+        env:
+          E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
+          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
         run: |
           set -Eeuo pipefail
           go mod tidy
@@ -139,6 +154,21 @@ jobs:
             status=1
           fi
           exit "${status}"
+
+      - name: Rotate Buildx layer cache
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        run: |
+          if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
+            rm -rf "${{ runner.temp }}/buildx-cache"
+            mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
+          fi
+
+      - name: Save Buildx layer cache
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-test-e2e-${{ runner.os }}-${{ github.sha }}
 
       - name: Upload exact cleanup evidence
         if: always()

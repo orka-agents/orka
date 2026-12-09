@@ -701,6 +701,8 @@ func buildE2EImages(builds []e2eImageBuild) {
 		ExpectWithOffset(1, parsed).To(BeNumerically(">=", 1), "E2E_IMAGE_BUILD_JOBS must be at least 1")
 		jobs = parsed
 	}
+	cacheSrc := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_SRC"))
+	cacheDest := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_DEST"))
 	start := time.Now()
 	slots := make(chan struct{}, jobs)
 	errs := make([]error, len(builds))
@@ -710,7 +712,11 @@ func buildE2EImages(builds []e2eImageBuild) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			began := time.Now()
-			if _, err := utils.Run(exec.Command(build.args[0], build.args[1:]...)); err != nil {
+			args := build.args
+			if cacheSrc != "" || cacheDest != "" {
+				args = e2eBuildxLocalCommand(build, cacheSrc, cacheDest)
+			}
+			if _, err := utils.Run(exec.Command(args[0], args[1:]...)); err != nil {
 				errs[i] = fmt.Errorf("build %s: %w", build.image, err)
 				return
 			}
@@ -721,6 +727,59 @@ func buildE2EImages(builds []e2eImageBuild) {
 	_, _ = fmt.Fprintf(GinkgoWriter, "built %d images in %s with %d jobs\n",
 		len(builds), time.Since(start).Round(time.Second), jobs)
 	ExpectWithOffset(1, errors.Join(errs...)).NotTo(HaveOccurred(), "Failed to build Docker images")
+}
+
+func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []string {
+	dockerfile := e2eBuildDockerfile(build)
+	scope := sanitizeDockerName(build.image)
+	args := []string{"docker", "buildx", "build", "--load", "-t", build.image, "-f", dockerfile}
+	if cacheSrc != "" {
+		scopeSrc := filepath.Join(cacheSrc, scope)
+		if _, err := os.Stat(filepath.Join(scopeSrc, "index.json")); err == nil {
+			args = append(args, "--cache-from", "type=local,src="+scopeSrc)
+		}
+	}
+	if cacheDest != "" && e2eBuildCacheEligible(build) {
+		scopeDest := filepath.Join(cacheDest, scope)
+		if err := os.MkdirAll(scopeDest, 0o755); err == nil {
+			args = append(args, "--cache-to", "type=local,dest="+scopeDest+",mode=min,compression=zstd")
+		}
+	}
+	args = append(args, ".")
+	return args
+}
+
+func e2eBuildCacheEligible(build e2eImageBuild) bool {
+	return !strings.HasPrefix(e2eBuildDockerfile(build), "workers/acp/images/")
+}
+
+func e2eBuildDockerfile(build e2eImageBuild) string {
+	if len(build.args) >= 2 && build.args[0] == "make" {
+		switch build.args[1] {
+		case "docker-build":
+			return "Dockerfile"
+		case "docker-build-ai-worker":
+			return "workers/ai/Dockerfile"
+		case "docker-build-general-worker":
+			return "workers/general/Dockerfile"
+		case "docker-build-acp-codex-runtime":
+			return "workers/acp/images/codex/Dockerfile"
+		case "docker-build-acp-claude-runtime":
+			return "workers/acp/images/claude/Dockerfile"
+		case "docker-build-acp-copilot-runtime":
+			return "workers/acp/images/copilot/Dockerfile"
+		case "docker-build-acp-opencode-runtime":
+			return "workers/acp/images/opencode/Dockerfile"
+		case "docker-build-workspace-publisher":
+			return "workers/publisher/Dockerfile"
+		}
+	}
+	for i := 0; i < len(build.args)-1; i++ {
+		if build.args[i] == "-f" {
+			return build.args[i+1]
+		}
+	}
+	return "Dockerfile"
 }
 
 func gatewayE2EEnabled() bool {
