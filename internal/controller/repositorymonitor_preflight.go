@@ -335,27 +335,38 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairFailureResetAt(
 ) (time.Time, error) {
 	var resetAt time.Time
 	for _, status := range []string{repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted} {
-		commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
-			Namespace:   monitor.Namespace,
-			MonitorName: monitor.Name,
-			Kind:        repositoryMonitorPullRequestKind,
-			Number:      prNumber,
-			Status:      status,
-			Limit:       repositoryMonitorReviewResetCommandLookup,
-		})
-		if err != nil {
-			return time.Time{}, err
-		}
-		for i := range commands {
-			cmd := &commands[i]
-			if !repositoryMonitorCommandClearsRepairPark(cmd) {
-				continue
-			}
-			if headSHA != "" && strings.TrimSpace(cmd.HeadSHA) != "" && strings.TrimSpace(cmd.HeadSHA) != strings.TrimSpace(headSHA) {
-				continue
-			}
-			if cmd.CreatedAt.After(resetAt) {
-				resetAt = cmd.CreatedAt
+		for _, intent := range []string{repositoryMonitorCommandIntentFix, repositoryMonitorCommandIntentFixCI, repositoryMonitorCommandIntentUpdateBranch} {
+			cursor := ""
+			for {
+				commands, next, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
+					Namespace:   monitor.Namespace,
+					MonitorName: monitor.Name,
+					Kind:        repositoryMonitorPullRequestKind,
+					Number:      prNumber,
+					Intent:      intent,
+					Status:      status,
+					Limit:       200,
+					Cursor:      cursor,
+				})
+				if err != nil {
+					return time.Time{}, err
+				}
+				for i := range commands {
+					cmd := &commands[i]
+					if !repositoryMonitorCommandClearsRepairPark(cmd) {
+						continue
+					}
+					if headSHA != "" && strings.TrimSpace(cmd.HeadSHA) != "" && strings.TrimSpace(cmd.HeadSHA) != strings.TrimSpace(headSHA) {
+						continue
+					}
+					if cmd.CreatedAt.After(resetAt) {
+						resetAt = cmd.CreatedAt
+					}
+				}
+				if next == "" || len(commands) == 0 {
+					break
+				}
+				cursor = next
 			}
 		}
 	}

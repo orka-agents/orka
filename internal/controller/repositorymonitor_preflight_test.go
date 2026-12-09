@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -380,4 +381,45 @@ func TestRepositoryMonitorRepairFailureBackoffAndPark(t *testing.T) {
 			t.Fatalf("policy preflight after an explicit command = %+v err=%v, want the park cleared", resAfterReset, err)
 		}
 	})
+}
+
+func TestRepositoryMonitorRepairFailureStateOrdersByCompletion(t *testing.T) {
+	t.Parallel()
+	failedAt := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	succeededAt := failedAt.Add(time.Hour)
+	jobs := []store.RepairJob{
+		{ID: "repair-old-failure", HeadSHA: "head", Phase: repositoryMonitorRepairPhaseFailed, LastError: "task ended in phase Failed", CompletedAt: &failedAt, UpdatedAt: succeededAt.Add(time.Hour)},
+		{ID: "repair-success", HeadSHA: "head", Phase: repositoryMonitorRepairPhaseSucceeded, CompletedAt: &succeededAt, UpdatedAt: succeededAt},
+	}
+	state := repositoryMonitorRepairFailureStateFromJobs(corev1alpha1.RepositoryMonitorSpec{}, jobs, "head", "", time.Time{})
+	if state.ConsecutiveFailures != 0 {
+		t.Fatalf("ConsecutiveFailures = %d, want 0 after the later success", state.ConsecutiveFailures)
+	}
+}
+
+func TestRepositoryMonitorRepairFailureResetAtFindsOlderExplicitCommand(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, monitor, db, _ := repositoryMonitorPreflightTestFixture(t, "preflight-reset-lookup", nil)
+	explicitAt := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if err := db.CreateCommandEvent(ctx, &store.CommandEvent{
+		ID: "cmd-explicit-fix", CommentID: "cmd-explicit-fix", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		Number: 50, HeadSHA: "head50", Source: "api", Intent: repositoryMonitorCommandIntentFix,
+		Status: repositoryMonitorCommandProcessed, CreatedAt: explicitAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 15 {
+		if err := db.CreateCommandEvent(ctx, &store.CommandEvent{
+			ID: fmt.Sprintf("cmd-review-%d", i), CommentID: fmt.Sprintf("cmd-review-%d", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+			Number: 50, HeadSHA: "head50", Source: "api", Intent: "review",
+			Status: repositoryMonitorCommandProcessed, CreatedAt: explicitAt.Add(time.Duration(i+1) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, 50, "head50")
+	if err != nil || !resetAt.Equal(explicitAt) {
+		t.Fatalf("resetAt = %v err=%v, want %v", resetAt, err, explicitAt)
+	}
 }

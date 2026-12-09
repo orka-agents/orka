@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -314,6 +315,10 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		MaxAttempts: repositoryMonitorRepairMaxFailedAttempts(spec),
 	}
 	currentHeadSHA = strings.TrimSpace(currentHeadSHA)
+	jobs = slices.Clone(jobs)
+	slices.SortStableFunc(jobs, func(a, b store.RepairJob) int {
+		return repositoryMonitorRepairJobSettledAt(&b).Compare(repositoryMonitorRepairJobSettledAt(&a))
+	})
 	seed := ""
 	for i := range jobs {
 		job := &jobs[i]
@@ -323,12 +328,7 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		if currentHeadSHA != "" && strings.TrimSpace(job.HeadSHA) != currentHeadSHA {
 			continue
 		}
-		ts := job.CreatedAt
-		if job.CompletedAt != nil && !job.CompletedAt.IsZero() {
-			ts = *job.CompletedAt
-		} else if !job.UpdatedAt.IsZero() {
-			ts = job.UpdatedAt
-		}
+		ts := repositoryMonitorRepairJobSettledAt(job)
 		if !resetAt.IsZero() && !ts.After(resetAt) {
 			break
 		}
@@ -352,6 +352,16 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		}
 	}
 	return finalizeRepositoryMonitorRepairFailureState(spec, state, seed)
+}
+
+func repositoryMonitorRepairJobSettledAt(job *store.RepairJob) time.Time {
+	if job.CompletedAt != nil && !job.CompletedAt.IsZero() {
+		return *job.CompletedAt
+	}
+	if !job.UpdatedAt.IsZero() {
+		return job.UpdatedAt
+	}
+	return job.CreatedAt
 }
 
 func finalizeRepositoryMonitorRepairFailureState(spec corev1alpha1.RepositoryMonitorSpec, state repositoryMonitorRepairFailureState, seed string) repositoryMonitorRepairFailureState {
