@@ -1115,40 +1115,18 @@ func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int, spanStartsAtKey b
 		if spanStartsAtKey {
 			return true
 		}
-		return looksLikePEMKeyLine(key)
+		return !isKnownPEMWrapperKey(key)
 	}
 	return true
 }
 
-func looksLikePEMKeyLine(text string) bool {
-	base64Chars := 0
-	hasUpper := false
-	hasNonLowerBase64 := false
-	for i := range len(text) {
-		c := text[i]
-		if c == '\r' || c == '\n' {
-			continue
-		}
-		if c >= 'a' && c <= 'z' {
-			base64Chars++
-			continue
-		}
-		if c >= 'A' && c <= 'Z' {
-			base64Chars++
-			hasUpper = true
-			continue
-		}
-		if (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
-			base64Chars++
-			hasNonLowerBase64 = true
-			continue
-		}
+func isKnownPEMWrapperKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "begin", "head", "header", "start", "body", "content", "data", "payload", "key", "line", "lines", "part", "parts", "chunk", "chunks", "end", "foot", "footer", "tail", "pem", "value", "text", "secret", "privatekey", "private_key":
+		return true
+	default:
 		return false
 	}
-	if base64Chars >= 16 {
-		return true
-	}
-	return base64Chars >= 4 && (hasUpper || hasNonLowerBase64)
 }
 
 func findPEMSpans(text string) [][2]int {

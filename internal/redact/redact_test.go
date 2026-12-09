@@ -560,9 +560,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "short PEM base64 key after value BEGIN is masked",
-			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
-			forbidden: []string{"QUJDRA==", "remaining-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","abcd":"tail-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{"QUJDRA==", "abcd", "remaining-body", "tail-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 	}
 	for _, tc := range cases {
