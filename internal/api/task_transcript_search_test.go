@@ -21,6 +21,7 @@ import (
 )
 
 func TestBrokeredTranscriptSearchEnforcesSessionScopeAndHistory(t *testing.T) {
+	t.Parallel()
 	for _, protected := range []bool{false, true} {
 		for _, test := range []struct {
 			name      string
@@ -66,6 +67,7 @@ func TestBrokeredTranscriptSearchEnforcesSessionScopeAndHistory(t *testing.T) {
 }
 
 func TestBrokeredTranscriptSearchRejectsStaleOrUnavailableIdentity(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"replaced", "completed", "execution outcome", "deleted", "reader unavailable", "transactions unavailable", "namespace mismatch", "missing UID", "missing cutoff", "prompt guard unavailable"} {
 		t.Run(failure, func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)
@@ -124,6 +126,7 @@ func TestBrokeredTranscriptSearchRejectsStaleOrUnavailableIdentity(t *testing.T)
 }
 
 func TestBrokeredTranscriptSearchRejectsGatewayCaller(t *testing.T) {
+	t.Parallel()
 	task, kube, data := setupBrokeredTranscriptSearch(t)
 	now := time.Now().UTC()
 	_, _, err := data.AdmitGatewayEvent(t.Context(), store.GatewayEventAdmission{Event: store.GatewayEvent{
@@ -144,6 +147,7 @@ func TestBrokeredTranscriptSearchRejectsGatewayCaller(t *testing.T) {
 }
 
 func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "broad", true: "explicit"}[explicit], func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)
@@ -201,6 +205,7 @@ func TestBrokeredTranscriptSearchReauthorizesAfterNamespaceCleanup(t *testing.T)
 }
 
 func TestBrokeredTranscriptSearchRefusesReadAfterCleanup(t *testing.T) {
+	t.Parallel()
 	task, kube, _ := setupBrokeredTranscriptSearch(t)
 	dbPath := filepath.Join(t.TempDir(), "search.db")
 	readDB, err := sqlite.NewDB(dbPath)

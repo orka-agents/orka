@@ -19,6 +19,7 @@ import (
 )
 
 func TestPrepareCompatCoordinatorToolsDisabledPreservesRequest(t *testing.T) {
+	t.Parallel()
 	clientTool := llm.Tool{Name: "client_tool"}
 	req := &llm.CompletionRequest{
 		Tools:        []llm.Tool{clientTool},
@@ -60,6 +61,7 @@ func TestPrepareCompatCoordinatorToolsDisabledPreservesRequest(t *testing.T) {
 }
 
 func TestPrepareCompatCoordinatorToolsEnabledInjectsPromptToolsAndStripsClientToolMessages(t *testing.T) {
+	t.Parallel()
 	req := &llm.CompletionRequest{
 		Tools:        []llm.Tool{{Name: "client_tool"}},
 		SystemPrompt: "original prompt",
@@ -106,6 +108,7 @@ func TestPrepareCompatCoordinatorToolsEnabledInjectsPromptToolsAndStripsClientTo
 }
 
 func TestPrepareCompatCoordinatorToolsPropagatesToolAuthorizationAction(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
@@ -135,6 +138,7 @@ func TestPrepareCompatCoordinatorToolsPropagatesToolAuthorizationAction(t *testi
 }
 
 func TestPrepareCompatCoordinatorToolsFiltersAllowedToolsBeforeAuthorizing(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)
@@ -170,6 +174,7 @@ func TestPrepareCompatCoordinatorToolsFiltersAllowedToolsBeforeAuthorizing(t *te
 }
 
 func TestPrepareCompatCoordinatorToolsToolUseAuthErrorDoesNotApplyPromptOrStripMessages(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	if err != nil {
 		t.Fatalf("NewContextTokenAuthorizationConfig: %v", err)

@@ -48,12 +48,14 @@ func (b *runtimeProxyEOFBody) Read(p []byte) (int, error) {
 }
 
 func TestExternalRuntimeStatusProxyPreservesOriginalPromptStream(t *testing.T) {
+	t.Parallel()
 	assertExternalRuntimeProxyPreservesOriginalPromptStream(t, func(t *testing.T, upstream string) *httptest.Server {
 		return newExternalRuntimeStatusProxy(t, upstream, func(*harnessv2.StatusResponse) {})
 	})
 }
 
 func TestExternalRuntimeCapabilitiesProxyPreservesOriginalPromptStream(t *testing.T) {
+	t.Parallel()
 	assertExternalRuntimeProxyPreservesOriginalPromptStream(t, func(t *testing.T, upstream string) *httptest.Server {
 		return newExternalRuntimeCapabilitiesProxy(t, upstream, func(*harnessv2.CapabilitiesResponse) {})
 	})

@@ -280,6 +280,7 @@ func protocolProjection(id string) *controlstore.OutboxProjection {
 }
 
 func TestOutboxProtocolConvergesAfterLostResponses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newProtocolFaultFixture(t)
 	controller := fixture.replaced
@@ -339,6 +340,7 @@ func TestOutboxProtocolConvergesAfterLostResponses(t *testing.T) {
 }
 
 func TestOutboxProtocolRefusesCompletionDelayedPastTakeover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newProtocolFaultFixture(t)
 	replaced := fixture.replaced
@@ -457,6 +459,7 @@ func requireSessionReclaimed(t *testing.T, fixture *protocolFaultFixture, reques
 }
 
 func TestSessionCleanupProtocolConvergesAfterLostResponses(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"PrepareSessionCleanup", "CompleteSessionCleanup"} {
 		t.Run(step, func(t *testing.T) {
 			ctx := context.Background()
@@ -489,6 +492,7 @@ func TestSessionCleanupProtocolConvergesAfterLostResponses(t *testing.T) {
 }
 
 func TestSessionCleanupProtocolRefusesCompletionDelayedPastTakeover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newProtocolFaultFixture(t)
 	replaced := fixture.replaced
@@ -518,6 +522,7 @@ func TestSessionCleanupProtocolRefusesCompletionDelayedPastTakeover(t *testing.T
 }
 
 func TestSessionCleanupProtocolRefusesPreparationDelayedPastTakeover(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newProtocolFaultFixture(t)
 	replaced := fixture.replaced

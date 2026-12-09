@@ -556,6 +556,24 @@ func populateFindings(envelope map[string]any, prompt string) error {
 		return nil
 	}
 
+	rejected := map[string]any{
+		"title":       "Rejected fixture evidence outside mapper context",
+		"category":    "fixture-invalid-evidence",
+		"severity":    "medium",
+		"confidence":  "medium",
+		"summary":     "This deterministic record intentionally cites a file outside the trusted mapper context.",
+		"remediation": "Reject findings whose evidence is outside the trusted context.",
+		"evidence": []any{map[string]any{
+			"path": "outside-mapper-context.txt", "startLine": 1, "endLine": 1,
+		}},
+	}
+	if pair := sharedDispatcherFindings(prompt); len(pair) > 0 {
+		scan["summary"] = "Deterministic fixture produced two findings behind a shared dispatcher " +
+			"and one rejected evidence diagnostic."
+		artifact["findings"] = []any{pair[0], pair[1], rejected}
+		return nil
+	}
+
 	scan["summary"] = "Deterministic fixture produced one bounded finding and one rejected evidence diagnostic."
 	artifact["findings"] = []any{
 		map[string]any{
@@ -573,19 +591,89 @@ func populateFindings(envelope map[string]any, prompt string) error {
 				"path": path, "startLine": line, "endLine": line,
 			}},
 		},
-		map[string]any{
-			"title":       "Rejected fixture evidence outside mapper context",
-			"category":    "fixture-invalid-evidence",
-			"severity":    "medium",
-			"confidence":  "medium",
-			"summary":     "This deterministic record intentionally cites a file outside the trusted mapper context.",
-			"remediation": "Reject findings whose evidence is outside the trusted context.",
-			"evidence": []any{map[string]any{
-				"path": "outside-mapper-context.txt", "startLine": 1, "endLine": 1,
-			}},
-		},
+		rejected,
 	}
 	return nil
+}
+
+const (
+	sharedDispatcherPath     = "routes/index.js"
+	sharedDispatcherCategory = "credential disclosure"
+	sharedDispatcherEndLine  = 3
+	firstSinkLine            = 20
+	secondSinkLine           = 40
+	sinkRangeLines           = 2
+)
+
+type fixtureFinding struct {
+	Title        string            `json:"title"`
+	Category     string            `json:"category"`
+	Severity     string            `json:"severity"`
+	Confidence   string            `json:"confidence"`
+	Triage       string            `json:"triage"`
+	Summary      string            `json:"summary"`
+	RootCause    string            `json:"rootCause"`
+	Reproduction string            `json:"reproduction"`
+	Remediation  string            `json:"remediation"`
+	Evidence     []fixtureEvidence `json:"evidence"`
+}
+
+type fixtureEvidence struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+	Role      string `json:"role"`
+}
+
+func sharedDispatcherFindings(prompt string) []fixtureFinding {
+	lastLine, ok := lastIncludedLine(prompt, sharedDispatcherPath, "owned")
+	if !ok || lastLine < secondSinkLine+sinkRangeLines {
+		return nil
+	}
+	finding := func(title string, sinkLine int) fixtureFinding {
+		return fixtureFinding{
+			Title:      title,
+			Category:   sharedDispatcherCategory,
+			Severity:   "low",
+			Confidence: "low",
+			Triage:     "valid",
+			Summary: "An attacker-controlled request passes the shared request dispatcher and reaches an operation " +
+				"that forwards a stored credential across the application trust boundary.",
+			RootCause:    "The shared dispatcher forwards stored credentials without checking the destination.",
+			Reproduction: "Send a request through the shared dispatcher that reaches the cited sink.",
+			Remediation:  "Bind stored credentials to their original destination before forwarding them.",
+			Evidence: []fixtureEvidence{
+				{Path: sharedDispatcherPath, StartLine: 1, EndLine: sharedDispatcherEndLine, Role: "propagation"},
+				{Path: sharedDispatcherPath, StartLine: sinkLine, EndLine: sinkLine + sinkRangeLines, Role: "sink"},
+			},
+		}
+	}
+	return []fixtureFinding{
+		finding("Proxy route forwards a stored token to a caller-chosen server", firstSinkLine),
+		finding("Repository refresh sends a saved password to a replaced URL", secondSinkLine),
+	}
+}
+
+func lastIncludedLine(prompt, path, role string) (int, bool) {
+	_, content, found := strings.Cut(prompt, "\n--- "+path+" ("+role+") ---\n")
+	if !found {
+		return 0, false
+	}
+	last := 0
+	for line := range strings.SplitSeq(content, "\n") {
+		if strings.HasPrefix(line, "--- ") {
+			break
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		separator := strings.Index(trimmed, "  ")
+		if separator <= 0 {
+			continue
+		}
+		if lineNumber, err := strconv.Atoi(trimmed[:separator]); err == nil && lineNumber > last {
+			last = lineNumber
+		}
+	}
+	return last, last > 0
 }
 
 func reviewEvidence(prompt string) (string, int, bool) {

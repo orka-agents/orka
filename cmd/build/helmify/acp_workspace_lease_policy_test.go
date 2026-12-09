@@ -13,6 +13,7 @@ import (
 )
 
 func TestStaticChartACPWorkspaceLeaseProtectionMatchesCanonicalPolicy(t *testing.T) {
+	t.Parallel()
 	canonical, err := os.ReadFile(
 		filepath.Join("..", "..", "..", "config", "admission", "acp_workspace_lease_protection.yaml"))
 	require.NoError(t, err)
@@ -67,6 +68,7 @@ func TestStaticChartACPWorkspaceLeaseProtectionMatchesCanonicalPolicy(t *testing
 }
 
 func TestSharedAdmissionWebhooksDoNotInterceptLeases(t *testing.T) {
+	t.Parallel()
 	manifest, err := os.ReadFile(
 		filepath.Join("..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml"))
 	require.NoError(t, err)

@@ -43,6 +43,7 @@ func repositoryScanRunTestClient(t *testing.T, objects ...client.Object) client.
 }
 
 func TestRepositoryScanReconcileRetiresStaleIdentityBeforeIngestion(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		uid        string
@@ -126,6 +127,7 @@ func TestRepositoryScanReconcileRetiresStaleIdentityBeforeIngestion(t *testing.T
 }
 
 func TestRepositoryScanDeletionReleasesRunReservation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -156,6 +158,7 @@ func TestRepositoryScanDeletionReleasesRunReservation(t *testing.T) {
 }
 
 func TestRepositoryScanStatusRejectsChangedIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -175,6 +178,7 @@ func TestRepositoryScanStatusRejectsChangedIdentity(t *testing.T) {
 }
 
 func TestRepositoryScanStatusRejectsChangedRunBindingBeforeMutation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -199,6 +203,7 @@ func TestRepositoryScanStatusRejectsChangedRunBindingBeforeMutation(t *testing.T
 }
 
 func TestRepositoryScanReconcileUsesLiveStatusAfterFinalizerPatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{
@@ -227,6 +232,7 @@ func TestRepositoryScanReconcileUsesLiveStatusAfterFinalizerPatch(t *testing.T) 
 }
 
 func TestRepositoryScanReconcileDoesNotRetireNewerRunFromStaleCache(t *testing.T) {
+	t.Parallel()
 	for _, transition := range []string{"edited", "recreated", "deletion started"} {
 		t.Run(transition, func(t *testing.T) {
 			ctx := context.Background()
@@ -292,6 +298,7 @@ func TestRepositoryScanReconcileDoesNotRetireNewerRunFromStaleCache(t *testing.T
 }
 
 func TestRepositoryScanReconcileUsesLiveCompletionForSchedule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -335,6 +342,7 @@ func TestRepositoryScanReconcileUsesLiveCompletionForSchedule(t *testing.T) {
 }
 
 func TestRepositoryScanReconcileFailedRunsAdvanceSchedule(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name                string
 		publishedCompletion bool
@@ -390,6 +398,7 @@ func TestRepositoryScanReconcileFailedRunsAdvanceSchedule(t *testing.T) {
 }
 
 func TestRepositoryScanReconcileInvalidRepositoryCreatesNoTasks(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		spec    corev1alpha1.RepositoryScanSpec
@@ -441,6 +450,7 @@ func TestRepositoryScanReconcileInvalidRepositoryCreatesNoTasks(t *testing.T) {
 }
 
 func TestCreateScanRunRollsBackChangedIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -495,6 +505,7 @@ func (s *scanRunAdmissionHookStore) CreateScanRun(ctx context.Context, run *stor
 }
 
 func TestCreateScanRunFencesInitialTaskAdmission(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"retired reservation", "lost create response", "failed ownership read"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()
@@ -575,6 +586,7 @@ func TestCreateScanRunFencesInitialTaskAdmission(t *testing.T) {
 }
 
 func TestCurrentRepositoryScanTasksIgnoresLateTasksFromOlderRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: defaultNS, UID: "uid", Generation: 1}}
@@ -598,6 +610,7 @@ func TestCurrentRepositoryScanTasksIgnoresLateTasksFromOlderRun(t *testing.T) {
 }
 
 func TestRetireStaleScanRunsFindsReservationsBeyondFirstPage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: defaultNS, UID: "current-uid", Generation: 2}}
@@ -636,6 +649,7 @@ func (s *boundedScanRunCleanupStore) ListScanRuns(ctx context.Context, namespace
 }
 
 func TestRetireStaleScanRunsChecksTerminalStatusBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -664,6 +678,7 @@ func TestRetireStaleScanRunsChecksTerminalStatusBinding(t *testing.T) {
 }
 
 func TestRetireStaleScanRunsCleansTasksFromTerminalHistory(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		phase      string
@@ -759,6 +774,7 @@ func TestRetireStaleScanRunsCleansTasksFromTerminalHistory(t *testing.T) {
 }
 
 func TestRetireStaleScanRunsCancelsOwnedPipelineBeforeRelease(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"edited", "legacy", "deletion fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -838,6 +854,7 @@ func TestRetireStaleScanRunsCancelsOwnedPipelineBeforeRelease(t *testing.T) {
 }
 
 func TestRepositoryScanReconcileRetriesScanRunCancellation(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"list", "delete"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()
@@ -903,6 +920,7 @@ func TestRepositoryScanReconcileRetriesScanRunCancellation(t *testing.T) {
 }
 
 func TestMapperStageCreationFencesConcurrentRetirement(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"retired before create", "retired during create", "late cleanup fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -995,6 +1013,7 @@ func TestMapperStageCreationFencesConcurrentRetirement(t *testing.T) {
 }
 
 func TestRepositoryScanCancellationConfirmsLateTasksAfterCreatorCrash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -1053,6 +1072,7 @@ func TestRepositoryScanCancellationConfirmsLateTasksAfterCreatorCrash(t *testing
 }
 
 func TestRepositoryScanCancellationRediscoversLateTasksAfterReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -1132,6 +1152,7 @@ func TestRepositoryScanCancellationRediscoversLateTasksAfterReplacement(t *testi
 }
 
 func TestCreateScanRunBlocksCancellationObservedDuringTaskLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scan := &corev1alpha1.RepositoryScan{
@@ -1201,6 +1222,7 @@ func TestCreateScanRunBlocksCancellationObservedDuringTaskLookup(t *testing.T) {
 }
 
 func TestRepositoryScanRecoversOrphanedStatusBinding(t *testing.T) {
+	t.Parallel()
 	for _, binding := range []string{"missing", "foreign", "unlabeled"} {
 		t.Run(binding, func(t *testing.T) {
 			ctx := context.Background()
@@ -1296,6 +1318,7 @@ func TestRepositoryScanRecoversOrphanedStatusBinding(t *testing.T) {
 }
 
 func TestMapperStageTaskReplayValidatesRunAndSpec(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -1328,6 +1351,7 @@ func TestMapperStageTaskReplayValidatesRunAndSpec(t *testing.T) {
 }
 
 func TestCreateScanRunReleasesReservationWhenTaskAlreadyExists(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
