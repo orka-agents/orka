@@ -335,6 +335,12 @@ func TestTokenReviewWithoutADecisionIsUnavailable(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Status","status":{"authenticated":true}}`))
 		}},
+		"no status": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"apiVersion":%q,"kind":%q}`, tokenReviewAPIVersion, tokenReviewKind)
+		}},
+		"a null status": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"apiVersion":%q,"kind":%q,"status":null}`, tokenReviewAPIVersion, tokenReviewKind)
+		}},
 		"an oversized answer": {answer: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = fmt.Fprintf(w, `{"apiVersion":%q,"kind":%q,"status":{"authenticated":true},"padding":"%s"}`,
