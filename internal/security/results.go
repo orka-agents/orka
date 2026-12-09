@@ -354,6 +354,7 @@ func decodeStrictResult(data []byte, maxBytes int, target any) error {
 	if !utf8.Valid(data) {
 		return fmt.Errorf("security task result is not valid UTF-8")
 	}
+	data = unwrapSoleJSONFence(data)
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
@@ -367,6 +368,23 @@ func decodeStrictResult(data []byte, maxBytes int, target any) error {
 		return fmt.Errorf("decode trailing security task result: %w", err)
 	}
 	return nil
+}
+
+func unwrapSoleJSONFence(data []byte) []byte {
+	const fence = "```"
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) < 2*len(fence) || !bytes.HasPrefix(trimmed, []byte(fence)) || !bytes.HasSuffix(trimmed, []byte(fence)) {
+		return data
+	}
+	body := trimmed[len(fence) : len(trimmed)-len(fence)]
+	label, document, found := bytes.Cut(body, []byte("\n"))
+	if !found {
+		return data
+	}
+	if label = bytes.TrimSpace(label); len(label) != 0 && !bytes.EqualFold(label, []byte("json")) {
+		return data
+	}
+	return bytes.TrimSpace(document)
 }
 
 func errorsIsEOF(err error) bool {
