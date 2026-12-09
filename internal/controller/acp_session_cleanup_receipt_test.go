@@ -15,6 +15,7 @@ import (
 )
 
 func TestDeletedSessionTaskFinalizerUsesReceiptAcrossAttemptRemoval(t *testing.T) {
+	t.Parallel()
 	for _, attemptRemoved := range []bool{false, true} {
 		name := "terminal attempt present"
 		if attemptRemoved {
@@ -49,6 +50,7 @@ func TestDeletedSessionTaskFinalizerUsesReceiptAcrossAttemptRemoval(t *testing.T
 }
 
 func TestDeletedSessionTaskCleanupRejectsMissingOrInvalidReceipt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*store.SessionTurnCleanupReceipt)
@@ -83,6 +85,7 @@ func TestDeletedSessionTaskCleanupRejectsMissingOrInvalidReceipt(t *testing.T) {
 }
 
 func TestSessionBoundTaskDeletionRetainsAuthorityUntilArchiveCommits(t *testing.T) {
+	t.Parallel()
 	for _, intent := range []corev1alpha1.WorkspaceIntent{corev1alpha1.WorkspaceIntentRead, corev1alpha1.WorkspaceIntentWrite} {
 		t.Run(string(intent), func(t *testing.T) {
 			task, controlStore := deletedSessionTaskFixture(t)

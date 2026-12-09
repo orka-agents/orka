@@ -31,6 +31,7 @@ func allowBrokeredTaskData(ctx context.Context, access func(context.Context) err
 }
 
 func TestBrokeredDataRejectsAttemptSettledBeforeAccess(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []tools.Tool{tools.NewSendMessageTool(), tools.NewCheckMessagesTool(), tools.NewSearchTranscriptTool()} {
 		t.Run(tool.Name(), func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tool)
@@ -52,6 +53,7 @@ func TestBrokeredDataRejectsAttemptSettledBeforeAccess(t *testing.T) {
 }
 
 func TestBrokeredDataSerializesWithPromptSettlement(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []tools.Tool{tools.NewSendMessageTool(), tools.NewCheckMessagesTool(), tools.NewSearchTranscriptTool()} {
 		t.Run(tool.Name(), func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tool)
@@ -87,6 +89,7 @@ func TestBrokeredDataSerializesWithPromptSettlement(t *testing.T) {
 }
 
 func TestBrokeredDataRechecksImmutableAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"session generation", "runtime instance", "Task identity", "epoch takeover", "tool policy", "missing epoch guard"} {
 		t.Run(change, func(t *testing.T) {
 			fixture := newBrokeredDataFixture(t, tools.NewSearchTranscriptTool())

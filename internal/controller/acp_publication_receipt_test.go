@@ -14,6 +14,7 @@ import (
 )
 
 func TestPullRequestNumberFromForgeID(t *testing.T) {
+	t.Parallel()
 	number, ok := pullRequestNumberFromForgeID("github:123456:42")
 	if !ok || number != 42 {
 		t.Fatalf("number, ok = %d, %t", number, ok)
@@ -26,6 +27,7 @@ func TestPullRequestNumberFromForgeID(t *testing.T) {
 }
 
 func TestExpectedPublicationRemoteState(t *testing.T) {
+	t.Parallel()
 	got, err := expectedPublicationRemoteState(nil, nil, publisher.Repository{}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +66,7 @@ func TestExpectedPublicationRemoteState(t *testing.T) {
 }
 
 func TestWorkspaceSourceRefPreservesHistoricalCommitOIDs(t *testing.T) {
+	t.Parallel()
 	for _, oid := range []string{strings.Repeat("a", 40), strings.Repeat("b", 64)} {
 		workspace := &corev1alpha1.WorkspaceConfig{Branch: "main", Ref: oid}
 		got, err := workspaceSourceRef(workspace)
@@ -77,6 +80,7 @@ func TestWorkspaceSourceRefPreservesHistoricalCommitOIDs(t *testing.T) {
 }
 
 func TestRuntimeSessionDeltaAbandonmentFinalization(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: types.UID("task-uid")},
 		Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 2}},
@@ -91,6 +95,7 @@ func TestRuntimeSessionDeltaAbandonmentFinalization(t *testing.T) {
 }
 
 func TestWorkspaceSourceRefPreservesExplicitAndBareSelectors(t *testing.T) {
+	t.Parallel()
 	const (
 		bareTag         = "v1.2.3"
 		canonicalTag    = "refs/tags/" + bareTag

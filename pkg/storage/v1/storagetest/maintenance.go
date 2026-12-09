@@ -17,11 +17,11 @@ func WithMaintenance(harness MaintenanceHarness) Option {
 	return func(options *suiteOptions) { options.maintenance = &harness }
 }
 
-func runMaintenance[P suiteProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], harness MaintenanceHarness) {
+func runMaintenance[P suiteProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], harness MaintenanceHarness, settings suiteOptions) {
 	require.NotNil(t, harness.Enter, "a maintenance harness needs Enter")
 	require.NotNil(t, harness.Exit, "a maintenance harness needs Exit")
 	for _, c := range cases {
-		t.Run(c.method, func(t *testing.T) {
+		settings.run(t, c.method, func(t *testing.T) {
 			provider := newProvider(t)
 			dataset, baseline := prepareWriteCase(t, provider, c)
 			observeMigrating := migratingObservation(c, harness)

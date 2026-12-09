@@ -368,6 +368,7 @@ func (h *connectorTestHarness) callback(query url.Values) string {
 }
 
 func TestConnectionConsentFlow(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 
 	created := h.create("")
@@ -462,6 +463,7 @@ func assertConnectionLinked(t *testing.T, h *connectorTestHarness, name string) 
 }
 
 func TestConnectionOwnershipModeAndDisconnect(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("")
 	h.link(created)
@@ -547,6 +549,7 @@ func TestConnectionOwnershipModeAndDisconnect(t *testing.T) {
 }
 
 func TestConnectionCallbackRejections(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	state := stateFromAuthorizeURL(t, created.AuthorizeURL).Get("state")
@@ -614,6 +617,7 @@ func TestConnectionCallbackRejections(t *testing.T) {
 }
 
 func TestConnectionHandlersRefuseNonHumanIdentities(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	for name, identity := range map[string]*UserInfo{
 		"service account":      {AuthType: AuthTypeTokenReview, Username: "system:serviceaccount:tenant:bot", Namespace: connectorTestNamespace},
@@ -641,6 +645,7 @@ func TestConnectionHandlersRefuseNonHumanIdentities(t *testing.T) {
 }
 
 func TestConnectionCreateValidation(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	cases := []struct {
 		name string
@@ -720,6 +725,7 @@ func TestConnectionCreateValidation(t *testing.T) {
 }
 
 func TestConnectionHandlersDisabled(t *testing.T) {
+	t.Parallel()
 	handlers := NewHandlers(HandlersConfig{Connectors: ConnectorConfig{Enabled: false}})
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
@@ -739,6 +745,7 @@ func TestConnectionHandlersDisabled(t *testing.T) {
 }
 
 func TestValidateConnectorConfig(t *testing.T) {
+	t.Parallel()
 	sqliteStore := &storageclient.Client{}
 	oauth := connectors.NewOAuthClient(connectors.OAuthClientOptions{})
 	valid := ConnectorConfig{Enabled: true, CallbackBaseURL: "https://orka.example.test", StateKey: bytes.Repeat([]byte{1}, 32), Credentials: sqliteStore, Consents: sqliteStore, OAuth: oauth}
@@ -778,6 +785,7 @@ func TestValidateConnectorConfig(t *testing.T) {
 }
 
 func TestConnectionCompletionRequiresOwnerAndToken(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	attacker := &UserInfo{AuthType: AuthTypeOIDC, Username: "mallory", Subject: "mallory", Issuer: connectorTestIssuer, Namespace: connectorTestNamespace}
 	victim := &UserInfo{AuthType: AuthTypeOIDC, Username: "alice", Subject: "alice", Issuer: connectorTestIssuer, Namespace: connectorTestNamespace}
@@ -833,6 +841,7 @@ func TestConnectionCompletionRequiresOwnerAndToken(t *testing.T) {
 }
 
 func TestConnectionCompletionRequiresFinalizerAndRefusesTombstones(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 
 	h.skipFinalizer = true
@@ -904,6 +913,7 @@ func TestConnectionCompletionRequiresFinalizerAndRefusesTombstones(t *testing.T)
 }
 
 func TestConnectionCompletionRejectsStaleModeAndIsRetryable(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	location := h.consentAndCallback(created)
@@ -952,6 +962,7 @@ func TestConnectionCompletionRejectsStaleModeAndIsRetryable(t *testing.T) {
 }
 
 func TestCompletionLocksSerializePerKey(t *testing.T) {
+	t.Parallel()
 	locks := newCompletionLocks()
 	unlockA := locks.lock("a")
 	released := make(chan struct{})
@@ -979,6 +990,7 @@ func TestCompletionLocksSerializePerKey(t *testing.T) {
 }
 
 func TestConnectionUpdateRequiresModeAndRetriesConsent(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1009,6 +1021,7 @@ func TestConnectionUpdateRequiresModeAndRetriesConsent(t *testing.T) {
 }
 
 func TestConnectionCallbackRefusesPartialScopeGrants(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readWrite")
 	h.grantScope = "read:user"
@@ -1049,6 +1062,7 @@ func TestConnectionCallbackRefusesPartialScopeGrants(t *testing.T) {
 }
 
 func TestConnectionCallbackRevokesWhenDisconnectedMidExchange(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	stored := &corev1alpha1.Connection{}
@@ -1068,6 +1082,7 @@ func TestConnectionCallbackRevokesWhenDisconnectedMidExchange(t *testing.T) {
 }
 
 func TestConnectionRoutesEnforceContextTokenScopes(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarnessWithContextTokens(t, acceptedTestProvider())
 	token := func(scopes ...string) *UserInfo {
 		return &UserInfo{
@@ -1099,6 +1114,7 @@ func TestConnectionRoutesEnforceContextTokenScopes(t *testing.T) {
 }
 
 func TestConnectionCallbackRefusesChangedProvider(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	provider := &corev1alpha1.ConnectorProvider{}
@@ -1119,6 +1135,7 @@ func TestConnectionCallbackRefusesChangedProvider(t *testing.T) {
 }
 
 func TestConnectionCompletionRefusesChangedProvider(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	location := h.consentAndCallback(created)
@@ -1151,6 +1168,7 @@ func TestConnectionCompletionRefusesChangedProvider(t *testing.T) {
 }
 
 func TestConnectionAuthorizeRefusesDeletingConnection(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	stored := &corev1alpha1.Connection{}
@@ -1171,6 +1189,7 @@ func TestConnectionAuthorizeRefusesDeletingConnection(t *testing.T) {
 }
 
 func TestConnectionLinkRecordsConsentAuthority(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1201,6 +1220,7 @@ func TestConnectionLinkRecordsConsentAuthority(t *testing.T) {
 }
 
 func TestConnectionStaleModeDiscardKeepsCommittedCredential(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	var fail atomic.Bool
 	h.statusFailure = &fail
@@ -1233,6 +1253,7 @@ func TestConnectionStaleModeDiscardKeepsCommittedCredential(t *testing.T) {
 }
 
 func TestConnectionPartialGrantKeepsReissuedCommittedToken(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1256,6 +1277,7 @@ func TestConnectionPartialGrantKeepsReissuedCommittedToken(t *testing.T) {
 }
 
 func TestConnectionCompletionRetryDoesNotOverwriteNewerCommit(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	var fail atomic.Bool
 	h.statusFailure = &fail
@@ -1323,6 +1345,7 @@ func TestConnectionCompletionRetryDoesNotOverwriteNewerCommit(t *testing.T) {
 }
 
 func TestConnectionReauthorizationRetiresPreviousCredential(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.tokenSuffix = "-a"
@@ -1350,6 +1373,7 @@ func TestConnectionReauthorizationRetiresPreviousCredential(t *testing.T) {
 }
 
 func TestConnectionOmittedScopeBindsToConsentRequest(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	provider := &corev1alpha1.ConnectorProvider{}
@@ -1377,6 +1401,7 @@ func TestConnectionOmittedScopeBindsToConsentRequest(t *testing.T) {
 }
 
 func TestConnectionCreateRestoresOwnershipLabels(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	name := connectors.ConnectionName("github", connectorTestIssuer, "alice")
 	unlabeled := &corev1alpha1.Connection{
@@ -1402,6 +1427,7 @@ func TestConnectionCreateRestoresOwnershipLabels(t *testing.T) {
 }
 
 func TestConnectionNarrowingReportsReady(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1422,6 +1448,7 @@ func TestConnectionNarrowingReportsReady(t *testing.T) {
 }
 
 func TestConnectionCompletionRefusesRetargetedToolAfterCallback(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	completion := completionFromLocation(t, h.consentAndCallback(created))
@@ -1449,6 +1476,7 @@ func TestConnectionCompletionRefusesRetargetedToolAfterCallback(t *testing.T) {
 }
 
 func TestConnectionCreateWideningReusedLinkReportsPending(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1470,6 +1498,7 @@ func TestConnectionCreateWideningReusedLinkReportsPending(t *testing.T) {
 }
 
 func TestConnectionCreateReusesConcurrentlyCreatedConnection(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	h.createConflict = &atomic.Bool{}
 	h.createConflict.Store(true)
@@ -1492,6 +1521,7 @@ func TestConnectionCreateReusesConcurrentlyCreatedConnection(t *testing.T) {
 }
 
 func TestConnectionCompleteRefusesExpiredTokenWithoutRefresh(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	h.omitRefreshToken = true
 	h.expiresIn = 60
@@ -1521,6 +1551,7 @@ func TestConnectionCompleteRefusesExpiredTokenWithoutRefresh(t *testing.T) {
 }
 
 func TestConnectionCompleteRejudgesLinkAfterConcurrentModeChange(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	h.grantScope = "read:user"
 	created := h.create("readOnly")
@@ -1549,6 +1580,7 @@ func TestConnectionCompleteRejudgesLinkAfterConcurrentModeChange(t *testing.T) {
 }
 
 func TestConnectionCreateRefusesObjectBoundToAnotherProvider(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	name := connectors.ConnectionName("github", connectorTestIssuer, "alice")
 	foreign := &corev1alpha1.Connection{
@@ -1575,6 +1607,7 @@ func TestConnectionCreateRefusesObjectBoundToAnotherProvider(t *testing.T) {
 }
 
 func TestValidateConnectorConfigRefusesDelimiterOnlyBases(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{"https://orka.example.test?", "https://orka.example.test#", "https://orka.example.test/?", "https://orka.example.test/#frag"} {
 		cfg := ConnectorConfig{Enabled: true, CallbackBaseURL: base, StateKey: bytes.Repeat([]byte{9}, connectors.MinStateKeyBytes)}
 		if err := ValidateConnectorConfig(cfg); err == nil {
@@ -1588,6 +1621,7 @@ func TestValidateConnectorConfigRefusesDelimiterOnlyBases(t *testing.T) {
 }
 
 func TestConnectionCreateNarrowingReusedLinkStaysReady(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	h.grantScope = "read:user repo"
 	created := h.create("readWrite")
@@ -1606,6 +1640,7 @@ func TestConnectionCreateNarrowingReusedLinkStaysReady(t *testing.T) {
 }
 
 func TestConnectionCommittedRetryKeepsProviderConsentFence(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	var fail atomic.Bool
 	h.statusFailure = &fail
@@ -1644,6 +1679,7 @@ func TestConnectionCommittedRetryKeepsProviderConsentFence(t *testing.T) {
 }
 
 func TestConnectionRevocationIdentityBoundAtConsentStart(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	provider := &corev1alpha1.ConnectorProvider{}
@@ -1672,6 +1708,7 @@ func TestConnectionRevocationIdentityBoundAtConsentStart(t *testing.T) {
 }
 
 func TestConnectionViewsRevalidateAgainstCurrentProvider(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1754,6 +1791,7 @@ func TestConnectionViewsRevalidateAgainstCurrentProvider(t *testing.T) {
 }
 
 func TestConnectionCallbackRefusesModeChangeBeforeExchange(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readWrite")
 	connection := &corev1alpha1.Connection{}
@@ -1775,6 +1813,7 @@ func TestConnectionCallbackRefusesModeChangeBeforeExchange(t *testing.T) {
 }
 
 func TestConnectionListIncludesUnlabeledOwnedConnections(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	connection := &corev1alpha1.Connection{}
@@ -1793,6 +1832,7 @@ func TestConnectionListIncludesUnlabeledOwnedConnections(t *testing.T) {
 }
 
 func TestConnectionViewsReadProvidersUncached(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1810,6 +1850,7 @@ func TestConnectionViewsReadProvidersUncached(t *testing.T) {
 }
 
 func TestConnectionViewsMarkDuplicateLinksUnready(t *testing.T) {
+	t.Parallel()
 	h := newConnectorTestHarness(t, acceptedTestProvider())
 	created := h.create("readOnly")
 	h.link(created)
@@ -1850,6 +1891,7 @@ func TestConnectionViewsMarkDuplicateLinksUnready(t *testing.T) {
 }
 
 func TestConnectionPromisesAHostOnlyToALinkThatGetsOne(t *testing.T) {
+	t.Parallel()
 	provider := acceptedTestProvider()
 	provider.Spec.AgentHost = &corev1alpha1.ConnectorAgentHost{TemplateRef: corev1alpha1.LocalObjectReference{Name: "copilotd"}}
 	h := newConnectorTestHarness(t, provider)
@@ -1871,6 +1913,7 @@ func TestConnectionPromisesAHostOnlyToALinkThatGetsOne(t *testing.T) {
 }
 
 func TestConnectorProviderResponseSaysWhenItServesAgentHosts(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.ConnectorProvider{ObjectMeta: metav1.ObjectMeta{Name: "github"}}
 	if connectorProviderResponse(provider).AgentHost {
 		t.Fatal("a provider without agentHost serves no hosts")

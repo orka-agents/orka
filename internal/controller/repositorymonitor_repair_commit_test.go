@@ -13,6 +13,7 @@ import (
 )
 
 func TestTaskPublicationCommitMessage(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{}
 	task.Name = "repair-task"
 	if got := taskPublicationCommitMessage(task); got != "orka: apply agent task repair-task\n" {
@@ -29,6 +30,7 @@ func TestTaskPublicationCommitMessage(t *testing.T) {
 }
 
 func TestValidateTaskCommitMessage(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		message string
 		wantErr string
@@ -54,6 +56,7 @@ func TestValidateTaskCommitMessage(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("commit-message")
@@ -148,6 +151,7 @@ func TestRepositoryMonitorRepairCommitMessage(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairCommitMessageOmitsRestrictedFindings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("commit-message-restricted")
@@ -170,6 +174,7 @@ func TestRepositoryMonitorRepairCommitMessageOmitsRestrictedFindings(t *testing.
 }
 
 func TestRepositoryMonitorRepairCommitMessageSignOffAndIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("commit-signoff")

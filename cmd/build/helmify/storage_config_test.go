@@ -127,6 +127,7 @@ func loadRenderedStorage(t *testing.T, rendered renderedStorage) (*storageconfig
 }
 
 func TestStaticChartDefaultStorageKeepsSQLiteFlags(t *testing.T) {
+	t.Parallel()
 	for name, values := range map[string]string{
 		"chart defaults":                 "",
 		"storage block absent":           "storage: null\n",
@@ -172,6 +173,7 @@ func TestStaticChartDefaultStorageKeepsSQLiteFlags(t *testing.T) {
 }
 
 func TestStaticChartRendersStorageConfiguration(t *testing.T) {
+	t.Parallel()
 	rendered := renderStorage(t, storageAdapterValues)
 	if rendered.configMap == nil {
 		t.Fatal("adapter binding rendered no storage ConfigMap")
@@ -215,6 +217,7 @@ func TestStaticChartRendersStorageConfiguration(t *testing.T) {
 }
 
 func TestStaticChartStorageConfigurationLoadsInTheController(t *testing.T) {
+	t.Parallel()
 	rendered := renderStorage(t, storageAdapterValues)
 	cfg, err := loadRenderedStorage(t, rendered)
 	data := ""
@@ -255,6 +258,7 @@ func TestStaticChartStorageConfigurationLoadsInTheController(t *testing.T) {
 }
 
 func TestStaticChartStorageAdaptersOnlyOmitSQLitePath(t *testing.T) {
+	t.Parallel()
 	values := strings.Replace(storageAdapterValues, "artifacts: sqlite", "artifacts: postgres", 1)
 	rendered := renderStorage(t, values)
 	for _, arg := range rendered.controller(t).Args {
@@ -274,6 +278,7 @@ func TestStaticChartStorageAdaptersOnlyOmitSQLitePath(t *testing.T) {
 }
 
 func TestStaticChartStorageChecksumFollowsConfiguration(t *testing.T) {
+	t.Parallel()
 	base := renderStorage(t, storageAdapterValues).deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
 	changed := renderStorage(t, strings.Replace(storageAdapterValues, "port: 8443", "port: 9443", 1)).
 		deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
@@ -283,6 +288,7 @@ func TestStaticChartStorageChecksumFollowsConfiguration(t *testing.T) {
 }
 
 func TestStaticChartStoragePassesUnknownAdapterFieldsToTheController(t *testing.T) {
+	t.Parallel()
 	values := strings.Replace(storageAdapterValues, "serverName:", "serverNmae:", 1)
 	rendered := renderStorage(t, values)
 	_, err := loadRenderedStorage(t, rendered)
@@ -294,6 +300,7 @@ func TestStaticChartStoragePassesUnknownAdapterFieldsToTheController(t *testing.
 }
 
 func TestStaticChartRejectsInvalidStorageValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		values string

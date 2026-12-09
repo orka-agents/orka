@@ -17,6 +17,7 @@ import (
 )
 
 func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
+	t.Parallel()
 	for _, terminalUsage := range []bool{false, true} {
 		name := "update"
 		if terminalUsage {
@@ -98,6 +99,7 @@ func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
 }
 
 func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		runtimeModel  string

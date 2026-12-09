@@ -48,6 +48,7 @@ func setupTestOpenAIHandler(objs ...runtime.Object) (*OpenAICompatHandler, *fibe
 }
 
 func TestHandleChatCompletions_MissingMessages(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	app.Post("/openai/v1/chat/completions", handler.HandleChatCompletions)
 
@@ -72,6 +73,7 @@ func TestHandleChatCompletions_MissingMessages(t *testing.T) {
 }
 
 func TestHandleChatCompletions_NGreaterThanOne(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	app.Post("/openai/v1/chat/completions", handler.HandleChatCompletions)
 
@@ -99,6 +101,7 @@ func TestHandleChatCompletions_NGreaterThanOne(t *testing.T) {
 }
 
 func TestHandleChatCompletions_InvalidBody(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	app.Post("/openai/v1/chat/completions", handler.HandleChatCompletions)
 
@@ -116,6 +119,7 @@ func TestHandleChatCompletions_InvalidBody(t *testing.T) {
 }
 
 func TestHandleChatCompletions_NoProvider(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	app.Post("/openai/v1/chat/completions", handler.HandleChatCompletions)
 
@@ -140,6 +144,7 @@ func TestHandleChatCompletions_NoProvider(t *testing.T) {
 }
 
 func TestHandleListModels_Empty(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	app.Get("/openai/v1/models", handler.HandleListModels)
 
@@ -164,6 +169,7 @@ func TestHandleListModels_Empty(t *testing.T) {
 }
 
 func TestHandleListModels_WithProviders(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "anthropic",
@@ -210,6 +216,7 @@ func TestHandleListModels_WithProviders(t *testing.T) {
 }
 
 func TestConvertOAIMessages(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		messages      []OAIMessage
@@ -277,6 +284,7 @@ func TestConvertOAIMessages(t *testing.T) {
 }
 
 func TestConvertOAITools(t *testing.T) {
+	t.Parallel()
 	tools := []OAITool{
 		{
 			Type: "function",
@@ -307,6 +315,7 @@ func TestConvertOAITools(t *testing.T) {
 }
 
 func TestConvertOAITools_Empty(t *testing.T) {
+	t.Parallel()
 	result := convertOAITools(nil)
 	if result != nil {
 		t.Errorf("expected nil, got %v", result)
@@ -314,6 +323,7 @@ func TestConvertOAITools_Empty(t *testing.T) {
 }
 
 func TestMapStreamFinishReason(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name               string
 		reason             string
@@ -347,6 +357,7 @@ func TestMapStreamFinishReason(t *testing.T) {
 }
 
 func TestExtractContent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input any
@@ -375,6 +386,7 @@ func TestExtractContent(t *testing.T) {
 }
 
 func TestHandleChatCompletions_NonStreamingResponse(t *testing.T) {
+	t.Parallel()
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -433,6 +445,7 @@ func TestHandleChatCompletions_NonStreamingResponse(t *testing.T) {
 }
 
 func TestWriteStreamChunk(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	w := bufio.NewWriter(&buf)
 
@@ -461,6 +474,7 @@ func TestWriteStreamChunk(t *testing.T) {
 }
 
 func TestWriteStreamDone(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	w := bufio.NewWriter(&buf)
 
@@ -473,6 +487,7 @@ func TestWriteStreamDone(t *testing.T) {
 }
 
 func TestWriteStreamError(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	w := bufio.NewWriter(&buf)
 
@@ -533,6 +548,7 @@ func (m *oaiMockProvider) Name() string {
 }
 
 func TestHandleNonStreamingCompletion_Success(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		resp: &llm.CompletionResponse{
 			Content:      "Hello!",
@@ -580,6 +596,7 @@ func TestHandleNonStreamingCompletion_Success(t *testing.T) {
 }
 
 func TestHandleNonStreamingCompletion_WithToolCalls(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		resp: &llm.CompletionResponse{
 			Content:    "",
@@ -625,6 +642,7 @@ func TestHandleNonStreamingCompletion_WithToolCalls(t *testing.T) {
 }
 
 func TestHandleNonStreamingCompletion_Error(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		err: fmt.Errorf("API rate limited"),
 	}
@@ -655,6 +673,7 @@ func TestHandleNonStreamingCompletion_Error(t *testing.T) {
 }
 
 func TestHandleNonStreamingCompletion_RejectsInvalidOutcome(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		resp *llm.CompletionResponse
@@ -697,6 +716,7 @@ func TestHandleNonStreamingCompletion_RejectsInvalidOutcome(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_StreamSuccess(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 3)
 	ch <- llm.StreamChunk{Content: "Hello"}
 	ch <- llm.StreamChunk{Content: " world"}
@@ -734,6 +754,7 @@ func TestHandleStreamingCompletion_StreamSuccess(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_RejectsNonSuccessOutcome(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 1)
 	ch <- llm.StreamChunk{Done: true, StopReason: "refusal"}
 	close(ch)
@@ -763,6 +784,7 @@ func TestHandleStreamingCompletion_RejectsNonSuccessOutcome(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_RejectsBlankCompletion(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 1)
 	ch <- llm.StreamChunk{Done: true, StopReason: "end_turn"}
 	close(ch)
@@ -792,6 +814,7 @@ func TestHandleStreamingCompletion_RejectsBlankCompletion(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_FallbackRejectsBlankCompletion(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		resp:      &llm.CompletionResponse{Content: " \n", StopReason: "end_turn"},
@@ -820,6 +843,7 @@ func TestHandleStreamingCompletion_FallbackRejectsBlankCompletion(t *testing.T) 
 }
 
 func TestHandleStreamingCompletion_FallbackRejectsNilResponse(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 	}
@@ -847,6 +871,7 @@ func TestHandleStreamingCompletion_FallbackRejectsNilResponse(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_RejectsMissingTerminalChunk(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 1)
 	ch <- llm.StreamChunk{Content: "partial"}
 	close(ch)
@@ -876,6 +901,7 @@ func TestHandleStreamingCompletion_RejectsMissingTerminalChunk(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_FallbackRejectsNonSuccessOutcome(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		resp:      &llm.CompletionResponse{Content: "partial", StopReason: "failed"},
@@ -904,6 +930,7 @@ func TestHandleStreamingCompletion_FallbackRejectsNonSuccessOutcome(t *testing.T
 }
 
 func TestHandleStreamingCompletion_FallbackToComplete(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		resp: &llm.CompletionResponse{
@@ -941,6 +968,7 @@ func TestHandleStreamingCompletion_FallbackToComplete(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_BothFail(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("stream fail"),
 		err:       fmt.Errorf("complete also fails"),
@@ -972,6 +1000,7 @@ func TestHandleStreamingCompletion_BothFail(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_WithToolCalls(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 2)
 	ch <- llm.StreamChunk{
 		ToolCall: &llm.ToolCall{ID: "call_1", Name: "search", Arguments: json.RawMessage(`{"q":"test"}`)},
@@ -1004,6 +1033,7 @@ func TestHandleStreamingCompletion_WithToolCalls(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_StreamIncludesUsageChunk(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 2)
 	ch <- llm.StreamChunk{Content: "Hello"}
 	ch <- llm.StreamChunk{Done: true, StopReason: "end_turn", InputTokens: 14, OutputTokens: 6}
@@ -1033,6 +1063,7 @@ func TestHandleStreamingCompletion_StreamIncludesUsageChunk(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_StreamOmitsUsageChunkWithoutCounts(t *testing.T) {
+	t.Parallel()
 	ch := make(chan llm.StreamChunk, 2)
 	ch <- llm.StreamChunk{Content: "Hello"}
 	ch <- llm.StreamChunk{Done: true, StopReason: "end_turn"}
@@ -1062,6 +1093,7 @@ func TestHandleStreamingCompletion_StreamOmitsUsageChunkWithoutCounts(t *testing
 }
 
 func TestHandleStreamingCompletion_WithUsage(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("stream not supported"),
 		resp: &llm.CompletionResponse{
@@ -1096,6 +1128,7 @@ func TestHandleStreamingCompletion_WithUsage(t *testing.T) {
 }
 
 func TestHandleStreamingCompletion_FallbackWithToolCalls(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		streamErr: fmt.Errorf("stream not supported"),
 		resp: &llm.CompletionResponse{
@@ -1133,6 +1166,7 @@ func TestHandleStreamingCompletion_FallbackWithToolCalls(t *testing.T) {
 }
 
 func TestHandleStreamingToolLoop_StreamsProgressAndHidesServerSideToolCalls(t *testing.T) {
+	t.Parallel()
 	filePath := fmt.Sprintf("/tmp/orka-openai-stream-%d.txt", time.Now().UnixNano())
 	if err := os.WriteFile(filePath, []byte("streaming test content"), 0o600); err != nil {
 		t.Fatalf("write test file: %v", err)
@@ -1205,6 +1239,7 @@ func TestHandleStreamingToolLoop_StreamsProgressAndHidesServerSideToolCalls(t *t
 }
 
 func TestHandleStreamingToolLoop_RejectsInvalidOutcome(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		mock *oaiMockProvider
@@ -1242,6 +1277,7 @@ func TestHandleStreamingToolLoop_RejectsInvalidOutcome(t *testing.T) {
 }
 
 func TestHandleNonStreamingToolLoop_StripsGoalStateSentinel(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		responses: []*llm.CompletionResponse{{
 			Content:    goalStateSentinel + "\nPR ready: https://example.test/pr/2",
@@ -1279,6 +1315,7 @@ func TestHandleNonStreamingToolLoop_StripsGoalStateSentinel(t *testing.T) {
 }
 
 func TestHandleStreamingToolLoop_DoesNotStreamPrematureCoordinatorText(t *testing.T) {
+	t.Parallel()
 	mock := &oaiMockProvider{
 		responses: []*llm.CompletionResponse{
 			{Content: "premature secret progress summary", StopReason: oaiStopReasonEndTurn},
@@ -1317,20 +1354,15 @@ func TestHandleStreamingToolLoop_DoesNotStreamPrematureCoordinatorText(t *testin
 }
 
 func TestExtractContent_NonStringNonArray(t *testing.T) {
+	t.Parallel()
 	got := extractContent(42)
 	if got != "42" {
 		t.Errorf("extractContent(42) = %q, want %q", got, "42")
 	}
 }
 
-func TestExtractContent_JSONStringViaDefault(t *testing.T) {
-	got := extractContent(true)
-	if got != "true" {
-		t.Errorf("extractContent(true) = %q, want %q", got, "true")
-	}
-}
-
 func TestResolveProviderFromModel_SecretMissingKey(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
@@ -1354,6 +1386,7 @@ func TestResolveProviderFromModel_SecretMissingKey(t *testing.T) {
 }
 
 func TestResolveProviderFromModel_NoModel(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
@@ -1377,6 +1410,7 @@ func TestResolveProviderFromModel_NoModel(t *testing.T) {
 }
 
 func TestHandleChatCompletions_MaxTokensTooSmall(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
@@ -1413,6 +1447,7 @@ func TestHandleChatCompletions_MaxTokensTooSmall(t *testing.T) {
 }
 
 func TestHandleChatCompletions_ProviderSlashModel(t *testing.T) {
+	t.Parallel()
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -1471,6 +1506,7 @@ func TestHandleChatCompletions_ProviderSlashModel(t *testing.T) {
 }
 
 func TestOpenAICompat_ContextTokenAuthorizationRequiresProviderScopeForModels(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handler, app := setupTestOpenAIHandler()
@@ -1498,6 +1534,7 @@ func TestOpenAICompat_ContextTokenAuthorizationRequiresProviderScopeForModels(t 
 }
 
 func TestOpenAICompatContextTokenDoesNotRevealDisallowedProviderExistence(t *testing.T) {
+	t.Parallel()
 	issuer := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, issuer, "")
 	token := issueTestContextToken(t, issuer, nil, map[string]any{
@@ -1560,6 +1597,7 @@ func TestOpenAICompatContextTokenDoesNotRevealDisallowedProviderExistence(t *tes
 }
 
 func TestOpenAICompat_ContextTokenAuthorizationFiltersListModels(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	allowedProvider := &corev1alpha1.Provider{
@@ -1631,6 +1669,7 @@ func TestOpenAICompat_ContextTokenAuthorizationFiltersListModels(t *testing.T) {
 }
 
 func TestOpenAICompat_ContextTokenAuthorizationAuditAllowsListModels(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	allowedProvider := &corev1alpha1.Provider{

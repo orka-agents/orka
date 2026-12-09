@@ -9,6 +9,7 @@ import (
 )
 
 func TestListSessionsPageCursorsInSQL(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	ctx := context.Background()
 	base := time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)

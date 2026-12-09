@@ -399,6 +399,7 @@ func (f *externalAuthorizationFixture) requireIdentity(t *testing.T, review auth
 }
 
 func TestExternalAPIRouteInventory(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	cases := map[string]bool{}
 	for _, tc := range externalAuthorizationCases(t) {
@@ -430,6 +431,7 @@ func TestExternalAPIRouteInventory(t *testing.T) {
 }
 
 func TestExternalAPIEveryPermissionDeniesBeforeEffects(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"denied", "review-error", "evaluation-error", "explicit-denied", "missing-client", "typed-nil-client"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)

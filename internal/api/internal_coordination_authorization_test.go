@@ -18,6 +18,7 @@ import (
 )
 
 func TestInternalCoordinationRequiresProvenanceAdmission(t *testing.T) {
+	t.Parallel()
 	h, _, dataStore := setupTestInternalHandlers()
 	h.taskProvenanceProtected = false
 	app := newTaskScopedInternalApp(h, internalCallerAuthWorkerUser("my-task-pod", "my-task-pod-uid"))
@@ -60,6 +61,7 @@ func TestInternalCoordinationRequiresProvenanceAdmission(t *testing.T) {
 }
 
 func TestInternalCoordinationLookupErrors(t *testing.T) {
+	t.Parallel()
 	for _, lookup := range []struct {
 		name string
 		task string
