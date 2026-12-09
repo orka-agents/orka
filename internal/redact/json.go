@@ -524,16 +524,13 @@ func resyncAfterRedaction(expected string, expPos int, actual string, actAfter i
 	if actAfter >= len(actual) {
 		return len(expected), true
 	}
-	nextMarker := strings.Index(actual[actAfter:], redactedValue)
-	var anchor string
-	if nextMarker < 0 {
-		anchor = actual[actAfter:]
+	anchor, _, hasNext := strings.Cut(actual[actAfter:], redactedValue)
+	if !hasNext {
 		if strings.HasSuffix(expected[expPos:], anchor) {
 			return len(expected) - len(anchor), true
 		}
 		return 0, false
 	}
-	anchor = actual[actAfter : actAfter+nextMarker]
 	if anchor == "" {
 		return 0, false
 	}

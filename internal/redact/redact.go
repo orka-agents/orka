@@ -307,11 +307,10 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	if trimmed == "" {
 		return true
 	}
-	nextQuote := strings.IndexByte(trimmed, quote)
-	if nextQuote < 0 {
+	beforeNextQuote, _, ok := strings.Cut(trimmed, string(quote))
+	if !ok {
 		return true
 	}
-	beforeNextQuote := trimmed[:nextQuote]
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
 	return len(locs) > 0 && locs[len(locs)-1][1] == len(beforeNextQuote)
 }
