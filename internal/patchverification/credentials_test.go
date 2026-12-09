@@ -1,6 +1,7 @@
 package patchverification
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -9,9 +10,9 @@ import (
 func TestCredentialMatcher(test *testing.T) {
 	highEntropy := "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6"
 	hexSecret := "9f86d081" + "884c7d65" + "9a2feaa0" + "c55ad015"
-	jwtToken := "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "JzdWIiOiIxMjM0NTYifQ." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+	jwtToken := "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "JzdWIiOiIxMjM0NTYifQ." + strings.Repeat("Ab9_", 6)
 	awsKey := "AK" + "IA" + "IOSFODNN7REALKEY"
-	basicSecret := "YWRtaW46azlYbVAydkw4cVI1blo0d1Q3eUIzY0Y2"
+	basicSecret := base64.StdEncoding.EncodeToString([]byte("admin:" + highEntropy))
 	cases := []struct {
 		name, content string
 		want          bool
@@ -55,7 +56,7 @@ func TestCredentialMatcher(test *testing.T) {
 		{"test basic placeholder", "Authorization: Basic dXNlcjpwYXNzd29yZA==", false},
 		{"authorization endpoint url", `{"authorization_endpoint":"https://trusted.example/oauth2/v2.0/authorize"}`, false},
 		{"aws example key", "AK" + "IAIOSFODNN7EXAMPLE", false},
-		{"benign url userinfo", "https://user:password@localhost:5432/mydb", false},
+		{"benign url userinfo", "https://" + "user" + ":" + "password" + "@localhost:5432/mydb", false},
 		{"high-entropy literal", `password = "` + highEntropy + `"`, true},
 		{"Go high-entropy literal", `password := "` + highEntropy + `"`, true},
 		{"Go raw high-entropy literal", "password := `" + highEntropy + "`", true},
