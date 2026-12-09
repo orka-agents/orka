@@ -46,7 +46,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, splitKeyMask, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
+	leaves, redactedLeaves, splitMask, splitKeyMask, keyClean, numbersClean, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
 	if err != nil {
 		return document, false
 	}
@@ -57,6 +57,8 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		redactedLeaves: redactedLeaves,
 		splitMask:      splitMask,
 		splitKeyMask:   splitKeyMask,
+		keyClean:       keyClean,
+		numbersClean:   numbersClean,
 	}
 	redacted, err := state.redactValue(rawBytes, 0)
 	if err != nil {
@@ -73,6 +75,8 @@ type jsonRedactionState struct {
 	redactedLeaves []string
 	splitMask      map[int]bool
 	splitKeyMask   map[int]bool
+	keyClean       bool
+	numbersClean   bool
 	leafIndex      int
 	keyIndex       int
 }
@@ -137,9 +141,14 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 		return s.redactContainer(raw, depth+1)
 	default:
 		if isJSONNumberStart(raw[0]) {
-			value := string(raw)
-			if redacted := s.redactText(value); redacted != value {
-				return encodeJSONString(redacted)
+			if containsAnyExactValue(raw, s.exactValues) {
+				return []byte(`"` + redactedValue + `"`), nil
+			}
+			if !s.numbersClean {
+				value := string(raw)
+				if redacted := s.redactText(value); redacted != value {
+					return encodeJSONString(redacted)
+				}
 			}
 		}
 		return raw, nil
@@ -183,13 +192,30 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 			key = raw[previous+offset : end]
 			keyIdx := s.keyIndex
 			s.keyIndex++
-			redactedKey, err := redactJSONObjectKey(key, s.redactText, s.exactValues, s.splitKeyMask[keyIdx], seenKeys, emittedByOriginal, nextSuffix)
+			redactedKey, decodedKey, keyChanged, err := redactJSONObjectKey(key, s.redactText, s.exactValues, s.splitKeyMask[keyIdx], s.keyClean, seenKeys, emittedByOriginal, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
 			out.Write(raw[copied : previous+offset])
 			out.Write(redactedKey)
 			copied = end
+			var value json.RawMessage
+			if err := decoder.Decode(&value); err != nil {
+				return nil, err
+			}
+			valEnd := int(decoder.InputOffset())
+			valStart := valEnd - len(value)
+			redacted, err := s.redactValue(value, depth)
+			if err != nil {
+				return nil, err
+			}
+			if jsonKeyRedactsValue(decodedKey, keyChanged, value, s.redactText) {
+				redacted = []byte(`"` + redactedValue + `"`)
+			}
+			out.Write(raw[copied:valStart])
+			out.Write(redacted)
+			copied = valEnd
+			continue
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
@@ -201,9 +227,6 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
-		if object && jsonKeyRedactsValue(key, value, s.redactText) {
-			redacted = []byte(`"` + redactedValue + `"`)
-		}
 		out.Write(raw[copied:start])
 		out.Write(redacted)
 		copied = end
@@ -212,28 +235,32 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues []string, forceRedact bool, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues []string, forceRedact, keyClean bool, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, string, bool, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	if !forceRedact {
 		if emitted, ok := emittedByOriginal[value]; ok {
 			if emitted == value && !containsAnyExactValue(raw, exactValues) {
-				return raw, nil
+				return raw, value, false, nil
 			}
 			encoded, err := encodeJSONString(emitted)
 			if err != nil {
-				return nil, err
+				return nil, "", false, err
 			}
 			if !containsAnyExactValue(encoded, exactValues) {
-				return encoded, nil
+				return encoded, value, emitted != value, nil
 			}
 		}
 	}
 	redacted := redactedValue
 	if !forceRedact {
-		redacted = redactText(value)
+		if keyClean {
+			redacted = value
+		} else {
+			redacted = redactText(value)
+		}
 		if len(exactValues) > 0 {
 			encodedCheck := raw
 			if redacted != value {
@@ -248,6 +275,7 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues
 			}
 		}
 	}
+	keyChanged := forceRedact || redacted != value
 	candidate := redacted
 	if prevOriginal, taken := seen[candidate]; taken && (forceRedact || prevOriginal != value) {
 		n := max(nextSuffix[redacted], 2)
@@ -264,20 +292,23 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues
 		emittedByOriginal[value] = candidate
 	}
 	if candidate == value {
-		return raw, nil
+		return raw, value, false, nil
 	}
-	return encodeJSONString(candidate)
+	encoded, err := encodeJSONString(candidate)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return encoded, value, keyChanged, nil
 }
 
-func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool {
-	var decodedKey string
-	if err := json.Unmarshal(key, &decodedKey); err != nil {
-		return false
-	}
+func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redactText func(string) string) bool {
 	if isJSONNonSecretKey(decodedKey, value) {
 		return false
 	}
-	if redactText(decodedKey) != decodedKey && !isJSONSensitiveFieldName(decodedKey) {
+	if !isJSONContextualKeyCandidate(decodedKey) {
+		return false
+	}
+	if keyChanged && !isJSONSensitiveFieldName(decodedKey) {
 		return false
 	}
 	canonicalKey, err := encodeJSONString(decodedKey)
@@ -292,10 +323,17 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
 }
 
-var jsonSensitiveFieldNameRe = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
+var (
+	jsonSensitiveFieldNameRe = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
+	jsonContextualKeyHintRe  = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
+)
 
 func isJSONSensitiveFieldName(key string) bool {
 	return jsonSensitiveFieldNameRe.MatchString(key)
+}
+
+func isJSONContextualKeyCandidate(key string) bool {
+	return jsonContextualKeyHintRe.MatchString(key)
 }
 
 func isJSONNonSecretKey(key string, value []byte) bool {
@@ -348,15 +386,17 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	return false
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, bool, bool, error) {
 	var leaves []string
 	var arrayGroups [][2]int
 	var tokens []jsonStringToken
-	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups, &tokens); err != nil {
-		return nil, nil, nil, nil, err
+	var numbers []string
+	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups, &tokens, &numbers); err != nil {
+		return nil, nil, nil, nil, false, false, err
 	}
+	numbersClean := areJoinedValuesClean(numbers, redactText)
 	if len(leaves) == 0 && len(tokens) == 0 {
-		return leaves, nil, nil, nil, nil
+		return leaves, nil, nil, nil, true, numbersClean, nil
 	}
 	var mask map[int]bool
 	var pemMask map[int]bool
@@ -372,8 +412,9 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 			nonExactMask[idx] = true
 		}
 	}
+	keyClean := areObjectKeysClean(tokens, redactText)
 	if len(leaves) < 2 {
-		return leaves, nil, mask, splitKeyMask, nil
+		return leaves, nil, mask, splitKeyMask, keyClean, numbersClean, nil
 	}
 	exactMask := markExactSplitLeaves(leaves, exactValues)
 	if len(exactMask) > 0 {
@@ -425,7 +466,33 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if len(mask) == 0 {
 		mask = nil
 	}
-	return leaves, redactedLeaves, mask, splitKeyMask, nil
+	return leaves, redactedLeaves, mask, splitKeyMask, keyClean, numbersClean, nil
+}
+
+func areJoinedValuesClean(values []string, redactText func(string) string) bool {
+	if len(values) == 0 {
+		return true
+	}
+	joined := strings.Join(values, "\n")
+	return redactText(joined) == joined
+}
+
+func areObjectKeysClean(tokens []jsonStringToken, redactText func(string) string) bool {
+	var keys strings.Builder
+	for _, tok := range tokens {
+		if tok.keyIdx < 0 {
+			continue
+		}
+		if keys.Len() > 0 {
+			keys.WriteByte('\n')
+		}
+		keys.WriteString(tok.text)
+	}
+	if keys.Len() == 0 {
+		return true
+	}
+	joined := keys.String()
+	return redactText(joined) == joined
 }
 
 func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, pemMask, nonExactMask map[int]bool) map[int]bool {
@@ -1090,12 +1157,12 @@ type jsonStringToken struct {
 	keyIdx  int
 }
 
-func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken) error {
+func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken, numbers *[]string) error {
 	keyIdx := 0
-	return collectJSONStringLeavesWithKeys(raw, depth, leaves, arrayGroups, tokens, &keyIdx)
+	return collectJSONStringLeavesWithKeys(raw, depth, leaves, arrayGroups, tokens, numbers, &keyIdx)
 }
 
-func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken, keyIdx *int) error {
+func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken, numbers *[]string, keyIdx *int) error {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -1151,7 +1218,7 @@ func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, ar
 					flushRun()
 				}
 			}
-			if err := collectJSONStringLeavesWithKeys(value, depth+1, leaves, arrayGroups, tokens, keyIdx); err != nil {
+			if err := collectJSONStringLeavesWithKeys(value, depth+1, leaves, arrayGroups, tokens, numbers, keyIdx); err != nil {
 				return err
 			}
 		}
@@ -1160,6 +1227,9 @@ func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, ar
 		}
 		return nil
 	default:
+		if isJSONNumberStart(raw[0]) {
+			*numbers = append(*numbers, string(raw))
+		}
 		return nil
 	}
 }

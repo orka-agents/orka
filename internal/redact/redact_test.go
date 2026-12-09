@@ -8,6 +8,7 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -658,6 +659,26 @@ func TestJSONDocumentSkipsPerLeafRedactionWhenJoinedClean(t *testing.T) {
 	}
 	if calls > 2 {
 		t.Fatalf("JSONDocument() invoked redactText %d times on clean array of %d leaves, want <= 2", calls, len(items))
+	}
+	obj := make(map[string]any, 400)
+	for i := range 400 {
+		obj[fmt.Sprintf("field_%03d", i)] = fmt.Sprintf("value_%03d", i)
+		obj[fmt.Sprintf("count_%03d", i)] = i
+	}
+	objRaw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objCalls := 0
+	objGot, objOK := JSONDocument(string(objRaw), func(s string) string {
+		objCalls++
+		return SensitiveText(s)
+	})
+	if !objOK || objGot != string(objRaw) {
+		t.Fatalf("JSONDocument(clean object) = %q, %t, want unchanged", objGot, objOK)
+	}
+	if objCalls > 4 {
+		t.Fatalf("JSONDocument() invoked redactText %d times on clean object with %d properties, want <= 4", objCalls, len(obj))
 	}
 }
 
