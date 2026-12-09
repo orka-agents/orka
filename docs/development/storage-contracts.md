@@ -2006,6 +2006,19 @@ rules:
   - apiGroups: [authentication.k8s.io]
     resources: [tokenreviews]
     verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: storage-adapter-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: storage-adapter-token-review
+subjects:
+  - kind: ServiceAccount
+    name: <adapter-service-account>
+    namespace: <adapter-namespace>
 ```
 
 Accepted tokens are cached by their SHA-256, never by value, for `CacheTTL` (60
