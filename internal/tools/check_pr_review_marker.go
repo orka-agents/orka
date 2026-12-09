@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -195,17 +194,9 @@ func findPRReviewMarkerInReviews(ctx context.Context, token, owner, repo string,
 }
 
 func githubGet(ctx context.Context, token, endpoint string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodGet, endpoint, token, githubAcceptJSON, nil)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

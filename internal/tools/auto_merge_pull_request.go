@@ -258,18 +258,9 @@ func marshalResult(r AutoMergePullRequestResult) string {
 func getGitHubPRDetails(ctx context.Context, token, owner, repo string, prNumber int, baseURL string) (headSHA, state string, merged bool, err error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, owner, repo, prNumber)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return "", "", false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", "", false, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -375,18 +366,9 @@ const checkRunsErrorBodyLimit = 4 << 10
 func fetchCheckRunsPage(ctx context.Context, token, owner, repo, sha, baseURL string, page int) (checkRunsPage, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs?per_page=%d&page=%d", baseURL, owner, repo, sha, checkRunsPerPage, page)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return checkRunsPage{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return checkRunsPage{}, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

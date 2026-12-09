@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -128,19 +127,17 @@ func (t *ReviewPullRequestTool) Execute(ctx context.Context, argsJSON json.RawMe
 		return "", err
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-
-	prTitle, prBody, prAuthor, baseBranch, headBranch, err := fetchPRDetails(ctx, httpClient, baseURL, token, owner, repo, args.PRNumber)
+	prTitle, prBody, prAuthor, baseBranch, headBranch, err := fetchPRDetails(ctx, githubHTTPClient, baseURL, token, owner, repo, args.PRNumber)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch PR details: %w", err)
 	}
 
-	diff, err := fetchPRDiff(ctx, httpClient, baseURL, token, owner, repo, args.PRNumber)
+	diff, err := fetchPRDiff(ctx, githubHTTPClient, baseURL, token, owner, repo, args.PRNumber)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch PR diff: %w", err)
 	}
 
-	files, complete, err := fetchPRFiles(ctx, httpClient, baseURL, token, owner, repo, args.PRNumber)
+	files, complete, err := fetchPRFiles(ctx, githubHTTPClient, baseURL, token, owner, repo, args.PRNumber)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch PR files: %w", err)
 	}
@@ -166,17 +163,9 @@ func (t *ReviewPullRequestTool) Execute(ctx context.Context, argsJSON json.RawMe
 func fetchPRDetails(ctx context.Context, httpClient *http.Client, baseURL, token, owner, repo string, prNumber int) (title, body, author, baseBranch, headBranch string, err error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, owner, repo, prNumber)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, httpClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return "", "", "", "", "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", "", "", "", "", fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -212,17 +201,9 @@ func fetchPRDetails(ctx context.Context, httpClient *http.Client, baseURL, token
 func fetchPRDiff(ctx context.Context, httpClient *http.Client, baseURL, token, owner, repo string, prNumber int) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, owner, repo, prNumber)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, httpClient, http.MethodGet, url, token, "application/vnd.github.v3.diff", nil)
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github.v3.diff")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -297,17 +278,9 @@ func fetchPRFilesSpan(ctx context.Context, httpClient *http.Client, baseURL, tok
 func fetchPRFilesPage(ctx context.Context, httpClient *http.Client, baseURL, token, owner, repo string, prNumber, perPage, page int) ([]FileChange, int64, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/files?per_page=%d&page=%d", baseURL, owner, repo, prNumber, perPage, page)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, httpClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
