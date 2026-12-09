@@ -264,11 +264,10 @@ func (r *credentialRedactor) redactText(value string) string {
 }
 
 func (r *credentialRedactor) redactTerminalResult(value string) string {
-	exact := r.replace(value)
-	if document, ok := redact.JSONDocument(exact, r.redactText); ok {
+	if document, ok := redact.JSONDocument(value, r.redactText); ok {
 		return document
 	}
-	return executionevents.RedactExecutionEventText(exact)
+	return executionevents.RedactExecutionEventText(r.replace(value))
 }
 
 func (r *credentialRedactor) redactToolCall(tool *harnessv2.ToolCallUpdate) {

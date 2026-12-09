@@ -771,4 +771,19 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 	if got := redactor.redactTerminalResult(`{"kind":"result","count":3}`); got != `{"kind":"result","count":3}` {
 		t.Fatalf("clean terminal result = %s, want it unchanged", got)
 	}
+	numericSecret := "12345678901234567890"
+	numericRedactor := newCredentialRedactor(numericSecret)
+	numericGot := numericRedactor.redactTerminalResult(`{"schemaVersion":1,"maxTokens":4096,"n":` + numericSecret + `}`)
+	if strings.Contains(numericGot, numericSecret) {
+		t.Fatalf("numeric credential survived redaction: %s", numericGot)
+	}
+	var numericDecoded struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		MaxTokens     int    `json:"maxTokens"`
+		N             string `json:"n"`
+	}
+	if err := json.Unmarshal([]byte(numericGot), &numericDecoded); err != nil ||
+		numericDecoded.SchemaVersion != 1 || numericDecoded.MaxTokens != 4096 || numericDecoded.N != executionevents.ExecutionEventRedactedValue {
+		t.Fatalf("numeric terminal result = %s, decoded=%#v err=%v", numericGot, numericDecoded, err)
+	}
 }

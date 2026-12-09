@@ -45,8 +45,18 @@ func redactJSONValue(raw []byte, redactText func(string) string, depth int) ([]b
 		}
 		return redactJSONContainer(raw, redactText, depth+1)
 	default:
+		if isJSONNumberStart(raw[0]) {
+			value := string(raw)
+			if redacted := redactText(value); redacted != value {
+				return encodeJSONString(redacted)
+			}
+		}
 		return raw, nil
 	}
+}
+
+func isJSONNumberStart(b byte) bool {
+	return b == '-' || (b >= '0' && b <= '9')
 }
 
 func redactJSONContainer(raw []byte, redactText func(string) string, depth int) ([]byte, error) {
@@ -103,12 +113,31 @@ func redactJSONContainer(raw []byte, redactText func(string) string, depth int) 
 }
 
 func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool {
+	if len(value) > 0 && isJSONNumberStart(value[0]) && isJSONTokenCountKey(key) {
+		return false
+	}
 	probe := string(value)
 	if (value[0] == '{' || value[0] == '[') && len(probe) > jsonContainerProbeBytes {
 		probe = probe[:jsonContainerProbeBytes]
 	}
 	prefix := string(key) + ":"
 	return redactText(prefix+probe) != prefix+redactText(probe)
+}
+
+func isJSONTokenCountKey(rawKey []byte) bool {
+	var key string
+	if err := json.Unmarshal(rawKey, &key); err != nil {
+		return false
+	}
+	normalized := strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(strings.ToLower(key))
+	switch normalized {
+	case "maxtokens", "maxoutputtokens", "maxinputtokens", "maxcompletiontokens", "contextwindowtokens",
+		"prompttokens", "completiontokens", "inputtokens", "outputtokens", "cachedinputtokens",
+		"cachewriteinputtokens", "totaltokens", "totaltokencount", "tokencount", "cachedtokens", "reasoningtokens":
+		return true
+	default:
+		return false
+	}
 }
 
 func jsonArrayRedactsAcrossElements(raw []byte, redactText func(string) string) bool {
