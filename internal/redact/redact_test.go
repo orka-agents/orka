@@ -198,6 +198,8 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:                                `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:                        `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
 		`PASSWORD='C:\keys\'; TOKEN=one; API_KEY='` + value + `'`:                         `PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'`,
+		`PASSWORD='C:\keys\' && API_KEY='` + value + `'`:                                  `PASSWORD='[REDACTED]' && API_KEY='[REDACTED]'`,
+		`PASSWORD='C:\keys\' || API_KEY='` + value + `'`:                                  `PASSWORD='[REDACTED]' || API_KEY='[REDACTED]'`,
 		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":                                  "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
 		"password = `C:\\keys\\`; api_key = `" + value + "`":                              "password = `[REDACTED]`; api_key = `[REDACTED]`",
 		"const password = `C:\\keys\\`; const apiKey = `" + value + "`":                   "const password = `[REDACTED]`; const apiKey = `[REDACTED]`",
@@ -372,9 +374,15 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "nested JS template, comma-separated Go map, intervening assignment, and form feed",
-			input:     `{"js":"const password = ` + "`prefix${`violet-meadow-copper-kettle`}`" + `","go":"map[string]string{\"password\": ` + "`C:\\\\keys\\\\`, \\\"api_key\\\": `amber-orchard-silver-cup`" + `}","sh":"PASSWORD='C:\\keys\\'; TOKEN=one; API_KEY='violet-meadow-copper-kettle'","ff":"PASSWORD=first\fAPI_KEY=\"amber-orchard-silver-cup\""}`,
-			want:      `{"js":"const password = ` + "`[REDACTED]`" + `","go":"map[string]string{\"password\": ` + "`[REDACTED]`, \\\"api_key\\\": `[REDACTED]`" + `}","sh":"PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'","ff":"PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\""}`,
+			input:     `{"js":"const password = ` + "`prefix${`violet-meadow-copper-kettle`}`" + `","go":"map[string]string{\"password\": ` + "`C:\\\\keys\\\\`, \\\"api_key\\\": `amber-orchard-silver-cup`" + `}","sh":"PASSWORD='C:\\keys\\'; TOKEN=one; API_KEY='violet-meadow-copper-kettle'","sh_and":"PASSWORD='C:\\keys\\' && API_KEY='amber-orchard-silver-cup'","ff":"PASSWORD=first\fAPI_KEY=\"amber-orchard-silver-cup\""}`,
+			want:      `{"js":"const password = ` + "`[REDACTED]`" + `","go":"map[string]string{\"password\": ` + "`[REDACTED]`, \\\"api_key\\\": `[REDACTED]`" + `}","sh":"PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'","sh_and":"PASSWORD='[REDACTED]' && API_KEY='[REDACTED]'","ff":"PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\""}`,
 			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup"},
+		},
+		{
+			name:      "credential in URL object key preserves non-secret object value",
+			input:     `{"https://alice:synthetic-password@example.test/check":{"severity":"critical","description":"SQL injection"}}`,
+			want:      `{"https://[REDACTED]@example.test/check":{"severity":"critical","description":"SQL injection"}}`,
+			forbidden: []string{"synthetic-password"},
 		},
 	}
 	for _, tc := range cases {

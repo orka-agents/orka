@@ -176,7 +176,7 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 		probe = probe[:jsonContainerProbeBytes]
 	}
 	prefix := string(canonicalKey) + ":"
-	return redactText(prefix+probe) != prefix+redactText(probe)
+	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
 }
 
 func isJSONNonSecretKey(key string, value []byte) bool {
@@ -386,6 +386,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 	leafDiffs := make(map[int][]leafDiff)
 	expPos := 0
 	actPos := 0
+	leafCursor := 0
 	for expPos < len(expected) || actPos < len(actual) {
 		for expPos < len(expected) && actPos < len(actual) && expected[expPos] == actual[actPos] {
 			expPos++
@@ -399,7 +400,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 		if strings.HasPrefix(actual[actPos:], redactedValue) {
 			actAfter := actPos + len(redactedValue)
 			if nextExp, ok := resyncAfterRedaction(expected, expPos, actual, actAfter); ok {
-				recordDiffSpan(offsets, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
+				leafCursor = recordDiffSpan(offsets, leafCursor, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
 				expPos = nextExp
 				actPos = actAfter
 				continue
@@ -412,7 +413,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 			}
 			actAfter := actStart + len(redactedValue)
 			if nextExp, ok := resyncAfterRedaction(expected, diffStart, actual, actAfter); ok {
-				recordDiffSpan(offsets, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
+				leafCursor = recordDiffSpan(offsets, leafCursor, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
 				expPos = nextExp
 				actPos = actAfter
 				continue
@@ -423,7 +424,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 			expected[len(expected)-1-suffix] == actual[len(actual)-1-suffix] {
 			suffix++
 		}
-		recordDiffSpan(offsets, mask, leafDiffs, expected, expPos, len(expected)-suffix, actual[actPos:len(actual)-suffix])
+		recordDiffSpan(offsets, leafCursor, mask, leafDiffs, expected, expPos, len(expected)-suffix, actual[actPos:len(actual)-suffix])
 		break
 	}
 	for i, diffs := range leafDiffs {
@@ -436,7 +437,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 	}
 }
 
-func recordDiffSpan(offsets [][2]int, mask map[int]bool, leafDiffs map[int][]leafDiff, expected string, start, end int, replacement string) {
+func recordDiffSpan(offsets [][2]int, cursor int, mask map[int]bool, leafDiffs map[int][]leafDiff, expected string, start, end int, replacement string) int {
 	spanStart, spanEnd := start, end
 	if spanEnd <= spanStart {
 		if spanStart > 0 {
@@ -444,12 +445,19 @@ func recordDiffSpan(offsets [][2]int, mask map[int]bool, leafDiffs map[int][]lea
 		}
 		spanEnd = min(spanStart+2, len(expected))
 	}
+	for cursor < len(offsets) && (mask[cursor] || offsets[cursor][1] <= spanStart) {
+		cursor++
+	}
 	matched := -1
-	for i, bounds := range offsets {
+	for i := cursor; i < len(offsets); i++ {
 		if mask[i] {
 			continue
 		}
-		if bounds[1] > spanStart && bounds[0] < spanEnd {
+		bounds := offsets[i]
+		if bounds[0] >= spanEnd {
+			break
+		}
+		if bounds[1] > spanStart {
 			if matched >= 0 {
 				mask[matched] = true
 				mask[i] = true
@@ -459,18 +467,19 @@ func recordDiffSpan(offsets [][2]int, mask map[int]bool, leafDiffs map[int][]lea
 		}
 	}
 	if matched < 0 || mask[matched] {
-		return
+		return cursor
 	}
 	bounds := offsets[matched]
 	if start < bounds[0] || end > bounds[1] {
 		mask[matched] = true
-		return
+		return cursor
 	}
 	leafDiffs[matched] = append(leafDiffs[matched], leafDiff{
 		start:       start - bounds[0],
 		end:         end - bounds[0],
 		replacement: replacement,
 	})
+	return cursor
 }
 
 func applyLeafDiffs(leaf string, diffs []leafDiff) string {
@@ -488,6 +497,8 @@ func applyLeafDiffs(leaf string, diffs []leafDiff) string {
 	return out.String()
 }
 
+const maxResyncSearchWindow = 4096
+
 func resyncAfterRedaction(expected string, expPos int, actual string, actAfter int) (int, bool) {
 	if actAfter >= len(actual) {
 		return len(expected), true
@@ -496,23 +507,22 @@ func resyncAfterRedaction(expected string, expPos int, actual string, actAfter i
 	var anchor string
 	if nextMarker < 0 {
 		anchor = actual[actAfter:]
-	} else {
-		anchor = actual[actAfter : actAfter+nextMarker]
-	}
-	if anchor == "" {
-		return 0, false
-	}
-	idx := strings.Index(expected[expPos:], anchor)
-	if idx < 0 {
-		return 0, false
-	}
-	if nextMarker >= 0 && strings.Contains(expected[expPos+idx+1:], anchor) {
-		return 0, false
-	}
-	if nextMarker < 0 {
 		if strings.HasSuffix(expected[expPos:], anchor) {
 			return len(expected) - len(anchor), true
 		}
+		return 0, false
+	}
+	anchor = actual[actAfter : actAfter+nextMarker]
+	if anchor == "" {
+		return 0, false
+	}
+	windowEnd := min(len(expected), expPos+maxResyncSearchWindow+len(anchor))
+	window := expected[expPos:windowEnd]
+	idx := strings.Index(window, anchor)
+	if idx < 0 {
+		return 0, false
+	}
+	if strings.Contains(window[idx+1:], anchor) {
 		return 0, false
 	}
 	return expPos + idx, true

@@ -228,10 +228,16 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
 		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
 	}
+	if after[0] == '&' || after[0] == '|' {
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(after, "&|"), quote)
+	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
 	}
 	trimmed := strings.TrimLeft(after, " \t")
+	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote)
+	}
 	if loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
 		return true
 	}
