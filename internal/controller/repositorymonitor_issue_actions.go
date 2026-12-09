@@ -44,28 +44,31 @@ const (
 )
 
 const (
-	repositoryMonitorIssueActionTriage           = "issue_triage"
-	repositoryMonitorIssueActionResearch         = "issue_research"
-	repositoryMonitorIssueActionPlan             = "issue_plan"
-	repositoryMonitorIssueActionImplementation   = "issue_implementation"
-	repositoryMonitorIssueActionDecompose        = "issue_decompose"
-	repositoryMonitorIssueActionMutateToPR       = "mutate_to_pr"
-	repositoryMonitorCommandIntentImplement      = "implement"
-	repositoryMonitorIssueUnknownValue           = "unknown"
-	repositoryMonitorPatchPathDenied             = "patch_path_denied"
-	repositoryMonitorPatchPathNotAllowed         = "patch_path_not_allowed"
-	repositoryMonitorPatchPathInvalid            = "patch_path_invalid"
-	repositoryMonitorPatchManifestMismatch       = "patch_path_manifest_mismatch"
-	repositoryMonitorPatchSensitiveContentReason = "patch_secret_scan_failed"
-	repositoryMonitorMutationAuditUpdateFailed   = "mutation_audit_update_failed"
-	repositoryMonitorPatchOldFilePrefix          = "--- "
-	repositoryMonitorPatchNewFilePrefix          = "+++ "
-	repositoryMonitorIssueVerdictReady           = "ready"
-	repositoryMonitorIssueVerdictSuccess         = "success"
-	repositoryMonitorCommandIntentStop           = "stop"
-	repositoryMonitorCommandIntentResume         = "resume"
-	repositoryMonitorIssueSkipStoppedByCommand   = "stopped_by_command"
-	repositoryMonitorImplementationActiveBudget  = "implementation_active_budget_exhausted"
+	repositoryMonitorIssueActionTriage              = "issue_triage"
+	repositoryMonitorIssueActionResearch            = "issue_research"
+	repositoryMonitorIssueActionPlan                = "issue_plan"
+	repositoryMonitorIssueActionImplementation      = "issue_implementation"
+	repositoryMonitorIssueActionDecompose           = "issue_decompose"
+	repositoryMonitorIssueActionMutateToPR          = "mutate_to_pr"
+	repositoryMonitorCommandIntentImplement         = "implement"
+	repositoryMonitorIssueUnknownValue              = "unknown"
+	repositoryMonitorPatchPathDenied                = "patch_path_denied"
+	repositoryMonitorPatchPathNotAllowed            = "patch_path_not_allowed"
+	repositoryMonitorPatchPathInvalid               = "patch_path_invalid"
+	repositoryMonitorPatchManifestMismatch          = "patch_path_manifest_mismatch"
+	repositoryMonitorPatchSensitiveContentReason    = "patch_secret_scan_failed"
+	repositoryMonitorMutationAuditUpdateFailed      = "mutation_audit_update_failed"
+	repositoryMonitorPatchOldFilePrefix             = "--- "
+	repositoryMonitorPatchNewFilePrefix             = "+++ "
+	repositoryMonitorIssueVerdictReady              = "ready"
+	repositoryMonitorIssueVerdictSuccess            = "success"
+	repositoryMonitorCommandIntentStop              = "stop"
+	repositoryMonitorCommandIntentResume            = "resume"
+	repositoryMonitorIssueSkipStoppedByCommand      = "stopped_by_command"
+	repositoryMonitorImplementationActiveBudget     = "implementation_active_budget_exhausted"
+	repositoryMonitorImplementationBudgetQueuePhase = "queued_for_active_slot"
+	repositoryMonitorIssuePlanReusedEvent           = "issue_plan_reused"
+	repositoryMonitorCommandSnapshotRefreshedEvent  = "command_snapshot_refreshed"
 
 	repositoryMonitorIssuePhaseTriageQueued         = "triage_queued"
 	repositoryMonitorIssuePhaseTriaging             = "triaging"
@@ -159,13 +162,19 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	if strings.TrimSpace(command.IssueSnapshotDigest) != "" && command.IssueSnapshotDigest != item.SnapshotDigest &&
 		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop &&
 		(item.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || !repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "stale_command_snapshot"
-		item.LastVerdict = repositoryMonitorReviewVerdictStale
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", item.SkipReason); err != nil {
+		previousDigest := command.IssueSnapshotDigest
+		command.IssueSnapshotDigest = item.SnapshotDigest
+		if err := r.Store.UpdateCommandEvent(ctx, command); err != nil {
 			return 0, err
 		}
-		return 0, r.Store.UpsertMonitorItem(ctx, item)
+		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorCommandSnapshotRefreshedEvent, fmt.Sprintf("Issue #%d command snapshot refreshed from live issue", item.Number), map[string]any{
+			commandEventIDField: command.ID,
+			intentField:         command.Intent,
+			"previousDigest":    previousDigest,
+			snapshotDigestField: item.SnapshotDigest,
+		}); err != nil {
+			return 0, err
+		}
 	}
 	if item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueBlockStopsCommands(item.SkipReason) {
 		if item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand && command.Intent == repositoryMonitorCommandIntentResume {
@@ -203,6 +212,16 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_skipped", fmt.Sprintf("Issue #%d implement command skipped: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation, "phase": item.WorkflowPhase})
 	}
 	if command.Intent == repositoryMonitorCommandIntentImplement && repositoryMonitorRequirePlan(monitor) && item.WorkflowPhase != repositoryMonitorIssuePhasePlanned {
+		if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, command.ID, command.Intent); err != nil || halted {
+			return 0, err
+		}
+		reusedPlan, reuseErr := r.tryReuseCurrentIssuePlan(ctx, monitor, run, command, item, false)
+		if reuseErr != nil {
+			return 0, reuseErr
+		}
+		if reusedPlan != nil {
+			return r.queueRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, owner, repository, reusedPlan.ID)
+		}
 		actionKind, phase, agent = repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, monitor.Spec.Agents.Planner
 	}
 	if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, command.ID, actionKind); err != nil || halted {
@@ -213,7 +232,17 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 			return 0, err
 		}
 	}
-	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) {
+	if actionKind == repositoryMonitorIssueActionPlan && command.Intent == repositoryMonitorCommandIntentPlan {
+		reusedPlan, reuseErr := r.tryReuseCurrentIssuePlan(ctx, monitor, run, command, item, true)
+		if reuseErr != nil {
+			return 0, reuseErr
+		}
+		if reusedPlan != nil {
+			return 0, nil
+		}
+	}
+	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) &&
+		!(actionKind == repositoryMonitorIssueActionPlan && item.WorkflowPhase == repositoryMonitorIssuePhasePlanned) {
 		reason := fmt.Sprintf("phase_transition_not_allowed:%s_to_%s", item.WorkflowPhase, phase)
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
@@ -382,6 +411,8 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	existingTaskName := repositoryMonitorIssueActionTaskName(monitor, run, item, repositoryMonitorIssueActionImplementation)
 	if reason, err := r.issueImplementationBudgetBlockReason(ctx, monitor, item, existingTaskName); err != nil {
 		return 0, err
+	} else if reason == repositoryMonitorImplementationActiveBudget {
+		return 0, r.enqueueRepositoryMonitorImplementationForActiveSlot(ctx, monitor, run, command, item)
 	} else if reason != "" {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 		item.SkipReason = reason
