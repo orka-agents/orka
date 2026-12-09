@@ -16,6 +16,7 @@ import (
 )
 
 func TestACPDispatcherCancelsPreSubmissionTaskDeletedDuringControllerOutage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		state   store.PromptExecutionState
@@ -95,6 +96,7 @@ func TestACPDispatcherCancelsPreSubmissionTaskDeletedDuringControllerOutage(t *t
 }
 
 func TestACPDispatcherRecoveryLeavesDeletedTaskWithRuntimeState(t *testing.T) {
+	t.Parallel()
 	const (
 		runtimeInstanceID = "runtime-old"
 		runtimeSessionUID = "runtime-session-old"

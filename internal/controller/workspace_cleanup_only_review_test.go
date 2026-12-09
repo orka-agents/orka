@@ -22,6 +22,7 @@ import (
 )
 
 func TestExternalWorkspaceCleanupOnlyNeverPublishesRuntime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	f.r.WorkspaceCleanupOnly = true
@@ -50,6 +51,7 @@ func TestExternalWorkspaceCleanupOnlyNeverPublishesRuntime(t *testing.T) {
 }
 
 func TestWorkspaceCleanupOnlyPreservesPlainRuntimePoolAdmission(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolTestObject(1)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
@@ -71,6 +73,7 @@ func TestWorkspaceCleanupOnlyPreservesPlainRuntimePoolAdmission(t *testing.T) {
 }
 
 func TestExternalWorkspaceCleanupOnlyRetiresExactExistingRuntime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.serve(t)
@@ -136,6 +139,7 @@ func TestExternalWorkspaceCleanupOnlyRetiresExactExistingRuntime(t *testing.T) {
 }
 
 func TestExternalWorkspaceCleanupOnlyRecoversFinalizerBeforeDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, secret, lease := preRequestDeletionFixture(t)
 	workspace := f.currentWorkspace(t)
@@ -172,6 +176,7 @@ func TestExternalWorkspaceCleanupOnlyRecoversFinalizerBeforeDeletion(t *testing.
 }
 
 func TestWorkspaceCleanupOnlyDoesNotRecoverGenericFinalizer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	workspace := f.currentWorkspace(t)

@@ -22,6 +22,7 @@ import (
 
 //nolint:gocyclo // Verify missing retained Tasks and durable settlement retries through Reconcile.
 func TestRepositoryMonitorPauseMissingTaskSettlesAttempt(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{repositoryMonitorIssueActionPlan, repositoryMonitorIssueActionImplementation} {
 		for _, projection := range []string{"", "job", "action", "command", "item"} {
 			if action == repositoryMonitorIssueActionPlan && projection == "job" {

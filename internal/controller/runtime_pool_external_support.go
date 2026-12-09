@@ -35,6 +35,10 @@ func runtimePoolNativeProcessTemplate(template corev1.PodTemplateSpec) corev1.Po
 	result.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsUser: new(int64(0)), RunAsGroup: new(int64(0)), RunAsNonRoot: new(false)}
 	result.Spec.NodeSelector = nil
 	result.Spec.TerminationGracePeriodSeconds = nil
+	result.Spec.HostUsers = nil
+	for i := range result.Spec.InitContainers {
+		result.Spec.InitContainers[i].ResizePolicy = nil
+	}
 	scratch := map[string]bool{}
 	volumes := result.Spec.Volumes[:0]
 	for _, volume := range result.Spec.Volumes {
@@ -48,6 +52,7 @@ func runtimePoolNativeProcessTemplate(template corev1.PodTemplateSpec) corev1.Po
 	for i := range result.Spec.Containers {
 		container := &result.Spec.Containers[i]
 		container.StartupProbe, container.ReadinessProbe, container.LivenessProbe = nil, nil, nil
+		container.ResizePolicy = nil
 		container.Lifecycle = nil
 		for j := range container.Ports {
 			if container.Ports[j].ContainerPort == runtimePoolPort {

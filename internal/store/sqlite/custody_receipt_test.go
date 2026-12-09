@@ -66,6 +66,7 @@ func putCustodyWithEnvelope(t *testing.T, s *Store, dataset, uid, label string) 
 }
 
 func TestCustodyRemovalClearsSealedReceiptResults(t *testing.T) {
+	t.Parallel()
 	for name, remove := range map[string]func(ctx context.Context, s *Store, put putCall) error{
 		"shred": func(ctx context.Context, s *Store, put putCall) error {
 			return s.ShredConnectorCredential(ctx, put.request.Credential.ConnectionUID, put.stored.Version)
@@ -122,6 +123,7 @@ func TestCustodyRemovalClearsSealedReceiptResults(t *testing.T) {
 }
 
 func TestConsentDeletionClearsConsumedConsentReceipts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := setupDiskStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -153,6 +155,7 @@ func TestConsentDeletionClearsConsumedConsentReceipts(t *testing.T) {
 }
 
 func TestReceiptsOutsideCustodyHaveNoScope(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -172,6 +175,7 @@ func TestReceiptsOutsideCustodyHaveNoScope(t *testing.T) {
 }
 
 func TestCustodyClearingSearchesTheScopeIndex(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+clearCustodyReceiptsSQL, "connection-a")
 	require.NoError(t, err)

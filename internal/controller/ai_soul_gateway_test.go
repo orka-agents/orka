@@ -77,6 +77,7 @@ func newAISoulGatewayTask(t *testing.T, r *TaskReconciler, ss *sqlite.Store, suf
 }
 
 func TestAIGatewaySoulRecoversAfterUnboundSourceFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "soul"}, Data: map[string]string{"SOUL.md": "incorrect content"}}
 	agent := &corev1alpha1.Agent{
@@ -160,6 +161,7 @@ func TestAIGatewaySoulRecoversAfterUnboundSourceFailures(t *testing.T) {
 }
 
 func TestAIGatewayNoSoulRemainsAbsenceOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent", UID: "agent-uid", Generation: 1}}
 	r := newUnitReconciler(newTestScheme(), agent)
@@ -211,6 +213,7 @@ func (w lostGatewayJobStatusWriter) Update(ctx context.Context, object client.Ob
 }
 
 func TestAIGatewaySoulDoesNotIgnoreJobAfterLostStartStatus(t *testing.T) {
+	t.Parallel()
 	for _, soul := range []string{"invalid\x00", "valid persona"} {
 		t.Run(strings.ToValidUTF8(soul, "?"), func(t *testing.T) {
 			ctx := context.Background()

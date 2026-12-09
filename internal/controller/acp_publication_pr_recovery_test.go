@@ -17,6 +17,7 @@ import (
 )
 
 func TestPersistedPullRequestRequestResumesOriginalExpiredEffect(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		name := "session-bound"
 		if legacy {
@@ -94,6 +95,7 @@ func TestPersistedPullRequestRequestResumesOriginalExpiredEffect(t *testing.T) {
 }
 
 func TestPersistedPullRequestRequestRejectsChangedLegacyContent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	request := publicationPRRecoveryTestRequest()
@@ -141,6 +143,7 @@ func TestPersistedPullRequestRequestRejectsChangedLegacyContent(t *testing.T) {
 }
 
 func TestPersistedPullRequestRequestKeepsFreshSessionOwnership(t *testing.T) {
+	t.Parallel()
 	controlStore, _ := newBranchClaimReclamationStore(t)
 	request := publicationPRRecoveryTestRequest()
 	dispatcher := &ACPDispatcher{Store: controlStore}
@@ -158,6 +161,7 @@ func TestPersistedPullRequestRequestKeepsFreshSessionOwnership(t *testing.T) {
 }
 
 func TestPersistedPullRequestRequestRequiresExactEffectRead(t *testing.T) {
+	t.Parallel()
 	request := publicationPRRecoveryTestRequest()
 	legacy := request
 	legacy.Intent.SessionUID = ""
@@ -252,6 +256,7 @@ func publicationPRRecoveryTestIdentity(request publisherservice.PullRequestRecon
 }
 
 func TestRecoverPublicationPullRequestPreservesLegacyCommittedEffect(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("legacy-pr-task", "legacy-pr-prompt")
@@ -333,6 +338,7 @@ func (s *publicationPRRecoveryReceiptStore) SetPublicationPRReceipt(_ context.Co
 }
 
 func TestPersistedPullRequestRequestPreservesTaskPresentationAcrossUpgrades(t *testing.T) {
+	t.Parallel()
 	for _, session := range []bool{false, true} {
 		for _, metadata := range []bool{false, true} {
 			t.Run(fmt.Sprintf("session=%t/metadata=%t", session, metadata), func(t *testing.T) {
@@ -382,6 +388,7 @@ func TestPersistedPullRequestRequestPreservesTaskPresentationAcrossUpgrades(t *t
 }
 
 func TestPersistedPullRequestRequestNegotiatesLegacyShapeOnlyForFreshEffects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	dispatcher := &ACPDispatcher{Store: controlStore}
@@ -417,6 +424,7 @@ func TestPersistedPullRequestRequestNegotiatesLegacyShapeOnlyForFreshEffects(t *
 }
 
 func TestCompletedPresentationRecoveryDoesNotProbePublisher(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("cached-presentation", "cached-prompt")
