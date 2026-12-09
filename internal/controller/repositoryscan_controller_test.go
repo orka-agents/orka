@@ -9654,7 +9654,7 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 	}
 	const leakedToken = "ghp_0123456789abcdef0123456789abcdef0123"
 	badResult := []byte(`{"schemaVersion":1,"kind":"orka.security.validation.v1","repositoryScan":"kaset","scanId":"scan_validate_log","findingId":"fnd_validate_log","policyDigest":"` +
-		policy.Digest + `","validation":{"status":"token=` + leakedToken + `"}}`)
+		policy.Digest + `","validation":{"version":1,"finding_id":"fnd_validate_log","status":"token=` + leakedToken + `"}}`)
 	if err := store.SaveResult(ctx, defaultNS, task1.Name, badResult); err != nil {
 		t.Fatalf("SaveResult(task1) error = %v", err)
 	}
@@ -9676,6 +9676,9 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 	for _, line := range lines {
 		if strings.Contains(line, leakedToken) {
 			t.Fatalf("rejected validation log leaked credential: %q", line)
+		}
+		if !strings.Contains(line, "[REDACTED]") {
+			t.Fatalf("rejected validation log did not exercise redaction of echoed status: %q", line)
 		}
 	}
 	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
