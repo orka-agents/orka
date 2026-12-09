@@ -374,7 +374,7 @@ func parsePatchDiffTree(raw []byte) ([]patchDiffEntry, error) {
 		}
 		out = append(out, entry)
 	}
-	if len(out) == 0 || len(out) > 128 {
+	if len(out) == 0 || len(out) > 1024 {
 		return nil, ErrLimit
 	}
 	return out, nil

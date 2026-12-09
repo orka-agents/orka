@@ -55,7 +55,7 @@ func applicationPatchBounds(patch []byte) error {
 		return errors.New("patches require bounded text diffs; binary expansion is unsupported")
 	}
 	sections := bytes.Count(patch, []byte("diff --git "))
-	if sections == 0 || sections > 128 {
+	if sections == 0 || sections > 1024 {
 		return ErrLimit
 	}
 	return nil

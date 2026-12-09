@@ -2,6 +2,8 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -183,5 +185,16 @@ func TestRemediationThreeModesValidateVerifyAndGenerate(t *testing.T) {
 		status := f.awaitStatus(req.RequestID, func(st *contract.Status) bool { return contract.TerminalPhase(st.Phase) })
 		require.Equal(t, contract.PhaseFailed, status.Phase)
 		require.Equal(t, "validation-invalid", status.Reason)
+	})
+
+	t.Run("declaredChangesFromPatch chunks patches with over 128 files", func(t *testing.T) {
+		var sb strings.Builder
+		for i := range 200 {
+			fmt.Fprintf(&sb, "diff --git a/templates/t%03d.yaml b/templates/t%03d.yaml\n--- a/templates/t%03d.yaml\n+++ b/templates/t%03d.yaml\n@@ -1 +1 @@\n-old\n+new\n", i, i, i, i)
+		}
+		changes := declaredChangesFromPatch(sb.String())
+		require.Len(t, changes, 2)
+		require.Len(t, changes[0].Paths, 128)
+		require.Len(t, changes[1].Paths, 72)
 	})
 }

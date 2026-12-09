@@ -861,14 +861,19 @@ func declaredChangesFromPatch(patch string) []pv.DeclaredChange {
 		paths = append(paths, name)
 	}
 	slices.Sort(paths)
-	if len(paths) == 0 || len(paths) > 128 {
+	if len(paths) == 0 || len(paths) > 1024 {
 		return nil
 	}
-	return []pv.DeclaredChange{{
-		Kind:        "source",
-		Paths:       paths,
-		Description: "caller-supplied unified diff",
-	}}
+	var changes []pv.DeclaredChange
+	for start := 0; start < len(paths); start += 128 {
+		end := min(start+128, len(paths))
+		changes = append(changes, pv.DeclaredChange{
+			Kind:        "source",
+			Paths:       paths[start:end],
+			Description: "caller-supplied unified diff",
+		})
+	}
+	return changes
 }
 
 func validateSuppliedChecks(checks contract.Checks) error {
