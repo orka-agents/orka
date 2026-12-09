@@ -330,18 +330,23 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			openHeader := hasSplitTailHeader(leaves[i])
+			openHeader := hasSplitTailHeader(leaves[i], redactedLeaves[i])
 			openURL := hasSplitTailURL(leaves[i])
 			openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[i])
 			if openHeader || openURL || openWord {
 				spanEnd := i + 1
 				for spanEnd < end && !mask[spanEnd] {
 					if openWord {
-						if leaves[spanEnd] == "" {
+						leaf := leaves[spanEnd]
+						if leaf == "" {
 							spanEnd++
 							continue
 						}
-						if strings.ContainsAny(leaves[spanEnd], " \t\r\n\f\"'`") {
+						if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
+							break
+						}
+						if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
+							spanEnd++
 							break
 						}
 						spanEnd++
@@ -403,18 +408,19 @@ func hasURLDelimiter(leaf string) bool {
 	return strings.ContainsAny(leaf, " \t\r\n<>\"'`")
 }
 
-func hasSplitTailHeader(leaf string) bool {
+func hasSplitTailHeader(leaf, redactedLeaf string) bool {
 	lastLine := leaf
 	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
 		lastLine = leaf[idx+1:]
 	}
-	if lastLine == "" {
+	if lastLine == "" || !openHeaderLineRe.MatchString(lastLine) {
 		return false
 	}
-	if openHeaderPrefixRe.MatchString(lastLine) {
-		return true
+	redactedLastLine := redactedLeaf
+	if idx := strings.LastIndexAny(redactedLeaf, "\r\n"); idx >= 0 {
+		redactedLastLine = redactedLeaf[idx+1:]
 	}
-	return matchesToEnd(lastLine, cookieHeaderRe, authorizationHeaderRe, txnTokenHeaderRe)
+	return strings.HasSuffix(redactedLastLine, redactedValue)
 }
 
 func hasSplitTailURL(leaf string) bool {

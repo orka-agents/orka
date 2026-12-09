@@ -467,14 +467,14 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"proseMid":["the token is first-half","private-tail"," go test ./..."],"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"severity":"critical"}`,
-			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail"},
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"assignSpace":["PASSWORD=first-half","synthetic-private-tail and public"],"proseMid":["the token is first-half","private-tail"," go test ./..."],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"assignSpace":["[REDACTED]","[REDACTED]"],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail", "synthetic-private-tail"},
 		},
 		{
 			name:      "complete token in object field preserves metadata while adjacent array continuation is redacted",
-			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123"," tail"],"steps":["export TOKEN=synthetic-value","go test ./..."]}`,
-			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]"," tail"],"steps":["export TOKEN=[REDACTED]","go test ./..."]}`,
+			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123"," tail"],"steps":["export TOKEN=\"synthetic-value\"","go test ./..."],"lines":["export TOKEN=synthetic-value\n","go test ./..."]}`,
+			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]"," tail"],"steps":["export TOKEN=\"[REDACTED]\"","go test ./..."],"lines":["export TOKEN=[REDACTED]\n","go test ./..."]}`,
 			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "synthetic-value"},
 		},
 		{

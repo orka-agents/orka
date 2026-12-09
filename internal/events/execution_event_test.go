@@ -326,6 +326,7 @@ func TestRedactExecutionEventResultTextPreservesFieldsBetweenURLRewriteAndSplitS
 		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["https://example.test/a","critical"]}`,
 		`{"steps":["https://example.test/a?opaque=","synthetic-private-value"]}`:                                                       `{"steps":["https://example.test/a","[REDACTED]"]}`,
 		`{"steps":["https://example.test/a?opaque=","first","synthetic-private-value"]}`:                                               `{"steps":["https://example.test/a","[REDACTED]","[REDACTED]"]}`,
+		`{"headers":["Authorization: Bear","er synthetic-private-tail"]}`:                                                              `{"headers":["[REDACTED]","[REDACTED]"]}`,
 		`"Cookie: [REDACTED]"`:                        `"Cookie: [REDACTED]"`,
 		`"Cookie: sessionid=synthetic-private-value"`: `"Cookie: [REDACTED]"`,
 	} {
