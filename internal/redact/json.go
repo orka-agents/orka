@@ -224,7 +224,8 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 
 func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, error) {
 	var leaves []string
-	if err := collectJSONStringLeaves(raw, 0, &leaves); err != nil {
+	var arrayGroups [][2]int
+	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups); err != nil {
 		return nil, nil, nil, err
 	}
 	if len(leaves) < 2 {
@@ -246,10 +247,29 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if mask == nil {
 		mask = make(map[int]bool)
 	}
-	markSplitMatches(leaves, redactedLeaves, mask, redactText, joined, joinedRedacted)
-	if len(mask) == 0 {
-		for i := range leaves {
-			mask[i] = true
+	markGlobalPEMSpans(leaves, joined, mask)
+	for _, group := range arrayGroups {
+		start, end := group[0], group[1]
+		groupLeaves := leaves[start:end]
+		groupRedactedLeaves := redactedLeaves[start:end]
+		groupJoined := joined
+		groupJoinedRedacted := joinedRedacted
+		if start != 0 || end != len(leaves) {
+			groupJoined = strings.Join(groupLeaves, "\n")
+			groupJoinedRedacted = redactText(groupJoined)
+		}
+		if groupJoinedRedacted == strings.Join(groupRedactedLeaves, "\n") {
+			continue
+		}
+		groupMask := make(map[int]bool)
+		markSplitMatches(groupLeaves, groupRedactedLeaves, groupMask, redactText, groupJoined, groupJoinedRedacted)
+		if len(groupMask) == 0 {
+			for i := range groupLeaves {
+				groupMask[i] = true
+			}
+		}
+		for i := range groupMask {
+			mask[start+i] = true
 		}
 	}
 	return leaves, redactedLeaves, mask, nil
@@ -299,7 +319,7 @@ func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
 	return mask
 }
 
-func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
+func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int) error {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -321,6 +341,13 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
 			return err
 		}
 		object := raw[0] == '{'
+		runStart := -1
+		flushRun := func() {
+			if runStart >= 0 && len(*leaves)-runStart >= 2 {
+				*arrayGroups = append(*arrayGroups, [2]int{runStart, len(*leaves)})
+			}
+			runStart = -1
+		}
 		for decoder.More() {
 			if object {
 				if _, err := decoder.Token(); err != nil {
@@ -331,13 +358,59 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
 			if err := decoder.Decode(&value); err != nil {
 				return err
 			}
-			if err := collectJSONStringLeaves(value, depth+1, leaves); err != nil {
+			if !object {
+				if len(value) > 0 && value[0] == '"' {
+					if runStart < 0 {
+						runStart = len(*leaves)
+					}
+				} else {
+					flushRun()
+				}
+			}
+			if err := collectJSONStringLeaves(value, depth+1, leaves, arrayGroups); err != nil {
 				return err
 			}
+		}
+		if !object {
+			flushRun()
 		}
 		return nil
 	default:
 		return nil
+	}
+}
+
+func findPEMSpans(text string) [][2]int {
+	completed := pemPrivateKeyRe.FindAllStringIndex(text, -1)
+	tailStart := 0
+	if len(completed) > 0 {
+		tailStart = completed[len(completed)-1][1]
+	}
+	incomplete := pemPrivateHeadRe.FindAllStringIndex(text[tailStart:], -1)
+	spans := make([][2]int, 0, len(completed)+len(incomplete))
+	for _, span := range completed {
+		spans = append(spans, [2]int{span[0], span[1]})
+	}
+	for _, span := range incomplete {
+		spans = append(spans, [2]int{tailStart + span[0], tailStart + span[1]})
+	}
+	return spans
+}
+
+func markGlobalPEMSpans(leaves []string, joined string, mask map[int]bool) {
+	pemSpans := findPEMSpans(joined)
+	if len(pemSpans) == 0 {
+		return
+	}
+	offsets := make([][2]int, len(leaves))
+	cursor := 0
+	for i, leaf := range leaves {
+		offsets[i] = [2]int{cursor, cursor + len(leaf)}
+		cursor += len(leaf) + 1
+	}
+	pemCursor := 0
+	for _, span := range pemSpans {
+		pemCursor = markLeavesOverlappingSpan(offsets, pemCursor, span[0], span[1], mask)
 	}
 }
 
@@ -348,19 +421,7 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 		offsets[i] = [2]int{cursor, cursor + len(leaf)}
 		cursor += len(leaf) + 1
 	}
-	completed := pemPrivateKeyRe.FindAllStringIndex(joined, -1)
-	tailStart := 0
-	if len(completed) > 0 {
-		tailStart = completed[len(completed)-1][1]
-	}
-	incomplete := pemPrivateHeadRe.FindAllStringIndex(joined[tailStart:], -1)
-	pemSpans := make([][2]int, 0, len(completed)+len(incomplete))
-	for _, span := range completed {
-		pemSpans = append(pemSpans, [2]int{span[0], span[1]})
-	}
-	for _, span := range incomplete {
-		pemSpans = append(pemSpans, [2]int{tailStart + span[0], tailStart + span[1]})
-	}
+	pemSpans := findPEMSpans(joined)
 	pemCursor := 0
 	for _, span := range pemSpans {
 		pemCursor = markLeavesOverlappingSpan(offsets, pemCursor, span[0], span[1], mask)

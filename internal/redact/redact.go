@@ -126,7 +126,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 	switch rest[0] {
 	case '`':
 		end, _ := scanBacktickTemplate(rest)
-		if end == 0 {
+		if end == 0 && !strings.Contains(rest, "${`") {
 			end = scanRawBacktickValue(rest)
 		}
 		if end > 0 {
@@ -144,17 +144,22 @@ func scanSensitiveAssignmentValue(rest string) int {
 }
 
 func scanUnterminatedBacktickValue(rest string) int {
-	if strings.ContainsAny(rest, "\r\n") {
+	if strings.ContainsAny(rest, "\r\n") || strings.Contains(rest, "${") {
 		return len(rest)
 	}
 	return scanUnquotedAssignmentValue(rest)
 }
 
 func scanRawBacktickValue(rest string) int {
-	if idx := strings.IndexByte(rest[1:], '`'); idx >= 0 {
-		return idx + 2
+	idx := strings.IndexByte(rest[1:], '`')
+	if idx < 0 {
+		return 0
 	}
-	return 0
+	end := idx + 2
+	if strings.IndexByte(rest[end:], '`') >= 0 {
+		return 0
+	}
+	return end
 }
 
 func hasAdjacentShellWordSuffix(after string) bool {
@@ -309,12 +314,28 @@ func canStartJSRegex(before string) bool {
 	if trimmed == "" {
 		return true
 	}
-	switch trimmed[len(trimmed)-1] {
+	last := trimmed[len(trimmed)-1]
+	switch last {
 	case '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
+		return true
+	}
+	if !isJSIdentChar(last) {
+		return false
+	}
+	start := len(trimmed) - 1
+	for start > 0 && isJSIdentChar(trimmed[start-1]) {
+		start--
+	}
+	switch trimmed[start:] {
+	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", "await", "else", "do":
 		return true
 	default:
 		return false
 	}
+}
+
+func isJSIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 }
 
 func skipQuotedInTemplateExpr(rest string, start int) int {
@@ -349,7 +370,7 @@ func scanQuotedAssignmentValue(rest string) int {
 		if rest[i] != quote {
 			continue
 		}
-		if isLiteralQuoteClose(rest, i, quote) {
+		if isLiteralDoubleQuoteClose(rest, i) {
 			return i + 1
 		}
 		candidates = append(candidates, i)
@@ -377,6 +398,48 @@ func scanLiteralQuotedValue(rest string, quote byte) int {
 		return first + 1
 	}
 	return 0
+}
+
+func isLiteralDoubleQuoteClose(rest string, idx int) bool {
+	if idx == len(rest)-1 {
+		return true
+	}
+	if countPrecedingBackslashes(rest, idx)%2 == 0 {
+		return true
+	}
+	after := rest[idx+1:]
+	switch after[0] {
+	case ';', ',', '\r', '\n':
+		return nextQuoteIsImmediatelyFollowingAssignment(after[1:], '"')
+	case '&', '|':
+		return nextQuoteIsImmediatelyFollowingAssignment(strings.TrimLeft(after, "&|"), '"')
+	case ' ', '\t':
+		trimmed := strings.TrimLeft(after, " \t")
+		if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
+			return nextQuoteIsImmediatelyFollowingAssignment(strings.TrimLeft(trimmed, "&|;"), '"')
+		}
+		return startsWithClosedQuotedAssignment(trimmed, '"')
+	default:
+		return false
+	}
+}
+
+func nextQuoteIsImmediatelyFollowingAssignment(after string, quote byte) bool {
+	trimmed := strings.TrimLeft(after, " \t\r\n")
+	if trimmed == "" {
+		return true
+	}
+	return startsWithClosedQuotedAssignment(trimmed, quote)
+}
+
+func startsWithClosedQuotedAssignment(trimmed string, quote byte) bool {
+	stripped := strings.TrimLeft(trimmed, "-$")
+	loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped)
+	if loc == nil || loc[0] != 0 {
+		return false
+	}
+	afterHead := stripped[loc[1]:]
+	return len(afterHead) > 0 && afterHead[0] == quote && strings.IndexByte(afterHead[1:], quote) >= 0
 }
 
 func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
