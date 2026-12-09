@@ -264,16 +264,11 @@ func (r *credentialRedactor) redactText(value string) string {
 }
 
 func (r *credentialRedactor) redactTerminalResult(value string) string {
-	text := r.redactText(value)
-	trimmed := strings.TrimSpace(value)
-	if text == value || trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') ||
-		!json.Valid([]byte(trimmed)) || json.Valid([]byte(strings.TrimSpace(text))) {
-		return text
-	}
-	if document, ok := redact.JSONDocument(r.replace(value), r.redactText); ok {
+	exact := r.replace(value)
+	if document, ok := redact.JSONDocument(exact, r.redactText); ok {
 		return document
 	}
-	return text
+	return executionevents.RedactExecutionEventText(exact)
 }
 
 func (r *credentialRedactor) redactToolCall(tool *harnessv2.ToolCallUpdate) {
