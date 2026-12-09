@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -128,4 +129,20 @@ func TestDelegatedTaskUsageIsRegisteredOnEveryReconcile(t *testing.T) {
 		From: task.CreationTimestamp.Add(-time.Minute), Until: time.Now().Add(time.Hour), AsOf: time.Now().UTC()})
 	require.NoError(t, err)
 	require.Len(t, data.Tasks, 1)
+}
+
+func TestCachedUsageTaskStillVerifiesLiveIdentity(t *testing.T) {
+	t.Parallel()
+	task := settledTaskForStoreCache()
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "namespace-uid"}}
+	r := newUnitReconciler(newTestScheme(), task, namespace)
+	r.ExecutionEventStore = setupControllerSQLiteStore(t)
+	require.NoError(t, r.retainUsageTask(t.Context(), task))
+	require.NoError(t, r.retainUsageTask(t.Context(), task))
+
+	replacement := task.DeepCopy()
+	replacement.ResourceVersion = ""
+	replacement.UID = "replacement-uid"
+	r.APIReader = fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(namespace.DeepCopy(), replacement).Build()
+	require.ErrorContains(t, r.retainUsageTask(t.Context(), task), "usage source identity changed")
 }

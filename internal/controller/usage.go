@@ -17,6 +17,7 @@ import (
 
 type usageTaskRetentionKey struct {
 	namespace        string
+	namespaceUID     string
 	taskName         string
 	sessionName      string
 	parentTaskUID    string
@@ -38,6 +39,7 @@ type usageTaskRetentionKey struct {
 func usageTaskRetentionKeyFor(task *corev1alpha1.Task, snapshot store.UsageTask) usageTaskRetentionKey {
 	key := usageTaskRetentionKey{
 		namespace:       snapshot.Namespace,
+		namespaceUID:    snapshot.NamespaceUID,
 		taskName:        snapshot.TaskName,
 		sessionName:     snapshot.SessionName,
 		parentTaskUID:   snapshot.ParentTaskUID,
@@ -139,20 +141,20 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 		return nil
 	}
 	snapshot := usageTaskSnapshot(task)
+	signal := r.storeCacheSignal()
+	uid, err := usage.NamespaceUIDForObject(ctx, uncachedReader(r.APIReader, r.Client), task)
+	if err != nil {
+		return err
+	}
+	snapshot.NamespaceUID = uid
 	cacheable := usageTaskSnapshotHasStableTimestamp(task) && snapshot.ParentTaskUID == ""
 	var key usageTaskRetentionKey
-	signal := r.storeCacheSignal()
 	if cacheable {
 		key = usageTaskRetentionKeyFor(task, snapshot)
 		if r.usageRetained.contains(r.ControllerEpochManager, signal, task.UID, key) {
 			return nil
 		}
 	}
-	uid, err := usage.NamespaceUIDForObject(ctx, uncachedReader(r.APIReader, r.Client), task)
-	if err != nil {
-		return err
-	}
-	snapshot.NamespaceUID = uid
 	if err := usageStore.RegisterUsageTask(ctx, snapshot); err != nil {
 		return err
 	}
