@@ -143,6 +143,7 @@ type ACPDispatcher struct {
 	finalizedTurns            map[types.UID]string
 	settledDeliveryRecoveries acpSettledDeliveryRecoveryCache
 	staleRecoveryMu           sync.Mutex
+	staleRecoveryRetries      map[types.UID]acpStaleRecoveryRetry
 
 	approvalRecoveryMu sync.Mutex
 	approvalRecovery   map[acpMCPApprovalTaskKey]acpMCPApprovalRecoveryProgress
