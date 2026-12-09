@@ -2183,10 +2183,7 @@ func (s *Server) mapRuntimeUpdateLocked(state *sessionState, prompt *promptState
 		prompt.genai.observeTool(update.ToolCall, prompt.toolCallNames[update.ToolCall.ToolCallID], event.Timestamp)
 	}
 	if text != "" {
-		messageID := ""
-		if state.profile.ProviderKind == providerKindCodex {
-			messageID = acpAssistantMessageID(event.Update)
-		}
+		messageID := terminalAssistantMessageID(state.profile.ProviderKind, event.Update)
 		prompt.appendAssistantText(text, acpAssistantMessagePhase(event.Update), messageID, s.cfg.Capabilities.Limits.MaxTerminalResultBytes)
 	}
 	if !ok {
