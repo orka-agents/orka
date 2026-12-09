@@ -459,7 +459,12 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"EnqueueGatewayMessage", "CreateGatewayDelivery", "GetGatewayDelivery", "ListGatewayDeliveries",
 		"ClaimNextGatewayDelivery", "MarkGatewayDeliveryDelivered", "ScheduleGatewayDeliveryRetry",
 		"MarkGatewayDeliveryTerminal", "RetryGatewayDelivery", "MaintainGatewayRecords", "GetGatewayTaskCleanupReceipt",
-		"ListGatewayTaskCleanupReceipts", "DeleteGatewayTaskCleanupReceipt", "ListGatewaySessionCleanupCandidates"} {
+		"ListGatewayTaskCleanupReceipts", "DeleteGatewayTaskCleanupReceipt", "ListGatewaySessionCleanupCandidates",
+		"GetScanTaskIngestion", "CompleteScanTaskIngestion",
+		"CreateScanRun", "UpdateScanRun", "GetScanRun", "ListScanRuns", "ListActiveScanRuns",
+		"ListScanRunsPendingCancellation", "RequestScanRunCancellation", "CompleteScanRunCancellation",
+		"UpsertReviewSlice", "ListReviewSlices", "GetReviewSlice", "UpdateReviewSliceStatus", "GetLatestThreatModel",
+		"SaveThreatModel", "SaveThreatModelIfVersion"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -489,7 +494,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"MarkWorkActionRetryPendingRequest", "WorkActionFilter", "ActionRecord", "ActionRecordFilter", "ReviewRecord",
 		"ReviewRecordFilter", "ReviewPublishRecord", "ReviewPublishRecordFilter", "CommandEvent", "CommandEventFilter",
 		"ImplementationJob", "ImplementationJobFilter", "GitHubMutationRecord", "GitHubMutationRecordFilter",
-		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter"} {
+		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter",
+		"ScanTaskIdentity", "ScanTaskIngestion", "ScanRun", "ThreatModel", "ChangedLineRange", "ReviewSliceFile",
+		"ReviewSliceTest", "ReviewSlice", "ReviewSliceFilter"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -640,6 +647,45 @@ func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
 	if len(monitors.methods) != 46 || lists != 11 || writeBacks != 20 {
 		t.Fatalf("Monitors has %d RPCs, %d list streams and %d write-backs; want 46, 11 and 20",
 			len(monitors.methods), lists, writeBacks)
+	}
+}
+
+func TestGenerationStreamsSecurityScanListsAndWritesRecordsBack(t *testing.T) {
+	m := realModel(t)
+	var scans *service
+	for _, svc := range m.services {
+		if svc.name == "SecurityScans" {
+			scans = svc
+		}
+	}
+	if scans == nil {
+		t.Fatal("no SecurityScans service")
+	}
+	streamed := map[string]bool{"ListScanRuns": true, "ListActiveScanRuns": true,
+		"ListScanRunsPendingCancellation": true, "ListReviewSlices": true}
+	writeBacks := 0
+	for _, method := range scans.methods {
+		if streamed[method.name] != (method.stream == streamList) {
+			t.Errorf("%s streams %v", method.name, method.stream)
+		}
+		if streamed[method.name] {
+			if paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(paths) != 1 {
+				t.Errorf("%s streams %d lists; want one", method.name, len(paths))
+			}
+		}
+		takesRecord := false
+		for _, param := range method.params {
+			takesRecord = takesRecord || param.conv.kind == convRecordPointer
+		}
+		if takesRecord != (len(method.writeBacks) == 1) {
+			t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
+		}
+		if takesRecord {
+			writeBacks++
+		}
+	}
+	if len(scans.methods) != 17 || writeBacks != 7 {
+		t.Fatalf("SecurityScans has %d RPCs and %d write-backs; want 17 and 7", len(scans.methods), writeBacks)
 	}
 }
 
