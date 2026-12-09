@@ -62,3 +62,21 @@ func TestUpsertMonitorItemWritesTheItemBack(t *testing.T) {
 	require.True(t, seen.Equal(item.UpdatedAt))
 	require.True(t, seen.Equal(item.LastSeenAt))
 }
+
+func TestServerRefusesAnOmittedWriteBackRecord(t *testing.T) {
+	provider := newRecordingProvider()
+	client := wiretest.Serve(t, wire.ServerConfig{State: provider})
+	calls := map[string]func() error{
+		"CreateCommandEvent": func() error { return client.CreateCommandEvent(t.Context(), nil) },
+		"UpdateMonitorRun":   func() error { return client.UpdateMonitorRun(t.Context(), nil) },
+		"CreateReviewRecord": func() error { return client.CreateReviewRecord(t.Context(), nil) },
+		"UpdateRepairJob":    func() error { return client.UpdateRepairJob(t.Context(), nil) },
+		"SendMessage":        func() error { return client.SendMessage(t.Context(), nil) },
+	}
+	for method, call := range calls {
+		err := call()
+		require.ErrorIs(t, err, storagev1.ErrValidation, method)
+		require.Contains(t, err.Error(), "is required", method)
+		require.Empty(t, provider.callsTo(method), "%s never reaches the provider without its record", method)
+	}
+}
