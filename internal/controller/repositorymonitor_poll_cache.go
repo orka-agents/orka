@@ -28,17 +28,25 @@ const (
 )
 
 type repositoryMonitorGitHubRead struct {
-	operation string
-	request   string
-	response  string
+	operation       string
+	requestOverride string
+	parseOverride   string
 }
 
 var (
-	repositoryMonitorPullRequestInventoryRead = repositoryMonitorGitHubRead{operation: "pull request inventory", request: "pull request inventory request", response: "pull request inventory"}
-	repositoryMonitorPullRequestRead          = repositoryMonitorGitHubRead{operation: "pull request request", request: "pull request request", response: "pull request"}
-	repositoryMonitorIssueInventoryRead       = repositoryMonitorGitHubRead{operation: "issue inventory", request: "issue inventory", response: "issue inventory"}
-	repositoryMonitorIssueRead                = repositoryMonitorGitHubRead{operation: "issue request", request: "issue request", response: "issue request"}
+	repositoryMonitorPullRequestInventoryRead = repositoryMonitorGitHubRead{operation: "pull request inventory", requestOverride: "pull request inventory request"}
+	repositoryMonitorPullRequestRead          = repositoryMonitorGitHubRead{operation: "pull request request", parseOverride: "pull request"}
+	repositoryMonitorIssueInventoryRead       = repositoryMonitorGitHubRead{operation: "issue inventory"}
+	repositoryMonitorIssueRead                = repositoryMonitorGitHubRead{operation: "issue request"}
 )
+
+func (read repositoryMonitorGitHubRead) request() string {
+	return firstNonEmptyString(read.requestOverride, read.operation)
+}
+
+func (read repositoryMonitorGitHubRead) parsed() string {
+	return firstNonEmptyString(read.parseOverride, read.operation)
+}
 
 type repositoryMonitorHTTPCacheEntry struct {
 	etag       string
@@ -156,7 +164,8 @@ func repositoryMonitorRateLimitBackoff(headers http.Header, statusCode int, now 
 	if headers == nil {
 		return 0
 	}
-	if rawRetry := strings.TrimSpace(headers.Get("Retry-After")); rawRetry != "" {
+	rateLimitStatus := statusCode == http.StatusTooManyRequests || statusCode == http.StatusForbidden
+	if rawRetry := strings.TrimSpace(headers.Get("Retry-After")); rateLimitStatus && rawRetry != "" {
 		if secs, err := strconv.Atoi(rawRetry); err == nil && secs > 0 {
 			return min(time.Duration(secs)*time.Second, repositoryMonitorMaxRateLimitBackoff)
 		}
@@ -216,7 +225,7 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorGitHubJSON(ctx conte
 		return &repositoryMonitorGitHubAPIError{
 			Operation:   read.operation,
 			StatusCode:  http.StatusTooManyRequests,
-			Body:        fmt.Sprintf("local rate-limit budget active; retry after %s", backoff.Round(time.Second)),
+			Body:        fmt.Sprintf("request not sent: rate-limit backoff for this credential is active; retry after %s", backoff.Round(time.Second)),
 			RateLimited: true,
 			RetryAfter:  backoff,
 		}
@@ -244,14 +253,14 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorGitHubJSON(ctx conte
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("GitHub %s failed: %w", read.request, err)
+		return fmt.Errorf("GitHub %s failed: %w", read.request(), err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
 	backoff := pollState.recordRateLimit(rateLimitKey, resp.Header, resp.StatusCode, time.Now())
 	if resp.StatusCode == http.StatusNotModified && cached {
 		if err := json.Unmarshal(cachedPayload, out); err != nil {
-			return fmt.Errorf("failed to parse GitHub %s response: %w", read.response, err)
+			return fmt.Errorf("failed to parse GitHub %s response: %w", read.parsed(), err)
 		}
 		return nil
 	}
@@ -270,14 +279,14 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorGitHubJSON(ctx conte
 		}
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("failed to parse GitHub %s response: %w", read.response, err)
+		return fmt.Errorf("failed to parse GitHub %s response: %w", read.parsed(), err)
 	}
 	pollState.storeCachedResponse(cacheKey, resp.Header.Get("ETag"), respBody, time.Now())
 	return nil
 }
 
 func monitorItemMeaningfullyChanged(existing, next *store.MonitorItem) bool {
-	if existing == nil || next == nil {
+	if existing == nil || next == nil || !next.UpdatedAt.IsZero() {
 		return true
 	}
 	a := *existing

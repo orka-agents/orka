@@ -131,7 +131,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 
 	var existingByKey map[string]*store.MonitorItem
 	if repositoryMonitorRunCoversFullInventory(run) || len(issues) > 1 {
-		existingItems, listErr := r.listRepositoryMonitorIssueItems(ctx, monitor)
+		existingItems, listErr := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorIssueKind)
 		if listErr != nil {
 			return selected, createdTasks, skipped, listErr
 		}

@@ -149,7 +149,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 
 	var existingByKey map[string]*store.MonitorItem
 	if repositoryMonitorRunCoversFullInventory(run) || len(pullRequests) > 1 {
-		existingItems, listErr := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
+		existingItems, listErr := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorPullRequestKind)
 		if listErr != nil {
 			return selected, createdTasks, skipped, listErr
 		}

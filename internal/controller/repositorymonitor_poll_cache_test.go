@@ -216,7 +216,7 @@ func TestRepositoryMonitorRateLimitBackoffIsScopedToTokenAndHost(t *testing.T) {
 	}
 
 	reconciler.GitHubAPIBaseURL = primary.URL
-	if _, err := reconciler.fetchRepositoryMonitorIssuePage(ctx, "orka-agents", "orka", "exhausted-token", 1); !errors.As(err, &ghErr) || !strings.Contains(ghErr.Body, "local rate-limit budget active") {
+	if _, err := reconciler.fetchRepositoryMonitorIssuePage(ctx, "orka-agents", "orka", "exhausted-token", 1); !errors.As(err, &ghErr) || !strings.Contains(ghErr.Body, "request not sent") {
 		t.Fatalf("exhausted token retry error = %v, want local backoff", err)
 	}
 	if primaryRequests.Load() != 3 {
@@ -295,6 +295,85 @@ func TestRepositoryMonitorPollCacheBoundsBytesAndIdleEntries(t *testing.T) {
 	}
 	if len(state.httpCache) != state.httpCacheMaxCount {
 		t.Fatalf("entries = %d, want the %d entry cap", len(state.httpCache), state.httpCacheMaxCount)
+	}
+}
+
+func TestRepositoryMonitorRetryAfterOnServerErrorDoesNotHoldCredential(t *testing.T) {
+	ctx := context.Background()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(server.Close)
+	reconciler := &RepositoryMonitorReconciler{HTTPClient: server.Client(), GitHubAPIBaseURL: server.URL}
+
+	_, err := reconciler.fetchRepositoryMonitorIssuePage(ctx, "orka-agents", "orka", "tok", 1)
+	var ghErr *repositoryMonitorGitHubAPIError
+	if !errors.As(err, &ghErr) || ghErr.StatusCode != http.StatusServiceUnavailable || ghErr.RateLimited || ghErr.RetryAfter != 0 {
+		t.Fatalf("server error = %v, want an unthrottled 503", err)
+	}
+	if _, err := reconciler.fetchRepositoryMonitorIssuePage(ctx, "orka-agents", "orka", "tok", 1); err != nil {
+		t.Fatalf("retry after a server error was held locally: %v", err)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("requests = %d, want 2", requests.Load())
+	}
+}
+
+func TestRepositoryMonitorScheduledRunWaitsForGitHubRetryAfter(t *testing.T) {
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "300")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message":"secondary rate limit"}`))
+	}))
+	t.Cleanup(server.Close)
+	prEnabled := false
+	monitor, secret := repositoryMonitorInventoryTestObjects("retry-after-run")
+	monitor.Spec.Targets.PullRequests.Enabled = &prEnabled
+	monitor.Spec.Targets.Issues.Enabled = true
+	reconciler := newRepositoryMonitorPollTestReconciler(t, monitor, secret, monitorStore, server)
+	if err := monitorStore.CreateMonitorRun(ctx, &store.MonitorRun{
+		ID: "run-throttled", MonitorNamespace: "default", MonitorName: monitor.Name,
+		Trigger: "schedule", Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: monitor.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := monitorStore.GetMonitorRun(ctx, "default", "run-throttled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Phase != repositoryMonitorRunPhaseQueued || run.StartedAt.Before(before.Add(5*time.Minute-time.Second)) {
+		t.Fatalf("throttled run = phase %q startedAt %v, want queued for GitHub's 5m Retry-After", run.Phase, run.StartedAt)
+	}
+}
+
+func TestRepositoryMonitorItemWrittenDuringPassIsPersisted(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	existing := &store.MonitorItem{Kind: repositoryMonitorIssueKind, ItemKey: "5", Number: 5, State: repositoryMonitorItemStateOpen, LastVerdict: "", UpdatedAt: now, LastSeenAt: now}
+	unchanged := *existing
+	unchanged.UpdatedAt, unchanged.LastSeenAt = time.Time{}, time.Time{}
+	if monitorItemNeedsUpsert(existing, &unchanged, now.Add(time.Minute)) || monitorItemMeaningfullyChanged(existing, &unchanged) {
+		t.Fatal("an unchanged item inside the heartbeat window was treated as changed")
+	}
+	if !monitorItemNeedsUpsert(existing, &unchanged, now.Add(repositoryMonitorLastSeenHeartbeatInterval)) {
+		t.Fatal("an unchanged item past the heartbeat interval was not refreshed")
+	}
+	rewritten := unchanged
+	rewritten.UpdatedAt = now.Add(time.Second)
+	if !monitorItemNeedsUpsert(existing, &rewritten, now.Add(time.Minute)) || !monitorItemMeaningfullyChanged(existing, &rewritten) {
+		t.Fatal("an item already written earlier in this pass skipped its final write")
 	}
 }
 
@@ -493,7 +572,7 @@ func TestRepositoryMonitorIssueRetirementKeepsPauseLabelPersistedMidRun(t *testi
 	}
 	midRunStore := &pauseLabelMidRunStore{RepositoryMonitorStore: baseStore, monitor: monitor.Name, itemKey: "9"}
 	fixture := &repositoryMonitorPollFixture{t: t}
-	fixture.setIssues(repositoryMonitorPollIssue(5, "Open issue", "body"))
+	fixture.setIssues(repositoryMonitorPollIssue(6, "Open issue", "body"))
 	server := fixture.server()
 	t.Cleanup(server.Close)
 	reconciler := newRepositoryMonitorPollTestReconciler(t, monitor, secret, midRunStore, server)
@@ -520,7 +599,7 @@ type pauseLabelMidRunStore struct {
 
 func (s *pauseLabelMidRunStore) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
 	if item.ItemKey != s.itemKey && s.persisted.CompareAndSwap(false, true) {
-		paused, err := s.RepositoryMonitorStore.GetMonitorItem(ctx, "default", s.monitor, repositoryMonitorIssueKind, s.itemKey)
+		paused, err := s.GetMonitorItem(ctx, "default", s.monitor, repositoryMonitorIssueKind, s.itemKey)
 		if err != nil {
 			return err
 		}
