@@ -459,9 +459,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "complete token in object field or array preserves following metadata",
-			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123","tail"]}`,
-			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]","tail"]}`,
-			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123"},
+			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123","tail"],"first":["ghp_abcdefghijklmnopqrstuvwxyz0123","critical"],"steps":["export TOKEN=synthetic-value","go test ./..."]}`,
+			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]","tail"],"first":["[REDACTED]","critical"],"steps":["export TOKEN=[REDACTED]","go test ./..."]}`,
+			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "synthetic-value"},
 		},
 		{
 			name:      "split token array followed by metadata preserves metadata",

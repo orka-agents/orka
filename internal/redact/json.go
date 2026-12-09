@@ -258,7 +258,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	}
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, start, end, mask)
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, mask)
 	}
 	if len(mask) == 0 {
 		mask = nil
@@ -266,42 +266,72 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	return leaves, redactedLeaves, mask, nil
 }
 
-func markConcatSplitMatches(leaves []string, start, end int, mask map[int]bool) map[int]bool {
-	runStart := start
-	for i := start; i <= end; i++ {
-		if i < end && !mask[i] {
-			continue
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, mask map[int]bool) map[int]bool {
+	flushRun := func(runStart, runEnd int) {
+		if runEnd-runStart < 2 {
+			return
 		}
-		if i-runStart >= 2 {
-			runLeaves := leaves[runStart:i]
-			concat := strings.Join(runLeaves, "")
-			concatRedacted := SensitiveText(concat)
-			if concatRedacted != concat {
-				runSensitive := make([]string, len(runLeaves))
-				for j, leaf := range runLeaves {
-					runSensitive[j] = SensitiveText(leaf)
+		runLeaves := leaves[runStart:runEnd]
+		concat := strings.Join(runLeaves, "")
+		concatRedacted := SensitiveText(concat)
+		if concatRedacted != concat {
+			runSensitive := make([]string, len(runLeaves))
+			for j, leaf := range runLeaves {
+				runSensitive[j] = SensitiveText(leaf)
+			}
+			if concatRedacted != strings.Join(runSensitive, "") {
+				if mask == nil {
+					mask = make(map[int]bool)
 				}
-				if concatRedacted != strings.Join(runSensitive, "") {
-					if mask == nil {
-						mask = make(map[int]bool)
+				groupMask := make(map[int]bool)
+				markSplitMatches(runLeaves, runSensitive, "", groupMask, SensitiveText, concat, concatRedacted)
+				if len(groupMask) == 0 {
+					for j := range runLeaves {
+						groupMask[j] = true
 					}
-					groupMask := make(map[int]bool)
-					markSplitMatches(runLeaves, runSensitive, "", groupMask, SensitiveText, concat, concatRedacted)
-					if len(groupMask) == 0 {
-						for j := range runLeaves {
-							groupMask[j] = true
-						}
-					}
-					for j := range groupMask {
-						mask[runStart+j] = true
-					}
+				}
+				for j := range groupMask {
+					mask[runStart+j] = true
 				}
 			}
-			mask = markSplitTokensInGroup(leaves, runStart, i, mask)
 		}
-		runStart = i + 1
+		mask = markSplitTokensInGroup(leaves, runStart, runEnd, mask)
 	}
+	runStart := start
+	for i := start; i < end; i++ {
+		if mask[i] {
+			flushRun(runStart, i)
+			runStart = i + 1
+			continue
+		}
+		if hasOpenHeaderSuffix(leaves[i]) {
+			flushRun(runStart, i)
+			runStart = i
+			continue
+		}
+		if redactedLeaves[i] != leaves[i] && SensitiveText(leaves[i]) != leaves[i] {
+			flushRun(runStart, i)
+			runStart = i + 1
+		}
+	}
+	flushRun(runStart, end)
 	return mask
+}
+
+func hasOpenHeaderSuffix(leaf string) bool {
+	lastLine := leaf
+	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
+		lastLine = leaf[idx+1:]
+	}
+	trimmed := strings.TrimRight(lastLine, " \t")
+	if trimmed == "" {
+		return false
+	}
+	last := trimmed[len(trimmed)-1]
+	if last != '=' && last != ':' && last != ';' && last != ',' {
+		return false
+	}
+	return cookieHeaderRe.MatchString(lastLine) || authorizationHeaderRe.MatchString(lastLine)
 }
 
 func markSplitTokensInGroup(leaves []string, start, end int, mask map[int]bool) map[int]bool {
