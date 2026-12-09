@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -274,6 +275,9 @@ func measureSingleReconcileThroughput(
 }
 
 func TestTaskControllerThroughputWiretest(t *testing.T) {
+	if os.Getenv("ORKA_TASK_THROUGHPUT_WIRETEST") != "true" {
+		t.Skip("set ORKA_TASK_THROUGHPUT_WIRETEST=true to measure Task controller throughput")
+	}
 	logf.SetLogger(zap.New(zap.UseDevMode(false)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
