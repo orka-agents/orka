@@ -62,6 +62,7 @@ func SensitiveText(s string) string {
 
 func redactSensitiveAssignments(s string) string {
 	var out strings.Builder
+	var parity lineQuoteParity
 	pos := 0
 	for pos < len(s) {
 		loc := sensitiveAssignmentHeadRe.FindStringIndex(s[pos:])
@@ -72,7 +73,7 @@ func redactSensitiveAssignments(s string) string {
 		matchStart := pos + loc[0]
 		valStart := pos + loc[1]
 		head := s[matchStart:valStart]
-		valLen := scanSensitiveAssignmentValue(head, s[valStart:])
+		valLen := scanSensitiveAssignmentValue(s, valStart, head, &parity)
 		if valLen == 0 {
 			out.WriteString(s[pos:valStart])
 			pos = valStart
@@ -87,6 +88,7 @@ func redactSensitiveAssignments(s string) string {
 }
 
 func HasOpenSensitiveAssignment(s string) bool {
+	var parity lineQuoteParity
 	pos := 0
 	for pos < len(s) {
 		loc := sensitiveAssignmentHeadRe.FindStringIndex(s[pos:])
@@ -99,7 +101,7 @@ func HasOpenSensitiveAssignment(s string) bool {
 		if hasOpenTemplateOrQuote(rest) {
 			return true
 		}
-		valLen := scanSensitiveAssignmentValue(head, rest)
+		valLen := scanSensitiveAssignmentValue(s, valStart, head, &parity)
 		if valLen == 0 {
 			pos = valStart
 			continue
@@ -147,7 +149,8 @@ func hasClosingQuote(rest string, quote byte) bool {
 	return false
 }
 
-func scanSensitiveAssignmentValue(head, rest string) int {
+func scanSensitiveAssignmentValue(s string, valStart int, head string, parity *lineQuoteParity) int {
+	rest := s[valStart:]
 	if len(rest) == 0 {
 		return 0
 	}
@@ -165,20 +168,20 @@ func scanSensitiveAssignmentValue(head, rest string) int {
 			end = scanRawBacktickValue(rest)
 		}
 		if end > 0 {
-			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
-				return end + scanUnquotedAssignmentValue(rest[end:])
+			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+				return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 			}
 			return end
 		}
-		return scanUnterminatedBacktickValue(rest)
+		return scanUnterminatedBacktickValue(s, valStart, parity)
 	case '"', '\'':
 		end := scanQuotedAssignmentValue(rest)
-		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
-			return end + scanUnquotedAssignmentValue(rest[end:])
+		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+			return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 		}
 		return end
 	default:
-		return scanUnquotedAssignmentValue(rest)
+		return scanUnquotedAssignmentValue(s, valStart, parity)
 	}
 }
 
@@ -210,11 +213,12 @@ func scanUnterminatedEscapedQuotedValue(rest string) int {
 	return len(rest)
 }
 
-func scanUnterminatedBacktickValue(rest string) int {
+func scanUnterminatedBacktickValue(s string, valStart int, parity *lineQuoteParity) int {
+	rest := s[valStart:]
 	if strings.ContainsAny(rest, "\r\n") || strings.Contains(rest, "${") || strings.Contains(rest, "\\`") {
 		return len(rest)
 	}
-	return scanUnquotedAssignmentValue(rest)
+	return scanUnquotedAssignmentValue(s, valStart, parity)
 }
 
 func scanRawBacktickValue(rest string) int {
@@ -502,23 +506,22 @@ func countQuotesOnFirstLine(s string, quote byte) int {
 	return count
 }
 
-func scanUnquotedAssignmentValue(rest string) int {
+func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) int {
+	rest := s[start:]
 	i := 0
-	var lineParity lineQuoteParity
 	for i < len(rest) {
 		c := rest[i]
 		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' {
 			break
 		}
 		if c == '"' || c == '\'' {
-			if !lineParity.canStartAdjacentQuote(rest, i, c) {
+			if !parity.canStartAdjacentQuote(s, start+i, c) {
 				break
 			}
 			segLen := scanQuotedAssignmentValue(rest[i:])
 			if segLen == 0 {
 				break
 			}
-			lineParity.consume(rest[i : i+segLen])
 			i += segLen
 			continue
 		}
@@ -557,23 +560,37 @@ func scanUnquotedAssignmentValue(rest string) int {
 
 type lineQuoteParity struct {
 	ready     bool
+	cursor    int
 	lineEnd   int
 	remDouble int
 	remSingle int
 }
 
-func (p *lineQuoteParity) init(rest string, pos int) {
-	if p.ready && pos < p.lineEnd {
+func (p *lineQuoteParity) advanceTo(s string, pos int) {
+	if p.ready && pos >= p.cursor && pos < p.lineEnd {
+		for p.cursor < pos {
+			if s[p.cursor] == '\\' && p.cursor+1 < p.lineEnd && s[p.cursor+1] == '"' {
+				p.cursor += 2
+				continue
+			}
+			switch s[p.cursor] {
+			case '"':
+				p.remDouble--
+			case '\'':
+				p.remSingle--
+			}
+			p.cursor++
+		}
 		return
 	}
 	end := pos
 	remDouble, remSingle := 0, 0
-	for end < len(rest) {
-		c := rest[end]
+	for end < len(s) {
+		c := s[end]
 		if c == '\r' || c == '\n' {
 			break
 		}
-		if c == '\\' && end+1 < len(rest) && rest[end+1] == '"' {
+		if c == '\\' && end+1 < len(s) && s[end+1] == '"' {
 			end += 2
 			continue
 		}
@@ -586,51 +603,28 @@ func (p *lineQuoteParity) init(rest string, pos int) {
 		end++
 	}
 	p.ready = true
+	p.cursor = pos
 	p.lineEnd = end
 	p.remDouble = remDouble
 	p.remSingle = remSingle
 }
 
-func (p *lineQuoteParity) canStartAdjacentQuote(rest string, pos int, quote byte) bool {
-	if pos+1 >= len(rest) || looksLikeOuterClosingQuote(rest[pos+1:]) {
+func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) bool {
+	if pos+1 >= len(s) || looksLikeOuterClosingQuote(s[pos+1:]) {
 		return false
 	}
-	p.init(rest, pos)
+	p.advanceTo(s, pos)
 	if quote == '"' {
 		return p.remDouble >= 2 && p.remDouble%2 == 0
 	}
 	return p.remSingle >= 2 && p.remSingle%2 == 0
 }
 
-func (p *lineQuoteParity) consume(segment string) {
-	if !p.ready {
-		return
-	}
-	for j := 0; j < len(segment); j++ {
-		c := segment[j]
-		if c == '\r' || c == '\n' {
-			p.ready = false
-			return
-		}
-		if c == '\\' && j+1 < len(segment) && segment[j+1] == '"' {
-			j++
-			continue
-		}
-		switch c {
-		case '"':
-			p.remDouble--
-		case '\'':
-			p.remSingle--
-		}
-	}
-}
-
-func startsAdjacentShellQuotedSegment(rest string) bool {
-	if len(rest) < 2 || (rest[0] != '"' && rest[0] != '\'') {
+func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity) bool {
+	if pos+1 >= len(s) || (s[pos] != '"' && s[pos] != '\'') {
 		return false
 	}
-	var parity lineQuoteParity
-	return parity.canStartAdjacentQuote(rest, 0, rest[0])
+	return parity.canStartAdjacentQuote(s, pos, s[pos])
 }
 
 func looksLikeOuterClosingQuote(after string) bool {

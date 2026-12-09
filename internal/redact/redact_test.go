@@ -466,8 +466,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","violet-meadow-copper-kettle"],"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]"],"severity":"critical"}`,
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"severity":"critical"}`,
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle"},
 		},
 		{

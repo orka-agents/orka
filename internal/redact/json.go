@@ -309,8 +309,27 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			if i+1 < end && !mask[i+1] && (hasOpenHeaderSuffix(leaves[i]) || hasOpenURLQuerySuffix(leaves[i])) {
-				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, i+2, "", redactText, mask, "", "")
+			openHeader := hasOpenHeaderSuffix(leaves[i])
+			openURL := hasOpenURLQuerySuffix(leaves[i])
+			if openHeader || openURL {
+				spanEnd := i + 1
+				for spanEnd < end && !mask[spanEnd] {
+					if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
+						spanEnd++
+						break
+					}
+					if openURL && hasURLDelimiter(leaves[spanEnd]) {
+						spanEnd++
+						break
+					}
+					spanEnd++
+				}
+				if spanEnd-i >= 2 {
+					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
+				}
+				i = spanEnd - 1
+				runStart = spanEnd
+				continue
 			}
 			runStart = i + 1
 		}
@@ -318,6 +337,14 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	flushRun(runStart, end)
 	mask = markSplitTokensInGroup(leaves, start, end, mask)
 	return mask
+}
+
+func hasHeaderDelimiter(leaf string) bool {
+	return strings.ContainsAny(leaf, "\r\n")
+}
+
+func hasURLDelimiter(leaf string) bool {
+	return strings.ContainsAny(leaf, " \t\r\n<>\"'`")
 }
 
 func hasOpenHeaderSuffix(leaf string) bool {
