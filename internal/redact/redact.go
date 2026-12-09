@@ -15,7 +15,6 @@ const (
 	token68                 = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName           = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
 	sensitiveAssignmentHead = `((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`
-	escapedQuotedValue      = `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"|\\'(?:[^'\\]|\\\\\\'|\\[^'])*\\'`
 )
 
 var (
@@ -25,7 +24,6 @@ var (
 	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
 	openHeaderLineRe            = regexp.MustCompile(`(?i)\b(?:(?:proxy-)?authorization|txn-token|transaction-token|set-cookie|cookie)\s*:`)
 	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)` + sensitiveAssignmentHead)
-	escapedQuotedValueRe        = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
 	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
 	wellKnownTokenBody          = `(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
 		`ya29\.[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|ptt|dt|rt)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,})`
@@ -117,7 +115,8 @@ func hasOpenTemplateOrQuote(rest string) bool {
 		return false
 	}
 	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
-		return escapedQuotedValueRe.FindStringIndex(rest) == nil
+		_, closed := scanEscapedQuotedValue(rest)
+		return !closed
 	}
 	switch rest[0] {
 	case '`':
@@ -156,10 +155,8 @@ func scanSensitiveAssignmentValue(s string, valStart int, head string, parity *l
 		return 0
 	}
 	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
-		if loc := escapedQuotedValueRe.FindStringIndex(rest); loc != nil {
-			return loc[1]
-		}
-		return scanUnterminatedEscapedQuotedValue(rest)
+		end, _ := scanEscapedQuotedValue(rest)
+		return end
 	}
 	shellCtx := isShellAssignmentHead(head)
 	switch rest[0] {
@@ -197,21 +194,24 @@ func isShellAssignmentHead(head string) bool {
 	return head[0] != '"' && head[0] != '\'' && head[0] != '\\'
 }
 
-func scanUnterminatedEscapedQuotedValue(rest string) int {
+func scanEscapedQuotedValue(rest string) (int, bool) {
 	quote := rest[1]
 	for i := 2; i < len(rest); i++ {
-		if rest[i] == '\\' {
-			if i+1 < len(rest) && rest[i+1] == quote {
-				return i
-			}
-			i++
+		if rest[i] != quote {
 			continue
 		}
-		if rest[i] == quote {
-			return i
+		bs := 0
+		for j := i - 1; j >= 2 && rest[j] == '\\'; j-- {
+			bs++
+		}
+		if bs%2 == 0 {
+			return i, false
+		}
+		if (bs/2)%2 == 0 {
+			return i + 1, true
 		}
 	}
-	return len(rest)
+	return len(rest), false
 }
 
 func scanUnterminatedBacktickValue(s string, valStart int, parity *lineQuoteParity) int {

@@ -202,6 +202,11 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`PASSWORD=pre'one' TOKEN=abc\\"two words"`:                                         `PASSWORD=[REDACTED] TOKEN=[REDACTED]`,
 		`const password = "prefix\"; private-fragment; token="; // comment "`:              `const password = "[REDACTED]"; // comment "`,
 		`const password = "prefix\"; synthetic-private-tail; token="; const note = 'a"b';`: `const password = "[REDACTED]"; const note = 'a"b';`,
+		`const token = \"prefix\\\"private-tail`:                                           `const token = [REDACTED]`,
+		`const token = \'prefix\\\'private-tail`:                                           `const token = [REDACTED]`,
+		`{"command":"const token = \"prefix\\"}`:                                           `{"command":"const token = [REDACTED]"}`,
+		`const token = \"prefix\\\\\" done`:                                                `const token = \"[REDACTED]\" done`,
+		`const token = \"prefix\\\\\\\"inside\" done`:                                      `const token = \"[REDACTED]\" done`,
 		`password = "` + value + `"+suffix;`:                                               `password = "[REDACTED]"+suffix;`,
 	} {
 		got := SensitiveText(input)
@@ -605,5 +610,22 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	}
 	if !HasOpenSensitiveAssignment(input) {
 		t.Fatal("HasOpenSensitiveAssignment() = false, want true for unfinished nested template")
+	}
+	for _, open := range []string{
+		`const token = \"prefix\\\"private-tail`,
+		`const token = \'prefix\\\'private-tail`,
+	} {
+		if !HasOpenSensitiveAssignment(open) {
+			t.Fatalf("HasOpenSensitiveAssignment(%q) = false, want true", open)
+		}
+	}
+	for _, closed := range []string{
+		`const token = \"prefix\\\\\" done`,
+		`const token = \'prefix\\\\\' done`,
+		`const token = \"prefix\\\"inside\" done`,
+	} {
+		if HasOpenSensitiveAssignment(closed) {
+			t.Fatalf("HasOpenSensitiveAssignment(%q) = true, want false", closed)
+		}
 	}
 }
