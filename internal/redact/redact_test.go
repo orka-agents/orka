@@ -588,6 +588,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			forbidden: []string{"QUJDRA==", "abcd", "data", `"body"`, `"foot"`, "remaining-body", "tail-body", "more-body", "another-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 		{
+			name:      "split assignment across already-masked or independently redacted boundary leaf",
+			input:     `{"masked":["PASSWORD","=first","private-tail"," done"],"inline":["pass","word = \"prefix ghp_abcdefghijklmnopqrstuvwxyz0123 ","private-tail\""," done"],"openQuoted":["password = \"prefix ","private-tail\""," done"],"closed":["pass","word = \"ghp_abcdefghijklmnopqrstuvwxyz0123\"","unrelated"]}`,
+			want:      `{"masked":["PASSWORD","[REDACTED]","[REDACTED]"," done"],"inline":["pass","[REDACTED]","[REDACTED]"," done"],"openQuoted":["[REDACTED]","[REDACTED]"," done"],"closed":["pass","word = \"[REDACTED]\"","unrelated"]}`,
+			forbidden: []string{"first", "private-tail", "ghp_abcdefghijklmnopqrstuvwxyz0123"},
+		},
+		{
 			name:      "short PEM body key paired directly with END value is masked",
 			input:     `{"head":"-----BEGIN PRIVATE KEY-----","abcd":"-----END PRIVATE KEY-----","after":"kept"}`,
 			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","after":"kept"}`,
