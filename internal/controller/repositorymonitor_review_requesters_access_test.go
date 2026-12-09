@@ -310,7 +310,7 @@ func TestRepositoryMonitorReviewRequestersGateRepairsFromReviewLabels(t *testing
 				}
 				command := &store.CommandEvent{Source: repositoryMonitorControllerPolicySource, Intent: repositoryMonitorCommandIntentUpdateBranch}
 				pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:review"}}
-				reason, err := h.reconciler.repositoryMonitorPolicyRepairWithdrawnReason(h.ctx, h.monitor, command, "orka-agents", "orka", pr)
+				reason, _, err := h.reconciler.repositoryMonitorPolicyRepairWithdrawnReason(h.ctx, h.monitor, command, "orka-agents", "orka", pr)
 				if err != nil {
 					t.Fatal(err)
 				}

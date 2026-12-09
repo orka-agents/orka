@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -330,6 +329,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
 						"failedAttempts":    failureState.Failures,
 						"maxFailedAttempts": failureState.MaxAttempts,
+						"occurredAt":        failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
 					}); err != nil {
 						return selected, createdTasks, skipped, err
 					}
@@ -1693,15 +1693,7 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 }
 
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	metadataJSON, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID:               "mevt-" + uuid.NewString(),
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,
@@ -1711,6 +1703,11 @@ func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, mo
 		EventType:        eventType,
 		Actor:            controllerNameValue,
 		Summary:          summary,
-		MetadataJSON:     string(metadataJSON),
+		Metadata:         metadata,
+		Policy:           repositoryMonitorEventPolicy(monitor, itemKind, metadata),
 	})
+	if err != nil {
+		return err
+	}
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }

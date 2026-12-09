@@ -583,18 +583,18 @@ func TestRepositoryMonitorReviewRequestersGateRepairLabels(t *testing.T) {
 				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
 			})
 			pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:fix"}}
-			permitted, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, true)
+			permitted, _, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if permitted != tt.wantPermitted {
 				t.Fatalf("permitted = %t, want %t", permitted, tt.wantPermitted)
 			}
-			ciOnly, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, false)
+			ciOnly, _, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, false)
 			if err != nil || !ciOnly {
 				t.Fatalf("permitted without review = %t err=%v, want the permission check alone", ciOnly, err)
 			}
-			refusal, err := h.reconciler.repositoryMonitorLabelledRepairRefusal(h.ctx, h.monitor, "orka-agents", "orka", pr, true, true)
+			refusal, _, err := h.reconciler.repositoryMonitorLabelledRepairRefusal(h.ctx, h.monitor, "orka-agents", "orka", pr, true, true)
 			if err != nil {
 				t.Fatal(err)
 			}

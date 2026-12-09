@@ -200,7 +200,7 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusSucceeded, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_skipped", fmt.Sprintf("Issue #%d implement command skipped: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation, "phase": item.WorkflowPhase})
+		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_skipped", fmt.Sprintf("Issue #%d implement command skipped: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation, "phase": item.WorkflowPhase, eventReasonField: "implementation_already_active", commandEventIDField: command.ID})
 	}
 	if command.Intent == repositoryMonitorCommandIntentImplement && repositoryMonitorRequirePlan(monitor) && item.WorkflowPhase != repositoryMonitorIssuePhasePlanned {
 		actionKind, phase, agent = repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, monitor.Spec.Agents.Planner
@@ -215,27 +215,21 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	}
 	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) {
 		reason := fmt.Sprintf("phase_transition_not_allowed:%s_to_%s", item.WorkflowPhase, phase)
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
+		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, "phase_transition_not_allowed", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{"fromPhase": item.WorkflowPhase, "toPhase": phase}); err != nil {
 			return 0, err
 		}
 		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, "fromPhase": item.WorkflowPhase, "toPhase": phase})
+		return 0, r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason)
 	}
 	if !repositoryMonitorIssuePhaseEnabled(monitor, actionKind) {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "issue_workflow_phase_disabled"
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+		item.SkipReason = repositoryMonitorIssuePhaseDisabledReason
+		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, item.SkipReason, fmt.Sprintf("Issue #%d blocked: %s is disabled", item.Number, actionKind), nil); err != nil {
 			return 0, err
 		}
-		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-			return 0, err
-		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d blocked: %s is disabled", item.Number, actionKind), map[string]any{repositoryMonitorEventActionKindKey: actionKind})
+		return 0, r.blockRepositoryMonitorIssueAction(ctx, monitor, run, command, item, actionKind)
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		planID := ""
@@ -248,28 +242,25 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	}
 	if agent == nil || strings.TrimSpace(agent.Name) == "" {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "missing_agent_" + actionKind
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+		item.SkipReason = repositoryMonitorMissingAgentReasonPrefix + actionKind
+		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, item.SkipReason, fmt.Sprintf("Issue #%d blocked: no agent configured for %s", item.Number, actionKind), nil); err != nil {
 			return 0, err
 		}
-		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-			return 0, err
-		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d blocked: no agent configured for %s", item.Number, actionKind), map[string]any{repositoryMonitorEventActionKindKey: actionKind})
+		return 0, r.blockRepositoryMonitorIssueAction(ctx, monitor, run, command, item, actionKind)
 	}
 	if item.WorkflowPhase == phase && repositoryMonitorIssuePhaseAwaitingTask(phase) && strings.TrimSpace(item.LastActionTaskName) != "" &&
 		item.LastActionTaskName != repositoryMonitorIssueActionTaskName(monitor, run, item, actionKind) {
 		reason := "issue_action_already_active:" + phase
+		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, "issue_action_already_active", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{eventTaskNameField: item.LastActionTaskName}); err != nil {
+			return 0, err
+		}
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
 		if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
 		}
-		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, eventTaskNameField: item.LastActionTaskName})
+		return 0, nil
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, actionKind, phase, agent)
 	if err != nil {
@@ -364,31 +355,16 @@ func repositoryMonitorRequirePlan(monitor *corev1alpha1.RepositoryMonitor) bool 
 
 func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, owner, repository, planID string) (int, error) {
 	if !repositoryMonitorIssuePhaseEnabled(monitor, repositoryMonitorIssueActionImplementation) {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "issue_workflow_phase_disabled"
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		return 0, r.Store.UpsertMonitorItem(ctx, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, repositoryMonitorIssuePhaseDisabledReason)
 	}
 	if monitor.Spec.Agents.Implementer == nil || strings.TrimSpace(monitor.Spec.Agents.Implementer.Name) == "" {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = "missing_agent_" + repositoryMonitorIssueActionImplementation
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
-			return 0, err
-		}
-		return 0, r.Store.UpsertMonitorItem(ctx, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, repositoryMonitorMissingAgentReasonPrefix+repositoryMonitorIssueActionImplementation)
 	}
 	existingTaskName := repositoryMonitorIssueActionTaskName(monitor, run, item, repositoryMonitorIssueActionImplementation)
 	if reason, err := r.issueImplementationBudgetBlockReason(ctx, monitor, item, existingTaskName); err != nil {
 		return 0, err
 	} else if reason != "" {
-		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = reason
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
-			return 0, err
-		}
-		return 0, r.Store.UpsertMonitorItem(ctx, item)
+		return 0, r.blockRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, reason)
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer)
 	if err != nil {

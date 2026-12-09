@@ -177,7 +177,7 @@ A pull request with a `repair.includeLabels` label is reviewed even when `target
 
 A `repair.ciOnlyLabels` pull request is not reviewed unless the monitor selects it for review anyway, for example because `targets.pullRequests.includeLabels` is empty or a review include label is also present. A pull request selected only for CI repair gets no published review or readiness status, and a `review` command on it is blocked with `ci_only`. The label limits repair to CI even when the monitor would otherwise repair that pull request in full; a `repair.includeLabels` label on the same pull request takes precedence.
 
-Before each new repair that a label grants, and again before a queued repair runs, Orka reads the pull request's event history to find who added the label and checks that account's repository permission against `spec.triggers.github.labels.requireActorPermission` (default `write`) and `spec.policy.allowedRepositoryPermissions`. GitHub lets accounts with the Triage role add labels, so this check stops them from getting code pushed. A label added by an account without the permission, or one Orka cannot resolve, marks the repair `repair_label_actor_not_permitted`. A queued repair whose label was removed before it ran is skipped as `repair_scope_withdrawn`, and a queued CI repair whose head no longer has a failure the pull request introduced is skipped as `no_introduced_ci_failure`. Repair commands sent through the API are not label-gated.
+Before each new repair that a label grants, and again before a queued repair runs, Orka reads the pull request's event history to find who added the label and checks that account's repository permission against `spec.triggers.github.labels.requireActorPermission` (default `write`) and `spec.policy.allowedRepositoryPermissions`. GitHub lets accounts with the Triage role add labels, so this check stops them from getting code pushed. A label added by an account without the permission, or one Orka cannot resolve, marks the repair `repair_label_actor_not_permitted`. Its event carries the strongest labeller's `permission` (`none` for an account with no repository access) and names the clause that refused it, or no clause when no labeller could be resolved. A queued repair whose label was removed before it ran is skipped as `repair_scope_withdrawn`, and a queued CI repair whose head no longer has a failure the pull request introduced is skipped as `no_introduced_ci_failure`. Repair commands sent through the API are not label-gated.
 
 Repair labels cannot be combined with issue implementation.
 
@@ -282,6 +282,20 @@ The embedded dashboard shows the same state under **Monitors**:
 - monitor list with phase, schedule, repository, and summary counts
 - detail page with open PR count, pending reviews, blocked items, merge-ready count, recent runs, and PR queue
 - manual **Run** action for an immediate monitor run
+
+### Decision events
+
+Monitor events that record a decision carry the same three metadata fields:
+
+| Field | Meaning |
+| --- | --- |
+| `decision` | `accepted`, `refused`, `held`, `blocked`, `acted`, or `failed` |
+| `reason` | A reason code, such as `draft`, `repair_pr_budget_exhausted`, or `patch_path_not_allowed` |
+| `policy` | The spec clause that decided, with its effective value when it is a scalar, such as `spec.repair.maxRepairsPerPR=5` or `spec.policy.protectedLabels`. Fixed rules that no setting changes are named `builtin:<name>`. Absent when GitHub state or a runtime failure decided |
+
+Command intake writes `command_accepted`, `command_rejected`, or `command_blocked` for each label or API command. A label command that reaches a monitor for its repository but falls outside its target scope (a closed issue, issue targets disabled, or an excluded or missing required label) writes `command_rejected` with no command record. A finished repair writes `repair_succeeded`, naming the push's GitHub mutation record, or `repair_failed` with its reason. A branch update that does not complete writes `update_branch_failed`. Events that describe the monitor's own lifecycle, such as `run_started` or `item_selected`, carry no decision.
+
+Event IDs are derived from the decision, so a step retried after a restart is recorded once. A `held` or `refused` decision is recorded once per item, head, reason, policy, command, and Task, not on every poll: an unchanged draft pull request has one `item_skipped` event however often the monitor polls it, and a new head is recorded anew.
 
 ## Review workspace context
 
