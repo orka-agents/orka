@@ -259,6 +259,43 @@ func TestBuildThreatModelResultPromptRequiresThreatModelOnly(t *testing.T) {
 	}
 }
 
+func TestBuildThreatModelResultPromptShowsInvestigationsInsideTheEnvelope(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{
+		Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/project", Branch: "main"},
+	}
+	envelope := func(prompt string) ThreatModelResultEnvelope {
+		t.Helper()
+		_, rest, found := strings.Cut(prompt, "TERMINAL RESULT CONTRACT:\n")
+		if !found {
+			t.Fatalf("prompt has no terminal result contract:\n%s", prompt)
+		}
+		start := strings.Index(rest, "{")
+		if start < 0 {
+			t.Fatalf("contract has no example envelope:\n%s", rest)
+		}
+		line, _, _ := strings.Cut(rest[start:], "\n")
+		var example ThreatModelResultEnvelope
+		if err := decodeStrictResult([]byte(line), maxThreatModelResultBytes, &example); err != nil {
+			t.Fatalf("example envelope %q does not satisfy the result contract: %v", line, err)
+		}
+		return example
+	}
+	withInvestigations := BuildThreatModelResultPrompt(scan, "manual", "", "", "", testResultBinding())
+	if example := envelope(withInvestigations); len(example.Investigations) != 1 || len(example.Investigations[0].Paths) != 1 {
+		t.Fatalf("example envelope investigations = %#v, want one placeholder item", example.Investigations)
+	}
+	if !strings.Contains(withInvestigations, "investigations is a key of this same object") {
+		t.Fatalf("prompt does not say where investigations belong:\n%s", withInvestigations)
+	}
+	incremental := BuildThreatModelResultPrompt(scan, "incremental", "base", "head", "# Existing", testResultBinding())
+	if example := envelope(incremental); example.Investigations != nil {
+		t.Fatalf("incremental example envelope investigations = %#v, want none", example.Investigations)
+	}
+	if strings.Contains(incremental, "investigations is a key") {
+		t.Fatalf("incremental prompt mentions investigations it did not ask for:\n%s", incremental)
+	}
+}
+
 func testResultBinding() AgentResultBinding {
 	return AgentResultBinding{
 		RepositoryScan: "project",
