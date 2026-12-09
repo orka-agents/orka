@@ -64,11 +64,12 @@ func TestBuildRequestParamsIgnoresToolOrder(t *testing.T) {
 		for _, i := range order {
 			permuted = append(permuted, tools[i])
 		}
+		before := slices.Clone(permuted)
 		if got := marshalParams(t, buildRequestParams(cacheTestRequest(permuted))); !bytes.Equal(got, want) {
 			t.Fatalf("order %v changed the request:\nwant %s\ngot  %s", order, want, got)
 		}
-		if permuted[0].Name != tools[order[0]].Name {
-			t.Fatalf("buildRequestParams reordered the caller's tools")
+		if !slices.EqualFunc(permuted, before, func(a, b llm.Tool) bool { return a.Name == b.Name }) {
+			t.Fatalf("order %v: buildRequestParams reordered the caller's tools", order)
 		}
 	}
 }
