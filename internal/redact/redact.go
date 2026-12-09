@@ -215,7 +215,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 			closed = end > 0
 		}
 		if end > 0 && closed {
-			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
 				return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 			}
 			return end
@@ -223,7 +223,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 		return scanUnterminatedBacktickValue(s, valStart, parity)
 	case '"', '\'':
 		end := scanQuotedAssignmentValue(s, valStart, shellCtx, parity)
-		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
 			return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 		}
 		return end
@@ -294,7 +294,19 @@ func scanRawBacktickValue(rest string) int {
 	return end
 }
 
-func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int) bool {
+func isUnquotedBacktickSuffixStart(c byte) bool {
+	if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' {
+		return false
+	}
+	switch c {
+	case ';', ',', ')', ']', '}', '&', '|', '"', '\'', '<', '>', '+', '.', '?', ':':
+		return false
+	default:
+		return true
+	}
+}
+
+func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int, parity *lineQuoteParity) bool {
 	after := s[afterPos:]
 	if len(after) == 0 {
 		return false
@@ -305,24 +317,18 @@ func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int) bool {
 			continue
 		}
 		if c == '`' {
-			if isEnclosedInInlineCode(s, matchStart, afterPos+i) {
+			if isEnclosedInInlineCode(s, matchStart, afterPos+i, parity) {
 				return false
 			}
-			return strings.IndexByte(after[i+1:], '`') >= 0
+			return parity.hasBacktickAfter(s, afterPos+i)
 		}
 		return isAdjacentShellWordChar(c)
 	}
 	return false
 }
 
-func isEnclosedInInlineCode(s string, matchStart, backtickPos int) bool {
-	lineStart := strings.LastIndexAny(s[:matchStart], "\r\n") + 1
-	beforeCount := 0
-	for i := lineStart; i < matchStart; i++ {
-		if s[i] == '`' {
-			beforeCount++
-		}
-	}
+func isEnclosedInInlineCode(s string, matchStart, backtickPos int, parity *lineQuoteParity) bool {
+	beforeCount, lineStart := parity.backtickCountBefore(s, matchStart)
 	if beforeCount%2 == 1 {
 		return true
 	}
@@ -764,14 +770,63 @@ type lineCloseQuoteCache struct {
 }
 
 type lineQuoteParity struct {
-	ready       bool
-	cursor      int
-	lineEnd     int
-	remDouble   int
-	remSingle   int
-	seenDouble  int
-	closeDouble lineCloseQuoteCache
-	closeSingle lineCloseQuoteCache
+	ready           bool
+	cursor          int
+	lineEnd         int
+	remDouble       int
+	remSingle       int
+	seenDouble      int
+	btReady         bool
+	btLineStart     int
+	btLineEnd       int
+	btCursor        int
+	btSeen          int
+	lastBacktickSet bool
+	lastBacktick    int
+	closeDouble     lineCloseQuoteCache
+	closeSingle     lineCloseQuoteCache
+}
+
+func (p *lineQuoteParity) backtickCountBefore(s string, pos int) (int, int) {
+	if p != nil && p.btReady && pos >= p.btCursor && pos <= p.btLineEnd {
+		for p.btCursor < pos {
+			if s[p.btCursor] == '`' {
+				p.btSeen++
+			}
+			p.btCursor++
+		}
+		return p.btSeen, p.btLineStart
+	}
+	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	lineEnd := len(s)
+	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 {
+		lineEnd = pos + idx
+	}
+	seen := 0
+	for i := lineStart; i < pos; i++ {
+		if s[i] == '`' {
+			seen++
+		}
+	}
+	if p != nil {
+		p.btReady = true
+		p.btLineStart = lineStart
+		p.btLineEnd = lineEnd
+		p.btCursor = pos
+		p.btSeen = seen
+	}
+	return seen, lineStart
+}
+
+func (p *lineQuoteParity) hasBacktickAfter(s string, pos int) bool {
+	if p == nil {
+		return strings.IndexByte(s[pos+1:], '`') >= 0
+	}
+	if !p.lastBacktickSet {
+		p.lastBacktick = strings.LastIndexByte(s, '`')
+		p.lastBacktickSet = true
+	}
+	return p.lastBacktick > pos
 }
 
 func (p *lineQuoteParity) hasOddCloseQuotesOnLine(s string, pos int, quote byte) bool {

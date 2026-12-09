@@ -172,6 +172,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`connect(password='prefix\'` + value + `')`:                                                 `connect(password='[REDACTED]')`,
 		`--password='` + value + `\'`:                                                               `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":                                                       "password = `[REDACTED]`",
+		"password: `prefix`" + value:                                                                "password: [REDACTED]",
+		"password: `prefix`/" + value:                                                               "password: [REDACTED]",
+		"password: `prefix`!$" + value:                                                              "password: [REDACTED]",
+		"const password = `prefix`+suffix;":                                                         "const password = `[REDACTED]`+suffix;",
 		"const password = `prefix\\`" + value + "`":                                                 "const password = `[REDACTED]`",
 		"const password = `first\\` --token=x " + value + "`":                                       "const password = `[REDACTED]`",
 		"password := `${don't} " + value + "`":                                                      "password := `[REDACTED]`",
@@ -739,5 +743,10 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	manySegments := "PASSWORD=prefix" + strings.Repeat(`"a"`, 6000) + " done"
 	if got := SensitiveText(manySegments); got != "PASSWORD=[REDACTED] done" {
 		t.Fatalf("SensitiveText(manySegments) = %q, want %q", got, "PASSWORD=[REDACTED] done")
+	}
+	manyInline := strings.Repeat("`API_KEY=\"secret\"` ", 6000)
+	wantInline := strings.Repeat("`API_KEY=\"[REDACTED]\"` ", 6000)
+	if got := SensitiveText(manyInline); got != wantInline {
+		t.Fatalf("SensitiveText(manyInline) failed to preserve inline code spans linearly")
 	}
 }
