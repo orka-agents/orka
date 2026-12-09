@@ -263,16 +263,20 @@ func agentHasFallbackProviders(agent *corev1alpha1.Agent) bool {
 }
 
 var (
-	defaultTaskResourceCPURequest      = *resource.NewMilliQuantity(100, resource.DecimalSI)
-	defaultTaskResourceMemoryRequest   = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
-	defaultTaskResourceCPULimit        = *resource.NewQuantity(1, resource.DecimalSI)
-	defaultTaskResourceMemoryLimit     = *resource.NewQuantity(2*1024*1024*1024, resource.BinarySI)
-	repositoryValidationStorageRequest = resource.MustParse("256Mi")
-	repositoryValidationStorageLimit   = resource.MustParse("4Gi")
-	repositoryValidationTmpSizeLimit   = resource.MustParse("2Gi")
-	repositoryValidationHomeSizeLimit  = resource.MustParse("2Gi")
-	repositoryValidationWorkspaceLimit = resource.MustParse("4Gi")
-	repositoryValidationCommandLimit   = resource.MustParse("16Ki")
+	defaultTaskResourceCPURequest                = *resource.NewMilliQuantity(100, resource.DecimalSI)
+	defaultTaskResourceMemoryRequest             = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
+	defaultTaskResourceCPULimit                  = *resource.NewQuantity(1, resource.DecimalSI)
+	defaultTaskResourceMemoryLimit               = *resource.NewQuantity(2*1024*1024*1024, resource.BinarySI)
+	defaultVerificationTaskResourceCPURequest    = *resource.NewMilliQuantity(250, resource.DecimalSI)
+	defaultVerificationTaskResourceMemoryRequest = *resource.NewQuantity(512*1024*1024, resource.BinarySI)
+	defaultVerificationTaskResourceCPULimit      = *resource.NewQuantity(2, resource.DecimalSI)
+	defaultVerificationTaskResourceMemoryLimit   = *resource.NewQuantity(4*1024*1024*1024, resource.BinarySI)
+	repositoryValidationStorageRequest           = resource.MustParse("256Mi")
+	repositoryValidationStorageLimit             = resource.MustParse("6Gi")
+	repositoryValidationTmpSizeLimit             = resource.MustParse("4Gi")
+	repositoryValidationHomeSizeLimit            = resource.MustParse("2Gi")
+	repositoryValidationWorkspaceLimit           = resource.MustParse("4Gi")
+	repositoryValidationCommandLimit             = resource.MustParse("16Ki")
 )
 
 var repositoryMonitorValidationShellWrapper = fmt.Sprintf(
@@ -366,6 +370,19 @@ func defaultTaskResourceRequirements() corev1.ResourceRequirements {
 		Limits: corev1.ResourceList{
 			corev1.ResourceCPU:    defaultTaskResourceCPULimit,
 			corev1.ResourceMemory: defaultTaskResourceMemoryLimit,
+		},
+	}
+}
+
+func defaultVerificationTaskResourceRequirements() corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    defaultVerificationTaskResourceCPURequest,
+			corev1.ResourceMemory: defaultVerificationTaskResourceMemoryRequest,
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    defaultVerificationTaskResourceCPULimit,
+			corev1.ResourceMemory: defaultVerificationTaskResourceMemoryLimit,
 		},
 	}
 }
@@ -869,6 +886,10 @@ func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {
 		return agent.Spec.Resources
+	}
+
+	if isRepositoryScanPoCVerifyTask(task) || isRepositoryScanPatchVerifyTask(task) {
+		return defaultVerificationTaskResourceRequirements()
 	}
 
 	return defaultTaskResourceRequirements()

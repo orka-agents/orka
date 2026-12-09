@@ -170,9 +170,10 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"MOD_SUM_AFTER=\"$(sha256sum go.mod go.sum)\"",
 			"if [ \"$MOD_SUM_BEFORE\" != \"$MOD_SUM_AFTER\" ]; then echo 'go.mod or go.sum changed during dependency resolution' >&2; exit 1; fi",
 			"umask 022",
-			"chmod -R a+rX \"$LOCAL_TMP\"",
+			"chmod -R a+rX \"$LOCAL_TMP/mod/cache/download\" 2>/dev/null || true",
 			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
-			"cp -RP \"$LOCAL_TMP/mod\" \"$TMP_DIR/mod\"",
+			"mkdir -p \"$TMP_DIR/mod/cache/download\"",
+			"if [ -d \"$LOCAL_TMP/mod/cache/download\" ]; then cp -RP \"$LOCAL_TMP/mod/cache/download/.\" \"$TMP_DIR/mod/cache/download/\"; fi",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
 			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
 			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
@@ -224,8 +225,8 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 	switch NormalizeDependencyEcosystem(ecosystem) {
 	case DependencyEcosystemGoMod:
 		return []DependencyBundleEnvVar{
-			{Name: "GOMODCACHE", Value: DependencyBundleMountPath + "/mod"},
-			{Name: "GOPROXY", Value: dependencyEnvOffValue},
+			{Name: "GOMODCACHE", Value: "/tmp/orka-gomodcache"},
+			{Name: "GOPROXY", Value: "file://" + DependencyBundleMountPath + "/mod/cache/download"},
 			{Name: "GOSUMDB", Value: dependencyEnvOffValue},
 			{Name: "GOTOOLCHAIN", Value: "local"},
 			{Name: "GOWORK", Value: dependencyEnvOffValue},

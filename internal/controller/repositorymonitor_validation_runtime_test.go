@@ -308,7 +308,7 @@ func assertRepositoryMonitorValidationOutputAndStorage(t *testing.T, job *batchv
 			t.Fatalf("container %q ephemeral limit = %s, want %s", container.Name, got.String(), repositoryValidationStorageLimit.String())
 		}
 	}
-	wantVolumeLimits := map[string]string{"tmp": "2Gi", "home": "2Gi", "workspace": "4Gi", repositoryMonitorValidationCommandVolume: "16Ki"}
+	wantVolumeLimits := map[string]string{"tmp": repositoryValidationTmpSizeLimit.String(), "home": repositoryValidationHomeSizeLimit.String(), "workspace": repositoryValidationWorkspaceLimit.String(), repositoryMonitorValidationCommandVolume: repositoryValidationCommandLimit.String()}
 	for i := range job.Spec.Template.Spec.Volumes {
 		volume := &job.Spec.Template.Spec.Volumes[i]
 		want, ok := wantVolumeLimits[volume.Name]
