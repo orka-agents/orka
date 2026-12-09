@@ -440,6 +440,11 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 				continue
 			}
 		}
+		if nextExp, nextAct, ok := resyncSingleLeafRewrite(leaves, redactedLeaves, offsets, leafCursor, mask, expected, expPos, actual, actPos); ok {
+			expPos = nextExp
+			actPos = nextAct
+			continue
+		}
 		suffix := 0
 		for suffix < len(expected)-expPos && suffix < len(actual)-actPos &&
 			expected[len(expected)-1-suffix] == actual[len(actual)-1-suffix] {
@@ -456,6 +461,38 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 			mask[i] = true
 		}
 	}
+}
+
+func resyncSingleLeafRewrite(leaves, redactedLeaves []string, offsets [][2]int, cursor int, mask map[int]bool, expected string, expPos int, actual string, actPos int) (int, int, bool) {
+	for cursor < len(offsets) && (mask[cursor] || offsets[cursor][1] <= expPos) {
+		cursor++
+	}
+	if cursor >= len(offsets) {
+		return 0, 0, false
+	}
+	bounds := offsets[cursor]
+	if expPos < bounds[0] || expPos > bounds[1] {
+		return 0, 0, false
+	}
+	leaf := leaves[cursor]
+	redacted := redactedLeaves[cursor]
+	if redacted == leaf {
+		return 0, 0, false
+	}
+	matchedInLeaf := expPos - bounds[0]
+	if matchedInLeaf > len(redacted) || !strings.HasPrefix(redacted, leaf[:matchedInLeaf]) {
+		return 0, 0, false
+	}
+	remRedacted := redacted[matchedInLeaf:]
+	if !strings.HasPrefix(actual[actPos:], remRedacted) {
+		return 0, 0, false
+	}
+	nextExp := bounds[1]
+	nextAct := actPos + len(remRedacted)
+	if nextExp < len(expected) && nextAct < len(actual) && expected[nextExp] != actual[nextAct] {
+		return 0, 0, false
+	}
+	return nextExp, nextAct, true
 }
 
 func recordDiffSpan(offsets [][2]int, cursor int, mask map[int]bool, leafDiffs map[int][]leafDiff, expected string, start, end int, replacement string) int {

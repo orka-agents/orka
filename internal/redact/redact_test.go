@@ -208,6 +208,7 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 		"PASSWORD=first\\\n" + value + " done":                                            "PASSWORD=[REDACTED] done",
 		"PASSWORD=first\\\r\n" + value + " done":                                          "PASSWORD=[REDACTED] done",
 		"PASSWORD=first\fAPI_KEY=\"" + value + "\"":                                       "PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\"",
+		"PASSWORD=`hostname`" + value + " done":                                           "PASSWORD=[REDACTED] done",
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)

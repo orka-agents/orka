@@ -126,6 +126,9 @@ func scanSensitiveAssignmentValue(rest string) int {
 	switch rest[0] {
 	case '`':
 		if end, ok := scanBacktickTemplate(rest); ok && end > 0 {
+			if end < len(rest) && isAdjacentShellWordChar(rest[end]) {
+				return end + scanUnquotedAssignmentValue(rest[end:])
+			}
 			return end
 		}
 		return scanUnterminatedBacktickValue(rest)
@@ -141,6 +144,18 @@ func scanUnterminatedBacktickValue(rest string) int {
 		return len(rest)
 	}
 	return scanUnquotedAssignmentValue(rest)
+}
+
+func isAdjacentShellWordChar(c byte) bool {
+	if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' {
+		return false
+	}
+	switch c {
+	case ';', ',', ')', ']', '}', '&', '|', '"', '\'', '<', '>':
+		return false
+	default:
+		return true
+	}
 }
 
 type templateScanFrame struct {
