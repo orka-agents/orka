@@ -3,10 +3,21 @@ package contract
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"time"
 
 	pv "github.com/orka-agents/orka/internal/patchverification"
 )
+
+var toolProfileNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+
+func ValidToolProfileName(name string) bool {
+	return toolProfileNamePattern.MatchString(name)
+}
+
+type ToolProfileBackend interface {
+	SupportsToolProfile(string) bool
+}
 
 type Mode string
 
@@ -24,6 +35,7 @@ type Request struct {
 	Ref                   string          `json:"ref"`
 	Patch                 string          `json:"patch,omitempty"`
 	Checks                *Checks         `json:"checks,omitempty"`
+	ToolProfile           string          `json:"toolProfile,omitempty"`
 	RequiredEvidenceScope EvidenceScope   `json:"requiredEvidenceScope,omitempty"`
 }
 
@@ -70,6 +82,7 @@ type ExecutionRequest struct {
 	Checks          Checks              `json:"checks"`
 	Patch           string              `json:"patch,omitempty"`
 	DeclaredChanges []pv.DeclaredChange `json:"declaredChanges,omitempty"`
+	ToolProfile     string              `json:"toolProfile,omitempty"`
 	EvidenceScope   EvidenceScope       `json:"evidenceScope,omitempty"`
 	Deadline        *time.Time          `json:"deadline,omitempty"`
 }

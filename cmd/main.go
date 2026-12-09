@@ -317,6 +317,7 @@ func main() {
 	var remediationAgentName string
 	var remediationBackendName string
 	var validationHelperImage, validationToolImage, validationToolImageID string
+	var validationToolProfiles toolProfileFlags
 	var validationPreparationImageID, validationHelperImageID string
 	var validationPlatform, validationNodeSelector, validationNetworkCanary string
 	var connectorsEnabled bool
@@ -602,6 +603,7 @@ func main() {
 	flag.StringVar(&validationHelperImageID, "validation-helper-image-id", "", "Expected CRI image ID for the validation helper.")
 	flag.StringVar(&validationToolImage, "validation-tool-image", "", "Digest-pinned validation tool image.")
 	flag.StringVar(&validationToolImageID, "validation-tool-image-id", "", "Expected runtime image ID for the validation tool image.")
+	flag.Var(&validationToolProfiles, "validation-tool-profile", "Allowlisted validation tool profile name=image@sha256:...,imageID (repeatable).")
 	flag.StringVar(&validationPlatform, "validation-platform", "linux/amd64", "Validation worker platform (linux/amd64 or linux/arm64).")
 	flag.StringVar(&validationNodeSelector, "validation-node-selector", defaultRemediationNodeSelector, "Operator-qualified validation worker node selector key=value.")
 	flag.StringVar(&validationNetworkCanary, "validation-network-canary", "", "Trusted local-services canary IP:port.")
@@ -2008,7 +2010,7 @@ func main() {
 		Backend:            remediationBackendName,
 		GeneralWorkerImage: generalWorkerImage, GeneralWorkerImageID: validationPreparationImageID,
 		HelperImage: validationHelperImage, HelperImageID: validationHelperImageID, ToolImage: validationToolImage,
-		ToolImageID: validationToolImageID, Platform: validationPlatform,
+		ToolImageID: validationToolImageID, ToolProfiles: validationToolProfiles, Platform: validationPlatform,
 		NodeSelector: validationNodeSelector, NetworkCanary: validationNetworkCanary,
 	})
 	if err != nil {

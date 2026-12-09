@@ -62,10 +62,16 @@ func TestRemediationDefaultCompositionAcceptsQualifiedConfiguration(t *testing.T
 			AIWorkerImage: image, GeneralWorkerImage: image, GeneralWorkerImageID: image,
 			HelperImage: image, HelperImageID: image, ToolImage: image, ToolImageID: image,
 			Platform: "linux/amd64", NodeSelector: defaultRemediationNodeSelector, NetworkCanary: "192.0.2.10:8080",
+			ToolProfiles: []string{"gator=" + image + "," + image},
 		})
 	require.NoError(t, err)
 	require.NotNil(t, service)
 	require.NotNil(t, backend)
 	require.NotNil(t, builder.ValidationJobBuilder)
 	require.Len(t, mgr.added, 2)
+
+	_, err = parseValidationToolProfiles([]string{"BAD_NAME=" + image + "," + image})
+	require.Error(t, err)
+	_, err = parseValidationToolProfiles([]string{"dup=" + image + "," + image, "dup=" + image + "," + image})
+	require.Error(t, err)
 }

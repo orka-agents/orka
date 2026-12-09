@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -28,6 +29,7 @@ type Config struct {
 	HelperImageID        string
 	ToolImage            string
 	ToolImageID          string
+	ToolProfiles         map[string]pvkube.ToolProfile
 	Platform             string
 	Profile              string
 	NodeSelectorKey      string
@@ -51,7 +53,10 @@ type Backend struct {
 	readReport func(context.Context, string, string) (pv.PreparationReport, error)
 }
 
-var _ contract.EvidenceScopedBackend = (*Backend)(nil)
+var (
+	_ contract.EvidenceScopedBackend = (*Backend)(nil)
+	_ contract.ToolProfileBackend    = (*Backend)(nil)
+)
 
 func New(c client.Client, reader client.Reader, kubeClient kubernetes.Interface, store pvkube.Store, scheme *runtime.Scheme, config Config) (*Backend, error) {
 	if !config.Enabled {
@@ -68,13 +73,16 @@ func New(c client.Client, reader client.Reader, kubeClient kubernetes.Interface,
 	}
 	config.GeneralWorkerImageID = imageDigest(config.GeneralWorkerImageID)
 	config.HelperImageID = imageDigest(config.HelperImageID)
+	if len(config.ToolProfiles) != 0 {
+		config.ToolProfiles = maps.Clone(config.ToolProfiles)
+	}
 	if c == nil || reader == nil || kubeClient == nil || store == nil || scheme == nil ||
 		!validWorkerConfiguration(config) || !validRuntimeConfiguration(config) {
 		return nil, contract.ErrInvalid
 	}
 	service, err := pvkube.New(c, reader, kubeClient, store, scheme, pvkube.Config{
 		Enabled: true, Namespace: config.Namespace, HelperImage: config.HelperImage, HelperImageID: config.HelperImageID,
-		ToolImage: config.ToolImage, ToolImageID: config.ToolImageID,
+		ToolImage: config.ToolImage, ToolImageID: config.ToolImageID, ToolProfiles: config.ToolProfiles,
 		Platform: config.Platform, Profile: config.Profile,
 		NodeSelectorKey: config.NodeSelectorKey, NodeSelectorValue: config.NodeSelectorValue,
 		LocalServices: config.LocalServices, CanaryHost: config.CanaryHost, CanaryPort: config.CanaryPort,
@@ -95,12 +103,22 @@ func validWorkerConfiguration(config Config) bool {
 		!pinnedImage(config.GeneralWorkerImage) || !pinnedImage(config.HelperImage) || !pinnedImage(config.ToolImage) ||
 		imageDigest(config.GeneralWorkerImageID) == "" || imageDigest(config.HelperImageID) == "" ||
 		imageDigest(config.ToolImageID) == "" ||
+		!validExecutorToolProfiles(config.ToolProfiles) ||
 		(config.Platform != "linux/amd64" && config.Platform != "linux/arm64") ||
 		config.Profile != pv.LocalServices || !config.LocalServices ||
 		config.NodeSelectorKey == "" || len(validation.IsQualifiedName(config.NodeSelectorKey)) != 0 ||
 		config.NodeSelectorValue == "" || len(validation.IsValidLabelValue(config.NodeSelectorValue)) != 0 ||
 		strings.HasPrefix(config.NodeSelectorKey, "kubernetes.io/") {
 		return false
+	}
+	return true
+}
+
+func validExecutorToolProfiles(profiles map[string]pvkube.ToolProfile) bool {
+	for name, profile := range profiles {
+		if !contract.ValidToolProfileName(name) || !pinnedImage(profile.Image) || imageDigest(profile.ImageID) == "" {
+			return false
+		}
 	}
 	return true
 }
@@ -118,6 +136,17 @@ func validRuntimeConfiguration(config Config) bool {
 }
 
 func (b *Backend) ValidationService() *pvkube.Service { return b.validation }
+
+func (b *Backend) SupportsToolProfile(name string) bool {
+	if b == nil || !b.config.Enabled {
+		return false
+	}
+	if name == "" {
+		return true
+	}
+	_, ok := b.config.ToolProfiles[name]
+	return ok
+}
 
 func (b *Backend) EvidenceScope() contract.EvidenceScope {
 	if b == nil || !b.config.Enabled || b.config.Profile != pv.LocalServices || !b.config.LocalServices {

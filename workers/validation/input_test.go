@@ -209,3 +209,34 @@ func TestReportSurvivesSetupFailure(t *testing.T) {
 		t.Fatal("setup failure lost its valid binding or invented execution")
 	}
 }
+
+func TestChildEnvironmentKubebuilderAssetsValidation(t *testing.T) {
+	env, err := childEnvironmentWithOptions(
+		map[string]string{"KUBEBUILDER_ASSETS": "/opt/orka-kubebuilder/bin"},
+		"/work/20000", "/tmp/20000", false, true,
+	)
+	if err != nil {
+		t.Fatalf("expected valid full-checkout KUBEBUILDER_ASSETS: %v", err)
+	}
+	found := false
+	for _, entry := range env {
+		if entry == "KUBEBUILDER_ASSETS=/opt/orka-kubebuilder/bin" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected KUBEBUILDER_ASSETS in child env, got %v", env)
+	}
+	if _, err := childEnvironmentWithOptions(
+		map[string]string{"KUBEBUILDER_ASSETS": "/tmp/untrusted"},
+		"/work/20000", "/tmp/20000", false, true,
+	); err == nil {
+		t.Fatal("expected untrusted KUBEBUILDER_ASSETS path to be rejected")
+	}
+	if _, err := childEnvironmentWithOptions(
+		map[string]string{"KUBEBUILDER_ASSETS": "/opt/orka-kubebuilder/bin"},
+		"/work/20000", "/tmp/20000", false, false,
+	); err == nil {
+		t.Fatal("expected KUBEBUILDER_ASSETS outside full-checkout to be rejected")
+	}
+}

@@ -3681,6 +3681,7 @@ Flags:
       --request-id string                stable request ID; reuse only with the identical request
       --required-evidence-scope string   source-harness (default); application-runtime is rejected fail-closed
       --timeout duration                 command deadline; expiry does not cancel the remote run (default 45m0s)
+      --tool-profile string              optional operator-allowlisted validation toolchain profile name
       --validate-only                    validate report reproduction and normal controls on Original without patch generation
       --wait                             wait and print the normal parent Task result; progress goes to stderr, without resubmitting
 

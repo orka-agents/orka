@@ -63,6 +63,14 @@ func TestGuardPolicies(t *testing.T) {
 			t.Fatalf("local subject guard failed: %v (%q)", err, output)
 		}
 	})
+	t.Run("loopback-subject", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		command := exec.CommandContext(ctx, probe, "loopback")
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("loopback subject guard failed: %v (%q)", err, output)
+		}
+	})
 	t.Run("local-fixture", func(t *testing.T) {
 		listener, err := preopenedListener(0)
 		if err != nil {

@@ -256,6 +256,15 @@ func startSandboxWithProfile(
 	manager *processManager, input pv.PodInput, profile string, command []string, uid int,
 	service *pv.Service, stdin string, activatedListener *os.File, outputLimit int,
 ) (*childProcess, error) {
+	return startSandboxWithRole(
+		manager, input, profile, "", command, uid, service, stdin, activatedListener, outputLimit,
+	)
+}
+
+func startSandboxWithRole(
+	manager *processManager, input pv.PodInput, profile, roleOverride string, command []string, uid int,
+	service *pv.Service, stdin string, activatedListener *os.File, outputLimit int,
+) (*childProcess, error) {
 	if activatedListener != nil && service == nil {
 		return nil, errors.New("an activated listener requires an accept-only server role")
 	}
@@ -275,6 +284,9 @@ func startSandboxWithProfile(
 		uid: uid, fixture: fixture, outputLimit: outputLimit,
 	}
 	role, port := "subject", 0
+	if roleOverride != "" {
+		role = roleOverride
+	}
 	if fixture {
 		role, port, spec.readyOutput = "fixture", service.Port, service.ReadyOutput
 		spec.listener = activatedListener
@@ -667,9 +679,14 @@ func runSingleCheckInSide(ctx context.Context, input pv.PodInput, check pv.Check
 	}
 	running, cancelRunning := context.WithTimeout(ctx, time.Duration(check.TimeoutSeconds)*time.Second)
 	defer cancelRunning()
+	subjectRole := "subject"
+	if input.FullCheckout && input.Manifest.Environment.Profile == pv.LocalServices &&
+		len(input.Manifest.Environment.Services) == 0 {
+		subjectRole = "loopback"
+	}
 	var err error
-	subject, err = startSandboxWithProfile(
-		manager, input, input.Manifest.Environment.Profile, check.Command,
+	subject, err = startSandboxWithRole(
+		manager, input, input.Manifest.Environment.Profile, subjectRole, check.Command,
 		firstRoleUID, nil, check.Stdin, nil, pv.MaxObservationBytes,
 	)
 	if err == nil {

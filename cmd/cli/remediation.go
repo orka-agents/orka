@@ -37,7 +37,7 @@ func newRemediationCmd() *cobra.Command {
 }
 
 func newRemediationStartCmd() *cobra.Command {
-	var input, requestID, mode, patchFile, checksFile, requiredEvidenceScope string
+	var input, requestID, mode, patchFile, checksFile, toolProfile, requiredEvidenceScope string
 	var validateOnly, wait bool
 	var timeout time.Duration
 	command := &cobra.Command{
@@ -50,6 +50,9 @@ func newRemediationStartCmd() *cobra.Command {
 			}
 			if timeout <= 0 || timeout > 2*time.Hour {
 				return errors.New("--timeout must be positive and at most two hours")
+			}
+			if toolProfile != "" && !contract.ValidToolProfileName(toolProfile) {
+				return errors.New("--tool-profile must be a lowercase alphanumeric profile name")
 			}
 			if cmd.Flags().Changed("required-evidence-scope") && !contract.EvidenceScope(requiredEvidenceScope).Valid() {
 				return errors.New("--required-evidence-scope must be source-harness or application-runtime")
@@ -76,6 +79,7 @@ func newRemediationStartCmd() *cobra.Command {
 				}
 				request.Checks = checks
 			}
+			request.ToolProfile = toolProfile
 			request.RequiredEvidenceScope = contract.EvidenceScope(requiredEvidenceScope)
 			api, err := remediationAPI(cmd)
 			if err != nil {
@@ -122,6 +126,7 @@ func newRemediationStartCmd() *cobra.Command {
 	command.Flags().BoolVar(&validateOnly, "validate-only", false, "validate report reproduction and normal controls on Original without patch generation")
 	command.Flags().StringVar(&patchFile, "patch", "", "existing unified diff file to verify across Original and Patched without LLM patch generation")
 	command.Flags().StringVar(&checksFile, "checks", "", "optional frozen check proposal JSON file for deterministic validate or verify runs")
+	command.Flags().StringVar(&toolProfile, "tool-profile", "", "optional operator-allowlisted validation toolchain profile name")
 	command.Flags().StringVar(&requiredEvidenceScope, "required-evidence-scope", "", "source-harness (default); application-runtime is rejected fail-closed")
 	command.Flags().StringVar(&requestID, "request-id", "", "stable request ID; reuse only with the identical request")
 	command.Flags().BoolVar(&wait, "wait", false, "wait and print the normal parent Task result; progress goes to stderr, without resubmitting")

@@ -56,6 +56,7 @@ type input struct {
 	Ref                   string                 `json:"ref"`
 	Patch                 string                 `json:"patch,omitempty"`
 	Checks                *contract.Checks       `json:"checks,omitempty"`
+	ToolProfile           string                 `json:"toolProfile,omitempty"`
 	SubjectDigest         string                 `json:"subjectDigest"`
 	RequiredEvidenceScope contract.EvidenceScope `json:"requiredEvidenceScope,omitempty"`
 }

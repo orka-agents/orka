@@ -204,12 +204,13 @@ func decodeRemediationRequest(body []byte) (contract.Request, error) {
 	}
 	for name := range fields {
 		switch name {
-		case "requestID", "mode", "report", remediationRepositoryField, remediationRefField, commandIntentPatch, "checks", "requiredEvidenceScope":
+		case "requestID", "mode", "report", remediationRepositoryField, remediationRefField, commandIntentPatch, "checks", "toolProfile", "requiredEvidenceScope":
 		default:
 			return request, contract.ErrInvalid
 		}
 	}
 	if json.Unmarshal(body, &request) != nil || !validRemediationRunID(request.RequestID) ||
+		(request.ToolProfile != "" && !contract.ValidToolProfileName(request.ToolProfile)) ||
 		len(request.Report) == 0 || len(request.Report) > maxRemediationReportBytes {
 		return request, contract.ErrInvalid
 	}
@@ -363,6 +364,7 @@ func remediationHTTPError(err error) error {
 		{contract.ErrDisabled, fiber.StatusNotFound},
 		{contract.ErrInvalid, fiber.StatusBadRequest},
 		{contract.ErrEvidenceScopeUnsupported, fiber.StatusUnprocessableEntity},
+		{contract.ErrToolProfileUnsupported, fiber.StatusUnprocessableEntity},
 		{contract.ErrNotFound, fiber.StatusNotFound},
 		{contract.ErrConflict, fiber.StatusConflict},
 		{contract.ErrUnavailable, fiber.StatusServiceUnavailable},

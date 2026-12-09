@@ -29,7 +29,15 @@ func PreparedTaskNames(taskUID, inputDigest string) (original, patched string) {
 func validPreparedEnvironment(config Config, env pv.Environment, fullCheckout bool) bool {
 	allowedProfile := env.Profile == config.Profile ||
 		(fullCheckout && config.Profile == pv.LocalServices && env.Profile == pv.Offline)
-	if env.Image != config.ToolImage || env.ImageID != config.ToolImageID ||
+	expectedImage, expectedImageID := config.ToolImage, config.ToolImageID
+	if profileName := env.Dependencies[ToolProfileKey]; profileName != "" {
+		profile, ok := config.ToolProfiles[profileName]
+		if !ok {
+			return false
+		}
+		expectedImage, expectedImageID = profile.Image, profile.ImageID
+	}
+	if env.Image != expectedImage || env.ImageID != expectedImageID ||
 		!allowedProfile || env.Platform != config.Platform ||
 		env.Dependencies[helperImageKey] != config.HelperImage ||
 		env.Dependencies[helperImageIDKey] != config.HelperImageID {

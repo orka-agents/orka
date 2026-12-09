@@ -384,6 +384,9 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 	if r.state.Authority.EvidenceScope != "" && r.state.Authority.EvidenceScope != contract.SourceHarness {
 		return fail(contract.ReasonEvidenceScopeUnsupported)
 	}
+	if s.requireToolProfile(r.input.ToolProfile) != nil {
+		return fail(contract.ReasonToolProfileUnsupported)
+	}
 	request := contract.ExecutionRequest{
 		ID: r.object.Name + "-" + key, Namespace: s.config.Namespace,
 		ParentTaskName: r.state.Parent.Name, ParentTaskUID: r.state.Parent.UID,
@@ -394,7 +397,7 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 			Tree:         r.state.Source.Tree,
 			FullCheckout: true,
 		},
-		Checks: checks, EvidenceScope: r.state.Authority.EvidenceScope,
+		Checks: checks, ToolProfile: r.input.ToolProfile, EvidenceScope: r.state.Authority.EvidenceScope,
 	}
 	if candidate {
 		patch, err := s.readBlob(ctx, r, r.state.Candidate)

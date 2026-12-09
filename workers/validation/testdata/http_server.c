@@ -12,7 +12,7 @@ static void stop_server(int signal_number) {
 int main(int argc, char **argv) {
     const char response[] =
         "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nhealthy";
-    if (signal(SIGTERM, stop_server) == SIG_ERR || install_policy(1, 1) != 0) {
+    if (signal(SIGTERM, stop_server) == SIG_ERR || install_policy(1, 1, 0) != 0) {
         return 125;
     }
     errno = 0;

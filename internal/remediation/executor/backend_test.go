@@ -14,6 +14,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	pv "github.com/orka-agents/orka/internal/patchverification"
+	pvkube "github.com/orka-agents/orka/internal/patchverification/kube"
 	"github.com/orka-agents/orka/internal/remediation/contract"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/stretchr/testify/require"
@@ -672,4 +673,40 @@ func TestCancellationStopsExactJobDespiteConfigurationDrift(t *testing.T) {
 	require.NoError(t, f.backend.client.Update(t.Context(), job))
 	require.NoError(t, f.backend.Cancel(t.Context(), receipt))
 	require.Equal(t, []types.UID{f.jobs[0].UID}, f.deleteUIDs)
+}
+
+func TestToolProfilesAllowlistAndFullCheckoutLocalServices(t *testing.T) {
+	f := newFixture(t, false)
+	customImage := "example/custom-tool@" + pv.Digest([]byte("custom-tool"))
+	customID := pv.Digest([]byte("custom-tool-id"))
+	cfg := f.backend.config
+	cfg.ToolProfiles = map[string]pvkube.ToolProfile{
+		"go-envtest": {Image: customImage, ImageID: customID},
+	}
+	var err error
+	f.backend, err = New(f.backend.client, f.backend.reader, f.backend.kubeClient, f.store, f.backend.scheme, cfg)
+	require.NoError(t, err)
+
+	req := f.request
+	req.Source.Paths = nil
+	req.Source.FullCheckout = true
+	req.Checks.Checks = []pv.Check{{
+		ID: "repro", Kind: pv.Reproduction, Command: []string{"/checks/run.sh"}, TimeoutSeconds: 10,
+		Healthy: pv.Expectation{ExitCode: 0}, Failure: pv.Expectation{ExitCode: 1},
+	}}
+	req.Checks.Files = []pv.FrozenFile{{
+		Path: "run.sh", Content: []byte("#!/bin/sh\nexit 1\n"),
+		Digest: pv.Digest([]byte("#!/bin/sh\nexit 1\n")), Executable: true,
+	}}
+	req.ToolProfile = "unknown-profile"
+	_, _, err = f.backend.requestInput(req)
+	require.ErrorIs(t, err, contract.ErrToolProfileUnsupported)
+
+	req.ToolProfile = "go-envtest"
+	input, _, err := f.backend.requestInput(req)
+	require.NoError(t, err)
+	require.Equal(t, customImage, input.Manifest.Environment.Image)
+	require.Equal(t, customID, input.Manifest.Environment.ImageID)
+	require.Equal(t, pv.LocalServices, input.Manifest.Environment.Profile)
+	require.Equal(t, "go-envtest", input.Manifest.Environment.Dependencies[pvkube.ToolProfileKey])
 }

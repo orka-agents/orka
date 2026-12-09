@@ -150,7 +150,7 @@ func ValidateManifest(manifest Manifest) error {
 		return err
 	}
 	protectedHTTP := manifest.Checks[0].HTTP != nil
-	services, err := validateManifestEnvironment(manifest.Environment, protectedHTTP)
+	services, err := validateManifestEnvironment(manifest.Environment, protectedHTTP, IsFullCheckoutManifest(manifest))
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func validateEnvironmentBuildCommand(environment Environment) error {
 	return nil
 }
 
-func validateManifestEnvironment(environment Environment, protectedHTTP bool) (map[string]bool, error) {
+func validateManifestEnvironment(environment Environment, protectedHTTP, fullCheckout bool) (map[string]bool, error) {
 	imageParts := strings.Split(environment.Image, "@")
 	if len(imageParts) != 2 || imageParts[0] == "" || !sha256Pattern.MatchString(imageParts[1]) || !validResolvedImageID(environment.ImageID) || environment.Platform == "" {
 		return nil, fmt.Errorf("digest-pinned tool image, resolved image identity, and platform are required")
@@ -268,7 +268,7 @@ func validateManifestEnvironment(environment Environment, protectedHTTP bool) (m
 		}
 		services[service.ID], ports[service.Port] = true, true
 	}
-	if environment.Profile == LocalServices && len(services) == 0 && !protectedHTTP {
+	if environment.Profile == LocalServices && len(services) == 0 && !protectedHTTP && !fullCheckout {
 		return nil, fmt.Errorf("local-services profile requires a frozen service")
 	}
 	return services, nil

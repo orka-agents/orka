@@ -100,9 +100,10 @@ int main(int argc, char **argv) {
         execv(argv[0], arguments);
         return 100;
     }
-    int local = strcmp(argv[1], "subject") == 0 || strcmp(argv[1], "fixture") == 0;
+    int loopback = strcmp(argv[1], "loopback") == 0;
+    int local = loopback || strcmp(argv[1], "subject") == 0 || strcmp(argv[1], "fixture") == 0;
     int fixture = strcmp(argv[1], "fixture") == 0;
-    REQUIRE(install_policy(local, fixture) == 0);
+    REQUIRE(install_policy(local, fixture, loopback) == 0);
     REQUIRE(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1);
     REQUIRE(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == SECCOMP_MODE_FILTER);
     if (strcmp(argv[1], "exec") == 0) {
@@ -115,6 +116,30 @@ int main(int argc, char **argv) {
         (void)syscall(__NR_getpid | 0x40000000U);
 #endif
         return 100;
+    }
+    if (loopback) {
+        int server = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+        REQUIRE(server >= 0);
+        struct sockaddr_in bind_addr = {.sin_family = AF_INET, .sin_port = 0};
+        bind_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(bind(server, (struct sockaddr *)&bind_addr, sizeof(bind_addr)) == 0);
+        REQUIRE(listen(server, 1) == 0);
+        socklen_t addr_len = sizeof(bind_addr);
+        REQUIRE(getsockname(server, (struct sockaddr *)&bind_addr, &addr_len) == 0);
+        int client = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        REQUIRE(client >= 0);
+        REQUIRE(connect(client, (struct sockaddr *)&bind_addr, sizeof(bind_addr)) == 0);
+        int accepted = accept4(server, NULL, NULL, SOCK_CLOEXEC);
+        REQUIRE(accepted >= 0);
+        REQUIRE(write(client, "l", 1) == 1);
+        char received = 0;
+        REQUIRE(read(accepted, &received, 1) == 1 && received == 'l');
+        REQUIRE(close(accepted) == 0 && close(client) == 0 && close(server) == 0);
+        int udp = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
+        REQUIRE(udp >= 0 && close(udp) == 0);
+        DENY(socket(AF_INET, SOCK_RAW, IPPROTO_TCP));
+        DENY(socket(AF_NETLINK, SOCK_RAW, 0));
+        return common_denials();
     }
     if (local) {
         unsigned long port = 0;

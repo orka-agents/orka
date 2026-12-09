@@ -39,6 +39,7 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 		return pv.PreparationInput{}, "", contract.ErrInvalid
 	}
 	profile := b.config.Profile
+	toolImage, toolImageID := b.config.ToolImage, b.config.ToolImageID
 	deps := map[string]string{
 		"orka.kubernetes.policy":            pv.KubernetesPolicyVersion,
 		"orka.kubernetes.helper-image":      b.config.HelperImage,
@@ -51,11 +52,24 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 		"orka.kubernetes.network-canary":    net.JoinHostPort(b.config.CanaryHost, strconv.Itoa(b.config.CanaryPort)),
 		"orka.remediation.run-timeout":      b.config.RunTimeout.String(),
 	}
+	if request.ToolProfile != "" {
+		if !contract.ValidToolProfileName(request.ToolProfile) {
+			return pv.PreparationInput{}, "", contract.ErrInvalid
+		}
+		tp, ok := b.config.ToolProfiles[request.ToolProfile]
+		if !ok {
+			return pv.PreparationInput{}, "", contract.ErrToolProfileUnsupported
+		}
+		toolImage, toolImageID = tp.Image, tp.ImageID
+		deps[pvkube.ToolProfileKey] = request.ToolProfile
+	}
 	if request.Source.FullCheckout {
 		deps[pv.FullCheckoutPolicyKey] = pv.FullCheckoutPolicy
-		hasHTTP := slices.ContainsFunc(request.Checks.Checks, func(check pv.Check) bool { return check.HTTP != nil })
-		if !hasHTTP && len(request.Checks.Services) == 0 {
-			profile = pv.Offline
+		if b.config.CanaryHost == "" {
+			hasHTTP := slices.ContainsFunc(request.Checks.Checks, func(check pv.Check) bool { return check.HTTP != nil })
+			if !hasHTTP && len(request.Checks.Services) == 0 {
+				profile = pv.Offline
+			}
 		}
 	}
 	input := pv.PreparationInput{Version: pv.PreparationProtocolVersion, ID: request.ID, Namespace: request.Namespace,
@@ -66,7 +80,7 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 			Sources: pv.Sources{Repository: request.Source.Repository,
 				Original: pv.SourceIdentity{Commit: request.Source.Commit, Tree: request.Source.Tree},
 				Paths:    slices.Clone(request.Source.Paths)},
-			Environment: pv.Environment{Image: b.config.ToolImage, ImageID: b.config.ToolImageID,
+			Environment: pv.Environment{Image: toolImage, ImageID: toolImageID,
 				Platform: b.config.Platform, Profile: profile,
 				BuildCommand:        slices.Clone(request.Checks.BuildCommand),
 				BuildTimeoutSeconds: request.Checks.BuildTimeoutSeconds,

@@ -10,6 +10,7 @@ var (
 	ErrUnavailable              = errors.New("remediation is temporarily unavailable")
 	ErrForbidden                = errors.New("remediation action is not authorized")
 	ErrEvidenceScopeUnsupported = errors.New("required evidence scope is not supported by the configured remediation backend")
+	ErrToolProfileUnsupported   = errors.New("requested tool profile is not configured on the remediation backend")
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 	OutcomeTimedOut         = "TimedOut"
 
 	ReasonEvidenceScopeUnsupported = "evidence-scope-unsupported"
+	ReasonToolProfileUnsupported   = "tool-profile-unsupported"
 )
 
 func TerminalPhase(phase string) bool {

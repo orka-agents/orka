@@ -28,7 +28,13 @@ import (
 const validationFinalizer = "patchverification.orka.ai/cleanup"
 const helperImageKey = "orka.kubernetes.helper-image"
 const helperImageIDKey = "orka.kubernetes.helper-image-id"
+const ToolProfileKey = "orka.remediation.tool-profile"
 const validationTaskKind = "Task"
+
+type ToolProfile struct {
+	Image   string `json:"image"`
+	ImageID string `json:"imageID"`
+}
 
 type Store interface {
 	InitializeKubernetesValidationStore(context.Context) error
@@ -62,6 +68,7 @@ type Config struct {
 	HelperImageID            string
 	ToolImage                string
 	ToolImageID              string
+	ToolProfiles             map[string]ToolProfile
 	Platform                 string
 	Profile                  string
 	NodeSelectorKey          string
@@ -94,10 +101,18 @@ func New(c client.Client, reader client.Reader, kubeClient kubernetes.Interface,
 		config.Namespace == "" || !digestPinned(config.HelperImage) || !digestPinned(config.ToolImage) ||
 		config.HelperImageID == "" ||
 		imageDigest(config.ToolImageID) == "" ||
+		!validToolProfiles(config.ToolProfiles) ||
 		(config.Platform != "linux/amd64" && config.Platform != "linux/arm64") ||
 		(config.Profile != pv.Offline && config.Profile != pv.LocalServices) ||
 		config.NodeSelectorKey == "" || config.NodeSelectorValue == "" {
 		return nil, fmt.Errorf("invalid Kubernetes validation configuration")
+	}
+	if len(config.ToolProfiles) != 0 {
+		cloned := make(map[string]ToolProfile, len(config.ToolProfiles))
+		for name, profile := range config.ToolProfiles {
+			cloned[name] = ToolProfile{Image: profile.Image, ImageID: profile.ImageID}
+		}
+		config.ToolProfiles = cloned
 	}
 	if config.Profile == pv.LocalServices && (!config.LocalServices || net.ParseIP(config.CanaryHost) == nil ||
 		config.CanaryPort < 1 || config.CanaryPort > 65535) {
@@ -117,6 +132,35 @@ func New(c client.Client, reader client.Reader, kubeClient kubernetes.Interface,
 
 func (s *Service) SetJobRenderer(renderer func(context.Context, *corev1alpha1.Task) (*batchv1.Job, error)) {
 	s.renderJob = renderer
+}
+
+func validToolProfileName(name string) bool {
+	if len(name) == 0 || len(name) > 63 {
+		return false
+	}
+	for index, r := range name {
+		isLowerOrDigit := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		if index == 0 {
+			if !isLowerOrDigit {
+				return false
+			}
+			continue
+		}
+		if !isLowerOrDigit && r != '.' && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validToolProfiles(profiles map[string]ToolProfile) bool {
+	for name, profile := range profiles {
+		if !validToolProfileName(name) || !digestPinned(profile.Image) ||
+			profile.ImageID == "" || imageDigest(profile.ImageID) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func imageDigest(image string) string {

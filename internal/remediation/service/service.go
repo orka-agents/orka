@@ -223,6 +223,20 @@ func (s *Coordinator) backendEvidenceScope() contract.EvidenceScope {
 	return ""
 }
 
+func (s *Coordinator) requireToolProfile(name string) error {
+	if name == "" {
+		return nil
+	}
+	if !contract.ValidToolProfileName(name) {
+		return contract.ErrInvalid
+	}
+	backend, ok := s.config.Backend.(contract.ToolProfileBackend)
+	if !ok || !backend.SupportsToolProfile(name) {
+		return contract.ErrToolProfileUnsupported
+	}
+	return nil
+}
+
 func authorityMatches(saved, current authority) bool {
 	if saved.EvidenceScope == "" && current.EvidenceScope == contract.SourceHarness {
 		current.EvidenceScope = ""
@@ -258,6 +272,7 @@ func validateRequest(request contract.Request) error {
 		strings.TrimSpace(request.Ref) == "" || len(request.Repository) > 512 || len(request.Ref) > 1024 ||
 		len(request.Report) == 0 || len(request.Report) > MaxReportBytes || !utf8.Valid(request.Report) ||
 		(pv.CredentialMatcher{}).Match(request.Report) ||
+		(request.ToolProfile != "" && !contract.ValidToolProfileName(request.ToolProfile)) ||
 		(request.RequiredEvidenceScope != "" && !request.RequiredEvidenceScope.Valid()) {
 		return contract.ErrInvalid
 	}
@@ -299,7 +314,7 @@ func (s *Coordinator) Submit(ctx context.Context, namespace, subject string, req
 	}
 	in := input{
 		ID: request.RequestID, Mode: request.Mode, Report: bytes.Clone(request.Report), Repository: request.Repository,
-		Ref: request.Ref, Patch: request.Patch, Checks: request.Checks,
+		Ref: request.Ref, Patch: request.Patch, Checks: request.Checks, ToolProfile: request.ToolProfile,
 		SubjectDigest: pv.Digest([]byte(subject)), RequiredEvidenceScope: request.RequiredEvidenceScope,
 	}
 	inputData, err := json.Marshal(in)
@@ -321,6 +336,9 @@ func (s *Coordinator) Submit(ctx context.Context, namespace, subject string, req
 		return nil, contract.ErrUnavailable
 	}
 	if err := contract.RequireEvidenceScope(request.RequiredEvidenceScope, s.backendEvidenceScope()); err != nil {
+		return nil, err
+	}
+	if err := s.requireToolProfile(request.ToolProfile); err != nil {
 		return nil, err
 	}
 	if err := s.checkBackendCapability(); err != nil {

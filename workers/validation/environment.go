@@ -11,7 +11,10 @@ import (
 	"syscall"
 )
 
-const prewarmedGoModCacheDir = "/opt/orka-go-mod"
+const (
+	prewarmedGoModCacheDir = "/opt/orka-go-mod"
+	sharedGoCacheDir       = "/work/shared/gocache"
+)
 
 func childEnvironment(variables map[string]string, privateDirectory string, fixture bool) ([]string, error) {
 	return childEnvironmentWithOptions(variables, privateDirectory, privateDirectory, fixture, false)
@@ -40,10 +43,20 @@ func childEnvironmentWithOptions(
 	}
 	if fullCheckout {
 		values["ORKA_SHARED_WORK"] = "/work/shared"
+		if validPrewarmedCache(sharedGoCacheDir) {
+			values["ORKA_SHARED_GOCACHE"] = sharedGoCacheDir
+		}
+		if assetsDir := detectKubebuilderAssets(); assetsDir != "" {
+			values["KUBEBUILDER_ASSETS"] = assetsDir
+		}
 	}
 	for name, value := range variables {
 		switch name {
 		case "CGO_ENABLED", "GOEXPERIMENT", "GOMAXPROCS", "TZ", "LANG", "LC_ALL":
+		case "KUBEBUILDER_ASSETS":
+			if !fullCheckout || !validToolAssetPath(value) {
+				return nil, errors.New("unsupported frozen environment variable")
+			}
 		default:
 			return nil, errors.New("unsupported frozen environment variable")
 		}
@@ -65,6 +78,26 @@ func childEnvironmentWithOptions(
 		result = append(result, name+"="+values[name])
 	}
 	return result, nil
+}
+
+func detectKubebuilderAssets() string {
+	for _, candidate := range []string{
+		os.Getenv("KUBEBUILDER_ASSETS"),
+		"/opt/orka-kubebuilder/bin",
+		"/usr/local/kubebuilder/bin",
+	} {
+		if validToolAssetPath(candidate) && validPrewarmedCache(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func validToolAssetPath(path string) bool {
+	if path == "" || filepath.Clean(path) != path {
+		return false
+	}
+	return strings.HasPrefix(path, "/opt/") || strings.HasPrefix(path, "/usr/local/")
 }
 
 func validPrewarmedCache(dir string) bool {

@@ -15,6 +15,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
 	pv "github.com/orka-agents/orka/internal/patchverification"
+	pvkube "github.com/orka-agents/orka/internal/patchverification/kube"
 	"github.com/orka-agents/orka/internal/remediation/contract"
 	"github.com/orka-agents/orka/internal/remediation/executor"
 	"github.com/orka-agents/orka/internal/remediation/service"
@@ -23,6 +24,38 @@ import (
 )
 
 const defaultRemediationNodeSelector = "remediation.orka.ai/qualified=true"
+
+type toolProfileFlags []string
+
+func (f *toolProfileFlags) String() string { return strings.Join(*f, ";") }
+
+func (f *toolProfileFlags) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+func parseValidationToolProfiles(entries []string) (map[string]pvkube.ToolProfile, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	profiles := make(map[string]pvkube.ToolProfile, len(entries))
+	for _, entry := range entries {
+		name, rest, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		image, imageID, hasID := strings.Cut(rest, ",")
+		if !ok || !hasID || !contract.ValidToolProfileName(name) ||
+			strings.TrimSpace(image) == "" || strings.TrimSpace(imageID) == "" {
+			return nil, errors.New("validation tool profile must be name=image@sha256:...,imageID")
+		}
+		if _, exists := profiles[name]; exists {
+			return nil, fmt.Errorf("duplicate validation tool profile %q", name)
+		}
+		profiles[name] = pvkube.ToolProfile{
+			Image:   strings.TrimSpace(image),
+			ImageID: strings.TrimSpace(imageID),
+		}
+	}
+	return profiles, nil
+}
 
 type remediationOptions struct {
 	Enabled              bool
@@ -36,6 +69,7 @@ type remediationOptions struct {
 	HelperImageID        string
 	ToolImage            string
 	ToolImageID          string
+	ToolProfiles         []string
 	Platform             string
 	NodeSelector         string
 	NetworkCanary        string
@@ -75,12 +109,16 @@ func setupRemediation(
 			return nil, nil, errors.New("remediation network canary must have a literal IP and valid port")
 		}
 	}
+	toolProfiles, err := parseValidationToolProfiles(options.ToolProfiles)
+	if err != nil {
+		return nil, nil, err
+	}
 	backend, err := executor.New(
 		mgr.GetClient(), mgr.GetAPIReader(), kubeClient, storage, mgr.GetScheme(), executor.Config{
 			Enabled: true, Namespace: options.Namespace,
 			GeneralWorkerImage: options.GeneralWorkerImage, GeneralWorkerImageID: options.GeneralWorkerImageID,
 			HelperImage: options.HelperImage, HelperImageID: options.HelperImageID,
-			ToolImage: options.ToolImage, ToolImageID: options.ToolImageID,
+			ToolImage: options.ToolImage, ToolImageID: options.ToolImageID, ToolProfiles: toolProfiles,
 			Platform: options.Platform, Profile: pv.LocalServices, NodeSelectorKey: key, NodeSelectorValue: value,
 			LocalServices: true, CanaryHost: host, CanaryPort: port,
 		})

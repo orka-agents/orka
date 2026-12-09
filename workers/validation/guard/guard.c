@@ -83,7 +83,7 @@ static void allow_call(struct policy *policy, unsigned int number) {
     emit(policy, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_ALLOW);
 }
 
-static void socket_rule(struct policy *policy, unsigned int number, int local, int pair) {
+static void socket_rule(struct policy *policy, unsigned int number, int local, int loopback, int pair) {
     size_t start = begin_rule(policy, number);
     load_argument(policy, 0);
     const unsigned int families[] = {AF_UNIX, AF_INET, AF_INET6};
@@ -91,10 +91,10 @@ static void socket_rule(struct policy *policy, unsigned int number, int local, i
     load_argument(policy, 1);
     emit(policy, BPF_ALU | BPF_AND | BPF_K, 0, 0, ~(SOCK_NONBLOCK | SOCK_CLOEXEC));
     const unsigned int types[] = {SOCK_STREAM, SOCK_DGRAM, SOCK_SEQPACKET};
-    require_values(policy, types, local || pair ? 1 : 3);
+    require_values(policy, types, (!local || (loopback && !pair)) ? 3 : 1);
     load_argument(policy, 2);
-    const unsigned int protocols[] = {0, IPPROTO_TCP};
-    require_values(policy, protocols, local && !pair ? 2 : 1);
+    const unsigned int protocols[] = {0, IPPROTO_TCP, IPPROTO_UDP};
+    require_values(policy, protocols, loopback && !pair ? 3 : (local && !pair ? 2 : 1));
     emit(policy, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_ALLOW);
     end_rule(policy, start);
 }
@@ -117,7 +117,7 @@ static void send_rule(struct policy *policy, unsigned int number, unsigned int f
     end_rule(policy, start);
 }
 
-static void build_policy(struct policy *policy, int local, int fixture) {
+static void build_policy(struct policy *policy, int local, int fixture, int loopback) {
     memset(policy, 0, sizeof(*policy));
     emit(policy, BPF_LD | BPF_W | BPF_ABS, 0, 0, offsetof(struct seccomp_data, arch));
     emit(policy, BPF_JMP | BPF_JEQ | BPF_K, 1, 0, NATIVE_ARCH);
@@ -127,12 +127,12 @@ static void build_policy(struct policy *policy, int local, int fixture) {
     emit(policy, BPF_JMP | BPF_JSET | BPF_K, 0, 1, 0x40000000U);
     emit(policy, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_KILL_PROCESS);
 #endif
-    socket_rule(policy, __NR_socket, local, 0);
-    socket_rule(policy, __NR_socketpair, local, 1);
+    socket_rule(policy, __NR_socket, local, loopback, 0);
+    socket_rule(policy, __NR_socketpair, local, loopback, 1);
     if (!fixture) {
         allow_call(policy, __NR_connect);
     }
-    if (!local) {
+    if (!local || loopback) {
         allow_call(policy, __NR_bind);
         allow_call(policy, __NR_listen);
         allow_call(policy, __NR_accept);
@@ -251,10 +251,15 @@ static void build_policy(struct policy *policy, int local, int fixture) {
     ALLOW(membarrier);
     ALLOW(mincore);
     ALLOW(mkdirat);
+    ALLOW(mlock);
+#ifdef __NR_mlock2
+    ALLOW(mlock2);
+#endif
     ALLOW(mmap);
     ALLOW(mprotect);
     ALLOW(mremap);
     ALLOW(msync);
+    ALLOW(munlock);
     ALLOW(munmap);
     ALLOW(nanosleep);
     ALLOW(newfstatat);
@@ -315,6 +320,7 @@ static void build_policy(struct policy *policy, int local, int fixture) {
     ALLOW(statx);
     ALLOW(symlinkat);
     ALLOW(sync_file_range);
+    ALLOW(sysinfo);
     ALLOW(tee);
     ALLOW(tgkill);
     ALLOW(timer_create);
@@ -432,9 +438,9 @@ static void build_policy(struct policy *policy, int local, int fixture) {
     emit(policy, BPF_RET | BPF_K, 0, 0, DENIED);
 }
 
-static int install_policy(int local, int fixture) {
+static int install_policy(int local, int fixture, int loopback) {
     struct policy policy;
-    build_policy(&policy, local, fixture);
+    build_policy(&policy, local, fixture, loopback);
     struct sock_fprog program = {.len = (unsigned short)policy.count, .filter = policy.instructions};
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
         prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0) {
@@ -556,14 +562,15 @@ int main(int argc, char **argv) {
         failed(-1);
     }
     int fixture = strcmp(argv[3], "fixture") == 0;
+    int loopback = strcmp(argv[3], "loopback") == 0;
     int status = fixture ? 4 : 3;
     pid_t parent = getppid();
     unsigned long uid = 0, port = 0;
     int local = strcmp(argv[2], "local-services") == 0;
     struct stat status_info;
-    if ((!fixture && strcmp(argv[3], "subject") != 0) ||
+    if ((!fixture && !loopback && strcmp(argv[3], "subject") != 0) ||
         (!local && strcmp(argv[2], "offline") != 0) ||
-        (fixture && !local) || strcmp(argv[5], "--") != 0 ||
+        ((fixture || loopback) && !local) || strcmp(argv[5], "--") != 0 ||
         numeric(argv[1], 20000, 60000, &uid) != 0 ||
         numeric(argv[4], fixture ? 1024 : 0, fixture ? 65535 : 0, &port) != 0 ||
         getuid() != 0 || geteuid() != 0 ||
@@ -584,7 +591,7 @@ int main(int argc, char **argv) {
     if (length <= 0 || (size_t)length >= sizeof(work) ||
         drop_identity((uid_t)uid) != 0 || chdir(work) != 0 ||
         prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || getppid() != parent ||
-        install_policy(local, fixture) != 0) {
+        install_policy(local, fixture, loopback) != 0) {
         failed(status);
     }
     if (write(status, GUARD_READY, sizeof(GUARD_READY) - 1) != (ssize_t)sizeof(GUARD_READY) - 1) {
