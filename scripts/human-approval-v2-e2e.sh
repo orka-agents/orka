@@ -22,6 +22,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  wait
   if [[ "$builder_created" == 1 ]]; then
     docker buildx rm --timeout 120s "$run_id" >/dev/null || status=1
   fi

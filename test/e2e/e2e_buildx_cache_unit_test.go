@@ -59,3 +59,25 @@ func TestE2EBuildxLocalCommandColdAndWarmCache(t *testing.T) {
 		t.Fatalf("read-only cache must not pass --cache-to: %v", warm)
 	}
 }
+
+func TestE2EBuildxLocalCommandKeepsUnknownBuilds(t *testing.T) {
+	cacheSrc := t.TempDir()
+	cacheDest := t.TempDir()
+	for _, build := range []e2eImageBuild{
+		{image: managerImage, args: []string{"make", "docker-build-unknown", "IMG=" + managerImage}},
+		{image: managerImage, args: []string{"docker", "build", "-t", managerImage, "--build-arg", "A=B", "."}},
+	} {
+		got := e2eBuildxLocalCommand(build, cacheSrc, cacheDest)
+		if !slices.Equal(got, build.args) {
+			t.Fatalf("unrecognized build must keep its original command: got %v, want %v", got, build.args)
+		}
+	}
+	fixture := e2eImageBuild{
+		image: fakeForgeImage,
+		args:  []string{"docker", "build", "-t", fakeForgeImage, "-f", "test/fixtures/fakeforge/Dockerfile", "."},
+	}
+	got := e2eBuildxLocalCommand(fixture, cacheSrc, cacheDest)
+	if !slices.Contains(got, "test/fixtures/fakeforge/Dockerfile") || !slices.Contains(got, "--load") {
+		t.Fatalf("fixture build must use buildx with its Dockerfile: %v", got)
+	}
+}

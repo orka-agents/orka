@@ -185,8 +185,6 @@ def runtime_resources(provider, profile, supervisor_image, images, epoch, contro
         "ORKA_ACP_WORKSPACE_MAX_ARTIFACT_BYTES": "104857600",
         "ORKA_ACP_TRUST_NAMESPACE": NAMESPACE,
         "ORKA_ACP_SESSION_BASE_DIR": "/sessions",
-        "ORKA_ACP_MAX_CONCURRENT_PROMPTS": "4",
-        "ORKA_ACP_MAX_RESIDENT_SESSIONS": "4",
     })
     if provider == "foundry":
         values["ORKA_ACP_FOUNDRY_RECOVERY_PROFILE_DIGEST"] = profile["profile"]["digest"]

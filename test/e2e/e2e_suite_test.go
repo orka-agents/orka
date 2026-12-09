@@ -730,7 +730,10 @@ func buildE2EImages(builds []e2eImageBuild) {
 }
 
 func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []string {
-	dockerfile := e2eBuildDockerfile(build)
+	dockerfile, ok := e2eBuildDockerfile(build)
+	if !ok {
+		return build.args
+	}
 	scope := sanitizeDockerName(build.image)
 	args := []string{"docker", "buildx", "build", "--load", "-t", build.image, "-f", dockerfile}
 	if cacheSrc != "" {
@@ -739,7 +742,7 @@ func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []st
 			args = append(args, "--cache-from", "type=local,src="+scopeSrc)
 		}
 	}
-	if cacheDest != "" && e2eBuildCacheEligible(build) {
+	if cacheDest != "" && !strings.HasPrefix(dockerfile, "workers/acp/images/") {
 		scopeDest := filepath.Join(cacheDest, scope)
 		if err := os.MkdirAll(scopeDest, 0o755); err == nil {
 			args = append(args, "--cache-to", "type=local,dest="+scopeDest+",mode=min,compression=zstd")
@@ -749,37 +752,25 @@ func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []st
 	return args
 }
 
-func e2eBuildCacheEligible(build e2eImageBuild) bool {
-	return !strings.HasPrefix(e2eBuildDockerfile(build), "workers/acp/images/")
-}
-
-func e2eBuildDockerfile(build e2eImageBuild) string {
-	if len(build.args) >= 2 && build.args[0] == "make" {
-		switch build.args[1] {
-		case "docker-build":
-			return "Dockerfile"
-		case "docker-build-ai-worker":
-			return "workers/ai/Dockerfile"
-		case "docker-build-general-worker":
-			return "workers/general/Dockerfile"
-		case "docker-build-acp-codex-runtime":
-			return "workers/acp/images/codex/Dockerfile"
-		case "docker-build-acp-claude-runtime":
-			return "workers/acp/images/claude/Dockerfile"
-		case "docker-build-acp-copilot-runtime":
-			return "workers/acp/images/copilot/Dockerfile"
-		case "docker-build-acp-opencode-runtime":
-			return "workers/acp/images/opencode/Dockerfile"
-		case "docker-build-workspace-publisher":
-			return "workers/publisher/Dockerfile"
-		}
+func e2eBuildDockerfile(build e2eImageBuild) (string, bool) {
+	args := build.args
+	if len(args) == 3 && args[0] == "make" {
+		dockerfile, ok := map[string]string{
+			"docker-build":                      "Dockerfile",
+			"docker-build-ai-worker":            "workers/ai/Dockerfile",
+			"docker-build-general-worker":       "workers/general/Dockerfile",
+			"docker-build-acp-codex-runtime":    "workers/acp/images/codex/Dockerfile",
+			"docker-build-acp-claude-runtime":   "workers/acp/images/claude/Dockerfile",
+			"docker-build-acp-copilot-runtime":  "workers/acp/images/copilot/Dockerfile",
+			"docker-build-acp-opencode-runtime": "workers/acp/images/opencode/Dockerfile",
+			"docker-build-workspace-publisher":  "workers/publisher/Dockerfile",
+		}[args[1]]
+		return dockerfile, ok
 	}
-	for i := 0; i < len(build.args)-1; i++ {
-		if build.args[i] == "-f" {
-			return build.args[i+1]
-		}
+	if len(args) == 7 && args[0] == "docker" && args[1] == "build" && args[2] == "-t" && args[4] == "-f" && args[6] == "." {
+		return args[5], true
 	}
-	return "Dockerfile"
+	return "", false
 }
 
 func gatewayE2EEnabled() bool {
