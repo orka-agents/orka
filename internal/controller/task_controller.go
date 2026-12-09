@@ -2771,7 +2771,7 @@ func (r *TaskReconciler) handleCompleted(ctx context.Context, task *corev1alpha1
 	}
 
 	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil &&
-		!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) {
+		(!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) || acpTaskHasUnvalidatedSourceIdentity(task)) {
 		ready, readyErr := r.acpTaskDeletionReady(ctx, task)
 		if readyErr != nil {
 			log.Error(readyErr, "failed to verify ACP artifact retirement readiness")
