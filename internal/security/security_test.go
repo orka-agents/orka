@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -329,6 +330,7 @@ func TestBuildValidationResultPromptGuidesPoCExecutionWhenEnabled(t *testing.T) 
 		"validation.poc",
 		"control_command",
 		"even if the language toolchain is not installed in your agent environment",
+		fmt.Sprintf("validation.poc.command and validation.poc.control_command are each at most %d bytes", maxPoCCommandBytes),
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("BuildValidationResultPrompt() missing %q:\n%s", want, got)
