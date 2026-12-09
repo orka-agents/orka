@@ -52,6 +52,9 @@ func RedactExecutionEventResultText(value string) string {
 	if document, ok := redact.JSONDocument(value, RedactExecutionEventText); ok {
 		return document
 	}
+	if scalar, ok := redact.JSONStringScalar(value, RedactExecutionEventText); ok {
+		return scalar
+	}
 	return RedactExecutionEventText(value)
 }
 

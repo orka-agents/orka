@@ -15,6 +15,27 @@ const (
 	jsonContainerProbeBytes = 256
 )
 
+func JSONStringScalar(document string, redactText func(string) string) (string, bool) {
+	trimmed := strings.TrimSpace(document)
+	if len(trimmed) < 2 || trimmed[0] != '"' || !json.Valid([]byte(trimmed)) {
+		return document, false
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
+		return document, false
+	}
+	redacted := redactText(decoded)
+	if redacted == decoded {
+		return document, true
+	}
+	encoded, err := encodeJSONString(redacted)
+	if err != nil {
+		return document, false
+	}
+	start := strings.Index(document, trimmed)
+	return document[:start] + string(encoded) + document[start+len(trimmed):], true
+}
+
 func JSONDocument(document string, redactText func(string) string) (string, bool) {
 	return JSONDocumentWithExactValues(document, redactText, nil)
 }
