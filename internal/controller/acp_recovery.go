@@ -122,14 +122,7 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 }
 
 func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, tasks []corev1alpha1.Task, fence store.ControllerEpochFence) {
-	stale := make([]*corev1alpha1.Task, 0)
-	for i := range tasks {
-		task := &tasks[i]
-		if taskDispatchableByACP(task) && task.Status.Execution != nil && !terminalTaskAwaitsRecordAcknowledgement(task) &&
-			(task.Status.Execution.ControllerEpoch < fence.Epoch || acpTaskHasUnvalidatedSourceIdentity(task)) {
-			stale = append(stale, task.DeepCopy())
-		}
-	}
+	stale := d.staleRecoveryCandidates(tasks, fence, time.Now())
 	if len(stale) == 0 || !d.staleRecoveryMu.TryLock() {
 		return
 	}
@@ -146,7 +139,10 @@ func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, task
 			err := d.recoverStaleCandidate(recoveryCtx, task, fence)
 			cancel()
 			d.unmarkActive(task.UID)
-			if _, held := errors.AsType[*taskStorageRecordHoldError](err); err != nil && !held && !errors.Is(err, context.Canceled) {
+			_, held := errors.AsType[*taskStorageRecordHoldError](err)
+			blocked := err != nil && !held && !errors.Is(err, context.Canceled)
+			d.recordStaleRecoveryAttempt(task.UID, blocked, time.Now())
+			if blocked {
 				logf.FromContext(ctx).Error(err, "ACP Task remains blocked on epoch recovery", "namespace", task.Namespace, "task", task.Name)
 			}
 		}
