@@ -12,6 +12,7 @@ import (
 
 	executionevents "github.com/orka-agents/orka/internal/events"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/redact"
 )
 
 const minRedactedCredentialBytes = 8
@@ -165,6 +166,7 @@ const redactionWhitespace = " \t\n\f\r"
 
 var redactionProbes = []string{
 	"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy'`,
+	`Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\'`,
 }
 
 func patternSafeCut(text string, limit int) int {
@@ -259,6 +261,19 @@ func (r *credentialRedactor) redactText(value string) string {
 		return value
 	}
 	return executionevents.RedactExecutionEventText(r.replace(value))
+}
+
+func (r *credentialRedactor) redactTerminalResult(value string) string {
+	text := r.redactText(value)
+	trimmed := strings.TrimSpace(value)
+	if text == value || trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') ||
+		!json.Valid([]byte(trimmed)) || json.Valid([]byte(strings.TrimSpace(text))) {
+		return text
+	}
+	if document, ok := redact.JSONDocument(r.replace(value), r.redactText); ok {
+		return document
+	}
+	return text
 }
 
 func (r *credentialRedactor) redactToolCall(tool *harnessv2.ToolCallUpdate) {

@@ -99,6 +99,8 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		"token is":             {[]string{"the token is ", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
 		"token is on its line": {[]string{"the token is\n", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
 		"quoted assignment":    {[]string{`password: "my `, `hidden value" done`}, "hidden value"},
+		"escaped assignment":   {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
+		"operator assignment":  {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
 		"bearer header":        {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
 		"cookie line":          {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
 		"assignment":           {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},
@@ -709,5 +711,48 @@ func TestLivePermissionRequestsCarryTheRedactedCallInput(t *testing.T) {
 				t.Fatalf("raw input = %s, want the call's input with the credential redacted", raw)
 			}
 		})
+	}
+}
+
+func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
+	redactor := newCredentialRedactor(testLiveCredential)
+	secret := "correct-horse-battery-staple"
+	source := "pocSecretRaw = `{\"apiVersion\":\"v1\",\"kind\":\"Secret\"}`\nconst token = \"" + secret + "\"\nsession := \"" + testLiveCredential + "\""
+	cases := map[string]map[string]any{
+		"embedded code": {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": source}}},
+		"numeric value": {"schemaVersion": 1, "maxTokens": 4096, "summary": "the token is " + secret},
+		"escaped quote": {"schemaVersion": 1, "password": "ab\"" + secret},
+		"header pair":   {"schemaVersion": 1, "Authorization": "Bearer " + secret},
+		"spaced key":    {"schemaVersion": 1, "my password": secret},
+		"split key":     {"schemaVersion": 1, "lines": []string{"-----BEGIN RSA PRIVATE KEY-----", secret, "-----END RSA PRIVATE KEY-----"}},
+		"cookie line":   {"schemaVersion": 1, "summary": "Set-Cookie: sessionid=" + secret, "next": "kept"},
+	}
+	for name, document := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := redactor.redactTerminalResult(string(raw))
+			if strings.Contains(got, secret) || strings.Contains(got, testLiveCredential) {
+				t.Fatalf("terminal result = %s, want every credential redacted", got)
+			}
+			var decoded struct {
+				SchemaVersion int `json:"schemaVersion"`
+			}
+			if err := json.Unmarshal([]byte(got), &decoded); err != nil || decoded.SchemaVersion != 1 {
+				t.Fatalf("terminal result = %s, want valid JSON with its schema version: %v", got, err)
+			}
+			if text := redactor.redactText(string(raw)); json.Valid([]byte(text)) && got != text {
+				t.Fatalf("terminal result = %s, want the valid text redaction %s", got, text)
+			}
+		})
+	}
+	prose := "Result follows.\n{\"maxTokens\":4096,\"password\":\"" + secret + "\"}"
+	if got := redactor.redactTerminalResult(prose); got != redactor.redactText(prose) {
+		t.Fatalf("terminal prose = %s, want the text redaction", got)
+	}
+	if got := redactor.redactTerminalResult(`{"kind":"result","count":3}`); got != `{"kind":"result","count":3}` {
+		t.Fatalf("clean terminal result = %s, want it unchanged", got)
 	}
 }
