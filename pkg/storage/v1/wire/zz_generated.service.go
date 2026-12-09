@@ -6530,6 +6530,9 @@ func (service *gatewayService) CreateGatewayDelivery(ctx context.Context, wireRe
 		}
 		a0 = &v176
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateGatewayDeliveryRequest.delivery is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateGatewayDelivery, a0); err != nil {
 		return nil, err
 	}
@@ -7465,6 +7468,9 @@ func (service *messagesService) SendMessage(ctx context.Context, wireRequest *st
 		}
 		a0 = &v193
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.SendMessageRequest.msg is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodSendMessage, a0); err != nil {
 		return nil, err
 	}
@@ -7552,6 +7558,9 @@ func (service *monitorsService) CreateActionRecord(ctx context.Context, wireRequ
 		}
 		a0 = &v194
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateActionRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateActionRecord, a0); err != nil {
 		return nil, err
 	}
@@ -7580,6 +7589,9 @@ func (service *monitorsService) CreateCommandEvent(ctx context.Context, wireRequ
 			return nil, requestStatus(err)
 		}
 		a0 = &v195
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateCommandEventRequest.event is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateCommandEvent, a0); err != nil {
 		return nil, err
@@ -7610,6 +7622,9 @@ func (service *monitorsService) CreateGitHubMutationRecord(ctx context.Context, 
 		}
 		a0 = &v196
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateGitHubMutationRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateGitHubMutationRecord, a0); err != nil {
 		return nil, err
 	}
@@ -7638,6 +7653,9 @@ func (service *monitorsService) CreateImplementationJob(ctx context.Context, wir
 			return nil, requestStatus(err)
 		}
 		a0 = &v197
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateImplementationJobRequest.job is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateImplementationJob, a0); err != nil {
 		return nil, err
@@ -7668,6 +7686,9 @@ func (service *monitorsService) CreateMonitorEvent(ctx context.Context, wireRequ
 		}
 		a0 = &v198
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorEventRequest.event is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateMonitorEvent, a0); err != nil {
 		return nil, err
 	}
@@ -7696,6 +7717,9 @@ func (service *monitorsService) CreateMonitorRun(ctx context.Context, wireReques
 			return nil, requestStatus(err)
 		}
 		a0 = &v199
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorRunRequest.run is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateMonitorRun, a0); err != nil {
 		return nil, err
@@ -7726,6 +7750,9 @@ func (service *monitorsService) CreateRepairJob(ctx context.Context, wireRequest
 		}
 		a0 = &v200
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateRepairJobRequest.job is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateRepairJob, a0); err != nil {
 		return nil, err
 	}
@@ -7754,6 +7781,9 @@ func (service *monitorsService) CreateReviewPublishRecord(ctx context.Context, w
 			return nil, requestStatus(err)
 		}
 		a0 = &v201
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateReviewPublishRecordRequest.record is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateReviewPublishRecord, a0); err != nil {
 		return nil, err
@@ -7784,6 +7814,9 @@ func (service *monitorsService) CreateReviewRecord(ctx context.Context, wireRequ
 		}
 		a0 = &v202
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateReviewRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateReviewRecord, a0); err != nil {
 		return nil, err
 	}
@@ -7812,6 +7845,9 @@ func (service *monitorsService) CreateWorkAction(ctx context.Context, wireReques
 			return nil, requestStatus(err)
 		}
 		a0 = &v203
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateWorkActionRequest.action is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateWorkAction, a0); err != nil {
 		return nil, err
@@ -8449,6 +8485,9 @@ func (service *monitorsService) UpdateActionRecord(ctx context.Context, wireRequ
 		}
 		a0 = &v226
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateActionRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodUpdateActionRecord, a0); err != nil {
 		return nil, err
 	}
@@ -8477,6 +8516,9 @@ func (service *monitorsService) UpdateCommandEvent(ctx context.Context, wireRequ
 			return nil, requestStatus(err)
 		}
 		a0 = &v227
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateCommandEventRequest.event is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodUpdateCommandEvent, a0); err != nil {
 		return nil, err
@@ -8507,6 +8549,9 @@ func (service *monitorsService) UpdateGitHubMutationRecord(ctx context.Context, 
 		}
 		a0 = &v228
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateGitHubMutationRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodUpdateGitHubMutationRecord, a0); err != nil {
 		return nil, err
 	}
@@ -8535,6 +8580,9 @@ func (service *monitorsService) UpdateImplementationJob(ctx context.Context, wir
 			return nil, requestStatus(err)
 		}
 		a0 = &v229
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateImplementationJobRequest.job is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodUpdateImplementationJob, a0); err != nil {
 		return nil, err
@@ -8565,6 +8613,9 @@ func (service *monitorsService) UpdateMonitorRun(ctx context.Context, wireReques
 		}
 		a0 = &v230
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateMonitorRunRequest.run is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodUpdateMonitorRun, a0); err != nil {
 		return nil, err
 	}
@@ -8593,6 +8644,9 @@ func (service *monitorsService) UpdateRepairJob(ctx context.Context, wireRequest
 			return nil, requestStatus(err)
 		}
 		a0 = &v231
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateRepairJobRequest.job is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodUpdateRepairJob, a0); err != nil {
 		return nil, err
@@ -8623,6 +8677,9 @@ func (service *monitorsService) UpdateReviewPublishRecord(ctx context.Context, w
 		}
 		a0 = &v232
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateReviewPublishRecordRequest.record is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodUpdateReviewPublishRecord, a0); err != nil {
 		return nil, err
 	}
@@ -8651,6 +8708,9 @@ func (service *monitorsService) UpdateWorkAction(ctx context.Context, wireReques
 			return nil, requestStatus(err)
 		}
 		a0 = &v233
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateWorkActionRequest.action is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodUpdateWorkAction, a0); err != nil {
 		return nil, err
@@ -8681,6 +8741,9 @@ func (service *monitorsService) UpsertMonitorItem(ctx context.Context, wireReque
 		}
 		a0 = &v234
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpsertMonitorItemRequest.item is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodUpsertMonitorItem, a0); err != nil {
 		return nil, err
 	}
@@ -8709,6 +8772,9 @@ func (service *monitorsService) UpsertRepositoryMonitor(ctx context.Context, wir
 			return nil, requestStatus(err)
 		}
 		a0 = &v235
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpsertRepositoryMonitorRequest.monitor is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodUpsertRepositoryMonitor, a0); err != nil {
 		return nil, err

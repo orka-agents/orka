@@ -448,7 +448,8 @@ the observable parts.
   the event (see "Orka policy above the client").
 - **What the wire preserves.** Nil and empty slices and maps are equivalent,
   so a caller must not tell a nil result apart from an empty one. Strings are
-  valid UTF-8 and contain no U+0000. Times are within 0001-01-01 and
+  valid UTF-8, and a request's strings contain no U+0000, though a response
+  can carry one a provider stored (see below). Times are within 0001-01-01 and
   9999-12-31 UTC; the zero `time.Time` means "no time", and a `*time.Time`
   keeps nil apart from a pointer to the zero time.
 - **U+0000.** The wire client refuses a request whose string holds U+0000
@@ -1681,7 +1682,9 @@ carries back the record a pointer parameter of the same name points to, so
 the ID `SendMessage` assigns reaches the caller's `Message`, the defaults
 `CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, and the
 key `UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do
-in process. Each RPC declares its kind (`READ`, `WRITE` or `ADMIN`), which must
+in process. The server refuses a request that omits that record with
+`ErrValidation` before it calls the provider. Each RPC declares its kind
+(`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
 class, an upload a write and a download or list stream a read. Generation fails when a method of a Go interface a service names
@@ -1858,7 +1861,7 @@ artifact-fence cases run only in process.
   that item with the next part of its blob until it is whole. The next item
   starts a new message. Before it reads any item, the client checks every
   declared size against the largest limit of the response's item blobs, and
-  it checks each item's against that item's own limit when the item arrives,
+  it checks each item's declared size against its own limit when it arrives,
   before the rest of its blob: `MaxSealedNativeSessionBytes` for a sealed
   native session's ciphertext and its own blob limit otherwise. It refuses
   one over the limit as `TooLargeError`, and refuses, as `ErrIncompatible`, a
