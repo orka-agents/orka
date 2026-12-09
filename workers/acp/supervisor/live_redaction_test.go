@@ -808,13 +808,36 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 	if err := json.Unmarshal([]byte(scalarGot), &scalarDecoded); err != nil || scalarDecoded != "value: [REDACTED]" {
 		t.Fatalf("scalar terminal result decoded = %q, err=%v", scalarDecoded, err)
 	}
+}
+
+func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 	escapedSecret := `alpha\nomega`
-	escapedScalarGot := newCredentialRedactor(escapedSecret).redactTerminalResult(`"alpha\nomega"`)
+	redactor := newCredentialRedactor(escapedSecret)
+
+	escapedScalarGot := redactor.redactTerminalResult(`"alpha\nomega"`)
 	if strings.Contains(escapedScalarGot, escapedSecret) || !json.Valid([]byte(escapedScalarGot)) {
 		t.Fatalf("escaped scalar terminal result = %s, want valid redacted JSON string", escapedScalarGot)
 	}
 	var escapedScalarDecoded string
 	if err := json.Unmarshal([]byte(escapedScalarGot), &escapedScalarDecoded); err != nil || escapedScalarDecoded != executionevents.ExecutionEventRedactedValue {
 		t.Fatalf("escaped scalar terminal result decoded = %q, err=%v", escapedScalarDecoded, err)
+	}
+
+	escapedObjGot := redactor.redactTerminalResult(`{"text":"alpha\nomega","kept":"ok"}`)
+	if strings.Contains(escapedObjGot, escapedSecret) || !json.Valid([]byte(escapedObjGot)) {
+		t.Fatalf("escaped object terminal result = %s, want valid redacted JSON", escapedObjGot)
+	}
+	var escapedObjDecoded struct {
+		Text string `json:"text"`
+		Kept string `json:"kept"`
+	}
+	if err := json.Unmarshal([]byte(escapedObjGot), &escapedObjDecoded); err != nil ||
+		escapedObjDecoded.Text != executionevents.ExecutionEventRedactedValue || escapedObjDecoded.Kept != "ok" {
+		t.Fatalf("escaped object terminal result decoded = %#v, err=%v", escapedObjDecoded, err)
+	}
+
+	escapedKeyGot := redactor.redactTerminalResult(`{"alpha\nomega":"ok"}`)
+	if strings.Contains(escapedKeyGot, escapedSecret) || !json.Valid([]byte(escapedKeyGot)) {
+		t.Fatalf("escaped key terminal result = %s, want valid redacted JSON", escapedKeyGot)
 	}
 }

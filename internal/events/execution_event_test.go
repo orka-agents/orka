@@ -323,7 +323,9 @@ func TestSanitizeExecutionEventJSONKeepsKeysThatCollideWithARedactedKey(t *testi
 func TestRedactExecutionEventResultTextPreservesFieldsBetweenURLRewriteAndSplitSecret(t *testing.T) {
 	for input, want := range map[string]string{
 		`{"url":"https://example.test/a?x=1","severity":"critical","parts":["the token is ","synthetic-private-value"],"tail":"kept"}`: `{"url":"https://example.test/a","severity":"critical","parts":["the token is ","[REDACTED]"],"tail":"kept"}`,
-		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["https://example.test/a","critical"]}`,
+		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["https://example.test/a","[REDACTED]"]}`,
+		`{"steps":["https://example.test/a?x=1"," critical"]}`:                                                                         `{"steps":["https://example.test/a"," critical"]}`,
+		`{"steps":["https://example.test/a?opaque=first-half","private-tail"]}`:                                                        `{"steps":["https://example.test/a","[REDACTED]"]}`,
 		`{"steps":["https://example.test/a?opaque=","synthetic-private-value"]}`:                                                       `{"steps":["https://example.test/a","[REDACTED]"]}`,
 		`{"steps":["https://example.test/a?opaque=","first","synthetic-private-value"]}`:                                               `{"steps":["https://example.test/a","[REDACTED]","[REDACTED]"]}`,
 		`{"headers":["Authorization: Bear","er synthetic-private-tail"]}`:                                                              `{"headers":["[REDACTED]","[REDACTED]"]}`,

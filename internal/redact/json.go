@@ -52,6 +52,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 	}
 	state := &jsonRedactionState{
 		redactText:     redactText,
+		exactValues:    exactValues,
 		leaves:         leaves,
 		redactedLeaves: redactedLeaves,
 		splitMask:      splitMask,
@@ -66,10 +67,23 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 
 type jsonRedactionState struct {
 	redactText     func(string) string
+	exactValues    []string
 	leaves         []string
 	redactedLeaves []string
 	splitMask      map[int]bool
 	leafIndex      int
+}
+
+func containsAnyExactValue(raw []byte, exactValues []string) bool {
+	if len(exactValues) == 0 {
+		return false
+	}
+	for _, secret := range exactValues {
+		if secret != "" && bytes.Contains(raw, []byte(secret)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) {
@@ -80,23 +94,39 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 		if s.splitMask[idx] {
 			return []byte(`"` + redactedValue + `"`), nil
 		}
+		var out []byte
 		if idx < len(s.redactedLeaves) {
 			if s.redactedLeaves[idx] == s.leaves[idx] {
-				return raw, nil
+				out = raw
+			} else {
+				var err error
+				out, err = encodeJSONString(s.redactedLeaves[idx])
+				if err != nil {
+					return nil, err
+				}
 			}
-			return encodeJSONString(s.redactedLeaves[idx])
+		} else {
+			var value string
+			if idx < len(s.leaves) {
+				value = s.leaves[idx]
+			} else if err := json.Unmarshal(raw, &value); err != nil {
+				return nil, err
+			}
+			redacted := s.redactText(value)
+			if redacted == value {
+				out = raw
+			} else {
+				var err error
+				out, err = encodeJSONString(redacted)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
-		var value string
-		if idx < len(s.leaves) {
-			value = s.leaves[idx]
-		} else if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, err
+		if containsAnyExactValue(out, s.exactValues) {
+			return []byte(`"` + redactedValue + `"`), nil
 		}
-		redacted := s.redactText(value)
-		if redacted == value {
-			return raw, nil
-		}
-		return encodeJSONString(redacted)
+		return out, nil
 	case '{', '[':
 		if depth >= maxJSONDocumentDepth {
 			return []byte(`"` + redactedValue + `"`), nil
@@ -148,7 +178,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 				return nil, errors.New("JSON object key has no opening quote")
 			}
 			key = raw[previous+offset : end]
-			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys, emittedByOriginal, nextSuffix)
+			redactedKey, err := redactJSONObjectKey(key, s.redactText, s.exactValues, seenKeys, emittedByOriginal, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -177,18 +207,29 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues []string, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
 	}
 	if emitted, ok := emittedByOriginal[value]; ok {
-		if emitted == value {
+		if emitted == value && !containsAnyExactValue(raw, exactValues) {
 			return raw, nil
 		}
 		return encodeJSONString(emitted)
 	}
 	redacted := redactText(value)
+	if len(exactValues) > 0 {
+		encodedCheck := raw
+		if redacted != value {
+			if encoded, err := encodeJSONString(redacted); err == nil {
+				encodedCheck = encoded
+			}
+		}
+		if containsAnyExactValue(encodedCheck, exactValues) {
+			redacted = redactedValue
+		}
+	}
 	candidate := redacted
 	if prevOriginal, taken := seen[candidate]; taken && prevOriginal != value {
 		n := max(nextSuffix[redacted], 2)
@@ -214,6 +255,9 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 		return false
 	}
 	if isJSONNonSecretKey(decodedKey, value) {
+		return false
+	}
+	if redactText(decodedKey) != decodedKey {
 		return false
 	}
 	canonicalKey, err := encodeJSONString(decodedKey)
@@ -401,7 +445,7 @@ func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, pemMa
 
 func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
 	openHeader := hasSplitTailHeader(leaves[idx], redactedLeaves[idx])
-	openURL := hasSplitTailURL(leaves[idx])
+	openURL := hasSplitTailURL(leaves[idx], redactedLeaves[idx])
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
 	if !openHeader && !openURL && !openWord {
 		return idx + 1
@@ -410,6 +454,7 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	if openHeader {
 		stopMask = nonExactMask
 	}
+	pendingEscape := openWord && hasTrailingOddBackslashes(leaves[idx])
 	spanEnd := idx + 1
 	for spanEnd < end && !stopMask[spanEnd] {
 		if openWord {
@@ -418,14 +463,14 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 				spanEnd++
 				continue
 			}
-			if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
-				break
-			}
-			if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
+			include, nextPending, done := advanceOpenWordLeaf(leaf, pendingEscape)
+			if include {
 				spanEnd++
+			}
+			pendingEscape = nextPending
+			if done {
 				break
 			}
-			spanEnd++
 			continue
 		}
 		if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
@@ -441,6 +486,57 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	return spanEnd
 }
 
+func hasTrailingOddBackslashes(s string) bool {
+	bs := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		bs++
+	}
+	return bs%2 == 1
+}
+
+func advanceOpenWordLeaf(leaf string, pendingEscape bool) (bool, bool, bool) {
+	i := 0
+	if pendingEscape {
+		if leaf[0] == '\f' {
+			return false, false, true
+		}
+		if leaf[0] == '\r' {
+			if len(leaf) >= 2 && leaf[1] == '\n' {
+				i = 2
+			} else {
+				return false, false, true
+			}
+		} else {
+			i = 1
+		}
+	} else if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
+		return false, false, true
+	}
+	for i < len(leaf) {
+		c := leaf[i]
+		if c == '\\' {
+			if i+1 == len(leaf) {
+				return true, true, false
+			}
+			next := leaf[i+1]
+			if next == '\r' && i+2 < len(leaf) && leaf[i+2] == '\n' {
+				i += 3
+				continue
+			}
+			if next == '\r' || next == '\f' {
+				return true, false, true
+			}
+			i += 2
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '"' || c == '\'' || c == '`' {
+			return true, false, true
+		}
+		i++
+	}
+	return true, false, false
+}
+
 func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int {
 	lastIdx := spanEnd - 1
 	if spanEnd < end && hasTrailingOpenTail(leaves[lastIdx], redactedLeaves[lastIdx]) {
@@ -453,28 +549,29 @@ func hasTrailingOpenTail(leaf, redactedLeaf string) bool {
 	if redactedLeaf == leaf {
 		return matchesToEnd(leaf, sensitiveAssignmentHeadRe)
 	}
-	return hasSplitTailHeader(leaf, redactedLeaf) || hasSplitTailURL(leaf) || hasSplitTailWordSecret(leaf)
+	return hasSplitTailHeader(leaf, redactedLeaf) || hasSplitTailURL(leaf, redactedLeaf) || hasSplitTailWordSecret(leaf)
 }
 
 func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
 	spanEnd := headIdx + 1
+	pendingEscape := false
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if leaf == "" {
 			spanEnd++
 			continue
 		}
-		if spanEnd == headIdx+1 && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
+		if spanEnd == headIdx+1 && !pendingEscape && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
 			return headIdx + 1
 		}
-		if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
-			break
-		}
-		if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
+		include, nextPending, done := advanceOpenWordLeaf(leaf, pendingEscape)
+		if include {
 			spanEnd++
+		}
+		pendingEscape = nextPending
+		if done {
 			break
 		}
-		spanEnd++
 	}
 	return spanEnd
 }
@@ -502,7 +599,7 @@ func hasSplitTailHeader(leaf, redactedLeaf string) bool {
 	return strings.HasSuffix(redactedLastLine, redactedValue)
 }
 
-func hasSplitTailURL(leaf string) bool {
+func hasSplitTailURL(leaf, redactedLeaf string) bool {
 	if leaf == "" {
 		return false
 	}
@@ -514,7 +611,18 @@ func hasSplitTailURL(leaf string) bool {
 	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
 		lastLine = leaf[idx+1:]
 	}
-	return matchesToEnd(lastLine, signedURLQueryRe)
+	if matchesToEnd(lastLine, signedURLQueryRe) {
+		return true
+	}
+	qIdx := strings.LastIndexAny(lastLine, "?#")
+	if qIdx < 0 || redactedLeaf == leaf || hasURLDelimiter(lastLine[qIdx+1:]) {
+		return false
+	}
+	redactedLastLine := redactedLeaf
+	if idx := strings.LastIndexAny(redactedLeaf, "\r\n"); idx >= 0 {
+		redactedLastLine = redactedLeaf[idx+1:]
+	}
+	return len(redactedLastLine) < len(lastLine) && strings.HasPrefix(lastLine, redactedLastLine)
 }
 
 func hasSplitTailWordSecret(leaf string) bool {
@@ -529,7 +637,15 @@ func hasSplitTailWordSecret(leaf string) bool {
 		return true
 	}
 	redacted := redactSensitiveAssignments(lastLine)
-	return redacted != lastLine && strings.HasSuffix(redacted, redactedValue)
+	if redacted != lastLine && strings.HasSuffix(redacted, redactedValue) {
+		return true
+	}
+	if hasTrailingOddBackslashes(lastLine) {
+		trimmed := strings.TrimSuffix(lastLine, `\`)
+		trimmedRedacted := redactSensitiveAssignments(trimmed)
+		return trimmedRedacted != trimmed && strings.HasSuffix(trimmedRedacted, redactedValue)
+	}
+	return false
 }
 
 func matchesToEnd(text string, patterns ...*regexp.Regexp) bool {
