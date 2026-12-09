@@ -504,10 +504,10 @@ func TestPatchVerificationInvalidAttemptsAreDurable(test *testing.T) {
 			evidence.Observation.SetupError = strings.Repeat("x", verification.MaxObservationBytes+1)
 		},
 		"credential output": func(evidence *verification.ExecutionEvidence) {
-			replacePatchVerificationOutput(evidence, "Authorization: Bearer test-placeholder")
+			replacePatchVerificationOutput(evidence, "Authorization: Bearer "+"gh"+"p_"+strings.Repeat("a", 24))
 		},
 		"credential metadata": func(evidence *verification.ExecutionEvidence) {
-			evidence.Observation.SetupError = "Authorization: Bearer test-placeholder"
+			evidence.Observation.SetupError = "Authorization: Bearer " + "gh" + "p_" + strings.Repeat("a", 24)
 		},
 	}
 	for name, mutate := range cases {

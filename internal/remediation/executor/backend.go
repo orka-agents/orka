@@ -76,7 +76,7 @@ func (b *Backend) requestInput(request contract.ExecutionRequest) (pv.Preparatio
 		ParentTaskName: request.ParentTaskName, ParentTaskUID: request.ParentTaskUID, Patch: []byte(request.Patch),
 		Manifest: pv.Manifest{Version: pv.SchemaVersion, Action: request.Action, Problem: request.Problem, ReportDigest: reportDigest,
 			Scope: request.Checks.Scope, Gaps: request.Checks.Gaps, Files: request.Checks.Files, Checks: request.Checks.Checks,
-			DeclaredChanges: request.DeclaredChanges,
+			DeclaredChanges: request.DeclaredChanges, EarlierValidation: request.EarlierValidation,
 			Sources: pv.Sources{Repository: request.Source.Repository,
 				Original: pv.SourceIdentity{Commit: request.Source.Commit, Tree: request.Source.Tree},
 				Paths:    slices.Clone(request.Source.Paths)},

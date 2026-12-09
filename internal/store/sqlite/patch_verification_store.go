@@ -256,12 +256,31 @@ func validateLinkedPatchVerification(ctx context.Context, transaction *sql.Tx, m
 		manifest.Sources.Original != earlier.Manifest.Sources.Original ||
 		manifest.Problem != earlier.Manifest.Problem || !reflect.DeepEqual(manifest.Scope, earlier.Manifest.Scope) ||
 		!reflect.DeepEqual(manifest.Gaps, earlier.Manifest.Gaps) ||
-		!reflect.DeepEqual(manifest.Environment, earlier.Manifest.Environment) ||
+		!sameLinkedValidationEnvironment(manifest.Environment, earlier.Manifest.Environment) ||
 		!reflect.DeepEqual(manifest.Checks, earlier.Manifest.Checks) ||
 		!reflect.DeepEqual(manifest.Files, earlier.Manifest.Files) {
 		return verification.ErrEvidence
 	}
 	return nil
+}
+
+func sameLinkedValidationEnvironment(current, earlier verification.Environment) bool {
+	normalize := func(env verification.Environment) verification.Environment {
+		if len(env.Dependencies) == 0 {
+			return env
+		}
+		deps := make(map[string]string, len(env.Dependencies))
+		for key, value := range env.Dependencies {
+			switch key {
+			case verification.PreparationTaskKey, verification.PreparationUIDKey, verification.PreparationDigestKey:
+			default:
+				deps[key] = value
+			}
+		}
+		env.Dependencies = deps
+		return env
+	}
+	return reflect.DeepEqual(normalize(current), normalize(earlier))
 }
 
 func (storage *Store) getPatchVerificationBlobWrite(ctx context.Context, runID, digest string) ([]byte, error) {

@@ -167,7 +167,7 @@ func validPreparationContract(input PreparationInput) bool {
 		(manifest.Action == VerifyPatch && len(input.Patch) == 0) ||
 		len(input.Patch) > MaxPreparationPatchBytes || !sourceCleanText(string(input.Patch)) ||
 		len(manifest.Files) == 0 || len(manifest.Files) > MaxFrozenFiles ||
-		manifest.EarlierValidation != nil || manifest.ApplicationSourceMetadata != nil ||
+		(manifest.Action == ValidateReport && manifest.EarlierValidation != nil) || manifest.ApplicationSourceMetadata != nil ||
 		(fullCheckout && len(manifest.Sources.Paths) != 0) ||
 		!validProfile ||
 		len(manifest.Environment.Services) != 0 || len(manifest.Environment.Variables) != 0 ||

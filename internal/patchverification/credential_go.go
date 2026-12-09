@@ -11,7 +11,7 @@ import (
 )
 
 func maskGoCredentialReferences(content []byte) []byte {
-	if !bytes.Contains(content, []byte("package ")) || credentialFormats.Match(content) {
+	if !bytes.Contains(content, []byte("package ")) || credentialUnconditional(content) {
 		return content
 	}
 	positions := token.NewFileSet()

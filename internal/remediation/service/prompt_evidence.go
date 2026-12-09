@@ -40,6 +40,7 @@ type promptObservation struct {
 	Skipped         bool   `json:"skipped"`
 	OutputTruncated bool   `json:"outputTruncated"`
 	SetupFailed     bool   `json:"setupFailed"`
+	SetupReason     string `json:"setupReason,omitempty"`
 }
 
 type promptExecution struct {
@@ -104,9 +105,31 @@ func modelExecution(record *pv.Record) *promptExecution {
 			StderrDigest:   observation.StderrDigest, StderrBytes: observation.StderrBytes,
 			TimedOut: observation.TimedOut, Skipped: observation.Skipped, OutputTruncated: observation.OutputTruncated,
 			SetupFailed: observation.SetupError != "",
+			SetupReason: classifySetupReason(observation.SetupError),
 		})
 	}
 	return model
+}
+
+func classifySetupReason(setupError string) string {
+	switch setupError {
+	case "side build command failed or timed out":
+		return "build-failed"
+	case "side build command exited with a non-zero status":
+		return "build-nonzero-exit"
+	case "side build command left descendants running":
+		return "build-descendants"
+	case "check returned an undeclared exit status":
+		return "undeclared-exit-status"
+	case "check returned a skipped exit status":
+		return "skipped-exit-status"
+	case "check did not return a usable supervised exit status":
+		return "unusable-exit-status"
+	case "check left descendants running or their cleanup could not be observed":
+		return "descendants-remaining"
+	default:
+		return ""
+	}
 }
 
 func modelEvidenceBudget(checks []pv.Check) int {

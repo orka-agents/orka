@@ -34,13 +34,9 @@ type promptInventoryEntry struct {
 }
 
 func selectionPrompt(report intake.Report, target source.Target, inventory []source.Entry) string {
-	omitTests := len(inventory) > 1200
 	regular := make([]promptInventoryEntry, 0, len(inventory))
 	for _, entry := range inventory {
 		if entry.Mode == "100644" || entry.Mode == "100755" {
-			if omitTests && (strings.HasPrefix(entry.Path, "tests/") || strings.HasSuffix(entry.Path, "_test.go")) {
-				continue
-			}
 			regular = append(regular, promptInventoryEntry{Path: entry.Path, Size: entry.Size})
 		}
 	}
@@ -67,62 +63,22 @@ func compactSelectionInventory(report intake.Report, entries []promptInventoryEn
 	if budgetBytes <= 0 || len(entries) == 0 {
 		return nil
 	}
-	var textBuilder strings.Builder
-	textBuilder.WriteString(strings.ToLower(report.Title))
-	for _, sec := range report.Sections {
-		textBuilder.WriteByte('\n')
-		textBuilder.WriteString(strings.ToLower(sec.Text))
-	}
-	reportText := textBuilder.String()
-	tokenSet := map[string]struct{}{}
-	for _, field := range strings.FieldsFunc(reportText, func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.'
-	}) {
-		trimmed := strings.Trim(field, ".-_")
-		if len(trimmed) >= 4 {
-			tokenSet[trimmed] = struct{}{}
-		}
-	}
+	reportText, tokenSet := buildSelectionReportTokens(report)
 	type scoredEntry struct {
 		index int
 		score int
 		entry promptInventoryEntry
 		cost  int
 	}
-	bulkPrefixes := []string{"artifacthub/", "website/", "docs/", "charts/", "deploy/", "manifest_staging/", ".github/"}
 	scored := make([]scoredEntry, len(entries))
 	for idx, entry := range entries {
-		lowerPath := strings.ToLower(entry.Path)
-		score := 0
-		if strings.Contains(reportText, lowerPath) {
-			score += 1000
-		}
-		dir := strings.ToLower(path.Dir(entry.Path))
-		if dir != "." && len(dir) >= 4 && strings.Contains(reportText, dir) {
-			score += 500
-		}
-		base := strings.ToLower(path.Base(entry.Path))
-		if len(base) >= 4 && strings.Contains(reportText, base) {
-			score += 250
-		}
-		for seg := range strings.SplitSeq(lowerPath, "/") {
-			if _, ok := tokenSet[seg]; ok {
-				score += 60
-			}
-		}
-		if !strings.Contains(entry.Path, "/") {
-			score += 30
-		}
-		if score == 0 {
-			for _, prefix := range bulkPrefixes {
-				if strings.HasPrefix(lowerPath, prefix) {
-					score -= 200
-					break
-				}
-			}
-		}
 		encoded, _ := json.Marshal(entry)
-		scored[idx] = scoredEntry{index: idx, score: score, entry: entry, cost: len(encoded) + 1}
+		scored[idx] = scoredEntry{
+			index: idx,
+			score: scoreSelectionInventoryEntry(entry.Path, reportText, tokenSet),
+			entry: entry,
+			cost:  len(encoded) + 1,
+		}
 	}
 	slices.SortFunc(scored, func(a, b scoredEntry) int {
 		if c := cmp.Compare(b.score, a.score); c != 0 {
@@ -149,18 +105,79 @@ func compactSelectionInventory(report intake.Report, entries []promptInventoryEn
 	return out
 }
 
+func buildSelectionReportTokens(report intake.Report) (string, map[string]struct{}) {
+	var textBuilder strings.Builder
+	textBuilder.WriteString(strings.ToLower(report.Title))
+	for _, sec := range report.Sections {
+		textBuilder.WriteByte('\n')
+		textBuilder.WriteString(strings.ToLower(sec.Text))
+	}
+	reportText := textBuilder.String()
+	tokenSet := map[string]struct{}{}
+	for _, field := range strings.FieldsFunc(reportText, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' && r != '.'
+	}) {
+		trimmed := strings.Trim(field, ".-_")
+		if len(trimmed) >= 4 {
+			tokenSet[trimmed] = struct{}{}
+		}
+	}
+	return reportText, tokenSet
+}
+
+func scoreSelectionInventoryEntry(entryPath, reportText string, tokenSet map[string]struct{}) int {
+	lowerPath := strings.ToLower(entryPath)
+	score := 0
+	if strings.Contains(reportText, lowerPath) {
+		score += 1000
+	}
+	dir := strings.ToLower(path.Dir(entryPath))
+	if dir != "." && len(dir) >= 4 && strings.Contains(reportText, dir) {
+		score += 500
+	}
+	base := strings.ToLower(path.Base(entryPath))
+	if len(base) >= 4 && strings.Contains(reportText, base) {
+		score += 250
+	}
+	if stem, isGoTest := strings.CutSuffix(base, "_test.go"); isGoTest && len(stem) >= 4 && strings.Contains(reportText, stem) {
+		score += 200
+	}
+	for seg := range strings.SplitSeq(lowerPath, "/") {
+		if _, ok := tokenSet[seg]; ok {
+			score += 60
+		}
+	}
+	if !strings.Contains(entryPath, "/") {
+		score += 30
+	}
+	if score != 0 {
+		return score
+	}
+	for _, prefix := range []string{"artifacthub/", "website/", "docs/", "charts/", "deploy/", "manifest_staging/", ".github/"} {
+		if strings.HasPrefix(lowerPath, prefix) {
+			return -200
+		}
+	}
+	if strings.HasSuffix(lowerPath, "_test.go") || strings.HasPrefix(lowerPath, "tests/") {
+		return -50
+	}
+	return 0
+}
+
 func checksPrompt(report intake.Report, packet source.Packet) string {
 	return prompt(ChecksMarker,
 		"Propose independently observable checks for the report and normal behavior on this exact source. "+
 			"The complete pinned repository checkout (including all packages, vendor trees, templates, and tests) is mounted read-only at /src inside the confined execution Pod; checks are mounted at /checks; shared read-only build artifacts are at /work/shared; and the actual cwd is private writable /work/<roleUID>, not the source root (HOME and TMPDIR are private scratch directories). "+
 			"Prefer direct CLI or compiled-test command checks (\"http\" omitted): return {\"scope\":[\"...\"],\"gaps\":[],\"requirements\":[{\"kind\":\"process\",\"name\":\"python3\",\"description\":\"...\"}],\"buildCommand\":[\"/checks/build.sh\"],\"buildTimeoutSeconds\":180,\"files\":[{\"path\":\"build.sh\",\"content\":\"...\",\"executable\":true},{\"path\":\"run.sh\",\"content\":\"...\",\"executable\":true}],\"checks\":[{\"id\":\"...\",\"kind\":\"reproduction or normal\",\"command\":[\"/checks/run.sh\",\"case\"],\"healthy\":{\"exitCode\":0,\"stdout\":\"PASS\\n\"},\"failure\":{\"exitCode\":1,\"stdout\":\"FAIL\\n\"},\"timeoutSeconds\":30}],\"services\":[]}. "+
-			"For Go repositories, compile the target package test binary once in buildCommand into /work/shared (using -mod=vendor when vendor/ exists, and -overlay=$TMPDIR/overlay.json mapping /src/<pkg>/orka_check_test.go to /checks/<test>.go and unrelated /src/<pkg>/*_test.go files to \"\" when unrelated package test init() functions start listeners under offline seccomp; exit 125 on unexpected setup errors) and invoke that compiled binary in each check command; for policy templates (such as Gatekeeper ConstraintTemplates), invoke the installed CLI (such as gator verify or gator test) directly in command checks. "+
+			"Every check command[0] (and buildCommand[0] when used) MUST be a frozen executable wrapper script under /checks/ (for example [\"/checks/run.sh\",\"case\"]), never a bare tool binary such as gator or go. "+
+			"For Go repositories, compile the target package test binary or multiple package test binaries once in buildCommand into /work/shared/<pkg>.test (using -mod=vendor when vendor/ exists, and -overlay=$TMPDIR/overlay.json mapping /src/<pkg>/orka_check_test.go to /checks/<test>.go and unrelated /src/<pkg>/*_test.go files to \"\" when needed; exit 125 on unexpected setup errors) and invoke /work/shared/<pkg>.test from /checks/run.sh; buildCommand runs offline (AF_UNIX-only), whereas command checks run inside a NetworkPolicy-isolated Pod with loopback (127.0.0.1 / ::1) enabled so httptest.NewServer/NewTLSServer and pre-installed KUBEBUILDER_ASSETS envtest harnesses work inside compiled test binaries. "+
+			"For policy templates (such as Gatekeeper ConstraintTemplates), invoke gator test or gator verify inside a /checks/run.sh wrapper script against /src/... "+
 			"Protected loopback HTTP checks (\"command\":[], \"http\":{\"version\":1,\"serverCommand\":[\"/checks/server.py\"],\"path\":\"/...\"}) are also supported when testing an HTTP server on pre-opened ORKA_LISTEN_FD=3 (in Python use socket.socket(fileno=3), never socket.fromfd: socket.fromfd and Go net.FileListener duplicate the descriptor and the duplicate cannot accept connections; the server must handle SIGTERM, stop and close cleanly, and exit 0 within 2 seconds); do not mix HTTP and command checks in one proposal. "+
 			"At least one reproduction AND one normal check are required, with distinct bounded healthy and failure exitCode/stdout expectations (<32 KiB, exitCode 0..124). "+
 			"NEVER inspect source text at /src with grep, rg, awk, sed, regexes, or static token scanners as a substitute for executing the compiled code, test binary, or policy CLI; static source-text checks are rejected. "+
 			"Check IDs and requirement names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$, with no spaces or slashes. Use unique short requirement names; put explanations in description (at most 4096 bytes), not name. "+
-			"If the reported behavior requires a live cluster, authorization checks, or external services, declare the actual missing requirements; do not substitute a source-only harness for that behavior. "+
-			"All outputs and check files are screened by a strict regex credential scanner that rejects any identifier, struct field, or map key ending in password, api_key, apikey, access_token, refresh_token, client_secret, or authorization assigned a non-empty literal value. Use neutral synthetic key names such as \"canary_item\" or \"test_entry\" and never assign non-empty literals to fields or map keys named *Password, *Token, *Secret, or *Key. "+
+			"If the reported behavior requires a live external cluster or external cloud services beyond local loopback/envtest, declare the actual missing requirements; do not substitute a source-only harness for that behavior. "+
+			"Never embed PEM private keys, cloud/API tokens (ghp_, sk-, AKIA, JWTs), or high-entropy secret strings in check files or outputs; use short low-entropy synthetic placeholders such as \"test-password\" or \"test-token\" when testing credential parsers or headers. "+
 			"Check entrypoints and buildCommand scripts need a shebang. The tool image supports only installed tools, no network downloads. "+
 			"Do not read outcome labels, synthesize runner reports, change source, access credentials, or require external services. "+
 			"If the environment is unsupported, declare the actual requirement rather than inventing a passing check.",
@@ -205,8 +222,8 @@ func generationPrompt(report intake.Report, packet source.Packet, record *pv.Rec
 }
 
 func verificationPrompt(report intake.Report, packet source.Packet, patch string, record *pv.Record, revised bool) string {
-	revision := "If the checks are inadequate, you may return \"revisedChecks\" in the same schema as the check proposal, with approved=false (following the same FD 3, SIGTERM, and /src rules). " +
-		"Preserve every existing scope item, gap, check ID and check kind; add coverage or repair probes without narrowing the report. " +
+	revision := "If the checks are inadequate, you may return \"revisedChecks\" in the same schema as the check proposal, with approved=false (following the same /checks/ wrapper, FD 3, SIGTERM, and /src rules). " +
+		"Keep every existing scope item, gap, frozen check file (exact path, content, and executable flag), and existing check definition (id, kind, command, stdin, http, healthy, and failure) unchanged; append new checks and new frozen files only without weakening baseline checks. " +
 		"Both original and candidate will run again with those exact checks. Only one check revision is supported; the candidate never changes."
 	if revised {
 		revision = "The check-revision budget is exhausted. Do not return revisedChecks; approve or reject based on the retained evidence."

@@ -324,7 +324,8 @@ func manifestMatchesRequest(manifest *pv.Manifest, request contract.ExecutionReq
 		slices.Equal(manifest.Environment.BuildCommand, request.Checks.BuildCommand) &&
 		manifest.Environment.BuildTimeoutSeconds == request.Checks.BuildTimeoutSeconds &&
 		manifest.Environment.Dependencies[contract.EvidenceScopeKey] == string(request.EvidenceScope) &&
-		jsonEqual(manifest.DeclaredChanges, request.DeclaredChanges)
+		jsonEqual(manifest.DeclaredChanges, request.DeclaredChanges) &&
+		jsonEqual(manifest.EarlierValidation, request.EarlierValidation)
 }
 
 func originalReady(record *pv.Record) bool {
@@ -336,4 +337,18 @@ func originalReady(record *pv.Record) bool {
 		observations = append(observations, evidence.Observation)
 	}
 	return pv.OriginalReady(record.Manifest, record.Binding, observations)
+}
+
+func originalNotReproduced(record *pv.Record) bool {
+	if record == nil {
+		return false
+	}
+	if record.Assessment.Conclusion == pv.NotReproduced {
+		return true
+	}
+	observations := make([]pv.Observation, 0, len(record.Evidence))
+	for _, evidence := range record.Evidence {
+		observations = append(observations, evidence.Observation)
+	}
+	return pv.EvaluateOriginal(record.Manifest, record.Binding, observations).Conclusion == pv.NotReproduced
 }

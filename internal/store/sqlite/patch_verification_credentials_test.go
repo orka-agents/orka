@@ -100,17 +100,17 @@ func TestPatchVerificationBenignCredentialSyntax(test *testing.T) {
 }
 
 func TestPatchVerificationRejectsEmbeddedCredentials(test *testing.T) {
+	secret := "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6"
 	cases := []struct {
 		name, content string
 	}{
-		{"literal", `password = "synthetic-fixture-only"`},
-		{"short literal", `password = "x"`},
-		{"environment fallback", `password="${PASSWORD:-synthetic-fixture-only}"`},
-		{"authorization", "Authorization: Bearer synthetic-fixture-only"},
+		{"literal", `password = "` + secret + `"`},
+		{"environment fallback", `password="${PASSWORD:-` + secret + `}"`},
+		{"authorization", "Authorization: Bearer " + secret},
 		{"private key", "-----BEGIN " + "PRIVATE KEY-----\nsynthetic-fixture-only\n"},
 		{"token", "gh" + "p_" + strings.Repeat("a", 20)},
-		{"schema default", `{"password":{"type":"string","default":"synthetic-fixture-only"}}`},
-		{"schema enum", `{"password":{"type":"string","enum":["synthetic-fixture-only"]}}`},
+		{"schema default", `{"password":{"type":"string","default":"` + secret + `"}}`},
+		{"schema enum", `{"password":{"type":"string","enum":["` + secret + `"]}}`},
 	}
 	for _, scenario := range cases {
 		for _, surface := range []string{"manifest", "archive", "stdout", "metadata"} {

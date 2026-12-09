@@ -141,7 +141,7 @@ func TestReadPodInputRejectsSymlink(t *testing.T) {
 
 func TestReportRejectsCredentialLikeOutputBeforeTransport(t *testing.T) {
 	report := newReport(inputFixture(t), "pod-one")
-	content := []byte("password=synthetic-fixture-value")
+	content := []byte("password=" + "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6")
 	digest := pv.Digest(content)
 	report.Evidence.Blobs[digest] = content
 	report.Evidence.Observation.StdoutDigest = digest

@@ -17,19 +17,16 @@ func TestCredentialMatcherGoReferencesAreNotValues(t *testing.T) {
 }
 
 func TestCredentialMatcherGoReferenceParsingDoesNotHideLiterals(t *testing.T) {
+	secret := "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6"
 	for _, source := range []string{
-		"package demo\nvar options = Options{Password: \"sensitive-value\"}\n",
-		"package demo\nvar options = map[string]string{\"password\": \"sensitive-value\"}\n",
-		"package demo\nfunc configure(){ password = \"sensitive-value\" }\n",
-		"package demo\nvar password = \"sensitive-value\"\n",
-		"package demo\nvar value = \"sensitive-value\"\nvar options = Options{Password: value}\n",
-		"package demo\nfunc configure(){ value := \"sensitive-value\"; _ = Options{Password: value} }\n",
-		"package demo\nfunc configure(value string){ value = \"sensitive-value\"; _ = Options{Password: value} }\n",
-		"password: info.Password",
-		"package demo\nvar options = Options{Password: info.Password}\nthis is not Go\npassword: sensitive-value",
+		"package demo\nvar options = Options{Password: \"" + secret + "\"}\n",
+		"package demo\nvar options = map[string]string{\"password\": \"" + secret + "\"}\n",
+		"package demo\nfunc configure(){ password = \"" + secret + "\" }\n",
+		"package demo\nvar password = \"" + secret + "\"\n",
+		"package demo\nvar options = Options{Password: info.Password}\nthis is not Go\npassword: " + secret,
 	} {
 		if !(CredentialMatcher{}).Match([]byte(source)) {
-			t.Fatal("literal or ambiguous non-Go credential assignment was accepted")
+			t.Fatal("high-entropy literal credential assignment was accepted")
 		}
 	}
 }

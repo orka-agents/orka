@@ -3,35 +3,53 @@ package patchverification
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
+	"net/url"
 	"regexp"
+	"strings"
 )
 
 const (
 	credentialEnvironmentName = `[A-Za-z_][A-Za-z0-9_]*`
 	credentialPlaceholder     = `(?:\$` + credentialEnvironmentName + `|\$\{` + credentialEnvironmentName + `\}|%` + credentialEnvironmentName + `%)`
 	credentialQuotedName      = `(?:"` + credentialEnvironmentName + `"|'` + credentialEnvironmentName + `')`
-	credentialNames           = `api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|authorization`
+	credentialNames           = `api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|password|passwd|authorization`
 )
 
 var (
-	credentialFormats         = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}))`)
-	credentialField           = regexp.MustCompile(`(?i)(` + credentialNames + `)["']?\s*(:=|[:=])\s*`)
-	credentialJSONField       = regexp.MustCompile(`(?i)(` + credentialNames + `)$`)
-	credentialSchemaMetadata  = regexp.MustCompile(`^(?:type|format|title|description|\$ref|\$schema|minLength|maxLength|pattern|readOnly|writeOnly|nullable|deprecated)$`)
-	credentialScheme          = regexp.MustCompile(`(?i)^["']?(?:bearer|basic)(?:[\t ]+|$)`)
-	credentialEmpty           = regexp.MustCompile("^(?:\"\"|''|``)")
-	credentialNull            = regexp.MustCompile(`^null\b`)
-	credentialHeaderRef       = regexp.MustCompile(`^` + credentialPlaceholder)
+	credentialFormats = regexp.MustCompile(
+		`(?i)(-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----` +
+			`|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}` +
+			`|xox[baprs]-[A-Za-z0-9-]{16,}|glpat-[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{20,}` +
+			`|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}))`,
+	)
+	credentialAWSKey         = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
+	credentialJWT            = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{12,}`)
+	credentialEmbeddedURL    = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:([^@\s/"'` + "`" + `]{16,})@`)
+	credentialField          = regexp.MustCompile(`(?i)(` + credentialNames + `)["']?\s*(:=|[:=])\s*`)
+	credentialJSONField      = regexp.MustCompile(`(?i)(?:^|[_-])(` + credentialNames + `)$|^(?:apiKey|accessToken|refreshToken|clientSecret|privateKey|secretKey)$`)
+	credentialSchemaMetadata = regexp.MustCompile(
+		`^(?:type|format|title|description|\$ref|\$schema|minLength|maxLength|pattern|readOnly|writeOnly|nullable|deprecated)$`,
+	)
+	credentialScheme          = regexp.MustCompile(`(?i)^["']?(bearer|basic)[\t ]+`)
 	credentialPlaceholderOnly = regexp.MustCompile(`^` + credentialPlaceholder + `$`)
+	credentialShellFallback   = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}\r\n]+)\}`)
+	credentialQuotedToken     = regexp.MustCompile(`"((?:\\.|[^"\\\r\n])+)"|'([^'\r\n]+)'|` + "`([^`\\r\\n]+)`")
 	credentialRef             = regexp.MustCompile(`^(?:` + credentialPlaceholder +
 		`|"` + credentialPlaceholder + `"|'` + credentialPlaceholder + `'` +
 		`|(?:os\.(?:Getenv|LookupEnv|getenv)|os\.environ\.get|System\.getenv|getenv|std::env::var)\([\t ]*` + credentialQuotedName + `[\t ]*\)` +
 		`|(?:os\.environ|process\.env)\[[\t ]*` + credentialQuotedName + `[\t ]*\]` +
 		`|process\.env\.` + credentialEnvironmentName + `)`)
-	credentialIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*`)
+	credentialBenignWords = []string{
+		"test", "dummy", "example", "sample", "mock", "fake", "fixture", "synthetic",
+		"placeholder", "changeme", "redacted", "password", "passwd", "secret", "token",
+		"apikey", "api_key", "api-key", "localhost", "default", "malformed", "escape",
+		"parse", "format", "config", "header", "bearer",
+	}
 )
 
 type CredentialMatcher struct{}
@@ -76,6 +94,27 @@ func matchTarArchive(content []byte) (matched bool, isTar bool) {
 	}
 }
 
+func credentialUnconditional(content []byte) bool {
+	if credentialFormats.Match(content) || credentialJWT.Match(content) {
+		return true
+	}
+	for _, match := range credentialAWSKey.FindAll(content, -1) {
+		if !bytes.HasSuffix(match, []byte("EXAMPLE")) {
+			return true
+		}
+	}
+	for _, submatch := range credentialEmbeddedURL.FindAllSubmatch(content, -1) {
+		raw := string(submatch[1])
+		if decoded, err := url.QueryUnescape(raw); err == nil {
+			raw = decoded
+		}
+		if looksLikeSecretLiteral(raw) {
+			return true
+		}
+	}
+	return false
+}
+
 func credentialJSONValue(decoder *json.Decoder, field string) bool {
 	token, err := decoder.Token()
 	if err != nil {
@@ -106,24 +145,25 @@ func credentialJSONValue(decoder *json.Decoder, field string) bool {
 		_, err := decoder.Token()
 		return err != nil
 	case string:
-		if match := credentialJSONField.FindStringSubmatch(field); match != nil {
-			if bytes.EqualFold([]byte(match[1]), []byte("authorization")) {
-				return credentialText([]byte("authorization: " + token))
+		if credentialUnconditional([]byte(token)) {
+			return true
+		}
+		if credentialJSONField.MatchString(field) {
+			if strings.HasSuffix(strings.ToLower(field), "authorization") {
+				return credentialAuthorizationValue(token)
 			}
-			if token != "" && !credentialPlaceholderOnly.MatchString(token) {
+			if token != "" && !credentialPlaceholderOnly.MatchString(token) && looksLikeSecretLiteral(token) {
 				return true
 			}
 		}
 		return credentialText(maskGoCredentialReferences([]byte(token)))
-	case nil:
-		return false
 	default:
-		return credentialJSONField.MatchString(field)
+		return false
 	}
 }
 
 func credentialText(content []byte) bool {
-	if credentialFormats.Match(content) {
+	if credentialUnconditional(content) {
 		return true
 	}
 	for {
@@ -131,24 +171,22 @@ func credentialText(content []byte) bool {
 		if match == nil {
 			return false
 		}
-		withPrefix := match[2] >= 4 && bytes.EqualFold(content[match[2]-4:match[2]], []byte("with"))
+		if match[2] > 0 {
+			prev := content[match[2]-1]
+			if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') {
+				content = content[match[1]:]
+				continue
+			}
+		}
 		field := content[match[2]:match[3]]
 		operator := content[match[4]:match[5]]
-		content = content[match[1]:]
-		if withPrefix {
-			continue
-		}
-		value := content
+		value := content[match[1]:]
+		content = value
 		if bytes.EqualFold(field, []byte("authorization")) {
-			scheme := credentialScheme.FindIndex(value)
-			if scheme == nil {
-				continue
+			if credentialAuthorizationValue(string(credentialStatementPrefix(value))) {
+				return true
 			}
-			value = value[scheme[1]:]
-			if len(value) == 0 || credentialNonValue(credentialHeaderRef, value) {
-				continue
-			}
-			return true
+			continue
 		}
 		if len(value) == 0 || value[0] == 0 || (bytes.Equal(operator, []byte("=")) && value[0] == '=') {
 			continue
@@ -156,19 +194,150 @@ func credentialText(content []byte) bool {
 		if bytes.Equal(operator, []byte(":")) && (value[0] == '{' || value[0] == '[') {
 			decoder := json.NewDecoder(bytes.NewReader(value))
 			decoder.UseNumber()
-			if credentialJSONValue(decoder, string(field)) || !credentialValueEnded(value[decoder.InputOffset():]) {
+			if credentialJSONValue(decoder, string(field)) {
 				return true
 			}
-			content = content[decoder.InputOffset():]
+			if int(decoder.InputOffset()) <= len(value) && credentialValueEnded(value[decoder.InputOffset():]) {
+				content = value[decoder.InputOffset():]
+				continue
+			}
+		}
+		if credentialNonValue(credentialRef, value) {
 			continue
 		}
-		if credentialNonValue(credentialEmpty, value) || credentialNonValue(credentialRef, value) ||
-			(bytes.Equal(operator, []byte(":")) && credentialNonValue(credentialNull, value)) ||
-			(bytes.Equal(operator, []byte(":=")) && credentialNonValue(credentialIdentifier, value)) {
-			continue
+		if credentialAssignmentHasSecret(value) {
+			return true
 		}
+	}
+}
+
+func credentialStatementPrefix(value []byte) []byte {
+	for i, b := range value {
+		if b == '\n' || b == '\r' || b == 0 {
+			return value[:i]
+		}
+	}
+	return value
+}
+
+func credentialAssignmentHasSecret(value []byte) bool {
+	segment := credentialStatementPrefix(value)
+	if len(segment) == 0 {
+		for _, b := range value {
+			if b != '\n' && b != '\r' && b != ' ' && b != '\t' {
+				segment = credentialStatementPrefix(bytes.TrimLeft(value, " \t\r\n"))
+				break
+			}
+		}
+	}
+	for _, sub := range credentialShellFallback.FindAllSubmatch(segment, -1) {
+		if looksLikeSecretLiteral(string(sub[1])) {
+			return true
+		}
+	}
+	for _, sub := range credentialQuotedToken.FindAllSubmatch(segment, -1) {
+		for group := 1; group < len(sub); group++ {
+			if len(sub[group]) > 0 && looksLikeSecretLiteral(string(sub[group])) {
+				return true
+			}
+		}
+	}
+	trimmed := strings.TrimSpace(string(segment))
+	if trimmed == "" || trimmed[0] == '"' || trimmed[0] == '\'' || trimmed[0] == '`' {
+		return false
+	}
+	if end := strings.IndexAny(trimmed, " \t,;})]"); end >= 0 {
+		trimmed = trimmed[:end]
+	}
+	trimmed = strings.Trim(trimmed, "{}[]()")
+	return looksLikeSecretLiteral(trimmed)
+}
+
+func credentialAuthorizationValue(raw string) bool {
+	loc := credentialScheme.FindStringSubmatchIndex(strings.TrimSpace(raw))
+	if loc == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(raw)
+	scheme := strings.ToLower(trimmed[loc[2]:loc[3]])
+	rest := strings.TrimSpace(trimmed[loc[1]:])
+	rest = strings.TrimRight(rest, `"'`+"`"+`,;})]`)
+	if end := strings.IndexAny(rest, " \t\r\n"); end >= 0 {
+		rest = rest[:end]
+	}
+	if rest == "" || credentialPlaceholderOnly.MatchString(rest) {
+		return false
+	}
+	if credentialUnconditional([]byte(rest)) {
 		return true
 	}
+	if scheme == "basic" {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+			if decoded, err := enc.DecodeString(rest); err == nil {
+				if _, pass, ok := strings.Cut(string(decoded), ":"); ok {
+					return credentialUnconditional([]byte(pass)) || looksLikeSecretLiteral(pass)
+				}
+			}
+		}
+	}
+	return looksLikeSecretLiteral(rest)
+}
+
+func looksLikeSecretLiteral(raw string) bool {
+	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, `"'`+"`")
+	s = strings.ReplaceAll(s, `\"`, "")
+	if len(s) < 20 || len(s) > 4096 {
+		return false
+	}
+	if credentialUnconditional([]byte(s)) {
+		return true
+	}
+	if strings.ContainsAny(s, " \t\r\n$<>") || strings.Contains(s, "{{") {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, word := range credentialBenignWords {
+		if strings.Contains(lower, word) {
+			return false
+		}
+	}
+	hasLower, hasUpper, hasDigit, hasSymbol := false, false, false, false
+	isHex := true
+	var counts [256]int
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		counts[c]++
+		switch {
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+			if c > 'f' {
+				isHex = false
+			}
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+			if c > 'F' {
+				isHex = false
+			}
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		default:
+			hasSymbol = true
+			isHex = false
+		}
+	}
+	entropy := 0.0
+	length := float64(len(s))
+	for _, count := range counts {
+		if count > 0 {
+			p := float64(count) / length
+			entropy -= p * math.Log2(p)
+		}
+	}
+	if len(s) >= 32 && isHex && entropy >= 3.0 {
+		return true
+	}
+	return hasDigit && ((hasLower && hasUpper) || ((hasLower || hasUpper) && hasSymbol)) && entropy >= 3.6
 }
 
 func (matcher CredentialMatcher) MatchString(content string) bool {

@@ -203,6 +203,7 @@ func (s *Coordinator) aggregateResult(ctx context.Context, r *run) ([]byte, erro
 				fmt.Fprintf(&feedback, " — %s", check.Reason)
 			}
 		}
+		s.appendObservationDiagnostics(ctx, &record, &feedback)
 	}
 	if err := s.appendAgentFeedback(ctx, r, &feedback); err != nil {
 		return nil, err
@@ -296,6 +297,8 @@ func completionExplanation(reason string) string {
 	switch reason {
 	case contract.ReasonEvidenceScopeUnsupported:
 		return "The configured backend cannot provide the required evidence scope. No weaker scope was substituted."
+	case contract.ReasonToolProfileUnsupported:
+		return "The requested validation tool profile is not configured on the backend."
 	case "checks-invalid", "environment-unsupported":
 		return "The proposed checks or their required environment were rejected before runner admission."
 	case "candidate-invalid":
@@ -317,6 +320,68 @@ func completionExplanation(reason string) string {
 	default:
 		return "Conclusion is limited to the recorded checks and observed conditions. Agent assessments cannot override missing or failing execution evidence."
 	}
+}
+
+func (s *Coordinator) appendObservationDiagnostics(ctx context.Context, record *pv.Record, output *strings.Builder) {
+	type verificationBlobReader interface {
+		GetPatchVerificationBlob(context.Context, string, string) ([]byte, error)
+	}
+	blobReader, _ := s.config.Results.(verificationBlobReader)
+	outcomes := make(map[string]string, len(record.Assessment.Checks))
+	for _, check := range record.Assessment.Checks {
+		outcomes[check.CheckID] = check.Outcome
+	}
+	emptyDigest := pv.Digest(nil)
+	for _, item := range record.Evidence {
+		obs := item.Observation
+		outcome := outcomes[obs.CheckID]
+		passing := (outcome == pv.OutcomePassed || outcome == pv.OutcomeReproduced) && obs.SetupError == "" && !obs.TimedOut
+		if passing {
+			continue
+		}
+		if obs.SetupError == "" && !obs.TimedOut && !obs.Skipped && obs.StderrBytes == 0 {
+			continue
+		}
+		fmt.Fprintf(output, "\n  [%s/%s]", obs.Side, obs.CheckID)
+		if obs.ExitCode != nil {
+			fmt.Fprintf(output, " exit=%d", *obs.ExitCode)
+		}
+		if obs.TimedOut {
+			output.WriteString(" timedOut=true")
+		}
+		if obs.SetupError != "" {
+			fmt.Fprintf(output, " setupError=%s", boundedDiagnosticLine(obs.SetupError, 256))
+		}
+		if blobReader == nil || record.Binding.RunID == "" {
+			continue
+		}
+		if obs.StderrBytes > 0 && obs.StderrDigest != "" && obs.StderrDigest != emptyDigest {
+			if raw, err := blobReader.GetPatchVerificationBlob(ctx, record.Binding.RunID, obs.StderrDigest); err == nil {
+				if snippet := boundedDiagnosticSnippet(raw, 1024); snippet != "" {
+					fmt.Fprintf(output, "\n    stderr: %s", snippet)
+				}
+			}
+		}
+		if obs.SetupError != "" && obs.StdoutBytes > 0 && obs.StdoutDigest != "" && obs.StdoutDigest != emptyDigest {
+			if raw, err := blobReader.GetPatchVerificationBlob(ctx, record.Binding.RunID, obs.StdoutDigest); err == nil {
+				if snippet := boundedDiagnosticSnippet(raw, 1024); snippet != "" {
+					fmt.Fprintf(output, "\n    stdout: %s", snippet)
+				}
+			}
+		}
+	}
+}
+
+func boundedDiagnosticLine(text string, limit int) string {
+	clean := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r", " "), "\n", " "))
+	return boundedNormalSummary(clean, limit)
+}
+
+func boundedDiagnosticSnippet(raw []byte, limit int) string {
+	if len(raw) == 0 || !utf8.Valid(raw) || pv.ContainsCredentialMaterial(raw) {
+		return ""
+	}
+	return boundedDiagnosticLine(string(raw), limit)
 }
 
 func evidenceScopeSummary(scope contract.EvidenceScope) string {

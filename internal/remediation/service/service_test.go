@@ -288,7 +288,8 @@ func executionRecord(t *testing.T, request contract.ExecutionRequest, original, 
 			Dependencies:        map[string]string{"orka.kubernetes.policy": pv.KubernetesPolicyVersion},
 			Requirements:        request.Checks.Requirements, Services: request.Checks.Services,
 		},
-		Files: request.Checks.Files, Checks: request.Checks.Checks, DeclaredChanges: request.DeclaredChanges,
+		Files: request.Checks.Files, Checks: request.Checks.Checks,
+		DeclaredChanges: request.DeclaredChanges, EarlierValidation: request.EarlierValidation,
 	}
 	if request.EvidenceScope != "" {
 		manifest.Environment.Dependencies[contract.EvidenceScopeKey] = string(request.EvidenceScope)
@@ -703,7 +704,12 @@ func TestServiceValidateDoesNotGenerateCandidate(t *testing.T) {
 func TestServiceChangedChecksRerunBothSidesWithoutAnotherCandidate(t *testing.T) {
 	fixture := newServiceFixture(t)
 	revised := proposedChecks(t)
-	revised.Checks[1].HTTP.Path = "/additional-normal-case"
+	extra := revised.Checks[1]
+	httpCfg := *extra.HTTP
+	httpCfg.Path = "/additional-normal-case"
+	extra.ID = "normal-extra"
+	extra.HTTP = &httpCfg
+	revised.Checks = append(revised.Checks, extra)
 	approved := false
 	fixture.responses["verify-0"] = marshalTest(t, remediation.CandidateReview{
 		Approved: &approved, Summary: "exercise another ordinary behavior", RevisedChecks: &revised,
@@ -719,12 +725,14 @@ func TestServiceChangedChecksRerunBothSidesWithoutAnotherCandidate(t *testing.T)
 	first, second := fixture.backend.requests[1], fixture.backend.requests[2]
 	require.Equal(t, pv.VerifyPatch, first.Action)
 	require.Equal(t, pv.VerifyPatch, second.Action)
+	require.NotNil(t, first.EarlierValidation)
+	require.Nil(t, second.EarlierValidation)
 	require.NotEqual(t, first.ID, second.ID)
 	require.Equal(t, first.Source, second.Source)
 	require.Equal(t, first.Patch, second.Patch)
 	require.NotEqual(t, first.Checks, second.Checks)
 	record := fixture.backend.records[second.ID]
-	require.Len(t, record.Evidence, 4)
+	require.Len(t, record.Evidence, 6)
 	fixture.backend.mu.Unlock()
 	fixture.mu.Lock()
 	require.Equal(t, []string{"select", "checks", "reproduce", "generate", "verify-0", "verify-1"}, fixture.roles)

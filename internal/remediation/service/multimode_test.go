@@ -113,5 +113,75 @@ func TestRemediationThreeModesValidateVerifyAndGenerate(t *testing.T) {
 		loaded, err := f.service.load(t.Context(), req.RequestID)
 		require.NoError(t, err)
 		require.Empty(t, loaded.state.Agents)
+		require.True(t, loaded.state.Inventory.empty())
+	})
+
+	t.Run("verify-patch with supplied checks settles NotReproduced when original is healthy", func(t *testing.T) {
+		f := newServiceFixture(t)
+		f.backend.original = "not-reproduced"
+		stop := f.start()
+		defer stop()
+
+		proposal := remediation.CheckProposal{
+			Scope:        []string{"healthy baseline control"},
+			Requirements: []pv.EnvironmentRequirement{{Kind: "process", Name: "go", Description: "Go compiler"}},
+			Files: []remediation.ProposedFile{
+				{Path: "run.sh", Content: "#!/bin/sh\nexit 0\n", Executable: true},
+			},
+			Checks: []pv.Check{
+				{
+					ID: "repro", Kind: pv.Reproduction, Command: []string{"/checks/run.sh", "repro"},
+					Healthy:        pv.Expectation{ExitCode: 0, Stdout: "PASS\n"},
+					Failure:        pv.Expectation{ExitCode: 1, Stdout: "FAIL\n"},
+					TimeoutSeconds: 10,
+				},
+				{
+					ID: "normal", Kind: pv.Normal, Command: []string{"/checks/run.sh", "normal"},
+					Healthy:        pv.Expectation{ExitCode: 0, Stdout: "PASS\n"},
+					Failure:        pv.Expectation{ExitCode: 1, Stdout: "FAIL\n"},
+					TimeoutSeconds: 10,
+				},
+			},
+		}
+		files, err := remediation.FreezeProposalFiles(proposal)
+		require.NoError(t, err)
+
+		req := contract.Request{
+			RequestID:  "verify-supplied-checks-not-reproduced",
+			Mode:       contract.Verify,
+			Repository: "https://github.com/example/project",
+			Ref:        "main",
+			Report:     json.RawMessage(`{"title":"Parser diagnostic","problem":"Wrong endpoint key in error."}`),
+			Patch:      "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello old\n+hello new\n",
+			Checks: &contract.Checks{
+				Scope: proposal.Scope, Requirements: proposal.Requirements,
+				Files: files, Checks: proposal.Checks,
+			},
+		}
+		_, err = f.service.Submit(t.Context(), "private", "subject", req)
+		require.NoError(t, err)
+		status := f.awaitStatus(req.RequestID, func(st *contract.Status) bool { return contract.TerminalPhase(st.Phase) })
+		require.Equal(t, contract.PhaseSucceeded, status.Phase)
+		require.Equal(t, contract.OutcomeNotReproduced, status.Outcome)
+		require.Equal(t, "original-not-reproduced", status.Reason)
+	})
+
+	t.Run("revisedChecks cannot weaken or replace frozen baseline check definitions", func(t *testing.T) {
+		f := newServiceFixture(t)
+		weakened := proposedChecks(t)
+		weakened.Checks[0].Healthy.Stdout = "WEAKENED\n"
+		approved := false
+		f.responses["verify-0"] = marshalTest(t, remediation.CandidateReview{
+			Approved: &approved, Summary: "attempt to mutate baseline check", RevisedChecks: &weakened,
+		})
+		stop := f.start()
+		defer stop()
+
+		req := f.request(contract.Generate)
+		_, err := f.service.Submit(t.Context(), "private", "subject", req)
+		require.NoError(t, err)
+		status := f.awaitStatus(req.RequestID, func(st *contract.Status) bool { return contract.TerminalPhase(st.Phase) })
+		require.Equal(t, contract.PhaseFailed, status.Phase)
+		require.Equal(t, "validation-invalid", status.Reason)
 	})
 }

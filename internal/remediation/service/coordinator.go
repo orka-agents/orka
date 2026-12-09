@@ -209,19 +209,6 @@ func (s *Coordinator) resolveSource(ctx context.Context, r *run) error {
 		r.state.Source = &target
 		return s.save(ctx, r)
 	}
-	inventory, err := s.config.Source.Inventory(ctx, *r.state.Source)
-	if err != nil {
-		return fail("source-unavailable")
-	}
-	encoded, err := json.Marshal(inventory)
-	if err != nil || len(encoded) > 512<<10 {
-		return fail("source-too-large")
-	}
-	reference, err := s.putBlob(ctx, r, encoded)
-	if err != nil {
-		return err
-	}
-	r.state.Inventory = reference
 	if r.input.Checks != nil {
 		checksRef, err := s.putJSON(ctx, r, *r.input.Checks)
 		if err != nil {
@@ -243,6 +230,19 @@ func (s *Coordinator) resolveSource(ctx context.Context, r *run) error {
 		r.state.Step = stepBaseline
 		return s.save(ctx, r)
 	}
+	inventory, err := s.config.Source.Inventory(ctx, *r.state.Source)
+	if err != nil {
+		return fail("source-unavailable")
+	}
+	encoded, err := json.Marshal(inventory)
+	if err != nil || len(encoded) > 512<<10 {
+		return fail("source-too-large")
+	}
+	reference, err := s.putBlob(ctx, r, encoded)
+	if err != nil {
+		return err
+	}
+	r.state.Inventory = reference
 	r.state.Step = "select"
 	return s.save(ctx, r)
 }
@@ -405,6 +405,13 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 			return err
 		}
 		request.Patch, request.DeclaredChanges = string(patch), r.state.Changes
+		if r.state.ReviewRound == 0 && !r.state.Baseline.empty() {
+			earlier, err := s.linkedBaselineReference(ctx, r)
+			if err != nil {
+				return err
+			}
+			request.EarlierValidation = earlier
+		}
 	}
 	if !r.state.Packet.empty() {
 		var packet source.Packet
@@ -428,14 +435,14 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 			if originalReady(record) {
 				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeReproduced, "report-reproduced")
 			}
-			if record.Assessment.Conclusion == pv.NotReproduced {
+			if originalNotReproduced(record) {
 				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
 			}
 			return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnableToValidate, "original-setup-failed")
 		}
 		r.state.Comparison = r.state.Executions[key].Record
 		if !originalReady(record) {
-			if record.Assessment.Conclusion == pv.NotReproduced {
+			if originalNotReproduced(record) {
 				return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
 			}
 			return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnableToValidate, "original-setup-failed")
@@ -460,6 +467,24 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 	return s.save(ctx, r)
 }
 
+func (s *Coordinator) linkedBaselineReference(ctx context.Context, r *run) (*pv.EarlierValidationReference, error) {
+	var baseline pv.Record
+	if err := s.readJSON(ctx, r, r.state.Baseline, &baseline); err != nil {
+		return nil, err
+	}
+	if baseline.Manifest.Action != pv.ValidateReport || baseline.Seal == nil ||
+		baseline.Binding.RunID == "" || baseline.Manifest.ReportDigest == "" ||
+		baseline.Binding.ManifestDigest == "" || baseline.Seal.Digest == "" {
+		return nil, nil
+	}
+	return &pv.EarlierValidationReference{
+		RunID:          baseline.Binding.RunID,
+		ReportDigest:   baseline.Manifest.ReportDigest,
+		ManifestDigest: baseline.Binding.ManifestDigest,
+		SealDigest:     baseline.Seal.Digest,
+	}, nil
+}
+
 func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckProposal) bool {
 	for _, scope := range previous.Scope {
 		if !slices.Contains(revised.Scope, scope) {
@@ -471,14 +496,32 @@ func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckP
 			return false
 		}
 	}
+	for _, file := range previous.Files {
+		if !slices.ContainsFunc(revised.Files, func(next remediation.ProposedFile) bool {
+			return next.Path == file.Path && next.Executable == file.Executable && next.Content == string(file.Content)
+		}) {
+			return false
+		}
+	}
 	for _, check := range previous.Checks {
 		if !slices.ContainsFunc(revised.Checks, func(next pv.Check) bool {
-			return next.ID == check.ID && next.Kind == check.Kind
+			return sameFrozenCheckDefinition(check, next)
 		}) {
 			return false
 		}
 	}
 	return true
+}
+
+func sameFrozenCheckDefinition(previous, next pv.Check) bool {
+	return previous.ID == next.ID &&
+		previous.Kind == next.Kind &&
+		slices.Equal(previous.Command, next.Command) &&
+		previous.Stdin == next.Stdin &&
+		jsonEqual(previous.HTTP, next.HTTP) &&
+		jsonEqual(previous.Healthy, next.Healthy) &&
+		jsonEqual(previous.Failure, next.Failure) &&
+		next.TimeoutSeconds >= previous.TimeoutSeconds
 }
 
 func (s *Coordinator) assessReproduction(ctx context.Context, r *run, report intake.Report) error {
@@ -499,7 +542,7 @@ func (s *Coordinator) assessReproduction(ctx context.Context, r *run, report int
 		return fail("agent-output-invalid")
 	}
 	if !originalReady(&record) {
-		if record.Assessment.Conclusion == pv.NotReproduced {
+		if originalNotReproduced(&record) {
 			return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
 		}
 		return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnableToValidate, "original-setup-failed")
@@ -602,6 +645,9 @@ func (s *Coordinator) assessCandidate(ctx context.Context, r *run, report intake
 	}
 	if *review.Approved && originalReady(&record) && record.Assessment.Conclusion == pv.Verified {
 		return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeVerified, "verified")
+	}
+	if !originalReady(&record) && originalNotReproduced(&record) {
+		return s.finish(ctx, r, contract.PhaseSucceeded, contract.OutcomeNotReproduced, "original-not-reproduced")
 	}
 	reason := reasonCandidateUnverified
 	switch record.Assessment.Conclusion {

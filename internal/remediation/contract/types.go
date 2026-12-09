@@ -72,19 +72,20 @@ type Checks struct {
 }
 
 type ExecutionRequest struct {
-	ID              string              `json:"id"`
-	Namespace       string              `json:"namespace"`
-	ParentTaskName  string              `json:"parentTaskName"`
-	ParentTaskUID   string              `json:"parentTaskUID"`
-	Action          pv.Action           `json:"action"`
-	Problem         string              `json:"problem"`
-	Source          Source              `json:"source"`
-	Checks          Checks              `json:"checks"`
-	Patch           string              `json:"patch,omitempty"`
-	DeclaredChanges []pv.DeclaredChange `json:"declaredChanges,omitempty"`
-	ToolProfile     string              `json:"toolProfile,omitempty"`
-	EvidenceScope   EvidenceScope       `json:"evidenceScope,omitempty"`
-	Deadline        *time.Time          `json:"deadline,omitempty"`
+	ID                string                         `json:"id"`
+	Namespace         string                         `json:"namespace"`
+	ParentTaskName    string                         `json:"parentTaskName"`
+	ParentTaskUID     string                         `json:"parentTaskUID"`
+	Action            pv.Action                      `json:"action"`
+	Problem           string                         `json:"problem"`
+	Source            Source                         `json:"source"`
+	Checks            Checks                         `json:"checks"`
+	Patch             string                         `json:"patch,omitempty"`
+	DeclaredChanges   []pv.DeclaredChange            `json:"declaredChanges,omitempty"`
+	EarlierValidation *pv.EarlierValidationReference `json:"earlierValidation,omitempty"`
+	ToolProfile       string                         `json:"toolProfile,omitempty"`
+	EvidenceScope     EvidenceScope                  `json:"evidenceScope,omitempty"`
+	Deadline          *time.Time                     `json:"deadline,omitempty"`
 }
 
 type ExecutionReceipt struct {

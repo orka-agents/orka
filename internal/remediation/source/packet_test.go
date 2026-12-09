@@ -505,23 +505,26 @@ func TestPacketAggregateLimitsCountRepeatedContentAndUTF8Bytes(t *testing.T) {
 }
 
 func TestPacketCredentialScreeningUsesSharedSourceRules(t *testing.T) {
+	secret := "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6"
 	for _, content := range []string{
-		"password = \"synthetic-only\"\n", "{\"api_key\":\"synthetic-only\"}\n",
-		"Authorization: Bearer synthetic-only\n", "-----BEGIN " + "PRIVATE KEY-----\nsynthetic\n",
-		"ghp_" + strings.Repeat("x", 30) + "\n",
+		"password = \"" + secret + "\"\n", "{\"api_key\":\"" + secret + "\"}\n",
+		"Authorization: Bearer " + secret + "\n", "-----BEGIN " + "PRIVATE KEY-----\nsynthetic\n",
+		"gh" + "p_" + strings.Repeat("x", 30) + "\n",
 	} {
 		fixture := newPacketFixture(t, 40, packetNode{name: "file", content: []byte(content)})
 		api := newAPIFixture(t, fixture.replies)
 		packet, err := api.client.Packet(t.Context(), fixture.target, []string{"file"})
 		require.ErrorIs(t, err, errPacketSecret)
 		require.Empty(t, packet)
-		require.NotContains(t, err.Error(), "synthetic-only")
+		require.NotContains(t, err.Error(), secret)
 		_, err = DecodePacket([]byte(packetJSON(t, fixture.packet("file"))))
 		require.ErrorIs(t, err, errPacketSecret)
 	}
 	for _, content := range []string{
 		"password := os.Getenv(\"PASSWORD\")\n", "api_key = ${API_KEY}\n",
 		"{\"properties\":{\"password\":{\"type\":\"string\"}}}\n", "password = \"\"\n",
+		"params = append(params, \"password=\"+escape(meta.Password))\n",
+		"Authorization: Bearer test-token\n",
 	} {
 		fixture := newPacketFixture(t, 40, packetNode{name: "file", content: []byte(content)})
 		api := newAPIFixture(t, fixture.replies)

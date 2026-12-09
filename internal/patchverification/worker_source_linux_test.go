@@ -175,12 +175,14 @@ func TestWorkerPreparationEntrypointDoesNotOfferLocalRepositoryFallback(t *testi
 }
 
 func TestWorkerPreparationScreensAllProvenanceWithoutRewriting(t *testing.T) {
+	secret := "k9Xm" + "P2vL" + "8qR5" + "nZ4w" + "T7yB" + "3cF6"
 	for _, content := range []string{
 		`{"password":{"type":"string"}}`,
 		`{"password":"","client_secret":""}`,
 		`password := os.Getenv("PASSWORD")`,
 		`password = "synthetic-fixture-only"`,
-		`{"password":{"type":"string","default":"synthetic-fixture-only"}}`,
+		`password = "` + secret + `"`,
+		`{"password":{"type":"string","default":"` + secret + `"}}`,
 		"-----BEGIN " + "PRIVATE KEY-----\nsynthetic-fixture-only\n",
 	} {
 		for _, side := range []string{Original, Patched, "checks", "patch"} {
