@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, isNotFoundError } from '@/lib/api-client'
@@ -37,7 +37,7 @@ function UsagePageContent({ namespace }: { namespace: string }) {
     refetchInterval: page.asOf ? false : 60000,
     placeholderData: (previous) => page.asOf && previous?.selection.asOf === page.asOf && previous.page.offset === page.offset ? previous : undefined,
   })
-  function apply(event: FormEvent) {
+  function apply(event: SubmitEvent) {
     event.preventDefault()
     if (draft.from >= draft.until) {
       setRangeError('The start date must be before the exclusive end date.')

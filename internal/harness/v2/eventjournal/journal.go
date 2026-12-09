@@ -550,6 +550,7 @@ func (s *State) observePersisted(identity MappedUpdateIdentity, kind mappedJourn
 		if identity.Sequence > s.promptTerminalSequence {
 			s.promptTerminalSequence = identity.Sequence
 		}
+	default:
 	}
 }
 
@@ -1184,6 +1185,7 @@ func (s *State) appendMappedEventWithPlan(
 			key = mappedPromptLifecycleKey(identity, mappedPromptAcceptedKind)
 		case mappedJournalRecordPromptTerminal:
 			key = mappedPromptLifecycleKey(identity, mappedPromptTerminalKind)
+		default:
 		}
 	}
 	dedupeKey := mappedJournalDedupeKey(key)
@@ -1259,6 +1261,7 @@ func (s *State) markPersisted(identity MappedUpdateIdentity, kind mappedJournalR
 		s.promptAcceptedSequence = identity.Sequence
 	case mappedJournalRecordPromptTerminal:
 		s.promptTerminalSequence = identity.Sequence
+	default:
 	}
 }
 

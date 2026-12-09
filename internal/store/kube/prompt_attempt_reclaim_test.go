@@ -1252,6 +1252,7 @@ func terminalPromptAttemptPhaseForTest(
 			return corev1alpha1.TaskPhaseSucceeded
 		case controlstore.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		default:
 		}
 	}
 	return corev1alpha1.TaskPhaseFailed

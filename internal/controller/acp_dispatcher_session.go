@@ -865,6 +865,7 @@ func (d *ACPDispatcher) finalizeTaskSessionResult(
 		message = "ACP delivery failed"
 	case corev1alpha1.TaskPhaseCancelled:
 		message = cancelledBeforePublishMessage(delivery, "publication cancelled before push")
+	default:
 	}
 	payload, err := json.Marshal(taskTerminalProjection{
 		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: task.Status.Execution.Attempt,

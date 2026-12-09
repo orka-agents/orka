@@ -51,7 +51,7 @@ function cumulativeSeries(
     .filter((n) => !Number.isNaN(n))
   const { min, max } = window
   const span = max - min || 1
-  const counts = new Array(buckets).fill(0)
+  const counts = new Array<number>(buckets).fill(0)
   for (const t of times) {
     const idx = Math.min(buckets - 1, Math.max(0, Math.floor(((t - min) / span) * buckets)))
     counts[idx]++

@@ -1,7 +1,7 @@
 
 export interface ConnectorTool {
   name: string
-  class: 'read' | 'write' | string
+  class: string
 }
 
 export interface ConnectorProvider {
@@ -20,7 +20,7 @@ export interface Connection {
   name: string
   namespace: string
   provider: string
-  mode: ConnectionMode | string
+  mode: string
   state: string
   grantedScopes?: string[]
   linkedAt?: string
@@ -38,7 +38,7 @@ export interface ConnectionAuthorizeResponse {
 }
 
 export interface ConnectorCallbackSearch {
-  status?: 'pending' | 'error' | string
+  status?: string
   reason?: string
   connection?: string
   namespace?: string

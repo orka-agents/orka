@@ -9,11 +9,14 @@ function parseTranscript(jsonl?: string): TranscriptMessage[] {
   return jsonl
     .split('\n')
     .filter(Boolean)
-    .map((line) => {
-      try { return JSON.parse(line) }
-      catch { return null }
+    .flatMap((line) => {
+      try {
+        const parsed: unknown = JSON.parse(line)
+        return parsed && typeof parsed === 'object' ? [parsed as TranscriptMessage] : []
+      } catch {
+        return []
+      }
     })
-    .filter(Boolean) as TranscriptMessage[]
 }
 
 function formatToolContent(content: unknown): string {

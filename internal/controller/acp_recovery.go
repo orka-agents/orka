@@ -361,7 +361,9 @@ func restoredTaskPhase(state corev1alpha1.TaskExecutionState, delivery store.Pro
 			return corev1alpha1.TaskPhaseSucceeded
 		case store.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		default:
 		}
+	default:
 	}
 	return corev1alpha1.TaskPhaseFailed
 }
@@ -715,6 +717,7 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 		}
 		bound, err := promptAttemptSessionBound(attempt)
 		return err == nil && !bound, err
+	default:
 	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
@@ -2629,6 +2632,7 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 			phase = corev1alpha1.TaskPhaseSucceeded
 		case store.PromptDeliveryCancelledBeforePublish:
 			phase = corev1alpha1.TaskPhaseCancelled
+		default:
 		}
 		result, resultErr := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
 		if resultErr != nil {
@@ -2646,6 +2650,7 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 			}
 		}
 		finalizeErr = d.finalizeTaskSessionResult(ctx, task, fence, session, string(result), publicationID, phase, *delivery)
+	default:
 	}
 	if finalizeErr == nil {
 		session.finalized = true

@@ -88,6 +88,14 @@ export function useExecutionEventStream(
     }
   }, [])
 
+  const acceptComplete = useCallback((complete: StreamComplete) => {
+    if (complete.lastSeq > lastSeqRef.current) {
+      lastSeqRef.current = complete.lastSeq
+      setLastSeq(complete.lastSeq)
+    }
+    setStreamComplete(complete)
+  }, [])
+
   const connect = useCallback(
     async (generation: number): Promise<ConnectDisposition> => {
       const token = useAuthStore.getState().token
@@ -156,11 +164,7 @@ export function useExecutionEventStream(
             if (frame.kind === 'event') {
               acceptEvent(frame.event)
             } else if (frame.kind === 'complete') {
-              if (frame.complete.lastSeq > lastSeqRef.current) {
-                lastSeqRef.current = frame.complete.lastSeq
-                setLastSeq(frame.complete.lastSeq)
-              }
-              setStreamComplete(frame.complete)
+              acceptComplete(frame.complete)
               return 'complete'
             }
           }
@@ -168,11 +172,7 @@ export function useExecutionEventStream(
         for (const frame of frameBuffer.flush()) {
           if (frame.kind === 'event') acceptEvent(frame.event)
           else if (frame.kind === 'complete') {
-            if (frame.complete.lastSeq > lastSeqRef.current) {
-              lastSeqRef.current = frame.complete.lastSeq
-              setLastSeq(frame.complete.lastSeq)
-            }
-            setStreamComplete(frame.complete)
+            acceptComplete(frame.complete)
             return 'complete'
           }
         }
@@ -185,7 +185,7 @@ export function useExecutionEventStream(
       }
       return 'closed'
     },
-    [url, namespace, acceptEvent],
+    [url, namespace, acceptEvent, acceptComplete],
   )
 
   const runLoop = useCallback(

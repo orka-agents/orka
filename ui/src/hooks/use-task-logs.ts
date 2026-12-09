@@ -20,6 +20,45 @@ function splitLogLines(text: string): string[] {
   return lines
 }
 
+interface LogsPayload {
+  logs?: string
+}
+
+function linesFromText(text: string): string[] {
+  try {
+    return splitLogLines((JSON.parse(text) as LogsPayload).logs ?? '')
+  } catch {
+    return splitLogLines(text)
+  }
+}
+
+function linesFromStream(lines: string[]): string[] {
+  if (lines.length !== 1) return lines
+  try {
+    const { logs } = JSON.parse(lines[0]) as LogsPayload
+    return logs ? splitLogLines(logs) : lines
+  } catch {
+    return lines
+  }
+}
+
+async function readStreamLines(reader: ReadableStreamDefaultReader<Uint8Array>, onChunk: () => void): Promise<string[]> {
+  const decoder = new TextDecoder()
+  const lines: string[] = []
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    onChunk()
+    buffer += decoder.decode(value, { stream: true })
+    const parts = buffer.split(/\r?\n/)
+    buffer = parts.pop() ?? ''
+    lines.push(...parts)
+  }
+  if (buffer) lines.push(buffer)
+  return lines
+}
+
 export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhase) {
   const namespace = useUIStore((s) => s.namespace)
   const taskScope = `${namespace}\u0000${taskId}`
@@ -91,57 +130,16 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
       setUnavailable(null)
 
       if (running) {
-        const data = await response.json()
+        const data = (await response.json()) as LogsPayload
         if (controller.signal.aborted) return
-        const text: string = data.logs ?? ''
-        setLogs(splitLogLines(text))
+        setLogs(splitLogLines(data.logs ?? ''))
         setIsLive(true)
-      } else {
-        const reader = response.body?.getReader()
-        if (!reader) {
-          const text = await response.text()
-          try {
-            const data = JSON.parse(text)
-            setLogs(splitLogLines(data.logs ?? ''))
-          } catch {
-            setLogs(splitLogLines(text))
-          }
-        } else {
-          const decoder = new TextDecoder()
-          let buffer = ''
-          const allLines: string[] = []
-
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-
-            armIdleTimeout()
-            buffer += decoder.decode(value, { stream: true })
-            const lines = buffer.split(/\r?\n/)
-            buffer = lines.pop() || ''
-            allLines.push(...lines)
-          }
-
-          if (buffer) allLines.push(buffer)
-
-          if (allLines.length === 1) {
-            try {
-              const data = JSON.parse(allLines[0])
-              if (data.logs) {
-                setLogs(splitLogLines(data.logs))
-              } else {
-                setLogs(allLines)
-              }
-            } catch {
-              setLogs(allLines)
-            }
-          } else {
-            setLogs(allLines)
-          }
-        }
-        if (controller.signal.aborted) return
-        setIsLive(false)
+        return
       }
+      const reader = response.body?.getReader()
+      setLogs(reader ? linesFromStream(await readStreamLines(reader, armIdleTimeout)) : linesFromText(await response.text()))
+      if (controller.signal.aborted) return
+      setIsLive(false)
     } catch (err) {
       if (!controller.signal.aborted && err instanceof Error && err.name !== 'AbortError') {
         setError(err.message)
@@ -168,7 +166,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
   }, [taskScope])
 
   useEffect(() => {
-    fetchLogs()
+    void fetchLogs()
 
     if (pollRef.current) {
       clearInterval(pollRef.current)
@@ -176,7 +174,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
     }
 
     if (enabled && isTaskInFlight(taskPhase)) {
-      pollRef.current = setInterval(fetchLogs, 3000)
+      pollRef.current = setInterval(() => void fetchLogs(), 3000)
     }
 
     return () => {
@@ -203,7 +201,7 @@ export function useTaskLogs(taskId: string, enabled = true, taskPhase?: TaskPhas
         clearInterval(pollRef.current)
         pollRef.current = null
       }
-      fetchLogs()
+      void fetchLogs()
     }
   }, [taskPhase, isLive, fetchLogs])
 

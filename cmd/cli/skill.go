@@ -20,8 +20,6 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/spf13/cobra"
-
-	"github.com/orka-agents/orka/internal/cli/client"
 )
 
 func newSkillCmd() *cobra.Command {
@@ -47,9 +45,7 @@ func newSkillListCmd() *cobra.Command {
 		Short: "List skills",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := newClientFromCmd(cmd)
-			skills, err := c.ListSkills(context.Background(), client.ListOptions{
-				Namespace: c.Namespace,
-			})
+			skills, err := c.ListSkills(context.Background())
 			if err != nil {
 				return err
 			}
@@ -103,9 +99,7 @@ func newSkillGetCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			skill, err := c.GetSkill(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			skill, err := c.GetSkill(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -144,9 +138,7 @@ func newSkillDeleteCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			if err := c.DeleteSkill(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			}); err != nil {
+			if err := c.DeleteSkill(context.Background(), args[0]); err != nil {
 				return err
 			}
 			fmt.Printf("Skill deleted: %s\n", args[0])

@@ -34,6 +34,7 @@ describe('TranscriptViewer', () => {
     const jsonl = [
       JSON.stringify({ role: 'user', content: 'Good line' }),
       'not valid json {{{',
+      'null',
       JSON.stringify({ role: 'assistant', content: 'Also good' }),
     ].join('\n')
 

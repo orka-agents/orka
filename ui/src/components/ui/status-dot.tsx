@@ -3,7 +3,7 @@ import { phaseStyle } from '@/lib/task-status'
 import type { TaskPhase } from '@/schemas/task'
 
 interface StatusDotProps {
-  phase?: TaskPhase | string
+  phase?: TaskPhase
   label?: string
   hideLabel?: boolean
   pulse?: boolean

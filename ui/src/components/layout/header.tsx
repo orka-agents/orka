@@ -117,7 +117,7 @@ export function Header() {
 
   const handleLogout = () => {
     clearToken()
-    navigate({ to: '/login' })
+    void navigate({ to: '/login' })
   }
 
   return (

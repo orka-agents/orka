@@ -21,7 +21,6 @@ type RetryProvider struct {
 	maxRetries int
 	baseDelay  time.Duration
 	maxDelay   time.Duration
-	jitter     float64
 }
 
 func NewRetryProvider(inner Provider) *RetryProvider {
@@ -30,7 +29,6 @@ func NewRetryProvider(inner Provider) *RetryProvider {
 		maxRetries: defaultMaxRetries,
 		baseDelay:  defaultBaseDelay,
 		maxDelay:   defaultMaxDelay,
-		jitter:     defaultJitter,
 	}
 }
 
@@ -150,7 +148,7 @@ func (r *RetryProvider) backoff(attempt int) time.Duration {
 	if delay > float64(r.maxDelay) {
 		delay = float64(r.maxDelay)
 	}
-	jitterAmount := delay * r.jitter
+	jitterAmount := delay * defaultJitter
 	delay += jitterAmount * (2*rand.Float64() - 1) //nolint:gosec
 	return time.Duration(delay)
 }

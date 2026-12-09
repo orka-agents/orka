@@ -879,6 +879,7 @@ func (s *Service) namespaceTaskCapacityAvailable(ctx context.Context, namespace,
 		switch task.Status.Phase {
 		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
 			active++
+		default:
 		}
 	}
 	return active < s.Config.MaxTasksPerNamespace, nil

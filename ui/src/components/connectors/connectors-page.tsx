@@ -166,7 +166,7 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
       if (result.authorizeURL) openConsent({ ...result, authorizeURL: result.authorizeURL })
       else {
         toast.success(`${result.connection.provider} is already linked`)
-        invalidate()
+        void invalidate()
       }
     },
     onError: (error: unknown) => toast.error(`Could not start linking: ${errorText(error)}`),
@@ -192,7 +192,7 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
     onError: (error: unknown) => toast.error(`Could not restart consent: ${errorText(error)}`),
   })
   const disconnect = useMutation({
-    mutationFn: (name: string) => api.delete<void>(`/connections/${encodeURIComponent(name)}`, params),
+    mutationFn: (name: string) => api.delete(`/connections/${encodeURIComponent(name)}`, params),
     onSuccess: (_result, name) => {
       toast.success('Disconnect requested')
       queryClient.setQueryData<{ items: Connection[] }>(['connections', namespace], (current) =>
@@ -259,7 +259,7 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
           hint="An operator adds a ConnectorProvider (for example GitHub) before accounts can be linked." />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {providers.data!.items.map((provider) => (
+          {providers.data.items.map((provider) => (
             <ProviderCard key={provider.name} provider={provider} connection={byProvider.get(provider.name)} busy={busy}
               duplicate={duplicated.has(provider.name)}
               onConnect={(mode) => start.mutate({ provider: provider.name, mode })}

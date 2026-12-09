@@ -388,7 +388,7 @@ func TestGetTask(t *testing.T) {
 	tests := []struct {
 		name    string
 		task    string
-		opts    GetOptions
+		ns      string
 		status  int
 		resp    any
 		wantErr bool
@@ -396,7 +396,7 @@ func TestGetTask(t *testing.T) {
 		{
 			name:   "success",
 			task:   "my-task",
-			opts:   GetOptions{Namespace: "ns1"},
+			ns:     "ns1",
 			status: http.StatusOK,
 			resp:   TaskDetail{"metadata": map[string]any{"name": "my-task"}},
 		},
@@ -419,7 +419,8 @@ func TestGetTask(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "")
-			result, err := c.GetTask(context.Background(), tt.task, tt.opts)
+			c.Namespace = tt.ns
+			result, err := c.GetTask(context.Background(), tt.task)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -439,14 +440,14 @@ func TestDeleteTask(t *testing.T) {
 	tests := []struct {
 		name    string
 		task    string
-		opts    GetOptions
+		ns      string
 		status  int
 		wantErr bool
 	}{
 		{
 			name:   "success",
 			task:   "my-task",
-			opts:   GetOptions{Namespace: "ns1"},
+			ns:     "ns1",
 			status: http.StatusOK,
 		},
 		{
@@ -469,7 +470,8 @@ func TestDeleteTask(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "tok")
-			err := c.DeleteTask(context.Background(), tt.task, tt.opts)
+			c.Namespace = tt.ns
+			err := c.DeleteTask(context.Background(), tt.task)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -508,7 +510,7 @@ func TestGetTaskLogs(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "")
-			result, err := c.GetTaskLogs(context.Background(), "task1", GetOptions{})
+			result, err := c.GetTaskLogs(context.Background(), "task1")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -547,7 +549,8 @@ func TestGetTaskResult(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "")
-			result, err := c.GetTaskResult(context.Background(), "t1", GetOptions{Namespace: "ns1"})
+			c.Namespace = "ns1"
+			result, err := c.GetTaskResult(context.Background(), "t1")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -561,7 +564,7 @@ func TestGetTaskResult(t *testing.T) {
 func TestListAgents(t *testing.T) {
 	tests := []struct {
 		name    string
-		opts    ListOptions
+		ns      string
 		status  int
 		resp    any
 		wantLen int
@@ -569,7 +572,7 @@ func TestListAgents(t *testing.T) {
 	}{
 		{
 			name:   "success",
-			opts:   ListOptions{Namespace: "ns1"},
+			ns:     "ns1",
 			status: http.StatusOK,
 			resp: agentListResponse{
 				Items: []AgentDetail{
@@ -601,7 +604,7 @@ func TestListAgents(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "")
-			agents, err := c.ListAgents(context.Background(), tt.opts)
+			agents, err := c.ListAgents(context.Background(), tt.ns)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -632,7 +635,7 @@ func TestGetAgent(t *testing.T) {
 	tests := []struct {
 		name    string
 		agent   string
-		opts    GetOptions
+		ns      string
 		status  int
 		resp    any
 		wantErr bool
@@ -640,7 +643,7 @@ func TestGetAgent(t *testing.T) {
 		{
 			name:   "success",
 			agent:  testAgentName,
-			opts:   GetOptions{Namespace: "ns1"},
+			ns:     "ns1",
 			status: http.StatusOK,
 			resp:   AgentDetail{"metadata": map[string]any{"name": testAgentName}},
 		},
@@ -663,7 +666,8 @@ func TestGetAgent(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "")
-			result, err := c.GetAgent(context.Background(), tt.agent, tt.opts)
+			c.Namespace = tt.ns
+			result, err := c.GetAgent(context.Background(), tt.agent)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -683,14 +687,14 @@ func TestDeleteAgent(t *testing.T) {
 	tests := []struct {
 		name    string
 		agent   string
-		opts    GetOptions
+		ns      string
 		status  int
 		wantErr bool
 	}{
 		{
 			name:   "success",
 			agent:  testAgentName,
-			opts:   GetOptions{Namespace: "ns1"},
+			ns:     "ns1",
 			status: http.StatusOK,
 		},
 		{
@@ -713,7 +717,8 @@ func TestDeleteAgent(t *testing.T) {
 			defer srv.Close()
 
 			c := New(srv.URL, "tok")
-			err := c.DeleteAgent(context.Background(), tt.agent, tt.opts)
+			c.Namespace = tt.ns
+			err := c.DeleteAgent(context.Background(), tt.agent)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr = %v", err, tt.wantErr)
 			}
@@ -1099,7 +1104,7 @@ func TestGetTask_InvalidJSON(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "")
-	_, err := c.GetTask(context.Background(), "t1", GetOptions{})
+	_, err := c.GetTask(context.Background(), "t1")
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("expected decode error, got %v", err)
 	}
@@ -1113,7 +1118,7 @@ func TestListAgents_InvalidJSON(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "")
-	_, err := c.ListAgents(context.Background(), ListOptions{})
+	_, err := c.ListAgents(context.Background(), "")
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("expected decode error, got %v", err)
 	}
@@ -1127,7 +1132,7 @@ func TestGetAgent_InvalidJSON(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "")
-	_, err := c.GetAgent(context.Background(), "a1", GetOptions{})
+	_, err := c.GetAgent(context.Background(), "a1")
 	if err == nil || !strings.Contains(err.Error(), "decode") {
 		t.Errorf("expected decode error, got %v", err)
 	}

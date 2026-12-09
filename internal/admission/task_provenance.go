@@ -211,6 +211,7 @@ func (v *TaskProvenanceValidator) Handle(ctx context.Context, req ctrladmission.
 		if len(fields) > 0 {
 			return ctrladmission.Denied("direct Task update cannot modify Orka-managed provenance fields: " + strings.Join(fields, ", "))
 		}
+	default:
 	}
 
 	return ctrladmission.Allowed("Task provenance fields unchanged")

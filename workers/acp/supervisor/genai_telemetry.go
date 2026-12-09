@@ -173,6 +173,7 @@ func (p *promptGenAI) observeTool(update *harnessv2.ToolCallUpdate, name string,
 		p.recordToolLocked(update.ToolCallID, tool, at, "")
 	case harnessv2.ToolCallStatusFailed:
 		p.recordToolLocked(update.ToolCallID, tool, at, genAIErrorTypeTool)
+	default:
 	}
 }
 

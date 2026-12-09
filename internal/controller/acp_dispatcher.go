@@ -402,6 +402,7 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 			if corev1alpha1.TaskExecutionState(attempt.ExecutionState) != task.Status.Execution.State || task.Status.Execution.Outcome == "" {
 				recoveryKind = terminalStateValue
 			}
+		default:
 		}
 		if recoveryKind == "" {
 			needsTurnRecovery, turnErr := d.sessionTurnRequiresTerminalRecovery(ctx, task, attempt)
@@ -499,6 +500,7 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 			queuedByPool[key]++
 		case corev1alpha1.TaskExecutionStateSettling:
 			finalizingByPool[key]++
+		default:
 		}
 	}
 	var pools corev1alpha1.RuntimePoolList
@@ -2206,6 +2208,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			outcome = acpPromptOutcomeCancelled
 		case harnessv2.EventOutcomeUnknown:
 			outcome = acpPromptOutcomeUnknown
+		default:
 		}
 		return recordACPPromptOutcomeIfSettled(
 			ctx, promptTrace, outcome,
@@ -2639,6 +2642,7 @@ func runtimeSessionDeltaAbandonmentFinalizationForTaskUID(
 		terminal = harnessv2.PublicationTerminalCancelledBeforePublish
 	case corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 		terminal = harnessv2.PublicationTerminalOutcomeUnknown
+	default:
 	}
 	syntheticPublicationID := publicationIDForTaskUID(task, taskUID)
 	digest, err := acpDomainDigest("runtime-session-delta-abandonment-receipt", map[string]any{
@@ -5739,6 +5743,7 @@ func (d *ACPDispatcher) patchExecution(ctx context.Context, task *corev1alpha1.T
 					latest.Status.StartTime = &now
 				}
 			}
+		default:
 		}
 		if err := admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -6103,6 +6108,7 @@ func runtimePoolWorkspaceInstanceRetiring(pool *corev1alpha1.RuntimePool) bool {
 	switch pool.Status.Lifecycle {
 	case corev1alpha1.RuntimePoolLifecycleDraining, corev1alpha1.RuntimePoolLifecycleStopping, corev1alpha1.RuntimePoolLifecycleStopped:
 		return true
+	default:
 	}
 	if condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionWorkerEviction); condition != nil && condition.Status == metav1.ConditionTrue {
 		return true
@@ -6414,6 +6420,7 @@ func runtimeSessionCreationMayHaveApplied(err error) bool {
 		if clientErr.StatusCode >= http.StatusBadRequest && clientErr.StatusCode < http.StatusInternalServerError {
 			return false
 		}
+	default:
 	}
 	return !clientErr.WriteEvidence.SafeToResendSameIdentity()
 }

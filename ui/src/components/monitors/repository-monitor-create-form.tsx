@@ -105,7 +105,7 @@ export function RepositoryMonitorCreateForm() {
     return ''
   }
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
 
     const validationError = validate()
@@ -153,7 +153,7 @@ export function RepositoryMonitorCreateForm() {
       const monitorName = monitor.metadata.name || body.name
       setFormError('')
       toast.success('Repository monitor created')
-      navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
+      void navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'
       setFormError(message)

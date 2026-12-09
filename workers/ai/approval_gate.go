@@ -64,11 +64,15 @@ type approvalGate struct {
 	recorder         common.EventRecorder
 }
 
-type approvalBatchDecision struct {
-	result      string
-	toolResults []llm.Message
-	continueLLM bool
-}
+//sumtype:decl
+type approvalBatchDecision interface{ approvalBatchDecision() }
+
+type approvalBatchParked struct{ result string }
+
+type approvalBatchRejected struct{ toolResults []llm.Message }
+
+func (approvalBatchParked) approvalBatchDecision()   {}
+func (approvalBatchRejected) approvalBatchDecision() {}
 
 func newApprovalGateFromEnv(recorder common.EventRecorder, baseToolCtx *tools.ToolContext) (*approvalGate, error) {
 	coordinationEnv := workerenv.ParseCoordinationEnv(os.Getenv)
@@ -188,7 +192,7 @@ func (g *approvalGate) preScan(
 	calls []llm.ToolCall,
 	allowedToolCalls map[string]struct{},
 	customTools map[string]*corev1alpha1.Tool,
-) (*approvalBatchDecision, error) {
+) (approvalBatchDecision, error) {
 	if g == nil || (!g.enabled() && len(g.resolved) == 0 && !g.blockingOverflow) {
 		return nil, nil
 	}
@@ -197,57 +201,36 @@ func (g *approvalGate) preScan(
 		requiresApproval := g.requiresApproval(toolName)
 		if requiresApproval {
 			if _, ok := allowedToolCalls[toolName]; !ok {
-				return &approvalBatchDecision{
-					continueLLM: true,
-					toolResults: approvalValidationBatchToolResults(
-						calls,
-						call.ID,
-						fmt.Errorf("approval-required tool %q is not enabled for this task", toolName),
-					),
-				}, nil
+				return approvalBatchRejected{approvalValidationBatchToolResults(
+					calls,
+					call.ID,
+					fmt.Errorf("approval-required tool %q is not enabled for this task", toolName),
+				)}, nil
 			}
 		}
 		target, err := g.targetForCall(ctx, toolName, call.Arguments, customTools[toolName])
 		if err != nil {
 			if !requiresApproval {
 				if g.blockingOverflow && customTools[toolName] != nil {
-					return &approvalBatchDecision{
-						continueLLM: true,
-						toolResults: blockingApprovalOverflowBatchToolResults(calls, call.ID, toolName),
-					}, nil
+					return approvalBatchRejected{blockingApprovalOverflowBatchToolResults(calls, call.ID, toolName)}, nil
 				}
 				if g.hasResolvedHistoryForTool(toolName) && customTools[toolName] != nil {
-					return &approvalBatchDecision{
-						continueLLM: true,
-						toolResults: approvalValidationBatchToolResults(calls, call.ID, err),
-					}, nil
+					return approvalBatchRejected{approvalValidationBatchToolResults(calls, call.ID, err)}, nil
 				}
 				continue
 			}
-			return &approvalBatchDecision{
-				continueLLM: true,
-				toolResults: approvalValidationBatchToolResults(calls, call.ID, err),
-			}, nil
+			return approvalBatchRejected{approvalValidationBatchToolResults(calls, call.ID, err)}, nil
 		}
 		decision, found := g.resolvedDecision(target)
 		if found && decision.Status != approvals.StatusApproved {
-			return &approvalBatchDecision{
-				continueLLM: true,
-				toolResults: deniedBatchToolResults(calls, call.ID, decision),
-			}, nil
+			return approvalBatchRejected{deniedBatchToolResults(calls, call.ID, decision)}, nil
 		}
 		if !requiresApproval && !found {
 			if staleDecision, stale := g.staleDecisionForTarget(target); stale {
-				return &approvalBatchDecision{
-					continueLLM: true,
-					toolResults: staleApprovalBatchToolResults(calls, call.ID, staleDecision),
-				}, nil
+				return approvalBatchRejected{staleApprovalBatchToolResults(calls, call.ID, staleDecision)}, nil
 			}
 			if g.blockingOverflow && customTools[toolName] != nil {
-				return &approvalBatchDecision{
-					continueLLM: true,
-					toolResults: blockingApprovalOverflowBatchToolResults(calls, call.ID, toolName),
-				}, nil
+				return approvalBatchRejected{blockingApprovalOverflowBatchToolResults(calls, call.ID, toolName)}, nil
 			}
 			continue
 		}
@@ -257,13 +240,11 @@ func (g *approvalGate) preScan(
 		if err := g.emitApprovalRequest(ctx, target, call.ID); err != nil {
 			return nil, err
 		}
-		return &approvalBatchDecision{
-			result: fmt.Sprintf(
-				"approval requested for %s (approvalID %s); parked until a human decides",
-				target.TargetTool,
-				target.ApprovalID,
-			),
-		}, nil
+		return approvalBatchParked{fmt.Sprintf(
+			"approval requested for %s (approvalID %s); parked until a human decides",
+			target.TargetTool,
+			target.ApprovalID,
+		)}, nil
 	}
 	return nil, nil
 }
@@ -659,29 +640,36 @@ func (g *approvalGate) staleDecisionForTarget(target approvals.ApprovalTarget) (
 	return approvals.ResolvedApproval{}, false
 }
 
+func batchToolResults(calls []llm.ToolCall, culpritID, culpritMsg, bystanderMsg string) []llm.Message {
+	results := make([]llm.Message, 0, len(calls))
+	for _, call := range calls {
+		content := culpritMsg
+		if call.ID != culpritID {
+			content = bystanderMsg
+		}
+		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
+	}
+	return results
+}
+
 func deniedBatchToolResults(
 	calls []llm.ToolCall,
 	deniedToolCallID string,
 	decision approvals.ResolvedApproval,
 ) []llm.Message {
-	results := make([]llm.Message, 0, len(calls))
-	for _, call := range calls {
-		content := fmt.Sprintf(
+	return batchToolResults(calls, deniedToolCallID,
+		fmt.Sprintf(
 			"Not executed because approval %s for %s is %s",
 			decision.ID,
 			decision.TargetTool,
 			decision.Status,
-		)
-		if call.ID != deniedToolCallID {
-			content = fmt.Sprintf(
-				"Not executed because the same tool-call batch contained denied approval %s for %s",
-				decision.ID,
-				decision.TargetTool,
-			)
-		}
-		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
-	}
-	return results
+		),
+		fmt.Sprintf(
+			"Not executed because the same tool-call batch contained denied approval %s for %s",
+			decision.ID,
+			decision.TargetTool,
+		),
+	)
 }
 
 func (g *approvalGate) emitApprovalRequest(
@@ -892,7 +880,7 @@ func handleExplicitRequestApprovalBatch(
 	customTools map[string]*corev1alpha1.Tool,
 	eventRecorder common.EventRecorder,
 	baseToolCtx *tools.ToolContext,
-) (*approvalBatchDecision, error) {
+) (approvalBatchDecision, error) {
 	for _, call := range calls {
 		if strings.TrimSpace(call.Name) != "request_approval" {
 			continue
@@ -905,10 +893,7 @@ func handleExplicitRequestApprovalBatch(
 			if tool, ok := tools.DefaultRegistry.Get(strings.TrimSpace(call.Name)); ok {
 				args, err := tools.NormalizeToolArguments(tool, call.Arguments)
 				if err != nil {
-					return &approvalBatchDecision{
-						continueLLM: true,
-						toolResults: approvalValidationBatchToolResults(calls, call.ID, err),
-					}, nil
+					return approvalBatchRejected{approvalValidationBatchToolResults(calls, call.ID, err)}, nil
 				}
 				matchingCall.Arguments = args
 			}
@@ -918,10 +903,7 @@ func handleExplicitRequestApprovalBatch(
 			target, err := explicitApprovalTargetForCall(ctx, matchingCall, customTools, baseToolCtx)
 			if hasTargetArguments && err == nil {
 				if decision, found := gate.resolvedDecision(target); found {
-					return &approvalBatchDecision{
-						continueLLM: true,
-						toolResults: terminalApprovalBatchToolResults(calls, call.ID, decision),
-					}, nil
+					return approvalBatchRejected{terminalApprovalBatchToolResults(calls, call.ID, decision)}, nil
 				}
 			}
 		}
@@ -930,14 +912,11 @@ func handleExplicitRequestApprovalBatch(
 			_, invalidRequest := errors.AsType[*tools.RequestApprovalValidationError](err)
 			_, invalidArgument := errors.AsType[*tools.ToolArgumentError](err)
 			if invalidRequest || invalidArgument {
-				return &approvalBatchDecision{
-					continueLLM: true,
-					toolResults: approvalValidationBatchToolResults(calls, call.ID, err),
-				}, nil
+				return approvalBatchRejected{approvalValidationBatchToolResults(calls, call.ID, err)}, nil
 			}
 			return nil, err
 		}
-		return &approvalBatchDecision{result: result}, nil
+		return approvalBatchParked{result}, nil
 	}
 	return nil, nil
 }
@@ -947,21 +926,16 @@ func blockingApprovalOverflowBatchToolResults(
 	blockedToolCallID string,
 	toolName string,
 ) []llm.Message {
-	results := make([]llm.Message, 0, len(calls))
-	for _, call := range calls {
-		content := fmt.Sprintf(
+	return batchToolResults(calls, blockedToolCallID,
+		fmt.Sprintf(
 			"Not executed because approval history omitted blocking decisions; request approval again before executing %s",
 			toolName,
-		)
-		if call.ID != blockedToolCallID {
-			content = fmt.Sprintf(
-				"Not executed because the same tool-call batch contained approval-history overflow for %s",
-				toolName,
-			)
-		}
-		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
-	}
-	return results
+		),
+		fmt.Sprintf(
+			"Not executed because the same tool-call batch contained approval-history overflow for %s",
+			toolName,
+		),
+	)
 }
 
 func staleApprovalBatchToolResults(
@@ -969,23 +943,18 @@ func staleApprovalBatchToolResults(
 	staleToolCallID string,
 	decision approvals.ResolvedApproval,
 ) []llm.Message {
-	results := make([]llm.Message, 0, len(calls))
-	for _, call := range calls {
-		content := fmt.Sprintf(
+	return batchToolResults(calls, staleToolCallID,
+		fmt.Sprintf(
 			"Not executed because approval %s for %s no longer matches the current tool spec; request approval again",
 			decision.ID,
 			decision.TargetTool,
-		)
-		if call.ID != staleToolCallID {
-			content = fmt.Sprintf(
-				"Not executed because the same tool-call batch contained stale approval %s for %s",
-				decision.ID,
-				decision.TargetTool,
-			)
-		}
-		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
-	}
-	return results
+		),
+		fmt.Sprintf(
+			"Not executed because the same tool-call batch contained stale approval %s for %s",
+			decision.ID,
+			decision.TargetTool,
+		),
+	)
 }
 
 func approvalValidationBatchToolResults(
@@ -993,18 +962,13 @@ func approvalValidationBatchToolResults(
 	invalidToolCallID string,
 	err error,
 ) []llm.Message {
-	results := make([]llm.Message, 0, len(calls))
-	for _, call := range calls {
-		content := err.Error()
-		if call.ID != invalidToolCallID {
-			content = fmt.Sprintf(
-				"Not executed because the same tool-call batch contained invalid request_approval call %s",
-				invalidToolCallID,
-			)
-		}
-		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
-	}
-	return results
+	return batchToolResults(calls, invalidToolCallID,
+		err.Error(),
+		fmt.Sprintf(
+			"Not executed because the same tool-call batch contained invalid request_approval call %s",
+			invalidToolCallID,
+		),
+	)
 }
 
 type requestApprovalCallArgs struct {
@@ -1072,19 +1036,14 @@ func terminalApprovalBatchToolResults(
 	if decision.Status != approvals.StatusApproved {
 		return deniedBatchToolResults(calls, terminalToolCallID, decision)
 	}
-	results := make([]llm.Message, 0, len(calls))
-	for _, call := range calls {
-		content := fmt.Sprintf("approval %s for %s is already approved", decision.ID, decision.TargetTool)
-		if call.ID != terminalToolCallID {
-			content = fmt.Sprintf(
-				"Not executed because the same tool-call batch contained terminal approval %s for %s",
-				decision.ID,
-				decision.TargetTool,
-			)
-		}
-		results = append(results, llm.Message{Role: logFieldTool, Content: content, ToolCallID: call.ID, Name: call.Name})
-	}
-	return results
+	return batchToolResults(calls, terminalToolCallID,
+		fmt.Sprintf("approval %s for %s is already approved", decision.ID, decision.TargetTool),
+		fmt.Sprintf(
+			"Not executed because the same tool-call batch contained terminal approval %s for %s",
+			decision.ID,
+			decision.TargetTool,
+		),
+	)
 }
 
 func executeRequestApprovalToolCall(
@@ -1150,20 +1109,17 @@ func executeRequestApprovalToolCall(
 
 func processApprovalBatch(
 	ctx context.Context,
-	messages []llm.Message,
 	calls []llm.ToolCall,
 	gate *approvalGate,
 	allowedToolCalls map[string]struct{},
 	customTools map[string]*corev1alpha1.Tool,
 	eventRecorder common.EventRecorder,
 	baseToolCtx *tools.ToolContext,
-) ([]llm.Message, string, bool, bool, error) {
-	if decision, err := gate.preScan(ctx, calls, allowedToolCalls, customTools); err != nil {
-		return messages, "", false, false, err
-	} else if decision != nil {
-		return applyApprovalBatchDecision(messages, decision)
+) (approvalBatchDecision, error) {
+	if decision, err := gate.preScan(ctx, calls, allowedToolCalls, customTools); err != nil || decision != nil {
+		return decision, err
 	}
-	if decision, err := handleExplicitRequestApprovalBatch(
+	return handleExplicitRequestApprovalBatch(
 		ctx,
 		calls,
 		gate,
@@ -1171,23 +1127,5 @@ func processApprovalBatch(
 		customTools,
 		eventRecorder,
 		baseToolCtx,
-	); err != nil {
-		return messages, "", false, false, err
-	} else if decision != nil {
-		return applyApprovalBatchDecision(messages, decision)
-	}
-	return messages, "", false, false, nil
-}
-
-func applyApprovalBatchDecision(
-	messages []llm.Message,
-	decision *approvalBatchDecision,
-) ([]llm.Message, string, bool, bool, error) {
-	if decision.result != "" {
-		return messages, decision.result, true, false, nil
-	}
-	if len(decision.toolResults) > 0 {
-		messages = append(messages, decision.toolResults...)
-	}
-	return messages, "", false, decision.continueLLM, nil
+	)
 }

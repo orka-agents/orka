@@ -115,7 +115,7 @@ function approvalsNoteFor(state: AttentionSourceState | undefined): string | und
 
 const approvalsStateWeight: Partial<Record<AttentionSourceState, number>> = { included: 0, partial: 1 }
 
-export function mergeApprovalsSource(a: AttentionSourceState | undefined, b: AttentionSourceState | undefined): AttentionSourceState | undefined {
+export function mergeApprovalsSource<A extends AttentionSourceState | undefined, B extends AttentionSourceState | undefined>(a: A, b: B): A | B {
   const weight = (state: AttentionSourceState | undefined) => (state === undefined ? 3 : approvalsStateWeight[state] ?? 2)
   return weight(b) > weight(a) ? b : a
 }

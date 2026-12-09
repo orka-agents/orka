@@ -133,7 +133,7 @@ function compareEvents(left: GatewayEvent, right: GatewayEvent) {
   const rightHasOrder = hasTranscriptOrder(right)
   if (leftHasOrder !== rightHasOrder) return leftHasOrder ? -1 : 1
   if (leftHasOrder && rightHasOrder && left.transcriptOrder !== right.transcriptOrder) {
-    return left.transcriptOrder! - right.transcriptOrder!
+    return left.transcriptOrder - right.transcriptOrder
   }
   const timeDifference = timestampValue(left.receivedAt) - timestampValue(right.receivedAt)
   if (timeDifference !== 0) return timeDifference

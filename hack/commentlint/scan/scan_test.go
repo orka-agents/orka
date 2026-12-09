@@ -79,6 +79,9 @@ func f() {
 	_ = x
 	// inside
 }
+
+//sumtype:decl
+type Sealed interface{ sealed() }
 `
 
 func TestScanGoExemptsDirectivesHeadersAndDeprecations(t *testing.T) {
@@ -165,7 +168,7 @@ func TestDeleteRemovesOnlyTargetedComments(t *testing.T) {
 	}
 	keeps := map[string][]string{
 		"demo.go": {"Copyright", "//go:generate", "// +kubebuilder:object:root=true", "Deprecated: use New.",
-			"//nolint:ineffassign"},
+			"//nolint:ineffassign", "//sumtype:decl"},
 		"s.sh": {"# shellcheck disable=SC2016", "#not a comment", "# heredoc body", "# nested heredoc body",
 			"echo done\n"},
 	}

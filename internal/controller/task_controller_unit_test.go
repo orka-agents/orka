@@ -1444,6 +1444,7 @@ func TestEnforceHistoryLimits_DefaultLimits(t *testing.T) {
 			succeeded++
 		case corev1alpha1.TaskPhaseFailed:
 			failed++
+		default:
 		}
 	}
 	if succeeded != 3 {
@@ -1507,6 +1508,7 @@ func TestEnforceHistoryLimits_CustomLimits(t *testing.T) {
 			succeeded++
 		case corev1alpha1.TaskPhaseFailed:
 			failed++
+		default:
 		}
 	}
 	if succeeded != 1 {

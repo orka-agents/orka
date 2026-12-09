@@ -9,7 +9,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -36,33 +35,15 @@ func authorizeKubernetesProviderUse(
 		return nil
 	}
 	namespace = strings.TrimSpace(namespace)
-	spec, ok := agentUseReviewSubject(userInfo)
-	logValues := []any{"reviewedUser", spec.User, "providerNamespace", namespace, "providerName", providerName, "objectKind", objectKind, "object", objectName}
-	if namespace == "" || !ok || kubernetesClientsetIsNil(clientset) {
-		log.Info("provider use authorization unavailable", logValues...)
-		return providerUseForbidden(providerName)
-	}
-
-	spec.ResourceAttributes = &authorizationv1.ResourceAttributes{
+	return reviewUse(ctx, clientset, userInfo, authorizationv1.ResourceAttributes{
 		Namespace: namespace,
 		Verb:      providerUseVerb,
 		Group:     corev1alpha1.GroupVersion.Group,
 		Version:   corev1alpha1.GroupVersion.Version,
 		Resource:  providersResource,
 		Name:      providerName,
-	}
-	review, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
-		Spec: spec,
-	}, metav1.CreateOptions{})
-	if err != nil {
-		log.Error(err, "provider use authorization check failed", logValues...)
-		return providerUseForbidden(providerName)
-	}
-	if review == nil || !review.Status.Allowed || review.Status.Denied || review.Status.EvaluationError != "" {
-		log.Info("provider use authorization denied", logValues...)
-		return providerUseForbidden(providerName)
-	}
-	return nil
+	}, providerUseForbidden(providerName), "provider use", "reviewedUser",
+		"providerNamespace", namespace, "providerName", providerName, "objectKind", objectKind, "object", objectName)
 }
 
 func providerUseForbidden(providerName string) error {

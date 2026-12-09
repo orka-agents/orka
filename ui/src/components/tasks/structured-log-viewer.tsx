@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTaskLogs } from '@/hooks/use-task-logs'
+import type { TaskPhase } from '@/schemas/task'
 import { ArrowDown, Search, X, RefreshCw, ScrollText } from 'lucide-react'
 import { EmptyState } from '@/components/ui/empty-state'
 
@@ -45,8 +46,8 @@ function HighlightedText({ text, search }: { text: string; search: string }) {
   )
 }
 
-export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; taskPhase?: string }) {
-  const { logs, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase as import('@/schemas/task').TaskPhase | undefined)
+export function StructuredLogViewer({ taskId, taskPhase }: { taskId: string; taskPhase?: TaskPhase }) {
+  const { logs, isStreaming, isLive, error, unavailable, refetch, clear } = useTaskLogs(taskId, true, taskPhase)
   const [search, setSearch] = useState('')
   const [pinToBottom, setPinToBottom] = useState(true)
   const scrollContainerRef = useRef<HTMLDivElement>(null)

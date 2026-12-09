@@ -87,7 +87,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     try {
       await deleteAgent.mutateAsync(agentId)
       toast.success('Agent deleted')
-      navigate({ to: '/agents' })
+      void navigate({ to: '/agents' })
     } catch (err) {
       toast.error(`Failed to delete agent: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }
@@ -129,6 +129,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const readiness = agentReadiness(agent)
   const runtime = agent.spec.runtime
   const coordination = agent.spec.coordination
+  const conditions = agent.status?.conditions ?? []
+  const tools = agent.spec.tools ?? []
 
   return (
     <div className="space-y-4">
@@ -225,11 +227,11 @@ export function AgentDetail({ agentId }: { agentId: string }) {
             )}
             <div><span className="text-muted-foreground">Active Tasks:</span> {agent.status?.activeTasks ?? 0}</div>
             {agent.status?.lastUsed && <div><span className="text-muted-foreground">Last Used:</span> {new Date(agent.status.lastUsed).toLocaleString()}</div>}
-            {(agent.status?.conditions?.length ?? 0) > 0 && (
+            {conditions.length > 0 && (
               <div className="space-y-1 pt-2">
                 <Separator />
                 <p className="font-medium pt-1">Conditions</p>
-                {agent.status!.conditions!.map((c, i) => (
+                {conditions.map((c, i) => (
                   <div key={i} className="flex items-center gap-2">
                     <Badge variant={c.status === 'True' ? 'default' : 'secondary'} className="text-xs">{c.type}</Badge>
                     <span>{c.status}</span>
@@ -241,12 +243,12 @@ export function AgentDetail({ agentId }: { agentId: string }) {
           </CardContent>
         </Card>
 
-        {(agent.spec.tools?.length ?? 0) > 0 && (
+        {tools.length > 0 && (
           <Card>
             <CardHeader><CardTitle>Tools</CardTitle></CardHeader>
             <CardContent>
               <div className="flex flex-wrap gap-2">
-                {agent.spec.tools!.map(t => (
+                {tools.map(t => (
                   <Badge key={t.name} variant={t.enabled !== false ? 'default' : 'secondary'} className="text-xs">
                     {t.name} {t.enabled === false && '(disabled)'}
                   </Badge>
@@ -284,22 +286,22 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                   {coordination.maxIterations ? coordination.maxIterations : 'Unlimited'}
                 </div>
               )}
-              {(coordination.allowedAgents?.length ?? 0) > 0 && (
+              {coordination.allowedAgents?.length ? (
                 <div>
                   <span className="text-muted-foreground">Allowed Agents:</span>
                   <div className="mt-1 flex flex-wrap gap-1">
-                    {coordination.allowedAgents!.map(a => <Badge key={a.name} variant="outline" className="text-xs">{a.name}</Badge>)}
+                    {coordination.allowedAgents.map(a => <Badge key={a.name} variant="outline" className="text-xs">{a.name}</Badge>)}
                   </div>
                 </div>
-              )}
-              {(coordination.approvalRequiredTools?.length ?? 0) > 0 && (
+              ) : null}
+              {coordination.approvalRequiredTools?.length ? (
                 <div>
                   <span className="text-muted-foreground">Approval Required Tools:</span>
                   <div className="mt-1 flex flex-wrap gap-1">
-                    {coordination.approvalRequiredTools!.map((tool) => <Badge key={tool} variant="outline" className="text-xs">{tool}</Badge>)}
+                    {coordination.approvalRequiredTools.map((tool) => <Badge key={tool} variant="outline" className="text-xs">{tool}</Badge>)}
                   </div>
                 </div>
-              )}
+              ) : null}
             </CardContent>
           </Card>
         )}

@@ -7,7 +7,6 @@ MIT License - see LICENSE file for details.
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 const (
@@ -57,19 +55,9 @@ func CreateOrGetGitHubPullRequest(ctx context.Context, token, owner, repo, head,
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payloadBytes))
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodPost, endpoint, token, githubAcceptJSON, payloadBytes)
 	if err != nil {
 		return GitHubPullRequest{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return GitHubPullRequest{}, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -111,18 +99,9 @@ func findExistingGitHubPullRequest(ctx context.Context, token, owner, repo, head
 	query.Set(perPageField, "10")
 
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?%s", baseURL, owner, repo, query.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodGet, endpoint, token, githubAcceptJSON, nil)
 	if err != nil {
 		return GitHubPullRequest{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return GitHubPullRequest{}, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

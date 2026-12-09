@@ -207,6 +207,7 @@ func appendEmptyCollections(value reflect.Value, path string, empty *[]string) {
 		for _, key := range keys {
 			appendEmptyCollections(value.MapIndex(key), fmt.Sprintf("%s[%v]", path, key), empty)
 		}
+	default:
 	}
 }
 

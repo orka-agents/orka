@@ -5,6 +5,8 @@ import tseslint from "typescript-eslint";
 import globals from "globals";
 import orka from "./eslint-rules/no-comments.js";
 
+const tests = ["**/*.test.{ts,tsx}", "src/test/**/*.{ts,tsx}"];
+
 export default tseslint.config(
   { ignores: ["dist", "dist-demo", "coverage", "src/routeTree.gen.ts"] },
   {
@@ -23,6 +25,8 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       "orka/no-comments": "error",
       "no-empty": ["error", { allowEmptyCatch: true }],
+      eqeqeq: ["error", "always", { null: "ignore" }],
+      "no-console": ["error", { allow: ["warn", "error"] }],
       "react-refresh/only-export-components": [
         "warn",
         { allowConstantExport: true },
@@ -30,7 +34,52 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.test.{ts,tsx}", "src/test/**/*.{ts,tsx}"],
+    extends: [...tseslint.configs.strictTypeChecked],
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: tests,
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/switch-exhaustiveness-check": [
+        "error",
+        { considerDefaultExhaustiveForUnions: true },
+      ],
+      "@typescript-eslint/consistent-type-imports": "error",
+      "@typescript-eslint/restrict-template-expressions": [
+        "error",
+        { allowNumber: true, allowBoolean: true },
+      ],
+      "@typescript-eslint/no-confusing-void-expression": [
+        "error",
+        { ignoreArrowShorthand: true },
+      ],
+      "@typescript-eslint/no-misused-promises": [
+        "error",
+        { checksVoidReturn: { attributes: false } },
+      ],
+      "@typescript-eslint/no-unnecessary-condition": "off",
+      "@typescript-eslint/only-throw-error": [
+        "error",
+        {
+          allow: [
+            { from: "package", package: "@tanstack/router-core", name: "Redirect" },
+          ],
+        },
+      ],
+      "max-depth": ["error", 4],
+      "max-params": ["error", 4],
+    },
+  },
+  {
+    files: ["src/demo/**/*.ts"],
+    rules: { "max-params": "off" },
+  },
+  {
+    files: tests,
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
       "react-refresh/only-export-components": "off",

@@ -264,6 +264,7 @@ func terminalPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptD
 			return corev1alpha1.TaskPhaseSucceeded
 		case store.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		default:
 		}
 	}
 	return corev1alpha1.TaskPhaseFailed

@@ -54,7 +54,7 @@ export function useDeleteSession() {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/sessions/${id}`, { namespace }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['sessions'] }) },
+    mutationFn: (id: string) => api.delete(`/sessions/${id}`, { namespace }),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['sessions'] }) },
   })
 }

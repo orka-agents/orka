@@ -7,13 +7,11 @@ MIT License - see LICENSE file for details.
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -104,19 +102,9 @@ func postIssueComment(ctx context.Context, token, owner, repo string, issueNumbe
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payloadBytes))
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodPost, url, token, githubAcceptJSON, payloadBytes)
 	if err != nil {
 		return 0, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return 0, "", fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

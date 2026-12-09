@@ -8,8 +8,10 @@ linters:
     - depguard
     - dupl
     - errcheck
+    - exhaustive
     - forbidigo
     - ginkgolinter
+    - gochecksumtype
     - goconst
     - gocyclo
     - govet
@@ -36,6 +38,10 @@ linters:
           deny:
             - pkg: github.com/orka-agents/orka/internal
               desc: api/ and pkg/ are imported by separately built providers, which cannot import internal/; move the code you need into pkg/ or api/, or keep this caller in internal/.
+    # A switch over an enum either names every constant or carries a default,
+    # so adding a constant forces a decision at each switch.
+    exhaustive:
+      default-signifies-exhaustive: true
     forbidigo:
       analyze-types: true
       forbid:

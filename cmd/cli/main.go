@@ -105,7 +105,8 @@ func createServiceAccountToken(serviceAccount, namespace string) (string, error)
 	cmd := exec.Command(kubectlPath, "create", "token", serviceAccount, "-n", namespace, "--duration=24h")
 	out, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		exitErr := &exec.ExitError{}
+		if errors.As(err, &exitErr) {
 			return "", fmt.Errorf("kubectl create token failed: %s", string(exitErr.Stderr))
 		}
 		return "", fmt.Errorf("kubectl create token failed: %w", err)

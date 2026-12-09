@@ -418,6 +418,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			terminalReason = "publication remote state conflicts with the durable BranchClaim"
 		case store.PublicationOutcomeUnknown:
 			terminalReason = "publication remote outcome could not be independently observed"
+		default:
 		}
 	} else {
 		terminalReason = "publication remote outcome could not be independently observed"
@@ -618,6 +619,7 @@ func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID 
 		target = store.PromptDeliveryCredentialBlocked
 	case corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 		target = store.PromptDeliveryPublicationOutcomeUnknown
+	default:
 	}
 	if err := store.ValidatePromptDeliveryTransition(attempt.DeliveryState, target); err != nil {
 		return err
@@ -1439,77 +1441,11 @@ func terminalProjectionExecution(
 }
 
 func (d *ACPDispatcher) completeSuccessWithDelivery(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
-	execution := terminalProjectionExecution(task,
-		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
-	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
-		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseSucceeded, Message: message, Execution: execution, Delivery: &status,
-	}); err != nil {
-		return err
-	}
-	status = taskDeliveryStatusForKubernetes(task, status)
-	key := clientObjectKey(task)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &corev1alpha1.Task{}
-		if err := d.Client.Get(ctx, key, latest); err != nil {
-			return err
-		}
-		base := latest.DeepCopy()
-		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseSucceeded
-		latest.Status.Message = message
-		if latest.Status.CompletionTime == nil {
-			latest.Status.CompletionTime = &now
-		}
-		if latest.Status.Execution == nil {
-			latest.Status.Execution = &corev1alpha1.TaskExecutionStatus{}
-		}
-		latest.Status.Execution.State = corev1alpha1.TaskExecutionStateSucceeded
-		latest.Status.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeSucceeded
-		latest.Status.Execution.LastTransitionTime = &now
-		status.LastTransitionTime = &now
-		latest.Status.Delivery = &status
-		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-		})
-	})
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseSucceeded, status, message)
 }
 
 func (d *ACPDispatcher) failTaskForDelivery(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
-	execution := terminalProjectionExecution(task,
-		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
-	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
-		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseFailed, Message: message, Execution: execution, Delivery: &status,
-	}); err != nil {
-		return err
-	}
-	status = taskDeliveryStatusForKubernetes(task, status)
-	key := clientObjectKey(task)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &corev1alpha1.Task{}
-		if err := d.Client.Get(ctx, key, latest); err != nil {
-			return err
-		}
-		base := latest.DeepCopy()
-		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseFailed
-		latest.Status.Message = message
-		if latest.Status.CompletionTime == nil {
-			latest.Status.CompletionTime = &now
-		}
-		if latest.Status.Execution == nil {
-			latest.Status.Execution = &corev1alpha1.TaskExecutionStatus{}
-		}
-		latest.Status.Execution.State = corev1alpha1.TaskExecutionStateSucceeded
-		latest.Status.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeSucceeded
-		latest.Status.Execution.LastTransitionTime = &now
-		status.LastTransitionTime = &now
-		latest.Status.Delivery = &status
-		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-		})
-	})
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseFailed, status, message)
 }
 
 func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
@@ -1517,11 +1453,15 @@ func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *core
 		message = requested
 	}
 	message = cancelledBeforePublishMessage(status, message)
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseCancelled, status, message)
+}
+
+func (d *ACPDispatcher) settleTaskAfterExecution(ctx context.Context, task *corev1alpha1.Task, phase corev1alpha1.TaskPhase, status corev1alpha1.TaskDeliveryStatus, message string) error {
 	execution := terminalProjectionExecution(task,
 		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
 	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
 		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseCancelled, Message: message, Execution: execution, Delivery: &status,
+		Phase: phase, Message: message, Execution: execution, Delivery: &status,
 	}); err != nil {
 		return err
 	}
@@ -1534,7 +1474,7 @@ func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *core
 		}
 		base := latest.DeepCopy()
 		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseCancelled
+		latest.Status.Phase = phase
 		latest.Status.Message = message
 		if latest.Status.CompletionTime == nil {
 			latest.Status.CompletionTime = &now

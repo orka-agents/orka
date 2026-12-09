@@ -237,7 +237,7 @@ func approvalsTaskState(ctx context.Context, c *client.Client, task string, resu
 		deleting, _ := m["taskDeleting"].(bool)
 		return taskApprovalState{phase: phase, deleting: deleting}, nil
 	}
-	detail, err := c.GetTask(ctx, task, client.GetOptions{Namespace: c.Namespace})
+	detail, err := c.GetTask(ctx, task)
 	if err != nil {
 		return taskApprovalState{}, err
 	}

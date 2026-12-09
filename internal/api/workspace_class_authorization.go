@@ -6,7 +6,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	authorizationv1 "k8s.io/api/authorization/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
@@ -107,48 +106,13 @@ func authorizeWorkspaceResourceUse(ctx context.Context, clientset kubernetes.Int
 		return nil
 	}
 	namespace = strings.TrimSpace(namespace)
-	subject, reviewable := agentUseReviewSubject(userInfo)
-	if namespace == "" || !reviewable || kubernetesClientsetIsNil(clientset) {
-		log.Info("workspace class use authorization unavailable",
-			"username", subject.User,
-			"namespace", namespace,
-			"class", className,
-			"objectKind", objectKind,
-			"object", objectName,
-		)
-		return fiber.NewError(fiber.StatusForbidden, "not authorized to use workspace "+description)
-	}
-
-	subject.ResourceAttributes = &authorizationv1.ResourceAttributes{
+	return reviewUse(ctx, clientset, userInfo, authorizationv1.ResourceAttributes{
 		Namespace: namespace,
 		Verb:      "use",
 		Group:     workspacev1alpha1.GroupVersion.Group,
 		Version:   workspacev1alpha1.GroupVersion.Version,
 		Resource:  resource,
 		Name:      className,
-	}
-	review, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
-		Spec: subject,
-	}, metav1.CreateOptions{})
-	if err != nil {
-		log.Error(err, "workspace class use authorization check failed",
-			"username", subject.User,
-			"namespace", namespace,
-			"class", className,
-			"objectKind", objectKind,
-			"object", objectName,
-		)
-		return fiber.NewError(fiber.StatusForbidden, "not authorized to use workspace "+description)
-	}
-	if review == nil || !review.Status.Allowed || review.Status.Denied || review.Status.EvaluationError != "" {
-		log.Info("workspace class use authorization denied",
-			"username", subject.User,
-			"namespace", namespace,
-			"class", className,
-			"objectKind", objectKind,
-			"object", objectName,
-		)
-		return fiber.NewError(fiber.StatusForbidden, "not authorized to use workspace "+description)
-	}
-	return nil
+	}, fiber.NewError(fiber.StatusForbidden, "not authorized to use workspace "+description), "workspace class use", "username",
+		"namespace", namespace, "class", className, "objectKind", objectKind, "object", objectName)
 }

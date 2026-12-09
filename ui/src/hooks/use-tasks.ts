@@ -70,7 +70,7 @@ export function useCreateTask() {
     mutationFn: (body: Record<string, unknown>) =>
       api.post<Task>('/tasks', body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
 }
@@ -79,9 +79,9 @@ export function useDeleteTask() {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/tasks/${id}`, { namespace }),
+    mutationFn: (id: string) => api.delete(`/tasks/${id}`, { namespace }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
 }
@@ -101,8 +101,8 @@ export function useCancelTask() {
     mutationFn: ({ id, uid, reason }: { id: string; uid?: string; reason?: string }) =>
       api.post<TaskCancellation>(`/tasks/${id}/cancel`, { ...(uid && { uid }), ...(reason && { reason }) }, { namespace }),
     onSuccess: (_result, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
     },
   })
 }

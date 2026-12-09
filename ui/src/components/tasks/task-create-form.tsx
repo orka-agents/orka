@@ -163,7 +163,7 @@ export function TaskCreateForm() {
   const priorityIssue = priorityError(priority)
   const timeoutIssue = timeoutError(timeout)
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
     if (submittingRef.current) return
     submittingRef.current = true
@@ -318,12 +318,11 @@ export function TaskCreateForm() {
           { label: 'Publication branch', value: pushBranch },
           { label: 'Pull request base branch', value: prBaseBranch },
         ]) {
-          if (field.value.trim()) {
-            const branchError = workspacePublicationBranchError(field.value.trim())
-            if (branchError) {
-              toast.error(`${field.label} is invalid: ${branchError}`)
-              return false
-            }
+          const value = field.value.trim()
+          const branchError = value ? workspacePublicationBranchError(value) : undefined
+          if (branchError) {
+            toast.error(`${field.label} is invalid: ${branchError}`)
+            return false
           }
         }
       }
@@ -399,9 +398,9 @@ export function TaskCreateForm() {
       toast.success('Task created')
       const createdName = created?.metadata?.name
       if (createdName) {
-        navigate({ to: '/tasks/$taskId', params: { taskId: createdName } })
+        void navigate({ to: '/tasks/$taskId', params: { taskId: createdName } })
       } else {
-        navigate({ to: '/tasks' })
+        void navigate({ to: '/tasks' })
       }
       return true
     } catch (err) {
@@ -521,7 +520,7 @@ export function TaskCreateForm() {
                       {selectedAIAgent.spec.providerRef?.name && <span>Provider CRD {selectedAIAgent.spec.providerRef.name}</span>}
                       {selectedAIAgent.spec.model?.provider && <span>{selectedAIAgent.spec.model.provider}</span>}
                       {selectedAIAgent.spec.model?.name && <span>{selectedAIAgent.spec.model.name}</span>}
-                      {(selectedAIAgent.spec.tools?.length ?? 0) > 0 && <span>{countLabel(selectedAIAgent.spec.tools!.length, 'tool')}</span>}
+                      {selectedAIAgent.spec.tools?.length ? <span>{countLabel(selectedAIAgent.spec.tools.length, 'tool')}</span> : null}
                     </div>
                   </div>
                 )}
@@ -616,7 +615,7 @@ export function TaskCreateForm() {
                       {selectedAgent.spec.model?.provider && <span>{selectedAgent.spec.model.provider}</span>}
                       {selectedAgent.spec.model?.name && <span>{selectedAgent.spec.model.name}</span>}
                       {selectedAgent.spec.coordination?.enabled && <Badge variant="outline">Coordination</Badge>}
-                      {(selectedAgent.spec.tools?.length ?? 0) > 0 && <span>{countLabel(selectedAgent.spec.tools!.length, 'tool')}</span>}
+                      {selectedAgent.spec.tools?.length ? <span>{countLabel(selectedAgent.spec.tools.length, 'tool')}</span> : null}
                     </div>
                   </div>
                 )}
