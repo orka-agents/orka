@@ -28,6 +28,7 @@ import (
 const mcpUpstreamPrivateDiagnostic = "private-upstream-diagnostic-must-not-reach-agent"
 
 func TestACPMCPBrokerCustomToolFailureAllowsRecovery(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -97,6 +98,7 @@ func TestACPMCPBrokerCustomToolFailureAllowsRecovery(t *testing.T) {
 }
 
 func TestACPMCPBrokerDoesNotRecoverInfrastructureFailures(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unauthorized", "forbidden", "malformed response", "outbound policy", "descriptor drift"} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -144,6 +146,7 @@ func TestACPMCPBrokerDoesNotRecoverInfrastructureFailures(t *testing.T) {
 }
 
 func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -215,6 +218,7 @@ func TestACPMCPBrokerToolDeadlineRecoveryIsReadOnly(t *testing.T) {
 }
 
 func TestACPMCPBrokerPromptCancellationDoesNotBecomeToolError(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"deadline", "cancellation"} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -242,6 +246,7 @@ func TestACPMCPBrokerPromptCancellationDoesNotBecomeToolError(t *testing.T) {
 }
 
 func TestACPMCPBrokerToolFailureStillRequiresPromptAuthority(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			var calls atomic.Int32
@@ -325,6 +330,7 @@ func newMCPExecutionErrorTestBroker(
 }
 
 func TestACPMCPToolExecutionResultReportsAConnectionTheRequesterMustLink(t *testing.T) {
+	t.Parallel()
 	descriptor := harnessv2.MCPToolDescriptor{Name: "azure_arm", Source: harnessv2.MCPToolSourceBrokeredCustom, Effect: harnessv2.MCPToolEffectReadOnly}
 	refusal := &outboundaccess.ConnectionRequiredError{Kind: outboundaccess.ConnectionNotLinked, Provider: "azure", DisplayName: "Azure", Namespace: "team-a"}
 	reason := refusal.Error()
@@ -345,6 +351,7 @@ func TestACPMCPToolExecutionResultReportsAConnectionTheRequesterMustLink(t *test
 }
 
 func TestACPMCPToolExecutionResultReportsArgumentErrors(t *testing.T) {
+	t.Parallel()
 	descriptor := harnessv2.MCPToolDescriptor{Name: "wait_for_tasks", Source: harnessv2.MCPToolSourceBrokeredBuiltin, Effect: harnessv2.MCPToolEffectReadOnly}
 	result, err := acpMCPToolExecutionResult(context.Background(), descriptor, "", &tools.ToolArgumentError{Field: "timeout", Want: "a whole number", Got: "a non-numeric string"})
 	if err != nil {

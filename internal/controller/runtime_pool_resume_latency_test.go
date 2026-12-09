@@ -54,6 +54,7 @@ func countRuntimePoolPatches(f *externalRuntimePoolFixture) *runtimePoolPatchCou
 }
 
 func TestExternalRuntimePoolAdmissionBindsEvidenceAndCredentialsInOneWrite(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.materialize(t)
 	counter := countRuntimePoolPatches(f)
@@ -81,6 +82,7 @@ func TestExternalRuntimePoolAdmissionBindsEvidenceAndCredentialsInOneWrite(t *te
 }
 
 func TestExternalRuntimePoolAdmissionKeepsBootstrapBindingConflict(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.publish(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -138,6 +140,7 @@ func reconcileExternalRuntimeUntilStopped(t *testing.T, f *externalRuntimePoolFi
 }
 
 func TestExternalRuntimePoolRotatesConsumedCredentialsWhenStopIsProven(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.serve(t)
 	oldRequest := workspace.Spec.Workload.DeepCopy()
@@ -204,6 +207,7 @@ func TestExternalRuntimePoolRotatesConsumedCredentialsWhenStopIsProven(t *testin
 }
 
 func TestExternalRuntimePoolDoesNotRotateCredentialsForCleanupOnlyController(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.serve(t)
 	oldAuth := runtimePoolTestPrivateAuthSecret(t, f.r, f.pool)
@@ -219,6 +223,7 @@ func TestExternalRuntimePoolDoesNotRotateCredentialsForCleanupOnlyController(t *
 }
 
 func TestExternalRuntimePoolPublishedResumeWaitsForProviderWithoutDegrading(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.serve(t)
 	stopExternalRuntime(t, f)
@@ -379,6 +384,7 @@ func resumeExternalRuntime(t *testing.T, f *externalRuntimePoolFixture, oldPod c
 }
 
 func TestExternalRuntimePoolResumeServesWhileTheTaskHandshakeLands(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		booting bool
@@ -474,6 +480,7 @@ func TestExternalRuntimePoolResumeServesWhileTheTaskHandshakeLands(t *testing.T)
 }
 
 func TestRecordACPRuntimePoolImageProvenanceKeepsAnEarlierGenerationProof(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	writes := &runtimePoolStatusWriteCounter{Client: f.r.Client}

@@ -14,6 +14,7 @@ import (
 )
 
 func TestExternalRuntimePoolSpoofedPolicyCannotWidenFrozenNetworkIntent(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		name := "Pod"
 		if native {
@@ -60,6 +61,7 @@ func TestExternalRuntimePoolSpoofedPolicyCannotWidenFrozenNetworkIntent(t *testi
 }
 
 func TestExternalRuntimePoolFrozenNetworkPreservesInstalledCorePoliciesAcrossNamespaces(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.r.RuntimeNamespace = "external-runtimes"
 	w, pod := f.materialize(t)

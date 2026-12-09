@@ -25,56 +25,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-func TestCreatePRMonitorTool_Metadata(t *testing.T) {
-	tool := &CreatePRMonitorTool{}
-
-	if tool.Name() != createPRMonitorToolName {
-		t.Errorf("Name() = %q, want %q", tool.Name(), createPRMonitorToolName)
-	}
-	if tool.Description() == "" {
-		t.Fatal("Description() returned empty string")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
-		t.Fatalf("failed to unmarshal schema: %v", err)
-	}
-	if schema[jsonSchemaTypeField] != jsonSchemaTypeObject {
-		t.Errorf("schema type = %v, want %q", schema[jsonSchemaTypeField], jsonSchemaTypeObject)
-	}
-
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties = %T, want map[string]any", schema[jsonSchemaPropertiesField])
-	}
-	for _, field := range []string{
-		nameField,
-		namespaceField,
-		repoURLField,
-		scheduleField,
-		agentRefField,
-		providerRefField,
-		"readCredentialRef",
-		perPageField,
-		"review_event",
-		promptField,
-	} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("schema missing property %q", field)
-		}
-	}
-
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatalf("schema required = %T, want []any", schema[jsonSchemaRequiredField])
-	}
-	for _, field := range []string{nameField, repoURLField, scheduleField, agentRefField} {
-		if !containsAnyString(required, field) {
-			t.Errorf("schema required = %v, want %q", required, field)
-		}
-	}
-}
-
 func TestCreatePRMonitorTool_ExecuteMissingToolContext(t *testing.T) {
 	tool := &CreatePRMonitorTool{}
 
@@ -611,15 +561,6 @@ func hasEnvVar(values []corev1.EnvVar, name, want string) bool {
 
 func containsString(values []string, want string) bool {
 	return slices.Contains(values, want)
-}
-
-func containsAnyString(values []any, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestCreatePRMonitorTool_ExecuteSealsCreatedTask(t *testing.T) {

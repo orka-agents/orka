@@ -30,6 +30,7 @@ func newProviderScheme() *runtime.Scheme {
 }
 
 func TestValidateProvider(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		provider  *corev1alpha1.Provider
@@ -203,6 +204,7 @@ func TestValidateProvider(t *testing.T) {
 }
 
 func TestProviderReconcile(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		provider   *corev1alpha1.Provider
@@ -281,6 +283,7 @@ func TestProviderReconcile(t *testing.T) {
 }
 
 func TestProviderReconcile_NotFound(t *testing.T) {
+	t.Parallel()
 	scheme := newProviderScheme()
 	cl := fake.NewClientBuilder().WithScheme(scheme).Build()
 	r := &ProviderReconciler{Client: cl, Scheme: scheme}
@@ -294,6 +297,7 @@ func TestProviderReconcile_NotFound(t *testing.T) {
 }
 
 func TestProviderUpdateStatus(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		ready   bool
@@ -351,6 +355,7 @@ func TestProviderUpdateStatus(t *testing.T) {
 }
 
 func TestProviderSetupWithManager_NilManager(t *testing.T) {
+	t.Parallel()
 	r := &ProviderReconciler{}
 	err := r.SetupWithManager(nil)
 	if err == nil {
