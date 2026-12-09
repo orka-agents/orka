@@ -9695,22 +9695,41 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 		t.Fatalf("third ingestOwnedTasks() error = %v", err)
 	}
 	scanKey := client.ObjectKeyFromObject(scan)
-	entry := reconciler.validationRejectionLog().byScan[scanKey]
-	if entry == nil {
-		t.Fatalf("expected scan entry to remain tracked for task2")
-	}
-	if _, stillTracked := entry.seen[task1.UID]; stillTracked {
+	seen := reconciler.validationRejectionLog().byScan[scanKey]
+	if _, stillTracked := seen[task1.UID]; stillTracked {
 		t.Fatalf("deleted task1 UID remained tracked after ingestOwnedTasks")
 	}
-	if _, tracked := entry.seen[task2.UID]; !tracked {
+	if _, tracked := seen[task2.UID]; !tracked {
 		t.Fatalf("live task2 UID was unexpectedly evicted")
 	}
 
-	for i := 0; i < maxReportedValidationRejectionsPerScan+10; i++ {
-		reconciler.validationRejectionLog().markReported(scanKey, types.UID(fmt.Sprintf("val-cap-%d", i)))
+	const manyTasks = 260
+	for i := 0; i < manyTasks; i++ {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if !reconciler.validationRejectionLog().markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) first call = false, want true", i)
+		}
 	}
-	if got := len(reconciler.validationRejectionLog().byScan[scanKey].seen); got > maxReportedValidationRejectionsPerScan {
-		t.Fatalf("tracked UIDs for scan = %d, want <= %d", got, maxReportedValidationRejectionsPerScan)
+	for i := 0; i < manyTasks; i++ {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if reconciler.validationRejectionLog().markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) second call = true, want deduplicated", i)
+		}
+	}
+	const manyScans = 260
+	for i := 0; i < manyScans; i++ {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if !reconciler.validationRejectionLog().markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) first call = false, want true", i)
+		}
+	}
+	for i := 0; i < manyScans; i++ {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if reconciler.validationRejectionLog().markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) second call = true, want deduplicated", i)
+		}
 	}
 	if got := rejectedValidationLogReason(`unsupported validation.git_history_check.verdict "secret-verdict"`); got != "invalid_git_history_check" {
 		t.Fatalf("rejectedValidationLogReason(unsupported git_history_check.verdict) = %q, want invalid_git_history_check", got)
