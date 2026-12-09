@@ -595,17 +595,12 @@ func repositoryMonitorFindingAddressedMutationID(record *store.ReviewRecord, fin
 }
 
 const (
-	repositoryMonitorFindingDedupeLineWindow       = 15
-	repositoryMonitorFindingDedupeOutcome          = "deduplicated"
-	repositoryMonitorFindingDedupeEventType        = "review_inline_finding_deduplicated"
-	repositoryMonitorFindingDedupeSourceOrka       = "orka"
-	repositoryMonitorFindingDedupeSourceExternal   = "external"
-	repositoryMonitorFindingDedupeMinSharedTokens  = 2
-	repositoryMonitorFindingDedupeMinTokenOverlap  = 0.50
-	repositoryMonitorFindingDedupeMinJaccard       = 0.40
-	repositoryMonitorFindingDedupeMaxTitleRunes    = 240
-	repositoryMonitorFindingDedupeMaxBodyRunes     = 2000
-	repositoryMonitorFindingDedupeMinDistinctToken = 3
+	repositoryMonitorFindingDedupeOutcome        = "deduplicated"
+	repositoryMonitorFindingDedupeEventType      = "review_inline_finding_deduplicated"
+	repositoryMonitorFindingDedupeSourceOrka     = "orka"
+	repositoryMonitorFindingDedupeMaxTitleRunes  = 240
+	repositoryMonitorFindingDedupeReasonID       = "orka_finding_id"
+	repositoryMonitorFindingDedupeReasonPosition = "orka_same_title_and_line"
 )
 
 type repositoryMonitorFindingThreadDuplicate struct {
@@ -622,157 +617,19 @@ type repositoryMonitorFindingThreadDuplicate struct {
 }
 
 type repositoryMonitorThreadIndexEntry struct {
-	threadID     string
-	source       string
-	author       string
-	findingID    string
-	path         string
-	line         int64
-	titleNorm    string
-	titleTokens  map[string]struct{}
-	bodyTokens   map[string]struct{}
-	ruleCodes    map[string]struct{}
-	symbolTokens map[string]struct{}
+	threadID  string
+	author    string
+	findingID string
+	line      int64
+	titleNorm string
 }
 
-var (
-	repositoryMonitorDedupeRulePattern   = regexp.MustCompile(`(?i)\b(?:[a-z]{1,8}[-_]?\d{2,5}|cwe-\d+|cve-\d{4}-\d+|go-[a-z0-9-]+|g\d{3}|sa\d{4}|st\d{4}|s\d{4}|no-[a-z0-9-]+)\b`)
-	repositoryMonitorDedupeCodeSpanRegex = regexp.MustCompile("`([^`]{2,80})`")
-	repositoryMonitorDedupeInlineTitle   = regexp.MustCompile(`^\*\*P[0-3?]:\s*([^*]+)\*\*`)
-	repositoryMonitorDedupeStopWords     = func() map[string]struct{} {
-		words := strings.Fields(
-			"a an and are as at be been being by can could do does for from has have here if in into is it its " +
-				"may might must not of on or should so that the their there these this to use using was we were " +
-				"when where which while will with without would you your line lines file code issue bug problem " +
-				"warning note suggestion consider ensure make sure check avoid instead also only just still " +
-				"possible potential potentially likely seems appears",
-		)
-		set := make(map[string]struct{}, len(words))
-		for _, w := range words {
-			set[w] = struct{}{}
-		}
-		return set
-	}()
-)
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*([^*]+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.TrimPrefix(path, "./")
 	return strings.TrimPrefix(path, "/")
-}
-
-func repositoryMonitorExtractFindingRuleCodes(texts ...string) map[string]struct{} {
-	var codes map[string]struct{}
-	for _, text := range texts {
-		for _, match := range repositoryMonitorDedupeRulePattern.FindAllString(text, -1) {
-			norm := strings.ToLower(strings.TrimSpace(match))
-			if norm == "" {
-				continue
-			}
-			if codes == nil {
-				codes = map[string]struct{}{}
-			}
-			codes[norm] = struct{}{}
-		}
-	}
-	return codes
-}
-
-func repositoryMonitorExtractCodeSymbols(texts ...string) map[string]struct{} {
-	var symbols map[string]struct{}
-	for _, text := range texts {
-		for _, match := range repositoryMonitorDedupeCodeSpanRegex.FindAllStringSubmatch(text, -1) {
-			if len(match) < 2 {
-				continue
-			}
-			for _, tok := range repositoryMonitorSignificantTokens(match[1]) {
-				if len(tok) < repositoryMonitorFindingDedupeMinDistinctToken {
-					continue
-				}
-				if symbols == nil {
-					symbols = map[string]struct{}{}
-				}
-				symbols[tok] = struct{}{}
-			}
-		}
-	}
-	return symbols
-}
-
-func repositoryMonitorSignificantTokens(text string) []string {
-	norm := repositoryMonitorNormalizedFindingText(text)
-	if norm == "" {
-		return nil
-	}
-	raw := strings.Fields(norm)
-	out := make([]string, 0, len(raw))
-	for _, tok := range raw {
-		tok = repositoryMonitorStemToken(tok)
-		if len(tok) < 2 {
-			continue
-		}
-		if _, stop := repositoryMonitorDedupeStopWords[tok]; stop {
-			continue
-		}
-		out = append(out, tok)
-	}
-	return out
-}
-
-func repositoryMonitorSignificantTokenSet(texts ...string) map[string]struct{} {
-	set := map[string]struct{}{}
-	for _, text := range texts {
-		for _, tok := range repositoryMonitorSignificantTokens(text) {
-			set[tok] = struct{}{}
-		}
-	}
-	return set
-}
-
-func repositoryMonitorStemToken(tok string) string {
-	switch {
-	case len(tok) > 5 && strings.HasSuffix(tok, "ing"):
-		return tok[:len(tok)-3]
-	case len(tok) > 4 && strings.HasSuffix(tok, "ed"):
-		return tok[:len(tok)-2]
-	case len(tok) > 4 && strings.HasSuffix(tok, "es"):
-		return tok[:len(tok)-2]
-	case len(tok) > 3 && strings.HasSuffix(tok, "s") && !strings.HasSuffix(tok, "ss"):
-		return tok[:len(tok)-1]
-	default:
-		return tok
-	}
-}
-
-func repositoryMonitorTokenOverlapStats(a, b map[string]struct{}) (shared int, containment, jaccard float64) {
-	if len(a) == 0 || len(b) == 0 {
-		return 0, 0, 0
-	}
-	small, large := a, b
-	if len(small) > len(large) {
-		small, large = large, small
-	}
-	for tok := range small {
-		if _, ok := large[tok]; ok {
-			shared++
-		}
-	}
-	if shared == 0 {
-		return 0, 0, 0
-	}
-	union := len(a) + len(b) - shared
-	return shared, float64(shared) / float64(len(small)), float64(shared) / float64(union)
-}
-
-func repositoryMonitorLinesWithinWindow(a, b, window int64) bool {
-	if a <= 0 || b <= 0 {
-		return false
-	}
-	diff := a - b
-	if diff < 0 {
-		diff = -diff
-	}
-	return diff <= window
 }
 
 func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositoryMonitorRawExternalThread) map[string][]repositoryMonitorThreadIndexEntry {
@@ -787,138 +644,40 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 		}
 		root := raw.Comments[0]
 		body := strings.TrimSpace(root.Body)
-		if body == "" {
+		match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(body)
+		if len(match) < 2 {
 			continue
 		}
-		entry := repositoryMonitorThreadIndexEntry{
-			threadID: strings.TrimSpace(raw.ID),
-			source:   repositoryMonitorFindingDedupeSourceExternal,
-			author:   strings.TrimSpace(root.Author),
-			path:     path,
-			line:     int64(raw.Line),
-		}
-		if match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(body); len(match) >= 2 {
-			entry.source = repositoryMonitorFindingDedupeSourceOrka
-			entry.findingID = match[1]
-		}
-		cleanBody := repositoryMonitorInlineFindingMarker.ReplaceAllString(body, "")
+		cleanBody := strings.TrimSpace(repositoryMonitorInlineFindingMarker.ReplaceAllString(body, ""))
 		if strings.HasPrefix(cleanBody, repositoryMonitorAddressedPrefix) {
 			if _, after, ok := strings.Cut(cleanBody, "\n\n"); ok {
 				cleanBody = strings.TrimSpace(after)
 			}
 		}
+		titleNorm := ""
 		if titleMatch := repositoryMonitorDedupeInlineTitle.FindStringSubmatch(cleanBody); len(titleMatch) >= 2 {
-			entry.titleNorm = repositoryMonitorNormalizedFindingText(titleMatch[1])
-			entry.titleTokens = repositoryMonitorSignificantTokenSet(titleMatch[1])
-		} else {
-			firstLine, _, _ := strings.Cut(cleanBody, "\n")
-			firstLine = strings.TrimSpace(strings.TrimLeft(firstLine, "#*- >"))
-			entry.titleNorm = repositoryMonitorNormalizedFindingText(boundedString(firstLine, repositoryMonitorFindingDedupeMaxTitleRunes))
-			entry.titleTokens = repositoryMonitorSignificantTokenSet(boundedString(firstLine, repositoryMonitorFindingDedupeMaxTitleRunes))
+			titleNorm = repositoryMonitorNormalizedFindingText(boundedString(titleMatch[1], repositoryMonitorFindingDedupeMaxTitleRunes))
 		}
-		boundedBody := boundedString(cleanBody, repositoryMonitorFindingDedupeMaxBodyRunes)
-		entry.bodyTokens = repositoryMonitorSignificantTokenSet(boundedBody)
-		entry.ruleCodes = repositoryMonitorExtractFindingRuleCodes(boundedBody)
-		entry.symbolTokens = repositoryMonitorExtractCodeSymbols(boundedBody)
-		byPath[path] = append(byPath[path], entry)
+		byPath[path] = append(byPath[path], repositoryMonitorThreadIndexEntry{
+			threadID:  strings.TrimSpace(raw.ID),
+			author:    strings.TrimSpace(root.Author),
+			findingID: match[1],
+			line:      int64(raw.Line),
+			titleNorm: titleNorm,
+		})
 	}
 	return byPath
 }
 
-type repositoryMonitorFindingDedupeFeatures struct {
-	id          string
-	line        int64
-	titleNorm   string
-	titleTokens map[string]struct{}
-	bodyTokens  map[string]struct{}
-	ruleCodes   map[string]struct{}
-	symbols     map[string]struct{}
-}
-
-func repositoryMonitorExtractFindingDedupeFeatures(finding repositoryMonitorReviewFinding) repositoryMonitorFindingDedupeFeatures {
-	return repositoryMonitorFindingDedupeFeatures{
-		id:          finding.ID,
-		line:        finding.Line,
-		titleNorm:   repositoryMonitorNormalizedFindingText(finding.Title),
-		titleTokens: repositoryMonitorSignificantTokenSet(finding.Title),
-		bodyTokens:  repositoryMonitorSignificantTokenSet(finding.Title, finding.Body, finding.Recommendation),
-		ruleCodes:   repositoryMonitorExtractFindingRuleCodes(finding.Title, finding.Body, finding.Recommendation),
-		symbols:     repositoryMonitorExtractCodeSymbols(finding.Title, finding.Body, finding.Recommendation),
-	}
-}
-
-func repositoryMonitorSharedRuleCode(a, b map[string]struct{}) string {
-	for code := range a {
-		if _, ok := b[code]; ok {
-			return code
-		}
-	}
-	return ""
-}
-
-func repositoryMonitorScoreFindingThreadSimilarity(features repositoryMonitorFindingDedupeFeatures, cand repositoryMonitorThreadIndexEntry) (float64, string) {
-	titleShared, titleContain, titleJaccard := repositoryMonitorTokenOverlapStats(features.titleTokens, cand.titleTokens)
-	if titleShared >= repositoryMonitorFindingDedupeMinSharedTokens && (titleJaccard >= repositoryMonitorFindingDedupeMinJaccard || titleContain >= 0.66) {
-		return 2.0 + titleJaccard + titleContain, "title_similarity"
-	}
-	bodyShared, bodyContain, _ := repositoryMonitorTokenOverlapStats(features.titleTokens, cand.bodyTokens)
-	fullShared, _, fullJaccard := repositoryMonitorTokenOverlapStats(features.bodyTokens, cand.bodyTokens)
-	if bodyShared >= repositoryMonitorFindingDedupeMinSharedTokens && bodyContain >= 0.66 && fullShared >= 3 && fullJaccard >= 0.25 {
-		return 1.5 + bodyContain + fullJaccard, "topic_similarity"
-	}
-	if fullShared >= 4 && fullJaccard >= repositoryMonitorFindingDedupeMinJaccard {
-		return 1.0 + fullJaccard, "body_similarity"
-	}
-	if len(features.symbols) > 0 && len(cand.symbolTokens) > 0 {
-		symShared, _, _ := repositoryMonitorTokenOverlapStats(features.symbols, cand.symbolTokens)
-		if symShared >= 1 && bodyShared >= repositoryMonitorFindingDedupeMinSharedTokens && bodyContain >= repositoryMonitorFindingDedupeMinTokenOverlap {
-			return 1.2 + bodyContain, "symbol_and_topic"
-		}
-	}
-	return 0, ""
-}
-
 func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
-	if len(candidates) == 0 {
-		return repositoryMonitorThreadIndexEntry{}, "", false
-	}
-	features := repositoryMonitorExtractFindingDedupeFeatures(finding)
-
-	var best repositoryMonitorThreadIndexEntry
-	bestReason := ""
-	bestScore := -1.0
-
+	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
 	for _, cand := range candidates {
-		if features.id != "" && cand.findingID != "" && features.id == cand.findingID {
-			return cand, "orka_finding_id", true
+		if finding.ID != "" && finding.ID == cand.findingID {
+			return cand, repositoryMonitorFindingDedupeReasonID, true
 		}
-
-		if cand.source == repositoryMonitorFindingDedupeSourceOrka && features.titleNorm != "" && features.titleNorm == cand.titleNorm {
-			if repositoryMonitorLinesWithinWindow(features.line, cand.line, repositoryMonitorFindingDedupeLineWindow*3) {
-				return cand, "orka_exact_title", true
-			}
+		if titleNorm != "" && titleNorm == cand.titleNorm && finding.Line == cand.line {
+			return cand, repositoryMonitorFindingDedupeReasonPosition, true
 		}
-
-		if !repositoryMonitorLinesWithinWindow(features.line, cand.line, repositoryMonitorFindingDedupeLineWindow) {
-			continue
-		}
-
-		if code := repositoryMonitorSharedRuleCode(features.ruleCodes, cand.ruleCodes); code != "" {
-			return cand, "rule_code:" + code, true
-		}
-
-		if features.titleNorm != "" && features.titleNorm == cand.titleNorm {
-			return cand, "exact_title_proximity", true
-		}
-
-		if score, reason := repositoryMonitorScoreFindingThreadSimilarity(features, cand); reason != "" && score > bestScore {
-			bestScore = score
-			best = cand
-			bestReason = reason
-		}
-	}
-	if bestReason != "" {
-		return best, bestReason, true
 	}
 	return repositoryMonitorThreadIndexEntry{}, "", false
 }
@@ -950,7 +709,7 @@ func repositoryMonitorDeduplicateInlineFindings(
 				Priority:         finding.Priority,
 				Title:            finding.Title,
 				ExistingThreadID: matched.threadID,
-				ExistingSource:   matched.source,
+				ExistingSource:   repositoryMonitorFindingDedupeSourceOrka,
 				ExistingAuthor:   matched.author,
 				ExistingLine:     matched.line,
 				MatchReason:      reason,

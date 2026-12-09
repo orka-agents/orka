@@ -364,32 +364,15 @@ func TestRepositoryMonitorDeduplicateInlineFindings(t *testing.T) {
 
 	kept, dups := repositoryMonitorDeduplicateInlineFindings(candidates, rawThreads)
 
-	if len(dups) != 4 {
-		t.Fatalf("duplicates = %d (%+v), want 4", len(dups), dups)
+	if len(dups) != 1 || dups[0].FindingID != "f-new-1" || dups[0].ExistingThreadID != "T-orka-exact" {
+		t.Fatalf("duplicates = %+v, want only f-new-1 against T-orka-exact", dups)
 	}
-	wantDupThreads := map[string]string{
-		"f-new-1": "T-orka-exact",
-		"f-new-2": "T-orka-drift",
-		"f-new-3": "T-copilot",
-		"f-new-4": "T-coderabbit-rule",
-	}
-	for _, dup := range dups {
-		if want := wantDupThreads[dup.FindingID]; dup.ExistingThreadID != want {
-			t.Errorf("finding %s matched thread %q, want %q (reason=%s)", dup.FindingID, dup.ExistingThreadID, want, dup.MatchReason)
-		}
-	}
-
-	if len(kept) != 3 {
-		t.Fatalf("kept = %d (%+v), want 3", len(kept), kept)
-	}
-	wantKept := map[string]bool{
-		"f-distinct-1":          true,
-		"f-reappeared-resolved": true,
-		"f-reappeared-outdated": true,
+	if len(kept) != len(candidates)-1 {
+		t.Fatalf("kept = %d (%+v), want %d", len(kept), kept, len(candidates)-1)
 	}
 	for _, f := range kept {
-		if !wantKept[f.ID] {
-			t.Errorf("unexpected kept finding %q", f.ID)
+		if f.ID == "f-new-1" {
+			t.Fatalf("f-new-1 kept, want it suppressed")
 		}
 	}
 }
@@ -412,7 +395,8 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 			_, _ = w.Write([]byte(`[{"filename":"main.go","patch":"@@ -1,3 +1,20 @@\n+line1\n+line2\n+line3\n+line4\n+line5\n+line6\n+line7\n+line8\n+line9\n+line10\n+line11\n+line12\n+line13\n+line14\n+line15\n+line16\n+line17\n+line18\n+line19\n+line20"}]`))
 		case req.Method == http.MethodPost && req.URL.Path == "/graphql" && strings.Contains(string(body), "reviewThreads"):
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-				{"id":"T-copilot-1","isResolved":false,"isOutdated":false,"path":"main.go","line":10,"comments":{"nodes":[{"id":"c1","updatedAt":"2026-01-01T00:00:00Z","body":"Potential nil pointer dereference when reading config.Endpoint without a nil check.","author":{"__typename":"Bot","login":"copilot-pull-request-reviewer"}}]}},
+				{"id":"T-copilot-1","isResolved":false,"isOutdated":false,"path":"main.go","line":15,"comments":{"nodes":[{"id":"c0","updatedAt":"2026-01-01T00:00:00Z","body":"Leaked file descriptor: close file before returning.","author":{"__typename":"Bot","login":"copilot-pull-request-reviewer"}}]}},
+				{"id":"T-orka-prev","isResolved":false,"isOutdated":false,"path":"main.go","line":12,"comments":{"nodes":[{"id":"c1","updatedAt":"2026-01-01T00:00:00Z","body":"**P1: Nil pointer dereference on config.Endpoint**\n\nReading config.Endpoint without a nil check will panic.\n\n<!-- orka:repo-monitor-inline review=rev-1 finding=f-0a1b2c -->","author":{"__typename":"Bot","login":"orka-bot"}}]}},
 				{"id":"T-resolved-1","isResolved":true,"isOutdated":false,"path":"main.go","line":15,"comments":{"nodes":[{"id":"c2","updatedAt":"2026-01-01T00:00:00Z","body":"**P1: Leaked file descriptor**\n\nClose file before returning.\n\n<!-- orka:repo-monitor-inline review=rev-0 finding=f-old -->","author":{"__typename":"Bot","login":"orka-bot"}}]}}
 			],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
 		case req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
@@ -457,7 +441,7 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 
 	findingsJSON, err := repositoryMonitorReviewFindingsJSON([]repositoryMonitorReviewFinding{
 		{
-			ID: "f-dup-copilot", Priority: "P1", File: "main.go", Line: 12,
+			ID: "f-dup-orka", Priority: "P1", File: "main.go", Line: 12,
 			Title:  "Nil pointer dereference on config.Endpoint",
 			Body:   "Reading config.Endpoint without a nil check will panic.",
 			Status: repositoryMonitorFindingStatusOpen, FirstHead: "head2", FirstReview: "rev-2",
@@ -491,7 +475,7 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 		t.Fatalf("postCount = %d, want 1", postCount)
 	}
 	if len(postedReview.Comments) != 1 || postedReview.Comments[0].Line != 15 {
-		t.Fatalf("posted comments = %+v, want only line 15 (line 12 suppressed as Copilot duplicate)", postedReview.Comments)
+		t.Fatalf("posted comments = %+v, want only line 15 (line 12 already carries the same Orka finding)", postedReview.Comments)
 	}
 
 	events, _, err := db.ListMonitorEvents(ctx, store.MonitorEventFilter{
@@ -505,8 +489,8 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 	if len(events) != 1 {
 		t.Fatalf("dedupe events = %d, want 1", len(events))
 	}
-	if !strings.Contains(events[0].Summary, "T-copilot-1") {
-		t.Fatalf("dedupe event summary = %q, want reference to T-copilot-1", events[0].Summary)
+	if !strings.Contains(events[0].Summary, "T-orka-prev") {
+		t.Fatalf("dedupe event summary = %q, want reference to T-orka-prev", events[0].Summary)
 	}
 }
 

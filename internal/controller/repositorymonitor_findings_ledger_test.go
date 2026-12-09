@@ -567,8 +567,8 @@ func TestRepositoryMonitorFindingRepeats(t *testing.T) {
 		{name: "more severe same title is new", finding: repositoryMonitorReviewFinding{Priority: "P0", File: "a.go", Line: 10, Title: "Error ignored"}},
 		{name: "less severe nearby finding at another priority is new", finding: repositoryMonitorReviewFinding{Priority: "P3", File: "a.go", Line: 11, Title: "Naming"}},
 		{name: "other file", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "b.go", Line: 10, Title: "Error ignored"}},
-		{name: "rephrased same defect within line drift", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 14, Title: "Ignored error returned by call"}, want: true},
-		{name: "rephrased same defect outside line drift", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 60, Title: "Ignored error returned by call"}},
+		{name: "same title with a leading ./ path", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "./a.go", Line: 12, Title: "Error ignored"}, want: true},
+		{name: "rephrased nearby finding is new", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 12, Title: "Missing nil check on response", Body: "converting to int64"}},
 		{name: "distinct bug on same line", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 10, Title: "Race condition on shared map"}},
 	} {
 		if got := repositoryMonitorFindingRepeats(tc.finding, open); got != tc.want {

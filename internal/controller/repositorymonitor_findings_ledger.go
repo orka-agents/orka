@@ -273,36 +273,9 @@ func repositoryMonitorRepeatedFindingID(finding repositoryMonitorReviewFinding, 
 	if file == "" || title == "" {
 		return "", false
 	}
-	findingRank := repositoryMonitorFindingRank(finding)
-	findingTitleTokens := repositoryMonitorSignificantTokenSet(finding.Title)
-	findingBodyTokens := repositoryMonitorSignificantTokenSet(finding.Title, finding.Body, finding.Recommendation)
-	findingRules := repositoryMonitorExtractFindingRuleCodes(finding.Title, finding.Body, finding.Recommendation)
 	for _, other := range open {
-		if file != repositoryMonitorNormalizeThreadPath(other.File) || findingRank < repositoryMonitorFindingRank(other) {
-			continue
-		}
-		if title == repositoryMonitorNormalizedFindingText(other.Title) {
-			return other.ID, true
-		}
-		if !repositoryMonitorLinesWithinWindow(finding.Line, other.Line, repositoryMonitorFindingDedupeLineWindow) {
-			continue
-		}
-		if len(findingRules) > 0 {
-			otherRules := repositoryMonitorExtractFindingRuleCodes(other.Title, other.Body, other.Recommendation)
-			for code := range findingRules {
-				if _, ok := otherRules[code]; ok {
-					return other.ID, true
-				}
-			}
-		}
-		otherTitleTokens := repositoryMonitorSignificantTokenSet(other.Title)
-		titleShared, titleContain, titleJaccard := repositoryMonitorTokenOverlapStats(findingTitleTokens, otherTitleTokens)
-		if titleShared >= repositoryMonitorFindingDedupeMinSharedTokens && (titleJaccard >= repositoryMonitorFindingDedupeMinJaccard || titleContain >= 0.66) {
-			return other.ID, true
-		}
-		otherBodyTokens := repositoryMonitorSignificantTokenSet(other.Title, other.Body, other.Recommendation)
-		fullShared, _, fullJaccard := repositoryMonitorTokenOverlapStats(findingBodyTokens, otherBodyTokens)
-		if fullShared >= 4 && fullJaccard >= repositoryMonitorFindingDedupeMinJaccard {
+		if file == repositoryMonitorNormalizeThreadPath(other.File) && title == repositoryMonitorNormalizedFindingText(other.Title) &&
+			repositoryMonitorFindingRank(finding) >= repositoryMonitorFindingRank(other) {
 			return other.ID, true
 		}
 	}
