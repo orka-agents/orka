@@ -6,26 +6,28 @@ import (
 )
 
 const (
-	redactedValue         = "[REDACTED]"
-	authorizationPrefix   = `(?:proxy-)?authorization(?:\\?["'])?\s*[:=]\s*(?:\[\s*)?`
-	authorizationScheme   = `(?:bearer|basic|token|digest|negotiate|ntlm|apikey|api-key|key|bot|sso-key)\s+`
-	authParam             = `[A-Za-z0-9._~+/-]+[ \t]*=[ \t]*(?:` + authParamEscapedValue + `|"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|[A-Za-z0-9._~+/=-]*)`
-	authParamOpen         = `[A-Za-z0-9._~+/-]+[ \t]*=[ \t]*(?:` + authParamEscapedValue + `|"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|["'][^\r\n]*|[A-Za-z0-9._~+/=-]*)`
-	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
-	token68               = `[A-Za-z0-9._~+/=-]+`
-	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	escapedQuotedValue    = `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"|\\'(?:[^'\\]|\\\\\\'|\\[^'])*\\'`
+	redactedValue           = "[REDACTED]"
+	authorizationPrefix     = `(?:proxy-)?authorization(?:\\?["'])?\s*[:=]\s*(?:\[\s*)?`
+	authorizationScheme     = `(?:bearer|basic|token|digest|negotiate|ntlm|apikey|api-key|key|bot|sso-key)\s+`
+	authParam               = `[A-Za-z0-9._~+/-]+[ \t]*=[ \t]*(?:` + authParamEscapedValue + `|"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|[A-Za-z0-9._~+/=-]*)`
+	authParamOpen           = `[A-Za-z0-9._~+/-]+[ \t]*=[ \t]*(?:` + authParamEscapedValue + `|"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|["'][^\r\n]*|[A-Za-z0-9._~+/=-]*)`
+	authParamEscapedValue   = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
+	token68                 = `[A-Za-z0-9._~+/=-]+`
+	sensitiveName           = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
+	sensitiveAssignmentHead = `((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`
+	escapedQuotedValue      = `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"|\\'(?:[^'\\]|\\\\\\'|\\[^'])*\\'`
 )
 
 var (
-	authorizationQuotedHeaderRe = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `\\?["'])` + authorizationScheme + `(?:` + authParam + `(?:[ \t]*,[ \t]*` + authParam + `)*|` + token68 + `)`)
-	authorizationHeaderRe       = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
-	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
-	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
-	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`)
-	escapedQuotedValueRe        = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
-	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
-	wellKnownTokenBody          = `(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
+	authorizationQuotedHeaderRe     = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `\\?["'])` + authorizationScheme + `(?:` + authParam + `(?:[ \t]*,[ \t]*` + authParam + `)*|` + token68 + `)`)
+	authorizationHeaderRe           = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
+	txnTokenHeaderRe                = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
+	cookieHeaderRe                  = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
+	sensitiveAssignmentHeadRe       = regexp.MustCompile(`(?i)` + sensitiveAssignmentHead)
+	sensitiveAssignmentHeadPrefixRe = regexp.MustCompile(`(?i)^` + sensitiveAssignmentHead)
+	escapedQuotedValueRe            = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
+	naturalLanguageSecretRe         = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
+	wellKnownTokenBody              = `(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
 		`ya29\.[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|ptt|dt|rt)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,})`
 	wellKnownTokenRe     = regexp.MustCompile(`\b` + wellKnownTokenBody + `\b`)
 	splitTokenRe         = regexp.MustCompile(wellKnownTokenBody + `|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)
@@ -436,8 +438,8 @@ func nextQuoteIsImmediatelyFollowingAssignment(after string, quote byte) bool {
 
 func startsWithClosedQuotedAssignment(trimmed string, quote byte) bool {
 	stripped := strings.TrimLeft(trimmed, "-$")
-	loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped)
-	if loc == nil || loc[0] != 0 {
+	loc := sensitiveAssignmentHeadPrefixRe.FindStringIndex(stripped)
+	if loc == nil {
 		return false
 	}
 	afterHead := stripped[loc[1]:]
@@ -466,7 +468,7 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote)
 	}
 	stripped := strings.TrimLeft(trimmed, "-")
-	if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
+	if loc := sensitiveAssignmentHeadPrefixRe.FindStringIndex(stripped); loc != nil {
 		afterHead := stripped[loc[1]:]
 		return len(afterHead) > 0 && afterHead[0] == quote && strings.IndexByte(afterHead[1:], quote) >= 0
 	}
