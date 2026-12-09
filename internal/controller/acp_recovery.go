@@ -2862,9 +2862,14 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 		store.PromptDeliveryConflict, store.PromptDeliveryCredentialBlocked,
 		store.PromptDeliveryPublicationOutcomeUnknown, store.PromptDeliveryCancelledBeforePublish:
 		publication, err := d.Store.GetPublication(ctx, publicationIDForTask(task))
-		if errors.Is(err, store.ErrNotFound) && task.Status.Delivery != nil && task.Status.Delivery.Outcome != "" {
-			status := *task.Status.Delivery
-			return &status, nil
+		if errors.Is(err, store.ErrNotFound) {
+			if status := recoveredWorkspaceLostDeliveryStatus(task, attempt); status != nil {
+				return status, nil
+			}
+			if task.Status.Delivery != nil && task.Status.Delivery.Outcome != "" {
+				status := *task.Status.Delivery
+				return &status, nil
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -2901,6 +2906,9 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		status, err := d.recoveredTerminalDeliveryStatus(ctx, task, attempt)
 		if err != nil {
 			return err
+		}
+		if store.PromptDeliveryState(status.State) != attempt.DeliveryState || string(status.Outcome) != string(attempt.DeliveryState) {
+			return fmt.Errorf("%w: recovered delivery does not match the authoritative terminal attempt", store.ErrConflict)
 		}
 		switch attempt.DeliveryState {
 		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
@@ -2939,6 +2947,19 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		latest.Status.Execution.LastTransitionTime = nowMeta()
 		return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
+}
+
+func recoveredWorkspaceLostDeliveryStatus(task *corev1alpha1.Task, attempt *store.PromptAttempt) *corev1alpha1.TaskDeliveryStatus {
+	if attempt.DeliveryState != store.PromptDeliveryConflict || attempt.TerminalReason != acpRecoveredWorkspaceLostMessage {
+		return nil
+	}
+	if recorded := task.Status.Delivery; recorded != nil && store.PromptDeliveryState(recorded.State) == attempt.DeliveryState {
+		return nil
+	}
+	status := deliveryStatusFromPromptState(attempt.DeliveryState)
+	status.Reason = acpRecoveredWorkspaceLostReason
+	status.Message = acpRecoveredWorkspaceLostMessage
+	return status
 }
 
 func deliveryStatusFromPromptState(state store.PromptDeliveryState) *corev1alpha1.TaskDeliveryStatus {
