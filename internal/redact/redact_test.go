@@ -156,7 +156,9 @@ func TestSensitiveTextRedactsWebhookPathsAndConnectionStringKeys(t *testing.T) {
 func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
-		`const token = \"` + value + `\"`: `const token = \"[REDACTED]\"`,
+		`const token = \"ab\\\"` + value + `\"`: `const token = \"[REDACTED]\"`,
+		`const token = "ab\"` + value + `"`:     `const token = "[REDACTED]"`,
+		`const token = \"` + value + `\"`:       `const token = \"[REDACTED]\"`,
 		`token = \'` + value + `\'`:       `token = \'[REDACTED]\'`,
 		`\"password\":\"` + value + `\"`:  `\"password\":\"[REDACTED]\"`,
 		`secret := "` + value + `"`:       `secret := "[REDACTED]"`,
@@ -209,7 +211,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 
 func TestJSONDocumentRedactsByValue(t *testing.T) {
 	value := "correct-horse-battery-staple"
-	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
+	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
 		"  \"pin_secret\": 12345678,\n  \"Authorization\": \"Bearer " + value + "\",\n  \"proxy-authorization\": [\"Basic " + value + "\"],\n" +
 		"  \"secrets\": {\"a\": \"" + value + "\"},\n  \"quoted\": {\"password\": \"ab\\\"" + value + "\"},\n" +
 		"  \"note\": \"the token is " + value + "\",\n" +
@@ -236,7 +238,7 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 	}
 	steps := decoded["steps"].([]any)
 	command := steps[4].(map[string]any)["command"].(string)
-	if decoded["kind"] != "result" || decoded["count"] != float64(4096) || decoded["note"] != "the token is "+redactedValue ||
+	if decoded["kind"] != "result" || decoded["count"] != float64(4096) || decoded["maxTokens"] != float64(4096) || decoded["note"] != "the token is "+redactedValue ||
 		decoded["plain"] != "<a&b> unchanged é" || len(steps) != 5 || !strings.HasPrefix(command, `const token = "`+redactedValue+`"`) ||
 		decoded["quoted"].(map[string]any)["password"] != redactedValue {
 		t.Fatalf("JSONDocument() decoded to %#v", decoded)

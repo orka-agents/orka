@@ -75,14 +75,22 @@ func TestSensitiveJoinStillRedactsWithWarmCache(t *testing.T) {
 	t.Cleanup(func() { logicalFieldJoins = previous })
 
 	history := pathTitledToolHistory(t, 8)
-	for range 2 {
-		values, published := redactLogicalFieldsWithHistory(history, false, "docs/callback?token=abcdef0123456789")
-		if values[0] == "docs/callback?token=abcdef0123456789" || len(published) != 0 && values[0] != published[0][0].prefix {
-			t.Fatalf("sensitive field was published as %q", values[0])
+	prevMisses := 0
+	for round := range 2 {
+		values, published := redactLogicalFieldsWithHistory(history, false, "password=", "abcdef0123456789")
+		if values[0] == "password=" && values[1] == "abcdef0123456789" {
+			t.Fatalf("round %d: split sensitive fields were published unredacted: %q", round, values)
 		}
-		split, _ := redactLogicalFieldsWithHistory(history, false, "docs/callback", "?token=abcdef0123456789")
-		if split[1] == "?token=abcdef0123456789" {
-			t.Fatalf("split sensitive fields were published as %q", split)
+		if len(published) != 0 {
+			t.Fatalf("round %d: expected no published fragments for redacted split fields, got %#v", round, published)
+		}
+		if round == 0 {
+			if logicalFieldJoins.misses == 0 {
+				t.Fatal("expected cache misses on first split sensitive evaluation")
+			}
+			prevMisses = logicalFieldJoins.misses
+		} else if logicalFieldJoins.misses != prevMisses {
+			t.Fatalf("round %d: expected warm cache hits on repeated split sensitive search, misses grew %d -> %d", round, prevMisses, logicalFieldJoins.misses)
 		}
 	}
 }

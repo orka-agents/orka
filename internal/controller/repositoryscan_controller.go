@@ -124,12 +124,51 @@ type RepositoryScanReconciler struct {
 	PublicationStore              store.PublicationStore
 	ACPDispatchMaxConcurrentTasks int
 	createdReviewTasks            *createdTasks
+	reportedValidationRejections  *reportedValidationRejectionLog
+	reportedValidationInit        sync.Once
 	APIReader                     client.Reader
 	HTTPClient                    *http.Client
 	GitHubAPIBaseURL              string
 }
 
-var reportedValidationRejections sync.Map
+const maxReportedValidationRejections = 4096
+
+type reportedValidationRejectionLog struct {
+	mu       sync.Mutex
+	current  map[types.UID]struct{}
+	previous map[types.UID]struct{}
+}
+
+func (l *reportedValidationRejectionLog) markReported(uid types.UID) bool {
+	if uid == "" {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, seen := l.current[uid]; seen {
+		return false
+	}
+	if _, seen := l.previous[uid]; seen {
+		return false
+	}
+	if len(l.current) >= maxReportedValidationRejections {
+		l.previous = l.current
+		l.current = make(map[types.UID]struct{}, maxReportedValidationRejections)
+	} else if l.current == nil {
+		l.current = make(map[types.UID]struct{})
+	}
+	l.current[uid] = struct{}{}
+	return true
+}
+
+func (r *RepositoryScanReconciler) shouldLogRejectedValidation(uid types.UID) bool {
+	r.reportedValidationInit.Do(func() {
+		if r.reportedValidationRejections == nil {
+			r.reportedValidationRejections = &reportedValidationRejectionLog{}
+		}
+	})
+	return r.reportedValidationRejections.markReported(uid)
+}
 
 func validationStatusChanged(previousStatus, previousJSON string, finding *store.Finding) bool {
 	if finding == nil {
@@ -5878,9 +5917,10 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		var validationMetricStatus string
 		if validationProblem != "" {
-			if _, reported := reportedValidationRejections.LoadOrStore(task.UID, struct{}{}); !reported {
+			if r.shouldLogRejectedValidation(task.UID) {
 				log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
-					"task", task.Name, "finding", finding.ID, "reason", validationProblem)
+					"task", task.Name, "finding", finding.ID,
+					"reason", boundACPStatusMessage(repositoryMonitorReviewContextSanitize(validationProblem)))
 			}
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError

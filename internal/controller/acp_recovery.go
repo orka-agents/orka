@@ -122,8 +122,12 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 }
 
 func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, tasks []corev1alpha1.Task, fence store.ControllerEpochFence) {
+	if !d.staleRecoveryMu.TryLock() {
+		return
+	}
 	stale := d.staleRecoveryCandidates(tasks, fence, time.Now())
-	if len(stale) == 0 || !d.staleRecoveryMu.TryLock() {
+	if len(stale) == 0 {
+		d.staleRecoveryMu.Unlock()
 		return
 	}
 	go func() {

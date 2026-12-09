@@ -14,7 +14,7 @@ const (
 	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68               = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\[^'\r\n])*\\'|"[^"\r\n]*"|'[^'\r\n]*'|(?:[^\s"'\\]|\\[^\s"'])+`
+	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'|"(?:[^"\\\r\n]|\\(?:[^"\r\n]|"[^\s]))*(?:\\)?"|'(?:[^'\\\r\n]|\\(?:[^'\r\n]|'[^\s]))*(?:\\)?'|(?:[^\s"'\\]|\\[^\s"'])+`
 )
 
 var (
