@@ -321,7 +321,7 @@ func TestRepositoryMonitorCommandQueueDropsClosedUnlabelledAndStoppedQueuedIssue
 	}
 }
 
-func TestRepositoryMonitorCommandFreshSnapshotReReadOnIssueBodyEdit(t *testing.T) {
+func TestRepositoryMonitorCommandReReadsIssueAndBlocksStaleSnapshot(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
@@ -435,20 +435,19 @@ func TestRepositoryMonitorCommandFreshSnapshotReReadOnIssueBodyEdit(t *testing.T
 	if err != nil {
 		t.Fatalf("GetMonitorItem(updated) error = %v", err)
 	}
-	if updatedItem.SnapshotDigest == staleDigest || updatedItem.WorkflowPhase != repositoryMonitorIssuePhasePlanQueued {
-		t.Fatalf("updated item = %+v, want refreshed digest and plan_queued", updatedItem)
+	if updatedItem.SnapshotDigest == staleDigest || updatedItem.Body != "Updated issue body with critical acceptance criteria" {
+		t.Fatalf("updated item = %+v, want the edited issue re-read", updatedItem)
+	}
+	if updatedItem.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || updatedItem.SkipReason != "stale_command_snapshot" {
+		t.Fatalf("updated item = %+v, want the command blocked on its stale snapshot", updatedItem)
 	}
 	updatedCmd, err := monitorStore.GetCommandEvent(ctx, monitor.Namespace, cmd.ID)
-	if err != nil || updatedCmd.IssueSnapshotDigest != updatedItem.SnapshotDigest {
-		t.Fatalf("command snapshot digest = %q err=%v, want %q", updatedCmd.IssueSnapshotDigest, err, updatedItem.SnapshotDigest)
+	if err != nil || updatedCmd.IssueSnapshotDigest != staleDigest {
+		t.Fatalf("command snapshot digest = %q err=%v, want the authorized digest %q kept", updatedCmd.IssueSnapshotDigest, err, staleDigest)
 	}
-
 	var tasks corev1alpha1.TaskList
-	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("tasks = %d err=%v, want 1", len(tasks.Items), err)
-	}
-	if !strings.Contains(tasks.Items[0].Spec.Prompt, "Updated issue body with critical acceptance criteria") {
-		t.Fatalf("dispatched task prompt missing updated issue body: %s", tasks.Items[0].Spec.Prompt)
+	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("tasks = %d err=%v, want none for a stale command", len(tasks.Items), err)
 	}
 	if condRequests.Load() < 2 {
 		t.Fatalf("conditional If-None-Match requests = %d, want >= 2", condRequests.Load())

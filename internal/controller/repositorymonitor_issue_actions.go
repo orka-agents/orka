@@ -68,7 +68,6 @@ const (
 	repositoryMonitorImplementationActiveBudget     = "implementation_active_budget_exhausted"
 	repositoryMonitorImplementationBudgetQueuePhase = "queued_for_active_slot"
 	repositoryMonitorIssuePlanReusedEvent           = "issue_plan_reused"
-	repositoryMonitorCommandSnapshotRefreshedEvent  = "command_snapshot_refreshed"
 
 	repositoryMonitorIssuePhaseTriageQueued         = "triage_queued"
 	repositoryMonitorIssuePhaseTriaging             = "triaging"
@@ -162,19 +161,13 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	if strings.TrimSpace(command.IssueSnapshotDigest) != "" && command.IssueSnapshotDigest != item.SnapshotDigest &&
 		command.Intent != repositoryMonitorCommandIntentResume && command.Intent != repositoryMonitorCommandIntentStop &&
 		(item.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || !repositoryMonitorIssueSkipReasonSticky(item.SkipReason)) {
-		previousDigest := command.IssueSnapshotDigest
-		command.IssueSnapshotDigest = item.SnapshotDigest
-		if err := r.Store.UpdateCommandEvent(ctx, command); err != nil {
+		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+		item.SkipReason = "stale_command_snapshot"
+		item.LastVerdict = repositoryMonitorReviewVerdictStale
+		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", item.SkipReason); err != nil {
 			return 0, err
 		}
-		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorCommandSnapshotRefreshedEvent, fmt.Sprintf("Issue #%d command snapshot refreshed from live issue", item.Number), map[string]any{
-			commandEventIDField: command.ID,
-			intentField:         command.Intent,
-			"previousDigest":    previousDigest,
-			snapshotDigestField: item.SnapshotDigest,
-		}); err != nil {
-			return 0, err
-		}
+		return 0, r.Store.UpsertMonitorItem(ctx, item)
 	}
 	if item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && repositoryMonitorIssueBlockStopsCommands(item.SkipReason) {
 		if item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand && command.Intent == repositoryMonitorCommandIntentResume {
@@ -219,10 +212,9 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		if reuseErr != nil {
 			return 0, reuseErr
 		}
-		if reusedPlan != nil {
-			return r.queueRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, owner, repository, reusedPlan.ID)
+		if reusedPlan == nil {
+			actionKind, phase, agent = repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, monitor.Spec.Agents.Planner
 		}
-		actionKind, phase, agent = repositoryMonitorIssueActionPlan, repositoryMonitorIssuePhasePlanQueued, monitor.Spec.Agents.Planner
 	}
 	if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, command.ID, actionKind); err != nil || halted {
 		return 0, err
