@@ -3894,6 +3894,10 @@ func newUnstartedRepositoryMonitorSinglePullRequestServer(t *testing.T, number i
 			_, _ = w.Write([]byte(`{"files":[]}`))
 			return
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
+			return
+		}
 		if r.URL.Path != wantPath {
 			t.Fatalf("request path = %q, want single pull request path %q", r.URL.Path, wantPath)
 		}
