@@ -103,9 +103,10 @@ type repositoryMonitorPullRequestFileResponse struct {
 }
 
 type repositoryMonitorGitHubAPIError struct {
-	Operation  string
-	StatusCode int
-	Body       string
+	Operation   string
+	StatusCode  int
+	Body        string
+	RateLimited bool
 }
 
 func (e *repositoryMonitorGitHubAPIError) Error() string {
@@ -578,7 +579,7 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewPublish(ctx c
 }
 
 func isPublishRecordUniqueConflict(err error) bool {
-	return err != nil && (errors.Is(err, store.ErrConflict) || strings.Contains(strings.ToLower(err.Error()), "unique"))
+	return store.IsDuplicateCreate(err)
 }
 
 func validateRepositoryMonitorPublishRecordBinding(monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord) error {

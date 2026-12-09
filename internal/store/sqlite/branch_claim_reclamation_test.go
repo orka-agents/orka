@@ -10,6 +10,7 @@ import (
 )
 
 func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)
@@ -58,6 +59,7 @@ func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
 }
 
 func TestReclaimBranchClaimReclaimsSessionAndPreservesBlockedClaims(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)

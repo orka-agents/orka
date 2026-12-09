@@ -13,6 +13,7 @@ import (
 )
 
 func TestV2ApprovalAPICleanedCancellationCannotBeRevived(t *testing.T) {
+	t.Parallel()
 	f := newV2ApprovalAPIFixture(t)
 	waiting := f.start(t)
 	pending := f.pending(t)

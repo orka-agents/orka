@@ -50,6 +50,7 @@ func agentRuntimeNamedPortContainer() corev1.Container {
 }
 
 func TestAgentRuntimeServiceBackendPortMatchesTarget(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		change  func(*corev1.Service, *corev1.Pod, *discoveryv1.EndpointSlice)
@@ -174,6 +175,7 @@ func TestAgentRuntimeServiceBackendPortMatchesTarget(t *testing.T) {
 }
 
 func TestAgentRuntimeServiceBackendNamedTargetResolvesPerPod(t *testing.T) {
+	t.Parallel()
 	for _, mismatch := range []bool{false, true} {
 		name := "distinct named ports per Pod"
 		if mismatch {

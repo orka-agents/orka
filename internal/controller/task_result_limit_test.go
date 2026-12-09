@@ -25,6 +25,7 @@ import (
 )
 
 func TestExtractStdoutTaskResultRefusesAResultAboveTheLimit(t *testing.T) {
+	t.Parallel()
 	limit := bytes.Repeat([]byte("r"), store.MaxResultBytes)
 	got, ok, err := extractStdoutTaskResult(workerenv.ResultStdoutPrefix + base64.StdEncoding.EncodeToString(limit))
 	require.NoError(t, err)
@@ -44,6 +45,7 @@ func TestExtractStdoutTaskResultRefusesAResultAboveTheLimit(t *testing.T) {
 }
 
 func TestTaskCompletionEndsWithAResultAboveTheLimit(t *testing.T) {
+	t.Parallel()
 	t.Run("stdout result of a successful workload", func(t *testing.T) {
 		task, job, pod, namespace := deferredFinalizationFixture()
 		task.Annotations = map[string]string{labels.AnnotationAgentReadOnly: booleanTrueValue}
@@ -140,6 +142,7 @@ func TestTaskCompletionEndsWithAResultAboveTheLimit(t *testing.T) {
 }
 
 func TestStdoutResultLogCutAtTheReadLimitIsRefused(t *testing.T) {
+	t.Parallel()
 	result := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("r"), 3000))
 	prefix := strings.Repeat("d", 100) + "\n" + workerenv.ResultStdoutPrefix
 	log := prefix + result + "\n"
@@ -157,6 +160,7 @@ func TestStdoutResultLogCutAtTheReadLimitIsRefused(t *testing.T) {
 }
 
 func TestTaskResultTooLargeOutcomeNamesTheLimit(t *testing.T) {
+	t.Parallel()
 	phase, message := taskResultTooLargeOutcome(corev1alpha1.TaskPhaseSucceeded, "", errTaskResultTooLarge)
 	require.Equal(t, corev1alpha1.TaskPhaseFailed, phase)
 	require.Equal(t, fmt.Sprintf("task result exceeds the %d byte limit and was not stored", store.MaxResultBytes), message)

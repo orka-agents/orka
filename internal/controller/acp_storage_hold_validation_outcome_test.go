@@ -95,6 +95,7 @@ func (s *residentValidatingSupervisor) deletedSession() bool {
 }
 
 func TestRecoveryRecordsTheValidationOutcomeBeforeCleanupAfterAFailedEnqueue(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		scenario failedEnqueueRecovery
@@ -110,6 +111,7 @@ func TestRecoveryRecordsTheValidationOutcomeBeforeCleanupAfterAFailedEnqueue(t *
 }
 
 func TestRecoveryRecordsAnOutcomeBeforeValidationAndCleanupAfterAFailedEnqueue(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		scenario failedEnqueueRecovery

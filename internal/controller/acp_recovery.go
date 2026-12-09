@@ -102,6 +102,9 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	}
 	var blocked []error
 	for i := range tasks.Items {
+		if terminalTaskAwaitsRecordAcknowledgement(&tasks.Items[i]) {
+			continue
+		}
 		recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
 		err := d.recoverStaleCandidate(recoveryCtx, &tasks.Items[i], fence)
 		cancel()
@@ -122,7 +125,7 @@ func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, task
 	stale := make([]*corev1alpha1.Task, 0)
 	for i := range tasks {
 		task := &tasks[i]
-		if taskDispatchableByACP(task) && task.Status.Execution != nil &&
+		if taskDispatchableByACP(task) && task.Status.Execution != nil && !terminalTaskAwaitsRecordAcknowledgement(task) &&
 			(task.Status.Execution.ControllerEpoch < fence.Epoch || acpTaskHasUnvalidatedSourceIdentity(task)) {
 			stale = append(stale, task.DeepCopy())
 		}
@@ -744,7 +747,14 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if errors.Is(err, store.ErrNotFound) && task.Status.Phase.IsTerminal() && taskExecutionStateTerminal(task.Status.Execution.State) &&
+		task.DeletionTimestamp.IsZero() && task.Spec.SessionRef == nil && taskBehindRecoveryEpoch(task, fence) {
+		return d.settleTerminalTaskMissingAttempt(ctx, task, attemptID, fence)
+	}
 	if err != nil {
+		return err
+	}
+	if err := d.clearTerminalTaskMissingAttemptHold(ctx, task, attempt, fence); err != nil {
 		return err
 	}
 	sessionBound, err := promptAttemptSessionBound(attempt)
@@ -795,6 +805,17 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 			return projectionErr
 		}
 		if exists {
+			if attempt.ExecutionState == store.PromptExecutionSucceeded {
+				resultLost, err := d.settleTerminalTaskMissingResult(ctx, task, attempt, fence)
+				if err != nil {
+					return err
+				}
+				if resultLost {
+					if err := d.withdrawTaskResultReference(ctx, task, fence); err != nil {
+						return err
+					}
+				}
+			}
 			return d.patchRecoveredTerminalEpoch(ctx, task, fence.Epoch)
 		}
 	}
@@ -845,7 +866,15 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		}
 		return d.handOffSettledDeletingTask(ctx, task, fence)
 	case store.PromptExecutionSucceeded:
-		if err := d.recoverSucceededTaskProjection(ctx, task, attempt, fence); err != nil {
+		resultLost, err := d.settleTerminalTaskMissingResult(ctx, task, attempt, fence)
+		if err != nil {
+			return err
+		}
+		if resultLost {
+			if err := d.recoverSucceededTaskWithoutResult(ctx, task, attempt, fence); err != nil {
+				return err
+			}
+		} else if err := d.recoverSucceededTaskProjection(ctx, task, attempt, fence); err != nil {
 			return err
 		}
 		return d.patchRecoveredTerminalEpoch(ctx, task, fence.Epoch)
@@ -1405,14 +1434,7 @@ func taskScopedRuntimeSessionCleanupDigest(
 	runtimeSessionUID string,
 	runtimeSessionGeneration int64,
 ) (string, error) {
-	if taskUID == "" || attempt < 1 || strings.TrimSpace(runtimeInstanceID) == "" ||
-		strings.TrimSpace(runtimeSessionUID) == "" || runtimeSessionGeneration < 1 {
-		return "", fmt.Errorf("%w: task-scoped RuntimeSession cleanup identity is incomplete", store.ErrConflict)
-	}
-	return acpDomainDigest("task-runtime-session-cleanup", map[string]any{
-		taskUIDField: string(taskUID), attemptField: attempt, "runtimeInstanceID": runtimeInstanceID,
-		"runtimeSessionUID": runtimeSessionUID, "runtimeSessionGeneration": runtimeSessionGeneration,
-	})
+	return taskterminal.RuntimeSessionCleanupDigest(string(taskUID), int64(attempt), runtimeInstanceID, runtimeSessionUID, runtimeSessionGeneration)
 }
 
 func taskScopedRuntimeSessionCleanupComplete(task *corev1alpha1.Task) bool {
@@ -2694,6 +2716,80 @@ func (d *ACPDispatcher) recordRecoveredValidationOutcome(
 	}
 	latest.DeepCopyInto(task)
 	return nil
+}
+
+func (d *ACPDispatcher) recoverSucceededTaskWithoutResult(
+	ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence,
+) error {
+	if err := d.withdrawTaskResultReference(ctx, task, fence); err != nil {
+		return err
+	}
+	if err := d.finalizeRecoveredTerminalSession(ctx, task, attempt, fence); err != nil {
+		return err
+	}
+	return d.patchRecoveredTerminalExecution(ctx, task, attempt, fence.Epoch)
+}
+
+func (d *ACPDispatcher) withdrawTaskResultReference(
+	ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence,
+) error {
+	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return d.withTaskStorageRecordAuthority(ctx, fence, func(ctx context.Context) error {
+			latest := &corev1alpha1.Task{}
+			if err := d.Client.Get(ctx, key, latest); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if latest.UID != task.UID || latest.Status.ResultRef == nil || !latest.Status.ResultRef.Available {
+				return nil
+			}
+			if latest.Status.Execution != nil && latest.Status.Execution.ControllerEpoch > fence.Epoch {
+				return store.ConflictErrorf("Task %s/%s was recovered under controller epoch %d after epoch %d found its result missing",
+					latest.Namespace, latest.Name, latest.Status.Execution.ControllerEpoch, fence.Epoch)
+			}
+			if _, err := d.ResultStore.GetResult(ctx, latest.Namespace, latest.Name); err == nil {
+				return store.ConflictErrorf("result for Task %s/%s reappeared before its reference was withdrawn", latest.Namespace, latest.Name)
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			base := latest.DeepCopy()
+			latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: false}
+			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+		})
+	})
+}
+
+func (d *ACPDispatcher) restoreTaskResultReference(
+	ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence,
+) error {
+	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return d.withTaskStorageRecordAuthority(ctx, fence, func(ctx context.Context) error {
+			latest := &corev1alpha1.Task{}
+			if err := d.Client.Get(ctx, key, latest); err != nil {
+				return client.IgnoreNotFound(err)
+			}
+			if latest.UID != task.UID || latest.Status.ResultRef == nil || latest.Status.ResultRef.Available {
+				return nil
+			}
+			if latest.Status.Execution != nil && latest.Status.Execution.ControllerEpoch > fence.Epoch {
+				return store.ConflictErrorf("Task %s/%s was recovered under controller epoch %d after epoch %d found its result restored",
+					latest.Namespace, latest.Name, latest.Status.Execution.ControllerEpoch, fence.Epoch)
+			}
+			if _, err := d.ResultStore.GetResult(ctx, latest.Namespace, latest.Name); errors.Is(err, store.ErrNotFound) {
+				return store.ConflictErrorf("result for Task %s/%s disappeared before its reference was restored", latest.Namespace, latest.Name)
+			} else if err != nil {
+				return err
+			}
+			base := latest.DeepCopy()
+			latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+			if err := d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+				return err
+			}
+			task.Status = latest.Status
+			return nil
+		})
+	})
 }
 
 func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence) error {

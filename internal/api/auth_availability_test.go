@@ -21,6 +21,7 @@ import (
 )
 
 func TestNewAuthMiddlewareTokenReviewUnavailableOptIn(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                              string
 		optIn, backendFailure, statusError, authenticated bool

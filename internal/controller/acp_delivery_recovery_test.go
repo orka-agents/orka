@@ -17,6 +17,7 @@ import (
 )
 
 func TestACPDispatcherCurrentEpochRecoveryReusesTerminalProjection(t *testing.T) {
+	t.Parallel()
 	for _, delivered := range []bool{false, true} {
 		name := "pending status write"
 		if delivered {
@@ -95,6 +96,7 @@ func TestACPDispatcherCurrentEpochRecoveryReusesTerminalProjection(t *testing.T)
 }
 
 func TestACPDispatcherRecoversPublicationConflictPhase(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		deleting bool
@@ -169,6 +171,7 @@ func TestACPDispatcherRecoversPublicationConflictPhase(t *testing.T) {
 }
 
 func TestACPDispatcherDeletingRecoveryRequiresTerminalCleanupProof(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		state  store.PromptExecutionState

@@ -20,6 +20,7 @@ import (
 )
 
 func TestSearchTranscriptRespectsHistoryBounds(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                string
 		referenceTask       string
