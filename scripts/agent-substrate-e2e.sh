@@ -281,6 +281,9 @@ main() {
   for command in docker git go jq kind ko kubectl openssl python3 curl; do command -v "${command}" >/dev/null || { echo "${command} is required" >&2; return 1; }; done
   mkdir -p "${TMP_ROOT}/docker-config"
   chmod 700 "${TMP_ROOT}"
+  if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+    export BUILDX_CONFIG="${BUILDX_CONFIG:-${DOCKER_CONFIG:-${HOME}/.docker}/buildx}"
+  fi
   export DOCKER_CONFIG="${TMP_ROOT}/docker-config"
   printf '{"auths":{}}\n' >"${DOCKER_CONFIG}/config.json"
   trap cleanup EXIT
