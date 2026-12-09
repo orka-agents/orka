@@ -104,7 +104,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	issues, err := r.listRepositoryMonitorIssuesForRun(ctx, monitor, owner, repository, token, run)
+	issues, err := r.listRepositoryMonitorIssuesForRun(ctx, owner, repository, token, run)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -129,15 +129,13 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	skipped := 0
 	now := time.Now()
 
-	// Batch-load existing issue monitor items once instead of N+1 GetMonitorItem queries.
-	var existingItemsList []store.MonitorItem
 	var existingByKey map[string]*store.MonitorItem
 	if repositoryMonitorRunCoversFullInventory(run) || len(issues) > 1 {
-		existingItemsList, err = r.listRepositoryMonitorIssueItems(ctx, monitor)
-		if err != nil {
-			return selected, createdTasks, skipped, err
+		existingItems, listErr := r.listRepositoryMonitorIssueItems(ctx, monitor)
+		if listErr != nil {
+			return selected, createdTasks, skipped, listErr
 		}
-		existingByKey = indexMonitorItemsByKey(existingItemsList)
+		existingByKey = indexMonitorItemsByKey(existingItems)
 	}
 
 	for _, issue := range issues {
@@ -150,15 +148,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			}
 			continue
 		}
-		itemKey := strconv.FormatInt(issue.Number, 10)
-		var existing *store.MonitorItem
-		if existingByKey != nil {
-			existing = existingByKey[itemKey]
-		} else {
-			existing, err = r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, itemKey)
-			if err != nil && !errorsIsStoreNotFound(err) {
-				return selected, createdTasks, skipped, err
-			}
+		existing, err := r.lookupRepositoryMonitorItem(ctx, monitor, repositoryMonitorIssueKind, strconv.FormatInt(issue.Number, 10), existingByKey)
+		if err != nil {
+			return selected, createdTasks, skipped, err
 		}
 		var persistedExisting *store.MonitorItem
 		if existing != nil {
@@ -291,7 +283,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 	}
 	if repositoryMonitorRunCoversFullInventory(run) {
-		if err := r.retireMissingRepositoryMonitorIssuesFromList(ctx, monitor, run, seenIssueKeys, existingItemsList); err != nil {
+		if err := r.retireMissingRepositoryMonitorIssues(ctx, monitor, run, seenIssueKeys); err != nil {
 			return selected, createdTasks, skipped, err
 		}
 	}
@@ -356,7 +348,11 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssueItems(ctx contex
 	}
 }
 
-func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssuesFromList(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, seenKeys map[string]struct{}, items []store.MonitorItem) error {
+func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorIssues(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, seenKeys map[string]struct{}) error {
+	items, err := r.listRepositoryMonitorIssueItems(ctx, monitor)
+	if err != nil {
+		return err
+	}
 	for i := range items {
 		item := items[i]
 		if _, ok := seenKeys[item.ItemKey]; ok {
@@ -586,60 +582,10 @@ func repositoryMonitorDigestLabels(labels []string, ignoredLabels []string) []st
 	return out
 }
 
-func repositoryMonitorIssueQueryLabels(spec corev1alpha1.RepositoryMonitorSpec) []string {
-	if len(spec.Targets.Issues.IncludeLabels) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(spec.Targets.Issues.IncludeLabels))
-	out := make([]string, 0, len(spec.Targets.Issues.IncludeLabels))
-	for _, raw := range spec.Targets.Issues.IncludeLabels {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		key := strings.ToLower(trimmed)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, trimmed)
-	}
-	return out
-}
-
-func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssues(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token string) ([]repositoryMonitorIssue, error) {
-	var includeLabels []string
-	if monitor != nil {
-		includeLabels = repositoryMonitorIssueQueryLabels(monitor.Spec)
-	}
-	if len(includeLabels) == 0 {
-		return r.listRepositoryMonitorIssuesByLabel(ctx, owner, repository, token, "")
-	}
-	if len(includeLabels) == 1 {
-		return r.listRepositoryMonitorIssuesByLabel(ctx, owner, repository, token, includeLabels[0])
-	}
-	// Multiple IncludeLabels have OR semantics: query each label and deduplicate by issue number.
-	byNumber := make(map[int64]repositoryMonitorIssue)
-	for _, label := range includeLabels {
-		labelIssues, err := r.listRepositoryMonitorIssuesByLabel(ctx, owner, repository, token, label)
-		if err != nil {
-			return nil, err
-		}
-		for _, iss := range labelIssues {
-			byNumber[iss.Number] = iss
-		}
-	}
-	merged := make([]repositoryMonitorIssue, 0, len(byNumber))
-	for _, iss := range byNumber {
-		merged = append(merged, iss)
-	}
-	return merged, nil
-}
-
-func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssuesByLabel(ctx context.Context, owner, repository, token, label string) ([]repositoryMonitorIssue, error) {
+func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssues(ctx context.Context, owner, repository, token string) ([]repositoryMonitorIssue, error) {
 	var issues []repositoryMonitorIssue
 	for page := 1; ; page++ {
-		pageItems, err := r.fetchRepositoryMonitorIssuePage(ctx, owner, repository, token, label, page)
+		pageItems, err := r.fetchRepositoryMonitorIssuePage(ctx, owner, repository, token, page)
 		if err != nil {
 			return nil, err
 		}
@@ -651,7 +597,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssuesByLabel(ctx con
 	return issues, nil
 }
 
-func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssuesForRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token string, run *store.MonitorRun) ([]repositoryMonitorIssue, error) {
+func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssuesForRun(ctx context.Context, owner, repository, token string, run *store.MonitorRun) ([]repositoryMonitorIssue, error) {
 	if run != nil && run.TargetNumber > 0 {
 		issue, err := r.fetchRepositoryMonitorIssue(ctx, owner, repository, token, run.TargetNumber)
 		if err != nil {
@@ -662,10 +608,10 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorIssuesForRun(ctx cont
 		}
 		return []repositoryMonitorIssue{*issue}, nil
 	}
-	return r.listRepositoryMonitorIssues(ctx, monitor, owner, repository, token)
+	return r.listRepositoryMonitorIssues(ctx, owner, repository, token)
 }
 
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssuePage(ctx context.Context, owner, repository, token, label string, page int) ([]repositoryMonitorIssue, error) {
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssuePage(ctx context.Context, owner, repository, token string, page int) ([]repositoryMonitorIssue, error) {
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
@@ -674,13 +620,9 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssuePage(ctx contex
 	query.Set(stateField, "open")
 	query.Set("per_page", strconv.Itoa(repositoryMonitorGitHubPerPage))
 	query.Set("page", strconv.Itoa(page))
-	if label != "" {
-		query.Set("labels", label)
-	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues?%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), query.Encode())
-	repoKey := owner + "/" + repository
 	var response []repositoryMonitorIssueResponse
-	if err := r.fetchRepositoryMonitorConditionalJSON(ctx, repoKey, endpoint, token, "issue inventory", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorIssueInventoryRead, &response); err != nil {
 		return nil, err
 	}
 	return repositoryMonitorIssuesFromGitHub(response), nil
@@ -692,9 +634,8 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorIssue(ctx context.Co
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), number)
-	repoKey := owner + "/" + repository
 	var response repositoryMonitorIssueResponse
-	if err := r.fetchRepositoryMonitorConditionalJSON(ctx, repoKey, endpoint, token, "issue request", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorIssueRead, &response); err != nil {
 		return nil, err
 	}
 	issue := repositoryMonitorIssueFromGitHub(response)

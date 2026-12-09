@@ -66,9 +66,6 @@ func (s *countingMonitorStore) resetCounts() {
 	s.upsertMonitorCalls.Store(0)
 }
 
-// build441ItemInventoryServer serves 441 items (400 open issues + 41 open PRs)
-// with realistic GitHub pagination, ETag / If-None-Match support, labels filtering,
-// and since filtering so both cold and steady-state polls are measured accurately.
 func build441ItemInventoryServer(b *testing.B, issueCount, prCount int) (*httptest.Server, *atomic.Int64, *atomic.Int64) {
 	b.Helper()
 
@@ -156,37 +153,16 @@ func build441ItemInventoryServer(b *testing.B, issueCount, prCount int) (*httpte
 
 		switch r.URL.Path {
 		case "/repos/orka-agents/orka/issues":
-			filtered := issues
-			if labelsParam := r.URL.Query().Get("labels"); labelsParam != "" {
-				var matched []repositoryMonitorIssueResponse
-				for _, iss := range filtered {
-					for _, l := range iss.Labels {
-						if l.Name == labelsParam {
-							matched = append(matched, iss)
-							break
-						}
-					}
-				}
-				filtered = matched
-			}
-			if sinceParam := r.URL.Query().Get("since"); sinceParam != "" {
-				if sinceTime, err := time.Parse(time.RFC3339, sinceParam); err == nil {
-					var matched []repositoryMonitorIssueResponse
-					for _, iss := range filtered {
-						if !iss.UpdatedAt.Before(sinceTime) {
-							matched = append(matched, iss)
-						}
-					}
-					filtered = matched
-				}
+			if r.URL.Query().Has("labels") || r.URL.Query().Has("since") {
+				b.Errorf("issue inventory query = %q, want the unfiltered open inventory", r.URL.RawQuery)
 			}
 			start := (page - 1) * perPage
-			if start >= len(filtered) {
+			if start >= len(issues) {
 				_, _ = w.Write([]byte("[]"))
 				return
 			}
-			end := min(start+perPage, len(filtered))
-			_ = json.NewEncoder(w).Encode(filtered[start:end])
+			end := min(start+perPage, len(issues))
+			_ = json.NewEncoder(w).Encode(issues[start:end])
 		case "/repos/orka-agents/orka/pulls":
 			start := (page - 1) * perPage
 			if start >= len(prs) {
@@ -251,7 +227,6 @@ func setup441InventoryBenchmark(b *testing.B) (*RepositoryMonitorReconciler, *co
 		GitHubAPIBaseURL: server.URL,
 	}
 
-	// Prime the store with one initial full inventory run (cold sync).
 	initialRun := &store.MonitorRun{
 		ID:               "run-prime",
 		MonitorNamespace: monitor.Namespace,
@@ -270,16 +245,10 @@ func setup441InventoryBenchmark(b *testing.B) (*RepositoryMonitorReconciler, *co
 	return reconciler, monitor, countedStore, httpCalls, notModifiedCalls
 }
 
-// BenchmarkRepositoryMonitor441InventorySteadyStatePoll measures steady-state
-// polling and inventory sync on a 441-item repository (400 issues + 41 PRs)
-// where nothing changed between polls.
 func BenchmarkRepositoryMonitor441InventorySteadyStatePoll(b *testing.B) {
 	ctx := context.Background()
 	reconciler, monitor, countedStore, httpCalls, notModifiedCalls := setup441InventoryBenchmark(b)
 
-	// Mark all existing PRs as already reviewed (with ReviewRecords so
-	// repositoryMonitorReviewedHeadFresh returns true) so steady-state polls
-	// measure unchanged inventory sync rather than task creation.
 	prItems, err := reconciler.listRepositoryMonitorPullRequestItems(ctx, monitor)
 	if err != nil {
 		b.Fatalf("listRepositoryMonitorPullRequestItems() error = %v", err)
@@ -305,8 +274,6 @@ func BenchmarkRepositoryMonitor441InventorySteadyStatePoll(b *testing.B) {
 		}
 	}
 
-	// Run one warm-up reconcile so the steady-state measurement starts from a
-	// settled inventory (no one-time transitions from the prime run).
 	warmupRun := &store.MonitorRun{
 		ID:               "run-warmup",
 		MonitorNamespace: monitor.Namespace,

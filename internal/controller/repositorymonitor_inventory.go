@@ -147,15 +147,13 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 	skipped := 0
 	now := time.Now()
 
-	// Batch-load existing PR monitor items once instead of N+1 GetMonitorItem queries.
-	var existingItemsList []store.MonitorItem
 	var existingByKey map[string]*store.MonitorItem
 	if repositoryMonitorRunCoversFullInventory(run) || len(pullRequests) > 1 {
-		existingItemsList, err = r.listRepositoryMonitorPullRequestItems(ctx, monitor)
-		if err != nil {
-			return selected, createdTasks, skipped, err
+		existingItems, listErr := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
+		if listErr != nil {
+			return selected, createdTasks, skipped, listErr
 		}
-		existingByKey = indexMonitorItemsByKey(existingItemsList)
+		existingByKey = indexMonitorItemsByKey(existingItems)
 	}
 
 	for _, pr := range pullRequests {
@@ -170,15 +168,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			}
 			pr = *current
 		}
-		itemKey := strconv.FormatInt(pr.Number, 10)
-		var existing *store.MonitorItem
-		if existingByKey != nil {
-			existing = existingByKey[itemKey]
-		} else {
-			existing, err = r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, itemKey)
-			if err != nil && !errorsIsStoreNotFound(err) {
-				return selected, createdTasks, skipped, err
-			}
+		existing, err := r.lookupRepositoryMonitorItem(ctx, monitor, repositoryMonitorPullRequestKind, strconv.FormatInt(pr.Number, 10), existingByKey)
+		if err != nil {
+			return selected, createdTasks, skipped, err
 		}
 		item := repositoryMonitorItemFromPullRequest(monitor, pr, existing)
 		if repositoryMonitorManagedWorkflow(monitor) && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
@@ -458,7 +450,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 	}
 
 	if repositoryMonitorRunCoversFullInventory(run) {
-		if err := r.retireMissingRepositoryMonitorPullRequestsFromList(ctx, monitor, run, readinessInventory, existingItemsList); err != nil {
+		if err := r.retireMissingRepositoryMonitorPullRequests(ctx, monitor, run, readinessInventory); err != nil {
 			return selected, createdTasks, skipped, err
 		}
 	}
@@ -1046,7 +1038,11 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorPullRequestItems(ctx 
 	}
 }
 
-func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequestsFromList(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, inventory []repositoryMonitorPullRequest, items []store.MonitorItem) error {
+func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, inventory []repositoryMonitorPullRequest) error {
+	items, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
+	if err != nil {
+		return err
+	}
 	seenKeys := repositoryMonitorPullRequestKeys(inventory)
 	seenHeads := map[string]struct{}{}
 	for _, pr := range inventory {
@@ -1554,9 +1550,8 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorPullRequestPage(ctx 
 		query.Set("base", strings.TrimSpace(baseBranch))
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), query.Encode())
-	repoKey := owner + "/" + repository
 	var response []repositoryMonitorPullRequestResponse
-	if err := r.fetchRepositoryMonitorConditionalJSON(ctx, repoKey, endpoint, token, "pull request inventory", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorPullRequestInventoryRead, &response); err != nil {
 		return nil, err
 	}
 	return repositoryMonitorPullRequestsFromGitHub(response), nil
@@ -1568,9 +1563,8 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorPullRequest(ctx cont
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), number)
-	repoKey := owner + "/" + repository
 	var response repositoryMonitorPullRequestResponse
-	if err := r.fetchRepositoryMonitorConditionalJSON(ctx, repoKey, endpoint, token, "pull request request", &response); err != nil {
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorPullRequestRead, &response); err != nil {
 		return nil, err
 	}
 	pr := repositoryMonitorPullRequestFromGitHub(response)

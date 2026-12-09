@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
@@ -1096,7 +1097,6 @@ type repositoryMonitorStatusCounts struct {
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorStatusCounts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (repositoryMonitorStatusCounts, error) {
-	// Compute status counts directly over open items rather than scanning retired/closed rows.
 	prItems, err := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorPullRequestKind)
 	if err != nil {
 		return repositoryMonitorStatusCounts{}, err
@@ -1182,32 +1182,30 @@ func (r *RepositoryMonitorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&corev1alpha1.RepositoryMonitor{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Owns(&corev1alpha1.Task{}, builder.WithPredicates(repositoryMonitorOwnedTaskPredicate())).
-		Named("repositorymonitor").
-		Complete(r)
+	return repositoryMonitorControllerBuilder(mgr).Complete(r)
 }
 
-// repositoryMonitorOwnedTaskPredicate filters owned Task watch events so the
-// monitor reconciler wakes on Task creation, deletion, or phase transitions
-// rather than every intermediate status heartbeat update.
+func repositoryMonitorControllerBuilder(mgr ctrl.Manager) *builder.Builder {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&corev1alpha1.RepositoryMonitor{}).
+		Owns(&corev1alpha1.Task{}, builder.WithPredicates(repositoryMonitorOwnedTaskPredicate())).
+		Named("repositorymonitor")
+}
+
 func repositoryMonitorOwnedTaskPredicate() predicate.Predicate {
 	return predicate.Funcs{
-		CreateFunc: func(event.CreateEvent) bool { return true },
-		DeleteFunc: func(event.DeleteEvent) bool { return true },
-		GenericFunc: func(event.GenericEvent) bool {
-			return false
-		},
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldTask, okOld := e.ObjectOld.(*corev1alpha1.Task)
 			newTask, okNew := e.ObjectNew.(*corev1alpha1.Task)
 			if !okOld || !okNew {
 				return true
 			}
-			return oldTask.Status.Phase != newTask.Status.Phase ||
+			return newTask.Status.Phase.IsTerminal() ||
+				oldTask.Status.Phase != newTask.Status.Phase ||
 				oldTask.Generation != newTask.Generation ||
-				oldTask.DeletionTimestamp != newTask.DeletionTimestamp
+				!oldTask.DeletionTimestamp.Equal(newTask.DeletionTimestamp) ||
+				!maps.Equal(oldTask.Labels, newTask.Labels) ||
+				!maps.Equal(oldTask.Annotations, newTask.Annotations)
 		},
 	}
 }

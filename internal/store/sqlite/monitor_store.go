@@ -133,7 +133,6 @@ func (s *Store) upsertRepositoryMonitorWrite(ctx context.Context, monitor *store
 		}
 	default:
 		if existing.Generation == monitor.Generation {
-			// Metadata is unchanged; skip no-op write to avoid SQLite write amplification.
 			monitor.CreatedAt = existing.CreatedAt
 			monitor.UpdatedAt = existing.UpdatedAt
 			return nil

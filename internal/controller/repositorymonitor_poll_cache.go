@@ -1,215 +1,220 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
-	// repositoryMonitorLastSeenHeartbeatInterval bounds how often last_seen_at
-	// alone triggers a store write when no meaningful monitor item fields changed.
 	repositoryMonitorLastSeenHeartbeatInterval = 15 * time.Minute
+	repositoryMonitorDefaultRateLimitBackoff   = time.Minute
+	repositoryMonitorMaxRateLimitBackoff       = 15 * time.Minute
+	repositoryMonitorPollCacheMaxEntries       = 512
+	repositoryMonitorPollCacheMaxBytes         = 32 << 20
+	repositoryMonitorPollCacheIdleTTL          = 2 * time.Hour
+)
 
-	// repositoryMonitorDefaultRateLimitBackoff is used when GitHub signals rate
-	// limiting without an explicit Retry-After or X-RateLimit-Reset header.
-	repositoryMonitorDefaultRateLimitBackoff = time.Minute
+type repositoryMonitorGitHubRead struct {
+	operation string
+	request   string
+	response  string
+}
 
-	// repositoryMonitorMaxRateLimitBackoff caps calculated rate-limit backoff.
-	repositoryMonitorMaxRateLimitBackoff = 15 * time.Minute
-
-	// repositoryMonitorPollCacheMaxEntries caps in-memory HTTP ETag cache entries.
-	repositoryMonitorPollCacheMaxEntries = 512
+var (
+	repositoryMonitorPullRequestInventoryRead = repositoryMonitorGitHubRead{operation: "pull request inventory", request: "pull request inventory request", response: "pull request inventory"}
+	repositoryMonitorPullRequestRead          = repositoryMonitorGitHubRead{operation: "pull request request", request: "pull request request", response: "pull request"}
+	repositoryMonitorIssueInventoryRead       = repositoryMonitorGitHubRead{operation: "issue inventory", request: "issue inventory", response: "issue inventory"}
+	repositoryMonitorIssueRead                = repositoryMonitorGitHubRead{operation: "issue request", request: "issue request", response: "issue request"}
 )
 
 type repositoryMonitorHTTPCacheEntry struct {
 	etag       string
 	payload    []byte
-	cachedAt   time.Time
 	lastAccess time.Time
 }
 
-type repositoryMonitorRateLimitState struct {
-	remaining  int
-	resetAt    time.Time
-	backoffEnd time.Time
-	known      bool
+type repositoryMonitorPollState struct {
+	mu                 sync.Mutex
+	httpCache          map[string]repositoryMonitorHTTPCacheEntry
+	httpCacheBytes     int
+	rateLimitedUntil   map[string]time.Time
+	httpCacheMaxBytes  int
+	httpCacheMaxCount  int
+	httpCacheEntryIdle time.Duration
 }
 
-// repositoryMonitorPollState holds per-reconciler conditional HTTP (ETag) cache
-// and GitHub rate-limit budget state. It is lazily initialized and safe for
-// concurrent controller reconciles.
-type repositoryMonitorPollState struct {
-	mu         sync.Mutex
-	httpCache  map[string]repositoryMonitorHTTPCacheEntry
-	rateLimits map[string]repositoryMonitorRateLimitState
+func newRepositoryMonitorPollState() *repositoryMonitorPollState {
+	return &repositoryMonitorPollState{
+		httpCache:          make(map[string]repositoryMonitorHTTPCacheEntry),
+		rateLimitedUntil:   make(map[string]time.Time),
+		httpCacheMaxBytes:  repositoryMonitorPollCacheMaxBytes,
+		httpCacheMaxCount:  repositoryMonitorPollCacheMaxEntries,
+		httpCacheEntryIdle: repositoryMonitorPollCacheIdleTTL,
+	}
 }
 
 func (r *RepositoryMonitorReconciler) getPollState() *repositoryMonitorPollState {
 	r.pollStateOnce.Do(func() {
-		r.pollState = &repositoryMonitorPollState{
-			httpCache:  make(map[string]repositoryMonitorHTTPCacheEntry),
-			rateLimits: make(map[string]repositoryMonitorRateLimitState),
-		}
+		r.pollState = newRepositoryMonitorPollState()
 	})
 	return r.pollState
 }
 
-// repositoryMonitorHTTPCacheKey scopes cached ETag payloads to both the exact
-// request URL and a cryptographic digest of the bearer token (never storing
-// raw credentials) so distinct credentials never share cached responses.
-func repositoryMonitorHTTPCacheKey(endpoint, token string) string {
+func repositoryMonitorCredentialDigest(token string) string {
 	trimmed := strings.TrimSpace(token)
 	if trimmed == "" {
-		return endpoint + "|anon"
+		return "anonymous"
 	}
 	sum := sha256.Sum256([]byte(trimmed))
-	return endpoint + "|" + hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:16])
 }
 
-func (s *repositoryMonitorPollState) lookupETag(cacheKey string) (string, []byte, bool) {
+func repositoryMonitorHTTPCacheKey(endpoint, token string) string {
+	return endpoint + "|" + repositoryMonitorCredentialDigest(token)
+}
+
+func repositoryMonitorRateLimitKey(endpoint, token string) string {
+	host := endpoint
+	if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+		host = strings.ToLower(parsed.Host)
+	}
+	return host + "|" + repositoryMonitorCredentialDigest(token)
+}
+
+func (s *repositoryMonitorPollState) cachedResponse(cacheKey string, now time.Time) (string, []byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.httpCache[cacheKey]
-	if !ok || entry.etag == "" {
+	if !ok {
 		return "", nil, false
 	}
-	entry.lastAccess = time.Now()
+	if now.Sub(entry.lastAccess) >= s.httpCacheEntryIdle {
+		s.dropCachedResponseLocked(cacheKey)
+		return "", nil, false
+	}
+	entry.lastAccess = now
 	s.httpCache[cacheKey] = entry
 	return entry.etag, entry.payload, true
 }
 
-func (s *repositoryMonitorPollState) storeETag(cacheKey, etag string, payload []byte) {
+func (s *repositoryMonitorPollState) storeCachedResponse(cacheKey, etag string, payload []byte, now time.Time) {
 	etag = strings.TrimSpace(etag)
-	if etag == "" {
-		return
-	}
-	now := time.Now()
-	copied := make([]byte, len(payload))
-	copy(copied, payload)
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.httpCache) >= repositoryMonitorPollCacheMaxEntries {
-		// Evict oldest-accessed entry to keep memory strictly bounded.
-		var oldestKey string
-		var oldestTime time.Time
-		for k, v := range s.httpCache {
-			if oldestKey == "" || v.lastAccess.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = v.lastAccess
-			}
-		}
-		if oldestKey != "" {
-			delete(s.httpCache, oldestKey)
-		}
+	s.dropCachedResponseLocked(cacheKey)
+	if etag == "" || len(payload) > s.httpCacheMaxBytes {
+		return
 	}
-	s.httpCache[cacheKey] = repositoryMonitorHTTPCacheEntry{
-		etag:       etag,
-		payload:    copied,
-		cachedAt:   now,
-		lastAccess: now,
+	s.dropIdleCachedResponsesLocked(now)
+	for len(s.httpCache) > 0 && (len(s.httpCache) >= s.httpCacheMaxCount || s.httpCacheBytes+len(payload) > s.httpCacheMaxBytes) {
+		s.dropLeastRecentCachedResponseLocked()
+	}
+	s.httpCache[cacheKey] = repositoryMonitorHTTPCacheEntry{etag: etag, payload: bytes.Clone(payload), lastAccess: now}
+	s.httpCacheBytes += len(payload)
+}
+
+func (s *repositoryMonitorPollState) dropCachedResponseLocked(cacheKey string) {
+	if entry, ok := s.httpCache[cacheKey]; ok {
+		s.httpCacheBytes -= len(entry.payload)
+		delete(s.httpCache, cacheKey)
 	}
 }
 
-func (s *repositoryMonitorPollState) recordRateLimitHeaders(repoKey string, headers http.Header, statusCode int, now time.Time) time.Duration {
+func (s *repositoryMonitorPollState) dropIdleCachedResponsesLocked(now time.Time) {
+	for key, entry := range s.httpCache {
+		if now.Sub(entry.lastAccess) >= s.httpCacheEntryIdle {
+			s.dropCachedResponseLocked(key)
+		}
+	}
+}
+
+func (s *repositoryMonitorPollState) dropLeastRecentCachedResponseLocked() {
+	leastRecentKey := ""
+	var leastRecent time.Time
+	for key, entry := range s.httpCache {
+		if leastRecentKey == "" || entry.lastAccess.Before(leastRecent) {
+			leastRecentKey, leastRecent = key, entry.lastAccess
+		}
+	}
+	s.dropCachedResponseLocked(leastRecentKey)
+}
+
+func repositoryMonitorRateLimitBackoff(headers http.Header, statusCode int, now time.Time) time.Duration {
 	if headers == nil {
 		return 0
 	}
-	var retryAfter time.Duration
 	if rawRetry := strings.TrimSpace(headers.Get("Retry-After")); rawRetry != "" {
 		if secs, err := strconv.Atoi(rawRetry); err == nil && secs > 0 {
-			retryAfter = time.Duration(secs) * time.Second
-		} else if parsedTime, err := http.ParseTime(rawRetry); err == nil && parsedTime.After(now) {
-			retryAfter = parsedTime.Sub(now)
+			return min(time.Duration(secs)*time.Second, repositoryMonitorMaxRateLimitBackoff)
+		}
+		if retryAt, err := http.ParseTime(rawRetry); err == nil && retryAt.After(now) {
+			return min(retryAt.Sub(now), repositoryMonitorMaxRateLimitBackoff)
 		}
 	}
-
-	remaining := -1
-	if rawRem := strings.TrimSpace(headers.Get("X-RateLimit-Remaining")); rawRem != "" {
-		if parsed, err := strconv.Atoi(rawRem); err == nil {
-			remaining = parsed
-		}
-	}
+	exhausted := strings.TrimSpace(headers.Get("X-RateLimit-Remaining")) == "0"
 	var resetAt time.Time
-	if rawReset := strings.TrimSpace(headers.Get("X-RateLimit-Reset")); rawReset != "" {
-		if epoch, err := strconv.ParseInt(rawReset, 10, 64); err == nil && epoch > 0 {
-			resetAt = time.Unix(epoch, 0)
+	if epoch, err := strconv.ParseInt(strings.TrimSpace(headers.Get("X-RateLimit-Reset")), 10, 64); err == nil && epoch > 0 {
+		resetAt = time.Unix(epoch, 0)
+	}
+	untilReset := time.Duration(0)
+	if resetAt.After(now) {
+		untilReset = min(resetAt.Sub(now), repositoryMonitorMaxRateLimitBackoff)
+	}
+	if statusCode == http.StatusTooManyRequests || (statusCode == http.StatusForbidden && exhausted) {
+		if untilReset > 0 {
+			return untilReset
 		}
+		return repositoryMonitorDefaultRateLimitBackoff
 	}
-
-	backoff := retryAfter
-	if backoff == 0 && (statusCode == http.StatusTooManyRequests || (statusCode == http.StatusForbidden && remaining == 0)) {
-		if resetAt.After(now) {
-			backoff = resetAt.Sub(now)
-		} else {
-			backoff = repositoryMonitorDefaultRateLimitBackoff
-		}
-	} else if backoff == 0 && remaining == 0 && resetAt.After(now) {
-		backoff = resetAt.Sub(now)
-	}
-	backoff = min(backoff, repositoryMonitorMaxRateLimitBackoff)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state := s.rateLimits[repoKey]
-	if remaining >= 0 {
-		state.remaining = remaining
-		state.known = true
-	}
-	if !resetAt.IsZero() {
-		state.resetAt = resetAt
-	}
-	if backoff > 0 {
-		end := now.Add(backoff)
-		if end.After(state.backoffEnd) {
-			state.backoffEnd = end
-		}
-	}
-	s.rateLimits[repoKey] = state
-	return backoff
-}
-
-func (s *repositoryMonitorPollState) activeBackoff(repoKey string, now time.Time) time.Duration {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state, ok := s.rateLimits[repoKey]
-	if !ok {
-		return 0
-	}
-	if state.backoffEnd.After(now) {
-		return state.backoffEnd.Sub(now)
-	}
-	if state.known && state.remaining <= 0 && state.resetAt.After(now) {
-		return min(state.resetAt.Sub(now), repositoryMonitorMaxRateLimitBackoff)
+	if exhausted {
+		return untilReset
 	}
 	return 0
 }
 
-// fetchRepositoryMonitorConditionalJSON performs a conditional GET using
-// If-None-Match (ETag) when cached and enforces GitHub rate-limit budgets.
-// On HTTP 304, out is decoded from the credential-scoped cached payload so
-// callers receive identical data without consuming GitHub REST quota or
-// transferring unchanged response bodies.
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorConditionalJSON(
-	ctx context.Context,
-	repoKey, endpoint, token, operation string,
-	out any,
-) error {
+func (s *repositoryMonitorPollState) recordRateLimit(rateLimitKey string, headers http.Header, statusCode int, now time.Time) time.Duration {
+	backoff := repositoryMonitorRateLimitBackoff(headers, statusCode, now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, until := range s.rateLimitedUntil {
+		if !until.After(now) {
+			delete(s.rateLimitedUntil, key)
+		}
+	}
+	if until := now.Add(backoff); backoff > 0 && until.After(s.rateLimitedUntil[rateLimitKey]) {
+		s.rateLimitedUntil[rateLimitKey] = until
+	}
+	return backoff
+}
+
+func (s *repositoryMonitorPollState) activeBackoff(rateLimitKey string, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until, ok := s.rateLimitedUntil[rateLimitKey]; ok && until.After(now) {
+		return until.Sub(now)
+	}
+	return 0
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorGitHubJSON(ctx context.Context, endpoint, token string, read repositoryMonitorGitHubRead, out any) error {
 	pollState := r.getPollState()
-	now := time.Now()
-	if backoff := pollState.activeBackoff(repoKey, now); backoff > 0 {
+	rateLimitKey := repositoryMonitorRateLimitKey(endpoint, token)
+	if backoff := pollState.activeBackoff(rateLimitKey, time.Now()); backoff > 0 {
 		return &repositoryMonitorGitHubAPIError{
-			Operation:   operation,
+			Operation:   read.operation,
 			StatusCode:  http.StatusTooManyRequests,
 			Body:        fmt.Sprintf("local rate-limit budget active; retry after %s", backoff.Round(time.Second)),
 			RateLimited: true,
@@ -222,14 +227,14 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorConditionalJSON(
 		return err
 	}
 	if strings.TrimSpace(token) != "" {
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+		req.Header.Set("Authorization", strings.Join([]string{bearerAuthScheme, strings.TrimSpace(token)}, " "))
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
 	cacheKey := repositoryMonitorHTTPCacheKey(endpoint, token)
-	etag, cachedPayload, hasCache := pollState.lookupETag(cacheKey)
-	if hasCache {
+	etag, cachedPayload, cached := pollState.cachedResponse(cacheKey, time.Now())
+	if cached {
 		req.Header.Set("If-None-Match", etag)
 	}
 
@@ -239,18 +244,14 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorConditionalJSON(
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		if strings.HasSuffix(operation, " request") {
-			return fmt.Errorf("GitHub %s failed: %w", operation, err)
-		}
-		return fmt.Errorf("GitHub %s request failed: %w", operation, err)
+		return fmt.Errorf("GitHub %s failed: %w", read.request, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	backoff := pollState.recordRateLimitHeaders(repoKey, resp.Header, resp.StatusCode, time.Now())
-
-	if resp.StatusCode == http.StatusNotModified && hasCache {
+	backoff := pollState.recordRateLimit(rateLimitKey, resp.Header, resp.StatusCode, time.Now())
+	if resp.StatusCode == http.StatusNotModified && cached {
 		if err := json.Unmarshal(cachedPayload, out); err != nil {
-			return fmt.Errorf("failed to parse cached GitHub %s response: %w", operation, err)
+			return fmt.Errorf("failed to parse GitHub %s response: %w", read.response, err)
 		}
 		return nil
 	}
@@ -260,32 +261,21 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorConditionalJSON(
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		rateLimited := resp.StatusCode == http.StatusTooManyRequests ||
-			backoff > 0 ||
-			strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" ||
-			strings.TrimSpace(resp.Header.Get("Retry-After")) != ""
 		return &repositoryMonitorGitHubAPIError{
-			Operation:   operation,
+			Operation:   read.operation,
 			StatusCode:  resp.StatusCode,
 			Body:        string(respBody),
-			RateLimited: rateLimited,
+			RateLimited: resp.StatusCode == http.StatusTooManyRequests || backoff > 0,
 			RetryAfter:  backoff,
 		}
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("failed to parse GitHub %s response: %w", operation, err)
+		return fmt.Errorf("failed to parse GitHub %s response: %w", read.response, err)
 	}
-	if respETag := resp.Header.Get("ETag"); respETag != "" {
-		pollState.storeETag(cacheKey, respETag, respBody)
-	}
+	pollState.storeCachedResponse(cacheKey, resp.Header.Get("ETag"), respBody, time.Now())
 	return nil
 }
 
-// monitorItemMeaningfullyChanged reports whether next differs from existing in
-// any durable field other than UpdatedAt and LastSeenAt. When false and
-// existing.LastSeenAt is within repositoryMonitorLastSeenHeartbeatInterval,
-// callers can skip the no-op UpsertMonitorItem write to eliminate lastSeenAt
-// write amplification.
 func monitorItemMeaningfullyChanged(existing, next *store.MonitorItem) bool {
 	if existing == nil || next == nil {
 		return true
@@ -301,7 +291,6 @@ func monitorItemMeaningfullyChanged(existing, next *store.MonitorItem) bool {
 	}
 	a.GitHubUpdatedAt = time.Time{}
 	b.GitHubUpdatedAt = time.Time{}
-	// Normalize LabelsJSON default ("[]" vs "") and compare durable fields.
 	if a.LabelsJSON == "" {
 		a.LabelsJSON = "[]"
 	}
@@ -311,9 +300,6 @@ func monitorItemMeaningfullyChanged(existing, next *store.MonitorItem) bool {
 	return a != b
 }
 
-// monitorItemNeedsUpsert returns true if next must be persisted to the store:
-// either it is new, its meaningful state changed, or its lastSeenAt heartbeat
-// interval has elapsed.
 func monitorItemNeedsUpsert(existing, next *store.MonitorItem, now time.Time) bool {
 	if existing == nil {
 		return true
@@ -327,12 +313,22 @@ func monitorItemNeedsUpsert(existing, next *store.MonitorItem, now time.Time) bo
 	return now.Sub(existing.LastSeenAt) >= repositoryMonitorLastSeenHeartbeatInterval
 }
 
-// indexMonitorItemsByKey builds an O(1) lookup map from a batch-listed slice of
-// MonitorItems so inventory loops avoid N+1 GetMonitorItem queries.
 func indexMonitorItemsByKey(items []store.MonitorItem) map[string]*store.MonitorItem {
 	index := make(map[string]*store.MonitorItem, len(items))
 	for i := range items {
 		index[items[i].ItemKey] = &items[i]
 	}
 	return index
+}
+
+func (r *RepositoryMonitorReconciler) lookupRepositoryMonitorItem(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, kind, itemKey string, listed map[string]*store.MonitorItem) (*store.MonitorItem, error) {
+	if item, ok := listed[itemKey]; ok {
+		snapshot := *item
+		return &snapshot, nil
+	}
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, kind, itemKey)
+	if errorsIsStoreNotFound(err) {
+		return nil, nil
+	}
+	return item, err
 }
