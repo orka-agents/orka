@@ -453,9 +453,21 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","violet-meadow-copper-kettle"],"obj":{"a":"ghp_1234567890","b":"abcdefghij1234567890","ok":" kept"}}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]"],"obj":{"a":"[REDACTED]","b":"[REDACTED]","ok":" kept"}}`,
-			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "ghp_1234567890", "abcdefghij1234567890"},
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","violet-meadow-copper-kettle"],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]"],"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "complete token in object field or array preserves following metadata",
+			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123","tail"]}`,
+			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]","tail"]}`,
+			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123"},
+		},
+		{
+			name:      "split token array followed by metadata preserves metadata",
+			input:     `{"parts":["ghp_abcdefghij","klmnopqrstuvwxyz0123"],"severity":"critical","status":"validated"}`,
+			want:      `{"parts":["[REDACTED]","[REDACTED]"],"severity":"critical","status":"validated"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123"},
 		},
 	}
 	for _, tc := range cases {

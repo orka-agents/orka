@@ -321,10 +321,12 @@ func TestSanitizeExecutionEventJSONKeepsKeysThatCollideWithARedactedKey(t *testi
 }
 
 func TestRedactExecutionEventResultTextPreservesFieldsBetweenURLRewriteAndSplitSecret(t *testing.T) {
-	input := `{"url":"https://example.test/a?x=1","severity":"critical","parts":["the token is ","synthetic-private-value"],"tail":"kept"}`
-	got := RedactExecutionEventResultText(input)
-	want := `{"url":"https://example.test/a","severity":"critical","parts":["the token is ","[REDACTED]"],"tail":"kept"}`
-	if got != want {
-		t.Fatalf("RedactExecutionEventResultText() = %s, want %s", got, want)
+	for input, want := range map[string]string{
+		`{"url":"https://example.test/a?x=1","severity":"critical","parts":["the token is ","synthetic-private-value"],"tail":"kept"}`: `{"url":"https://example.test/a","severity":"critical","parts":["the token is ","[REDACTED]"],"tail":"kept"}`,
+		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["https://example.test/a","critical"]}`,
+	} {
+		if got := RedactExecutionEventResultText(input); got != want {
+			t.Fatalf("RedactExecutionEventResultText(%s) = %s, want %s", input, got, want)
+		}
 	}
 }
