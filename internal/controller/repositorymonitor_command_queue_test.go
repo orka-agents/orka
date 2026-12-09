@@ -42,7 +42,7 @@ type commandQueueTestHarness struct {
 	comments map[string][]string
 }
 
-func newCommandQueueTestHarness(t *testing.T, name string, maxActive int32, includeLabels []string, issues map[string]map[string]any) *commandQueueTestHarness {
+func newCommandQueueTestHarness(t *testing.T, name string, includeLabels []string, issues map[string]map[string]any) *commandQueueTestHarness {
 	t.Helper()
 	db := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -67,6 +67,7 @@ func newCommandQueueTestHarness(t *testing.T, name string, maxActive int32, incl
 
 	prEnabled := false
 	requirePlan := false
+	maxActive := int32(1)
 	monitor, secret := repositoryMonitorInventoryTestObjects(name)
 	monitor.Spec.Targets.PullRequests.Enabled = &prEnabled
 	monitor.Spec.Targets.Issues.Enabled = true
@@ -218,7 +219,7 @@ func sampleOpenIssue(num int64, title string, labels ...string) map[string]any {
 
 func TestRepositoryMonitorCommandQueueUnderMaxActiveDrainsFIFOAndAcrossRestart(t *testing.T) {
 	t.Parallel()
-	h := newCommandQueueTestHarness(t, "cmd-queue-fifo", 1, nil, map[string]map[string]any{
+	h := newCommandQueueTestHarness(t, "cmd-queue-fifo", nil, map[string]map[string]any{
 		"101": sampleOpenIssue(101, "Issue 101"),
 		"102": sampleOpenIssue(102, "Issue 102"),
 		"103": sampleOpenIssue(103, "Issue 103"),
@@ -270,7 +271,7 @@ func TestRepositoryMonitorCommandQueueUnderMaxActiveDrainsFIFOAndAcrossRestart(t
 
 func TestRepositoryMonitorCommandQueueDropsClosedUnlabelledAndStoppedQueuedIssues(t *testing.T) {
 	t.Parallel()
-	h := newCommandQueueTestHarness(t, "cmd-queue-drop", 1, []string{"ready"}, map[string]map[string]any{
+	h := newCommandQueueTestHarness(t, "cmd-queue-drop", []string{"ready"}, map[string]map[string]any{
 		"201": sampleOpenIssue(201, "Active 201", "ready"),
 		"202": sampleOpenIssue(202, "Stopped 202", "ready"),
 		"203": sampleOpenIssue(203, "Closed 203", "ready"),
@@ -604,7 +605,7 @@ func TestRepositoryMonitorPlanReuseOnUnchangedSnapshotAndInvalidationOnEdit(t *t
 
 func TestRepositoryMonitorCommandQueueKeepsFIFOAgainstAnOlderFreshRun(t *testing.T) {
 	t.Parallel()
-	h := newCommandQueueTestHarness(t, "cmd-queue-fifo-fresh", 1, nil, map[string]map[string]any{
+	h := newCommandQueueTestHarness(t, "cmd-queue-fifo-fresh", nil, map[string]map[string]any{
 		"301": sampleOpenIssue(301, "Issue 301"),
 		"302": sampleOpenIssue(302, "Issue 302"),
 		"303": sampleOpenIssue(303, "Issue 303"),
@@ -636,7 +637,7 @@ func TestRepositoryMonitorCommandQueueKeepsFIFOAgainstAnOlderFreshRun(t *testing
 
 func TestRepositoryMonitorCommandQueueDrainedCommandRoutedElsewhereDoesNotWedgeQueue(t *testing.T) {
 	t.Parallel()
-	h := newCommandQueueTestHarness(t, "cmd-queue-reroute", 1, nil, map[string]map[string]any{
+	h := newCommandQueueTestHarness(t, "cmd-queue-reroute", nil, map[string]map[string]any{
 		"401": sampleOpenIssue(401, "Issue 401"),
 		"402": sampleOpenIssue(402, "Issue 402"),
 		"403": sampleOpenIssue(403, "Issue 403"),
