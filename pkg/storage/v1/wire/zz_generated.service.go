@@ -1978,6 +1978,10 @@ func (client *Client) GetGatewayQueueStats(ctx context.Context, namespace string
 		return storagev1.GatewayQueueStats{}, err
 	}
 	var r0 storagev1.GatewayQueueStats
+	if wireResponse.Stats == nil {
+		err = missingResult("stats")
+		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
+	}
 	if r0, err = fromWireGatewayQueueStats(wireResponse.Stats, false); err != nil {
 		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
 	}
@@ -2103,6 +2107,10 @@ func (client *Client) ListGatewaySessionCleanupCandidates(ctx context.Context, f
 		return storagev1.GatewaySessionCleanupPage{}, err
 	}
 	var r0 storagev1.GatewaySessionCleanupPage
+	if wireResponse.Page == nil {
+		err = missingResult("page")
+		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
+	}
 	if r0, err = fromWireGatewaySessionCleanupPage(wireResponse.Page, false); err != nil {
 		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
 	}
@@ -2158,6 +2166,10 @@ func (client *Client) MaintainGatewayRecords(ctx context.Context, namespace stri
 		return storagev1.GatewayMaintenanceResult{}, err
 	}
 	var r0 storagev1.GatewayMaintenanceResult
+	if wireResponse.Result == nil {
+		err = missingResult("result")
+		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
+	}
 	if r0, err = fromWireGatewayMaintenanceResult(wireResponse.Result, false); err != nil {
 		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
 	}
