@@ -224,7 +224,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string) ([
 		return leaves, redactedLeaves, nil, nil
 	}
 	mask := make(map[int]bool)
-	markSplitMatches(leaves, mask, joined, joinedRedacted)
+	markSplitMatches(leaves, redactedLeaves, mask, redactText, joined, joinedRedacted)
 	if len(mask) == 0 {
 		for i := range leaves {
 			mask[i] = true
@@ -275,7 +275,7 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
 	}
 }
 
-func markSplitMatches(leaves []string, mask map[int]bool, joined, joinedRedacted string) {
+func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redactText func(string) string, joined, joinedRedacted string) {
 	offsets := make([][2]int, len(leaves))
 	cursor := 0
 	for i, leaf := range leaves {
@@ -294,8 +294,51 @@ func markSplitMatches(leaves []string, mask map[int]bool, joined, joinedRedacted
 		markLeavesOverlappingSpan(offsets, tailStart+span[0], tailStart+span[1], mask)
 	}
 	if len(mask) > 0 {
+		markRemainingSplitMatches(leaves, redactedLeaves, mask, redactText)
 		return
 	}
+	markJoinedDiffLeaves(offsets, mask, joined, joinedRedacted)
+}
+
+func markRemainingSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redactText func(string) string) {
+	for start := 0; start < len(leaves); {
+		if mask[start] {
+			start++
+			continue
+		}
+		end := start
+		for end < len(leaves) && !mask[end] {
+			end++
+		}
+		if end-start >= 2 {
+			segLeaves := leaves[start:end]
+			segJoined := strings.Join(segLeaves, "\n")
+			segRedacted := redactText(segJoined)
+			if segRedacted != strings.Join(redactedLeaves[start:end], "\n") {
+				segOffsets := make([][2]int, len(segLeaves))
+				segCursor := 0
+				for i, leaf := range segLeaves {
+					segOffsets[i] = [2]int{segCursor, segCursor + len(leaf)}
+					segCursor += len(leaf) + 1
+				}
+				segMask := make(map[int]bool)
+				markJoinedDiffLeaves(segOffsets, segMask, segJoined, segRedacted)
+				if len(segMask) == 0 {
+					for i := start; i < end; i++ {
+						mask[i] = true
+					}
+				} else {
+					for i := range segMask {
+						mask[start+i] = true
+					}
+				}
+			}
+		}
+		start = end
+	}
+}
+
+func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRedacted string) {
 	prefix := 0
 	for prefix < len(joined) && prefix < len(joinedRedacted) && joined[prefix] == joinedRedacted[prefix] {
 		prefix++

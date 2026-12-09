@@ -108,38 +108,33 @@ func scanSensitiveAssignmentValue(rest string) int {
 
 func scanQuotedAssignmentValue(rest string) int {
 	quote := rest[0]
-	lineEnd := strings.IndexAny(rest, "\r\n")
-	if lineEnd < 0 {
-		lineEnd = len(rest)
-	}
-	line := rest[:lineEnd]
 	if quote == '\'' {
-		for i := 1; i < len(line); i++ {
-			if line[i] != '\'' {
+		for i := 1; i < len(rest); i++ {
+			if rest[i] != '\'' {
 				continue
 			}
-			if isShellSingleQuoteClose(line, i) {
+			if isShellSingleQuoteClose(rest, i) {
 				return i + 1
 			}
 		}
-		if end := strings.IndexByte(line[1:], '\''); end >= 0 {
+		if end := strings.IndexByte(rest[1:], '\''); end >= 0 {
 			return end + 2
 		}
 		return 0
 	}
 	var candidates []int
-	for i := 1; i < len(line); i++ {
-		if line[i] != quote {
+	for i := 1; i < len(rest); i++ {
+		if rest[i] != quote {
 			continue
 		}
 		bs := 0
-		for j := i - 1; j >= 1 && line[j] == '\\'; j-- {
+		for j := i - 1; j >= 1 && rest[j] == '\\'; j-- {
 			bs++
 		}
 		if bs%2 == 0 {
 			return i + 1
 		}
-		if isQuotedAssignmentBoundary(line[i+1:]) {
+		if isQuotedAssignmentBoundary(rest[i+1:]) {
 			return i + 1
 		}
 		candidates = append(candidates, i)
@@ -150,18 +145,18 @@ func scanQuotedAssignmentValue(rest string) int {
 	return 0
 }
 
-func isShellSingleQuoteClose(line string, idx int) bool {
-	if idx == len(line)-1 {
+func isShellSingleQuoteClose(rest string, idx int) bool {
+	if idx == len(rest)-1 {
 		return true
 	}
 	bs := 0
-	for j := idx - 1; j >= 1 && line[j] == '\\'; j-- {
+	for j := idx - 1; j >= 1 && rest[j] == '\\'; j-- {
 		bs++
 	}
 	if bs%2 == 0 {
 		return true
 	}
-	return isQuotedAssignmentBoundary(line[idx+1:])
+	return isQuotedAssignmentBoundary(rest[idx+1:])
 }
 
 func isQuotedAssignmentBoundary(rest string) bool {
@@ -169,7 +164,7 @@ func isQuotedAssignmentBoundary(rest string) bool {
 		return true
 	}
 	switch rest[0] {
-	case ';', ',', ')', ']', '}':
+	case ';', ',', ')', ']', '}', '\r', '\n':
 		return true
 	case ' ', '\t':
 		trimmed := strings.TrimLeft(rest, " \t")

@@ -95,15 +95,17 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		chunks []string
 		secret string
 	}{
-		"well-known token":     {[]string{"use ghp_", token[4:] + " now"}, token[4:]},
-		"token is":             {[]string{"the token is ", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
-		"token is on its line": {[]string{"the token is\n", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
-		"quoted assignment":    {[]string{`password: "my `, `hidden value" done`}, "hidden value"},
-		"escaped assignment":   {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
-		"operator assignment":  {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
-		"bearer header":        {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
-		"cookie line":          {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
-		"assignment":           {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},
+		"well-known token":            {[]string{"use ghp_", token[4:] + " now"}, token[4:]},
+		"token is":                    {[]string{"the token is ", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
+		"token is on its line":        {[]string{"the token is\n", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
+		"quoted assignment":           {[]string{`password: "my `, `hidden value" done`}, "hidden value"},
+		"multiline quoted assignment": {[]string{"export PASSWORD=\"first\n", "private-tail\n", "\" done"}, "private-tail"},
+		"multiline backtick value":    {[]string{"password = `first\n", "private-tail\n", "` done"}, "private-tail"},
+		"escaped assignment":          {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
+		"operator assignment":         {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
+		"bearer header":               {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
+		"cookie line":                 {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
+		"assignment":                  {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
