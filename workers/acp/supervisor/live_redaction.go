@@ -275,6 +275,11 @@ func (r *credentialRedactor) redactTerminalResult(value string) string {
 		return document
 	}
 	if scalar, ok := redact.JSONStringScalar(value, r.redactText); ok {
+		if r != nil && r.containedIn([]byte(scalar)) {
+			trimmed := strings.TrimSpace(scalar)
+			start := strings.Index(scalar, trimmed)
+			return scalar[:start] + `"` + executionevents.ExecutionEventRedactedValue + `"` + scalar[start+len(trimmed):]
+		}
 		return scalar
 	}
 	return executionevents.RedactExecutionEventText(r.replace(value))

@@ -199,6 +199,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`PASSWORD=prefix"secret suffix" done`:                                      `PASSWORD=[REDACTED] done`,
 		`PASSWORD=prefix'secret suffix' done`:                                      `PASSWORD=[REDACTED] done`,
 		`PASSWORD="prefix"'secret suffix'tail done`:                                `PASSWORD=[REDACTED] done`,
+		`PASSWORD=pre'one' TOKEN=abc\\"two words"`:                                 `PASSWORD=[REDACTED] TOKEN=[REDACTED]`,
+		`const password = "prefix\"; private-fragment; token="; // comment "`:      `const password = "[REDACTED]"; // comment "`,
 		`password = "` + value + `"+suffix;`:                                       `password = "[REDACTED]"+suffix;`,
 	} {
 		got := SensitiveText(input)
@@ -467,9 +469,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"assignSpace":["PASSWORD=first-half","synthetic-private-tail and public"],"proseMid":["the token is first-half","private-tail"," go test ./..."],"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"assignSpace":["[REDACTED]","[REDACTED]"],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"severity":"critical"}`,
-			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail", "synthetic-private-tail"},
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"chained":["Cookie: sid=first","second\npassword=third","fourth"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"assignSpace":["PASSWORD=first-half","synthetic-private-tail and public"],"proseMid":["the token is first-half","private-tail"," go test ./..."],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"chained":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"assignSpace":["[REDACTED]","[REDACTED]"],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail", "synthetic-private-tail", "third", "fourth"},
 		},
 		{
 			name:      "complete token in object field preserves metadata while adjacent array continuation is redacted",
@@ -491,9 +493,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
-			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","budget_tokens":2048,"api_key_tokens":987654321,"tokenUsage":[5,7]}`,
-			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","budget_tokens":2048,"api_key_tokens":"[REDACTED]","tokenUsage":[5,7]}`,
-			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value", "987654321"},
+			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","budget_tokens":2048,"api_key_tokens":987654321,"reset_tokens":123456,"tokenUsage":[5,7]}`,
+			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","budget_tokens":2048,"api_key_tokens":"[REDACTED]","reset_tokens":"[REDACTED]","tokenUsage":[5,7]}`,
+			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value", "987654321", "123456"},
 		},
 	}
 	for _, tc := range cases {
@@ -582,6 +584,15 @@ func TestJSONDocumentRedactsExactCredentialSplitAcrossLeaves(t *testing.T) {
 	containedWant := `{"kind":"result","text":"Important finding before [REDACTED] and remediation after."}`
 	if containedGot != containedWant {
 		t.Fatalf("JSONDocumentWithExactValues(contained) = %s, want %s", containedGot, containedWant)
+	}
+	chained := `{"parts":["PASSWORD=first","` + credential[:16] + `","` + credential[16:] + `","private-tail"],"after":"clean"}`
+	chainedGot, chainedOK := JSONDocumentWithExactValues(chained, redactWithExact, []string{credential})
+	if !chainedOK || strings.Contains(chainedGot, "private-tail") || strings.Contains(chainedGot, credential[:16]) {
+		t.Fatalf("JSONDocumentWithExactValues(chained) = %s, %t, want split assignment tail redacted", chainedGot, chainedOK)
+	}
+	chainedWant := `{"parts":["[REDACTED]","[REDACTED]","[REDACTED]","[REDACTED]"],"after":"clean"}`
+	if chainedGot != chainedWant {
+		t.Fatalf("JSONDocumentWithExactValues(chained) = %s, want %s", chainedGot, chainedWant)
 	}
 }
 

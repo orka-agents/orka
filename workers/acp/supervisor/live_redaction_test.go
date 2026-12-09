@@ -808,4 +808,13 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 	if err := json.Unmarshal([]byte(scalarGot), &scalarDecoded); err != nil || scalarDecoded != "value: [REDACTED]" {
 		t.Fatalf("scalar terminal result decoded = %q, err=%v", scalarDecoded, err)
 	}
+	escapedSecret := `alpha\nomega`
+	escapedScalarGot := newCredentialRedactor(escapedSecret).redactTerminalResult(`"alpha\nomega"`)
+	if strings.Contains(escapedScalarGot, escapedSecret) || !json.Valid([]byte(escapedScalarGot)) {
+		t.Fatalf("escaped scalar terminal result = %s, want valid redacted JSON string", escapedScalarGot)
+	}
+	var escapedScalarDecoded string
+	if err := json.Unmarshal([]byte(escapedScalarGot), &escapedScalarDecoded); err != nil || escapedScalarDecoded != executionevents.ExecutionEventRedactedValue {
+		t.Fatalf("escaped scalar terminal result decoded = %q, err=%v", escapedScalarDecoded, err)
+	}
 }

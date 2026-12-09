@@ -491,7 +491,26 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	if quote == '`' {
 		return strings.IndexByte(restAfterQuote, '`') >= 0
 	}
+	if looksLikeEmptyFollowingQuote(restAfterQuote) {
+		return false
+	}
 	return countUnescapedQuotesOnFirstLine(restAfterQuote, quote)%2 == 1
+}
+
+func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
+	trimmed := strings.TrimLeft(restAfterQuote, " \t")
+	if trimmed == "" {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") {
+		return true
+	}
+	switch trimmed[0] {
+	case ';', ',', ')', ']', '}', '+', '#', '\r', '\n':
+		return true
+	default:
+		return false
+	}
 }
 
 func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
@@ -501,6 +520,9 @@ func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
 	}
 	count := 0
 	for i := 0; i < lineEnd; i++ {
+		if count%2 == 1 && (s[i] == '#' || (s[i] == '/' && i+1 < lineEnd && s[i+1] == '/')) {
+			break
+		}
 		if quote == '"' && s[i] == '\\' && i+1 < lineEnd {
 			if s[i+1] == '\\' {
 				i++
@@ -585,7 +607,7 @@ type lineQuoteParity struct {
 func (p *lineQuoteParity) advanceTo(s string, pos int) {
 	if p.ready && pos >= p.cursor && pos < p.lineEnd {
 		for p.cursor < pos {
-			if s[p.cursor] == '\\' && p.cursor+1 < p.lineEnd && s[p.cursor+1] == '"' {
+			if s[p.cursor] == '\\' && p.cursor+1 < p.lineEnd && (s[p.cursor+1] == '\\' || s[p.cursor+1] == '"') {
 				p.cursor += 2
 				continue
 			}
@@ -606,7 +628,7 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 		if c == '\r' || c == '\n' {
 			break
 		}
-		if c == '\\' && end+1 < len(s) && s[end+1] == '"' {
+		if c == '\\' && end+1 < len(s) && (s[end+1] == '\\' || s[end+1] == '"') {
 			end += 2
 			continue
 		}

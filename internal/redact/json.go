@@ -247,20 +247,33 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if !isJSONNumberStart(value[0]) {
 		return false
 	}
-	if hasNonTokenSensitiveTerm(normalized) {
-		return false
-	}
-	if strings.HasSuffix(normalized, "tokens") || strings.HasSuffix(normalized, "tokencount") || strings.HasSuffix(normalized, "tokenlimit") || strings.HasSuffix(normalized, "tokenbudget") {
+	switch normalized {
+	case "maxtokens",
+		"maxoutputtokens",
+		"maxinputtokens",
+		"maxcompletiontokens",
+		"contextwindowtokens",
+		"prompttokens",
+		"completiontokens",
+		"inputtokens",
+		"outputtokens",
+		"cachedinputtokens",
+		"cachedreadtokens",
+		"cachedwritetokens",
+		"cachereadinputtokens",
+		"cachecreationinputtokens",
+		"cachewriteinputtokens",
+		"totaltokens",
+		"totaltokencount",
+		"tokencount",
+		"cachedtokens",
+		"reasoningtokens",
+		"budgettokens",
+		"approximatetokens",
+		"tokenbudget",
+		"tokenlimit",
+		"tooloutputtokenlimit":
 		return true
-	}
-	return false
-}
-
-func hasNonTokenSensitiveTerm(normalized string) bool {
-	for _, term := range []string{"apikey", "secret", "password", "passwd", "pwd", "credential", "privatekey", "accesstoken", "refreshtoken"} {
-		if strings.Contains(normalized, term) {
-			return true
-		}
 	}
 	return false
 }
@@ -274,11 +287,18 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if len(leaves) < 2 {
 		return leaves, nil, nil, nil
 	}
-	mask := markExactSplitLeaves(leaves, exactValues)
+	exactMask := markExactSplitLeaves(leaves, exactValues)
+	var mask map[int]bool
+	if len(exactMask) > 0 {
+		mask = make(map[int]bool, len(exactMask))
+		for idx := range exactMask {
+			mask[idx] = true
+		}
+	}
 	joined := strings.Join(leaves, "\n")
 	joinedRedacted := redactText(joined)
 	var redactedLeaves []string
-	var globalMask map[int]bool
+	var pemMask map[int]bool
 	if joinedRedacted == joined {
 		redactedLeaves = leaves
 	} else {
@@ -290,25 +310,19 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 			if mask == nil {
 				mask = make(map[int]bool)
 			}
-			markGlobalPEMSpans(leaves, joined, mask)
-			globalMask = make(map[int]bool, len(mask))
-			for idx := range mask {
-				globalMask[idx] = true
+			pemMask = make(map[int]bool)
+			markGlobalPEMSpans(leaves, joined, pemMask)
+			for idx := range pemMask {
+				mask[idx] = true
 			}
 			for _, group := range arrayGroups {
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
 			}
 		}
 	}
-	if globalMask == nil && len(mask) > 0 {
-		globalMask = make(map[int]bool, len(mask))
-		for idx := range mask {
-			globalMask[idx] = true
-		}
-	}
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, globalMask)
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, pemMask)
 	}
 	if len(mask) == 0 {
 		mask = nil
@@ -316,7 +330,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	return leaves, redactedLeaves, mask, nil
 }
 
-func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, globalMask map[int]bool) map[int]bool {
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, pemMask map[int]bool) map[int]bool {
 	flushRun := func(runStart, runEnd int) {
 		if runEnd-runStart < 2 {
 			return
@@ -327,57 +341,32 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	for i := start; i < end; i++ {
 		if mask[i] {
 			flushRun(runStart, i)
+			if i+1 < end {
+				if spanEnd := extendContinuationSpan(leaves, redactedLeaves, i, end, pemMask); spanEnd-i >= 2 {
+					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
+					i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
+					runStart = spanEnd
+					continue
+				}
+			}
 			runStart = i + 1
 			continue
 		}
 		if redactedLeaves[i] == leaves[i] && matchesToEnd(leaves[i], sensitiveAssignmentHeadRe) {
-			spanEnd := extendUnquotedAssignmentSpan(leaves, i, end, globalMask)
+			spanEnd := extendUnquotedAssignmentSpan(leaves, i, end, pemMask)
 			if spanEnd-i >= 2 {
 				flushRun(runStart, i)
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
-				i = spanEnd - 1
+				i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
 				runStart = spanEnd
 				continue
 			}
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			openHeader := hasSplitTailHeader(leaves[i], redactedLeaves[i])
-			openURL := hasSplitTailURL(leaves[i])
-			openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[i])
-			if openHeader || openURL || openWord {
-				spanEnd := i + 1
-				for spanEnd < end && !mask[spanEnd] {
-					if openWord {
-						leaf := leaves[spanEnd]
-						if leaf == "" {
-							spanEnd++
-							continue
-						}
-						if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
-							break
-						}
-						if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
-							spanEnd++
-							break
-						}
-						spanEnd++
-						continue
-					}
-					if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
-						spanEnd++
-						break
-					}
-					if openURL && hasURLDelimiter(leaves[spanEnd]) {
-						spanEnd++
-						break
-					}
-					spanEnd++
-				}
-				if spanEnd-i >= 2 {
-					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
-				}
-				i = spanEnd - 1
+			if spanEnd := extendOpenTailSpan(leaves, redactedLeaves, i, end, pemMask); spanEnd-i >= 2 {
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
+				i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
 				runStart = spanEnd
 				continue
 			}
@@ -389,9 +378,72 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	return mask
 }
 
-func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, globalMask map[int]bool) int {
+func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, stopMask map[int]bool) int {
+	if redactedLeaves[idx] == leaves[idx] && matchesToEnd(leaves[idx], sensitiveAssignmentHeadRe) {
+		return extendUnquotedAssignmentSpan(leaves, idx, end, stopMask)
+	}
+	if redactedLeaves[idx] != leaves[idx] {
+		return extendOpenTailSpan(leaves, redactedLeaves, idx, end, stopMask)
+	}
+	return idx + 1
+}
+
+func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, stopMask map[int]bool) int {
+	openHeader := hasSplitTailHeader(leaves[idx], redactedLeaves[idx])
+	openURL := hasSplitTailURL(leaves[idx])
+	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
+	if !openHeader && !openURL && !openWord {
+		return idx + 1
+	}
+	spanEnd := idx + 1
+	for spanEnd < end && !stopMask[spanEnd] {
+		if openWord {
+			leaf := leaves[spanEnd]
+			if leaf == "" {
+				spanEnd++
+				continue
+			}
+			if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
+				break
+			}
+			if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
+				spanEnd++
+				break
+			}
+			spanEnd++
+			continue
+		}
+		if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
+			spanEnd++
+			break
+		}
+		if openURL && hasURLDelimiter(leaves[spanEnd]) {
+			spanEnd++
+			break
+		}
+		spanEnd++
+	}
+	return spanEnd
+}
+
+func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int {
+	lastIdx := spanEnd - 1
+	if spanEnd < end && hasTrailingOpenTail(leaves[lastIdx], redactedLeaves[lastIdx]) {
+		return lastIdx - 1
+	}
+	return lastIdx
+}
+
+func hasTrailingOpenTail(leaf, redactedLeaf string) bool {
+	if redactedLeaf == leaf {
+		return matchesToEnd(leaf, sensitiveAssignmentHeadRe)
+	}
+	return hasSplitTailHeader(leaf, redactedLeaf) || hasSplitTailURL(leaf) || hasSplitTailWordSecret(leaf)
+}
+
+func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
 	spanEnd := headIdx + 1
-	for spanEnd < end && !globalMask[spanEnd] {
+	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if leaf == "" {
 			spanEnd++
