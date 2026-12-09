@@ -234,7 +234,7 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		}
 	}
 	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) &&
-		!(actionKind == repositoryMonitorIssueActionPlan && item.WorkflowPhase == repositoryMonitorIssuePhasePlanned) {
+		(actionKind != repositoryMonitorIssueActionPlan || item.WorkflowPhase != repositoryMonitorIssuePhasePlanned) {
 		reason := fmt.Sprintf("phase_transition_not_allowed:%s_to_%s", item.WorkflowPhase, phase)
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 			return 0, err
