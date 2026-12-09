@@ -14,7 +14,7 @@ const (
 	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68               = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	escapedQuotedValue    = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'`
+	escapedQuotedValue    = `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"|\\'(?:[^'\\]|\\\\\\'|\\[^'])*\\'`
 )
 
 var (

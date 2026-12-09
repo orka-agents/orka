@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -102,6 +104,10 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 		return nil, err
 	}
 	object := raw[0] == '{'
+	var seenKeys map[string]struct{}
+	if object {
+		seenKeys = make(map[string]struct{})
+	}
 	var out bytes.Buffer
 	out.Grow(len(raw))
 	copied := 0
@@ -118,7 +124,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 				return nil, errors.New("JSON object key has no opening quote")
 			}
 			key = raw[previous+offset : end]
-			redactedKey, err := redactJSONStringLeaf(key, s.redactText)
+			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -147,16 +153,26 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONStringLeaf(raw []byte, redactText func(string) string) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]struct{}) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
 	}
 	redacted := redactText(value)
-	if redacted == value {
+	candidate := redacted
+	if _, taken := seen[candidate]; taken {
+		for n := 2; ; n++ {
+			candidate = fmt.Sprintf("%s (%d)", redacted, n)
+			if _, taken := seen[candidate]; !taken {
+				break
+			}
+		}
+	}
+	seen[candidate] = struct{}{}
+	if candidate == value {
 		return raw, nil
 	}
-	return encodeJSONString(redacted)
+	return encodeJSONString(candidate)
 }
 
 func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool {
@@ -268,32 +284,21 @@ func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
 			}
 			start := searchFrom + idx
 			end := start + len(secret)
-			if spansMultipleLeaves(offsets, start, end) {
+			firstLeaf := sort.Search(len(offsets), func(i int) bool {
+				return offsets[i][1] > start
+			})
+			if firstLeaf+1 < len(offsets) && offsets[firstLeaf+1][0] < end {
 				if mask == nil {
 					mask = make(map[int]bool)
 				}
-				markLeavesOverlappingSpan(offsets, start, end, mask)
+				for i := firstLeaf; i < len(offsets) && offsets[i][0] < end; i++ {
+					mask[i] = true
+				}
 			}
 			searchFrom = start + 1
 		}
 	}
 	return mask
-}
-
-func spansMultipleLeaves(offsets [][2]int, start, end int) bool {
-	hits := 0
-	for _, bounds := range offsets {
-		if bounds[0] >= end {
-			break
-		}
-		if bounds[1] > start {
-			hits++
-			if hits > 1 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {

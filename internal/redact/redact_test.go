@@ -384,6 +384,18 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			want:      `{"https://[REDACTED]@example.test/check":{"severity":"critical","description":"SQL injection"}}`,
 			forbidden: []string{"synthetic-password"},
 		},
+		{
+			name:      "distinct URL keys with different credentials remain distinct after redaction",
+			input:     `{"https://alice:secret1@example.test/check":"finding-a","https://bob:secret2@example.test/check":"finding-b"}`,
+			want:      `{"https://[REDACTED]@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"finding-b"}`,
+			forbidden: []string{"secret1", "secret2"},
+		},
+		{
+			name:      "escaped-quoted assignment split across adjacent string leaves",
+			input:     `{"parts":["const token = \\\"first","violet-meadow-copper-kettle\\\"","tail"]}`,
+			want:      `{"parts":["[REDACTED]","[REDACTED]","tail"]}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
