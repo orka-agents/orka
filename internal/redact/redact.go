@@ -403,7 +403,7 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	stripped := strings.TrimLeft(trimmed, "-")
 	if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
 		afterHead := stripped[loc[1]:]
-		return len(afterHead) > 0 && afterHead[0] == quote
+		return len(afterHead) > 0 && afterHead[0] == quote && strings.IndexByte(afterHead[1:], quote) >= 0
 	}
 	return false
 }
@@ -413,12 +413,15 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	if trimmed == "" {
 		return true
 	}
-	beforeNextQuote, _, ok := strings.Cut(trimmed, string(quote))
+	beforeNextQuote, restAfterQuote, ok := strings.Cut(trimmed, string(quote))
 	if !ok {
 		return true
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
-	return len(locs) > 0 && locs[len(locs)-1][1] == len(beforeNextQuote)
+	if len(locs) == 0 || locs[len(locs)-1][1] != len(beforeNextQuote) {
+		return false
+	}
+	return strings.IndexByte(restAfterQuote, quote) >= 0
 }
 
 func scanUnquotedAssignmentValue(rest string) int {

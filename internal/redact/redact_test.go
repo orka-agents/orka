@@ -160,6 +160,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`const token = "ab\"` + value + `"`:                   `const token = "[REDACTED]"`,
 		`token = "foo\" ` + value + `"`:                       `token = "[REDACTED]"`,
 		`password = "foo\" token=x ` + value + `"`:            `password = "[REDACTED]"`,
+		`password = "prefix\"; ` + value + `; token="`:        `password = "[REDACTED]"`,
+		`password = "prefix\" --token="`:                      `password = "[REDACTED]"`,
 		`password = "prefix\",` + value + `"`:                 `password = "[REDACTED]"`,
 		`password = 'prefix\',` + value + `'`:                 `password = '[REDACTED]'`,
 		`--password='` + value + `\'`:                         `--password='[REDACTED]'`,
