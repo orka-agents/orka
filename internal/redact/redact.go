@@ -95,8 +95,8 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 	switch rest[0] {
 	case '`':
-		if end := strings.IndexByte(rest[1:], '`'); end >= 0 {
-			return end + 2
+		if end := scanBacktickAssignmentValue(rest); end > 0 {
+			return end
 		}
 		return scanUnquotedAssignmentValue(rest)
 	case '"', '\'':
@@ -106,6 +106,25 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 }
 
+func scanBacktickAssignmentValue(rest string) int {
+	first := -1
+	for i := 1; i < len(rest); i++ {
+		if rest[i] != '`' {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if isLiteralQuoteClose(rest, i) {
+			return i + 1
+		}
+	}
+	if first > 0 {
+		return first + 1
+	}
+	return 0
+}
+
 func scanQuotedAssignmentValue(rest string) int {
 	quote := rest[0]
 	if quote == '\'' {
@@ -113,7 +132,7 @@ func scanQuotedAssignmentValue(rest string) int {
 			if rest[i] != '\'' {
 				continue
 			}
-			if isShellSingleQuoteClose(rest, i) {
+			if isLiteralQuoteClose(rest, i) {
 				return i + 1
 			}
 		}
@@ -145,7 +164,7 @@ func scanQuotedAssignmentValue(rest string) int {
 	return 0
 }
 
-func isShellSingleQuoteClose(rest string, idx int) bool {
+func isLiteralQuoteClose(rest string, idx int) bool {
 	if idx == len(rest)-1 {
 		return true
 	}

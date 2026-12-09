@@ -164,6 +164,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password = 'prefix\',` + value + `'`:          `password = '[REDACTED]'`,
 		`--password='` + value + `\'`:                  `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":          "password = `[REDACTED]`",
+		"const password = `prefix\\`" + value + "`":    "const password = `[REDACTED]`",
+		"password = `C:\\keys\\`":                      "password = `[REDACTED]`",
 		"export PASSWORD=\"first\n" + value + "\n\"":   "export PASSWORD=\"[REDACTED]\"",
 		"export PASSWORD='first\n" + value + "\n'":     "export PASSWORD='[REDACTED]'",
 		`password = "ab\""; api_key = "` + value + `"`: `password = "[REDACTED]"; api_key = "[REDACTED]"`,
@@ -325,6 +327,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			name:      "escaped quote + punctuation",
 			input:     `{"command":"password = \"prefix\\\",violet-meadow-copper-kettle\""}`,
 			want:      `{"command":"password = \"[REDACTED]\""}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "escaped backtick in template literal",
+			input:     `{"command":"const password = ` + "`prefix\\\\`violet-meadow-copper-kettle`" + `"}`,
+			want:      `{"command":"const password = ` + "`[REDACTED]`" + `"}`,
 			forbidden: []string{"violet-meadow-copper-kettle"},
 		},
 	}
