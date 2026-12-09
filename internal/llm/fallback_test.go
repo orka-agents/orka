@@ -602,3 +602,28 @@ func TestFallbackProvider_SuccessfulCallResetsCooldown(t *testing.T) {
 		t.Error("429'd provider should be in cooldown")
 	}
 }
+
+func TestFallbackProvider_NilTrackerGetsDefault(t *testing.T) {
+	primary := &retryMockProvider{
+		name: "primary",
+		completeResults: []completeResult{
+			{nil, &ProviderError{StatusCode: 503, Message: "unavailable"}},
+		},
+	}
+	fb := &retryMockProvider{
+		name: "fallback1",
+		completeResults: []completeResult{
+			{&CompletionResponse{Content: "from fallback"}, nil},
+		},
+	}
+
+	fp := NewFallbackProvider(primary, []FallbackEntry{{Provider: fb, Model: "fb-model"}}, nil)
+
+	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if resp.Content != "from fallback" {
+		t.Errorf("expected 'from fallback', got %q", resp.Content)
+	}
+}

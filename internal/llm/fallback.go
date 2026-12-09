@@ -21,6 +21,9 @@ type FallbackProvider struct {
 }
 
 func NewFallbackProvider(primary Provider, fallbacks []FallbackEntry, tracker *CooldownTracker) *FallbackProvider {
+	if tracker == nil {
+		tracker = NewCooldownTracker()
+	}
 	return &FallbackProvider{
 		primary:   primary,
 		fallbacks: fallbacks,

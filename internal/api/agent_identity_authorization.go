@@ -6,7 +6,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	authorizationv1 "k8s.io/api/authorization/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -26,30 +25,12 @@ func authorizeAgentIdentityBind(
 	if previousIssuer, previousID, had := previous.IdentityRef(); had && previousIssuer == issuer && previousID == id {
 		return nil
 	}
-	spec, reviewable := agentUseReviewSubject(userInfo)
-	logValues := []any{"user", spec.User, "agentNamespace", agent.Namespace, "agentName", agent.Name, "identityIssuer", issuer, "identityID", id}
-	forbidden := fiber.NewError(fiber.StatusForbidden, "not authorized to bind agent identity "+issuer+"/"+id)
-	if !reviewable || strings.TrimSpace(agent.Namespace) == "" || kubernetesClientsetIsNil(clientset) {
-		log.Info("agent identity bind authorization unavailable", logValues...)
-		return forbidden
-	}
-	spec.ResourceAttributes = &authorizationv1.ResourceAttributes{
+	return reviewUse(ctx, clientset, userInfo, authorizationv1.ResourceAttributes{
 		Namespace: agent.Namespace, Verb: "bind",
 		Group: corev1alpha1.GroupVersion.Group, Version: corev1alpha1.GroupVersion.Version,
 		Resource: "agentidentities", Subresource: issuer, Name: id,
-	}
-	review, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
-		Spec: spec,
-	}, metav1.CreateOptions{})
-	if err != nil {
-		log.Error(err, "agent identity bind authorization check failed", logValues...)
-		return forbidden
-	}
-	if review == nil || !review.Status.Allowed || review.Status.Denied || review.Status.EvaluationError != "" {
-		log.Info("agent identity bind authorization denied", logValues...)
-		return forbidden
-	}
-	return nil
+	}, fiber.NewError(fiber.StatusForbidden, "not authorized to bind agent identity "+issuer+"/"+id), "agent identity bind", "user",
+		"agentNamespace", agent.Namespace, "agentName", agent.Name, "identityIssuer", issuer, "identityID", id)
 }
 
 func requireRequesterApprovesDelegatedWrite(task *corev1alpha1.Task, userInfo *UserInfo) error {
