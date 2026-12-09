@@ -491,20 +491,35 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	if quote == '`' {
 		return strings.IndexByte(restAfterQuote, '`') >= 0
 	}
-	return countQuotesOnFirstLine(restAfterQuote, quote)%2 == 1
+	return countUnescapedQuotesOnFirstLine(restAfterQuote, quote)%2 == 1
 }
 
-func countQuotesOnFirstLine(s string, quote byte) int {
+func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
+	lineEnd := len(s)
+	if idx := strings.IndexAny(s, "\r\n"); idx >= 0 {
+		lineEnd = idx
+	}
 	count := 0
-	for i := range len(s) {
-		if s[i] == '\r' || s[i] == '\n' {
-			break
+	for i := 0; i < lineEnd; i++ {
+		if quote == '"' && s[i] == '\\' && i+1 < lineEnd {
+			if s[i+1] == '\\' {
+				i++
+				continue
+			}
+			if s[i+1] == '"' && i+1 < lineEnd-1 && (!isStatementSepAfterQuote(s[i+2]) || strings.IndexByte(s[i+2:lineEnd], '"') >= 0) {
+				i++
+				continue
+			}
 		}
 		if s[i] == quote {
 			count++
 		}
 	}
 	return count
+}
+
+func isStatementSepAfterQuote(c byte) bool {
+	return c == ';' || c == ',' || c == ' ' || c == '\t' || c == '&' || c == '|'
 }
 
 func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) int {

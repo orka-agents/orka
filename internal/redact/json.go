@@ -249,6 +249,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	joined := strings.Join(leaves, "\n")
 	joinedRedacted := redactText(joined)
 	var redactedLeaves []string
+	var globalMask map[int]bool
 	if joinedRedacted == joined {
 		redactedLeaves = leaves
 	} else {
@@ -261,14 +262,24 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 				mask = make(map[int]bool)
 			}
 			markGlobalPEMSpans(leaves, joined, mask)
+			globalMask = make(map[int]bool, len(mask))
+			for idx := range mask {
+				globalMask[idx] = true
+			}
 			for _, group := range arrayGroups {
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
 			}
 		}
 	}
+	if globalMask == nil && len(mask) > 0 {
+		globalMask = make(map[int]bool, len(mask))
+		for idx := range mask {
+			globalMask[idx] = true
+		}
+	}
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask)
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, globalMask)
 	}
 	if len(mask) == 0 {
 		mask = nil
@@ -276,7 +287,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	return leaves, redactedLeaves, mask, nil
 }
 
-func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask map[int]bool) map[int]bool {
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, globalMask map[int]bool) map[int]bool {
 	flushRun := func(runStart, runEnd int) {
 		if runEnd-runStart < 2 {
 			return
@@ -289,6 +300,16 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 			flushRun(runStart, i)
 			runStart = i + 1
 			continue
+		}
+		if redactedLeaves[i] == leaves[i] && matchesToEnd(leaves[i], sensitiveAssignmentHeadRe) {
+			spanEnd := extendUnquotedAssignmentSpan(leaves, i, end, globalMask)
+			if spanEnd-i >= 2 {
+				flushRun(runStart, i)
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
+				i = spanEnd - 1
+				runStart = spanEnd
+				continue
+			}
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
@@ -320,6 +341,29 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	flushRun(runStart, end)
 	mask = markSplitTokensInGroup(leaves, start, end, mask)
 	return mask
+}
+
+func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, globalMask map[int]bool) int {
+	spanEnd := headIdx + 1
+	for spanEnd < end && !globalMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		if leaf == "" {
+			spanEnd++
+			continue
+		}
+		if spanEnd == headIdx+1 && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
+			return headIdx + 1
+		}
+		if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
+			break
+		}
+		if strings.ContainsAny(leaf, " \t\r\n\f\"'`") {
+			spanEnd++
+			break
+		}
+		spanEnd++
+	}
+	return spanEnd
 }
 
 func hasHeaderDelimiter(leaf string) bool {
