@@ -520,8 +520,14 @@ func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
 	}
 	count := 0
 	for i := 0; i < lineEnd; i++ {
-		if count%2 == 1 && (s[i] == '#' || (s[i] == '/' && i+1 < lineEnd && s[i+1] == '/')) {
-			break
+		if count%2 == 1 {
+			if s[i] == '#' || (s[i] == '/' && i+1 < lineEnd && s[i+1] == '/') {
+				break
+			}
+			if s[i] != quote && (s[i] == '"' || s[i] == '\'' || s[i] == '`') {
+				i = skipOtherQuotedOnLine(s, i, lineEnd)
+				continue
+			}
 		}
 		if quote == '"' && s[i] == '\\' && i+1 < lineEnd {
 			if s[i+1] == '\\' {
@@ -538,6 +544,19 @@ func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
 		}
 	}
 	return count
+}
+
+func skipOtherQuotedOnLine(s string, start, lineEnd int) int {
+	other := s[start]
+	i := start + 1
+	for i < lineEnd && s[i] != other {
+		if s[i] == '\\' && i+1 < lineEnd && (other != '\'' || s[i+1] == '\\' || s[i+1] == '\'') {
+			i += 2
+			continue
+		}
+		i++
+	}
+	return i
 }
 
 func isStatementSepAfterQuote(c byte) bool {
