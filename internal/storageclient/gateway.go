@@ -207,7 +207,7 @@ func (c *Client) EnqueueGatewayMessage(ctx context.Context, request store.Gatewa
 	if len(request.Text) > protocol.MaxInterimTextBytes || !utf8.ValidString(request.Text) {
 		return nil, false, store.ValidationErrorf("gateway message text is invalid")
 	}
-	sanitized := protocol.SanitizeMessage(request.Text, 0)
+	sanitized := protocol.SanitizeMessage(replaceNUL(request.Text), 0)
 	if sanitized != request.Text && callerOwnsEnvelope(ctx) {
 		return nil, false, unprotected("EnqueueGatewayMessage", "the message text")
 	}
