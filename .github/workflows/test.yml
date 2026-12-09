@@ -170,6 +170,7 @@ jobs:
           fi
 
       - name: Merge shard coverage profiles
+        id: merge_coverage
         if: ${{ !cancelled() }}
         env:
           SHARDS_RESULT: ${{ needs.test-shard.result }}
@@ -188,7 +189,8 @@ jobs:
       - name: Summarize Go coverage
         if: ${{ always() }}
         env:
-          TEST_OUTCOME: ${{ steps.go_tests.outcome }}
+          # A failed coverage merge fails the job, so the summary reports it too.
+          TEST_OUTCOME: ${{ steps.merge_coverage.outcome == 'failure' && 'failure' || steps.go_tests.outcome }}
         run: bash scripts/go-coverage-summary.sh
 
       - name: Upload Go coverage evidence
