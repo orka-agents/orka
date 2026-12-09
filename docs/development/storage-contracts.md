@@ -1719,8 +1719,10 @@ lineage and turn records), the `Gateway` service (ingress events, deliveries,
 message budgets, retention maintenance, Task cleanup receipts and Session
 cleanup candidates), the `SecurityScans` service (scan Task ingestion
 receipts, scan runs and their cancellation, review slices and threat
-models) and the `SecurityFindings` service (findings and their counts, patch
-proposals with their publication evidence, and dropped findings), usage
+models), the `SecurityFindings` service (findings and their counts, patch
+proposals with their publication evidence, and dropped findings) and the
+`ScanIngestion` service (the preview and commit of a scan Task's grouped
+ingestion), usage
 accounting (monitor work, Task rows, counter
 observations, pull request links and observations, the as-of report and
 retention), sealed execution snapshots with their retention view, sealed
@@ -1846,7 +1848,9 @@ artifact-fence cases run only in process.
   contract does not cap (the active and pending-cancellation lists take
   none), and the finding lists `ListFindings`, `ListDroppedFindings` and
   `ListPatchProposals`, whose limits it does not cap either (the last takes
-  none) and whose records carry unbounded evidence, so each is a server-streaming
+  none) and whose records carry unbounded evidence, and
+  `PreviewScanTaskIngestion`, whose read results each hold up to a finding
+  filter's limit of findings, so each is a server-streaming
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
   in the response or, like `GetSession`'s Session messages and a gateway
@@ -1905,7 +1909,8 @@ artifact-fence cases run only in process.
   usage RPCs, 10 since the sealed execution snapshot and native session
   RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
   RPCs, 13 since `ListGatewayEventsForTasks`, 14 since the `SecurityScans`
-  RPCs and 15 since the `SecurityFindings` RPCs; a release raises it when it
+  RPCs, 15 since the `SecurityFindings` RPCs and 16 since the `ScanIngestion`
+  RPCs; a release raises it when it
   adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
@@ -2647,7 +2652,7 @@ report a changed target with `ErrConflict`.
 | --- | --- |
 | Memory proposal application (`ApplyMemoryProposal`, `AuthorizeExistingMemory`, `AuthorizeMemoryChange`) | `ResolveMemoryProposalApplication` returns the memory ID the application would return (the applied memory, or one already created from the proposal) and the proposal status and applied ID it read, but no memory content. Orka authorizes that exact memory for an external caller; a new memory is covered by the caller's create permission, and Orka builds and redacts it from the stored proposal. `CommitMemoryProposalApplication` applies only if the proposal still resolves to the same target. Competing applications create one memory: the losers' retries resolve, authorize and return the winner's memory. A consolidation proposal also needs `update` on every memory it targets; the provider changes those targets in the same transaction, and only while each is at the generation the proposal names, otherwise it returns `ErrConflict` and changes nothing. |
 | Task data access (`WithAuthorizedTaskDataAccess`, `WithTaskDataAccess`, which replace the task-data transaction methods) | `ResolveTaskDataFence` returns the namespace or Task cleanup generation. A Task is registered (`RegisterTaskDataFence`) only after a first successful authorization, and the registration is released when the access it was created for fails. Orka authorizes against live Kubernetes state, then sends the fence, with the authorized Job identities, in the context of each data call. Trusted controller access (`WithTaskDataAccess`) registers a Task only for the duration of the access, so it leaves nothing behind for a Task that may already be finalized. Every fence-checking method listed on `TaskDataFenceStore` refuses a moved generation with `ErrTaskDataCleanupChanged` or a revoked Job with `ErrTaskJobRevoked` in the same transaction as its own reads and writes. The calls of one access are separate operations: each either completes before an invalidating cleanup, which then removes its effect, or is refused, and callers retry with fresh authorization. A definitely uncommitted refusal that a caller turned into its own error is still reported as the fence error. An uncertain write or an unreadable committed result remains `ErrOutcomeUnknown`, even after handler error translation or a joined cleanup error, and is never automatically repeated under fresh authorization. A parent's request to cancel a child first commits a deduplicated `TaskCancellationRequested` execution event, bound to both Task UIDs, under the parent Job and cleanup fence. That commit orders cancellation against revocation: revocation before the intent refuses the action, while an intent committed first may finish publishing its Kubernetes annotation after revocation. Publication retains the child's UID and resourceVersion preconditions and never holds a provider transaction open. Evidence that must not be recorded in part, such as a recovered approval decision and its execution outcome, uses one grouped append (`AppendExecutionEventsIfAbsent`). |
-| Scan Task ingestion (`SecurityStore.ApplyScanTaskIngestion`) | Orka reads the receipt and the run, validates the live RepositoryScan identity before applying and again before committing, and runs the application logic against a store that records its reads, with the results it saw, and its writes. A read of records an earlier recorded write may have changed is answered by `PreviewScanTaskIngestion`, which runs the steps so far with the provider's own write semantics and keeps nothing. `CommitScanTaskIngestion` applies the writes, the run update and the receipt in one transaction only while the stored run equals the run Orka read and every recorded read still returns what Orka saw, compared field by field with an empty list equal to an absent one and times compared as instants (`ScanRunsEqual`, `ScanIngestionReadsEqual`); a step's provider-assigned times come from the commit's time, so a preview and its commit agree. A changed run or read returns `ErrPreconditionFailed` with nothing changed, and the reconciler repeats the ingestion from fresh state. |
+| Scan Task ingestion (`SecurityStore.ApplyScanTaskIngestion`) | Orka reads the receipt and the run, validates the live RepositoryScan identity before applying and again before committing, and runs the application logic against a store that records its reads, with the results it saw, and its writes. A read of records an earlier recorded write may have changed is answered by `PreviewScanTaskIngestion`, which runs the steps so far with the provider's own write semantics and keeps nothing, and returns one result per step in step order, empty for a write step. `CommitScanTaskIngestion` applies the writes, the run update and the receipt in one transaction only while the stored run equals the run Orka read and every recorded read still returns what Orka saw, compared field by field with an empty list equal to an absent one and times compared as instants (`ScanRunsEqual`, `ScanIngestionReadsEqual`); a step's provider-assigned times come from the commit's time, so a preview and its commit agree. A changed run or read returns `ErrPreconditionFailed` with nothing changed, and the reconciler repeats the ingestion from fresh state. Over the wire the steps of a preview or commit travel in one request message, so one over `MaxMessageBytes` is refused by the client as `TOO_LARGE` before it is sent; the contract does not bound the number or size of steps. |
 
 Two callback-shaped interfaces stay in Orka because they are not storage
 provider operations:

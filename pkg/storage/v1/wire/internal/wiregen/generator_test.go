@@ -468,7 +468,7 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"SaveThreatModel", "SaveThreatModelIfVersion", "UpsertFinding", "UpsertObservedFinding", "GetFinding",
 		"ListFindings", "GetFindingCounts", "UpdateFindingState", "ResolveFindingIfCurrent", "MarkFindingDuplicate",
 		"CreatePatchProposal", "UpdatePatchProposal", "BindPatchProposalPublicationEvidence", "ListPatchProposals",
-		"CreateDroppedFinding", "ListDroppedFindings"} {
+		"CreateDroppedFinding", "ListDroppedFindings", "PreviewScanTaskIngestion", "CommitScanTaskIngestion"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -502,7 +502,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ScanTaskIdentity", "ScanTaskIngestion", "ScanRun", "ThreatModel", "ChangedLineRange", "ReviewSliceFile",
 		"ReviewSliceTest", "ReviewSlice", "ReviewSliceFilter", "Finding", "FindingEvidenceRef", "FindingFilter", "FindingCounts",
 		"DroppedFinding", "DroppedFindingFilter", "PatchProposal", "PatchPublicationEvidence", "PatchPullRequestEvidence",
-		"PullRequestIntent"} {
+		"PullRequestIntent", "ScanRunKey", "ReviewSliceKey", "ThreatModelKey", "FindingKey",
+		"ReviewSliceStatusUpdate", "FindingDuplicate", "ScanIngestionStep", "ScanIngestionReadResult", "ScanIngestionPreview",
+		"ScanTaskIngestionCommit"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -670,6 +672,7 @@ func TestGenerationStreamsSecurityListsAndWritesRecordsBack(t *testing.T) {
 	}{
 		{"SecurityScans", []string{"ListScanRuns", "ListActiveScanRuns", "ListScanRunsPendingCancellation", "ListReviewSlices"}, 17, 7},
 		{"SecurityFindings", []string{"ListFindings", "ListPatchProposals", "ListDroppedFindings"}, 14, 6},
+		{"ScanIngestion", []string{"PreviewScanTaskIngestion"}, 2, 0},
 	} {
 		svc := services[tc.service]
 		if svc == nil {

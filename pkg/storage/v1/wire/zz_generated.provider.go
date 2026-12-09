@@ -16,7 +16,6 @@ var unservedFamilies = []string{
 	"MemoryConsolidationStore",
 	"MemoryProposalStore",
 	"MemoryStore",
-	"ScanIngestionStore",
 	"SealedConnectorConsentStore",
 	"SealedConnectorCustodyStore",
 }
@@ -59,6 +58,7 @@ var familyRevisions = map[string]int{
 	"GatewayTaskCleanupReceiptStore":            12,
 	"GatewayTaskCleanupReceiptMaintenanceStore": 12,
 	"GatewaySessionCleanupCandidateStore":       12,
+	"ScanIngestionStore":                        16,
 	"SecurityScanStore":                         14,
 	"SecurityFindingStore":                      15,
 	"RepositoryMonitorStore":                    11,
@@ -84,10 +84,6 @@ func (unserved) BeginMemoryConsolidationRun(context.Context, *storagev1.MemoryCo
 
 func (unserved) CommitMemoryProposalApplication(context.Context, storagev1.MemoryProposalApplication) (*storagev1.Memory, error) {
 	return nil, unservedFamily("MemoryProposalStore", "CommitMemoryProposalApplication")
-}
-
-func (unserved) CommitScanTaskIngestion(context.Context, storagev1.ScanTaskIngestionCommit) (bool, error) {
-	return false, unservedFamily("ScanIngestionStore", "CommitScanTaskIngestion")
 }
 
 func (unserved) CommitSealedConnectorCompletion(context.Context, storagev1.CommitSealedConnectorCompletionRequest) (*storagev1.SealedConnectorCredential, error) {
@@ -256,10 +252,6 @@ func (unserved) ListSealedConnectorCredentials(context.Context, string, int) (*s
 
 func (unserved) ListSealedRetiredConnectorCredentials(context.Context, string, int) (*storagev1.SealedRetiredConnectorCredentialPage, error) {
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ListSealedRetiredConnectorCredentials")
-}
-
-func (unserved) PreviewScanTaskIngestion(context.Context, storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
-	return nil, unservedFamily("ScanIngestionStore", "PreviewScanTaskIngestion")
 }
 
 func (unserved) PutAHPClient(context.Context, storagev1.AHPClient) error {

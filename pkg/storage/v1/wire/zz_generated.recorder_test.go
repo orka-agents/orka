@@ -159,6 +159,8 @@ var wireMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"CommitScanTaskIngestion",
+	"PreviewScanTaskIngestion",
 	"BindPatchProposalPublicationEvidence",
 	"CreateDroppedFinding",
 	"CreatePatchProposal",
@@ -1095,6 +1097,16 @@ func (p *recordingProvider) SaveResult(ctx context.Context, namespace string, ta
 	results, err := p.called(ctx, "SaveResult", namespace, taskName, data)
 	_ = results
 	return err
+}
+
+func (p *recordingProvider) CommitScanTaskIngestion(ctx context.Context, commit storagev1.ScanTaskIngestionCommit) (bool, error) {
+	results, err := p.called(ctx, "CommitScanTaskIngestion", commit)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) PreviewScanTaskIngestion(ctx context.Context, preview storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
+	results, err := p.called(ctx, "PreviewScanTaskIngestion", preview)
+	return resultAs[[]storagev1.ScanIngestionReadResult](results, 0), err
 }
 
 func (p *recordingProvider) BindPatchProposalPublicationEvidence(ctx context.Context, proposal *storagev1.PatchProposal) error {

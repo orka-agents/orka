@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/options.proto";
+import "orka/storage/v1/security.proto";
+import "orka/storage/v1/security_findings.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// ScanIngestion serves the grouped ingestion of one scan Task's results.
+// PreviewScanTaskIngestion runs the steps so far with the provider's own write
+// semantics and keeps nothing. It returns one result per step, in step order,
+// and a write step's result is empty. A read step's result holds up to a
+// finding filter's limit of findings, and the contract does not cap that
+// limit, so the results stream. CommitScanTaskIngestion applies the writes,
+// the run update and the receipt in one transaction while the stored run and
+// every recorded read still match, and returns whether it applied them. Each
+// carries its steps in one request message, which the client refuses over the
+// message limit.
+service ScanIngestion {
+  option (go_interface) = "ScanIngestionStore";
+
+  rpc PreviewScanTaskIngestion(PreviewScanTaskIngestionRequest) returns (stream PreviewScanTaskIngestionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 16;
+  }
+  rpc CommitScanTaskIngestion(CommitScanTaskIngestionRequest) returns (CommitScanTaskIngestionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 16;
+  }
+}
+
+message ScanRunKey {
+  string namespace = 1;
+  string id = 2;
+}
+
+message ReviewSliceKey {
+  string namespace = 1;
+  string repository_scan = 2;
+  string id = 3;
+}
+
+message ThreatModelKey {
+  string namespace = 1;
+  string repository_scan = 2;
+}
+
+message FindingKey {
+  string namespace = 1;
+  string id = 2;
+}
+
+message ReviewSliceStatusUpdate {
+  string namespace = 1;
+  string repository_scan = 2;
+  string id = 3;
+  string last_scan_run_id = 4;
+  string status = 5;
+}
+
+message FindingDuplicate {
+  string namespace = 1;
+  string id = 2;
+  string canonical_id = 3;
+}
+
+// ScanIngestionStep is one read or write of an ingestion. Exactly one
+// operation field is set.
+message ScanIngestionStep {
+  ScanRunKey get_scan_run = 1;
+  ReviewSliceKey get_review_slice = 2;
+  ThreatModelKey get_latest_threat_model = 3;
+  FindingKey get_finding = 4;
+  FindingFilter list_findings = 5;
+  ReviewSlice upsert_review_slice = 6;
+  ReviewSliceStatusUpdate update_review_slice_status = 7;
+  ThreatModel save_threat_model = 8;
+  Finding upsert_finding = 9;
+  Finding upsert_observed_finding = 10;
+  FindingDuplicate mark_finding_duplicate = 11;
+  DroppedFinding create_dropped_finding = 12;
+  ScanIngestionReadResult expect = 13;
+}
+
+message ScanIngestionReadResult {
+  bool not_found = 1;
+  ScanRun scan_run = 2;
+  ReviewSlice review_slice = 3;
+  ThreatModel threat_model = 4;
+  Finding finding = 5;
+  repeated Finding findings = 6;
+  string next_cursor = 7;
+}
+
+message ScanIngestionPreview {
+  string namespace = 1;
+  string repository_scan = 2;
+  google.protobuf.Timestamp at = 3;
+  repeated ScanIngestionStep steps = 4;
+}
+
+message ScanTaskIngestionCommit {
+  ScanTaskIngestion ingestion = 1;
+  ScanRun expected_run = 2;
+  ScanRun run = 3;
+  google.protobuf.Timestamp at = 4;
+  repeated ScanIngestionStep steps = 5;
+}
+
+message PreviewScanTaskIngestionRequest {
+  ScanIngestionPreview preview = 1;
+}
+
+message PreviewScanTaskIngestionResponse {
+  repeated ScanIngestionReadResult results = 1 [(list) = true];
+}
+
+message CommitScanTaskIngestionRequest {
+  ScanTaskIngestionCommit commit = 1;
+}
+
+message CommitScanTaskIngestionResponse {
+  bool applied = 1;
+}

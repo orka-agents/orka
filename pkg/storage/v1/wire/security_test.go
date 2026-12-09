@@ -227,3 +227,118 @@ func TestSecurityFindingListsCarryACursorOnAnEmptyPage(t *testing.T) {
 	require.Empty(t, dropped)
 	require.Equal(t, "50", next)
 }
+
+func ingestionSteps(at time.Time, pad string, findings int) []storagev1.ScanIngestionStep {
+	number := 42
+	list := make([]storagev1.Finding, findings)
+	for index := range list {
+		list[index] = storagev1.Finding{ID: "finding-" + strconv.Itoa(index), Namespace: "n", RepositoryScan: "scan",
+			Fingerprint: "fp", TargetKey: "target", Title: "t", Summary: pad, DecisionAt: at,
+			Evidence: []storagev1.FindingEvidenceRef{{Kind: "task", Path: "a.go", StartLine: 1, EndLine: 2}},
+			PRNumber: &number, CreatedAt: at, UpdatedAt: at}
+	}
+	reviewed := at.Add(time.Minute)
+	return []storagev1.ScanIngestionStep{
+		{GetScanRun: &storagev1.ScanRunKey{Namespace: "n", ID: "run"},
+			Expect: &storagev1.ScanIngestionReadResult{ScanRun: &storagev1.ScanRun{ID: "run", Namespace: "n",
+				RepositoryScan: "scan", Phase: "running", StartedAt: at, CancellationVersion: 2, CancellationPending: true}}},
+		{ListFindings: &storagev1.FindingFilter{Namespace: "n", RepositoryScan: "scan", Limit: findings},
+			Expect: &storagev1.ScanIngestionReadResult{Findings: list, NextCursor: "next"}},
+		{GetReviewSlice: &storagev1.ReviewSliceKey{Namespace: "n", RepositoryScan: "scan", ID: "slice"},
+			Expect: &storagev1.ScanIngestionReadResult{NotFound: true}},
+		{UpsertReviewSlice: &storagev1.ReviewSlice{ID: "slice", Namespace: "n", RepositoryScan: "scan", LastReviewedAt: &reviewed}},
+		{UpdateReviewSliceStatus: &storagev1.ReviewSliceStatusUpdate{Namespace: "n", RepositoryScan: "scan", ID: "slice",
+			LastScanRunID: "run", Status: "reviewed"}},
+		{SaveThreatModel: &storagev1.ThreatModel{Namespace: "n", RepositoryScan: "scan", Content: "# Model", CreatedAt: at}},
+		{UpsertFinding: &storagev1.Finding{ID: "finding", Namespace: "n", RepositoryScan: "scan", TargetKey: "target", DecisionAt: at}},
+		{UpsertObservedFinding: &storagev1.Finding{ID: "observed", Namespace: "n", RepositoryScan: "scan"}},
+		{MarkFindingDuplicate: &storagev1.FindingDuplicate{Namespace: "n", ID: "observed", CanonicalID: "finding"}},
+		{CreateDroppedFinding: &storagev1.DroppedFinding{ID: "drop", Namespace: "n", RepositoryScan: "scan", ScanRunID: "run",
+			TaskName: "review", Reason: "r"}},
+	}
+}
+
+func TestSecurityIngestionPreviewStreamsPastOneMessage(t *testing.T) {
+	provider := newRecordingProvider()
+	counter, client := securityClient(t, provider)
+
+	pad := strings.Repeat("x", 960)
+	at := time.Unix(1_700_000_000, 7).UTC()
+	number := 42
+	results := make([]storagev1.ScanIngestionReadResult, 303)
+	for index := 1; index <= 300; index++ {
+		findings := make([]storagev1.Finding, 60)
+		for item := range findings {
+			findings[item] = storagev1.Finding{ID: "finding-" + strconv.Itoa(index) + "-" + strconv.Itoa(item),
+				Namespace: "n", RepositoryScan: "scan", Fingerprint: "fp", TargetKey: "target", Title: "t", Summary: pad,
+				DecisionAt: at, Evidence: []storagev1.FindingEvidenceRef{{Kind: "task", Path: "a.go", StartLine: 1, EndLine: 2}},
+				PRNumber: &number, CreatedAt: at, UpdatedAt: at}
+		}
+		results[index] = storagev1.ScanIngestionReadResult{Findings: findings, NextCursor: "60"}
+	}
+	results[301] = storagev1.ScanIngestionReadResult{NotFound: true}
+	provider.set("PreviewScanTaskIngestion", []any{results}, nil)
+
+	steps := append([]storagev1.ScanIngestionStep{
+		{ListFindings: &storagev1.FindingFilter{Namespace: "n", RepositoryScan: "scan", Limit: 60}},
+	}, ingestionSteps(at, "", 2)[3:]...)
+	preview := storagev1.ScanIngestionPreview{Namespace: "n", RepositoryScan: "scan", At: at, Steps: steps}
+	got, err := client.PreviewScanTaskIngestion(t.Context(), preview)
+	require.NoError(t, err)
+	require.Equal(t, results, got, "one result per step crosses whole and in order, the empty results of write steps included")
+	require.Greater(t, counter.messages.Load(), int64(wire.MaxMessageBytes/wire.MaxListPartBytes),
+		"results over the message limit cross in several messages")
+	calls := provider.callsTo("PreviewScanTaskIngestion")
+	require.Len(t, calls, 1)
+	require.Equal(t, preview, calls[0].args[0], "the steps cross with their hidden fields")
+
+	provider.set("PreviewScanTaskIngestion", []any{[]storagev1.ScanIngestionReadResult(nil)}, nil)
+	got, err = client.PreviewScanTaskIngestion(t.Context(), preview)
+	require.NoError(t, err)
+	require.Empty(t, got, "a preview with no reads crosses as one empty message")
+}
+
+func TestSecurityIngestionCommitCrossesWithItsSteps(t *testing.T) {
+	provider := newRecordingProvider()
+	_, client := securityClient(t, provider)
+
+	at := time.Unix(1_700_000_000, 7).UTC()
+	expected := storagev1.ScanRun{ID: "run", Namespace: "n", RepositoryScan: "scan", Phase: "running", StartedAt: at,
+		CancellationVersion: 2, CancellationPending: true}
+	run := expected
+	run.ReviewedSliceCount = 1
+	commit := storagev1.ScanTaskIngestionCommit{
+		Ingestion: storagev1.ScanTaskIngestion{ScanTaskIdentity: storagev1.ScanTaskIdentity{Namespace: "n", RepositoryScan: "scan",
+			ScanRunID: "run", TaskName: "review", TaskUID: "uid", Stage: "review", SliceID: "slice"},
+			FindingIDs: []string{"finding"}, DroppedFindingsJSON: "{}", IngestedAt: at},
+		ExpectedRun: expected, Run: run, At: at, Steps: ingestionSteps(at, "", 2),
+	}
+	provider.set("CommitScanTaskIngestion", []any{true}, nil)
+	applied, err := client.CommitScanTaskIngestion(t.Context(), commit)
+	require.NoError(t, err)
+	require.True(t, applied)
+	calls := provider.callsTo("CommitScanTaskIngestion")
+	require.Len(t, calls, 1)
+	require.Equal(t, commit, calls[0].args[0], "the receipt, both runs and every step cross with their hidden fields")
+
+	provider.set("CommitScanTaskIngestion", []any{false}, nil)
+	applied, err = client.CommitScanTaskIngestion(t.Context(), commit)
+	require.NoError(t, err)
+	require.False(t, applied, "a replayed ingestion reports that it applied nothing")
+}
+
+func TestSecurityIngestionCommitOverTheMessageLimitIsRefusedBeforeSending(t *testing.T) {
+	provider := newRecordingProvider()
+	_, client := securityClient(t, provider)
+
+	at := time.Unix(1_700_000_000, 7).UTC()
+	commit := storagev1.ScanTaskIngestionCommit{
+		Ingestion: storagev1.ScanTaskIngestion{ScanTaskIdentity: storagev1.ScanTaskIdentity{Namespace: "n", RepositoryScan: "scan",
+			ScanRunID: "run", TaskName: "review", TaskUID: "uid"}},
+		ExpectedRun: storagev1.ScanRun{ID: "run", Namespace: "n", RepositoryScan: "scan"}, At: at,
+		Steps: ingestionSteps(at, strings.Repeat("x", 960), 20_000),
+	}
+	_, err := client.CommitScanTaskIngestion(t.Context(), commit)
+	require.ErrorIs(t, err, storagev1.ErrTooLarge)
+	require.Empty(t, provider.callsTo("CommitScanTaskIngestion"), "a refused request never reaches the provider")
+}
