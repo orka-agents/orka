@@ -7,6 +7,7 @@ MIT License - see LICENSE file for details.
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -148,6 +149,118 @@ func TestSensitiveTextRedactsWebhookPathsAndConnectionStringKeys(t *testing.T) {
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
+	value := "correct-horse-battery-staple"
+	for input, want := range map[string]string{
+		`const token = \"` + value + `\"`: `const token = \"[REDACTED]\"`,
+		`token = \'` + value + `\'`:       `token = \'[REDACTED]\'`,
+		`\"password\":\"` + value + `\"`:  `\"password\":\"[REDACTED]\"`,
+		`secret := "` + value + `"`:       `secret := "[REDACTED]"`,
+		`'api_key' => '` + value + `'`:    `'api_key' => '[REDACTED]'`,
+		`token=` + value + `\"`:           `token=[REDACTED]\"`,
+		`token=` + value + `\\"`:          `token=[REDACTED]"`,
+		`client_secret=` + value + `\n`:   `client_secret=[REDACTED]`,
+	} {
+		got := SensitiveText(input)
+		if got != want {
+			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
+		}
+		if SensitiveText(got) != got {
+			t.Fatalf("SensitiveText(%q) was not stable on a second pass", input)
+		}
+	}
+}
+
+func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
+	value := "correct-horse-battery-staple"
+	got := SensitiveText(`--password="C:\keys\" --api-key="` + value + `"`)
+	if want := `--password="[REDACTED]" --api-key="[REDACTED]"`; got != want {
+		t.Fatalf("SensitiveText() = %q, want %q", got, want)
+	}
+}
+
+func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
+	value := "correct-horse-battery-staple"
+	for _, source := range []string{
+		"pocSecretRaw = `{\"apiVersion\":\"v1\",\"kind\":\"Secret\"}`",
+		"pocSecretRaw := `{\"apiVersion\":\"v1\"}`",
+		"const token = \"" + value + "\"",
+		"password: \"" + value + " tail\"",
+		"client_secret=" + value + "\\",
+		"token = `" + value,
+	} {
+		raw, err := json.Marshal(map[string]string{"command": source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := SensitiveText(string(raw))
+		if !json.Valid([]byte(got)) {
+			t.Fatalf("SensitiveText(%s) = %s, want valid JSON", raw, got)
+		}
+		if strings.Contains(got, value) {
+			t.Fatalf("SensitiveText(%s) = %s, want the value redacted", raw, got)
+		}
+	}
+}
+
+func TestJSONDocumentRedactsByValue(t *testing.T) {
+	value := "correct-horse-battery-staple"
+	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
+		"  \"pin_secret\": 12345678,\n  \"Authorization\": \"Bearer " + value + "\",\n  \"proxy-authorization\": [\"Basic " + value + "\"],\n" +
+		"  \"secrets\": {\"a\": \"" + value + "\"},\n  \"quoted\": {\"password\": \"ab\\\"" + value + "\"},\n" +
+		"  \"note\": \"the token is " + value + "\",\n" +
+		"  \"steps\": [\"Set-Cookie: sessionid=" + value + "\", 3, true, null, {\"command\": \"const token = \\\"" + value + "\\\"\\npocSecretRaw = `{\\\"kind\\\":\\\"Secret\\\"}`\"}],\n" +
+		"  \"plain\": \"<a&b> unchanged \\u00e9\"\n}\n"
+	if !json.Valid([]byte(input)) {
+		t.Fatalf("test input is not valid JSON: %s", input)
+	}
+	got, ok := JSONDocument(input, SensitiveText)
+	if !ok {
+		t.Fatal("JSONDocument() rejected a valid document")
+	}
+	if strings.Contains(got, value) || strings.Contains(got, "12345678") {
+		t.Fatalf("JSONDocument() = %s, want every value redacted", got)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil {
+		t.Fatalf("JSONDocument() = %s, want valid JSON: %v", got, err)
+	}
+	for _, key := range []string{"password", "my password", "pin_secret", "Authorization", "proxy-authorization", "secrets"} {
+		if decoded[key] != redactedValue {
+			t.Fatalf("JSONDocument() %q = %#v, want %q", key, decoded[key], redactedValue)
+		}
+	}
+	steps := decoded["steps"].([]any)
+	command := steps[4].(map[string]any)["command"].(string)
+	if decoded["kind"] != "result" || decoded["count"] != float64(4096) || decoded["note"] != "the token is "+redactedValue ||
+		decoded["plain"] != "<a&b> unchanged é" || len(steps) != 5 || !strings.HasPrefix(command, `const token = "`+redactedValue+`"`) ||
+		decoded["quoted"].(map[string]any)["password"] != redactedValue {
+		t.Fatalf("JSONDocument() decoded to %#v", decoded)
+	}
+	for _, unchanged := range []string{"{\n  \"kind\": \"result\",\n  \"count\": 4096,\n", "\"plain\": \"<a&b> unchanged \\u00e9\"\n}\n", ", 3, true, null, "} {
+		if !strings.Contains(got, unchanged) {
+			t.Fatalf("JSONDocument() = %s, want %q preserved verbatim", got, unchanged)
+		}
+	}
+	if again, ok := JSONDocument(got, SensitiveText); !ok || again != got {
+		t.Fatal("JSONDocument() was not stable on a second pass")
+	}
+}
+
+func TestJSONDocumentRejectsWhatItCannotRedactByValue(t *testing.T) {
+	deep := strings.Repeat("[", maxJSONDocumentDepth+1) + strings.Repeat("]", maxJSONDocumentDepth+1)
+	for _, input := range []string{"", "  ", `"password=x"`, "42", `Result: {"a":1}`, `{"a":1} trailing`, `{"a":`, `{"a":1}{"b":2}`, deep} {
+		if got, ok := JSONDocument(input, SensitiveText); ok || got != input {
+			t.Fatalf("JSONDocument(%q) = %q, %t, want the input rejected unchanged", input, got, ok)
+		}
+	}
+	for _, input := range []string{`[]`, `{}`, " {\"a\":[1,{\"b\":null}]}\n", deep[1 : len(deep)-1]} {
+		if got, ok := JSONDocument(input, SensitiveText); !ok || got != input {
+			t.Fatalf("JSONDocument(%q) = %q, %t, want it unchanged", input, got, ok)
 		}
 	}
 }

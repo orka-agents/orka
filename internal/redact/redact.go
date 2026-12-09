@@ -13,6 +13,8 @@ const (
 	authParamOpen         = `[A-Za-z0-9._~+/-]+[ \t]*=[ \t]*(?:` + authParamEscapedValue + `|"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|["'][^\r\n]*|[A-Za-z0-9._~+/=-]*)`
 	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68               = `[A-Za-z0-9._~+/=-]+`
+	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
+	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\[^'\r\n])*\\'|"[^"\r\n]*"|'[^'\r\n]*'|(?:[^\s"'\\]|\\[^\s"'])+`
 )
 
 var (
@@ -20,7 +22,7 @@ var (
 	authorizationHeaderRe       = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
 	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
 	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
-	sensitiveAssignmentRe       = regexp.MustCompile(`(?i)(["']?)([A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*)(["']?)(\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"']+)`)
+	sensitiveAssignmentRe       = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)(` + sensitiveValue + `)`)
 	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
 	wellKnownTokenRe            = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
 		`ya29\.[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|ptt|dt|rt)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,})\b`)
@@ -45,11 +47,7 @@ func SensitiveText(s string) string {
 	s = cookieHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = sensitiveAssignmentRe.ReplaceAllStringFunc(s, func(match string) string {
 		parts := sensitiveAssignmentRe.FindStringSubmatch(match)
-		replacement := redactedValue
-		if quote := parts[5][:1]; quote == "\"" || quote == "'" {
-			replacement = quote + replacement + quote
-		}
-		return parts[1] + parts[2] + parts[3] + parts[4] + replacement
+		return parts[1] + parts[2] + parts[3] + parts[4] + redactedAssignmentValue(parts[5])
 	})
 	s = naturalLanguageSecretRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = urlCredentialRe.ReplaceAllString(s, `${1}`+redactedValue+`@`)
@@ -59,4 +57,13 @@ func SensitiveText(s string) string {
 	s = wellKnownTokenRe.ReplaceAllString(s, redactedValue)
 	s = jwtRe.ReplaceAllString(s, redactedValue)
 	return s
+}
+
+func redactedAssignmentValue(value string) string {
+	for _, quote := range []string{`\"`, `\'`, `"`, `'`} {
+		if len(value) >= 2*len(quote) && strings.HasPrefix(value, quote) && strings.HasSuffix(value, quote) {
+			return quote + redactedValue + quote
+		}
+	}
+	return redactedValue
 }
