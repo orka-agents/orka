@@ -701,8 +701,6 @@ func buildE2EImages(builds []e2eImageBuild) {
 		ExpectWithOffset(1, parsed).To(BeNumerically(">=", 1), "E2E_IMAGE_BUILD_JOBS must be at least 1")
 		jobs = parsed
 	}
-	cacheFrom := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_FROM"))
-	cacheTo := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_TO"))
 	start := time.Now()
 	slots := make(chan struct{}, jobs)
 	errs := make([]error, len(builds))
@@ -712,11 +710,7 @@ func buildE2EImages(builds []e2eImageBuild) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			began := time.Now()
-			args := build.args
-			if cacheFrom != "" || cacheTo != "" {
-				args = e2eBuildxCommand(build, cacheFrom, cacheTo)
-			}
-			if _, err := utils.Run(exec.Command(args[0], args[1:]...)); err != nil {
+			if _, err := utils.Run(exec.Command(build.args[0], build.args[1:]...)); err != nil {
 				errs[i] = fmt.Errorf("build %s: %w", build.image, err)
 				return
 			}
@@ -727,49 +721,6 @@ func buildE2EImages(builds []e2eImageBuild) {
 	_, _ = fmt.Fprintf(GinkgoWriter, "built %d images in %s with %d jobs\n",
 		len(builds), time.Since(start).Round(time.Second), jobs)
 	ExpectWithOffset(1, errors.Join(errs...)).NotTo(HaveOccurred(), "Failed to build Docker images")
-}
-
-func e2eBuildxCommand(build e2eImageBuild, cacheFrom, cacheTo string) []string {
-	dockerfile := e2eBuildDockerfile(build)
-	scope := sanitizeDockerName(build.image)
-	args := []string{"docker", "buildx", "build", "--load", "-t", build.image, "-f", dockerfile}
-	if cacheFrom != "" {
-		args = append(args, "--cache-from", cacheFrom+",scope="+scope)
-	}
-	if cacheTo != "" {
-		args = append(args, "--cache-to", cacheTo+",scope="+scope)
-	}
-	args = append(args, ".")
-	return args
-}
-
-func e2eBuildDockerfile(build e2eImageBuild) string {
-	if len(build.args) >= 2 && build.args[0] == "make" {
-		switch build.args[1] {
-		case "docker-build":
-			return "Dockerfile"
-		case "docker-build-ai-worker":
-			return "workers/ai/Dockerfile"
-		case "docker-build-general-worker":
-			return "workers/general/Dockerfile"
-		case "docker-build-acp-codex-runtime":
-			return "workers/acp/images/codex/Dockerfile"
-		case "docker-build-acp-claude-runtime":
-			return "workers/acp/images/claude/Dockerfile"
-		case "docker-build-acp-copilot-runtime":
-			return "workers/acp/images/copilot/Dockerfile"
-		case "docker-build-acp-opencode-runtime":
-			return "workers/acp/images/opencode/Dockerfile"
-		case "docker-build-workspace-publisher":
-			return "workers/publisher/Dockerfile"
-		}
-	}
-	for i := 0; i < len(build.args)-1; i++ {
-		if build.args[i] == "-f" {
-			return build.args[i+1]
-		}
-	}
-	return "Dockerfile"
 }
 
 func gatewayE2EEnabled() bool {

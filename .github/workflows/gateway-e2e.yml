@@ -61,8 +61,6 @@ jobs:
       E2E_GINKGO_GRACE_PERIOD: 2m
       E2E_CLEANUP_REPORT_DIR: ${{ github.workspace }}/bin/e2e-cleanup/gateway
       E2E_IMAGE_BUILD_JOBS: "4"
-      E2E_BUILDX_CACHE_FROM: type=gha
-      E2E_BUILDX_CACHE_TO: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
       KIND_CLUSTER: orka-gateway-e2e-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Clone the code
@@ -72,9 +70,6 @@ jobs:
         uses: ./.github/actions/free-disk-space
         with:
           background: "true"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

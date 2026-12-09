@@ -113,24 +113,9 @@ publish_worker_image() {
   (cd "${SUBSTRATE_DIR}" && KO_DOCKER_REPO="localhost:${KIND_REGISTRY_PORT}" ko build --platform="linux/$(go env GOARCH)" ./cmd/ateworker-gvisor)
 }
 build_image() {
-  local name="$1" dockerfile="$2" ref scope
+  local name="$1" dockerfile="$2" ref
   ref="localhost:${KIND_REGISTRY_PORT}/orka/${name}:native-conformance"
-  if [[ -n "${E2E_BUILDX_CACHE_FROM:-}" || -n "${E2E_BUILDX_CACHE_TO:-}" ]]; then
-    case "${name}" in
-      controller) scope="ghcr.io-orka-agents-orka-latest" ;;
-      *) scope="substrate-${name}" ;;
-    esac
-    local cache_args=()
-    if [[ -n "${E2E_BUILDX_CACHE_FROM:-}" ]]; then
-      cache_args+=(--cache-from "${E2E_BUILDX_CACHE_FROM},scope=${scope}")
-    fi
-    if [[ -n "${E2E_BUILDX_CACHE_TO:-}" ]]; then
-      cache_args+=(--cache-to "${E2E_BUILDX_CACHE_TO},scope=${scope}")
-    fi
-    docker buildx build --load "${cache_args[@]}" -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
-  else
-    docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
-  fi
+  docker build -t "${ref}" -f "${ROOT_DIR}/${dockerfile}" "${ROOT_DIR}" >&2
   docker push "${ref}" >&2
   docker inspect --format '{{index .RepoDigests 0}}' "${ref}"
 }

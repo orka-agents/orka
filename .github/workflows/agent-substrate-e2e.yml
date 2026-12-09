@@ -69,9 +69,6 @@ jobs:
         with:
           background: "true"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -95,7 +92,4 @@ jobs:
           ko version
 
       - name: Run Agent Substrate MCP E2E
-        env:
-          E2E_BUILDX_CACHE_FROM: type=gha
-          E2E_BUILDX_CACHE_TO: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
         run: bash scripts/agent-substrate-e2e.sh

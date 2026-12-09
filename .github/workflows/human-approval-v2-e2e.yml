@@ -70,9 +70,6 @@ jobs:
           go-version-file: go.mod
       - uses: ./.github/actions/setup-kind
       - name: Run real adapters with deterministic model and transport fixtures
-        env:
-          E2E_BUILDX_CACHE_FROM: type=gha
-          E2E_BUILDX_CACHE_TO: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
         run: bash scripts/human-approval-v2-e2e.sh
       - name: Upload sanitized acceptance evidence
         if: always()

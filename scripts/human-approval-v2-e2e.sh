@@ -91,24 +91,11 @@ docker buildx create --name "$run_id" --driver docker-container \
   --buildkitd-config "$work/buildkitd.toml" >/dev/null
 export BUILDX_BUILDER="$run_id"
 
-build_with_cache() {
-  local scope="$1"
-  shift
-  local cache_args=()
-  if [[ -n "${E2E_BUILDX_CACHE_FROM:-}" ]]; then
-    cache_args+=(--cache-from "${E2E_BUILDX_CACHE_FROM},scope=${scope}")
-  fi
-  if [[ -n "${E2E_BUILDX_CACHE_TO:-}" ]]; then
-    cache_args+=(--cache-to "${E2E_BUILDX_CACHE_TO},scope=${scope}")
-  fi
-  docker buildx build --load "${cache_args[@]}" "$@"
-}
-
 printf '{}\n' >"$work/images.json"
 base_pids=()
 for image in agentkit-base agentkit-hosted foundry-base fixture; do
   (
-    build_with_cache "human-approval-$image" \
+    docker build \
       --platform "linux/$architecture" -f "$work/context/Dockerfile.$image" \
       -t "orka-approval-$image:$run_id" "$work/context"
     orka_kind_registry_push "orka-approval-$image:$run_id" "orka/approval-$image" >"$work/ref-$image.txt"
@@ -116,14 +103,14 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   base_pids+=($!)
 done
 (
-  build_with_cache "ghcr.io-orka-agents-orka-latest" \
+  docker build \
     --platform "linux/$architecture" -f Dockerfile \
     -t "orka-approval-controller:$run_id" .
   orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller >"$work/ref-controller.txt"
 ) &
 controller_pid=$!
 (
-  build_with_cache "ghcr.io-orka-agents-orka-workspace-publisher-e2e" \
+  docker build \
     --platform "linux/$architecture" -f workers/publisher/Dockerfile \
     -t "orka-approval-publisher:$run_id" .
   orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher >"$work/ref-publisher.txt"
@@ -146,7 +133,7 @@ for provider in agentkit foundry; do
   (
     source_image="$(jq -r --arg name "$provider-base" '.[$name].image' "$work/images.json")"
     upper="$(printf '%s' "$provider" | tr '[:lower:]' '[:upper:]')"
-    build_with_cache "human-approval-$provider" \
+    docker build \
       --platform "linux/$architecture" \
       --build-arg "${upper}_RUNTIME_IMAGE=$source_image" \
       --build-arg "${upper}_ADAPTER_DIGEST=${source_image##*@}" \
