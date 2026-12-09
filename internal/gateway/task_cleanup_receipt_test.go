@@ -31,6 +31,7 @@ func (s taskCompactionReceiptEvents) GetGatewayTaskCleanupReceipt(context.Contex
 }
 
 func TestGatewayTaskRetentionUsesExactCompactionReceipt(t *testing.T) {
+	t.Parallel()
 	storageFailure := errors.New("receipt storage unavailable")
 	tests := []struct {
 		name          string
@@ -129,6 +130,7 @@ func TestGatewayTaskRetentionUsesExactCompactionReceipt(t *testing.T) {
 }
 
 func TestGatewayCompactionReceiptDoesNotBypassTaskFinalizer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	service, _, _ := newGatewayServiceFixture(t)
 	now := time.Now().UTC()

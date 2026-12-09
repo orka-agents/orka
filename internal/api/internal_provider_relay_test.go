@@ -169,6 +169,7 @@ func (h *providerRelayHarness) do(t *testing.T, method, target string, header ht
 }
 
 func TestProviderRelayForwardsTheWorkersRequestWithTheIdentityToken(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	response, body := h.do(t, http.MethodPost, relayChatPath, http.Header{
 		"Authorization": {"Bearer worker-sa-token"},
@@ -201,6 +202,7 @@ func TestProviderRelayForwardsTheWorkersRequestWithTheIdentityToken(t *testing.T
 }
 
 func TestProviderRelayRefusesRequestsOutsideTheAzurePaths(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	for _, tc := range []struct {
 		method, target string
@@ -225,6 +227,7 @@ func TestProviderRelayRefusesRequestsOutsideTheAzurePaths(t *testing.T) {
 }
 
 func TestProviderRelayChecksTheProviderTheJobWasBuiltFor(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		mutate func(*providerRelayFixture)
 		status int
@@ -253,6 +256,7 @@ func TestProviderRelayChecksTheProviderTheJobWasBuiltFor(t *testing.T) {
 }
 
 func TestProviderRelayFailsClosedWithoutAToken(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	h.identities.err = errors.New("AADSTS700213")
 	response, body := h.do(t, http.MethodPost, relayChatPath, nil)
@@ -262,6 +266,7 @@ func TestProviderRelayFailsClosedWithoutAToken(t *testing.T) {
 }
 
 func TestProviderRelayBoundsConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	require.Equal(t, providerRelayMaxConcurrent, cap(h.handlers.providerRelaySlots))
 	for range providerRelayMaxConcurrent {
@@ -278,6 +283,7 @@ func TestProviderRelayBoundsConcurrentRequests(t *testing.T) {
 }
 
 func TestProviderRelayRefusesEncodedResponses(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	h.mu.Lock()
 	h.respond = func(w http.ResponseWriter, _ *http.Request) {
@@ -293,6 +299,7 @@ func TestProviderRelayRefusesEncodedResponses(t *testing.T) {
 }
 
 func TestProviderRelayReleasesTheSlotOfAWorkerThatStopsReading(t *testing.T) {
+	t.Parallel()
 	previous := providerRelayTimeout
 	providerRelayTimeout = time.Second
 	t.Cleanup(func() { providerRelayTimeout = previous })
@@ -329,6 +336,7 @@ func TestProviderRelayReleasesTheSlotOfAWorkerThatStopsReading(t *testing.T) {
 }
 
 func TestProviderRelayDropsAStalledUpload(t *testing.T) {
+	t.Parallel()
 	previous := providerRelayReadTimeout
 	providerRelayReadTimeout = time.Second
 	t.Cleanup(func() { providerRelayReadTimeout = previous })
@@ -355,6 +363,7 @@ func TestProviderRelayDropsAStalledUpload(t *testing.T) {
 }
 
 func TestProviderRelayRouteMatchesOnlyTheRelay(t *testing.T) {
+	t.Parallel()
 	require.True(t, isProviderRelayPath("/internal/v1/tasks/default/task-a/providers/primary/openai/responses"))
 	require.True(t, isProviderRelayPath("/INTERNAL/v1/tasks/default/task-a/providers/primary/openai/responses"))
 	for _, path := range []string{
@@ -367,6 +376,7 @@ func TestProviderRelayRouteMatchesOnlyTheRelay(t *testing.T) {
 }
 
 func TestProviderRelayFailsATruncatedAnswer(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	h.mu.Lock()
 	h.respond = func(w http.ResponseWriter, _ *http.Request) {
@@ -401,6 +411,7 @@ func TestProviderRelayFailsATruncatedAnswer(t *testing.T) {
 }
 
 func TestRelayResponseBodyEndsWithAnErrorAndFinishesOnce(t *testing.T) {
+	t.Parallel()
 	var finished []error
 	body := &relayResponseBody{body: io.NopCloser(strings.NewReader("0123456789")), remaining: 4,
 		finish: func(err error) { finished = append(finished, err) }}
@@ -423,6 +434,7 @@ func TestRelayResponseBodyEndsWithAnErrorAndFinishesOnce(t *testing.T) {
 }
 
 func TestProviderRelayRefusesOversizedChunkedBody(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -444,6 +456,7 @@ func TestProviderRelayRefusesOversizedChunkedBody(t *testing.T) {
 }
 
 func TestProviderRelayRevalidatesTaskAfterTokenAcquisition(t *testing.T) {
+	t.Parallel()
 	h := newProviderRelayHarness(t, nil)
 	origIdentities := h.handlers.providerIdentities
 	taskKey := types.NamespacedName{Namespace: "default", Name: "task-a"}

@@ -166,6 +166,73 @@ spec:
                 required:
                 - name
                 type: object
+              patchVerification:
+                description: |-
+                  PatchVerification configures optional controller-executed test verification
+                  for remediation patches. When configured with a digest-pinned image and
+                  test command, Orka runs the test command against both the base commit
+                  (expecting failure when RequireFailBeforePass is true) and the patched
+                  commit (expecting success) before opening or accepting a verified fix.
+                properties:
+                  command:
+                    description: |-
+                      Command is the shell command executed inside the verification container
+                      against the checked-out workspace.
+                    maxLength: 4096
+                    minLength: 1
+                    type: string
+                  image:
+                    description: Image is the digest-pinned OCI container image used
+                      to execute patch verification tests.
+                    maxLength: 2048
+                    pattern: ^[^\s@]+@sha256:[a-f0-9]{64}$
+                    type: string
+                  requireFailBeforePass:
+                    description: |-
+                      RequireFailBeforePass requires the verification command to fail on the
+                      unpatched base commit before passing on the patched commit (fail->pass gate).
+                    type: boolean
+                required:
+                - command
+                - image
+                type: object
+              pocExecution:
+                description: |-
+                  PoCExecution configures optional controller-replayed PoC verification for
+                  validated findings in an egress-denied container.
+                properties:
+                  allowedHarnesses:
+                    description: |-
+                      AllowedHarnesses restricts which PoC harness types the controller will replay.
+                      Defaults to ["go-test", "pytest", "sh"] when omitted.
+                    items:
+                      type: string
+                    type: array
+                  image:
+                    description: |-
+                      Image is the digest-pinned OCI container image used to replay validator PoCs.
+                      When omitted, PatchVerification.Image is reused if configured.
+                    maxLength: 2048
+                    pattern: ^[^\s@]+@sha256:[a-f0-9]{64}$
+                    type: string
+                  sandboxWorkspaceClassRef:
+                    description: |-
+                      SandboxWorkspaceClassRef optionally binds an isolated ExecutionWorkspaceClass
+                      (e.g. gVisor/agent-sandbox) to validation agent Tasks for iterative PoC authoring.
+                      Exported PoCs are still replayed by the controller in a clean confined container.
+                    properties:
+                      name:
+                        description: Name is the class name.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  timeout:
+                    description: Timeout bounds each controller-replayed PoC execution.
+                      Defaults to 5m when omitted.
+                    type: string
+                type: object
               prBaseBranch:
                 description: PRBaseBranch is the pull request base branch for remediation.
                 type: string
@@ -240,6 +307,22 @@ spec:
               schedule:
                 description: Schedule is the cron expression for incremental scans.
                 type: string
+              scoutAgentRef:
+                description: |-
+                  ScoutAgentRef is the optional lightweight agent used for broad component-slice
+                  triage while cross-component investigations and baseline audits stay on AnalysisAgentRef.
+                  Defaults to AnalysisAgentRef when omitted.
+                properties:
+                  name:
+                    description: Name is the name of the Agent
+                    type: string
+                  namespace:
+                    description: Namespace is the namespace of the Agent (defaults
+                      to Task namespace)
+                    type: string
+                required:
+                - name
+                type: object
               subPath:
                 description: SubPath scopes scanning to a subdirectory in a monorepo.
                 type: string
@@ -249,6 +332,21 @@ spec:
               timeZone:
                 description: TimeZone is the IANA time zone for the schedule.
                 type: string
+              validationAgentRef:
+                description: |-
+                  ValidationAgentRef is the optional agent used for finding validation runs.
+                  Defaults to AnalysisAgentRef when omitted.
+                properties:
+                  name:
+                    description: Name is the name of the Agent
+                    type: string
+                  namespace:
+                    description: Namespace is the namespace of the Agent (defaults
+                      to Task namespace)
+                    type: string
+                required:
+                - name
+                type: object
               validationMaxFindingsPerRun:
                 description: ValidationMaxFindingsPerRun bounds automatic validation
                   tasks for light mode.

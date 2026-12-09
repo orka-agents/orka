@@ -420,8 +420,8 @@ func (p *Publisher) applyDelta(ctx context.Context, box *sandbox, repositoryPath
 		if deletion.Kind == workspacedelta.EntryDirectory {
 			continue
 		}
-		input := []byte("0 " + strings.Repeat("0", len(baseline[deletion.Path].oid)) + "\t" + deletion.Path + "\n")
-		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "--index-info"); err != nil {
+		input := []byte("0 " + strings.Repeat("0", len(baseline[deletion.Path].oid)) + "\t" + deletion.Path + "\x00")
+		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "-z", "--index-info"); err != nil {
 			return fmt.Errorf("remove %q from clean publication index: %w", deletion.Path, err)
 		}
 	}
@@ -449,8 +449,8 @@ func (p *Publisher) applyDelta(ctx context.Context, box *sandbox, repositoryPath
 		if err := validateObjectID("payload object", oid); err != nil {
 			return err
 		}
-		input := []byte(mode + " " + oid + "\t" + change.Path + "\n")
-		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "--index-info"); err != nil {
+		input := []byte(mode + " " + oid + "\t" + change.Path + "\x00")
+		if _, err := p.runGit(ctx, box, box.root, indexEnv, input, "--git-dir="+repositoryPath, "update-index", "-z", "--index-info"); err != nil {
 			return fmt.Errorf("stage clean payload for %q: %w", change.Path, err)
 		}
 	}

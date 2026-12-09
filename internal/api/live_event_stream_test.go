@@ -16,6 +16,7 @@ import (
 )
 
 func TestStreamTaskEventsSendsLiveFramesOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	for _, live := range []bool{false, true} {
 		eventStore := storetest.NewFakeExecutionEventStore()
 		task := testTask("default", "task-live")
@@ -46,6 +47,7 @@ func TestStreamTaskEventsSendsLiveFramesOnlyWhenAsked(t *testing.T) {
 }
 
 func TestStreamTaskEventsSendsOnlyTheAuthorizedTasksLiveEvents(t *testing.T) {
+	t.Parallel()
 	task := testTask("default", "task-live")
 	task.UID = "task-uid"
 	h, app := setupTaskEventHandlers(t, storetest.NewFakeExecutionEventStore(), task)
@@ -76,6 +78,7 @@ func TestStreamTaskEventsSendsOnlyTheAuthorizedTasksLiveEvents(t *testing.T) {
 }
 
 func TestStreamTaskEventsRejectsAnInvalidLiveParameter(t *testing.T) {
+	t.Parallel()
 	h, app := setupTaskEventHandlers(t, storetest.NewFakeExecutionEventStore(), testTask("default", "task-live"))
 	app.Get("/api/v1/tasks/:id/stream", h.StreamTaskEvents)
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/task-live/stream?namespace=default&live=maybe", nil))
@@ -88,6 +91,7 @@ func TestStreamTaskEventsRejectsAnInvalidLiveParameter(t *testing.T) {
 }
 
 func TestWriteLiveExecutionEventSSEFrameReportsALaggedSubscription(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	if !writeLiveExecutionEventSSEFrame(bufio.NewWriter(&buf), liveevents.Event{}, false) {
 		t.Fatal("writing the lag frame failed")

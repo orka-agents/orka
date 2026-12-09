@@ -16,6 +16,7 @@ import (
 )
 
 func TestSucceededGatewayTaskInvalidUTF8ResultSettlesBeforeDeliveryValidation(t *testing.T) {
+	t.Parallel()
 	for _, afterDeadline := range []bool{false, true} {
 		name := "before event deadline"
 		if afterDeadline {

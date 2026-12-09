@@ -16,6 +16,7 @@ import (
 )
 
 func TestDigestMapNormalizesSetValuedContextClaimOrder(t *testing.T) {
+	t.Parallel()
 	first := map[string]any{
 		"allowedProviders": []any{"openai", "anthropic"},
 		"allowedTools":     []string{"web_search", "file_read"},
@@ -42,6 +43,7 @@ func TestDigestMapNormalizesSetValuedContextClaimOrder(t *testing.T) {
 }
 
 func TestDigestMapPreservesOrderForNonSetLists(t *testing.T) {
+	t.Parallel()
 	first := digestMap(map[string]any{"sequence": []any{"first", "second"}})
 	second := digestMap(map[string]any{"sequence": []any{"second", "first"}})
 	if first == second {
@@ -50,6 +52,7 @@ func TestDigestMapPreservesOrderForNonSetLists(t *testing.T) {
 }
 
 func TestSafeTransactionContextOmitsLongAllowlistedValues(t *testing.T) {
+	t.Parallel()
 	ctx := map[string]any{
 		"purpose":  strings.Repeat("x", maxSafeTransactionContextValueLength+1),
 		"trace_id": "trace-123",
@@ -65,6 +68,7 @@ func TestSafeTransactionContextOmitsLongAllowlistedValues(t *testing.T) {
 }
 
 func TestSafeTransactionContextPreservesLongRenderedAuthorizationLists(t *testing.T) {
+	t.Parallel()
 	longTool := strings.Repeat("x", maxSafeTransactionContextValueLength)
 	ctx := map[string]any{
 		"allowedTools": []string{longTool},
@@ -81,6 +85,7 @@ func TestSafeTransactionContextPreservesLongRenderedAuthorizationLists(t *testin
 }
 
 func TestSafeTransactionContextPreservesAllowedAgentsAndEmptyAllowLists(t *testing.T) {
+	t.Parallel()
 	ctx := map[string]any{
 		"allowedAgents":    []any{"coordinator", "worker"},
 		"allowedTools":     []string{},
@@ -108,6 +113,7 @@ func TestSafeTransactionContextPreservesAllowedAgentsAndEmptyAllowLists(t *testi
 }
 
 func TestTaskTransactionPreservesCredentialSecretConstraint(t *testing.T) {
+	t.Parallel()
 	token := &ContextToken{TransactionContext: map[string]any{"secret": "resource-credential"}}
 	tx := taskTransactionFromContextToken(token)
 	if tx.Context["secret"] != "resource-credential" {
@@ -116,6 +122,7 @@ func TestTaskTransactionPreservesCredentialSecretConstraint(t *testing.T) {
 }
 
 func TestStampTaskRequesterMarksSource(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{}
 	stampTaskRequesterFromUserInfo(task, &UserInfo{AuthType: AuthTypeOIDC, Subject: "alice", Issuer: "https://issuer.example.test"})
 	if task.Spec.RequestedBy == nil || task.Annotations[labels.AnnotationRequestedBySource] != labels.RequestedBySourceAPI {

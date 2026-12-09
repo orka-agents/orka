@@ -32,6 +32,7 @@ import (
 )
 
 func TestCompatCoordinatorToolsExcludeKubernetesTools(t *testing.T) {
+	t.Parallel()
 	for _, api := range []string{"openai", "anthropic", "responses"} {
 		t.Run(api, func(t *testing.T) {
 			file, err := os.CreateTemp("/tmp", "orka-compat-tool-*")
@@ -119,6 +120,7 @@ func TestCompatCoordinatorToolsExcludeKubernetesTools(t *testing.T) {
 }
 
 func TestCompatToolsDisabledPreservesClientDefinitions(t *testing.T) {
+	t.Parallel()
 	for _, api := range []string{"openai", "anthropic"} {
 		t.Run(api, func(t *testing.T) {
 			clientTools := []AnthropicTool{
