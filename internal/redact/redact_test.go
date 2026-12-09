@@ -192,10 +192,13 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
-		`--password="C:\keys\" --api-key="` + value + `"`:  `--password="[REDACTED]" --api-key="[REDACTED]"`,
-		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:  `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
-		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`: `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
-		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":   "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
+		`--password="C:\keys\" --api-key="` + value + `"`:    `--password="[REDACTED]" --api-key="[REDACTED]"`,
+		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:    `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:   `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
+		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":     "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
+		"password = `C:\\keys\\`; api_key = `" + value + "`": "password = `[REDACTED]`; api_key = `[REDACTED]`",
+		"PASSWORD=first\\\n" + value + " done":               "PASSWORD=[REDACTED] done",
+		"PASSWORD=first\\\r\n" + value + " done":             "PASSWORD=[REDACTED] done",
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
@@ -348,6 +351,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"first":["the token is ","violet-meadow-copper-kettle"],"severity":"critical","second":["the token is ","amber-orchard-silver-cup"]}`,
 			want:      `{"first":["the token is ","[REDACTED]"],"severity":"critical","second":["the token is ","[REDACTED]"]}`,
 			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup"},
+		},
+		{
+			name:      "adjacent Go raw-string assignments and backslash-newline continuation",
+			input:     `{"go":"password = ` + "`C:\\\\keys\\\\`; api_key = `violet-meadow-copper-kettle`" + `","sh":"PASSWORD=first\\\nprivate-tail done"}`,
+			want:      `{"go":"password = ` + "`[REDACTED]`; api_key = `[REDACTED]`" + `","sh":"PASSWORD=[REDACTED] done"}`,
+			forbidden: []string{"violet-meadow-copper-kettle", "private-tail"},
 		},
 	}
 	for _, tc := range cases {

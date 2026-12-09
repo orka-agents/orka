@@ -228,7 +228,15 @@ func scanUnquotedAssignmentValue(rest string) int {
 				break
 			}
 			next := rest[i+1]
-			if next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '"' || next == '\'' {
+			if next == '\n' {
+				i += 2
+				continue
+			}
+			if next == '\r' && i+2 < len(rest) && rest[i+2] == '\n' {
+				i += 3
+				continue
+			}
+			if next == ' ' || next == '\t' || next == '\r' || next == '"' || next == '\'' {
 				break
 			}
 			i += 2
