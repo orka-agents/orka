@@ -163,21 +163,17 @@ func isQuotedAssignmentBoundary(rest string) bool {
 	if rest == "" {
 		return true
 	}
-	switch rest[0] {
-	case ';', ',', ')', ']', '}', '\r', '\n':
-		return true
-	case ' ', '\t':
-		trimmed := strings.TrimLeft(rest, " \t")
-		if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
-			stripped := strings.TrimLeft(trimmed, "-")
-			if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
-				return true
-			}
-		}
-		return false
-	default:
+	if rest[0] != ' ' && rest[0] != '\t' {
 		return false
 	}
+	trimmed := strings.TrimLeft(rest, " \t")
+	if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
+		stripped := strings.TrimLeft(trimmed, "-")
+		if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func scanUnquotedAssignmentValue(rest string) int {
