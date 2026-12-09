@@ -37,6 +37,7 @@ func (s *committedMessageLostReplyProvider) SendMessage(ctx context.Context, mes
 }
 
 func TestTaskDataCommittedMessageLostReplyDoesNotReauthorize(t *testing.T) {
+	t.Parallel()
 	for name, wrap := range map[string]func(error) error{
 		"wrapped handler error": func(err error) error { return fmt.Errorf("message handler: %w", err) },
 		"joined cleanup error":  func(err error) error { return errors.Join(err, store.ErrTaskDataCleanupChanged) },

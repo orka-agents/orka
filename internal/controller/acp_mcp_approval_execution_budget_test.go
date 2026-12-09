@@ -99,6 +99,7 @@ func configureApprovalRegistryPreparation(t *testing.T, f *mcpApprovalFixture, s
 }
 
 func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -177,6 +178,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 }
 
 func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		for _, bound := range []string{"approval", "task"} {
 			t.Run(source+"/"+bound, func(t *testing.T) {
@@ -223,6 +225,7 @@ func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
 }
 
 func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)

@@ -123,7 +123,7 @@ var _ = Describe("Agent Host Protocol host", Ordered, Serial, Label("agent-runti
 		By("minting for the OIDC person")
 		status, body := ahpE2EAPI(authority.apiURL, oidcToken, http.MethodPost, "/api/v1/ahp-tokens",
 			`{"ttl":"1h","description":"e2e device"}`)
-		Expect(status).To(Equal(http.StatusCreated), "minting an AHP token failed")
+		Expect(status).To(Equal(http.StatusCreated), "minting an AHP token failed: %s", body)
 		var minted struct {
 			ID        string `json:"id"`
 			Token     string `json:"token"`

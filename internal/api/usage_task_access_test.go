@@ -17,6 +17,7 @@ import (
 )
 
 func TestUsageTaskAccessPRLinkIdentity(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	for _, name := range []string{"public", "private"} {
 		require.NoError(t, f.kube.Create(t.Context(), &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{
@@ -101,6 +102,7 @@ func TestUsageTaskAccessPRLinkIdentity(t *testing.T) {
 }
 
 func TestUsageRepositoryFoldKey(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		a, b  string
 		equal bool

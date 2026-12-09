@@ -20,6 +20,7 @@ import (
 )
 
 func TestWorkspaceRuntimePoolReconcilerDemandAndRetirementPreserveProviderStatus(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		desired      workspacev1alpha1.ExecutionWorkspaceDesiredState
@@ -75,6 +76,7 @@ func TestWorkspaceRuntimePoolReconcilerDemandAndRetirementPreserveProviderStatus
 }
 
 func TestWorkspaceRuntimePoolReconcilerKeepsReplicasOnlyDuringWarmDetachWindow(t *testing.T) {
+	t.Parallel()
 	future := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano)
 	past := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339Nano)
 	suspend := string(workspacev1alpha1.WorkspaceOnDetachSuspend)
@@ -139,6 +141,7 @@ func TestWorkspaceRuntimePoolReconcilerKeepsReplicasOnlyDuringWarmDetachWindow(t
 }
 
 func TestWorkspaceRuntimePoolReconcilerRejectsReplacedWorkspaceLink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -157,6 +160,7 @@ func TestWorkspaceRuntimePoolReconcilerRejectsReplacedWorkspaceLink(t *testing.T
 }
 
 func TestValidateExternalWorkspaceUpgradeNamesLegacyAllocationsAndRetainedWorkspaces(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtimePoolTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
@@ -212,6 +216,7 @@ func TestValidateExternalWorkspaceUpgradeNamesLegacyAllocationsAndRetainedWorksp
 }
 
 func TestExternalWorkspaceDispatchGateAllowsPlainPoolsAndRejectsLegacyWorkspacePools(t *testing.T) {
+	t.Parallel()
 	for _, workspaceBacked := range []bool{false, true} {
 		name := "plain runtime pool"
 		if workspaceBacked {
@@ -263,6 +268,7 @@ func TestExternalWorkspaceDispatchGateAllowsPlainPoolsAndRejectsLegacyWorkspaceP
 }
 
 func TestExternalWorkspaceDispatchPinsExactWorkspaceAndOpaqueParameters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	classResolver, class, provider, config := externalACPFixture(t, true)
 	provider.Status.Adapter = &workspacev1alpha1.ExecutionWorkspaceAdapterStatus{Version: "v1"}

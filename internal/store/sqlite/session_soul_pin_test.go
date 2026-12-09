@@ -11,6 +11,7 @@ import (
 )
 
 func TestSessionSoulPinIsFencedHiddenAndIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Now().UTC()
@@ -62,6 +63,7 @@ func TestSessionSoulPinIsFencedHiddenAndIdempotent(t *testing.T) {
 }
 
 func TestSessionSoulPinRejectsLegacyAndUnownedSessions(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"legacy transcript", "wrong name", "wrong UID", "empty UID", "expired lock", "cleanup pending", "gateway", "missing Session"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -111,6 +113,7 @@ func TestSessionSoulPinRejectsLegacyAndUnownedSessions(t *testing.T) {
 }
 
 func TestSessionSoulPinHonorsExistingCanonicalRevision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Now().UTC()

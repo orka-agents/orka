@@ -1107,13 +1107,36 @@ func (s *Store) verifyPromptAttemptTerminalProjectionMarkerKube(ctx context.Cont
 				projection.Payload, task, marker.TaskUID, attempt, finalTurn,
 			)
 		} else {
-			_, validationErr = taskterminal.ValidateRestoredProjection(projection.Payload, task, marker.TaskUID, attempt)
+			validationErr = validatePromptAttemptReclamationProjectionKube(marker, projection.Payload, task, attempt)
 		}
 		if validationErr != nil {
 			return "", validationErr
 		}
 	}
 	return payloadDigest, nil
+}
+
+func validatePromptAttemptReclamationProjectionKube(
+	marker promptAttemptReclamationMarker,
+	payload []byte,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+) error {
+	if marker.ContinuitySession || marker.FinalContinuitySession || task.Spec.SessionRef != nil {
+		_, err := taskterminal.ValidateRestoredProjection(payload, task, marker.TaskUID, attempt)
+		return err
+	}
+	requiresCleanupReceipt, err := taskterminal.ValidateReclamationProjection(payload, task, marker.TaskUID, attempt)
+	if err != nil || !requiresCleanupReceipt {
+		return err
+	}
+	digest, err := taskterminal.RuntimeSessionCleanupDigest(
+		marker.TaskUID, attempt.Key.Attempt, attempt.RuntimeInstanceID, attempt.SessionUID, attempt.SessionLeaseGeneration,
+	)
+	if err != nil || task.Status.Execution.RuntimeSessionCleanupDigest != digest {
+		return store.NotReadyErrorf("final prompt attempt %q has no matching RuntimeSession cleanup receipt", attempt.ID)
+	}
+	return nil
 }
 
 func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery store.PromptAttemptPreSubmissionRecovery) (*store.PromptAttempt, error) {

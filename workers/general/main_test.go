@@ -733,6 +733,40 @@ func TestChangedLineRangesRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestCheckoutPinnedSecurityMapperCommitDetachesBeforeMapping(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v1")
+	firstSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v2")
+
+	if err := checkoutPinnedSecurityMapperCommit(context.Background(), repo, firstSHA); err != nil {
+		t.Fatalf("checkoutPinnedSecurityMapperCommit() error = %v", err)
+	}
+	gotSHA := runGit(t, repo, "rev-parse", "HEAD")
+	if gotSHA != firstSHA {
+		t.Fatalf("HEAD = %q, want pinned %q", gotSHA, firstSHA)
+	}
+	content, err := os.ReadFile(filepath.Join(repo, "app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "version = 1") {
+		t.Fatalf("expected pinned commit tree content, got %q", string(content))
+	}
+}
+
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)

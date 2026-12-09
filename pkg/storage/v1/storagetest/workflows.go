@@ -486,6 +486,14 @@ func runRepositoryMonitors(t *testing.T, newProvider StateFactory) {
 				return p.CreateGitHubMutationRecord(ctx, &storagev1.GitHubMutationRecord{ID: "reused",
 					MonitorNamespace: workflowNamespace, MonitorName: workflowMonitor, Operation: "comment"})
 			},
+			"work action": func() error {
+				return p.CreateWorkAction(ctx, &storagev1.WorkAction{ID: "reused", MonitorNamespace: workflowNamespace,
+					MonitorName: workflowMonitor, Status: storagev1.WorkActionStatusQueued})
+			},
+			"review publish record": func() error {
+				return p.CreateReviewPublishRecord(ctx, &storagev1.ReviewPublishRecord{ID: "reused", MonitorNamespace: workflowNamespace,
+					MonitorName: workflowMonitor, ItemKind: "pull_request", ItemNumber: 1})
+			},
 		}
 		for name, create := range creates {
 			require.NoError(t, create(), name)

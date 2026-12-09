@@ -83,6 +83,7 @@ func repositoryMonitorEvidenceTextTestPrompt(t *testing.T, github *repositoryMon
 }
 
 func TestRepositoryMonitorCIEvidenceOmitsTextByDefault(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorEvidenceTextFixtures() {
 		t.Run(tc.name, func(t *testing.T) {
 			prompt, input := repositoryMonitorEvidenceTextTestPrompt(t, repositoryMonitorEvidenceTextTestGitHub(tc.input, "https://ci.example.invalid/token/"+tc.name), false)
@@ -114,6 +115,7 @@ func TestRepositoryMonitorCIEvidenceOmitsTextByDefault(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIEvidenceTextOptIn(t *testing.T) {
+	t.Parallel()
 	token := repositoryMonitorEvidenceTestGitHubToken
 	text := "--- FAIL: TestDeploy (0.01s)\n    deploy_test.go:12: expected 200, got 401\n\nauth with " + token + " failed"
 	prompt, input := repositoryMonitorEvidenceTextTestPrompt(t, repositoryMonitorEvidenceTextTestGitHub(text, "https://ci.example.invalid/job/12"), true)
@@ -133,6 +135,7 @@ func TestRepositoryMonitorCIEvidenceTextOptIn(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceGitHubCheckURL(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"https://github.com/orka-agents/orka/actions/runs/9/job/101?pr=51#step:4:12": "https://github.com/orka-agents/orka/actions/runs/9/job/101",
 		"https://github.com/Orka-Agents/Orka/actions/runs/9":                         "https://github.com/Orka-Agents/Orka/actions/runs/9",
@@ -171,6 +174,7 @@ func TestRepositoryMonitorEvidenceGitHubCheckURL(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIEvidenceDefaultIsFrozenPerAttempt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	run := repositoryMonitorEvidenceTestRun(301, "unit", "completed", "failure", 1)

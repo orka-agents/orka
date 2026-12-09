@@ -20,6 +20,7 @@ import (
 )
 
 func TestRepositoryMonitorReadinessRetiresHeadChangedDuringDetailRefresh(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		peer        bool
@@ -99,6 +100,7 @@ func TestRepositoryMonitorReadinessRetiresHeadChangedDuringDetailRefresh(t *test
 }
 
 func TestRepositoryMonitorReadinessRetriesDepartedHeadWrite(t *testing.T) {
+	t.Parallel()
 	f := newRepositoryMonitorReadinessHeadDriftFixture(t, false)
 	f.detailHead, f.failOldHeadWrite = "new-head", true
 	f.queueRun(t)
@@ -144,6 +146,7 @@ func TestRepositoryMonitorReadinessRetriesDepartedHeadWrite(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessTerminalReviewRequiresCurrentHead(t *testing.T) {
+	t.Parallel()
 	for _, verdict := range []string{repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorReviewVerdictSecuritySensitive} {
 		for _, current := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/current=%t", verdict, current), func(t *testing.T) {

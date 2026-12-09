@@ -78,6 +78,7 @@ func compactGatewayCleanupFixture(t *testing.T, s *Store, intent store.SessionCl
 }
 
 func TestGatewayRetentionArchivesTurnsAfterEventCompaction(t *testing.T) {
+	t.Parallel()
 	s, intent, event, turn := gatewayCleanupFixture(t)
 	ctx := context.Background()
 	compactGatewayCleanupFixture(t, s, intent)
@@ -122,6 +123,7 @@ func TestGatewayRetentionArchivesTurnsAfterEventCompaction(t *testing.T) {
 }
 
 func TestGatewayRetentionReservesTranscriptOnlySessionName(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -157,6 +159,7 @@ func TestGatewayRetentionReservesTranscriptOnlySessionName(t *testing.T) {
 }
 
 func TestGatewayTranscriptRetentionRollsBackCompletionFailure(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -199,6 +202,7 @@ func TestGatewayTranscriptRetentionRollsBackCompletionFailure(t *testing.T) {
 }
 
 func TestGatewayCleanupRevalidatesRetentionAndIdentity(t *testing.T) {
+	t.Parallel()
 	for _, atCompletion := range []bool{false, true} {
 		for _, tc := range []struct {
 			name  string
@@ -271,6 +275,7 @@ func TestGatewayCleanupRevalidatesRetentionAndIdentity(t *testing.T) {
 }
 
 func TestGatewayCleanupKeepsPendingEventsAndReplies(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"Queued", "Pending", "RetryScheduled", "Sending"} {
 		t.Run(state, func(t *testing.T) {
 			s, intent, event, _ := gatewayCleanupFixture(t)
@@ -306,6 +311,7 @@ func TestGatewayCleanupKeepsPendingEventsAndReplies(t *testing.T) {
 }
 
 func TestGatewayCleanupMixedAgeTurnsAndAtomicReceiptArchive(t *testing.T) {
+	t.Parallel()
 	s, intent, event, first := gatewayCleanupFixture(t)
 	ctx := context.Background()
 	compactGatewayCleanupFixture(t, s, intent)
@@ -388,6 +394,7 @@ func seedGatewayCleanupSession(t *testing.T, s *Store, namespace, name, ownerRef
 }
 
 func TestGatewayCleanupCandidatePagesAcrossNamespaces(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	cutoff := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -417,6 +424,7 @@ func TestGatewayCleanupCandidatePagesAcrossNamespaces(t *testing.T) {
 }
 
 func TestGatewayCleanupCandidatePagesAdvancePastMalformedOwners(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	cutoff := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, row := range [][2]string{
@@ -454,6 +462,7 @@ func TestGatewayCleanupCandidatePagesAdvancePastMalformedOwners(t *testing.T) {
 }
 
 func TestGatewayCleanupCandidatePagesProgressPastBlockedCleanup(t *testing.T) {
+	t.Parallel()
 	s, intent, _, _ := gatewayCleanupFixture(t)
 	ctx := t.Context()
 	compactGatewayCleanupFixture(t, s, intent)
@@ -508,6 +517,7 @@ func TestGatewayCleanupCandidatePagesProgressPastBlockedCleanup(t *testing.T) {
 }
 
 func TestGatewayCleanupCandidatePagesKeepExactCutoffAndScope(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	cutoff := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, namespace := range []string{"team-a", "team-b"} {
@@ -542,6 +552,7 @@ func TestGatewayCleanupCandidatePagesKeepExactCutoffAndScope(t *testing.T) {
 }
 
 func TestGatewayCleanupCandidatePagesRejectInvalidLimitsAndCursors(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	for _, filter := range []store.GatewaySessionCleanupFilter{
 		{Limit: 0}, {Limit: -1}, {Limit: 101},
@@ -564,6 +575,7 @@ func TestGatewayCleanupCandidatePagesRejectInvalidLimitsAndCursors(t *testing.T)
 }
 
 func TestGatewayCleanupCandidatePagesDoNotReturnProgressOnReadError(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	cutoff := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, name := range []string{"a", "b"} {

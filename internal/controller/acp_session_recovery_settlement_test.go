@@ -15,6 +15,7 @@ import (
 )
 
 func TestACPRecoveryKeepsALiveSessionSettlement(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		projected store.PromptDeliveryState
