@@ -364,8 +364,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		{
 			name:      "object split PEM",
 			input:     `{"ok":"kept","begin":"-----BEGIN RSA PRIVATE KEY-----","body":"` + body + `","end":"-----END RSA PRIVATE KEY-----","after":"also kept"}`,
-			want:      `{"ok":"kept","begin":"[REDACTED]","body":"[REDACTED]","end":"[REDACTED]","after":"also kept"}`,
-			forbidden: []string{body},
+			want:      `{"ok":"kept","begin":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","after":"also kept"}`,
+			forbidden: []string{body, `"body"`},
 		},
 		{
 			name:      "complete + incomplete PEM",
@@ -538,7 +538,7 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		{
 			name:      "PEM marker in object key masks payload through END marker while preserving trailing fields",
 			input:     `{"-----BEGIN RSA PRIVATE KEY-----":"` + body + `","footer":"-----END RSA PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			want:      `{"[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","after":"kept"}`,
 			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
 		},
 		{
@@ -556,19 +556,19 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		{
 			name:      "PEM BEGIN in value and body in subsequent object key are masked",
 			input:     `{"head":"-----BEGIN PRIVATE KEY-----","` + body + `":"","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","after":"kept"}`,
 			forbidden: []string{body, "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 		{
 			name:      "PEM body key with non-empty value is also masked",
 			input:     `{"head":"-----BEGIN PRIVATE KEY-----","` + body + `":"second-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","after":"kept"}`,
 			forbidden: []string{body, "second-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 		{
 			name:      "multiline PEM body key with non-empty value is masked",
 			input:     `{"head":"-----BEGIN PRIVATE KEY-----","` + body[:20] + `\n` + body[20:] + `":"second-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","after":"kept"}`,
 			forbidden: []string{body[:20], body[20:], "second-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 		{
@@ -579,9 +579,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "short PEM base64 key after value BEGIN is masked",
-			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","abcd":"tail-body","data":"more-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","[REDACTED] (3)":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
-			forbidden: []string{"QUJDRA==", "abcd", "data", "remaining-body", "tail-body", "more-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","abcd":"tail-body","data":"more-body","body":"another-body","foot":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","[REDACTED] (3)":"[REDACTED]","[REDACTED] (4)":"[REDACTED]","[REDACTED] (5)":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{"QUJDRA==", "abcd", "data", `"body"`, `"foot"`, "remaining-body", "tail-body", "more-body", "another-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 		{
 			name:      "short PEM body key paired directly with END value is masked",
