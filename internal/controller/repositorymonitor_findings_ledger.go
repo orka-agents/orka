@@ -154,6 +154,28 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx con
 	return repositoryMonitorReviewPlan{Mode: mode, Base: base, Ledger: ledger}, nil
 }
 
+func repositoryMonitorValidateAlreadyRaisedFindings(review *repositoryMonitorReviewResult, allowedThreads map[string]string) {
+	if review == nil {
+		return
+	}
+	for i := range review.Findings {
+		threadID := strings.TrimSpace(review.Findings[i].AlreadyRaised)
+		if threadID == "" {
+			review.Findings[i].AlreadyRaised = ""
+			review.Findings[i].AlreadyRaisedURL = ""
+			continue
+		}
+		threadURL, ok := allowedThreads[threadID]
+		if !ok {
+			review.Findings[i].AlreadyRaised = ""
+			review.Findings[i].AlreadyRaisedURL = ""
+			continue
+		}
+		review.Findings[i].AlreadyRaised = threadID
+		review.Findings[i].AlreadyRaisedURL = threadURL
+	}
+}
+
 func repositoryMonitorFindingOpen(finding repositoryMonitorReviewFinding) bool {
 	status := strings.TrimSpace(finding.Status)
 	return status == "" || status == repositoryMonitorFindingStatusOpen
@@ -246,14 +268,41 @@ func repositoryMonitorFindingRepeats(finding repositoryMonitorReviewFinding, ope
 }
 
 func repositoryMonitorRepeatedFindingID(finding repositoryMonitorReviewFinding, open []repositoryMonitorReviewFinding) (string, bool) {
-	file := strings.TrimSpace(finding.File)
+	file := repositoryMonitorNormalizeThreadPath(finding.File)
 	title := repositoryMonitorNormalizedFindingText(finding.Title)
 	if file == "" || title == "" {
 		return "", false
 	}
+	findingRank := repositoryMonitorFindingRank(finding)
+	findingTitleTokens := repositoryMonitorSignificantTokenSet(finding.Title)
+	findingBodyTokens := repositoryMonitorSignificantTokenSet(finding.Title, finding.Body, finding.Recommendation)
+	findingRules := repositoryMonitorExtractFindingRuleCodes(finding.Title, finding.Body, finding.Recommendation)
 	for _, other := range open {
-		if file == strings.TrimSpace(other.File) && title == repositoryMonitorNormalizedFindingText(other.Title) &&
-			repositoryMonitorFindingRank(finding) >= repositoryMonitorFindingRank(other) {
+		if file != repositoryMonitorNormalizeThreadPath(other.File) || findingRank < repositoryMonitorFindingRank(other) {
+			continue
+		}
+		if title == repositoryMonitorNormalizedFindingText(other.Title) {
+			return other.ID, true
+		}
+		if !repositoryMonitorLinesWithinWindow(finding.Line, other.Line, repositoryMonitorFindingDedupeLineWindow) {
+			continue
+		}
+		if len(findingRules) > 0 {
+			otherRules := repositoryMonitorExtractFindingRuleCodes(other.Title, other.Body, other.Recommendation)
+			for code := range findingRules {
+				if _, ok := otherRules[code]; ok {
+					return other.ID, true
+				}
+			}
+		}
+		otherTitleTokens := repositoryMonitorSignificantTokenSet(other.Title)
+		titleShared, titleContain, titleJaccard := repositoryMonitorTokenOverlapStats(findingTitleTokens, otherTitleTokens)
+		if titleShared >= repositoryMonitorFindingDedupeMinSharedTokens && (titleJaccard >= repositoryMonitorFindingDedupeMinJaccard || titleContain >= 0.66) {
+			return other.ID, true
+		}
+		otherBodyTokens := repositoryMonitorSignificantTokenSet(other.Title, other.Body, other.Recommendation)
+		fullShared, _, fullJaccard := repositoryMonitorTokenOverlapStats(findingBodyTokens, otherBodyTokens)
+		if fullShared >= 4 && fullJaccard >= repositoryMonitorFindingDedupeMinJaccard {
 			return other.ID, true
 		}
 	}

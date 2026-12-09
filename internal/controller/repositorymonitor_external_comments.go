@@ -115,6 +115,7 @@ type repositoryMonitorRawExternalComment struct {
 	Author     string
 	AuthorType string
 	Body       string
+	URL        string
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorExternalReviewThreads(
@@ -347,6 +348,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
       id
       updatedAt
       body
+      url
       author { __typename login }
      }
     }
@@ -374,6 +376,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
 									ID        string `json:"id"`
 									UpdatedAt string `json:"updatedAt"`
 									Body      string `json:"body"`
+									URL       string `json:"url"`
 									Author    *struct {
 										TypeName string `json:"__typename"`
 										Login    string `json:"login"`
@@ -425,6 +428,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
 					Author:     login,
 					AuthorType: authorType,
 					Body:       c.Body,
+					URL:        c.URL,
 				})
 			}
 			threads = append(threads, item)
@@ -769,6 +773,99 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorExternalThreadAck(
 		return r.recordRepositoryMonitorGitHubMutation(ctx, monitor, rec)
 	}
 	return r.updateRepositoryMonitorGitHubMutation(ctx, monitor, rec)
+}
+
+const (
+	repositoryMonitorReviewContextMaxExistingThreads    = 50
+	repositoryMonitorReviewContextMaxThreadCommentRunes = 500
+)
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewContextThreads(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	owner, repository, token string,
+	prNumber int64,
+) ([]repositoryMonitorReviewContextThread, error) {
+	if monitor == nil || prNumber <= 0 {
+		return nil, nil
+	}
+	rawThreads, err := r.listRepositoryMonitorExternalReviewThreadsRaw(ctx, owner, repository, token, prNumber)
+	if err != nil {
+		return nil, err
+	}
+	if len(rawThreads) == 0 {
+		return nil, nil
+	}
+	baseURL := repositoryMonitorGitHubBaseURL(r)
+	permCache := map[string]bool{}
+	externalEnabled := repositoryMonitorExternalCommentsEnabled(monitor)
+	out := make([]repositoryMonitorReviewContextThread, 0, min(len(rawThreads), repositoryMonitorReviewContextMaxExistingThreads))
+
+	for _, raw := range rawThreads {
+		if len(out) >= repositoryMonitorReviewContextMaxExistingThreads {
+			break
+		}
+		if raw.IsResolved || raw.IsOutdated || strings.TrimSpace(raw.ID) == "" || len(raw.Comments) == 0 {
+			continue
+		}
+		root := raw.Comments[0]
+		author := strings.TrimSpace(root.Author)
+		if author == "" {
+			continue
+		}
+		isBotActor := strings.EqualFold(strings.TrimSpace(root.AuthorType), "Bot")
+		allowed, err := r.repositoryMonitorReviewContextThreadAuthorAllowed(ctx, monitor, baseURL, owner, repository, token, author, isBotActor, externalEnabled, permCache)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			continue
+		}
+		body := sanitizeRepositoryMonitorReviewText(root.Body, repositoryMonitorReviewContextMaxThreadCommentRunes)
+		if body == "" {
+			continue
+		}
+		out = append(out, repositoryMonitorReviewContextThread{
+			ThreadID: strings.TrimSpace(raw.ID),
+			Author:   author,
+			Path:     sanitizeRepositoryMonitorReviewText(raw.Path, 256),
+			Line:     raw.Line,
+			Body:     body,
+			URL:      strings.TrimSpace(root.URL),
+		})
+	}
+	return out, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewContextThreadAuthorAllowed(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	baseURL, owner, repository, token, login string,
+	isBotActor, externalEnabled bool,
+	cache map[string]bool,
+) (bool, error) {
+	if externalEnabled {
+		allowed, _, err := r.repositoryMonitorExternalCommentAuthorAllowed(ctx, monitor, baseURL, owner, repository, token, login, isBotActor, cache)
+		return allowed, err
+	}
+	key := strings.ToLower(strings.TrimSpace(login))
+	if key == "" {
+		return false, nil
+	}
+	if cached, ok := cache[key]; ok {
+		return cached, nil
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repository, token, login)
+	if err != nil {
+		return false, err
+	}
+	allowed := repositoryMonitorPermissionListed([]string{githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}, permission)
+	if allowed {
+		policy := monitor.Spec.Policy.AllowedRepositoryPermissions
+		allowed = len(policy) == 0 || repositoryMonitorPermissionListed(policy, permission)
+	}
+	cache[key] = allowed
+	return allowed, nil
 }
 
 func repositoryMonitorExternalOwnedReplyID(monitor *corev1alpha1.RepositoryMonitor, prNumber int64, threadID, commentID string) string {

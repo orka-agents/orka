@@ -710,6 +710,8 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(repositoryMonitorReviewContextTestPullRequestJSON(repositoryMonitorReviewContextTestHead)))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
 		default:
 			t.Errorf("unexpected GitHub request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

@@ -567,6 +567,9 @@ func TestRepositoryMonitorFindingRepeats(t *testing.T) {
 		{name: "more severe same title is new", finding: repositoryMonitorReviewFinding{Priority: "P0", File: "a.go", Line: 10, Title: "Error ignored"}},
 		{name: "less severe nearby finding at another priority is new", finding: repositoryMonitorReviewFinding{Priority: "P3", File: "a.go", Line: 11, Title: "Naming"}},
 		{name: "other file", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "b.go", Line: 10, Title: "Error ignored"}},
+		{name: "rephrased same defect within line drift", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 14, Title: "Ignored error returned by call"}, want: true},
+		{name: "rephrased same defect outside line drift", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 60, Title: "Ignored error returned by call"}},
+		{name: "distinct bug on same line", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 10, Title: "Race condition on shared map"}},
 	} {
 		if got := repositoryMonitorFindingRepeats(tc.finding, open); got != tc.want {
 			t.Errorf("%s: repeats = %t, want %t", tc.name, got, tc.want)
