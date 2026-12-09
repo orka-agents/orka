@@ -460,6 +460,16 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 				continue
 			}
 		}
+		if redactedLeaves[i] == leaves[i] && hasSplitTailAssignmentBackslash(leaves[i]) {
+			spanEnd := extendEscapedQuoteAssignmentSpan(leaves, i, end, pemMask)
+			if spanEnd-i >= 2 {
+				flushRun(runStart, i)
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
+				i = nextConcatScanIndex(leaves, redactedLeaves, spanEnd, end)
+				runStart = spanEnd
+				continue
+			}
+		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
 			if spanEnd := extendOpenTailSpan(leaves, redactedLeaves, i, end, pemMask, nonExactMask); spanEnd-i >= 2 {
@@ -483,7 +493,59 @@ func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, pemMa
 	if redactedLeaves[idx] != leaves[idx] {
 		return extendOpenTailSpan(leaves, redactedLeaves, idx, end, pemMask, nonExactMask)
 	}
+	if hasSplitTailAssignmentBackslash(leaves[idx]) {
+		return extendEscapedQuoteAssignmentSpan(leaves, idx, end, pemMask)
+	}
 	return idx + 1
+}
+
+func hasSplitTailAssignmentBackslash(leaf string) bool {
+	if !strings.HasSuffix(leaf, `\`) {
+		return false
+	}
+	return hasSensitiveAssignmentHeadAtEnd(strings.TrimSuffix(leaf, `\`))
+}
+
+func extendEscapedQuoteAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
+	spanEnd := headIdx + 1
+	for spanEnd < end && !stopMask[spanEnd] && leaves[spanEnd] == "" {
+		spanEnd++
+	}
+	if spanEnd >= end || stopMask[spanEnd] {
+		return headIdx + 1
+	}
+	first := leaves[spanEnd][0]
+	if first != '"' && first != '\'' {
+		return extendUnquotedAssignmentSpan(leaves, headIdx, end, stopMask)
+	}
+	quote := first
+	quoteLeaf := spanEnd
+	trailingBackslashes := 0
+	for spanEnd < end && !stopMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		startIdx := 0
+		if spanEnd == quoteLeaf {
+			startIdx = 1
+		}
+		closed := false
+		for i := startIdx; i < len(leaf); i++ {
+			if leaf[i] == '\\' {
+				trailingBackslashes++
+				continue
+			}
+			bs := trailingBackslashes
+			trailingBackslashes = 0
+			if leaf[i] == quote && (bs%2 == 0 || (bs/2)%2 == 0) {
+				closed = true
+				break
+			}
+		}
+		spanEnd++
+		if closed {
+			break
+		}
+	}
+	return spanEnd
 }
 
 func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
@@ -667,7 +729,7 @@ func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int 
 
 func hasTrailingOpenTail(leaf, redactedLeaf string) bool {
 	if redactedLeaf == leaf {
-		return hasSensitiveAssignmentHeadAtEnd(leaf)
+		return hasSensitiveAssignmentHeadAtEnd(leaf) || hasSplitTailAssignmentBackslash(leaf)
 	}
 	return hasSplitTailHeader(leaf, redactedLeaf) || hasSplitTailURL(leaf, redactedLeaf) || hasSplitTailWordSecret(leaf)
 }
