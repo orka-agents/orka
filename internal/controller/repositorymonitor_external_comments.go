@@ -816,7 +816,8 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewContextThreads
 		isBotActor := strings.EqualFold(strings.TrimSpace(root.AuthorType), "Bot")
 		allowed, err := r.repositoryMonitorReviewContextThreadAuthorAllowed(ctx, monitor, baseURL, owner, repository, token, author, isBotActor, externalEnabled, permCache)
 		if err != nil {
-			return nil, err
+			log.FromContext(ctx).Info("skipping review thread whose author could not be checked", "pr", prNumber, "thread", raw.ID, "error", err.Error())
+			continue
 		}
 		if !allowed {
 			continue
@@ -849,7 +850,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewContextThreadAuthor
 		return allowed, err
 	}
 	key := strings.ToLower(strings.TrimSpace(login))
-	if key == "" {
+	if key == "" || isBotActor {
 		return false, nil
 	}
 	if cached, ok := cache[key]; ok {

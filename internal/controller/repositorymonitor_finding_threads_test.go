@@ -610,6 +610,9 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 				if repairable, err := r.repositoryMonitorReviewFindingsRepairable(context.Background(), monCopy, pr, item, true); err != nil || repairable {
 					t.Fatalf("repositoryMonitorReviewFindingsRepairable() = %t, %v, want false without an error", repairable, err)
 				}
+				if plan, err := r.planRepositoryMonitorReview(context.Background(), monCopy, "orka-agents", "orka", "", pr, nil); err != nil || plan.Mode != repositoryMonitorReviewModeFull {
+					t.Fatalf("planRepositoryMonitorReview() after import = %+v, %v, want a full review", plan, err)
+				}
 			}
 		})
 	}
@@ -720,5 +723,17 @@ func TestRepositoryMonitorFetchReviewContextThreadsAuthorFilterAndCaps(t *testin
 	}
 	if len(threadsOn) != 2 || threadsOn[0].ThreadID != "T-writer" || threadsOn[1].ThreadID != "T-bot" {
 		t.Fatalf("threadsOn = %+v, want T-writer and T-bot", threadsOn)
+	}
+}
+
+func TestRepositoryMonitorReviewPromptKeepsAlreadyRaisedDefectsReported(t *testing.T) {
+	t.Parallel()
+	monitor, _ := repositoryMonitorInventoryTestObjects("prompt-already-raised")
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", repositoryMonitorPullRequest{Number: 1, HeadSHA: "head"}, repositoryMonitorReviewContext{}, repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull})
+	if !strings.Contains(prompt, "Still report every defect you find, including one an unresolved thread already raises.") {
+		t.Fatal("review prompt must tell the reviewer to keep reporting already raised defects")
+	}
+	if strings.Contains(prompt, "Do not repeat defects already raised") {
+		t.Fatal("review prompt must not tell the reviewer to omit already raised defects")
 	}
 }

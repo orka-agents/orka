@@ -57,6 +57,9 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || base == nil {
 		return full, err
 	}
+	if strings.TrimSpace(base.TaskName) == "" {
+		return full, nil
+	}
 	ledger, err := repositoryMonitorLedgerFromRecord(base)
 	if err != nil {
 		return full, nil //nolint:nilerr // A corrupt earlier record only costs a full review.
