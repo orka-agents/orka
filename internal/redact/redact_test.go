@@ -301,6 +301,24 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	if pnGot != pnWant {
 		t.Fatalf("JSONDocument(PEM + natural language) = %s, want %s", pnGot, pnWant)
 	}
+	pemInlineToken := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nthe token is ","violet-meadow-copper-kettle","tail"]}`
+	pitGot, pitOK := JSONDocument(pemInlineToken, SensitiveText)
+	if !pitOK || strings.Contains(pitGot, body) || strings.Contains(pitGot, "violet-meadow-copper-kettle") {
+		t.Fatalf("JSONDocument(PEM+prefix in one leaf, token in next) = %s, %t, want both redacted", pitGot, pitOK)
+	}
+	pitWant := `{"lines":["kept","[REDACTED]","[REDACTED]","tail"]}`
+	if pitGot != pitWant {
+		t.Fatalf("JSONDocument(PEM+prefix in one leaf, token in next) = %s, want %s", pitGot, pitWant)
+	}
+	quotedOverPEM := `{"lines":["kept","password = \"-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","violet-meadow-copper-kettle\"","tail"]}`
+	qopGot, qopOK := JSONDocument(quotedOverPEM, SensitiveText)
+	if !qopOK || strings.Contains(qopGot, body) || strings.Contains(qopGot, "violet-meadow-copper-kettle") {
+		t.Fatalf("JSONDocument(quoted assignment spanning PEM leaves) = %s, %t, want all secret leaves redacted", qopGot, qopOK)
+	}
+	qopWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","[REDACTED]","tail"]}`
+	if qopGot != qopWant {
+		t.Fatalf("JSONDocument(quoted assignment spanning PEM leaves) = %s, want %s", qopGot, qopWant)
+	}
 	multilineCmd := `{"command":"export PASSWORD=\"first\nviolet-meadow-copper-kettle\n\""}`
 	mcGot, mcOK := JSONDocument(multilineCmd, SensitiveText)
 	if !mcOK || strings.Contains(mcGot, "violet-meadow-copper-kettle") || !json.Valid([]byte(mcGot)) {
