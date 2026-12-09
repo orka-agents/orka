@@ -80,6 +80,8 @@ type RepositoryMonitorReconciler struct {
 	ResultStore               store.ResultStore
 	ArtifactStore             store.ArtifactStore
 	DurableControlStore       store.DurableControlStore
+	SessionDeleter            repositoryMonitorSessionDeleter
+	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
@@ -499,6 +501,9 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor issue task")
 		return ctrl.Result{}, err
+	}
+	if err := r.sweepIssuePublicationSessions(ctx, monitor); err != nil {
+		logger.Error(err, "failed to list repository monitor publication Sessions for cleanup")
 	}
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
