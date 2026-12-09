@@ -9695,12 +9695,25 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 		t.Fatalf("third ingestOwnedTasks() error = %v", err)
 	}
 	scanKey := client.ObjectKeyFromObject(scan)
-	seen := reconciler.validationRejectionLog().byScan[scanKey]
-	if _, stillTracked := seen[task1.UID]; stillTracked {
+	entry := reconciler.validationRejectionLog().byScan[scanKey]
+	if entry == nil {
+		t.Fatalf("expected scan entry to remain tracked for task2")
+	}
+	if _, stillTracked := entry.seen[task1.UID]; stillTracked {
 		t.Fatalf("deleted task1 UID remained tracked after ingestOwnedTasks")
 	}
-	if _, tracked := seen[task2.UID]; !tracked {
+	if _, tracked := entry.seen[task2.UID]; !tracked {
 		t.Fatalf("live task2 UID was unexpectedly evicted")
+	}
+
+	for i := 0; i < maxReportedValidationRejectionsPerScan+10; i++ {
+		reconciler.validationRejectionLog().markReported(scanKey, types.UID(fmt.Sprintf("val-cap-%d", i)))
+	}
+	if got := len(reconciler.validationRejectionLog().byScan[scanKey].seen); got > maxReportedValidationRejectionsPerScan {
+		t.Fatalf("tracked UIDs for scan = %d, want <= %d", got, maxReportedValidationRejectionsPerScan)
+	}
+	if got := rejectedValidationLogReason(`unsupported validation.git_history_check.verdict "secret-verdict"`); got != "invalid_git_history_check" {
+		t.Fatalf("rejectedValidationLogReason(unsupported git_history_check.verdict) = %q, want invalid_git_history_check", got)
 	}
 
 	if err := cl.Delete(ctx, scan); err != nil {

@@ -129,9 +129,20 @@ type RepositoryScanReconciler struct {
 	GitHubAPIBaseURL              string
 }
 
+const (
+	maxReportedValidationRejectionsPerScan = 256
+	maxReportedValidationRejectionScans    = 256
+)
+
+type reportedValidationRejectionEntry struct {
+	seen  map[types.UID]struct{}
+	order []types.UID
+}
+
 type reportedValidationRejectionLog struct {
-	mu     sync.Mutex
-	byScan map[types.NamespacedName]map[types.UID]struct{}
+	mu        sync.Mutex
+	byScan    map[types.NamespacedName]*reportedValidationRejectionEntry
+	scanOrder []types.NamespacedName
 }
 
 func (l *reportedValidationRejectionLog) markReported(scanKey types.NamespacedName, uid types.UID) bool {
@@ -141,34 +152,60 @@ func (l *reportedValidationRejectionLog) markReported(scanKey types.NamespacedNa
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byScan == nil {
-		l.byScan = make(map[types.NamespacedName]map[types.UID]struct{})
+		l.byScan = make(map[types.NamespacedName]*reportedValidationRejectionEntry)
 	}
-	seen := l.byScan[scanKey]
-	if seen == nil {
-		seen = make(map[types.UID]struct{})
-		l.byScan[scanKey] = seen
+	entry := l.byScan[scanKey]
+	if entry == nil {
+		for len(l.byScan) >= maxReportedValidationRejectionScans && len(l.scanOrder) > 0 {
+			oldest := l.scanOrder[0]
+			l.scanOrder = l.scanOrder[1:]
+			delete(l.byScan, oldest)
+		}
+		entry = &reportedValidationRejectionEntry{seen: make(map[types.UID]struct{})}
+		l.byScan[scanKey] = entry
+		l.scanOrder = append(l.scanOrder, scanKey)
 	}
-	if _, exists := seen[uid]; exists {
+	if _, exists := entry.seen[uid]; exists {
 		return false
 	}
-	seen[uid] = struct{}{}
+	for len(entry.seen) >= maxReportedValidationRejectionsPerScan && len(entry.order) > 0 {
+		oldest := entry.order[0]
+		entry.order = entry.order[1:]
+		delete(entry.seen, oldest)
+	}
+	entry.seen[uid] = struct{}{}
+	entry.order = append(entry.order, uid)
 	return true
 }
 
 func (l *reportedValidationRejectionLog) retainScanTasks(scanKey types.NamespacedName, live map[types.UID]struct{}) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	seen := l.byScan[scanKey]
-	if len(seen) == 0 {
+	entry := l.byScan[scanKey]
+	if entry == nil || len(entry.seen) == 0 {
 		return
 	}
-	for uid := range seen {
-		if _, ok := live[uid]; !ok {
-			delete(seen, uid)
+	kept := entry.order[:0]
+	for _, uid := range entry.order {
+		if _, ok := live[uid]; ok {
+			kept = append(kept, uid)
+		} else {
+			delete(entry.seen, uid)
 		}
 	}
-	if len(seen) == 0 {
+	entry.order = kept
+	if len(entry.seen) == 0 {
 		delete(l.byScan, scanKey)
+		l.removeScanFromOrderLocked(scanKey)
+	}
+}
+
+func (l *reportedValidationRejectionLog) removeScanFromOrderLocked(scanKey types.NamespacedName) {
+	for i, existing := range l.scanOrder {
+		if existing == scanKey {
+			l.scanOrder = append(l.scanOrder[:i], l.scanOrder[i+1:]...)
+			return
+		}
 	}
 }
 
@@ -5989,7 +6026,8 @@ func rejectedValidationLogReason(problem string) string {
 		return "invalid_poc"
 	case strings.HasPrefix(trimmed, "validation.attack_trace"):
 		return "invalid_attack_trace"
-	case strings.HasPrefix(trimmed, "validation.git_history_check"):
+	case strings.HasPrefix(trimmed, "validation.git_history_check"),
+		strings.HasPrefix(trimmed, "unsupported validation.git_history_check"):
 		return "invalid_git_history_check"
 	case strings.HasPrefix(trimmed, "validation.evidence"):
 		return "invalid_evidence"
