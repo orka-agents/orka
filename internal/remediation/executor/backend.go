@@ -125,9 +125,12 @@ func (b *Backend) Start(ctx context.Context, request contract.ExecutionRequest, 
 	created := false
 	if apierrors.IsNotFound(err) {
 		marker := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: expected.Name + "-intent", Namespace: expected.Namespace,
-			OwnerReferences: expected.OwnerReferences}, Data: map[string]string{"inputDigest": digest}}
+			OwnerReferences: expected.OwnerReferences}, Data: map[string]string{markerInputDigestKey: digest}}
 		if err := b.client.Create(ctx, marker); err != nil {
-			return nil, safeError(contract.ErrConflict, err)
+			if apierrors.IsAlreadyExists(err) {
+				return nil, safeError(contract.ErrConflict, err)
+			}
+			return nil, safeError(contract.ErrUnavailable, err)
 		}
 		if err := b.client.Create(ctx, expected); err != nil {
 			return nil, safeError(contract.ErrUnavailable, err)
@@ -135,9 +138,9 @@ func (b *Backend) Start(ctx context.Context, request contract.ExecutionRequest, 
 		if expected.UID == "" || marker.UID == "" {
 			return nil, contract.ErrConflict
 		}
-		marker.Data["taskUID"] = string(expected.UID)
+		marker.Data[markerTaskUIDKey] = string(expected.UID)
 		marker.Immutable = new(true)
-		if err := b.client.Update(ctx, marker); err != nil {
+		if err := b.sealIntentMarker(ctx, marker, string(expected.UID), digest); err != nil {
 			return nil, safeError(contract.ErrUnavailable, err)
 		}
 		if err := b.reader.Get(ctx, client.ObjectKeyFromObject(expected), task); err != nil {
@@ -163,6 +166,28 @@ func (b *Backend) Start(ctx context.Context, request contract.ExecutionRequest, 
 	return b.await(ctx, input, receipt)
 }
 
+func (b *Backend) sealIntentMarker(ctx context.Context, marker *corev1.ConfigMap, taskUID, digest string) error {
+	if err := b.client.Update(ctx, marker); err == nil {
+		return nil
+	}
+	latest := &corev1.ConfigMap{}
+	if err := b.reader.Get(ctx, client.ObjectKeyFromObject(marker), latest); err != nil {
+		return err
+	}
+	if latest.UID != marker.UID || latest.Data[markerInputDigestKey] != digest {
+		return contract.ErrConflict
+	}
+	if latest.Immutable != nil && *latest.Immutable && latest.Data[markerTaskUIDKey] == taskUID {
+		return nil
+	}
+	if latest.Immutable != nil && *latest.Immutable {
+		return contract.ErrConflict
+	}
+	latest.Data[markerTaskUIDKey] = taskUID
+	latest.Immutable = new(true)
+	return b.client.Update(ctx, latest)
+}
+
 func (b *Backend) Recover(ctx context.Context, request contract.ExecutionRequest) (contract.ExecutionRecovery, error) {
 	input, digest, err := b.requestInput(request)
 	if err != nil {
@@ -171,15 +196,55 @@ func (b *Backend) Recover(ctx context.Context, request contract.ExecutionRequest
 	expected := b.preparationTask(input, digest)
 	marker := &corev1.ConfigMap{}
 	if err := b.reader.Get(ctx, client.ObjectKey{Namespace: expected.Namespace, Name: expected.Name + "-intent"}, marker); err != nil {
-		if apierrors.IsNotFound(err) {
-			return contract.ExecutionRecovery{}, contract.ErrNotFound
+		if !apierrors.IsNotFound(err) {
+			return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, err)
 		}
-		return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, err)
+		existing := &corev1alpha1.Task{}
+		taskErr := b.reader.Get(ctx, client.ObjectKeyFromObject(expected), existing)
+		if taskErr == nil {
+			return contract.ExecutionRecovery{}, contract.ErrConflict
+		}
+		if !apierrors.IsNotFound(taskErr) {
+			return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, taskErr)
+		}
+		settledMarker := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: expected.Name + "-intent", Namespace: expected.Namespace, OwnerReferences: expected.OwnerReferences},
+			Immutable:  new(true),
+			Data:       map[string]string{markerInputDigestKey: digest, markerSettledKey: preparationMarkerSet},
+		}
+		if createErr := b.client.Create(ctx, settledMarker); createErr != nil {
+			if apierrors.IsAlreadyExists(createErr) {
+				return b.Recover(ctx, request)
+			}
+			return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, createErr)
+		}
+		return contract.ExecutionRecovery{Settled: true}, nil
 	}
-	uid := marker.Data["taskUID"]
-	if marker.UID == "" || !marker.DeletionTimestamp.IsZero() || marker.Immutable == nil || !*marker.Immutable ||
-		uid == "" || len(marker.Data) != 2 || len(marker.BinaryData) != 0 ||
-		marker.Data["inputDigest"] != digest || !reflect.DeepEqual(marker.OwnerReferences, expected.OwnerReferences) {
+	if marker.UID == "" || !marker.DeletionTimestamp.IsZero() || len(marker.BinaryData) != 0 ||
+		marker.Data[markerInputDigestKey] != digest || !reflect.DeepEqual(marker.OwnerReferences, expected.OwnerReferences) {
+		return contract.ExecutionRecovery{}, contract.ErrConflict
+	}
+	if marker.Immutable != nil && *marker.Immutable && len(marker.Data) == 2 && marker.Data[markerSettledKey] == preparationMarkerSet {
+		return contract.ExecutionRecovery{Settled: true}, nil
+	}
+	if (marker.Immutable == nil || !*marker.Immutable) && len(marker.Data) == 1 {
+		existing := &corev1alpha1.Task{}
+		err := b.reader.Get(ctx, client.ObjectKeyFromObject(expected), existing)
+		if err == nil {
+			return contract.ExecutionRecovery{}, contract.ErrConflict
+		}
+		if !apierrors.IsNotFound(err) {
+			return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, err)
+		}
+		marker.Data[markerSettledKey] = preparationMarkerSet
+		marker.Immutable = new(true)
+		if err := b.client.Update(ctx, marker); err != nil {
+			return contract.ExecutionRecovery{}, safeError(contract.ErrUnavailable, err)
+		}
+		return contract.ExecutionRecovery{Settled: true}, nil
+	}
+	uid := marker.Data[markerTaskUIDKey]
+	if marker.Immutable == nil || !*marker.Immutable || uid == "" || len(marker.Data) != 2 {
 		return contract.ExecutionRecovery{}, contract.ErrConflict
 	}
 	return contract.ExecutionRecovery{Receipt: &contract.ExecutionReceipt{

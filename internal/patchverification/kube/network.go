@@ -26,24 +26,27 @@ func validationNetworkPolicy(task *corev1alpha1.Task, jobName string) *networkin
 		}}
 }
 
+func (s *Service) verifyExistingNetworkPolicy(ctx context.Context, task *corev1alpha1.Task, jobName string) error {
+	expected := validationNetworkPolicy(task, jobName)
+	stored := &networkingv1.NetworkPolicy{}
+	if err := s.reader.Get(ctx, client.ObjectKeyFromObject(expected), stored); err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(stored, task) || !reflect.DeepEqual(stored.Spec, expected.Spec) {
+		return fmt.Errorf("validation NetworkPolicy identity or deny-all specification changed")
+	}
+	return nil
+}
+
 func (s *Service) ensureNetworkPolicy(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) error {
 	policy := validationNetworkPolicy(task, job.Name)
 	if err := s.OwnObject(task, policy); err != nil {
 		return err
 	}
-	if err := s.client.Create(ctx, policy); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		stored := &networkingv1.NetworkPolicy{}
-		if err := s.reader.Get(ctx, client.ObjectKeyFromObject(policy), stored); err != nil {
-			return err
-		}
-		if !metav1.IsControlledBy(stored, task) || !reflect.DeepEqual(stored.Spec, policy.Spec) {
-			return fmt.Errorf("validation NetworkPolicy identity or deny-all specification changed")
-		}
+	if err := s.client.Create(ctx, policy); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
 	}
-	return nil
+	return s.verifyExistingNetworkPolicy(ctx, task, job.Name)
 }
 
 func (s *Service) checkCanary(ctx context.Context) error {

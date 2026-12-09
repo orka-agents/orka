@@ -39,9 +39,14 @@ func (b *Backend) observePreparation(ctx context.Context, input pv.PreparationIn
 		}
 		return nil, false, nil
 	}
-	pod := &pods.Items[0]
-	if pod.UID == "" || !metav1.IsControlledBy(pod, job) ||
-		!pvkube.PodExecutionMatches(job.Spec.Template.Spec, pod.Spec) || !pod.DeletionTimestamp.IsZero() {
+	return b.observePreparationPod(ctx, input, task, job, &pods.Items[0], prepWait)
+}
+
+func (b *Backend) observePreparationPod(
+	ctx context.Context, input pv.PreparationInput, task *corev1alpha1.Task,
+	job *batchv1.Job, pod *corev1.Pod, prepWait time.Duration,
+) (*pv.PreparationReport, bool, error) {
+	if !validPreparationPodSpec(job, pod) {
 		return nil, false, contract.ErrConflict
 	}
 	if len(pod.Status.ContainerStatuses) != 1 || pod.Status.ContainerStatuses[0].State.Terminated == nil {
@@ -67,11 +72,15 @@ func (b *Backend) observePreparation(ctx context.Context, input pv.PreparationIn
 		return nil, false, safeError(contract.ErrUnavailable, err)
 	}
 	if current.UID != pod.UID || !reflect.DeepEqual(current.Status.ContainerStatuses, pod.Status.ContainerStatuses) ||
-		!metav1.IsControlledBy(current, job) || !current.DeletionTimestamp.IsZero() ||
-		!pvkube.PodExecutionMatches(job.Spec.Template.Spec, current.Spec) {
+		!validPreparationPodSpec(job, current) {
 		return nil, false, contract.ErrConflict
 	}
 	return &report, true, nil
+}
+
+func validPreparationPodSpec(job *batchv1.Job, pod *corev1.Pod) bool {
+	return pod.UID != "" && metav1.IsControlledBy(pod, job) &&
+		pvkube.PodExecutionMatches(job.Spec.Template.Spec, pod.Spec) && pod.DeletionTimestamp.IsZero()
 }
 
 func (b *Backend) boundPreparationJob(ctx context.Context, input pv.PreparationInput, task *corev1alpha1.Task) (*batchv1.Job, error) {

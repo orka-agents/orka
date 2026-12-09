@@ -95,3 +95,28 @@ func TestRecoverRejectsChangedRequestAndReplacedTask(t *testing.T) {
 		client.ObjectKey{Namespace: task.Namespace, Name: task.Name + "-intent"}, marker))
 	require.Equal(t, recovered.Receipt.TaskUID, marker.Data["taskUID"])
 }
+
+func TestRecoverSettlesUnacknowledgedFailedTaskCreation(t *testing.T) {
+	f := newFixture(t, true)
+	f.backend.client = interceptor.NewClient(f.backend.client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, options ...client.CreateOption) error {
+			if _, task := object.(*corev1alpha1.Task); task {
+				return errors.New("synthetic API outage before Task persistence")
+			}
+			return c.Create(ctx, object, options...)
+		},
+	})
+	_, err := f.backend.Start(t.Context(), f.request, func(contract.ExecutionReceipt) error {
+		t.Fatal("failed Task creation cannot accept receipt")
+		return nil
+	})
+	require.Error(t, err)
+	recovered, err := f.backend.Recover(t.Context(), f.request)
+	require.NoError(t, err)
+	require.True(t, recovered.Settled)
+	require.Nil(t, recovered.Receipt)
+	again, err := f.backend.Recover(t.Context(), f.request)
+	require.NoError(t, err)
+	require.True(t, again.Settled)
+	require.Nil(t, again.Receipt)
+}

@@ -447,15 +447,26 @@ func (s *Service) resumePlannedSideJob(ctx context.Context, submission *pv.Kuber
 			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "accepted validation Job admission cannot be replayed")
 		}
 	}
+	gateLabels := map[string]string{validationRequestLabel: submission.RequestID, validationJobLabel: job.Name}
 	gate := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-gate", Namespace: job.Namespace},
-		Data:       map[string]string{"ready": "false"},
+		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-gate", Namespace: job.Namespace, Labels: gateLabels},
+		Data:       map[string]string{sideGateKey: sideGatePending},
 	}
 	if err := s.OwnObject(task, gate); err != nil {
 		return err
 	}
 	if err := s.client.Create(ctx, gate); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
+	}
+	currentGate := &corev1.ConfigMap{}
+	if err := s.reader.Get(ctx, client.ObjectKeyFromObject(gate), currentGate); err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(currentGate, task) || !labelsMatch(gateLabels, currentGate.Labels) {
+		return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "side network gate is not controlled by validation Task")
+	}
+	if currentGate.Data[sideGateKey] != sideGatePending {
+		return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "side network gate was released before validation Job creation")
 	}
 	if err := s.client.Create(ctx, job); err != nil {
 		if permanentAPIError(err) {
@@ -469,26 +480,72 @@ func (s *Service) resumePlannedSideJob(ctx context.Context, submission *pv.Kuber
 	return s.store.MarkKubernetesValidationDispatchCreated(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, string(job.UID))
 }
 
-func (s *Service) releaseSideNetworkGate(ctx context.Context, task *corev1alpha1.Task, jobName string) error {
+const (
+	sideGateKey     = "ready"
+	sideGatePending = "false"
+	sideGateReady   = "true"
+)
+
+func (s *Service) validateSideNetworkGate(submission *pv.KubernetesSubmission, task *corev1alpha1.Task, jobName string, gate *corev1.ConfigMap) bool {
+	if gate == nil || !metav1.IsControlledBy(gate, task) ||
+		!labelsMatch(map[string]string{validationRequestLabel: submission.RequestID, validationJobLabel: jobName}, gate.Labels) {
+		return false
+	}
+	state := gate.Data[sideGateKey]
+	return state == sideGatePending || state == sideGateReady
+}
+
+func (s *Service) releaseSideNetworkGate(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task, jobName string) error {
 	gate := &corev1.ConfigMap{}
 	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: jobName + "-gate"}, gate); err != nil {
 		return err
 	}
-	if !metav1.IsControlledBy(gate, task) {
+	if !s.validateSideNetworkGate(submission, task, jobName, gate) {
 		return fmt.Errorf("side network gate is not controlled by validation Task")
 	}
-	if gate.Data["ready"] == "true" {
+	if gate.Data[sideGateKey] == sideGateReady {
 		return nil
 	}
 	base := gate.DeepCopy()
 	if gate.Data == nil {
 		gate.Data = make(map[string]string, 1)
 	}
-	gate.Data["ready"] = "true"
+	gate.Data[sideGateKey] = sideGateReady
 	return s.client.Patch(ctx, gate, client.MergeFrom(base))
 }
 
-func (s *Service) reconcileSideCheckoutGate(ctx context.Context, task *corev1alpha1.Task, expected *batchv1.Job, pod *corev1.Pod) (string, error) {
+func sideValidationContainerStarted(pod *corev1.Pod) bool {
+	for _, st := range pod.Status.ContainerStatuses {
+		if st.Name == validationContainerName && (st.State.Running != nil || st.State.Terminated != nil) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) reconcileSideCheckoutGate(ctx context.Context, submission *pv.KubernetesSubmission, task *corev1alpha1.Task, expected *batchv1.Job, pod *corev1.Pod) (string, error) {
+	gate := &corev1.ConfigMap{}
+	if err := s.reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: expected.Name + "-gate"}, gate); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "side network gate disappeared during execution", nil
+		}
+		return "", err
+	}
+	if !s.validateSideNetworkGate(submission, task, expected.Name, gate) {
+		return "side network gate identity or state is invalid", nil
+	}
+	if gate.Data[sideGateKey] == sideGateReady || sideValidationContainerStarted(pod) {
+		if err := s.verifyExistingNetworkPolicy(ctx, task, expected.Name); err != nil {
+			if apierrors.IsNotFound(err) {
+				return "validation NetworkPolicy disappeared after network gate release", nil
+			}
+			if !IsTransientError(err) {
+				return "validation NetworkPolicy identity or deny-all specification changed", nil
+			}
+			return "", err
+		}
+		return "", nil
+	}
 	for _, initStatus := range pod.Status.InitContainerStatuses {
 		if initStatus.Name == checkoutContainerName && initStatus.State.Terminated != nil {
 			if initStatus.State.Terminated.ExitCode != 0 {
@@ -500,7 +557,7 @@ func (s *Service) reconcileSideCheckoutGate(ctx context.Context, task *corev1alp
 				}
 				return "", err
 			}
-			if err := s.releaseSideNetworkGate(ctx, task, expected.Name); err != nil {
+			if err := s.releaseSideNetworkGate(ctx, submission, task, expected.Name); err != nil {
 				return "", err
 			}
 		}
@@ -545,7 +602,7 @@ func (s *Service) observeSideJob(ctx context.Context, submission *pv.KubernetesS
 		!podExecutionMatches(expected.Spec.Template.Spec, pod.Spec) {
 		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, pv.SideDispatchCheckID, "Pod identity or security spec changed")
 	}
-	if failureReason, gateErr := s.reconcileSideCheckoutGate(ctx, task, expected, pod); gateErr != nil || failureReason != "" {
+	if failureReason, gateErr := s.reconcileSideCheckoutGate(ctx, submission, task, expected, pod); gateErr != nil || failureReason != "" {
 		if gateErr != nil {
 			return ctrl.Result{}, gateErr
 		}

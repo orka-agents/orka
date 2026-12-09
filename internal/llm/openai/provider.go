@@ -88,21 +88,23 @@ type Provider struct {
 	sendPromptCacheKey                  bool
 }
 
-func NewProvider(config llm.ProviderConfig) (*Provider, error) {
+func validateProviderConfig(config llm.ProviderConfig) error {
 	switch {
 	case config.Relay != nil:
 		if config.ProviderType != providerTypeAzureOpenAI || config.APIKey != "" || config.BearerToken != nil {
-			return nil, llm.ErrBearerTokenUnsupported
+			return llm.ErrBearerTokenUnsupported
 		}
 	case config.BearerToken != nil:
 		if config.ProviderType != providerTypeAzureOpenAI || config.APIKey != "" {
-			return nil, llm.ErrBearerTokenUnsupported
+			return llm.ErrBearerTokenUnsupported
 		}
 	case config.APIKey == "":
-		return nil, llm.ErrAPIKeyRequired
+		return llm.ErrAPIKeyRequired
 	}
+	return nil
+}
 
-	httpClient := llm.SharedHTTPClient()
+func providerHTTPClient(config llm.ProviderConfig) (*http.Client, error) {
 	baseTransport := config.HTTPTransport
 	if config.HTTPClient != nil && config.HTTPClient.Transport != nil {
 		baseTransport = config.HTTPClient.Transport
@@ -116,7 +118,7 @@ func NewProvider(config llm.ProviderConfig) (*Provider, error) {
 		if config.HTTPClient != nil && config.HTTPClient.Timeout > 0 {
 			relayClient.Timeout = config.HTTPClient.Timeout
 		}
-		httpClient = relayClient
+		return relayClient, nil
 	case config.BearerToken != nil:
 		bearerClient, err := llm.NewBearerHTTPClientWithTransport(config.BaseURL, config.BearerToken, baseTransport)
 		if err != nil {
@@ -130,11 +132,23 @@ func NewProvider(config llm.ProviderConfig) (*Provider, error) {
 				bearerClient.CheckRedirect = config.HTTPClient.CheckRedirect
 			}
 		}
-		httpClient = bearerClient
+		return bearerClient, nil
 	case config.HTTPClient != nil:
-		httpClient = config.HTTPClient
+		return config.HTTPClient, nil
 	case config.HTTPTransport != nil:
-		httpClient = &http.Client{Transport: config.HTTPTransport}
+		return &http.Client{Transport: config.HTTPTransport}, nil
+	default:
+		return llm.SharedHTTPClient(), nil
+	}
+}
+
+func NewProvider(config llm.ProviderConfig) (*Provider, error) {
+	if err := validateProviderConfig(config); err != nil {
+		return nil, err
+	}
+	httpClient, err := providerHTTPClient(config)
+	if err != nil {
+		return nil, err
 	}
 	opts := []option.RequestOption{
 		option.WithMiddleware(llm.UsageHTTPMiddleware),

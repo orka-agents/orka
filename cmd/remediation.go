@@ -91,6 +91,7 @@ func setupRemediation(
 		Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: options.Namespace,
 		AgentName: options.AgentName, AIWorkerImage: options.AIWorkerImage,
 		Results: storage, Backend: backend, Source: source.Client{},
+		BoundedExecution: true,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("configure remediation coordinator: %w", err)

@@ -13,6 +13,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+const (
+	markerInputDigestKey = "inputDigest"
+	markerTaskUIDKey     = "taskUID"
+	markerSettledKey     = "settled"
+)
+
 func (b *Backend) rejectCancellationFence(ctx context.Context, namespace, name string) error {
 	fence := &corev1.ConfigMap{}
 	err := b.reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: pv.PreparationCancellationFenceName(name)}, fence)
@@ -28,7 +34,7 @@ func (b *Backend) rejectCancellationFence(ctx context.Context, namespace, name s
 func (b *Backend) ensureCancellationFence(ctx context.Context, receipt contract.ExecutionReceipt) error {
 	expected := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Name: pv.PreparationCancellationFenceName(receipt.TaskName), Namespace: receipt.Namespace},
-		Immutable: new(true), Data: map[string]string{"taskUID": receipt.TaskUID, "inputDigest": receipt.InputDigest}}
+		Immutable: new(true), Data: map[string]string{markerTaskUIDKey: receipt.TaskUID, markerInputDigestKey: receipt.InputDigest}}
 	current := &corev1.ConfigMap{}
 	err := b.reader.Get(ctx, client.ObjectKeyFromObject(expected), current)
 	if apierrors.IsNotFound(err) {

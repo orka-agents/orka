@@ -196,4 +196,13 @@ func TestFullCheckoutSideJobRunsOneJobPerSideWithNetworkCutoffGate(t *testing.T)
 	}
 	origReport := makeSideReport(pv.Original, loaded.OriginalTaskUID, string(origPod.UID), manifest.Sources.Original.Tree)
 	require.Len(t, origReport.CheckEvidence, 3)
+
+	require.NoError(t, ctrlClient.Delete(t.Context(), netpol))
+	require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+	dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), loaded.RunID, pv.Original, pv.SideDispatchCheckID)
+	require.NoError(t, err)
+	require.Equal(t, pv.DispatchFailed, dispatch.State)
+	require.Contains(t, dispatch.Failure, "NetworkPolicy disappeared")
+	err = ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName}, &networkingv1.NetworkPolicy{})
+	require.True(t, apierrors.IsNotFound(err))
 }

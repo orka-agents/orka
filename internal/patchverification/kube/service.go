@@ -317,11 +317,21 @@ func (s *Service) ReconcileValidationTask(ctx context.Context, task *corev1alpha
 		return ctrl.Result{}, false, nil
 	}
 	submission, err := s.store.GetKubernetesValidationSubmissionByTask(ctx, task.Namespace, task.Name)
-	if errors.Is(err, pv.ErrRunNotFound) && !reserved {
+	if errors.Is(err, pv.ErrRunNotFound) {
+		if reserved {
+			return ctrl.Result{}, true, fmt.Errorf("validation Task has no durably bound submission")
+		}
 		return ctrl.Result{}, false, nil
 	}
 	if err != nil {
 		return ctrl.Result{}, true, err
+	}
+	expectedUID := submission.OriginalTaskUID
+	if task.Name == submission.PatchedTaskName {
+		expectedUID = submission.PatchedTaskUID
+	}
+	if expectedUID != "" && string(task.UID) != expectedUID {
+		return ctrl.Result{}, true, fmt.Errorf("validation Task UID does not match bound submission")
 	}
 	if !task.DeletionTimestamp.IsZero() && submission.State != pv.SubmissionTerminal {
 		err = s.store.RequestKubernetesValidationCancellation(ctx, task.Namespace, submission.RequestID)

@@ -159,10 +159,6 @@ func sourceExtractArchiveBounds(ctx context.Context, content []byte, directory s
 	return sourceSealDirectories(directory)
 }
 
-func sourceValidateArchiveHeader(header *tar.Header) error {
-	return sourceValidateArchiveHeaderLimit(header, sourceMaxArchiveBytes)
-}
-
 func sourceValidateArchiveHeaderLimit(header *tar.Header, contentLimit int) error {
 	if header.Linkname != "" || header.Size < 0 || header.Size > int64(contentLimit) {
 		return errSourceIntegrity
