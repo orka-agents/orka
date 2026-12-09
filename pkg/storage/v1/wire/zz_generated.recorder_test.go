@@ -159,6 +159,20 @@ var wireMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"BindPatchProposalPublicationEvidence",
+	"CreateDroppedFinding",
+	"CreatePatchProposal",
+	"GetFinding",
+	"GetFindingCounts",
+	"ListDroppedFindings",
+	"ListFindings",
+	"ListPatchProposals",
+	"MarkFindingDuplicate",
+	"ResolveFindingIfCurrent",
+	"UpdateFindingState",
+	"UpdatePatchProposal",
+	"UpsertFinding",
+	"UpsertObservedFinding",
 	"CompleteScanRunCancellation",
 	"CompleteScanTaskIngestion",
 	"CreateScanRun",
@@ -225,35 +239,41 @@ var wireMethods = []string{
 // wireWriteBacks lists, for each method that writes back into a record
 // argument, the positions of those arguments after the context.
 var wireWriteBacks = map[string][]int{
-	"CreateGatewayDelivery":       {1},
-	"SendMessage":                 {1},
-	"CreateActionRecord":          {1},
-	"CreateCommandEvent":          {1},
-	"CreateGitHubMutationRecord":  {1},
-	"CreateImplementationJob":     {1},
-	"CreateMonitorEvent":          {1},
-	"CreateMonitorRun":            {1},
-	"CreateRepairJob":             {1},
-	"CreateReviewPublishRecord":   {1},
-	"CreateReviewRecord":          {1},
-	"CreateWorkAction":            {1},
-	"UpdateActionRecord":          {1},
-	"UpdateCommandEvent":          {1},
-	"UpdateGitHubMutationRecord":  {1},
-	"UpdateImplementationJob":     {1},
-	"UpdateMonitorRun":            {1},
-	"UpdateRepairJob":             {1},
-	"UpdateReviewPublishRecord":   {1},
-	"UpdateWorkAction":            {1},
-	"UpsertMonitorItem":           {1},
-	"UpsertRepositoryMonitor":     {1},
-	"CompleteScanRunCancellation": {1},
-	"CreateScanRun":               {1},
-	"RequestScanRunCancellation":  {1},
-	"SaveThreatModel":             {1},
-	"SaveThreatModelIfVersion":    {1},
-	"UpdateScanRun":               {1},
-	"UpsertReviewSlice":           {1},
+	"CreateGatewayDelivery":                {1},
+	"SendMessage":                          {1},
+	"CreateActionRecord":                   {1},
+	"CreateCommandEvent":                   {1},
+	"CreateGitHubMutationRecord":           {1},
+	"CreateImplementationJob":              {1},
+	"CreateMonitorEvent":                   {1},
+	"CreateMonitorRun":                     {1},
+	"CreateRepairJob":                      {1},
+	"CreateReviewPublishRecord":            {1},
+	"CreateReviewRecord":                   {1},
+	"CreateWorkAction":                     {1},
+	"UpdateActionRecord":                   {1},
+	"UpdateCommandEvent":                   {1},
+	"UpdateGitHubMutationRecord":           {1},
+	"UpdateImplementationJob":              {1},
+	"UpdateMonitorRun":                     {1},
+	"UpdateRepairJob":                      {1},
+	"UpdateReviewPublishRecord":            {1},
+	"UpdateWorkAction":                     {1},
+	"UpsertMonitorItem":                    {1},
+	"UpsertRepositoryMonitor":              {1},
+	"BindPatchProposalPublicationEvidence": {1},
+	"CreateDroppedFinding":                 {1},
+	"CreatePatchProposal":                  {1},
+	"UpdatePatchProposal":                  {1},
+	"UpsertFinding":                        {1},
+	"UpsertObservedFinding":                {1},
+	"CompleteScanRunCancellation":          {1},
+	"CreateScanRun":                        {1},
+	"RequestScanRunCancellation":           {1},
+	"SaveThreatModel":                      {1},
+	"SaveThreatModelIfVersion":             {1},
+	"UpdateScanRun":                        {1},
+	"UpsertReviewSlice":                    {1},
 }
 
 func (p *recordingProvider) DeleteArtifacts(ctx context.Context, owner storagev1.ArtifactOwner) error {
@@ -1073,6 +1093,90 @@ func (p *recordingProvider) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (p *recordingProvider) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	results, err := p.called(ctx, "SaveResult", namespace, taskName, data)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) BindPatchProposalPublicationEvidence(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	results, err := p.called(ctx, "BindPatchProposalPublicationEvidence", proposal)
+	writeBackInto(p.writtenFor("BindPatchProposalPublicationEvidence"), 0, proposal)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreateDroppedFinding(ctx context.Context, dropped *storagev1.DroppedFinding) error {
+	results, err := p.called(ctx, "CreateDroppedFinding", dropped)
+	writeBackInto(p.writtenFor("CreateDroppedFinding"), 0, dropped)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) CreatePatchProposal(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	results, err := p.called(ctx, "CreatePatchProposal", proposal)
+	writeBackInto(p.writtenFor("CreatePatchProposal"), 0, proposal)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) GetFinding(ctx context.Context, namespace string, id string) (*storagev1.Finding, error) {
+	results, err := p.called(ctx, "GetFinding", namespace, id)
+	return resultAs[*storagev1.Finding](results, 0), err
+}
+
+func (p *recordingProvider) GetFindingCounts(ctx context.Context, namespace string, repositoryScan string) (storagev1.FindingCounts, error) {
+	results, err := p.called(ctx, "GetFindingCounts", namespace, repositoryScan)
+	return resultAs[storagev1.FindingCounts](results, 0), err
+}
+
+func (p *recordingProvider) ListDroppedFindings(ctx context.Context, filter storagev1.DroppedFindingFilter) ([]storagev1.DroppedFinding, string, error) {
+	results, err := p.called(ctx, "ListDroppedFindings", filter)
+	return resultAs[[]storagev1.DroppedFinding](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListFindings(ctx context.Context, filter storagev1.FindingFilter) ([]storagev1.Finding, string, error) {
+	results, err := p.called(ctx, "ListFindings", filter)
+	return resultAs[[]storagev1.Finding](results, 0), resultAs[string](results, 1), err
+}
+
+func (p *recordingProvider) ListPatchProposals(ctx context.Context, namespace string, findingID string) ([]storagev1.PatchProposal, error) {
+	results, err := p.called(ctx, "ListPatchProposals", namespace, findingID)
+	return resultAs[[]storagev1.PatchProposal](results, 0), err
+}
+
+func (p *recordingProvider) MarkFindingDuplicate(ctx context.Context, namespace string, id string, canonicalID string) error {
+	results, err := p.called(ctx, "MarkFindingDuplicate", namespace, id, canonicalID)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ResolveFindingIfCurrent(ctx context.Context, namespace string, id string, scanRunID string, prNumber int) (bool, error) {
+	results, err := p.called(ctx, "ResolveFindingIfCurrent", namespace, id, scanRunID, prNumber)
+	return resultAs[bool](results, 0), err
+}
+
+func (p *recordingProvider) UpdateFindingState(ctx context.Context, namespace string, id string, state string) error {
+	results, err := p.called(ctx, "UpdateFindingState", namespace, id, state)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpdatePatchProposal(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	results, err := p.called(ctx, "UpdatePatchProposal", proposal)
+	writeBackInto(p.writtenFor("UpdatePatchProposal"), 0, proposal)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertFinding(ctx context.Context, finding *storagev1.Finding) error {
+	results, err := p.called(ctx, "UpsertFinding", finding)
+	writeBackInto(p.writtenFor("UpsertFinding"), 0, finding)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) UpsertObservedFinding(ctx context.Context, finding *storagev1.Finding) error {
+	results, err := p.called(ctx, "UpsertObservedFinding", finding)
+	writeBackInto(p.writtenFor("UpsertObservedFinding"), 0, finding)
 	_ = results
 	return err
 }

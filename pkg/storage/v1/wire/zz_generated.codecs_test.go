@@ -327,6 +327,26 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "DroppedFinding",
+		goType:  reflect.TypeFor[storagev1.DroppedFinding](),
+		newWire: func() proto.Message { return &storagepb.DroppedFinding{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireDroppedFinding(value.(storagev1.DroppedFinding)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireDroppedFinding(message.(*storagepb.DroppedFinding), exact)
+		},
+	},
+	{
+		name:    "DroppedFindingFilter",
+		goType:  reflect.TypeFor[storagev1.DroppedFindingFilter](),
+		newWire: func() proto.Message { return &storagepb.DroppedFindingFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireDroppedFindingFilter(value.(storagev1.DroppedFindingFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireDroppedFindingFilter(message.(*storagepb.DroppedFindingFilter), exact)
+		},
+	},
+	{
 		name:    "ExecutionEvent",
 		goType:  reflect.TypeFor[storagev1.ExecutionEvent](),
 		newWire: func() proto.Message { return &storagepb.ExecutionEvent{} },
@@ -388,6 +408,44 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireExecutionEventUsage(message.(*storagepb.ExecutionEventUsage), exact)
+		},
+	},
+	{
+		name:    "Finding",
+		goType:  reflect.TypeFor[storagev1.Finding](),
+		newWire: func() proto.Message { return &storagepb.Finding{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireFinding(value.(storagev1.Finding)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFinding(message.(*storagepb.Finding), exact)
+		},
+	},
+	{
+		name:    "FindingCounts",
+		goType:  reflect.TypeFor[storagev1.FindingCounts](),
+		newWire: func() proto.Message { return &storagepb.FindingCounts{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireFindingCounts(value.(storagev1.FindingCounts)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFindingCounts(message.(*storagepb.FindingCounts), exact)
+		},
+	},
+	{
+		name:    "FindingEvidenceRef",
+		goType:  reflect.TypeFor[storagev1.FindingEvidenceRef](),
+		newWire: func() proto.Message { return &storagepb.FindingEvidenceRef{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireFindingEvidenceRef(value.(storagev1.FindingEvidenceRef))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFindingEvidenceRef(message.(*storagepb.FindingEvidenceRef), exact)
+		},
+	},
+	{
+		name:    "FindingFilter",
+		goType:  reflect.TypeFor[storagev1.FindingFilter](),
+		newWire: func() proto.Message { return &storagepb.FindingFilter{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireFindingFilter(value.(storagev1.FindingFilter)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFindingFilter(message.(*storagepb.FindingFilter), exact)
 		},
 	},
 	{
@@ -764,6 +822,37 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "PatchProposal",
+		goType:  reflect.TypeFor[storagev1.PatchProposal](),
+		newWire: func() proto.Message { return &storagepb.PatchProposal{} },
+		toWire:  func(value any) (proto.Message, error) { return toWirePatchProposal(value.(storagev1.PatchProposal)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWirePatchProposal(message.(*storagepb.PatchProposal), exact)
+		},
+	},
+	{
+		name:    "PatchPublicationEvidence",
+		goType:  reflect.TypeFor[storagev1.PatchPublicationEvidence](),
+		newWire: func() proto.Message { return &storagepb.PatchPublicationEvidence{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWirePatchPublicationEvidence(value.(storagev1.PatchPublicationEvidence))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWirePatchPublicationEvidence(message.(*storagepb.PatchPublicationEvidence), exact)
+		},
+	},
+	{
+		name:    "PatchPullRequestEvidence",
+		goType:  reflect.TypeFor[storagev1.PatchPullRequestEvidence](),
+		newWire: func() proto.Message { return &storagepb.PatchPullRequestEvidence{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWirePatchPullRequestEvidence(value.(storagev1.PatchPullRequestEvidence))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWirePatchPullRequestEvidence(message.(*storagepb.PatchPullRequestEvidence), exact)
+		},
+	},
+	{
 		name:    "PlanState",
 		goType:  reflect.TypeFor[storagev1.PlanState](),
 		newWire: func() proto.Message { return &storagepb.PlanState{} },
@@ -843,6 +932,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWirePublishOperationReceipt(message.(*storagepb.PublishOperationReceipt), exact)
+		},
+	},
+	{
+		name:    "PullRequestIntent",
+		goType:  reflect.TypeFor[storagev1.PullRequestIntent](),
+		newWire: func() proto.Message { return &storagepb.PullRequestIntent{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWirePullRequestIntent(value.(storagev1.PullRequestIntent))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWirePullRequestIntent(message.(*storagepb.PullRequestIntent), exact)
 		},
 	},
 	{

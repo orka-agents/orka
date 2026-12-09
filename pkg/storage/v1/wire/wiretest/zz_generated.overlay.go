@@ -164,6 +164,20 @@ var overlayMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"BindPatchProposalPublicationEvidence",
+	"CreateDroppedFinding",
+	"CreatePatchProposal",
+	"GetFinding",
+	"GetFindingCounts",
+	"ListDroppedFindings",
+	"ListFindings",
+	"ListPatchProposals",
+	"MarkFindingDuplicate",
+	"ResolveFindingIfCurrent",
+	"UpdateFindingState",
+	"UpdatePatchProposal",
+	"UpsertFinding",
+	"UpsertObservedFinding",
 	"CompleteScanRunCancellation",
 	"CompleteScanTaskIngestion",
 	"CreateScanRun",
@@ -805,6 +819,62 @@ func (overlay stateOverlay) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (overlay stateOverlay) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	return overlay.client.SaveResult(ctx, namespace, taskName, data)
+}
+
+func (overlay stateOverlay) BindPatchProposalPublicationEvidence(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	return overlay.client.BindPatchProposalPublicationEvidence(ctx, proposal)
+}
+
+func (overlay stateOverlay) CreateDroppedFinding(ctx context.Context, dropped *storagev1.DroppedFinding) error {
+	return overlay.client.CreateDroppedFinding(ctx, dropped)
+}
+
+func (overlay stateOverlay) CreatePatchProposal(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	return overlay.client.CreatePatchProposal(ctx, proposal)
+}
+
+func (overlay stateOverlay) GetFinding(ctx context.Context, namespace string, id string) (*storagev1.Finding, error) {
+	return overlay.client.GetFinding(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetFindingCounts(ctx context.Context, namespace string, repositoryScan string) (storagev1.FindingCounts, error) {
+	return overlay.client.GetFindingCounts(ctx, namespace, repositoryScan)
+}
+
+func (overlay stateOverlay) ListDroppedFindings(ctx context.Context, filter storagev1.DroppedFindingFilter) ([]storagev1.DroppedFinding, string, error) {
+	return overlay.client.ListDroppedFindings(ctx, filter)
+}
+
+func (overlay stateOverlay) ListFindings(ctx context.Context, filter storagev1.FindingFilter) ([]storagev1.Finding, string, error) {
+	return overlay.client.ListFindings(ctx, filter)
+}
+
+func (overlay stateOverlay) ListPatchProposals(ctx context.Context, namespace string, findingID string) ([]storagev1.PatchProposal, error) {
+	return overlay.client.ListPatchProposals(ctx, namespace, findingID)
+}
+
+func (overlay stateOverlay) MarkFindingDuplicate(ctx context.Context, namespace string, id string, canonicalID string) error {
+	return overlay.client.MarkFindingDuplicate(ctx, namespace, id, canonicalID)
+}
+
+func (overlay stateOverlay) ResolveFindingIfCurrent(ctx context.Context, namespace string, id string, scanRunID string, prNumber int) (bool, error) {
+	return overlay.client.ResolveFindingIfCurrent(ctx, namespace, id, scanRunID, prNumber)
+}
+
+func (overlay stateOverlay) UpdateFindingState(ctx context.Context, namespace string, id string, state string) error {
+	return overlay.client.UpdateFindingState(ctx, namespace, id, state)
+}
+
+func (overlay stateOverlay) UpdatePatchProposal(ctx context.Context, proposal *storagev1.PatchProposal) error {
+	return overlay.client.UpdatePatchProposal(ctx, proposal)
+}
+
+func (overlay stateOverlay) UpsertFinding(ctx context.Context, finding *storagev1.Finding) error {
+	return overlay.client.UpsertFinding(ctx, finding)
+}
+
+func (overlay stateOverlay) UpsertObservedFinding(ctx context.Context, finding *storagev1.Finding) error {
+	return overlay.client.UpsertObservedFinding(ctx, finding)
 }
 
 func (overlay stateOverlay) CompleteScanRunCancellation(ctx context.Context, run *storagev1.ScanRun) error {
