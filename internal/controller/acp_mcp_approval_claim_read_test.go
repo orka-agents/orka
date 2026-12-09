@@ -47,7 +47,7 @@ func configureApprovalClaimReadFault(t *testing.T, f *mcpApprovalFixture, source
 		if !fault.active.Load() {
 			return nil
 		}
-		effect, err := f.events.GetExternalEffect(ctx, id)
+		effect, err := f.effects.GetExternalEffect(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
@@ -117,7 +117,7 @@ func TestMCPApprovalPreparationPreservesExecutionBudgetAndLease(t *testing.T) {
 		if !ok {
 			return nil, errors.New("execution has no deadline")
 		}
-		effect, err := f.events.GetExternalEffect(ctx, approvalClaimReadEffectID(t, f))
+		effect, err := f.effects.GetExternalEffect(ctx, approvalClaimReadEffectID(t, f))
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +132,8 @@ func TestMCPApprovalPreparationPreservesExecutionBudgetAndLease(t *testing.T) {
 	claimed := requireApprovalClaimReadRetrying(t, f, fault, done, nil)
 	require.NotNil(t, pending.ExpiresAt)
 	require.NotNil(t, claimed.LeaseExpiresAt)
-	require.WithinDuration(t, pending.ExpiresAt.Add(harnessv2.MCPApprovalExecutionTimeout+externalEffectLeaseSettlementMargin), *claimed.LeaseExpiresAt, time.Millisecond)
+	leaseExpiry := pending.ExpiresAt.Add(harnessv2.MCPApprovalExecutionTimeout + externalEffectLeaseSettlementMargin)
+	require.WithinDuration(t, leaseExpiry.Truncate(time.Second), *claimed.LeaseExpiresAt, time.Millisecond)
 
 	timer := time.NewTimer(250 * time.Millisecond)
 	defer timer.Stop()
@@ -188,7 +189,8 @@ func TestMCPApprovalExecutionAndLeaseHonorEarlierDeadlines(t *testing.T) {
 			f.decide(pending.ID, events.ExecutionEventTypeApprovalApproved)
 			claimed := requireApprovalClaimReadRetrying(t, f, fault, done, nil)
 			require.NotNil(t, claimed.LeaseExpiresAt)
-			require.WithinDuration(t, deadline.Add(externalEffectLeaseSettlementMargin), *claimed.LeaseExpiresAt, time.Millisecond)
+			leaseExpiry := deadline.Add(externalEffectLeaseSettlementMargin)
+			require.WithinDuration(t, leaseExpiry.Truncate(time.Second), *claimed.LeaseExpiresAt, time.Millisecond)
 			fault.active.Store(false)
 			result := awaitMCPApprovalResult(t, done)
 			require.False(t, result.IsError)
@@ -211,7 +213,7 @@ func requireApprovalClaimReadRetrying(t *testing.T, f *mcpApprovalFixture, fault
 			t.Fatal("acknowledged claim owner did not retry its preparation read")
 		}
 	}
-	effect, err := f.events.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
+	effect, err := f.effects.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
 	require.NoError(t, err)
 	require.Equal(t, store.ExternalEffectInFlight, effect.State)
 	require.NotEmpty(t, effect.LeaseOwner)
@@ -257,7 +259,7 @@ func TestMCPApprovalClaimReadRecoveryKeepsOneExecutionOwner(t *testing.T) {
 					}
 				}
 			}
-			current, err := f.events.GetExternalEffect(t.Context(), claimed.ID)
+			current, err := f.effects.GetExternalEffect(t.Context(), claimed.ID)
 			require.NoError(t, err)
 			require.Equal(t, claimed, current, "preparation must not renew, replace, or reclaim the receipt lease")
 			fault.active.Store(false)
@@ -316,7 +318,7 @@ func TestMCPApprovalClaimReadRecoveryRechecksAuthorityAndExpiry(t *testing.T) {
 			require.True(t, result.IsError)
 			require.JSONEq(t, string(acpApprovalError(pending.ID, code)), string(result.Result))
 			require.Zero(t, f.count.Load())
-			effect, err := f.events.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
+			effect, err := f.effects.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectFailed, effect.State)
 			require.JSONEq(t, string(result.Result), string(effect.Response))

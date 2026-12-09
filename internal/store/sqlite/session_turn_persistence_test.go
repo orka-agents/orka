@@ -34,7 +34,8 @@ func TestSessionTurnFinalizationTaskOwnership(t *testing.T) {
 				t.Run(fmt.Sprintf("persistence=%v/%s/skipTranscript=%v", persistenceOnly, tt.name, skipTranscript), func(t *testing.T) {
 					ctx := context.Background()
 					s := setupTestStore(t)
-					request := sessionTurnFinalizationOwnershipFixture(t, s, persistenceOnly, taskUID)
+					control := newTestControlStore(t, orkaClient(t, s))
+					request := sessionTurnFinalizationOwnershipFixture(t, s, control, persistenceOnly, taskUID)
 					expires := request.FinalizedAt.Add(time.Hour)
 					sessionType := tt.sessionType
 					if sessionType == "" {
@@ -57,7 +58,7 @@ func TestSessionTurnFinalizationTaskOwnership(t *testing.T) {
 								SkipTranscriptAppend: request.SkipTranscriptAppend, Projection: request.Projection, FinalizedAt: request.FinalizedAt,
 							})
 						} else {
-							finalized, err = s.FinalizeSessionTurn(ctx, request)
+							finalized, err = control.FinalizeSessionTurn(ctx, request)
 						}
 						if err != nil {
 							t.Fatal(err)
@@ -102,7 +103,8 @@ func TestSessionTurnFinalizationRecordsTaskTokenUsageOnce(t *testing.T) {
 		t.Run(fmt.Sprintf("persistence=%v", persistenceOnly), func(t *testing.T) {
 			ctx := context.Background()
 			s := setupTestStore(t)
-			request := sessionTurnFinalizationOwnershipFixture(t, s, persistenceOnly, taskUID)
+			control := newTestControlStore(t, orkaClient(t, s))
+			request := sessionTurnFinalizationOwnershipFixture(t, s, control, persistenceOnly, taskUID)
 			for i, observation := range []struct {
 				attemptID, counterID string
 				input, output        int64
@@ -131,7 +133,7 @@ func TestSessionTurnFinalizationRecordsTaskTokenUsageOnce(t *testing.T) {
 						Projection: request.Projection, FinalizedAt: request.FinalizedAt,
 					})
 				} else {
-					_, err = s.FinalizeSessionTurn(ctx, request)
+					_, err = control.FinalizeSessionTurn(ctx, request)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -148,7 +150,9 @@ func TestSessionTurnFinalizationRecordsTaskTokenUsageOnce(t *testing.T) {
 	}
 }
 
-func sessionTurnFinalizationOwnershipFixture(t *testing.T, s *Store, persistenceOnly bool, taskUID string) store.FinalizeSessionTurnRequest {
+func sessionTurnFinalizationOwnershipFixture(
+	t *testing.T, s *Store, controlStore *testControlStore, persistenceOnly bool, taskUID string,
+) store.FinalizeSessionTurnRequest {
 	t.Helper()
 	ctx := context.Background()
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 1, HolderID: "controller"}
@@ -162,30 +166,44 @@ func sessionTurnFinalizationOwnershipFixture(t *testing.T, s *Store, persistence
 		mirrorTestFence(t, s, fence)
 	}
 	if !persistenceOnly {
-		fence = seedControlEpoch(t, s)
-		control, err := s.CreateSessionControl(ctx, &store.SessionControl{
+		fence = controlStore.seedControllerEpoch(t, s)
+		control, err := controlStore.CreateSessionControl(ctx, &store.SessionControl{
 			Namespace: "ns", SessionName: "session", SessionUID: key.SessionUID, RequestDigest: controlTestDigest("session"),
 		}, fence)
 		if err != nil {
 			t.Fatal(err)
 		}
-		control, err = s.AcquireSessionMutationLease(ctx, store.AcquireSessionMutationLeaseRequest{
+		promptDigest := controlTestDigest("prompt")
+		leaseDigest, err := store.SessionMutationLeaseRequestDigest(
+			key.SessionUID, key.LeaseGeneration, key.TaskUID, key.Attempt, key.PromptID, promptDigest,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control, err = controlStore.AcquireSessionMutationLease(ctx, store.AcquireSessionMutationLeaseRequest{
 			Namespace: "ns", SessionName: "session", SessionUID: key.SessionUID, Fence: fence,
 			ExpectedVersion: control.Version, TaskUID: key.TaskUID, Attempt: key.Attempt, PromptID: key.PromptID,
-			RequestDigest: controlTestDigest("lease"),
+			RequestDigest: leaseDigest,
+			Lineage: &store.ClaimSessionLineageRequest{
+				Namespace: "ns", SessionName: "session", NamespaceUID: "namespace-uid-ns", SessionUID: key.SessionUID,
+				ContractVersion: "orka.harness.v2", LineageGeneration: 1, RuntimeIdentity: "codex",
+				ConfigDigest: controlTestDigest("lineage-config"), EstablishIfAbsent: true,
+			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		sessionVersion = control.Version
-		attempt, err := s.CreatePromptAttempt(ctx, boundPromptAttemptForSQLiteTest(&store.PromptAttempt{
+		controlStore.createPromptAttemptOwner(t, "ns", taskUID)
+		attempt, err := controlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
 			Key:        store.PromptAttemptKey{Namespace: "ns", TaskUID: taskUID, Attempt: 1, PromptID: "prompt"},
-			SessionUID: key.SessionUID, SessionLeaseGeneration: key.LeaseGeneration, RequestDigest: controlTestDigest("prompt"),
-		}), fence)
+			SessionUID: key.SessionUID, SessionLeaseGeneration: key.LeaseGeneration, RequestDigest: promptDigest,
+			BindingDigest: controlTestDigest("test-v2-binding"), SnapshotDigest: controlTestDigest("test-v2-snapshot"),
+		}, fence)
 		if err != nil {
 			t.Fatal(err)
 		}
-		attempt = completePromptAttemptForFinalization(t, s, fence, attempt, store.PromptDeliveryNotRequested)
+		attempt = controlStore.succeedPromptAttempt(t, fence, attempt)
 		turn.PromptAttemptID = attempt.ID
 	}
 	created, err := s.CreateSessionTurnRecord(ctx, store.CreateSessionTurnRecordRequest{

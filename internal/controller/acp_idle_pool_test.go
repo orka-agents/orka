@@ -142,7 +142,7 @@ func TestReapIdlePoolsStartsTTLWhenActiveDemandSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "idle-pool-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -209,7 +209,7 @@ func TestReapIdlePoolsRechecksFreshCapacityBeforeScaleDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "idle-pool-refresh-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -342,7 +342,7 @@ func TestReapIdlePoolsUsesOptimisticLockForFinalScaleDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "idle-pool-final-cas-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

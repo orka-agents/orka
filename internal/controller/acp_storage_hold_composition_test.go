@@ -45,7 +45,7 @@ func TestUnknownReceiptOutcomeIsRecoveredAsUnknownWithoutAHold(t *testing.T) {
 	defer fixture.close(t)
 	task := configureRecoveryJournalIdentity(t, fixture)
 	appendRecoveryOpenPrompt(t, fixture, task)
-	receipts := &lostResponseReceiptStore{Store: fixture.controlStore, lose: 1}
+	receipts := &lostResponseReceiptStore{Store: fixture.controlStore.Store, lose: 1}
 	fixture.dispatcher.ResultStore = receipts
 
 	err := fixture.dispatcher.transitionAttemptToSettlingWithResult(fixture.ctx, task, fixture.attemptID, fixture.fence, []byte(settledTestResult))
@@ -93,7 +93,7 @@ func TestReceiptRepairWithUnknownResultOutcomeSettlesOnTheNextPass(t *testing.T)
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, _ := settlingTaskWithReceipt(t, fixture)
-	results := &lostResponseResultStore{Store: fixture.controlStore, lose: 1}
+	results := &lostResponseResultStore{Store: fixture.controlStore.Store, lose: 1}
 	fixture.dispatcher.ResultStore = results
 
 	err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx)
@@ -219,7 +219,7 @@ func TestInstallationHoldRaisedDuringRecoveryWritesNoTaskRecordHold(t *testing.T
 				interlock = &taskStorageHoldInterlockStore{DurableControlStore: fixture.dispatcher.Store}
 				fixture.dispatcher.Store = interlock
 			}
-			fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore, epochs: fixture.dispatcher.Epochs}
+			fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore.Store, epochs: fixture.dispatcher.Epochs}
 
 			err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx)
 			if _, ok := errors.AsType[*store.StorageHoldError](err); !ok {

@@ -32,11 +32,12 @@ func configureAgentExecutionBindingTest(
 		t.Fatal(err)
 	}
 	if reconciler.AgentExecutionSnapshots == nil {
-		if sealed, ok := reconciler.DurableControlStore.(*sealedTestStore); ok {
-			reconciler.AgentExecutionSnapshots = sealed
-		} else if sqliteStore, ok := reconciler.DurableControlStore.(*sqlite.Store); ok {
-			reconciler.AgentExecutionSnapshots = sealedStore(t, sqliteStore)
-		} else {
+		switch control := reconciler.DurableControlStore.(type) {
+		case *sealedControlTestStore:
+			reconciler.AgentExecutionSnapshots = control
+		case *controlTestStore:
+			reconciler.AgentExecutionSnapshots = control.sealed
+		default:
 			db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "binding-snapshots.db"))
 			if err != nil {
 				t.Fatal(err)

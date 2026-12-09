@@ -91,5 +91,3 @@ func nullTimeValue(value *time.Time) any {
 	}
 	return value.UTC()
 }
-
-var _ store.DurableControlStore = (*Store)(nil)

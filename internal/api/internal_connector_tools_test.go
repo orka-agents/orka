@@ -100,7 +100,7 @@ type connectorToolHarness struct {
 	app     *fiber.App
 	events  *storetest.FakeExecutionEventStore
 	client  client.Client
-	effects *sqlite.Store
+	effects *testControlStore
 	fence   store.ControllerEpochFence
 	tools   map[string]*corev1alpha1.Tool
 }
@@ -111,14 +111,14 @@ func (s staticFenceSource) CurrentFence(context.Context) (store.ControllerEpochF
 	return s.fence, nil
 }
 
-func newConnectorToolLedger(t *testing.T) (*sqlite.Store, store.ControllerEpochFence) {
+func newConnectorToolLedger(t *testing.T) (*testControlStore, store.ControllerEpochFence) {
 	t.Helper()
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	effects := sqlite.NewStore(db, ":memory:")
+	effects := newTestControlStore(t, sqlite.NewStore(db, ":memory:"))
 	epoch, err := effects.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "connector-controller",
 		RequestDigest: store.CanonicalBytesDigest([]byte("connector-epoch")), UpdatedAt: time.Now().UTC(),

@@ -1306,7 +1306,7 @@ func performMCPBrokerCall(
 	return response
 }
 
-func newMCPBrokerControlStore(t *testing.T) (*storesqlite.Store, store.ControllerEpochFence) {
+func newMCPBrokerControlStore(t *testing.T) (*controlTestStore, store.ControllerEpochFence) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "control.db")
 	db, err := storesqlite.NewDB(path)
@@ -1314,7 +1314,7 @@ func newMCPBrokerControlStore(t *testing.T) (*storesqlite.Store, store.Controlle
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	control := storesqlite.NewStore(db, path)
+	control := newControlTestStore(t, storesqlite.NewStore(db, path))
 	epoch, err := control.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-a",
 		RequestDigest: testControllerMCPDigest("epoch"), UpdatedAt: time.Now().UTC(),

@@ -145,7 +145,7 @@ func TestACPDispatcherStartRequiresAtomicEventDeduplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	persistence := sealedStore(t, sqlite.NewStore(db, "start-event-store-test"))
+	persistence := sealedControlStore(t, sqlite.NewStore(db, "start-event-store-test"))
 	dispatcher := &ACPDispatcher{
 		Client:      fake.NewClientBuilder().Build(),
 		Store:       persistence,
@@ -167,7 +167,7 @@ func TestACPDispatcherStartRequiresAtomicPlanProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	persistence := sealedStore(t, sqlite.NewStore(db, "start-plan-store-test"))
+	persistence := sealedControlStore(t, sqlite.NewStore(db, "start-plan-store-test"))
 	dispatcher := &ACPDispatcher{
 		Client:      fake.NewClientBuilder().Build(),
 		Store:       persistence,
@@ -267,12 +267,17 @@ func TestACPUpdatePersistenceError(t *testing.T) {
 	}
 }
 
+type acpDispatcherBindingTestStores interface {
+	store.DurableControlStore
+	store.AgentExecutionSnapshotStore
+}
+
 func prepareBoundACPDispatcherTaskForTest(
 	t *testing.T,
 	ctx context.Context,
 	kubeClient client.Client,
 	scheme *runtime.Scheme,
-	controlStore *sealedTestStore,
+	controlStore acpDispatcherBindingTestStores,
 	task *corev1alpha1.Task,
 	agent *corev1alpha1.Agent,
 	images ACPRuntimeImages,
@@ -459,6 +464,13 @@ func TestReconcilePlannedTaskScopedRuntimeSessionRequeuesNonAdmissibleSession(t 
 	task := runtimePoolReservationTestTask(
 		"task-scoped-terminal-recovery", "99999999-1111-2222-3333-444444444444", acpDispatcherTestPoolUID,
 	)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).
+		WithObjects(task.DeepCopy()).Build()
 	key := store.PromptAttemptKey{
 		Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID,
 	}
@@ -545,13 +557,14 @@ func TestReconcilePlannedTaskScopedRuntimeSessionRequeuesNonAdmissibleSession(t 
 	task.Status.Execution.RuntimeInstanceID = string(runtimeFence.RuntimeInstanceID)
 	task.Status.Execution.RuntimeSessionUID = string(runtimeFence.RuntimeSessionUID)
 	task.Status.Execution.RuntimeSessionGeneration = int64(runtimeFence.RuntimeSessionGeneration)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+	planned := &corev1alpha1.Task{}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), planned); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}).
-		WithObjects(task.DeepCopy()).Build()
+	planned.Status = *task.Status.DeepCopy()
+	if err := kubeClient.Status().Update(ctx, planned); err != nil {
+		t.Fatal(err)
+	}
 	dispatcher := &ACPDispatcher{Client: kubeClient, Store: controlStore}
 	reused, requeued, err := dispatcher.reconcilePlannedTaskScopedRuntimeSession(
 		ctx, runtimeClient, task, attempt.ID, fence, runtimeFence,
@@ -598,7 +611,7 @@ func TestRotateExpiredSessionBoundRuntimeSessionCreation(t *testing.T) {
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
 		WithStatusSubresource(&corev1alpha1.Task{}).
 		WithObjects(task.DeepCopy()).Build()
 	key := store.PromptAttemptKey{
@@ -1158,7 +1171,8 @@ func TestPromptUpdatePersistenceFailureCancelsAndFailsWithoutRuntimeLost(t *test
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		Key: key, RequestDigest: task.Status.Execution.RequestDigest,
@@ -1270,7 +1284,7 @@ type promptStreamLifecycleFixture struct {
 	runtimeFence   harnessv2.Fence
 	journalState   *v2eventjournal.State
 	eventStore     *storetest.FakeExecutionEventStore
-	controlStore   *sqlite.Store
+	controlStore   *controlTestStore
 	cancelRequests chan harnessv2.CancelPromptRequest
 }
 
@@ -1299,7 +1313,8 @@ func newPromptStreamLifecycleFixture(
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		Key: key, RequestDigest: task.Status.Execution.RequestDigest,
@@ -1577,7 +1592,7 @@ func TestACPDispatcherExplicitRuntimeRPCFailureIsPromptFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "rpc-failure")
 	defer stopEpoch()
 	fence, err := epochs.CurrentFence(ctx)
@@ -1598,7 +1613,8 @@ func TestACPDispatcherExplicitRuntimeRPCFailureIsPromptFailed(t *testing.T) {
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
@@ -2268,15 +2284,15 @@ func TestACPDispatcherUsesFrozenAgentAndToolAfterLiveResourcesChange(t *testing.
 					runtimePoolCapabilitySecretKey: []byte(strings.Repeat("s", 32)),
 				},
 			}
-			kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-				WithObjects(task, pool, secret, agent, tool).Build()
 			db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "frozen-dispatch.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer db.Close() //nolint:errcheck
-			controlStore := sealedStore(t, sqlite.NewStore(db, "frozen-dispatch-test"))
+			controlStore := sealedControlStore(t, sqlite.NewStore(db, "frozen-dispatch-test"))
+			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+				WithObjects(task, pool, secret, agent, tool).Build()
 			epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "frozen-"+test.name)
 			defer stopEpoch()
 			fence, err := epochs.CurrentFence(ctx)
@@ -2422,7 +2438,7 @@ func testACPDispatcherWriteSessionFinalization(t *testing.T, requeueAfterCreateC
 	var operationMu sync.Mutex
 	operations := make([]string, 0, 2)
 	var finalizationRequest harnessv2.FinalizeRuntimeSessionPublicationRequest
-	var persistence *sealedTestStore
+	var persistence *sealedControlTestStore
 	var nativeSnapshot *harnessv2.NativeSessionSnapshot
 	if nativeCapture {
 		snapshot := storetest.NativeSessionSnapshot(t, "completed write-session native conversation")
@@ -2495,13 +2511,15 @@ func testACPDispatcherWriteSessionFinalization(t *testing.T, requeueAfterCreateC
 	task.Status.Execution.PublicationReadCredentialResourceVersion = workspaceCredential.ResourceVersion
 	task.Status.Execution.PublicationCredentialResourceVersion = workspaceCredential.ResourceVersion
 	task.Status.Execution.ForgeCredentialResourceVersion = workspaceCredential.ResourceVersion
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task, pool, secret, workspaceCredential, agent).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "write-session.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool, secret, workspaceCredential, agent).Build()
 	persistence = controlStore
 	epochs := NewControllerEpochManager(controlStore, "controller-write-session")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
@@ -2562,6 +2580,7 @@ func testACPDispatcherWriteSessionFinalization(t *testing.T, requeueAfterCreateC
 	}
 	continuityConfig := ACPSessionContinuityConfig{
 		SessionControls: recordingControls, Transcripts: controlStore, Publications: controlStore, BranchClaims: controlStore,
+		Lineages: controlStore,
 	}
 	if nativeCapture {
 		continuityConfig.NewSessionUID = func() (string, error) { return "native-write-owner", nil }
@@ -2879,13 +2898,15 @@ func testACPDispatcherDeadlineCancellation(t *testing.T, workspaceLifetime bool)
 		}
 		pool.Annotations[runtimePoolPrivateAuthSecretBindingAnnotation(1)] = secret.Name + "/" + string(secret.UID)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}, &workspacev1alpha1.ExecutionWorkspace{}).WithObjects(task, pool, secret, agent).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "timeout-store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}, &workspacev1alpha1.ExecutionWorkspace{}).
+		WithObjects(task, pool, secret, agent).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-timeout-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -3018,6 +3039,7 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 		}},
 	}
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
 		t.Fatal(err)
@@ -3035,7 +3057,7 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-pre-prompt")),
 		testControlDigestForDispatcher("mcp-pre-prompt"),
 		harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-		acpSessionLineageIdentity{},
+		testACPSessionLineageForDispatcher(""),
 		false,
 	)
 	if err != nil {
@@ -3063,7 +3085,7 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-pre-prompt")),
 		testControlDigestForDispatcher("mcp-pre-prompt"),
 		harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-		acpSessionLineageIdentity{},
+		testACPSessionLineageForDispatcher(""),
 		false,
 	)
 	if err != nil {
@@ -3143,13 +3165,14 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -3182,7 +3205,7 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempt = completeACPAttemptExecutionForTest(t, controlStore.Store, fence, attempt, false)
+	attempt = completeACPAttemptExecutionForTest(t, controlStore, fence, attempt, false)
 	transitionDigest := testControlDigestForDispatcher("delivery-validating")
 	_, err = controlStore.TransitionPromptAttemptDelivery(ctx, store.PromptAttemptDeliveryTransition{
 		ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: store.PromptDeliveryNotRequested,
@@ -4255,6 +4278,35 @@ func boundPromptAttemptForTest(attempt *store.PromptAttempt) *store.PromptAttemp
 	return attempt
 }
 
+func testACPSessionLineageForDispatcher(configDigest string) acpSessionLineageIdentity {
+	request := acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{})
+	return acpSessionLineageIdentity{
+		NamespaceUID: request.NamespaceUID, RuntimeIdentity: request.RuntimeIdentity, ConfigDigest: configDigest,
+	}
+}
+
+func establishACPSessionLineageForDispatcherTest(
+	t *testing.T,
+	continuity *ACPSessionContinuity,
+	fence store.ControllerEpochFence,
+	control *store.SessionControl,
+	lineage acpSessionLineageIdentity,
+) {
+	t.Helper()
+	ctx := context.Background()
+	lease, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+		Session: *control, Fence: fence, TaskUID: "lineage-task", Attempt: 1, PromptID: "lineage-prompt",
+		PromptRequestDigest: testControlDigestForDispatcher("lineage-prompt"),
+		NamespaceUID:        lineage.NamespaceUID, RuntimeIdentity: lineage.RuntimeIdentity, ConfigDigest: lineage.ConfigDigest,
+	})
+	if err != nil {
+		t.Fatalf("establish Session lineage: %v", err)
+	}
+	if _, err := continuity.ReleaseMutationLease(ctx, ACPReleaseSessionLeaseRequest{Lease: *lease, Fence: fence}); err != nil {
+		t.Fatalf("release Session lineage lease: %v", err)
+	}
+}
+
 func testACPExecuteBindingForDispatcher() *corev1alpha1.AgentExecutionBinding {
 	return &corev1alpha1.AgentExecutionBinding{
 		SchemaVersion:   1,
@@ -4506,15 +4558,17 @@ func runACPDispatcherPreAdmissionSettlementTest(
 			Capacity:       corev1alpha1.RuntimePoolCapacityStatus{MaxResidentSessions: 1, MaxRunningPrompts: 1},
 		},
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task.DeepCopy(), pool.DeepCopy()).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "pre-admission.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "pre-admission-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "pre-admission-test"))
+	liveTask := task.DeepCopy()
+	liveTask.DeletionTimestamp = nil
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(liveTask, pool.DeepCopy()).Build()
 	epochs := NewControllerEpochManager(controlStore, "pre-admission-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -4540,6 +4594,12 @@ func runACPDispatcherPreAdmissionSettlementTest(
 	}), fence); err != nil {
 		cancelEpoch()
 		t.Fatal(err)
+	}
+	if task.DeletionTimestamp != nil {
+		if err := kubeClient.Delete(ctx, liveTask); err != nil {
+			cancelEpoch()
+			t.Fatal(err)
+		}
 	}
 	dispatcher := &ACPDispatcher{Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs}
 	if throughDispatch {
@@ -4645,13 +4705,14 @@ func TestACPDispatcherPreAcceptanceRateLimitRequeuesWithoutTerminalFailure(t *te
 	}
 	task := runtimePoolReservationTestTask("rate-limited", "rate-limited-uid", "pool-uid")
 	task.Status.Execution.State = corev1alpha1.TaskExecutionStatePlanned
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -4724,13 +4785,14 @@ func TestACPDispatcherRejectedExternalPromptAdmissionReleasesTaskForRequeue(t *t
 	task.Status.Execution.RuntimePoolUID = ""
 	task.Status.Execution.AgentRuntimeName = "external-v2"
 	task.Status.Execution.AgentRuntimeUID = "external-v2-uid"
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -5237,7 +5299,8 @@ func TestACPDispatcherQuiescesInterruptedSessionPreparation(t *testing.T) {
 			if err := corev1alpha1.AddToScheme(scheme); err != nil {
 				t.Fatal(err)
 			}
-			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+				WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 			key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 			attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 			if err != nil {
@@ -5262,7 +5325,7 @@ func TestACPDispatcherQuiescesInterruptedSessionPreparation(t *testing.T) {
 					ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-"+name)),
 					testControlDigestForDispatcher("mcp-"+name),
 					harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-					acpSessionLineageIdentity{},
+					testACPSessionLineageForDispatcher(""),
 					false,
 				)
 				if err != nil {
@@ -5280,7 +5343,8 @@ func TestACPDispatcherQuiescesInterruptedSessionPreparation(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := dispatcher.acquireTaskSessionLease(ctx, task, fence, control, acpSessionLineageIdentity{}); err != nil {
+				lineage := testACPSessionLineageForDispatcher(testControlDigestForDispatcher("profile-" + name))
+				if _, err := dispatcher.acquireTaskSessionLease(ctx, task, fence, control, lineage); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -5336,6 +5400,7 @@ func TestACPDispatcherAbortsLeaseWhenSessionTurnOpenFails(t *testing.T) {
 	failingStore := &failSessionTurnOpenStore{DurableControlStore: baseStore}
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
 		SessionControls: failingStore, Transcripts: baseStore, Publications: failingStore, BranchClaims: failingStore,
+		Lineages:      baseStore,
 		NewSessionUID: func() (string, error) { return "open-failure-session-uid", nil },
 	})
 	if err != nil {
@@ -5355,7 +5420,8 @@ func TestACPDispatcherAbortsLeaseWhenSessionTurnOpenFails(t *testing.T) {
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(baseStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := baseStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
@@ -5372,7 +5438,7 @@ func TestACPDispatcherAbortsLeaseWhenSessionTurnOpenFails(t *testing.T) {
 	if _, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-open-failure")),
 		testControlDigestForDispatcher("mcp-open-failure"), "runtime", "boot",
-		acpSessionLineageIdentity{},
+		testACPSessionLineageForDispatcher(""),
 		false,
 	); err == nil {
 		t.Fatal("prepareTaskSession unexpectedly succeeded")
@@ -5437,29 +5503,80 @@ func TestACPWorkspaceDeltaLimitsFromTaskPolicy(t *testing.T) {
 	}
 }
 
+func admitACPGatewayEventForDispatcherTest(
+	t *testing.T, controlStore *controlTestStore, namespaceUID, sessionName, eventID, taskName, taskUID, text string,
+) *store.GatewayEvent {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	event, created, err := controlStore.AdmitGatewayEvent(ctx, store.GatewayEventAdmission{
+		Event: store.GatewayEvent{
+			ID: eventID, Namespace: "ns", NamespaceUID: namespaceUID,
+			GatewayUID: "gateway-uid", GatewayGeneration: 1, GatewayName: "gateway",
+			ExternalEventID: "external-" + eventID, ProtocolVersion: "orka.gateway.v1", EventType: "text",
+			AccountID: "account", ContextID: "context", SenderID: "sender", Text: text,
+			SessionName: sessionName, TaskName: taskName,
+			ReceivedAt: now, NextAttemptAt: now, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
+		},
+		AppendUserMessage: true,
+		PendingLimit:      100,
+	})
+	if err != nil || !created {
+		t.Fatalf("admit gateway event %s: created=%t err=%v", eventID, created, err)
+	}
+	if _, err := controlStore.ClaimNextGatewayEvent(ctx, "ns", "gateway-transcript-owner", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := controlStore.MarkGatewayEventTaskCreated(ctx, "ns", eventID, taskName, taskUID, "gateway-transcript-owner", now); err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
+func projectACPGatewayReplyForDispatcherTest(
+	t *testing.T, controlStore *controlTestStore, prior *store.GatewayEvent, sessionName, taskName, reply string,
+) {
+	t.Helper()
+	completedAt := time.Now().UTC()
+	deliveryID := prior.ID + "-gateway-delivery"
+	if _, created, err := controlStore.ProjectGatewayTerminal(context.Background(), store.GatewayTerminalProjection{
+		EventID: prior.ID, CompletedAt: completedAt,
+		Message: store.SessionMessage{ID: store.GatewayAssistantMessageID(prior.ID), Role: "assistant", Content: reply},
+		Delivery: store.GatewayDelivery{
+			ID: deliveryID, IdempotencyID: deliveryID,
+			Namespace: prior.Namespace, NamespaceUID: prior.NamespaceUID,
+			GatewayUID: prior.GatewayUID, GatewayGeneration: prior.GatewayGeneration, GatewayName: prior.GatewayName,
+			EventID: prior.ID, TaskName: taskName, SessionName: sessionName,
+			Kind: "final", AccountID: prior.AccountID, ContextID: prior.ContextID, ReplyTarget: prior.ContextID,
+			Text: reply, MaxAttempts: 3, NextAttemptAt: completedAt,
+			ExpiresAt: completedAt.Add(time.Hour), CreatedAt: completedAt, UpdatedAt: completedAt,
+		},
+	}); err != nil || !created {
+		t.Fatalf("project prior gateway reply: created=%t err=%v", created, err)
+	}
+}
+
 func TestACPDispatcherGatewaySessionUsesTranscriptBackedPrompt(t *testing.T) {
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "gateway-transcript.db"))
 	defer closeStore()
-	continuity := newACPSessionTestContinuity(t, controlStore, ACPBootstrapLimits{})
+	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
+		SessionControls: controlStore, Transcripts: controlStore, GatewayEvents: controlStore,
+		Publications: controlStore, BranchClaims: controlStore, Lineages: controlStore,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	const (
 		sessionName   = "gateway-session"
+		gatewayEvent  = "gateway-event"
 		gatewayPrompt = "answer the gateway request from the canonical transcript"
 	)
-	throughMessageID := store.GatewayUserMessageID("gateway-event")
-	if err := controlStore.CreateSession(ctx, &store.SessionRecord{
-		Namespace: "ns", Name: sessionName, SessionType: store.SessionTypeGateway,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := controlStore.AppendMessages(ctx, "ns", sessionName, []store.SessionMessage{
-		{ID: "gateway:prior:user", Role: "user", Content: "earlier request", Timestamp: time.Now().UTC()},
-		{ID: "gateway:prior:assistant", Role: "assistant", Content: "earlier response", Timestamp: time.Now().UTC()},
-		{ID: throughMessageID, Role: "user", Content: gatewayPrompt, Timestamp: time.Now().UTC()},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	lineage := testACPSessionLineageForDispatcher("")
+	throughMessageID := store.GatewayUserMessageID(gatewayEvent)
+	prior := admitACPGatewayEventForDispatcherTest(t, controlStore, lineage.NamespaceUID, sessionName,
+		"prior", "prior-gateway-task", "prior-gateway-task-uid", "earlier request")
+	projectACPGatewayReplyForDispatcherTest(t, controlStore, prior, sessionName, "prior-gateway-task", "earlier response")
 
 	taskUID := types.UID("88888888-8888-8888-8888-888888888888")
 	promptID := "prompt-" + string(taskUID) + "-1"
@@ -5478,7 +5595,10 @@ func TestACPDispatcherGatewaySessionUsesTranscriptBackedPrompt(t *testing.T) {
 			RequestDigest: testControlDigestForDispatcher("gateway-transcript"), ControllerEpoch: fence.Epoch,
 		}},
 	}
+	admitACPGatewayEventForDispatcherTest(t, controlStore, lineage.NamespaceUID, sessionName,
+		gatewayEvent, task.Name, string(task.UID), gatewayPrompt)
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
 		t.Fatal(err)
@@ -5496,7 +5616,7 @@ func TestACPDispatcherGatewaySessionUsesTranscriptBackedPrompt(t *testing.T) {
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-gateway-transcript")),
 		testControlDigestForDispatcher("mcp-gateway-transcript"),
 		harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-		acpSessionLineageIdentity{},
+		lineage,
 		false,
 	)
 	if err != nil {
@@ -5665,6 +5785,9 @@ func TestACPDispatcherPromptIncludedSessionAppendsAssistantOnly(t *testing.T) {
 	defer closeStore()
 	continuity := newACPSessionTestContinuity(t, controlStore, ACPBootstrapLimits{})
 	control := ensureACPSessionForTest(t, continuity, fence, "prompt-included-append")
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, testACPSessionLineageForDispatcher(
+		testControlDigestForDispatcher("profile-prompt-included-append"),
+	))
 	const (
 		throughMessageID = "canonical-user"
 		currentPrompt    = "canonical transcript prompt"
@@ -5694,6 +5817,7 @@ func TestACPDispatcherPromptIncludedSessionAppendsAssistantOnly(t *testing.T) {
 		}},
 	}
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
 		t.Fatal(err)
@@ -5711,7 +5835,7 @@ func TestACPDispatcherPromptIncludedSessionAppendsAssistantOnly(t *testing.T) {
 	session, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-prompt-included-append")),
 		testControlDigestForDispatcher("mcp-prompt-included-append"), "runtime", "boot",
-		acpSessionLineageIdentity{},
+		testACPSessionLineageForDispatcher(""),
 		false,
 	)
 	if err != nil {

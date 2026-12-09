@@ -66,6 +66,11 @@ func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
 	if err := kubeStore.ReclaimBranchClaim(ctx, staleVersion); !errors.Is(err, controlstore.ErrConflict) {
 		t.Fatalf("ReclaimBranchClaim(stale version) error = %v, want ErrConflict", err)
 	}
+	staleBaseline := request
+	staleBaseline.ExpectedLastVerified = controlstore.RemoteRefState{SHA: strings.Repeat("0", 40)}
+	if err := kubeStore.ReclaimBranchClaim(ctx, staleBaseline); !errors.Is(err, controlstore.ErrConflict) {
+		t.Fatalf("ReclaimBranchClaim(stale baseline) error = %v, want ErrConflict", err)
+	}
 	if err := kubeStore.ReclaimBranchClaim(ctx, request); err != nil {
 		t.Fatalf("ReclaimBranchClaim: %v", err)
 	}

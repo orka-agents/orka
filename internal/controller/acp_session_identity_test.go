@@ -127,7 +127,7 @@ func TestACPSessionCreationFailsClosedOnCleanupIdentityReadError(t *testing.T) {
 	t.Cleanup(closeDB)
 	readErr := errors.New("cleanup identity unavailable")
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: persistence, Transcripts: &failingCleanupIdentityStore{Store: persistence, err: readErr},
+		SessionControls: persistence, Transcripts: &failingCleanupIdentityStore{Store: persistence.Store, err: readErr},
 		Publications: persistence, BranchClaims: persistence,
 		NewSessionUID: func() (string, error) {
 			t.Fatal("identity read failure must not generate a new UID")

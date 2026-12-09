@@ -379,17 +379,18 @@ func TestQueueACPRuntimeTaskRejectsStatuslessFrozenDemandAfterAdapterRotation(t 
 	}
 	oldImage := "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)
 	newImage := "docker.io/example/codex@sha256:" + strings.Repeat("b", 64)
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -543,11 +544,6 @@ func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(
 			newPoolFixture := runtimePoolForImageRotationTest(
 				task.Namespace, types.UID("1d863930-2412-4c27-9f6c-bdf55ca10ac0"), newPlan,
 			)
-			kubeClient := fake.NewClientBuilder().
-				WithScheme(scheme).
-				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-				WithObjects(task, oldPoolFixture, newPoolFixture).
-				Build()
 			db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 			if err != nil {
 				t.Fatal(err)
@@ -557,7 +553,13 @@ func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(
 					t.Errorf("close durable control database: %v", err)
 				}
 			})
-			controlStore := sqlite.NewStore(db, "test")
+			controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+			kubeClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjectTracker(controlStore.objects).
+				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+				WithObjects(task, oldPoolFixture, newPoolFixture).
+				Build()
 			epochs := NewControllerEpochManager(controlStore, "controller-test")
 			epochCtx, cancelEpoch := context.WithCancel(context.Background())
 			epochDone := make(chan error, 1)

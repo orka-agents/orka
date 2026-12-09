@@ -338,7 +338,7 @@ func TestMCPApprovalAmbiguousClaimIsNotRetried(t *testing.T) {
 		AggregateID: string(f.request.Authorization.RuntimeSessionUID), OperationID: string(f.request.Metadata.OperationID)}
 	id, err := identity.CanonicalID()
 	require.NoError(t, err)
-	claimed, err := f.events.GetExternalEffect(t.Context(), id)
+	claimed, err := f.effects.GetExternalEffect(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, store.ExternalEffectInFlight, claimed.State)
 

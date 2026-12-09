@@ -594,7 +594,7 @@ func TestACPDispatcherPatchRecoveredTerminalExecutionClassifiesDeliveryPhase(t *
 					Delivery: &corev1alpha1.TaskDeliveryStatus{State: test.taskState, Outcome: test.outcome},
 				},
 			}
-			kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).
+			kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(storeValue.objects).
 				WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 			if err := kubeClient.Get(ctx, clientObjectKey(task), task); err != nil {
 				t.Fatal(err)
@@ -2237,7 +2237,12 @@ func restoreACPRecoveryFixtureTask(t *testing.T, fixture *recoveryFixture) (type
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	fixture.kubeClient = fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	source := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
+	if err := fixture.kubeClient.Delete(fixture.ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	fixture.kubeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(fixture.controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	fixture.dispatcher.Client = fixture.kubeClient
 	fixture.dispatcher.APIReader = fixture.kubeClient
 	return sourceUID, restoredUID
@@ -2290,7 +2295,7 @@ func TestACPDispatcherRecoveryReusesExistingTaskScopedTerminalProjection(t *test
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	oldEpochs, stopOld := startACPRecoveryEpochManager(t, ctx, controlStore, "controller-old-task-projection")
 	oldFence, err := oldEpochs.CurrentFence(ctx)
 	if err != nil {
@@ -2319,6 +2324,12 @@ func TestACPDispatcherRecoveryReusesExistingTaskScopedTerminalProjection(t *test
 		},
 	}
 	task.Status.AgentExecutionBinding.Task.UID = uid
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	sourceClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		Key: key, RequestDigest: task.Status.Execution.RequestDigest,
@@ -2350,11 +2361,6 @@ func TestACPDispatcherRecoveryReusesExistingTaskScopedTerminalProjection(t *test
 	}
 	projectionID := standaloneTaskTerminalProjectionID(task, 1)
 
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	sourceClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	projector := &ACPOutboxProjector{Client: sourceClient, Store: controlStore, Epochs: oldEpochs, WorkerID: "task-projection-test"}
 	if err := projector.projectOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -2377,7 +2383,11 @@ func TestACPDispatcherRecoveryReusesExistingTaskScopedTerminalProjection(t *test
 	binding := *restoredTask.Status.AgentExecutionBinding
 	binding.Task.UID = uid
 	restoredTask.Status.AgentExecutionBinding = &binding
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(restoredTask).Build()
+	if err := sourceClient.Delete(ctx, sourceTerminal); err != nil {
+		t.Fatal(err)
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(restoredTask).Build()
 	stopOld()
 	newEpochs, stopNew := startACPRecoveryEpochManager(t, ctx, controlStore, "controller-new-task-projection")
 	defer stopNew()
@@ -2499,7 +2509,7 @@ func testRecoveredTaskScopedRuntimeSessionCleanupRetriesBeforeEpochAdvance(t *te
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "recovered-cleanup")
 	defer stopEpoch()
 	fence, err := epochs.CurrentFence(ctx)
@@ -2612,7 +2622,8 @@ func testRecoveredTaskScopedRuntimeSessionCleanupRetriesBeforeEpochAdvance(t *te
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool, oldSecret, currentSecret).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool, oldSecret, currentSecret).Build()
 	attemptKey := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: attemptKey, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
@@ -2904,7 +2915,7 @@ func TestACPDispatcherRecoveryAcceptsDeadLetteredStandaloneProjection(t *testing
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "dead-letter")
 	defer stopEpoch()
 	fence, err := epochs.CurrentFence(ctx)
@@ -2975,7 +2986,7 @@ func TestACPDispatcherRecoveryCreatesMissingStandaloneNonSuccessProjection(t *te
 				t.Fatal(err)
 			}
 			defer db.Close() //nolint:errcheck
-			controlStore := sqlite.NewStore(db, "test")
+			controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 			epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "missing-terminal-"+tc.name)
 			defer stopEpoch()
 			uid := types.UID(fmt.Sprintf("88888888-8888-8888-8888-%012d", i+1))
@@ -2995,7 +3006,8 @@ func TestACPDispatcherRecoveryCreatesMissingStandaloneNonSuccessProjection(t *te
 			if err := corev1alpha1.AddToScheme(scheme); err != nil {
 				t.Fatal(err)
 			}
-			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+				WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 			dispatcher := &ACPDispatcher{Client: kubeClient, APIReader: kubeClient, Store: controlStore, Epochs: epochs}
 			attempt := &store.PromptAttempt{
 				Key:            store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID},
@@ -3349,7 +3361,7 @@ func newRecoveredWriteCleanupFixture(t *testing.T, options recoveredWriteCleanup
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	t.Cleanup(cancel)
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, "recovered-write-cleanup")
 	t.Cleanup(stopEpoch)
 	fence, err := epochs.CurrentFence(ctx)
@@ -3526,7 +3538,8 @@ func newRecoveredWriteCleanupFixture(t *testing.T, options recoveredWriteCleanup
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool, secret).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool, secret).Build()
 	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
 	var publication *store.Publication
 	if !options.omitPublication {
@@ -3631,7 +3644,7 @@ type recoveryFixture struct {
 	epochCancel  context.CancelFunc
 	epochDone    chan error
 	fence        store.ControllerEpochFence
-	controlStore *sqlite.Store
+	controlStore *controlTestStore
 	kubeClient   client.Client
 	dispatcher   *ACPDispatcher
 	attemptID    string
@@ -3650,7 +3663,7 @@ func newACPRecoveryFixtureWithBinding(t *testing.T, target store.PromptExecution
 		cancel()
 		t.Fatal(err)
 	}
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	first := NewControllerEpochManager(controlStore, "controller-old")
 	oldCtx, stopOld := context.WithCancel(context.Background())
 	oldDone := make(chan error, 1)
@@ -3668,8 +3681,24 @@ func newACPRecoveryFixtureWithBinding(t *testing.T, target store.PromptExecution
 	if err != nil {
 		t.Fatal(err)
 	}
+	requestDigest := testControlDigestForDispatcher("recovery")
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: uid, Labels: map[string]string{acpRuntimeTaskPoolLabel: "pool"}},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "test"},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning, Attempts: 1,
+			AgentExecutionBinding: testACPExecuteBindingForDispatcher(), Execution: &corev1alpha1.TaskExecutionStatus{
+				State: corev1alpha1.TaskExecutionState(target), Attempt: 1, PromptID: promptID, RuntimePoolName: "pool",
+				ControllerEpoch: oldFence.Epoch, RequestDigest: requestDigest,
+			}},
+	}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
-		ID: attemptID, Key: key, RequestDigest: testControlDigestForDispatcher("recovery"),
+		ID: attemptID, Key: key, RequestDigest: requestDigest,
 	}), oldFence)
 	if err != nil {
 		t.Fatal(err)
@@ -3719,20 +3748,6 @@ func newACPRecoveryFixtureWithBinding(t *testing.T, target store.PromptExecution
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: uid, Labels: map[string]string{acpRuntimeTaskPoolLabel: "pool"}},
-		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "test"},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning, Attempts: 1,
-			AgentExecutionBinding: testACPExecuteBindingForDispatcher(), Execution: &corev1alpha1.TaskExecutionStatus{
-				State: corev1alpha1.TaskExecutionState(target), Attempt: 1, PromptID: promptID, RuntimePoolName: "pool",
-				ControllerEpoch: oldFence.Epoch, RequestDigest: attempt.RequestDigest,
-			}},
-	}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	return &recoveryFixture{
 		ctx: ctx, cancel: cancel, db: db, epochCancel: epochCancel, epochDone: epochDone, fence: fence,
 		controlStore: controlStore, kubeClient: kubeClient,

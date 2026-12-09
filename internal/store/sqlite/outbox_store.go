@@ -11,12 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-var _ store.OutboxProjectionStore = (*Store)(nil)
 var _ store.OutboxPersistenceStore = (*Store)(nil)
-
-func (s *Store) EnqueueOutboxProjection(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
-	return s.enqueueOutboxProjection(ctx, projection, fence)
-}
 
 func (s *Store) EnqueueOutboxProjectionRecord(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
 	return writeOperation(ctx, s, "EnqueueOutboxProjectionRecord", &fence, func(ctx context.Context) (*store.OutboxProjection, error) {
@@ -61,10 +56,6 @@ func (s *Store) GetOutboxProjection(ctx context.Context, id string) (*store.Outb
 		return nil, err
 	}
 	return &projection, nil
-}
-
-func (s *Store) ClaimOutboxProjections(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
-	return s.claimOutboxProjections(ctx, request)
 }
 
 func (s *Store) ClaimOutboxProjectionRecords(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
@@ -169,11 +160,6 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 		return nil, err
 	}
 	return claimed, nil
-}
-
-//nolint:gocyclo // Completion validates distinct retry, delivery, and dead-letter invariants.
-func (s *Store) CompleteOutboxProjection(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {
-	return s.completeOutboxProjection(ctx, request)
 }
 
 func (s *Store) CompleteOutboxProjectionRecord(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {

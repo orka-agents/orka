@@ -140,7 +140,7 @@ func TestNativeSessionSizePolicyStoreFinalizationAtomicLimit(t *testing.T) {
 		t.Run(fmt.Sprint(persistenceOnly), func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")
 			require.NoError(t, s.SetNativeSessionMaxBytes(limit))
-			request := sessionTurnFinalizationOwnershipFixture(t, s.Store, persistenceOnly, "native-policy-task")
+			request := sessionTurnFinalizationOwnershipFixture(t, s.Store, s.control, persistenceOnly, "native-policy-task")
 			require.NoError(t, s.BindSessionCleanupIdentity(t.Context(), "ns", "session", request.Key.SessionUID))
 			request.NativeSession = &store.NativeSessionRecord{
 				Namespace: "ns", SessionName: "session", SessionUID: request.Key.SessionUID, Snapshot: nativePolicySnapshot(t, limit+1),
@@ -180,7 +180,7 @@ func TestNativeSessionSizePolicyStoreCarryAfterLoweringLimit(t *testing.T) {
 	const limit = 640 << 10
 	s := nativeTestStore(t, ":memory:")
 	require.NoError(t, s.SetNativeSessionMaxBytes(limit))
-	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, false, "native-policy-carry-task")
+	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, s.control, false, "native-policy-carry-task")
 	uid := request.Key.SessionUID
 	require.NoError(t, s.BindSessionCleanupIdentity(t.Context(), "ns", "session", uid))
 	record := store.NativeSessionRecord{
