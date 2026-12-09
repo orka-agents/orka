@@ -7,12 +7,7 @@ import (
 	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
-	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -21,20 +16,13 @@ const (
 	repairFailureClassPreflightBudgetExhausted  = "preflight_budget_exhausted"
 	repairFailureClassPreflightPermissionDenied = "preflight_permission_denied"
 	repairFailureClassPreflightPathPolicy       = "preflight_path_policy"
-	repairFailureClassTransientProvider         = "transient_provider"
-	repairFailureClassDeterministicValidation   = "deterministic_validation"
-	repairFailureClassPromptExecution           = "prompt_execution"
 	repairFailureClassRepairBackoff             = "repair_backoff"
 	repairFailureClassRepairParked              = "repair_failed_repeatedly"
 
-	repositoryMonitorRepairHeadBudgetReason            = "repair_head_budget_exhausted"
-	repositoryMonitorForkPRRepairNotWritable           = "fork_pr_repair_not_writable"
-	repositoryMonitorForkPRMaintainerEditsDisabled     = "fork_pr_maintainer_edits_disabled"
-	repositoryMonitorFieldReadCredentialRef            = "spec.readCredentialRef"
-	repositoryMonitorFieldPublicationReadCredentialRef = "spec.publicationReadCredentialRef"
-	repositoryMonitorFieldPublicationCredentialRef     = "spec.publicationCredentialRef"
-	repositoryMonitorFieldForgeCredentialRef           = "spec.forgeCredentialRef"
-	repositoryMonitorEventFieldFailureClass            = "failureClass"
+	repositoryMonitorRepairHeadBudgetReason        = "repair_head_budget_exhausted"
+	repositoryMonitorForkPRRepairNotWritable       = "fork_pr_repair_not_writable"
+	repositoryMonitorForkPRMaintainerEditsDisabled = "fork_pr_maintainer_edits_disabled"
+	repositoryMonitorEventFieldFailureClass        = "failureClass"
 
 	repositoryMonitorRepairDefaultMaxRetryableFailures = 3
 	repositoryMonitorRepairDefaultBaseBackoff          = time.Minute
@@ -48,12 +36,6 @@ type repositoryMonitorPreflightResult struct {
 	Detail       string
 	Retryable    bool
 	NextRetryAt  time.Time
-}
-
-type repositoryMonitorRepairFailureClassification struct {
-	Class     string
-	Reason    string
-	Retryable bool
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPreflight(
@@ -105,12 +87,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPreflight(
 	}
 
 	if res, err := r.repositoryMonitorPreflightCheckPathScope(ctx, monitor, pr, item, intent); err != nil {
-		return repositoryMonitorPreflightResult{}, repairCountPR, repairCountHead, err
-	} else if !res.Allowed {
-		return res, repairCountPR, repairCountHead, nil
-	}
-
-	if res, err := r.repositoryMonitorPreflightCheckCredentials(ctx, monitor, intent); err != nil {
 		return repositoryMonitorPreflightResult{}, repairCountPR, repairCountHead, err
 	} else if !res.Allowed {
 		return res, repairCountPR, repairCountHead, nil
@@ -285,284 +261,6 @@ func repositoryMonitorPathIsControlPath(path string) bool {
 		(strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret"))
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckCredentials(
-	ctx context.Context,
-	monitor *corev1alpha1.RepositoryMonitor,
-	intent string,
-) (repositoryMonitorPreflightResult, error) {
-	if intent == repositoryMonitorCommandIntentUpdateBranch {
-		if localObjectReferenceName(monitor.Spec.ForgeCredentialRef) == "" {
-			return repositoryMonitorPreflightResult{
-				Allowed:      false,
-				FailureClass: repairFailureClassPreflightPermissionDenied,
-				Reason:       "missing_forge_credential",
-				Detail:       "spec.forgeCredentialRef is required for update_branch",
-			}, nil
-		}
-		return repositoryMonitorPreflightResult{Allowed: true}, nil
-	}
-	refs, err := repositoryMonitorCredentialRefsForWrite(monitor)
-	if err != nil {
-		return repositoryMonitorPreflightResult{
-			Allowed:      false,
-			FailureClass: repairFailureClassPreflightPermissionDenied,
-			Reason:       "invalid_write_credentials",
-			Detail:       err.Error(),
-		}, nil
-	}
-	if r == nil || r.Client == nil {
-		return repositoryMonitorPreflightResult{Allowed: true}, nil
-	}
-	required := []struct {
-		field string
-		ref   *corev1.LocalObjectReference
-	}{
-		{field: repositoryMonitorFieldReadCredentialRef, ref: refs.read},
-		{field: repositoryMonitorFieldPublicationReadCredentialRef, ref: refs.publicationRead},
-		{field: repositoryMonitorFieldPublicationCredentialRef, ref: refs.publication},
-		{field: repositoryMonitorFieldForgeCredentialRef, ref: refs.forge},
-	}
-	for _, cred := range required {
-		name := localObjectReferenceName(cred.ref)
-		var secret corev1.Secret
-		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: monitor.Namespace}, &secret); err != nil {
-			if apierrors.IsNotFound(err) {
-				return repositoryMonitorPreflightResult{
-					Allowed:      false,
-					FailureClass: repairFailureClassPreflightPermissionDenied,
-					Reason:       "credential_secret_not_found",
-					Detail:       fmt.Sprintf("%s %q not found in namespace %q", cred.field, name, monitor.Namespace),
-				}, nil
-			}
-			return repositoryMonitorPreflightResult{}, err
-		}
-		if !repositoryMonitorGitSecretHasToken(&secret) {
-			return repositoryMonitorPreflightResult{
-				Allowed:      false,
-				FailureClass: repairFailureClassPreflightPermissionDenied,
-				Reason:       "credential_secret_invalid",
-				Detail:       fmt.Sprintf("%s %q is missing a non-empty token key", cred.field, name),
-			}, nil
-		}
-	}
-	if signingName := localObjectReferenceName(refs.commitSigning); signingName != "" {
-		var secret corev1.Secret
-		if err := r.Get(ctx, types.NamespacedName{Name: signingName, Namespace: monitor.Namespace}, &secret); err != nil {
-			if apierrors.IsNotFound(err) {
-				return repositoryMonitorPreflightResult{
-					Allowed:      false,
-					FailureClass: repairFailureClassPreflightPermissionDenied,
-					Reason:       "signing_credential_not_found",
-					Detail:       fmt.Sprintf("spec.commit.signingCredentialRef %q not found in namespace %q", signingName, monitor.Namespace),
-				}, nil
-			}
-			return repositoryMonitorPreflightResult{}, err
-		}
-		if _, err := repositoryMonitorSigningKeySecretKey(&secret); err != nil {
-			return repositoryMonitorPreflightResult{
-				Allowed:      false,
-				FailureClass: repairFailureClassPreflightPermissionDenied,
-				Reason:       "signing_credential_invalid",
-				Detail:       fmt.Sprintf("spec.commit.signingCredentialRef %q is invalid", signingName),
-			}, nil
-		}
-	}
-	return repositoryMonitorPreflightResult{Allowed: true}, nil
-}
-
-func classifyRepositoryMonitorRepairTaskFailure(task *corev1alpha1.Task, fallbackReason string) repositoryMonitorRepairFailureClassification {
-	if task == nil {
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassPromptExecution,
-			Reason:    firstNonEmptyString(strings.TrimSpace(fallbackReason), "repair_task_failed"),
-			Retryable: true,
-		}
-	}
-
-	if reason, _ := repairbudget.ClassifyPreStartFailure(task.Status); reason != "" {
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassDeterministicValidation,
-			Reason:    reason,
-			Retryable: false,
-		}
-	}
-
-	if pathReason := repositoryMonitorWorkspacePathRejectionReason(task); pathReason != "" {
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassPreflightPathPolicy,
-			Reason:    pathReason,
-			Retryable: false,
-		}
-	}
-
-	if d := task.Status.Delivery; d != nil {
-		deliveryReason := strings.TrimSpace(string(d.Reason))
-		deliveryMsg := strings.ToLower(strings.TrimSpace(d.Message))
-		switch {
-		case deliveryReason == acpWorkspaceValidationFailedReason:
-			return repositoryMonitorRepairFailureClassification{
-				Class:     repairFailureClassDeterministicValidation,
-				Reason:    "workspace_validation_failed",
-				Retryable: false,
-			}
-		case d.State == corev1alpha1.TaskDeliveryStateDeliveryConflict ||
-			strings.Contains(deliveryMsg, "expected remote sha") ||
-			strings.Contains(deliveryMsg, "non-fast-forward") ||
-			strings.Contains(deliveryMsg, "fetch first") ||
-			strings.Contains(deliveryMsg, "branch claim"):
-			return repositoryMonitorRepairFailureClassification{
-				Class:     repairFailureClassPreflightBranchClaim,
-				Reason:    "branch_delivery_conflict",
-				Retryable: false,
-			}
-		case d.State == corev1alpha1.TaskDeliveryStateCredentialBlocked ||
-			strings.Contains(deliveryMsg, "permission denied") ||
-			strings.Contains(deliveryMsg, "403") ||
-			strings.Contains(deliveryMsg, "401") ||
-			strings.Contains(deliveryMsg, "unauthorized") ||
-			strings.Contains(deliveryMsg, "forbidden"):
-			return repositoryMonitorRepairFailureClassification{
-				Class:     repairFailureClassPreflightPermissionDenied,
-				Reason:    "delivery_permission_denied",
-				Retryable: false,
-			}
-		}
-	}
-
-	execReason := ""
-	execMsg := ""
-	if task.Status.Execution != nil {
-		execReason = strings.TrimSpace(string(task.Status.Execution.Reason))
-		execMsg = strings.TrimSpace(task.Status.Execution.Message)
-	}
-	combinedLower := strings.ToLower(strings.Join([]string{
-		execReason,
-		execMsg,
-		strings.TrimSpace(task.Status.Message),
-		strings.TrimSpace(fallbackReason),
-	}, " "))
-
-	for _, marker := range []string{
-		"rate limit", "rate_limit", "429", "too many requests",
-		repositoryMonitorReviewContextErrorTimeout, "deadline exceeded", "temporarily unavailable",
-		"502", "503", "504", "connection refused", "connection reset",
-		"eof", "overloaded", "capacity", "upstream", "provider unavailable",
-	} {
-		if strings.Contains(combinedLower, marker) {
-			return repositoryMonitorRepairFailureClassification{
-				Class:     repairFailureClassTransientProvider,
-				Reason:    repairFailureClassTransientProvider,
-				Retryable: true,
-			}
-		}
-	}
-
-	for _, marker := range []string{
-		"permission denied", "unauthorized", "forbidden",
-		"authentication failed", "invalid credentials", "bad credentials",
-		"401", "403",
-	} {
-		if strings.Contains(combinedLower, marker) {
-			return repositoryMonitorRepairFailureClassification{
-				Class:     repairFailureClassPreflightPermissionDenied,
-				Reason:    repairFailureClassPreflightPermissionDenied,
-				Retryable: false,
-			}
-		}
-	}
-
-	switch execReason {
-	case "InvalidRuntimeProfile", "InvalidWorkspace", "PolicyDenied", "ValidationFailed":
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassDeterministicValidation,
-			Reason:    repairFailureClassDeterministicValidation,
-			Retryable: false,
-		}
-	}
-
-	if execReason == "PromptFailed" || strings.Contains(combinedLower, "prompt failed") {
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassPromptExecution,
-			Reason:    repairFailureClassPromptExecution,
-			Retryable: true,
-		}
-	}
-
-	if task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
-		return repositoryMonitorRepairFailureClassification{
-			Class:     repairFailureClassDeterministicValidation,
-			Reason:    "repair_task_cancelled",
-			Retryable: false,
-		}
-	}
-
-	return repositoryMonitorRepairFailureClassification{
-		Class:     repairFailureClassPromptExecution,
-		Reason:    firstNonEmptyString(strings.TrimSpace(fallbackReason), repairFailureClassPromptExecution),
-		Retryable: true,
-	}
-}
-
-func formatRepositoryMonitorRepairLastError(c repositoryMonitorRepairFailureClassification) string {
-	class := strings.TrimSpace(c.Class)
-	reason := strings.TrimSpace(c.Reason)
-	if class == "" {
-		return reason
-	}
-	if reason == "" || reason == class {
-		return class
-	}
-	return class + ":" + reason
-}
-
-func parseRepositoryMonitorRepairFailureClass(lastError string) string {
-	lastError = strings.TrimSpace(lastError)
-	if lastError == "" {
-		return ""
-	}
-	prefix, _, _ := strings.Cut(lastError, ":")
-	switch prefix {
-	case repairFailureClassPreflightBranchClaim,
-		repairFailureClassPreflightBudgetExhausted,
-		repairFailureClassPreflightPermissionDenied,
-		repairFailureClassPreflightPathPolicy,
-		repairFailureClassTransientProvider,
-		repairFailureClassDeterministicValidation,
-		repairFailureClassPromptExecution,
-		repairFailureClassRepairBackoff,
-		repairFailureClassRepairParked:
-		return prefix
-	}
-	switch lastError {
-	case repositoryMonitorPatchPathDenied, repositoryMonitorPatchPathNotAllowed:
-		return repairFailureClassPreflightPathPolicy
-	case repairbudget.PreStartFailureReason:
-		return repairFailureClassDeterministicValidation
-	case repositoryMonitorRepairPRBudgetReason, repositoryMonitorRepairHeadBudgetReason:
-		return repairFailureClassPreflightBudgetExhausted
-	case repositoryMonitorForkPRRepairNotWritable, repositoryMonitorForkPRMaintainerEditsDisabled:
-		return repairFailureClassPreflightBranchClaim
-	default:
-		return ""
-	}
-}
-
-func repositoryMonitorRepairFailureClassRetryable(class string) bool {
-	switch strings.TrimSpace(class) {
-	case repairFailureClassTransientProvider, repairFailureClassPromptExecution:
-		return true
-	case repairFailureClassPreflightBranchClaim,
-		repairFailureClassPreflightBudgetExhausted,
-		repairFailureClassPreflightPermissionDenied,
-		repairFailureClassPreflightPathPolicy,
-		repairFailureClassDeterministicValidation,
-		repairFailureClassRepairParked:
-		return false
-	default:
-		return false
-	}
-}
-
 func repositoryMonitorCommandClearsRepairPark(command *store.CommandEvent) bool {
 	if command == nil {
 		return false
@@ -607,15 +305,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 		return repositoryMonitorPreflightResult{}, err
 	}
 	state := repositoryMonitorRepairFailureStateFromJobs(monitor.Spec, jobs, pr.HeadSHA, currentJobID, resetAt)
-	if state.DeterministicClass != "" {
-		return repositoryMonitorPreflightResult{
-			Allowed:      false,
-			FailureClass: state.DeterministicClass,
-			Reason:       state.DeterministicReason,
-			Detail:       fmt.Sprintf("previous repair on head %s failed deterministically (%s); refusing blind retry", pr.HeadSHA, state.DeterministicClass),
-			Retryable:    false,
-		}, nil
-	}
 	if state.parked() {
 		return repositoryMonitorPreflightResult{
 			Allowed:      false,

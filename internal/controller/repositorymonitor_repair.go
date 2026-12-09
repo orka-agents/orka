@@ -1857,8 +1857,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			}
 		} else {
 			job.Phase = repositoryMonitorRepairPhaseFailed
-			classification := classifyRepositoryMonitorRepairTaskFailure(&task, fmt.Sprintf("task ended in phase %s", task.Status.Phase))
-			job.LastError = formatRepositoryMonitorRepairLastError(classification)
+			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
 		}
 		if reason := repositoryMonitorWorkspacePathRejectionReason(&task); reason != "" {
 			job.Phase = repositoryMonitorRepairPhaseFailed

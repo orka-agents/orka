@@ -260,8 +260,6 @@ type repositoryMonitorRepairFailureState struct {
 	MaxAttempts         int
 	LastFailureAt       time.Time
 	NextAttemptAt       time.Time
-	DeterministicClass  string
-	DeterministicReason string
 }
 
 func (s repositoryMonitorRepairFailureState) parked() bool {
@@ -343,12 +341,6 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		}
 		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand || job.LastError == repairbudget.PreStartFailureReason {
 			continue
-		}
-		class := parseRepositoryMonitorRepairFailureClass(job.LastError)
-		if class != "" && !repositoryMonitorRepairFailureClassRetryable(class) {
-			state.DeterministicClass = class
-			state.DeterministicReason = job.LastError
-			return state
 		}
 		if state.ConsecutiveFailures == 0 {
 			state.LastFailureAt = ts

@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
-	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
-	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -248,166 +245,10 @@ func TestRepositoryMonitorPreflightPathPolicyAndChangedFilesRejectAtZeroTokens(t
 	})
 }
 
-func TestRepositoryMonitorPreflightCredentialsRejectAtZeroTokens(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("missing publication Secret", func(t *testing.T) {
-		r, monitor, db, tasks := repositoryMonitorPreflightTestFixture(t, "preflight-missing-cred", nil)
-		pr := repositoryMonitorPullRequest{Number: 30, State: "open", HeadSHA: "head30", HeadBranch: "fix/cred", BaseBranch: "main", HeadRepo: "orka-agents/orka"}
-		cmd := &store.CommandEvent{ID: "cmd-missing-cred", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix, Source: "api", Status: repositoryMonitorCommandAccepted}
-		if err := db.CreateCommandEvent(ctx, cmd); err != nil {
-			t.Fatal(err)
-		}
-		run := &store.MonitorRun{ID: "run-missing-cred", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: cmd.ID}
-		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "30", Number: pr.Number, HeadSHA: pr.HeadSHA}
-
-		handled, created, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, "orka-agents", "orka", pr, item)
-		if err != nil || !handled || created != 0 {
-			t.Fatalf("got (handled=%v, created=%d, err=%v), want (true, 0, nil)", handled, created, err)
-		}
-		if err := r.List(ctx, tasks); err != nil || len(tasks.Items) != 0 {
-			t.Fatalf("expected 0 Tasks created, got %d (err=%v)", len(tasks.Items), err)
-		}
-		if item.SkipReason != "credential_secret_not_found" {
-			t.Fatalf("SkipReason = %q, want credential_secret_not_found", item.SkipReason)
-		}
-	})
-
-	t.Run("empty token in Secret", func(t *testing.T) {
-		tmpMonitor, _ := repositoryMonitorInventoryTestObjects("preflight-empty-cred")
-		configureRepositoryMonitorTestWriteCredentials(tmpMonitor)
-		secrets := repositoryMonitorPreflightTestSecrets(tmpMonitor.Namespace, tmpMonitor)
-		secrets[2] = &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: tmpMonitor.Spec.PublicationCredentialRef.Name, Namespace: tmpMonitor.Namespace},
-			Data:       map[string][]byte{"token": []byte("   ")},
-		}
-		r, monitor, db, tasks := repositoryMonitorPreflightTestFixture(t, "preflight-empty-cred", nil, secrets...)
-		pr := repositoryMonitorPullRequest{Number: 31, State: "open", HeadSHA: "head31", HeadBranch: "fix/cred", BaseBranch: "main", HeadRepo: "orka-agents/orka"}
-		cmd := &store.CommandEvent{ID: "cmd-empty-cred", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix, Source: "api", Status: repositoryMonitorCommandAccepted}
-		if err := db.CreateCommandEvent(ctx, cmd); err != nil {
-			t.Fatal(err)
-		}
-		run := &store.MonitorRun{ID: "run-empty-cred", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: cmd.ID}
-		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "31", Number: pr.Number, HeadSHA: pr.HeadSHA}
-
-		handled, created, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, "orka-agents", "orka", pr, item)
-		if err != nil || !handled || created != 0 {
-			t.Fatalf("got (handled=%v, created=%d, err=%v), want (true, 0, nil)", handled, created, err)
-		}
-		if err := r.List(ctx, tasks); err != nil || len(tasks.Items) != 0 {
-			t.Fatalf("expected 0 Tasks created, got %d (err=%v)", len(tasks.Items), err)
-		}
-		if item.SkipReason != "credential_secret_invalid" {
-			t.Fatalf("SkipReason = %q, want credential_secret_invalid", item.SkipReason)
-		}
-	})
-}
-
-func TestRepositoryMonitorRepairFailureClassificationAndBackoff(t *testing.T) {
+func TestRepositoryMonitorRepairFailureBackoffAndPark(t *testing.T) {
 	t.Parallel()
 
-	t.Run("classifies task failures without opaque prompt failed", func(t *testing.T) {
-		tests := []struct {
-			name          string
-			task          *corev1alpha1.Task
-			wantClass     string
-			wantRetryable bool
-		}{
-			{
-				name: "opaque prompt failed becomes prompt_execution",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase:   corev1alpha1.TaskPhaseFailed,
-					Message: "prompt failed",
-					Execution: &corev1alpha1.TaskExecutionStatus{
-						State:   corev1alpha1.TaskExecutionStateFailed,
-						Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
-						Reason:  "PromptFailed",
-						Message: "prompt failed",
-					},
-				}},
-				wantClass:     repairFailureClassPromptExecution,
-				wantRetryable: true,
-			},
-			{
-				name: "transient 429 provider error",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase:   corev1alpha1.TaskPhaseFailed,
-					Message: "provider returned HTTP 429 too many requests",
-				}},
-				wantClass:     repairFailureClassTransientProvider,
-				wantRetryable: true,
-			},
-			{
-				name: "delivery branch conflict",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase: corev1alpha1.TaskPhaseFailed,
-					Delivery: &corev1alpha1.TaskDeliveryStatus{
-						State:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
-						Reason:  "PushRejected",
-						Message: "non-fast-forward: expected remote SHA mismatch",
-					},
-				}},
-				wantClass:     repairFailureClassPreflightBranchClaim,
-				wantRetryable: false,
-			},
-			{
-				name: "delivery permission denied",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase: corev1alpha1.TaskPhaseFailed,
-					Delivery: &corev1alpha1.TaskDeliveryStatus{
-						State:   corev1alpha1.TaskDeliveryStateCredentialBlocked,
-						Reason:  "PublicationFailed",
-						Message: "git push failed: 403 forbidden permission denied",
-					},
-				}},
-				wantClass:     repairFailureClassPreflightPermissionDenied,
-				wantRetryable: false,
-			},
-			{
-				name: "path policy rejection",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase: corev1alpha1.TaskPhaseFailed,
-					Delivery: &corev1alpha1.TaskDeliveryStatus{
-						State:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
-						Reason:  acpWorkspaceValidationFailedReason,
-						Message: acpWorkspaceValidationFailureMessage(&harnessv2.ClientError{StatusCode: http.StatusConflict, Code: harnessv2.ErrorCodeSessionPoisoned, Message: harnessv2.WorkspaceDeltaDisallowedPathMessage}),
-					},
-				}},
-				wantClass:     repairFailureClassPreflightPathPolicy,
-				wantRetryable: false,
-			},
-			{
-				name: "pre-start profile refusal",
-				task: &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
-					Phase: corev1alpha1.TaskPhaseFailed,
-					Execution: &corev1alpha1.TaskExecutionStatus{
-						State:   corev1alpha1.TaskExecutionStateFailed,
-						Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
-						Reason:  "InvalidRuntimeProfile",
-						Message: "codex ACP runtime cannot exactly enforce provider-native tool restrictions",
-					},
-				}},
-				wantClass:     repairFailureClassDeterministicValidation,
-				wantRetryable: false,
-			},
-		}
-
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				got := classifyRepositoryMonitorRepairTaskFailure(tc.task, "task ended in phase Failed")
-				if got.Class != tc.wantClass || got.Retryable != tc.wantRetryable {
-					t.Fatalf("classify = (%q, retryable=%v), want (%q, retryable=%v)", got.Class, got.Retryable, tc.wantClass, tc.wantRetryable)
-				}
-				formatted := formatRepositoryMonitorRepairLastError(got)
-				if formatted == "prompt failed" || parseRepositoryMonitorRepairFailureClass(formatted) != tc.wantClass {
-					t.Fatalf("formatted=%q parsedClass=%q, want class %q", formatted, parseRepositoryMonitorRepairFailureClass(formatted), tc.wantClass)
-				}
-			})
-		}
-	})
-
-	t.Run("exponential backoff, 3-strike park, new-head/command reset, and deterministic stop", func(t *testing.T) {
+	t.Run("exponential backoff, 3-strike park, new-head and command reset", func(t *testing.T) {
 		ctx := context.Background()
 		tmpMonitor, _ := repositoryMonitorInventoryTestObjects("preflight-backoff")
 		configureRepositoryMonitorTestWriteCredentials(tmpMonitor)
@@ -428,7 +269,7 @@ func TestRepositoryMonitorRepairFailureClassificationAndBackoff(t *testing.T) {
 		if err := db.CreateRepairJob(ctx, &store.RepairJob{
 			ID: "repair-transient-1", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 			PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix,
-			Phase: repositoryMonitorRepairPhaseFailed, LastError: repairFailureClassTransientProvider,
+			Phase: repositoryMonitorRepairPhaseFailed, LastError: "task ended in phase Failed",
 			CreatedAt: failedAt, UpdatedAt: failedAt, CompletedAt: &failedAt,
 		}); err != nil {
 			t.Fatal(err)
@@ -455,7 +296,7 @@ func TestRepositoryMonitorRepairFailureClassificationAndBackoff(t *testing.T) {
 			if err := db.CreateRepairJob(ctx, &store.RepairJob{
 				ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 				PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: repositoryMonitorCommandIntentFix,
-				Phase: repositoryMonitorRepairPhaseFailed, LastError: repairFailureClassPromptExecution,
+				Phase: repositoryMonitorRepairPhaseFailed, LastError: "task ended in phase Failed",
 				CreatedAt: ts, UpdatedAt: ts, CompletedAt: &ts,
 			}); err != nil {
 				t.Fatal(err)
@@ -496,7 +337,7 @@ func TestRepositoryMonitorRepairFailureClassificationAndBackoff(t *testing.T) {
 		if err := db.CreateRepairJob(ctx, &store.RepairJob{
 			ID: "repair-det-1", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 			PRNumber: prDet.Number, HeadSHA: prDet.HeadSHA, Intent: repositoryMonitorCommandIntentFix,
-			Phase: repositoryMonitorRepairPhaseFailed, LastError: repairFailureClassDeterministicValidation + ":" + repairbudget.PreStartFailureReason,
+			Phase: repositoryMonitorRepairPhaseFailed, LastError: "repair delivery push rejected: 403 forbidden",
 			CreatedAt: oldFailedAt, UpdatedAt: oldFailedAt, CompletedAt: &oldFailedAt,
 		}); err != nil {
 			t.Fatal(err)
@@ -505,8 +346,21 @@ func TestRepositoryMonitorRepairFailureClassificationAndBackoff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("deterministic preflight error = %v", err)
 		}
-		if resDet.Allowed || resDet.Retryable || resDet.FailureClass != repairFailureClassDeterministicValidation {
-			t.Fatalf("deterministic preflight = %+v, want immediate non-retryable deterministic_validation stop", resDet)
+		if !resDet.Allowed {
+			t.Fatalf("single old failure preflight = %+v, want allowed: one failure only backs off", resDet)
+		}
+
+		resetAt := now.Add(5*time.Hour + time.Minute)
+		if err := db.CreateCommandEvent(ctx, &store.CommandEvent{
+			ID: "cmd-api-reset", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+			Number: pr.Number, HeadSHA: pr.HeadSHA, Source: "api", Intent: repositoryMonitorCommandIntentFix,
+			Status: repositoryMonitorCommandProcessed, CreatedAt: resetAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resAfterReset, _, _, err := r.repositoryMonitorRepairPreflight(ctx, monitor, "orka-agents/orka", pr, item, policyCmd, "repair-after-reset", repositoryMonitorCommandIntentFix, resetAt.Add(time.Minute))
+		if err != nil || !resAfterReset.Allowed {
+			t.Fatalf("policy preflight after an explicit command = %+v err=%v, want the park cleared", resAfterReset, err)
 		}
 	})
 }
