@@ -401,11 +401,22 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 		return 0, r.Store.UpsertMonitorItem(ctx, item)
 	}
 	existingTaskName := repositoryMonitorIssueActionTaskName(monitor, run, item, repositoryMonitorIssueActionImplementation)
-	if reason, err := r.issueImplementationBudgetBlockReason(ctx, monitor, item, existingTaskName); err != nil {
+	reason, err := r.issueImplementationBudgetBlockReason(ctx, monitor, item, existingTaskName)
+	if err != nil {
 		return 0, err
-	} else if reason == repositoryMonitorImplementationActiveBudget {
+	}
+	if reason == repositoryMonitorImplementationActiveBudget {
 		return 0, r.enqueueRepositoryMonitorImplementationForActiveSlot(ctx, monitor, run, command, item)
-	} else if reason != "" {
+	} else if reason == "" && command != nil {
+		older, err := r.repositoryMonitorImplementationShouldYieldSlot(ctx, monitor, command, existingTaskName)
+		if err != nil {
+			return 0, err
+		}
+		if older {
+			return 0, r.enqueueRepositoryMonitorImplementationForActiveSlot(ctx, monitor, run, command, item)
+		}
+	}
+	if reason != "" {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 		item.SkipReason = reason
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {

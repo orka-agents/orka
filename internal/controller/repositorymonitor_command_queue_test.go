@@ -601,3 +601,35 @@ func TestRepositoryMonitorPlanReuseOnUnchangedSnapshotAndInvalidationOnEdit(t *t
 		t.Fatalf("tasks after edit re-plan = %d, want 3", got)
 	}
 }
+
+func TestRepositoryMonitorCommandQueueKeepsFIFOAgainstAnOlderFreshRun(t *testing.T) {
+	t.Parallel()
+	h := newCommandQueueTestHarness(t, "cmd-queue-fifo-fresh", 1, nil, map[string]map[string]any{
+		"301": sampleOpenIssue(301, "Issue 301"),
+		"302": sampleOpenIssue(302, "Issue 302"),
+		"303": sampleOpenIssue(303, "Issue 303"),
+	})
+	baseTime := time.Now().Add(-time.Minute)
+	h.enqueueImplement("cmd-fifo-301", 301, baseTime)
+	h.enqueueImplement("cmd-fifo-302", 302, baseTime.Add(time.Second))
+	h.reconcileN(4)
+	if got := len(h.tasks()); got != 1 || h.findTaskForIssue("301") == nil {
+		t.Fatalf("initial tasks = %d, want only issue 301 active", got)
+	}
+	h.assertQueued("cmd-fifo-302")
+
+	h.enqueueImplement("cmd-fifo-303", 303, baseTime.Add(2*time.Second))
+	if err := h.store.CreateMonitorRun(h.ctx, &store.MonitorRun{
+		ID: repositoryMonitorCommandRunIDFromCommand("cmd-fifo-303"), MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name,
+		Trigger: repositoryMonitorTriggerLabelCommand, TargetKind: repositoryMonitorIssueKind, TargetNumber: 303,
+		CommandEventID: "cmd-fifo-303", Phase: repositoryMonitorRunPhaseQueued, StartedAt: baseTime.Add(-time.Hour),
+	}); err != nil {
+		t.Fatalf("CreateMonitorRun(303) error = %v", err)
+	}
+	h.failIssueTask("301")
+	h.reconcileN(4)
+	if h.findTaskForIssue("302") == nil || h.findTaskForIssue("303") != nil {
+		t.Fatalf("tasks = %d, want the queued 302 to start before the newer 303", len(h.tasks()))
+	}
+	h.assertQueued("cmd-fifo-303")
+}

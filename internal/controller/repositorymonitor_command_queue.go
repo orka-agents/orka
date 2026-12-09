@@ -130,6 +130,34 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCommandAwaitingActiveSlot
 	return action.Status == repositoryMonitorWorkActionStatusQueued && action.Phase == repositoryMonitorImplementationBudgetQueuePhase, nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorImplementationShouldYieldSlot(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, taskName string) (bool, error) {
+	if strings.TrimSpace(taskName) != "" {
+		if _, err := r.Store.GetImplementationJob(ctx, monitor.Namespace, repositoryMonitorImplementationJobID(taskName)); err == nil {
+			return false, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return false, err
+		}
+	}
+	return r.repositoryMonitorOlderImplementationAwaitingSlot(ctx, monitor, command)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorOlderImplementationAwaitingSlot(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) (bool, error) {
+	commands, err := r.listAcceptedRepositoryMonitorCommandsOldestFirst(ctx, monitor)
+	if err != nil {
+		return false, err
+	}
+	for i := range commands {
+		if commands[i].ID == command.ID {
+			return false, nil
+		}
+		awaiting, err := r.repositoryMonitorCommandAwaitingActiveSlot(ctx, monitor, commands[i])
+		if err != nil || awaiting {
+			return awaiting, err
+		}
+	}
+	return false, nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorImplementationSlotAvailable(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
 	if r == nil || r.Store == nil || monitor == nil {
 		return true, nil
