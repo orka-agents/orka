@@ -6,6 +6,8 @@ on:
     # patterns override earlier ones, so the self and shared-action paths are
     # re-included after .github is excluded. UI, docs, website, and example
     # changes are covered by UI Lint/Tests, Website, Docs Check, and Go Tests.
+    branches:
+      - main
     paths:
       - "**"
       - "!.agents/**"
@@ -93,6 +95,9 @@ jobs:
       E2E_GO_TEST_TIMEOUT: ${{ matrix.test_timeout }}
       E2E_GINKGO_TIMEOUT: ${{ matrix.ginkgo_timeout }}
       E2E_GINKGO_GRACE_PERIOD: 2m
+      E2E_IMAGE_BUILD_JOBS: "4"
+      E2E_BUILDX_CACHE_FROM: type=gha
+      E2E_BUILDX_CACHE_TO: ${{ github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && 'type=gha,mode=max' || '' }}
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +107,9 @@ jobs:
         with:
           # The runner starts with ~86G free; the space is needed only later.
           background: "true"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

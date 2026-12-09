@@ -9,6 +9,8 @@ on:
     # patterns override earlier ones, so the self and shared-action paths are
     # re-included after .github is excluded. UI, docs, website, and example
     # changes are covered by UI Lint/Tests, Website, Docs Check, and Go Tests.
+    branches:
+      - main
     paths:
       - "**"
       - "!.agents/**"
