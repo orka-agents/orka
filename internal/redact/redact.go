@@ -125,7 +125,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 	switch rest[0] {
 	case '`':
-		if end, ok := scanBacktickTemplate(rest); ok && end > 0 {
+		if end, _ := scanBacktickTemplate(rest); end > 0 {
 			if end < len(rest) && isAdjacentShellWordChar(rest[end]) {
 				return end + scanUnquotedAssignmentValue(rest[end:])
 			}
@@ -167,6 +167,7 @@ func scanBacktickTemplate(rest string) (int, bool) {
 	stack := []templateScanFrame{{expr: false}}
 	firstOuter := -1
 	backslashes := 0
+	unclosedQuote := false
 	for i := 1; i < len(rest); i++ {
 		c := rest[i]
 		top := &stack[len(stack)-1]
@@ -190,7 +191,7 @@ func scanBacktickTemplate(rest string) (int, bool) {
 					firstOuter = i
 				}
 				if evenBS || isLiteralQuoteClose(rest, i, '`') {
-					return i + 1, true
+					return i + 1, !unclosedQuote
 				}
 			} else if evenBS {
 				stack = stack[:len(stack)-1]
@@ -211,13 +212,14 @@ func scanBacktickTemplate(rest string) (int, bool) {
 		case '"', '\'':
 			end := skipQuotedInTemplateExpr(rest, i)
 			if end < 0 {
-				return 0, false
+				unclosedQuote = true
+				continue
 			}
 			i = end
 		}
 	}
 	if len(stack) == 1 && firstOuter > 0 {
-		return firstOuter + 1, true
+		return firstOuter + 1, !unclosedQuote
 	}
 	return 0, false
 }
@@ -254,10 +256,7 @@ func scanQuotedAssignmentValue(rest string) int {
 		if rest[i] != quote {
 			continue
 		}
-		if countPrecedingBackslashes(rest, i)%2 == 0 {
-			return i + 1
-		}
-		if isQuotedAssignmentBoundary(rest[i+1:], quote) {
+		if isLiteralQuoteClose(rest, i, quote) {
 			return i + 1
 		}
 		candidates = append(candidates, i)
@@ -295,9 +294,6 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 		return true
 	}
 	after := rest[idx+1:]
-	if isQuotedAssignmentBoundary(after, quote) {
-		return true
-	}
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
 		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
 	}
@@ -311,8 +307,10 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
 		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote)
 	}
-	if loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
-		return true
+	stripped := strings.TrimLeft(trimmed, "-")
+	if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
+		afterHead := stripped[loc[1]:]
+		return len(afterHead) > 0 && afterHead[0] == quote
 	}
 	return false
 }
@@ -328,24 +326,6 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
 	return len(locs) > 0 && locs[len(locs)-1][1] == len(beforeNextQuote)
-}
-
-func isQuotedAssignmentBoundary(rest string, quote byte) bool {
-	if rest == "" {
-		return true
-	}
-	if rest[0] != ' ' && rest[0] != '\t' {
-		return false
-	}
-	trimmed := strings.TrimLeft(rest, " \t")
-	if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
-		stripped := strings.TrimLeft(trimmed, "-")
-		if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
-			afterHead := stripped[loc[1]:]
-			return len(afterHead) > 0 && afterHead[0] == quote
-		}
-	}
-	return false
 }
 
 func scanUnquotedAssignmentValue(rest string) int {
