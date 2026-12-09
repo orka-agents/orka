@@ -361,8 +361,9 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 	for _, span := range incomplete {
 		pemSpans = append(pemSpans, [2]int{tailStart + span[0], tailStart + span[1]})
 	}
+	pemCursor := 0
 	for _, span := range pemSpans {
-		markLeavesOverlappingSpan(offsets, span[0], span[1], mask)
+		pemCursor = markLeavesOverlappingSpan(offsets, pemCursor, span[0], span[1], mask)
 	}
 	afterPEM := joined
 	afterPEMRedacted := joinedRedacted
@@ -584,12 +585,19 @@ func resyncAfterRedaction(expected string, expPos int, actual string, actAfter i
 	return expPos + idx, true
 }
 
-func markLeavesOverlappingSpan(offsets [][2]int, start, end int, mask map[int]bool) {
-	for i, bounds := range offsets {
-		if bounds[1] > start && bounds[0] < end {
+func markLeavesOverlappingSpan(offsets [][2]int, cursor, start, end int, mask map[int]bool) int {
+	for cursor < len(offsets) && offsets[cursor][1] <= start {
+		cursor++
+	}
+	for i := cursor; i < len(offsets); i++ {
+		if offsets[i][0] >= end {
+			break
+		}
+		if offsets[i][1] > start {
 			mask[i] = true
 		}
 	}
+	return cursor
 }
 
 func encodeJSONString(value string) ([]byte, error) {
