@@ -277,7 +277,7 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 	if isJSONNonSecretKey(decodedKey, value) {
 		return false
 	}
-	if redactText(decodedKey) != decodedKey {
+	if redactText(decodedKey) != decodedKey && !isJSONSensitiveFieldName(decodedKey) {
 		return false
 	}
 	canonicalKey, err := encodeJSONString(decodedKey)
@@ -290,6 +290,12 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 	}
 	prefix := string(canonicalKey) + ":"
 	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
+}
+
+var jsonSensitiveFieldNameRe = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
+
+func isJSONSensitiveFieldName(key string) bool {
+	return jsonSensitiveFieldNameRe.MatchString(key)
 }
 
 func isJSONNonSecretKey(key string, value []byte) bool {
@@ -491,9 +497,9 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	if openHeader {
 		stopMask = nonExactMask
 	}
-	escapeState := openWordEscapeNone
+	state := openWordScanState{}
 	if openWord && hasTrailingOddBackslashes(leaves[idx]) {
-		escapeState = openWordEscapeBackslash
+		state.escape = openWordEscapeBackslash
 	}
 	spanEnd := idx + 1
 	for spanEnd < end && !stopMask[spanEnd] {
@@ -503,11 +509,11 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 				spanEnd++
 				continue
 			}
-			include, nextState, done := advanceOpenWordLeaf(leaf, escapeState)
+			include, nextState, done := advanceOpenWordLeaf(leaf, state)
 			if include {
 				spanEnd++
 			}
-			escapeState = nextState
+			state = nextState
 			if done {
 				break
 			}
@@ -540,64 +546,115 @@ const (
 	openWordEscapeBackslashCR
 )
 
-func advanceOpenWordLeaf(leaf string, escapeState int) (bool, int, bool) {
-	i := 0
-	switch escapeState {
-	case openWordEscapeBackslashCR:
-		if leaf[0] != '\n' {
-			return false, openWordEscapeNone, true
-		}
-		i = 1
-	case openWordEscapeBackslash:
-		if leaf[0] == '\f' {
-			return false, openWordEscapeNone, true
-		}
-		if leaf[0] == '\r' {
-			if len(leaf) == 1 {
-				return true, openWordEscapeBackslashCR, false
-			}
-			if leaf[1] == '\n' {
-				i = 2
-			} else {
-				return false, openWordEscapeNone, true
-			}
-		} else {
-			i = 1
-		}
-	default:
-		if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
-			return false, openWordEscapeNone, true
-		}
+type openWordScanState struct {
+	escape int
+	quote  byte
+}
+
+func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordScanState, bool) {
+	i, state, include, done := advanceOpenWordLeafStart(leaf, state)
+	if done {
+		return include, state, true
+	}
+	if i == len(leaf) && state.escape == openWordEscapeBackslashCR {
+		return true, state, false
 	}
 	for i < len(leaf) {
 		c := leaf[i]
-		if c == '\\' {
-			if i+1 == len(leaf) {
-				return true, openWordEscapeBackslash, false
-			}
-			next := leaf[i+1]
-			if next == '\r' {
-				if i+2 == len(leaf) {
-					return true, openWordEscapeBackslashCR, false
+		if state.quote != 0 {
+			if c == '\\' && state.quote != '\'' {
+				if i+1 == len(leaf) {
+					state.escape = openWordEscapeBackslash
+					return true, state, false
 				}
-				if leaf[i+2] == '\n' {
-					i += 3
-					continue
-				}
-				return true, openWordEscapeNone, true
+				i += 2
+				continue
 			}
-			if next == '\f' {
-				return true, openWordEscapeNone, true
+			if c == state.quote {
+				state.quote = 0
 			}
-			i += 2
+			i++
 			continue
 		}
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '"' || c == '\'' || c == '`' {
-			return true, openWordEscapeNone, true
+		if c == '\\' {
+			nextI, nextState, stop := advanceOpenWordBackslash(leaf, i)
+			if stop {
+				return true, nextState, nextState.escape == openWordEscapeNone
+			}
+			i = nextI
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			state.quote = c
+			i++
+			continue
+		}
+		if isOpenWordWhitespace(c) {
+			return true, openWordScanState{}, true
 		}
 		i++
 	}
-	return true, openWordEscapeNone, false
+	return true, state, false
+}
+
+func advanceOpenWordLeafStart(leaf string, state openWordScanState) (int, openWordScanState, bool, bool) {
+	if state.quote != 0 {
+		if state.escape == openWordEscapeBackslash {
+			state.escape = openWordEscapeNone
+			return 1, state, true, false
+		}
+		return 0, state, true, false
+	}
+	switch state.escape {
+	case openWordEscapeBackslashCR:
+		if leaf[0] != '\n' {
+			return 0, openWordScanState{}, false, true
+		}
+		return 1, openWordScanState{}, true, false
+	case openWordEscapeBackslash:
+		if leaf[0] == '\f' {
+			return 0, openWordScanState{}, false, true
+		}
+		if leaf[0] == '\r' {
+			if len(leaf) == 1 {
+				return 1, openWordScanState{escape: openWordEscapeBackslashCR}, true, false
+			}
+			if leaf[1] == '\n' {
+				return 2, openWordScanState{}, true, false
+			}
+			return 0, openWordScanState{}, false, true
+		}
+		return 1, openWordScanState{}, true, false
+	default:
+		if isOpenWordWhitespace(leaf[0]) {
+			return 0, openWordScanState{}, false, true
+		}
+		return 0, state, true, false
+	}
+}
+
+func advanceOpenWordBackslash(leaf string, i int) (int, openWordScanState, bool) {
+	if i+1 == len(leaf) {
+		return i, openWordScanState{escape: openWordEscapeBackslash}, true
+	}
+	next := leaf[i+1]
+	if next == '\r' {
+		if i+2 == len(leaf) {
+			return i, openWordScanState{escape: openWordEscapeBackslashCR}, true
+		}
+		if leaf[i+2] == '\n' {
+			return i + 3, openWordScanState{}, false
+		}
+		return i, openWordScanState{}, true
+	}
+	if next == '\f' {
+		return i, openWordScanState{}, true
+	}
+	return i + 2, openWordScanState{}, false
+}
+
+func isOpenWordWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'
 }
 
 func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int {
@@ -626,21 +683,21 @@ func hasSensitiveAssignmentHeadAtEnd(text string) bool {
 
 func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
 	spanEnd := headIdx + 1
-	escapeState := openWordEscapeNone
+	state := openWordScanState{}
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if leaf == "" {
 			spanEnd++
 			continue
 		}
-		if spanEnd == headIdx+1 && escapeState == openWordEscapeNone && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
+		if spanEnd == headIdx+1 && state == (openWordScanState{}) && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
 			return headIdx + 1
 		}
-		include, nextState, done := advanceOpenWordLeaf(leaf, escapeState)
+		include, nextState, done := advanceOpenWordLeaf(leaf, state)
 		if include {
 			spanEnd++
 		}
-		escapeState = nextState
+		state = nextState
 		if done {
 			break
 		}
