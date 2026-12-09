@@ -311,9 +311,21 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 			flushRun(runStart, i)
 			openHeader := hasSplitTailHeader(leaves[i])
 			openURL := hasSplitTailURL(leaves[i])
-			if openHeader || openURL {
+			openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[i])
+			if openHeader || openURL || openWord {
 				spanEnd := i + 1
 				for spanEnd < end && !mask[spanEnd] {
+					if openWord {
+						if leaves[spanEnd] == "" {
+							spanEnd++
+							continue
+						}
+						if strings.ContainsAny(leaves[spanEnd], " \t\r\n\f\"'`") {
+							break
+						}
+						spanEnd++
+						continue
+					}
 					if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
 						spanEnd++
 						break
@@ -397,6 +409,21 @@ func hasSplitTailURL(leaf string) bool {
 		lastLine = leaf[idx+1:]
 	}
 	return matchesToEnd(lastLine, signedURLQueryRe)
+}
+
+func hasSplitTailWordSecret(leaf string) bool {
+	lastLine := leaf
+	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
+		lastLine = leaf[idx+1:]
+	}
+	if lastLine == "" {
+		return false
+	}
+	if matchesToEnd(lastLine, naturalLanguageSecretRe) {
+		return true
+	}
+	redacted := redactSensitiveAssignments(lastLine)
+	return redacted != lastLine && strings.HasSuffix(redacted, redactedValue)
 }
 
 func matchesToEnd(text string, patterns ...*regexp.Regexp) bool {

@@ -467,8 +467,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"severity":"critical"}`,
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"proseMid":["the token is first-half","private-tail"," go test ./..."],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"severity":"critical"}`,
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail"},
 		},
 		{
