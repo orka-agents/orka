@@ -189,6 +189,11 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`token=` + value + `\"`:                                                   `token=[REDACTED]\"`,
 		`token=` + value + `\\"`:                                                  `token=[REDACTED]"`,
 		`client_secret=` + value + `\n`:                                           `client_secret=[REDACTED]`,
+		`password="correct horse battery`:                                         `password=[REDACTED]`,
+		`password='correct horse battery`:                                         `password=[REDACTED]`,
+		`PASSWORD=correct\ horse done`:                                            `PASSWORD=[REDACTED] done`,
+		`PASSWORD=correct\"horse done`:                                            `PASSWORD=[REDACTED] done`,
+		`PASSWORD=correct\'horse done`:                                            `PASSWORD=[REDACTED] done`,
 	} {
 		got := SensitiveText(input)
 		if got != want {
@@ -242,6 +247,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 		"password: \"" + value + " tail\"",
 		"client_secret=" + value + "\\",
 		"token = `" + value,
+		`password="correct horse ` + value,
 	} {
 		raw, err := json.Marshal(map[string]string{"command": source})
 		if err != nil {
@@ -468,6 +474,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"parts":["ghp_abcdefghij","klmnopqrstuvwxyz0123"],"severity":"critical","status":"validated"}`,
 			want:      `{"parts":["[REDACTED]","[REDACTED]"],"severity":"critical","status":"validated"}`,
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123"},
+		},
+		{
+			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
+			input:     `{"open":"password=\"correct horse battery","escaped":"PASSWORD=correct\\ horse done"}`,
+			want:      `{"open":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done"}`,
+			forbidden: []string{"correct horse battery", "horse"},
 		},
 	}
 	for _, tc := range cases {

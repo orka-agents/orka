@@ -110,11 +110,25 @@ func HasOpenSensitiveAssignment(s string) bool {
 }
 
 func hasOpenTemplateOrQuote(rest string) bool {
-	if len(rest) == 0 || rest[0] != '`' {
+	if len(rest) == 0 {
 		return false
 	}
-	_, closed := scanBacktickTemplate(rest)
-	return !closed
+	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
+		return escapedQuotedValueRe.FindStringIndex(rest) == nil
+	}
+	switch rest[0] {
+	case '`':
+		_, closed := scanBacktickTemplate(rest)
+		return !closed
+	case '"', '\'':
+		return !hasClosingQuote(rest, rest[0])
+	default:
+		return false
+	}
+}
+
+func hasClosingQuote(rest string, quote byte) bool {
+	return strings.IndexByte(rest[1:], quote) >= 0
 }
 
 func scanSensitiveAssignmentValue(rest string) int {
@@ -125,7 +139,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 		if loc := escapedQuotedValueRe.FindStringIndex(rest); loc != nil {
 			return loc[1]
 		}
-		return 0
+		return scanUnterminatedEscapedQuotedValue(rest)
 	}
 	switch rest[0] {
 	case '`':
@@ -145,6 +159,23 @@ func scanSensitiveAssignmentValue(rest string) int {
 	default:
 		return scanUnquotedAssignmentValue(rest)
 	}
+}
+
+func scanUnterminatedEscapedQuotedValue(rest string) int {
+	quote := rest[1]
+	for i := 2; i < len(rest); i++ {
+		if rest[i] == '\\' {
+			if i+1 < len(rest) && rest[i+1] == quote {
+				return i
+			}
+			i++
+			continue
+		}
+		if rest[i] == quote {
+			return i
+		}
+	}
+	return len(rest)
 }
 
 func scanUnterminatedBacktickValue(rest string) int {
@@ -382,7 +413,7 @@ func scanQuotedAssignmentValue(rest string) int {
 	if len(candidates) > 0 {
 		return candidates[len(candidates)-1] + 1
 	}
-	return 0
+	return len(rest)
 }
 
 func scanLiteralQuotedValue(rest string, quote byte) int {
@@ -401,7 +432,7 @@ func scanLiteralQuotedValue(rest string, quote byte) int {
 	if first > 0 {
 		return first + 1
 	}
-	return 0
+	return len(rest)
 }
 
 func isLiteralDoubleQuoteClose(rest string, idx int) bool {
@@ -511,7 +542,10 @@ func scanUnquotedAssignmentValue(rest string) int {
 				i += 3
 				continue
 			}
-			if next == ' ' || next == '\t' || next == '\r' || next == '\f' || next == '"' || next == '\'' {
+			if next == '\r' || next == '\f' {
+				break
+			}
+			if (next == '"' || next == '\'') && !continuesUnquotedAfterEscapedQuote(rest[i+2:]) {
 				break
 			}
 			i += 2
@@ -520,6 +554,14 @@ func scanUnquotedAssignmentValue(rest string) int {
 		i++
 	}
 	return i
+}
+
+func continuesUnquotedAfterEscapedQuote(after string) bool {
+	if len(after) == 0 {
+		return false
+	}
+	c := after[0]
+	return c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\f' && c != '"' && c != '\'' && c != ',' && c != '}' && c != ']' && c != ';'
 }
 
 func redactedAssignmentValue(value string) string {
