@@ -107,39 +107,13 @@ func scanSensitiveAssignmentValue(rest string) int {
 }
 
 func scanBacktickAssignmentValue(rest string) int {
-	first := -1
-	for i := 1; i < len(rest); i++ {
-		if rest[i] != '`' {
-			continue
-		}
-		if first < 0 {
-			first = i
-		}
-		if isLiteralQuoteClose(rest, i) {
-			return i + 1
-		}
-	}
-	if first > 0 {
-		return first + 1
-	}
-	return 0
+	return scanLiteralQuotedValue(rest, '`')
 }
 
 func scanQuotedAssignmentValue(rest string) int {
 	quote := rest[0]
 	if quote == '\'' {
-		for i := 1; i < len(rest); i++ {
-			if rest[i] != '\'' {
-				continue
-			}
-			if isLiteralQuoteClose(rest, i) {
-				return i + 1
-			}
-		}
-		if end := strings.IndexByte(rest[1:], '\''); end >= 0 {
-			return end + 2
-		}
-		return 0
+		return scanLiteralQuotedValue(rest, '\'')
 	}
 	var candidates []int
 	for i := 1; i < len(rest); i++ {
@@ -164,7 +138,26 @@ func scanQuotedAssignmentValue(rest string) int {
 	return 0
 }
 
-func isLiteralQuoteClose(rest string, idx int) bool {
+func scanLiteralQuotedValue(rest string, quote byte) int {
+	first := -1
+	for i := 1; i < len(rest); i++ {
+		if rest[i] != quote {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if isLiteralQuoteClose(rest, i, quote) {
+			return i + 1
+		}
+	}
+	if first > 0 {
+		return first + 1
+	}
+	return 0
+}
+
+func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	if idx == len(rest)-1 {
 		return true
 	}
@@ -180,14 +173,7 @@ func isLiteralQuoteClose(rest string, idx int) bool {
 		return true
 	}
 	if after[0] == ';' || after[0] == '\r' || after[0] == '\n' {
-		trimmed := strings.TrimLeft(after[1:], " \t\r\n")
-		if trimmed == "" {
-			return true
-		}
-		if loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
-			return true
-		}
-		return false
+		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
@@ -197,6 +183,20 @@ func isLiteralQuoteClose(rest string, idx int) bool {
 		return true
 	}
 	return false
+}
+
+func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
+	trimmed := strings.TrimLeft(after, " \t\r\n")
+	if trimmed == "" {
+		return true
+	}
+	nextQuote := strings.IndexByte(trimmed, quote)
+	if nextQuote < 0 {
+		return true
+	}
+	beforeNextQuote := trimmed[:nextQuote]
+	loc := sensitiveAssignmentHeadRe.FindStringIndex(beforeNextQuote)
+	return loc != nil && loc[1] == len(beforeNextQuote)
 }
 
 func isQuotedAssignmentBoundary(rest string) bool {
