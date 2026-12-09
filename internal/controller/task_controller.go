@@ -2793,7 +2793,8 @@ func (r *TaskReconciler) handleCompleted(ctx context.Context, task *corev1alpha1
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil {
+	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil &&
+		!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) {
 		ready, readyErr := r.acpTaskDeletionReady(ctx, task)
 		if readyErr != nil {
 			log.Error(readyErr, "failed to verify ACP artifact retirement readiness")
