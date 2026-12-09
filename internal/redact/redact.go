@@ -128,12 +128,19 @@ func scanSensitiveAssignmentValue(rest string) int {
 		if end, ok := scanBacktickTemplate(rest); ok && end > 0 {
 			return end
 		}
-		return scanUnquotedAssignmentValue(rest)
+		return scanUnterminatedBacktickValue(rest)
 	case '"', '\'':
 		return scanQuotedAssignmentValue(rest)
 	default:
 		return scanUnquotedAssignmentValue(rest)
 	}
+}
+
+func scanUnterminatedBacktickValue(rest string) int {
+	if strings.ContainsAny(rest, "\r\n") {
+		return len(rest)
+	}
+	return scanUnquotedAssignmentValue(rest)
 }
 
 type templateScanFrame struct {

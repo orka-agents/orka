@@ -396,6 +396,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			want:      `{"parts":["[REDACTED]","[REDACTED]","tail"]}`,
 			forbidden: []string{"violet-meadow-copper-kettle"},
 		},
+		{
+			name:      "unterminated multiline backtick assignment in JSON command",
+			input:     `{"command":"password = ` + "`first\\nviolet-meadow-copper-kettle\\n" + `"}`,
+			want:      `{"command":"password = [REDACTED]"}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
