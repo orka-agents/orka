@@ -282,60 +282,62 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 		offsets[i] = [2]int{cursor, cursor + len(leaf)}
 		cursor += len(leaf) + 1
 	}
+	var pemSpans [][2]int
 	completed := pemPrivateKeyRe.FindAllStringIndex(joined, -1)
 	for _, span := range completed {
-		markLeavesOverlappingSpan(offsets, span[0], span[1], mask)
+		pemSpans = append(pemSpans, [2]int{span[0], span[1]})
 	}
 	tailStart := 0
 	if len(completed) > 0 {
 		tailStart = completed[len(completed)-1][1]
 	}
 	for _, span := range pemPrivateHeadRe.FindAllStringIndex(joined[tailStart:], -1) {
-		markLeavesOverlappingSpan(offsets, tailStart+span[0], tailStart+span[1], mask)
+		pemSpans = append(pemSpans, [2]int{tailStart + span[0], tailStart + span[1]})
 	}
-	if len(mask) > 0 {
-		markRemainingSplitMatches(leaves, redactedLeaves, mask, redactText)
-		return
+	for _, span := range pemSpans {
+		markLeavesOverlappingSpan(offsets, span[0], span[1], mask)
 	}
-	markJoinedDiffLeaves(offsets, mask, joined, joinedRedacted)
-}
-
-func markRemainingSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redactText func(string) string) {
-	for start := 0; start < len(leaves); {
-		if mask[start] {
-			start++
+	afterPEM := joined
+	afterPEMRedacted := joinedRedacted
+	if len(pemSpans) > 0 {
+		var afterPEMBuf strings.Builder
+		pos := 0
+		for _, span := range pemSpans {
+			afterPEMBuf.WriteString(joined[pos:span[0]])
+			afterPEMBuf.WriteString(redactedValue)
+			pos = span[1]
+		}
+		afterPEMBuf.WriteString(joined[pos:])
+		afterPEM = afterPEMBuf.String()
+		afterPEMRedacted = redactText(afterPEM)
+	}
+	var expectedBuf strings.Builder
+	expectedOffsets := make([][2]int, len(leaves))
+	afterCursor := 0
+	spanIdx := 0
+	delta := 0
+	for i, bounds := range offsets {
+		if mask[i] {
 			continue
 		}
-		end := start
-		for end < len(leaves) && !mask[end] {
-			end++
+		for spanIdx < len(pemSpans) && pemSpans[spanIdx][1] <= bounds[0] {
+			delta += len(redactedValue) - (pemSpans[spanIdx][1] - pemSpans[spanIdx][0])
+			spanIdx++
 		}
-		if end-start >= 2 {
-			segLeaves := leaves[start:end]
-			segJoined := strings.Join(segLeaves, "\n")
-			segRedacted := redactText(segJoined)
-			if segRedacted != strings.Join(redactedLeaves[start:end], "\n") {
-				segOffsets := make([][2]int, len(segLeaves))
-				segCursor := 0
-				for i, leaf := range segLeaves {
-					segOffsets[i] = [2]int{segCursor, segCursor + len(leaf)}
-					segCursor += len(leaf) + 1
-				}
-				segMask := make(map[int]bool)
-				markJoinedDiffLeaves(segOffsets, segMask, segJoined, segRedacted)
-				if len(segMask) == 0 {
-					for i := start; i < end; i++ {
-						mask[i] = true
-					}
-				} else {
-					for i := range segMask {
-						mask[start+i] = true
-					}
-				}
-			}
-		}
-		start = end
+		afterStart := bounds[0] + delta
+		afterEnd := bounds[1] + delta
+		expectedBuf.WriteString(afterPEM[afterCursor:afterStart])
+		expStart := expectedBuf.Len()
+		expectedBuf.WriteString(redactedLeaves[i])
+		expectedOffsets[i] = [2]int{expStart, expectedBuf.Len()}
+		afterCursor = afterEnd
 	}
+	expectedBuf.WriteString(afterPEM[afterCursor:])
+	afterPEMExpected := expectedBuf.String()
+	if afterPEMRedacted == afterPEMExpected {
+		return
+	}
+	markJoinedDiffLeaves(expectedOffsets, mask, afterPEMExpected, afterPEMRedacted)
 }
 
 func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRedacted string) {
@@ -350,7 +352,28 @@ func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRed
 	}
 	diffEnd := len(joined) - suffix
 	if diffEnd > prefix {
-		markLeavesOverlappingSpan(offsets, prefix, diffEnd, mask)
+		markUnmaskedLeavesOverlappingSpan(offsets, prefix, diffEnd, mask)
+		return
+	}
+	start := prefix
+	if start > 0 {
+		start--
+	}
+	end := prefix + 1
+	if end > len(joined) {
+		end = len(joined)
+	}
+	markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
+}
+
+func markUnmaskedLeavesOverlappingSpan(offsets [][2]int, start, end int, mask map[int]bool) {
+	for i, bounds := range offsets {
+		if mask[i] {
+			continue
+		}
+		if bounds[1] > start && bounds[0] < end {
+			mask[i] = true
+		}
 	}
 }
 
