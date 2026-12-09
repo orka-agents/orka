@@ -248,10 +248,10 @@ step "creating kind cluster (kindctl tag ${kind_tag})"
 cluster_created=true
 KUBECONFIG="$("${kindctl}" path --tag "${kind_tag}")"
 export KUBECONFIG
-cluster_name="$(kubectl config current-context)"
-[[ "${cluster_name}" == kind-* ]] || die "scoped context is not a kind context: ${cluster_name}"
+scoped_context="$(kubectl config current-context)"
+[[ "${scoped_context}" == kind-* ]] || die "scoped context is not a kind context: ${scoped_context}"
 kubeconfig_scoped=true
-cluster_name="${cluster_name#kind-}"
+cluster_name="${scoped_context#kind-}"
 for image in "${orka_image}" "${adapter_image}" "${runtime_image}"; do
   if docker image inspect "${image}" >/dev/null 2>&1; then "${kindctl}" load --tag "${kind_tag}" "${image}"; fi
 done

@@ -18,10 +18,17 @@ fail() {
 
 stub_bin="${test_root}/bin"
 mkdir -p "${stub_bin}"
-for command in curl docker go helm jq kind make openssl; do
+for command in curl docker go helm jq make openssl; do
   printf '#!/usr/bin/env bash\nexit 0\n' >"${stub_bin}/${command}"
   chmod +x "${stub_bin}/${command}"
 done
+
+cat >"${stub_bin}/kind" <<'EOF_KIND'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${STUB_KIND_LOG}"
+exit 0
+EOF_KIND
+chmod +x "${stub_bin}/kind"
 
 cat >"${stub_bin}/kubectl" <<'EOF_KUBECTL'
 #!/usr/bin/env bash
@@ -53,6 +60,7 @@ chmod +x "${test_root}/kindctl"
 run_script() {
   : >"${STUB_KUBECTL_LOG}"
   : >"${STUB_KINDCTL_LOG}"
+  : >"${STUB_KIND_LOG}"
   (
     cd "${root}"
     PATH="${stub_bin}:${PATH}" \
@@ -61,12 +69,14 @@ run_script() {
       STORAGE_E2E_KIND_TAG=storage-adapter-e2e-test \
       ORKA_IMAGE=orka-test:controller \
       ADAPTER_IMAGE=orka-test:adapter \
+      STORAGE_E2E_CLEANUP_REPORT_DIR="${test_root}/cleanup-report" \
       bash "${script}"
   ) >"${test_root}/out.log" 2>&1
 }
 
 export STUB_KUBECTL_LOG="${test_root}/kubectl.log"
 export STUB_KINDCTL_LOG="${test_root}/kindctl.log"
+export STUB_KIND_LOG="${test_root}/kind.log"
 export STUB_SCOPED_KUBECONFIG="${test_root}/scoped-kubeconfig"
 
 export STUB_CREATE_FAILS=1 STUB_PATH_FAILS=0
@@ -87,11 +97,15 @@ grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail 
 if grep -v '^config current-context|' "${STUB_KUBECTL_LOG}"; then
   fail "kubectl read a cluster whose context the script rejected: $(cat "${STUB_KUBECTL_LOG}")"
 fi
+if grep -q 'not-a-kind-context' "${STUB_KIND_LOG}"; then
+  fail "kind acted on a cluster whose context the script rejected: $(cat "${STUB_KIND_LOG}")"
+fi
 
 export STUB_CONTEXT=kind-storage-adapter-e2e-test STUB_KUBECTL_FAILS=1
 if run_script; then fail "script succeeded although kubectl failed"; fi
 grep -q '^delete --tag storage-adapter-e2e-test$' "${STUB_KINDCTL_LOG}" || fail "script did not delete its cluster after a later failure"
 grep -q "^get pods -A -o wide|KUBECONFIG=${STUB_SCOPED_KUBECONFIG}\$" "${STUB_KUBECTL_LOG}" || fail "diagnostics did not run against the scoped kubeconfig: $(cat "${STUB_KUBECTL_LOG}")"
+grep -q '^delete cluster --name storage-adapter-e2e-test$' "${STUB_KIND_LOG}" || fail "cleanup did not verify the validated kind cluster: $(cat "${STUB_KIND_LOG}")"
 
 . "${root}/scripts/lib/image-reference.sh"
 
