@@ -88,6 +88,7 @@ type ahpWorkspaces struct {
 	writeToken  func(ctx context.Context, pod *corev1.Pod, token string) error
 	removeToken func(ctx context.Context, pod *corev1.Pod) error
 	readToken   func(ctx context.Context, pod *corev1.Pod) (string, error)
+	inspectWork func(ctx context.Context, pod *corev1.Pod) (bool, error)
 	recovered   map[string]types.UID
 	collecting  map[string]chan struct{}
 	git         map[string]chan struct{}
@@ -126,7 +127,19 @@ func (w *ahpWorkspaces) podSpec(principal ahphost.Principal) *corev1.Pod {
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: &yes, RunAsUser: &uid, RunAsGroup: &uid, FSGroup: &uid,
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+				SupplementalGroupsPolicy: func() *corev1.SupplementalGroupsPolicy {
+					if w.b != nil && w.b.h != nil && w.b.h.clusterCapabilities.SupplementalGroupsStrict {
+						return new(corev1.SupplementalGroupsPolicyStrict)
+					}
+					return nil
+				}(),
 			},
+			HostUsers: func() *bool {
+				if w.b != nil && w.b.h != nil && w.b.h.clusterCapabilities.PodUserNamespaces {
+					return new(false)
+				}
+				return nil
+			}(),
 			Containers: []corev1.Container{{
 				Name: ahpWorkspaceContainer, Image: w.image,
 				Command:    []string{ahpShell, "-c", ahpWorkspaceKeepAlive},
@@ -175,8 +188,13 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		err := w.reader().Get(ctx, types.NamespacedName{Namespace: w.namespace, Name: name}, pod)
 		switch {
 		case apierrors.IsNotFound(err):
-			if err := w.b.h.client.Create(ctx, w.podSpec(principal)); err != nil && !apierrors.IsAlreadyExists(err) {
+			desired := w.podSpec(principal)
+			if err := w.b.h.client.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
 				return nil, fmt.Errorf("create the workspace: %w", err)
+			} else if err == nil && !w.meetsIsolationPolicy(desired) {
+				_ = w.b.h.client.Delete(ctx, desired, client.Preconditions{UID: &desired.UID})
+				return nil, errors.New("the API server did not keep the requested Pod isolation settings on the workspace Pod; " +
+					"check that the UserNamespacesSupport and SupplementalGroupsPolicy feature gates are enabled")
 			}
 			created = true
 		case err != nil:
@@ -186,6 +204,10 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case !pod.DeletionTimestamp.IsZero():
 		case pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded:
 			_ = w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})
+		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod) && !w.meetsIsolationPolicy(pod):
+			if err := w.replaceOutOfPolicy(ctx, principal.UserKey[:40], pod); err != nil {
+				return nil, err
+			}
 		case pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod):
 			w.touch(principal, pod.DeepCopy())
 			if err := w.recoverToken(ctx, principal, pod); err != nil {
@@ -206,6 +228,53 @@ func (w *ahpWorkspaces) ensure(ctx context.Context, principal ahphost.Principal,
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (w *ahpWorkspaces) replaceOutOfPolicy(ctx context.Context, label string, listed *corev1.Pod) error {
+	done, ok := w.beginCollect(label)
+	if !ok {
+		return nil
+	}
+	defer done()
+	pod := &corev1.Pod{}
+	if err := w.reader().Get(ctx, client.ObjectKeyFromObject(listed), pod); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if pod.UID != listed.UID || !pod.DeletionTimestamp.IsZero() || w.gitBusy(label) {
+		return nil
+	}
+	holds, err := w.checkWork(ctx, pod)
+	if err != nil {
+		return fmt.Errorf("the workspace predates this host's Pod isolation settings and could not be checked for unsaved work, "+
+			"so it was kept; retry, or have an operator recover or remove the workspace Pod: %w", err)
+	}
+	if holds {
+		return errors.New("the workspace predates this host's Pod isolation settings and holds unsaved work; " +
+			"an operator must recover or remove the workspace Pod before it can be used")
+	}
+	if err := w.b.h.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("replace the workspace: %w", err)
+	}
+	return nil
+}
+
+func (w *ahpWorkspaces) meetsIsolationPolicy(pod *corev1.Pod) bool {
+	if w.b == nil || w.b.h == nil {
+		return true
+	}
+	caps := w.b.h.clusterCapabilities
+	if caps.PodUserNamespaces && (pod.Spec.HostUsers == nil || *pod.Spec.HostUsers) {
+		return false
+	}
+	if caps.SupplementalGroupsStrict && (pod.Spec.SecurityContext == nil ||
+		pod.Spec.SecurityContext.SupplementalGroupsPolicy == nil ||
+		*pod.Spec.SecurityContext.SupplementalGroupsPolicy != corev1.SupplementalGroupsPolicyStrict) {
+		return false
+	}
+	return true
 }
 
 func (w *ahpWorkspaces) runningForCleanup(ctx context.Context, principal ahphost.Principal) (*corev1.Pod, error) {
@@ -609,7 +678,7 @@ func (w *ahpWorkspaces) running(ctx context.Context, principal ahphost.Principal
 		return nil, false
 	}
 	return pod, pod.Labels[ahpWorkspaceUserLabel] == principal.UserKey[:40] && pod.DeletionTimestamp.IsZero() &&
-		pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod)
+		pod.Status.Phase == corev1.PodRunning && ahpContainerRunning(pod) && w.meetsIsolationPolicy(pod)
 }
 
 type ahpBoundedBuffer struct {

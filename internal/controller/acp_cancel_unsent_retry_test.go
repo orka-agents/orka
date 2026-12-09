@@ -19,6 +19,7 @@ import (
 )
 
 func TestPromptCancellationRetriesUnsentPreflight(t *testing.T) {
+	t.Parallel()
 	for _, persistenceFailure := range []bool{false, true} {
 		name := "task timeout"
 		if persistenceFailure {
@@ -79,6 +80,7 @@ func TestPromptCancellationRetriesUnsentPreflight(t *testing.T) {
 }
 
 func TestPromptCancellationRetryKeepsSealedIdentity(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := cancelRetryRequest(t)
 		preflights, writes := 0, 0
@@ -103,6 +105,7 @@ func TestPromptCancellationRetryKeepsSealedIdentity(t *testing.T) {
 }
 
 func TestPromptCancellationRetryDoesNotReplayUncertainWrite(t *testing.T) {
+	t.Parallel()
 	for _, consumed := range []bool{false, true} {
 		name := "unknown transport"
 		if consumed {
@@ -136,6 +139,7 @@ func TestPromptCancellationRetryDoesNotReplayUncertainWrite(t *testing.T) {
 }
 
 func TestPromptCancellationRetryStopsAtOriginalBound(t *testing.T) {
+	t.Parallel()
 	for _, callerBound := range []time.Duration{time.Millisecond, 0} {
 		t.Run(callerBound.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -174,6 +178,7 @@ func TestPromptCancellationRetryStopsAtOriginalBound(t *testing.T) {
 }
 
 func TestPromptCancellationRetryPreservesAcknowledgmentGrace(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := cancelRetryRequest(t)
 		request.SettlementDeadline = time.Now().UTC().Add(time.Second)
@@ -201,6 +206,7 @@ func TestPromptCancellationRetryPreservesAcknowledgmentGrace(t *testing.T) {
 }
 
 func TestPromptCancellationRetryRejectsDefinitiveOrExhaustedPreflight(t *testing.T) {
+	t.Parallel()
 	for _, retryable := range []bool{false, true} {
 		name := "definitive rejection"
 		if retryable {

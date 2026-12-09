@@ -97,6 +97,7 @@ func frozenRequirementsPoolFixture(t *testing.T, native bool) (*TaskReconciler, 
 }
 
 func TestACPWorkspacePoolFreezesResolvedRequiredFeatures(t *testing.T) {
+	t.Parallel()
 	r, plan, w := frozenRequirementsPoolFixture(t, true)
 	pool, _, err := r.ensureACPRuntimePoolWithPolicy(t.Context(), w.Namespace, plan, w.Name, string(w.UID), string(w.Spec.Attachment.TaskRef.UID), true, "")
 	if err != nil {
@@ -110,6 +111,7 @@ func TestACPWorkspacePoolFreezesResolvedRequiredFeatures(t *testing.T) {
 }
 
 func TestACPWorkspacePoolRejectsBoundClassDriftBeforeCreation(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"UID", "generation", "profile", "spec without generation"} {
 		t.Run(name, func(t *testing.T) {
 			r, plan, w := frozenRequirementsPoolFixture(t, true)

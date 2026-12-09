@@ -79,6 +79,7 @@ func repositoryMonitorTestCommands(t *testing.T, monitorStore store.RepositoryMo
 }
 
 func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		spent          []string
@@ -121,7 +122,7 @@ func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T)
 				return &store.MonitorRun{ID: fmt.Sprintf("poll-%d", pollSeq), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: repositoryMonitorRunTriggerWorkflow, StartedAt: time.Now()}
 			}
 			for range 3 {
-				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, nextPoll(), "orka-agents", "orka", pr, item); err != nil {
+				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, nextPoll(), "orka-agents", "orka", pr, item, false); err != nil {
 					t.Fatalf("tryRepositoryMonitorAutomaticRepair() error = %v", err)
 				}
 			}
@@ -142,7 +143,7 @@ func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T)
 			pr.HeadSHA = "head32"
 			item = repositoryMonitorItemFromPullRequest(monitor, pr, item)
 			for range 2 {
-				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, nextPoll(), "orka-agents", "orka", pr, item); err != nil {
+				if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, nextPoll(), "orka-agents", "orka", pr, item, false); err != nil {
 					t.Fatalf("tryRepositoryMonitorAutomaticRepair(new head) error = %v", err)
 				}
 			}
@@ -172,6 +173,7 @@ func TestRepositoryMonitorRepairBudgetRefusalIsRecordedOncePerHead(t *testing.T)
 }
 
 func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "update-branch-budget", nil, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Repair.MaxRepairsPerPR = new(int32(1))
@@ -180,7 +182,7 @@ func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
 	poll := &store.MonitorRun{ID: "poll", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: repositoryMonitorRunTriggerWorkflow, StartedAt: time.Now()}
 
 	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
-	if handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, poll, "orka-agents", "orka", pr, item); err != nil || !handled {
+	if handled, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, poll, "orka-agents", "orka", pr, item, false); err != nil || !handled {
 		t.Fatalf("first behind poll handled=%t err=%v, want an update-branch command", handled, err)
 	}
 	commands := repositoryMonitorTestCommands(t, monitorStore, monitor)
@@ -195,7 +197,7 @@ func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
 	item = repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 	for i := range 3 {
 		refusalPoll := &store.MonitorRun{ID: fmt.Sprintf("poll-refusal-%d", i+1), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: repositoryMonitorRunTriggerWorkflow, StartedAt: time.Now()}
-		if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, refusalPoll, "orka-agents", "orka", pr, item); err != nil {
+		if _, err := reconciler.tryRepositoryMonitorAutomaticRepair(ctx, monitor, refusalPoll, "orka-agents", "orka", pr, item, false); err != nil {
 			t.Fatalf("tryRepositoryMonitorAutomaticRepair() error = %v", err)
 		}
 	}
@@ -218,7 +220,7 @@ func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
 	}
 	isoPoll := &store.MonitorRun{ID: "poll-iso", MonitorNamespace: isoMonitor.Namespace, MonitorName: isoMonitor.Name, Trigger: repositoryMonitorRunTriggerWorkflow, StartedAt: time.Now()}
 	isoItem := repositoryMonitorItemFromPullRequest(isoMonitor, pr, nil)
-	if _, err := isoReconciler.tryRepositoryMonitorAutomaticRepair(ctx, isoMonitor, isoPoll, "orka-agents", "orka", pr, isoItem); err != nil {
+	if _, err := isoReconciler.tryRepositoryMonitorAutomaticRepair(ctx, isoMonitor, isoPoll, "orka-agents", "orka", pr, isoItem, false); err != nil {
 		t.Fatalf("mutation-only tryRepositoryMonitorAutomaticRepair() error = %v", err)
 	}
 	if isoItem.SkipReason != repositoryMonitorRepairPRBudgetReason {
@@ -230,6 +232,7 @@ func TestRepositoryMonitorUpdateBranchConsumesRepairBudget(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssuePatchValidationAppliesAllowedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("patch-allowed-paths")
@@ -260,6 +263,7 @@ func TestRepositoryMonitorIssuePatchValidationAppliesAllowedPaths(t *testing.T) 
 }
 
 func TestRepositoryMonitorFixCommandWithoutRepairerIsBlocked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "missing-repairer-command", nil, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Agents.Repairer = nil
@@ -292,6 +296,7 @@ func TestRepositoryMonitorFixCommandWithoutRepairerIsBlocked(t *testing.T) {
 }
 
 func TestRepositoryMonitorIssueCommandWithoutAgentIsBlocked(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		requirePlan bool

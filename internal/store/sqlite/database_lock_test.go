@@ -16,6 +16,7 @@ import (
 )
 
 func TestOpenLockedStoreExcludesOverlappingProcesses(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "orka.db")
 	first, err := OpenLockedStore(path)
 	if err != nil {
@@ -39,6 +40,7 @@ func TestOpenLockedStoreExcludesOverlappingProcesses(t *testing.T) {
 }
 
 func TestOpenLockedStoreRejectsNonFilesystemPaths(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"", "  ", ":memory:"} {
 		t.Run(path, func(t *testing.T) {
 			if _, err := OpenLockedStore(path); err == nil {
@@ -49,6 +51,7 @@ func TestOpenLockedStoreRejectsNonFilesystemPaths(t *testing.T) {
 }
 
 func TestLockedStoreRunnableRequiresLeaderElection(t *testing.T) {
+	t.Parallel()
 	store, err := OpenLockedStore(filepath.Join(t.TempDir(), "orka.db"))
 	if err != nil {
 		t.Fatalf("OpenLockedStore: %v", err)

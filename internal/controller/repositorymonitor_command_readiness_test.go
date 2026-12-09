@@ -21,6 +21,7 @@ import (
 )
 
 func TestRepositoryMonitorRecoveredCommandRevokesReadinessBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, queuedRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing_queued_run_%t", queuedRun), func(t *testing.T) {
 			fixture := newRepositoryMonitorCommandReadinessFixture(t)
@@ -59,6 +60,7 @@ func TestRepositoryMonitorRecoveredCommandRevokesReadinessBeforeDispatch(t *test
 }
 
 func TestRepositoryMonitorCommandRecoveryPreservesExistingActions(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{repositoryMonitorWorkActionStatusRunning, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionStatusFailed, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorWorkActionStatusCancelled} {
 		t.Run(status, func(t *testing.T) {
 			fixture := newRepositoryMonitorCommandReadinessFixture(t)
@@ -96,6 +98,7 @@ func TestRepositoryMonitorCommandRecoveryPreservesExistingActions(t *testing.T) 
 }
 
 func TestRepositoryMonitorCommandRecoveryStopsWhenWorkActionCannotPersist(t *testing.T) {
+	t.Parallel()
 	fixture := newRepositoryMonitorCommandReadinessFixture(t)
 	fixture.reconciler.Store = failingUpdateBranchProjectionStore{
 		RepositoryMonitorStore: fixture.reconciler.Store,
@@ -151,7 +154,7 @@ func newRepositoryMonitorCommandReadinessFixture(t *testing.T) *repositoryMonito
 	require.NoError(t, db.CreateCommandEvent(t.Context(), fixture.command))
 	fixture.runID = repositoryMonitorCommandRunIDFromCommand(fixture.command.ID)
 	const prBody = `{"number":1,"title":"Already reviewed","state":"open","draft":false,"mergeable_state":"clean","base":{"ref":"main","sha":"base1","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"feature","sha":"sha1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`
-	server := newRepositoryMonitorSinglePullRequestServerWithBody(t, 1, prBody)
+	server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 1, prBody, repositoryMonitorTestBearerHeader())
 	t.Cleanup(server.Close)
 	original := server.Config.Handler
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -181,6 +184,7 @@ func newRepositoryMonitorCommandReadinessFixture(t *testing.T) *repositoryMonito
 			original.ServeHTTP(w, req)
 		}
 	})
+	server.Start()
 	fixture.reconciler.GitHubAPIBaseURL = server.URL
 	return fixture
 }

@@ -115,6 +115,7 @@ func transitionPoolProviderToDraining(t *testing.T, r *TaskReconciler, plan ACPR
 }
 
 func TestACPDrainingProviderCreatesPoolForFrozenSession(t *testing.T) {
+	t.Parallel()
 	for _, coldResume := range []bool{false, true} {
 		name := "running continuation"
 		if coldResume {
@@ -190,6 +191,7 @@ func TestACPDrainingProviderCreatesPoolForFrozenSession(t *testing.T) {
 }
 
 func TestACPDrainingPoolRejectsIdentityAndAuthorityDrift(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"active generation", "future frozen generation", "provider UID", "controller", "config UID", "config generation", "config spec", "profile UID", "profile generation", "profile spec", "capability", "provider outage", "session UID", "slot", "unadmitted workspace", "non-session allocation"} {
 		t.Run(name, func(t *testing.T) {
 			r, task, plan, w := drainingSessionPoolFixture(t)
@@ -267,6 +269,7 @@ func TestACPDrainingPoolRejectsIdentityAndAuthorityDrift(t *testing.T) {
 }
 
 func TestACPDrainingProviderRejectsFreshSessionIdentity(t *testing.T) {
+	t.Parallel()
 	r, _, plan, _ := drainingSessionPoolFixture(t)
 	transitionPoolProviderToDraining(t, r, plan)
 	task := acpClassTestTask(func(task *corev1alpha1.Task) {

@@ -33,6 +33,14 @@ func main() {
 	maxResponseBytes := flag.Int64("max-response-bytes", envutil.MustInt64("ORKA_PROVIDER_AUTH_PROXY_MAX_RESPONSE_BYTES", defaultMaxResponseBytes), "Maximum streamed response body size")
 	responseHeaderTimeout := flag.Duration("response-header-timeout", envutil.MustDuration("ORKA_PROVIDER_AUTH_PROXY_RESPONSE_HEADER_TIMEOUT", defaultResponseHeaderTimeout), "Upstream response header timeout")
 	maxConcurrentRequests := flag.Int("max-concurrent-requests", envutil.MustInt("ORKA_PROVIDER_AUTH_PROXY_MAX_CONCURRENT_REQUESTS", defaultMaxConcurrentRequests), "Maximum concurrent upstream requests")
+	upstreamEntraIdentities := flag.String("upstream-entra-identities", os.Getenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_ENTRA_IDENTITIES"),
+		"Entra workload identities as JSON, in the controller's --provider-identities format; enables keyless upstream authentication")
+	upstreamEntraIdentity := flag.String("upstream-entra-identity", os.Getenv("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_ENTRA_IDENTITY"),
+		"Name of the identity whose tokens authenticate the upstream")
+	upstreamEntraTokenFile := flag.String("upstream-entra-token-file",
+		envutil.String("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_ENTRA_TOKEN_FILE", "/var/run/secrets/orka.ai/upstream-identity/token"),
+		"Projected ServiceAccount token the proxy presents as the identity's federated credential")
+	applyUpstreamRetry := registerUpstreamRetryFlags(flag.CommandLine)
 	flag.Parse()
 
 	tokens := newBearerTokenStore(time.Now)
@@ -49,7 +57,7 @@ func main() {
 	if err := reloader.reload(); err != nil {
 		log.Fatal("provider auth proxy token files are unavailable or invalid")
 	}
-	proxy, err := newProviderAuthProxyWithTokenStore(proxyConfig{
+	config := proxyConfig{
 		UpstreamBaseURL:       *upstreamBaseURL,
 		Codex429RetryBaseURL:  os.Getenv("ORKA_PROVIDER_AUTH_PROXY_CODEX_429_RETRY_BASE_URL"),
 		Codex429RetryModel:    os.Getenv("ORKA_PROVIDER_AUTH_PROXY_CODEX_429_RETRY_MODEL"),
@@ -57,7 +65,14 @@ func main() {
 		MaxResponseBytes:      *maxResponseBytes,
 		ResponseHeaderTimeout: *responseHeaderTimeout,
 		MaxConcurrentRequests: *maxConcurrentRequests,
-	}, tokens)
+		UpstreamEntra: upstreamEntraConfig{
+			Identities: *upstreamEntraIdentities, Identity: *upstreamEntraIdentity, TokenFile: *upstreamEntraTokenFile,
+		},
+	}
+	if err := applyUpstreamRetry(&config); err != nil {
+		log.Fatalf("invalid provider auth proxy configuration: %v", err)
+	}
+	proxy, err := newProviderAuthProxyWithTokenStore(config, tokens)
 	if err != nil {
 		log.Fatalf("invalid provider auth proxy configuration: %v", err)
 	}
@@ -89,6 +104,40 @@ func main() {
 			log.Printf("provider auth proxy stopped unexpectedly")
 		}
 	}
+}
+
+func registerUpstreamRetryFlags(flags *flag.FlagSet) func(*proxyConfig) error {
+	enabled := flags.Bool("upstream-retry", mustBool("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY"),
+		"Retry an upstream 429 or an unsent request before anything is relayed; only for upstreams that relay the provider status unchanged")
+	envBuffer, envErr := envutil.Int64("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", defaultUpstreamRetryBufferBytes)
+	if envErr != nil {
+		envBuffer = defaultUpstreamRetryBufferBytes
+	}
+	bufferBytes := flags.Int64("upstream-retry-buffer-bytes", envBuffer,
+		"Total request bytes held across all requests for upstream retries")
+	return func(config *proxyConfig) error {
+		config.UpstreamRetry = *enabled
+		config.UpstreamRetryBuffer = *bufferBytes
+		if !*enabled || envErr == nil {
+			return nil
+		}
+		bufferFlagSet := false
+		flags.Visit(func(f *flag.Flag) {
+			bufferFlagSet = bufferFlagSet || f.Name == "upstream-retry-buffer-bytes"
+		})
+		if bufferFlagSet {
+			return nil
+		}
+		return envErr
+	}
+}
+
+func mustBool(name string) bool {
+	value, err := envutil.Bool(name)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return value
 }
 
 func errorsIsServerClosed(err error) bool {

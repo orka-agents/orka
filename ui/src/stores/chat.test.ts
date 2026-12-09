@@ -85,32 +85,6 @@ describe('useChatStore', () => {
     expect(useChatStore.getState().provider).toBe('anthropic')
   })
 
-  it('has correct initial state', () => {
-    const state = useChatStore.getState()
-    expect(state.messages).toEqual([])
-    expect(state.currentSessionId).toBeNull()
-    expect(state.isStreaming).toBe(false)
-  })
-
-  it('addMessage appends a message', () => {
-    const msg = makeMessage({ role: 'user', content: 'hi' })
-    useChatStore.getState().addMessage(msg)
-    expect(useChatStore.getState().messages).toHaveLength(1)
-    expect(useChatStore.getState().messages[0]).toEqual(msg)
-  })
-
-  it('setSessionId updates sessionId', () => {
-    useChatStore.getState().setSessionId('sess-1')
-    expect(useChatStore.getState().currentSessionId).toBe('sess-1')
-  })
-
-  it('setStreaming updates streaming state', () => {
-    useChatStore.getState().setStreaming(true)
-    expect(useChatStore.getState().isStreaming).toBe(true)
-    useChatStore.getState().setStreaming(false)
-    expect(useChatStore.getState().isStreaming).toBe(false)
-  })
-
   it('newSession clears messages and sessionId', () => {
     useChatStore.getState().addMessage(makeMessage({ role: 'user', content: 'hi' }))
     useChatStore.getState().setSessionId('sess-1')

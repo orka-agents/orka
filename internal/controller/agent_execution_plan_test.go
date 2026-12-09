@@ -25,6 +25,7 @@ import (
 )
 
 func TestPlanAgentExecutionMatrix(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	baseAgent := validPlannerAgent()
 
@@ -296,6 +297,7 @@ func TestPlanAgentExecutionMatrix(t *testing.T) {
 }
 
 func TestPlanAgentExecutionRetriesTransientRuntimeRefRead(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	transient := errors.New("temporary AgentRuntime read failure")
 	reader := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
@@ -313,6 +315,7 @@ func TestPlanAgentExecutionRetriesTransientRuntimeRefRead(t *testing.T) {
 }
 
 func TestPlanAgentExecutionRejectsMissingRuntimeRef(t *testing.T) {
+	t.Parallel()
 	r := newUnitReconciler(newTestScheme())
 
 	plan := r.planAgentExecution(context.Background(), validPlannerTask(), plannerRuntimeRefAgent())

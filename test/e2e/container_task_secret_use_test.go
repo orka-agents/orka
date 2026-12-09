@@ -219,6 +219,7 @@ var _ = Describe("Container Task Secret use", Ordered, Serial,
 				_, err := utils.Run(exec.Command("kubectl", "rollout", "status", "deployment/"+name, "-n", namespace,
 					"--timeout="+controllerRolloutTimeout(name).String()))
 				ExpectWithOffset(1, err).NotTo(HaveOccurred())
+				waitControllerWriteFencesOpen()
 			}
 			applyArgsPatch(original, updated)
 			controllerRestored = false
