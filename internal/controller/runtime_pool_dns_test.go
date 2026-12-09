@@ -1,0 +1,585 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const (
+	runtimePoolTestControllerServiceIP = "10.96.0.10"
+	runtimePoolTestProxyServiceIP      = "10.96.0.20"
+)
+
+var (
+	runtimePoolTestControllerServiceKey = types.NamespacedName{Namespace: "default", Name: "orka-api"}
+	runtimePoolTestProxyServiceKey      = types.NamespacedName{Namespace: "orka-system", Name: "provider-auth-proxy"}
+)
+
+func runtimePoolTestAddressService(key types.NamespacedName, clusterIPs ...string) *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: clusterIPs[0], ClusterIPs: clusterIPs},
+	}
+}
+
+func runtimePoolTestIsAddressService(object client.Object) bool {
+	_, service := object.(*corev1.Service)
+	key := client.ObjectKeyFromObject(object)
+	return service && (key == runtimePoolTestControllerServiceKey || key == runtimePoolTestProxyServiceKey)
+}
+
+func runtimePoolTestWithoutAddressServices(items []k8sruntime.Object) []k8sruntime.Object {
+	result := make([]k8sruntime.Object, 0, len(items))
+	for _, item := range items {
+		if object, ok := item.(client.Object); ok && runtimePoolTestIsAddressService(object) {
+			continue
+		}
+		result = append(result, item)
+	}
+	return result
+}
+
+func runtimePoolTestWithServiceAddresses(objects []client.Object) []client.Object {
+	result := make([]client.Object, 0, len(objects)+2)
+	for _, service := range []*corev1.Service{
+		runtimePoolTestAddressService(runtimePoolTestControllerServiceKey, runtimePoolTestControllerServiceIP),
+		runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, runtimePoolTestProxyServiceIP),
+	} {
+		if !slices.ContainsFunc(objects, func(object client.Object) bool {
+			_, isService := object.(*corev1.Service)
+			return isService && client.ObjectKeyFromObject(object) == client.ObjectKeyFromObject(service)
+		}) {
+			result = append(result, service)
+		}
+	}
+	return append(result, objects...)
+}
+
+func runtimePoolTestReplaceService(t *testing.T, r *RuntimePoolReconciler, replacement *corev1.Service) {
+	t.Helper()
+	current := &corev1.Service{}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(replacement), current); err == nil {
+		if err := r.Delete(context.Background(), current); err != nil {
+			t.Fatalf("delete Service: %v", err)
+		}
+	} else if !apierrors.IsNotFound(err) {
+		t.Fatalf("get Service: %v", err)
+	}
+	if err := r.Create(context.Background(), replacement); err != nil {
+		t.Fatalf("create Service: %v", err)
+	}
+}
+
+func runtimePoolTestDeleteService(t *testing.T, r *RuntimePoolReconciler, key types.NamespacedName) {
+	t.Helper()
+	if err := r.Delete(context.Background(), &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}); err != nil {
+		t.Fatalf("delete Service: %v", err)
+	}
+}
+
+func runtimePoolTestWantAliases(proxyIP string) []corev1.HostAlias {
+	return []corev1.HostAlias{
+		{IP: runtimePoolTestControllerServiceIP, Hostnames: []string{"orka-api.default.svc"}},
+		{IP: proxyIP, Hostnames: []string{"provider-auth-proxy.orka-system.svc"}},
+	}
+}
+
+func assertRuntimePoolDNSIsolated(t *testing.T, spec corev1.PodSpec, want []corev1.HostAlias) {
+	t.Helper()
+	if spec.DNSPolicy != corev1.DNSNone {
+		t.Fatalf("dnsPolicy = %q, want None", spec.DNSPolicy)
+	}
+	if spec.DNSConfig == nil || !reflect.DeepEqual(spec.DNSConfig.Nameservers, []string{"127.0.0.1"}) ||
+		len(spec.DNSConfig.Searches) != 0 || len(spec.DNSConfig.Options) != 0 {
+		t.Fatalf("dnsConfig = %#v, want only the unserved loopback nameserver", spec.DNSConfig)
+	}
+	if !reflect.DeepEqual(spec.HostAliases, want) {
+		t.Fatalf("hostAliases = %#v, want %#v", spec.HostAliases, want)
+	}
+}
+
+func assertRuntimePoolEgressOmitsDNS(t *testing.T, rules []networkingv1.NetworkPolicyEgressRule) {
+	t.Helper()
+	for _, rule := range rules {
+		for _, port := range rule.Ports {
+			if port.Port != nil && port.Port.IntVal == 53 {
+				t.Fatalf("egress rule grants port 53: %#v", rule)
+			}
+		}
+		for _, peer := range rule.To {
+			if peer.PodSelector != nil && peer.PodSelector.MatchLabels["k8s-app"] == "kube-dns" {
+				t.Fatalf("egress rule selects cluster DNS: %#v", rule)
+			}
+		}
+	}
+}
+
+func TestRuntimePoolNetworkPoliciesGrantNoDNSEgress(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies := r.runtimePoolNetworkPolicies(cfg)
+	names := make([]string, 0, len(policies))
+	for _, policy := range policies {
+		names = append(names, strings.TrimPrefix(policy.Name, cfg.baseName+"-"))
+		assertRuntimePoolEgressOmitsDNS(t, policy.Spec.Egress)
+	}
+	slices.Sort(names)
+	if !reflect.DeepEqual(names, []string{"control-in", "controller-egress", "deny-all", "provider-proxy-egress"}) {
+		t.Fatalf("NetworkPolicies = %v", names)
+	}
+}
+
+func TestRuntimePoolPodsResolveOnlyControllerAndProviderProxyServices(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool,
+		runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, runtimePoolTestProxyServiceIP, "fd00::20"))
+	r.ProviderProxy.BaseURL = "http://provider-auth-proxy.orka-system.svc.cluster.local:8080"
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, runtimePoolResourceName(pool.Namespace, pool.Name))
+	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, []corev1.HostAlias{
+		{IP: runtimePoolTestControllerServiceIP, Hostnames: []string{"orka-api.default.svc"}},
+		{IP: runtimePoolTestProxyServiceIP, Hostnames: []string{"provider-auth-proxy.orka-system.svc.cluster.local"}},
+		{IP: "fd00::20", Hostnames: []string{"provider-auth-proxy.orka-system.svc.cluster.local"}},
+	})
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &networkingv1.NetworkPolicy{}
+	err = r.Get(context.Background(), types.NamespacedName{Namespace: cfg.namespace, Name: runtimePoolChildName(cfg.baseName, runtimePoolClusterDNSPolicyName)}, legacy)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("cluster DNS egress policy lookup = %v, want NotFound", err)
+	}
+}
+
+func TestRuntimePoolHostAliasesSkipIPAddressEndpoints(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	r.ControllerAPIURL = "http://10.96.0.99:8080"
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliases, err := r.runtimePoolHostAliases(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP)[1:]; !reflect.DeepEqual(aliases, want) {
+		t.Fatalf("aliases = %#v, want %#v", aliases, want)
+	}
+}
+
+func TestRuntimePoolFailsClosedWhenServiceAddressIsUnavailable(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		mutate func(*testing.T, *RuntimePoolReconciler)
+		want   string
+	}{
+		"missing controller Service": {
+			mutate: func(t *testing.T, r *RuntimePoolReconciler) {
+				runtimePoolTestDeleteService(t, r, runtimePoolTestControllerServiceKey)
+			},
+			want: "not found",
+		},
+		"headless provider proxy Service": {
+			mutate: func(t *testing.T, r *RuntimePoolReconciler) {
+				runtimePoolTestReplaceService(t, r, runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, corev1.ClusterIPNone))
+			},
+			want: "headless",
+		},
+		"ExternalName provider proxy Service": {
+			mutate: func(t *testing.T, r *RuntimePoolReconciler) {
+				service := runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, runtimePoolTestProxyServiceIP)
+				service.Spec = corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "proxy.example.com"}
+				runtimePoolTestReplaceService(t, r, service)
+			},
+			want: "ExternalName",
+		},
+		"controller URL without a Service name": {
+			mutate: func(_ *testing.T, r *RuntimePoolReconciler) { r.ControllerAPIURL = "http://orka-api:8080" },
+			want:   "Service name or an IP address",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := runtimePoolTestObject(1)
+			r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+			test.mutate(t, r)
+			runtimePoolReconcile(t, r, pool)
+			status := runtimePoolTestGetPool(t, r, pool).Status
+			if status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded || status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed ||
+				!strings.Contains(status.Message, "runtime Service addresses are unavailable") || !strings.Contains(status.Message, test.want) {
+				t.Fatalf("status = %s/%s %q, want Degraded/Closed naming %q", status.Lifecycle, status.AdmissionState, status.Message, test.want)
+			}
+			deployment := &appsv1.Deployment{}
+			err := r.Get(context.Background(), types.NamespacedName{Namespace: pool.Namespace, Name: runtimePoolResourceName(pool.Namespace, pool.Name)}, deployment)
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("Deployment lookup = %v, want NotFound", err)
+			}
+		})
+	}
+}
+
+func TestRuntimePoolKeepsDeployedTemplateWhenServiceDisappears(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	deployment, _ := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-pod", "dns-pod-uid", "10.0.0.81", "dns-boot")
+	runtimePoolTestDeleteService(t, r, runtimePoolTestProxyServiceKey)
+	runtimePoolReconcile(t, r, pool)
+	status := runtimePoolTestGetPool(t, r, pool).Status
+	if status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded || status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed || status.ActiveInstance != nil {
+		t.Fatalf("status = %s/%s active=%#v, want Degraded/Closed without an active instance", status.Lifecycle, status.AdmissionState, status.ActiveInstance)
+	}
+	current := runtimePoolTestDeployment(t, r, deployment.Namespace, deployment.Name)
+	if !reflect.DeepEqual(current.Spec.Template, deployment.Spec.Template) {
+		t.Fatal("Deployment template changed while a Service address was unavailable")
+	}
+	assertRuntimePoolDNSIsolated(t, current.Spec.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+}
+
+func TestRuntimePoolRollsWhenServiceClusterIPChanges(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-old-pod", "dns-old-uid", "10.0.0.82", "dns-old-boot")
+	oldRevision := oldDeployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
+	assertRuntimePoolDNSIsolated(t, oldDeployment.Spec.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+
+	runtimePoolTestReplaceService(t, r, runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, "10.96.0.21"))
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-old-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] != oldRevision {
+		t.Fatal("live template changed before the authenticated drain")
+	}
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want 1", supervisor.drainCalls)
+	}
+
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-old-boot", true)
+	runtimePoolReconcile(t, r, pool)
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Delete(context.Background(), &oldPod); err != nil {
+		t.Fatalf("delete old Pod: %v", err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	deployment = runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] == oldRevision {
+		t.Fatal("ClusterIP change did not produce a new Pod template revision")
+	}
+	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, runtimePoolTestWantAliases("10.96.0.21"))
+}
+
+func TestRuntimePoolTemplateRevisionTracksHostAliases(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.hostAliases = runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP)
+	before := r.runtimePoolPodTemplate(pool, cfg, nil, "auth", "provider")
+	cfg.hostAliases = runtimePoolTestWantAliases("10.96.0.21")
+	after := r.runtimePoolPodTemplate(pool, cfg, nil, "auth", "provider")
+	if before.Annotations[runtimePoolTemplateRevisionAnnotation] == after.Annotations[runtimePoolTemplateRevisionAnnotation] {
+		t.Fatal("template revision ignores host aliases")
+	}
+}
+
+func TestRuntimePoolPrunesClusterDNSPolicyOnlyAfterPodsUseCurrentTemplate(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	runtimePoolReconcile(t, r, pool)
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := runtimePoolClusterDNSEgressPolicy(cfg)
+	legacy.Labels = cloneStringMap(cfg.labels)
+	if err := r.setRuntimePoolControllerReference(pool, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(context.Background(), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	stale := runtimePoolPendingPod(pool, cfg.namespace, "dns-stale-pod", "dns-stale-uid")
+	stale.Annotations[runtimePoolTemplateRevisionAnnotation] = "sha256:" + strings.Repeat("0", 64)
+	runtimePoolTestCreatePod(t, r, &stale)
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("cluster DNS egress policy was removed while a Pod used an earlier template: %v", err)
+	}
+	stale.Status.Phase = corev1.PodFailed
+	if err := r.Status().Update(context.Background(), &stale); err != nil {
+		t.Fatal(err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("cluster DNS egress policy lookup with only a failed earlier Pod = %v, want NotFound", err)
+	}
+}
+
+func TestExternalRuntimePoolPublishesDNSIsolatedPodWorkload(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	cfg, err := f.r.runtimePoolConfig(runtimePoolTestGetPoolPointer(t, f.r, f.pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := runtimePoolClusterDNSEgressPolicy(cfg)
+	legacy.Labels = cloneStringMap(cfg.labels)
+	if err := f.r.setRuntimePoolControllerReference(f.pool, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Create(context.Background(), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	runtime := f.publish(t).Spec.Workload.Runtime
+	assertRuntimePoolDNSIsolated(t, runtime.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+	if runtime.NetworkPolicy == nil || len(runtime.NetworkPolicy.Egress) != 2 {
+		t.Fatalf("Pod-backed workload network = %#v, want controller and provider proxy egress only", runtime.NetworkPolicy)
+	}
+	assertRuntimePoolEgressOmitsDNS(t, runtime.NetworkPolicy.Egress)
+	if err := f.r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("cluster DNS egress policy lookup = %v, want NotFound", err)
+	}
+	f.serve(t)
+}
+
+func TestExternalRuntimePoolNativeProcessKeepsProviderResolvedNetwork(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.advertiseNativeProcess(t)
+	runtimePoolTestDeleteService(t, f.r, runtimePoolTestControllerServiceKey)
+	runtime := f.publish(t).Spec.Workload.Runtime
+	spec := runtime.Template.Spec
+	if spec.DNSPolicy != "" || spec.DNSConfig != nil || len(spec.HostAliases) != 0 {
+		t.Fatalf("native-process template carries Pod DNS settings: %q %#v %#v", spec.DNSPolicy, spec.DNSConfig, spec.HostAliases)
+	}
+	cfg, err := f.r.runtimePoolConfig(runtimePoolTestGetPoolPointer(t, f.r, f.pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns := runtimePoolClusterDNSEgressPolicy(cfg).Spec.Egress[0]
+	if runtime.NetworkPolicy == nil || !slices.ContainsFunc(runtime.NetworkPolicy.Egress, func(rule networkingv1.NetworkPolicyEgressRule) bool {
+		return reflect.DeepEqual(rule, dns)
+	}) {
+		t.Fatalf("native-process network = %#v, want its provider-enforced resolver rule", runtime.NetworkPolicy)
+	}
+}
+
+func TestExternalRuntimePoolFailsClosedWithoutServiceAddress(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	runtimePoolTestDeleteService(t, f.r, runtimePoolTestProxyServiceKey)
+	for range 4 {
+		runtimePoolReconcile(t, f.r, f.pool)
+	}
+	if f.currentWorkspace(t).Spec.Workload != nil {
+		t.Fatal("workload published without a resolved provider proxy Service address")
+	}
+	status := runtimePoolTestGetPool(t, f.r, f.pool).Status
+	if status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded || status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed ||
+		!strings.Contains(status.Message, "runtime Service addresses are unavailable") {
+		t.Fatalf("status = %s/%s %q, want Degraded/Closed", status.Lifecycle, status.AdmissionState, status.Message)
+	}
+}
+
+func TestExternalRuntimePoolRetiresWorkloadWhenServiceClusterIPChanges(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.serve(t)
+	runtimePoolTestReplaceService(t, f.r, runtimePoolTestAddressService(runtimePoolTestControllerServiceKey, "10.96.0.11"))
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "true" {
+		t.Fatalf("pool annotations = %#v, want retirement requested", pool.Annotations)
+	}
+	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining || !strings.Contains(pool.Status.Message, "Service addresses changed") {
+		t.Fatalf("status = %s %q, want Draining for changed Service addresses", pool.Status.Lifecycle, pool.Status.Message)
+	}
+	if slices.Contains(f.currentWorkspace(t).Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
+		t.Fatal("fixture unexpectedly published a native-process workload")
+	}
+}
+
+func TestExternalRuntimePoolRepublishesWithChangedServiceAddresses(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	workspace, pod := f.serve(t)
+	oldSequence := workspace.Spec.Workload.Sequence
+	runtimePoolTestReplaceService(t, f.r, runtimePoolTestAddressService(runtimePoolTestControllerServiceKey, "10.96.0.11"))
+	f.retireExternalPoolInstance(t, &pod)
+	workspace = f.currentWorkspace(t)
+	workspace.Status.Allocation.State = workspacev1alpha1.AllocationStopped
+	workspace.Status.Allocation.Startup = nil
+	workspace.Status.ObservedGeneration = workspace.Generation
+	if err := f.r.Status().Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Delete(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		runtimePoolReconcile(t, f.r, f.pool)
+		if workspace = f.currentWorkspace(t); workspace.Spec.Workload.Sequence > oldSequence {
+			break
+		}
+	}
+	if workspace.Spec.Workload.Sequence != oldSequence+1 {
+		t.Fatalf("workload sequence = %d, want a republished successor of %d: %#v", workspace.Spec.Workload.Sequence, oldSequence, runtimePoolTestGetPool(t, f.r, f.pool).Status)
+	}
+	assertRuntimePoolDNSIsolated(t, workspace.Spec.Workload.Runtime.Template.Spec, []corev1.HostAlias{
+		{IP: "10.96.0.11", Hostnames: []string{"orka-api.default.svc"}},
+		{IP: runtimePoolTestProxyServiceIP, Hostnames: []string{"provider-auth-proxy.orka-system.svc"}},
+	})
+}
+
+func TestExternalRuntimePoolServingWithoutServiceAddressClosesAdmission(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.serve(t)
+	runtimePoolTestDeleteService(t, f.r, runtimePoolTestControllerServiceKey)
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded || pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed ||
+		!strings.Contains(pool.Status.Message, "runtime Service addresses are unavailable") {
+		t.Fatalf("status = %s/%s %q, want Degraded/Closed", pool.Status.Lifecycle, pool.Status.AdmissionState, pool.Status.Message)
+	}
+	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "" {
+		t.Fatal("a missing Service retired the running workload instead of holding it closed")
+	}
+}
+
+type runtimePoolServiceReadFailure struct {
+	client.Reader
+	err error
+}
+
+func (r runtimePoolServiceReadFailure) Get(ctx context.Context, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+	if _, ok := object.(*corev1.Service); ok {
+		return r.err
+	}
+	return r.Reader.Get(ctx, key, object, opts...)
+}
+
+func TestRuntimePoolRetriesTransientServiceReadWithoutDegrading(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	deployment, _ := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-transient-pod", "dns-transient-uid", "10.0.0.84", "dns-transient-boot")
+	before := runtimePoolTestGetPool(t, r, pool).Status
+	r.APIReader = runtimePoolServiceReadFailure{Reader: r.APIReader, err: apierrors.NewTimeoutError("service read", 1)}
+	runtimePoolTestSyncBootEpoch(t, r)
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pool)})
+	if err == nil || runtimePoolServiceAddressUnavailable(err) {
+		t.Fatalf("Reconcile error = %v, want a retried transient read error", err)
+	}
+	after := runtimePoolTestGetPool(t, r, pool).Status
+	if after.Lifecycle != before.Lifecycle || after.AdmissionState != before.AdmissionState || !reflect.DeepEqual(after.ActiveInstance, before.ActiveInstance) {
+		t.Fatalf("transient read changed status from %s/%s to %s/%s", before.Lifecycle, before.AdmissionState, after.Lifecycle, after.AdmissionState)
+	}
+	if current := runtimePoolTestDeployment(t, r, deployment.Namespace, deployment.Name); !reflect.DeepEqual(current.Spec.Template, deployment.Spec.Template) {
+		t.Fatal("transient read changed the Deployment template")
+	}
+	r.APIReader = runtimePoolServiceReadFailure{Reader: r.Client, err: apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "orka-api", errors.New("denied"))}
+	runtimePoolReconcile(t, r, pool)
+	if status := runtimePoolTestGetPool(t, r, pool).Status; status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded || !strings.Contains(status.Message, "forbidden") {
+		t.Fatalf("status = %s %q, want Degraded naming the forbidden read", status.Lifecycle, status.Message)
+	}
+}
+
+func TestRuntimePoolServiceAddressParsing(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]bool{
+		"orka-api.orka-system.svc":               true,
+		"orka-api.orka-system.svc.cluster.local": true,
+		"orka-api.orka-system.svc.":              false,
+		"orka-api.orka-system":                   false,
+		"orka-api":                               false,
+		"orka.api.orka-system.svc":               false,
+		"proxy.example.com":                      false,
+	} {
+		if _, ok := runtimePoolServiceForHost(host); ok != want {
+			t.Errorf("runtimePoolServiceForHost(%q) = %v, want %v", host, ok, want)
+		}
+	}
+	deleting := runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, runtimePoolTestProxyServiceIP)
+	deleting.DeletionTimestamp = &metav1.Time{Time: runtimePoolTestNow}
+	deleting.Finalizers = []string{"example.com/hold"}
+	for name, test := range map[string]struct {
+		service *corev1.Service
+		want    []string
+		fails   bool
+	}{
+		"IPv4-mapped IPv6": {service: runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, "::ffff:10.96.0.30"), want: []string{"10.96.0.30"}},
+		"legacy single IP": {service: &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: runtimePoolTestProxyServiceKey.Namespace, Name: runtimePoolTestProxyServiceKey.Name},
+			Spec: corev1.ServiceSpec{ClusterIP: "10.96.0.31"}}, want: []string{"10.96.0.31"}},
+		"no ClusterIP":   {service: &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: runtimePoolTestProxyServiceKey.Namespace, Name: runtimePoolTestProxyServiceKey.Name}}, fails: true},
+		"invalid IP":     {service: runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, "10.96.0"), fails: true},
+		"unspecified IP": {service: runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, "0.0.0.0"), fails: true},
+		"being deleted":  {service: deleting, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, test.service)
+			got, err := r.runtimePoolServiceClusterIPs(context.Background(), runtimePoolTestProxyServiceKey)
+			if test.fails {
+				if !runtimePoolServiceAddressUnavailable(err) {
+					t.Fatalf("error = %v, want an unavailable Service address", err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("addresses = %v, %v; want %v", got, err, test.want)
+			}
+		})
+	}
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	r.ControllerAPIURL = "http://ORKA-API.Default.SVC:8080"
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliases, err := r.runtimePoolHostAliases(context.Background(), cfg)
+	if err != nil || !reflect.DeepEqual(aliases, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP)) {
+		t.Fatalf("aliases = %#v, %v; want lower-case exact host aliases", aliases, err)
+	}
+}
+
+func runtimePoolTestGetPoolPointer(t *testing.T, r *RuntimePoolReconciler, pool *corev1alpha1.RuntimePool) *corev1alpha1.RuntimePool {
+	t.Helper()
+	current := runtimePoolTestGetPool(t, r, pool)
+	return &current
+}

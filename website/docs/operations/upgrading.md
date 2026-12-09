@@ -143,6 +143,24 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## ACP runtime Pods have no DNS {#runtime-pod-dns}
+
+Managed RuntimePool Pods and Pod-backed workspace runtimes no longer get DNS. They
+resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, through
+`hostAliases` the controller writes from those Services' ClusterIPs, and their
+`dns-egress` NetworkPolicy is removed once no Pod uses the earlier template.
+
+- Every running pool rolls once through its drained replacement, and every running
+  Pod-backed workspace runtime is retired and published again.
+- `--controller-url` must name a Service as `<service>.<namespace>.svc[.<cluster domain>]`
+  or use an IP address. A short name such as `http://orka-api:8080`, which resolved through
+  the DNS search path, leaves pools `Degraded` with the message "runtime Service addresses
+  are unavailable". The Helm chart already passes fully qualified names.
+- The controller reads both Services, so it needs `get` on Services in their namespaces.
+  The Helm chart and the raw installer already grant it.
+- A supervisor OTLP collector endpoint given as a host name no longer resolves; see
+  [Observability](../guides/observability.md).
+
 ## The class admin role no longer grants every verb {#class-admin-role}
 
 This affects installs from the raw installer (`deploy/orka.yaml`); the Helm chart does

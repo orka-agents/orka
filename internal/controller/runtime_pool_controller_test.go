@@ -178,7 +178,7 @@ func TestRuntimePoolReconcilerWaitsForProviderProxy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(items) != 0 {
+		if len(runtimePoolTestWithoutAddressServices(items)) != 0 {
 			t.Fatalf("unconfigured gateway created %T resources", list)
 		}
 	}
@@ -404,13 +404,14 @@ func assertRuntimePoolDiscoveryAndNetwork(t *testing.T, r *RuntimePoolReconciler
 	if err := r.List(context.Background(), &policies, client.InNamespace(pool.Namespace), client.MatchingLabels{runtimePoolKeyLabel: runtimePoolKey(pool.Namespace, pool.Name)}); err != nil {
 		t.Fatalf("List NetworkPolicies: %v", err)
 	}
-	if len(policies.Items) != 5 {
-		t.Fatalf("NetworkPolicy count = %d, want 5", len(policies.Items))
+	if len(policies.Items) != 4 {
+		t.Fatalf("NetworkPolicy count = %d, want 4", len(policies.Items))
 	}
 	for i := range policies.Items {
 		if strings.Contains(policies.Items[i].Name, "scm") {
 			t.Fatalf("runtime pool unexpectedly has SCM egress policy %q", policies.Items[i].Name)
 		}
+		assertRuntimePoolEgressOmitsDNS(t, policies.Items[i].Spec.Egress)
 	}
 	var providerPolicy networkingv1.NetworkPolicy
 	if err := r.Get(context.Background(), types.NamespacedName{
@@ -2239,7 +2240,7 @@ func runtimePoolTestReconciler(
 				return nil
 			},
 		}).
-		WithObjects(objects...).
+		WithObjects(runtimePoolTestWithServiceAddresses(objects)...).
 		Build()
 	r = &RuntimePoolReconciler{
 		Client: cl, APIReader: cl, Scheme: scheme, ControllerEpoch: 7, SupervisorClient: supervisor,

@@ -445,6 +445,14 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.runtimePoolToolboxAdmission(pool, cfg); err != nil {
 		return r.finishRuntimePoolToolboxFailure(ctx, pool, cfg, err)
 	}
+	hostAliases, err := r.runtimePoolHostAliases(ctx, cfg)
+	if err != nil {
+		if !runtimePoolServiceAddressUnavailable(err) {
+			return ctrl.Result{}, err
+		}
+		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+	}
+	cfg.hostAliases = hostAliases
 
 	selector := map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}
 	desiredTemplate := r.runtimePoolPodTemplate(pool, cfg, selector, authSecret.Name, providerSecret.Name)
@@ -475,6 +483,11 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	if err := r.pruneStaleRuntimePoolSecrets(ctx, pool, cfg, deployment, authSecret.Name, providerSecret.Name); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+	}
+	if runtimePoolPodsAtTemplateRevision(pods, desiredTemplate) {
+		if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
 	}
 	status := r.baseRuntimePoolStatus(pool, countRuntimePoolPods(pods))
 	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionPodSecurityReady, metav1.ConditionTrue, "PodSecurityConfigured", "runtime Pod security controls are configured")
@@ -509,6 +522,7 @@ type runtimePoolConfig struct {
 	protocol              corev1alpha1.RuntimePoolProtocolVersion
 	profile               harnessv2.RuntimeProfile
 	providerProxy         runtimePoolProviderProxyConfig
+	hostAliases           []corev1.HostAlias
 }
 
 type runtimePoolBootstrapInstanceBinding struct {
@@ -2478,6 +2492,7 @@ func (r *RuntimePoolReconciler) runtimePoolPodTemplate(
 	}
 	_ = applyRuntimePoolToolboxTemplate(&template, cfg.profile.Toolboxes, r.ToolboxPolicy)
 	_ = applyRuntimePoolSkillTemplate(&template, cfg.profile.Skills, cfg.maxResidentSessions, len(cfg.profile.Toolboxes) > 0, r.ToolboxPolicy)
+	applyRuntimePoolDNSIsolation(&template.Spec, cfg.hostAliases)
 	template.Annotations[runtimePoolTemplateRevisionAnnotation] = runtimePoolPodTemplateRevision(template)
 	return template
 }
@@ -2657,7 +2672,7 @@ func controllerNamespaceForRuntimePool(namespace string) string {
 func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig) []networkingv1.NetworkPolicy {
 	selector := metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}}
 	controllerNamespace := controllerNamespaceForRuntimePool(r.ControllerNamespace)
-	policies := make([]networkingv1.NetworkPolicy, 0, 6)
+	policies := make([]networkingv1.NetworkPolicy, 0, 4)
 	policies = append(policies, []networkingv1.NetworkPolicy{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "deny-all"), Namespace: cfg.namespace},
@@ -2674,23 +2689,6 @@ func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig
 						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolNetworkRoleLabel: controllerNameValue}},
 					}},
 					Ports: []networkingv1.NetworkPolicyPort{{Protocol: new(corev1.ProtocolTCP), Port: new(intstr.FromInt32(runtimePoolPort))}},
-				}},
-			},
-		},
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "dns-egress"), Namespace: cfg.namespace},
-			Spec: networkingv1.NetworkPolicySpec{
-				PodSelector: selector,
-				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-				Egress: []networkingv1.NetworkPolicyEgressRule{{
-					To: []networkingv1.NetworkPolicyPeer{{
-						NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelMetadataName: metav1.NamespaceSystem}},
-						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"k8s-app": "kube-dns"}},
-					}},
-					Ports: []networkingv1.NetworkPolicyPort{
-						{Protocol: new(corev1.ProtocolUDP), Port: new(intstr.FromInt32(53))},
-						{Protocol: new(corev1.ProtocolTCP), Port: new(intstr.FromInt32(53))},
-					},
 				}},
 			},
 		},
@@ -3574,7 +3572,7 @@ func (r *RuntimePoolReconciler) deleteRuntimePoolChildren(ctx context.Context, c
 		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "pdb")}},
 	)
 	for _, suffix := range []string{
-		"deny-all", "control-in", "dns-egress", "provider-proxy-egress", "controller-egress",
+		"deny-all", "control-in", runtimePoolClusterDNSPolicyName, "provider-proxy-egress", "controller-egress",
 		"control-plane-egress", "artifact-api-egress",
 	} {
 		objects = append(objects, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, suffix)}})
