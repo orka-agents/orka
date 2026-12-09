@@ -57,3 +57,32 @@ func TestClientReplacesU0000InFreeText(t *testing.T) {
 	require.Equal(t, "s�ummary", event.Summary)
 	require.Equal(t, "t�ext", event.ContentText)
 }
+
+func TestClientReplacesU0000InThreatModels(t *testing.T) {
+	client := newEmbeddedClient(t)
+	ctx := t.Context()
+	latest := func() string {
+		t.Helper()
+		model, err := client.GetLatestThreatModel(ctx, "tenant", "repo")
+		require.NoError(t, err)
+		return model.Content
+	}
+
+	require.NoError(t, client.SaveThreatModel(ctx, &store.ThreatModel{
+		Namespace: "tenant", RepositoryScan: "repo", Source: "edited", Content: "# direct\x00save",
+	}))
+	require.Equal(t, "# direct�save", latest())
+
+	require.NoError(t, client.CreateScanRun(ctx, &store.ScanRun{ID: "run", Namespace: "tenant", RepositoryScan: "repo", Phase: "running"}))
+	ingestion := &store.ScanTaskIngestion{ScanTaskIdentity: store.ScanTaskIdentity{
+		Namespace: "tenant", RepositoryScan: "repo", ScanRunID: "run", TaskName: "threat-model", TaskUID: "task-uid", Stage: "threat-model",
+	}}
+	applied, err := client.ApplyScanTaskIngestion(ctx, ingestion, nil, func(tx store.SecurityStore, _ *store.ScanRun) error {
+		return tx.SaveThreatModel(ctx, &store.ThreatModel{
+			Namespace: "tenant", RepositoryScan: "repo", Source: "generated", Content: "# ingested\x00save",
+		})
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, "# ingested�save", latest())
+}

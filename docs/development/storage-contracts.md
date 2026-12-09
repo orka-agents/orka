@@ -437,7 +437,8 @@ the observable parts.
   the event (see "Orka policy above the client").
 - **What the wire preserves.** Nil and empty slices and maps are equivalent,
   so a caller must not tell a nil result apart from an empty one. Strings are
-  valid UTF-8 and contain no U+0000. Times are within 0001-01-01 and
+  valid UTF-8, and a request's strings contain no U+0000, though a response
+  can carry one a provider stored (see below). Times are within 0001-01-01 and
   9999-12-31 UTC; the zero `time.Time` means "no time", and a `*time.Time`
   keeps nil apart from a pointer to the zero time.
 - **U+0000.** The wire client refuses a request whose string holds U+0000
