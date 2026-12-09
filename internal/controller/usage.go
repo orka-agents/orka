@@ -139,7 +139,7 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 		return nil
 	}
 	snapshot := usageTaskSnapshot(task)
-	cacheable := usageTaskSnapshotHasStableTimestamp(task)
+	cacheable := usageTaskSnapshotHasStableTimestamp(task) && snapshot.ParentTaskUID == ""
 	var key usageTaskRetentionKey
 	signal := r.storeCacheSignal()
 	if cacheable {

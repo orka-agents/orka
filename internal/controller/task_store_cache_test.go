@@ -111,3 +111,21 @@ func TestTaskStoreCacheStaysBounded(t *testing.T) {
 	cache.store(nil, nil, "uid-last", struct{}{})
 	require.True(t, cache.contains(nil, nil, "uid-last", struct{}{}))
 }
+
+func TestDelegatedTaskUsageIsRegisteredOnEveryReconcile(t *testing.T) {
+	t.Parallel()
+	task := settledTaskForStoreCache()
+	task.OwnerReferences = []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: taskResourceKind,
+		Name: "parent", UID: "parent-uid", Controller: new(true)}}
+	r := newUnitReconciler(newTestScheme(), task, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "namespace-uid"}})
+	first := setupControllerSQLiteStore(t)
+	r.ExecutionEventStore = first
+	require.NoError(t, r.retainUsageTask(t.Context(), task))
+	second := setupControllerSQLiteStore(t)
+	r.ExecutionEventStore = second
+	require.NoError(t, r.retainUsageTask(t.Context(), task))
+	data, err := second.LoadUsage(t.Context(), store.UsageFilter{Namespaces: []string{task.Namespace},
+		From: task.CreationTimestamp.Add(-time.Minute), Until: time.Now().Add(time.Hour), AsOf: time.Now().UTC()})
+	require.NoError(t, err)
+	require.Len(t, data.Tasks, 1)
+}
