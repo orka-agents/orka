@@ -467,7 +467,9 @@ the observable parts.
   `Tags` of `ListMemories`, the `Query` of `ListMemoryProposals` and the
   `ReasonContains` filter of `ListDroppedFindings`. `ListMemories` matches
   `Query` against the content and each tag, and each of `Tags` against an
-  equal tag. The `Query` of `ListMemories` and `ListMemoryProposals` is
+  equal tag, after trimming leading and trailing whitespace from each of
+  `Tags`, dropping blank ones and counting tags equal under the fold once.
+  The `Query` of `ListMemories` and `ListMemoryProposals` is
   matched without its leading and trailing whitespace. `SearchTranscript`
   splits its query into terms at whitespace outside quotes; a `'` or `"`
   starts a new term even without whitespace before it, text up to the
