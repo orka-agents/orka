@@ -19,7 +19,7 @@ func TestFallbackProvider_PrimarySucceeds(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb, Model: "fb-model"},
-	})
+	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -49,7 +49,7 @@ func TestFallbackProvider_PrimaryFails401_FallbackSucceeds(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb, Model: "fb-model"},
-	})
+	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -76,7 +76,7 @@ func TestFallbackProvider_PrimaryFails503_FallbackSucceeds(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -110,7 +110,7 @@ func TestFallbackProvider_AllFail(t *testing.T) {
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb1},
 		{Provider: fb2},
-	})
+	}, NewCooldownTracker())
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err == nil {
@@ -134,7 +134,7 @@ func TestFallbackProvider_ModelOverride(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb, Model: "override-model"},
-	})
+	}, NewCooldownTracker())
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "original"})
 	if err != nil {
@@ -159,7 +159,7 @@ func TestFallbackProvider_ContextCancelled(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	_, err := fp.Complete(ctx, &CompletionRequest{})
 	if err == nil {
@@ -181,7 +181,7 @@ func TestFallbackProvider_Stream_PrimarySucceeds(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -209,7 +209,7 @@ func TestFallbackProvider_Stream_PrimaryEmpty_ClosedChannel(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -241,7 +241,7 @@ func TestFallbackProvider_Stream_AllFail(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -273,8 +273,7 @@ func TestFallbackProvider_Stream_WithCooldown(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -310,8 +309,7 @@ func TestFallbackProvider_Stream_429MarksCooldown(t *testing.T) {
 	tracker := NewCooldownTracker()
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -341,7 +339,7 @@ func TestFallbackProvider_Stream_ModelOverride(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb, Model: "override-model"},
-	})
+	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{Model: "original"})
 	if err != nil {
@@ -376,8 +374,7 @@ func TestFallbackProvider_Stream_AllCooledDown_UsesShortestCooldown(t *testing.T
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -407,7 +404,7 @@ func TestFallbackProvider_Stream_FallbackOnFirstChunkError(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
+	}, NewCooldownTracker())
 
 	ch, err := fp.Stream(context.Background(), &CompletionRequest{})
 	if err != nil {
@@ -424,7 +421,7 @@ func TestFallbackProvider_Stream_FallbackOnFirstChunkError(t *testing.T) {
 }
 
 func TestFallbackProvider_Name(t *testing.T) {
-	fp := NewFallbackProvider(&retryMockProvider{name: "openai"}, nil)
+	fp := NewFallbackProvider(&retryMockProvider{name: "openai"}, nil, NewCooldownTracker())
 	want := "fallback(openai)"
 	if fp.Name() != want {
 		t.Errorf("expected %q, got %q", want, fp.Name())
@@ -447,8 +444,7 @@ func TestFallbackProvider_WithCooldown_SkipsCooledProvider(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -479,8 +475,7 @@ func TestFallbackProvider_429MarksAndResets(t *testing.T) {
 	tracker := NewCooldownTracker()
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -503,7 +498,7 @@ func TestFallbackProvider_NoFallbacks(t *testing.T) {
 		},
 	}
 
-	fp := NewFallbackProvider(primary, nil)
+	fp := NewFallbackProvider(primary, nil, NewCooldownTracker())
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{})
 	if err != nil {
 		t.Fatalf("expected success, got %v", err)
@@ -532,8 +527,7 @@ func TestFallbackProvider_AllCooledDown_UsesShortestCooldown(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -560,8 +554,7 @@ func TestFallbackProvider_CooldownExpires_PrimaryTriedAgain(t *testing.T) {
 
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	resp, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {
@@ -595,8 +588,7 @@ func TestFallbackProvider_SuccessfulCallResetsCooldown(t *testing.T) {
 	tracker := NewCooldownTracker()
 	fp := NewFallbackProvider(primary, []FallbackEntry{
 		{Provider: fb},
-	})
-	fp.SetCooldownTracker(tracker)
+	}, tracker)
 
 	_, err := fp.Complete(context.Background(), &CompletionRequest{Model: "test"})
 	if err != nil {

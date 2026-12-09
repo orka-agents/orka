@@ -1047,6 +1047,7 @@ func TestJournalRedactsCredentialSplitIntoTerminalLifecycle(t *testing.T) {
 				}
 			case harnessv2.EventOutcomeUnknown:
 				terminal.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: testJournalRuntimeCode, Message: suffix}
+			default:
 			}
 			if appended, isNew, err := state.AppendPromptLifecycleIfNew(ctx, terminal); err != nil || !isNew || appended == nil {
 				t.Fatalf("append terminal lifecycle = %#v new=%t err=%v", appended, isNew, err)

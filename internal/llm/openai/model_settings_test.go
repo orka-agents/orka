@@ -119,7 +119,7 @@ func TestFallbackPreservesModelSettingsRequestBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			fallback.mode.Store(int32(apiModeChatCompletions))
-			provider := llm.NewFallbackProvider(primary, []llm.FallbackEntry{{Provider: fallback, Model: "gpt-4"}})
+			provider := llm.NewFallbackProvider(primary, []llm.FallbackEntry{{Provider: fallback, Model: "gpt-4"}}, llm.NewCooldownTracker())
 			req := &llm.CompletionRequest{
 				Model: "claude-3", Messages: []llm.Message{{Role: "user", Content: "hi"}},
 				Temperature: 0, TemperatureSet: true, MaxTokens: 256,

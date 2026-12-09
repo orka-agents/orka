@@ -23,18 +23,47 @@ type StrictEventRecorder interface {
 type EventOption func(*RecordedEvent)
 
 type RecordedEvent struct {
-	Type        string
-	Severity    string
-	TaskName    string
-	SessionName string
-	AgentName   string
-	ToolName    string
-	ToolCallID  string
-	Summary     string
-	Content     json.RawMessage
-	ContentText string
-	Truncation  *events.ExecutionEventTruncation
-	CreatedAt   time.Time
+	Type        string                           `json:"type"`
+	Severity    string                           `json:"severity,omitempty"`
+	TaskName    string                           `json:"taskName,omitempty"`
+	SessionName string                           `json:"sessionName,omitempty"`
+	AgentName   string                           `json:"agentName,omitempty"`
+	ToolName    string                           `json:"toolName,omitempty"`
+	ToolCallID  string                           `json:"toolCallID,omitempty"`
+	Summary     string                           `json:"summary,omitempty"`
+	Content     json.RawMessage                  `json:"content,omitempty"`
+	ContentText string                           `json:"contentText,omitempty"`
+	Truncation  *events.ExecutionEventTruncation `json:"truncation,omitempty"`
+	CreatedAt   time.Time                        `json:"-"`
+}
+
+func newRecordedEvent(typ, taskName, sessionName string, createdAt time.Time, opts []EventOption) RecordedEvent {
+	event := RecordedEvent{
+		Type:        events.NormalizeExecutionEventType(typ),
+		Severity:    events.ExecutionEventSeverityInfo,
+		TaskName:    taskName,
+		SessionName: sessionName,
+		CreatedAt:   createdAt.UTC(),
+	}
+	if event.Type == "" {
+		event.Type = typ
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&event)
+		}
+	}
+	payload, err := events.SanitizeExecutionEventPayload(event.Summary, event.Content, event.ContentText)
+	if err == nil {
+		event.Summary = payload.Summary
+		event.Content = payload.Content
+		event.ContentText = payload.ContentText
+		event.Truncation = payload.Truncation
+	} else {
+		event.Summary, event.ContentText, event.Truncation = sanitizeRecordedEventTextFields(event.Summary, event.ContentText)
+		event.Content = nil
+	}
+	return event
 }
 
 type NoopEventRecorder struct{}
@@ -108,29 +137,7 @@ func (r *FakeEventRecorder) Record(ctx context.Context, typ string, opts ...Even
 	if ctx != nil && ctx.Err() != nil {
 		return
 	}
-	event := RecordedEvent{
-		Type:      events.NormalizeExecutionEventType(typ),
-		Severity:  events.ExecutionEventSeverityInfo,
-		CreatedAt: r.now().UTC(),
-	}
-	if event.Type == "" {
-		event.Type = typ
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&event)
-		}
-	}
-	payload, err := events.SanitizeExecutionEventPayload(event.Summary, event.Content, event.ContentText)
-	if err == nil {
-		event.Summary = payload.Summary
-		event.Content = payload.Content
-		event.ContentText = payload.ContentText
-		event.Truncation = payload.Truncation
-	} else {
-		event.Summary, event.ContentText, event.Truncation = sanitizeRecordedEventTextFields(event.Summary, event.ContentText)
-		event.Content = nil
-	}
+	event := newRecordedEvent(typ, "", "", r.now(), opts)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

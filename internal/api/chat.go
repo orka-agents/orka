@@ -1602,9 +1602,7 @@ func (ch *ChatHandler) wrapWithRetryAndFallback(ctx context.Context, c fiber.Ctx
 	}
 
 	if len(fallbacks) > 0 {
-		fp := llm.NewFallbackProvider(resultProvider, fallbacks)
-		fp.SetCooldownTracker(ch.cooldownTracker)
-		resultProvider = fp
+		resultProvider = llm.NewFallbackProvider(resultProvider, fallbacks, ch.cooldownTracker)
 	}
 
 	return resultProvider, nil
