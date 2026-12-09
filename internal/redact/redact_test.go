@@ -217,7 +217,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 
 func TestJSONDocumentRedactsByValue(t *testing.T) {
 	value := "correct-horse-battery-staple"
-	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"tokenizer\": \"cl100k_base\",\n  \"pass\\u0077ord\": \"" + value + "\",\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
+	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"tokenizer\": \"cl100k_base\",\n  \"tokenUsage\": {\"input_tokens\": 5, \"output_tokens\": 7},\n  \"pass\\u0077ord\": \"" + value + "\",\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
 		"  \"pin_secret\": 12345678,\n  \"Authorization\": \"Bearer " + value + "\",\n  \"proxy-authorization\": [\"Basic " + value + "\"],\n" +
 		"  \"secrets\": {\"a\": \"" + value + "\"},\n  \"quoted\": {\"password\": \"ab\\\"" + value + "\"},\n" +
 		"  \"note\": \"the token is " + value + "\",\n" +
@@ -241,6 +241,10 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 		if decoded[key] != redactedValue {
 			t.Fatalf("JSONDocument() %q = %#v, want %q", key, decoded[key], redactedValue)
 		}
+	}
+	tokenUsage, ok := decoded["tokenUsage"].(map[string]any)
+	if !ok || tokenUsage["input_tokens"] != float64(5) || tokenUsage["output_tokens"] != float64(7) {
+		t.Fatalf("JSONDocument() tokenUsage = %#v, want preserved usage counts", decoded["tokenUsage"])
 	}
 	steps := decoded["steps"].([]any)
 	command := steps[4].(map[string]any)["command"].(string)
@@ -301,5 +305,27 @@ func TestJSONDocumentRejectsWhatItCannotRedactByValue(t *testing.T) {
 		if got, ok := JSONDocument(input, SensitiveText); !ok || got != input {
 			t.Fatalf("JSONDocument(%q) = %q, %t, want it unchanged", input, got, ok)
 		}
+	}
+}
+
+func TestJSONDocumentSkipsPerLeafRedactionWhenJoinedClean(t *testing.T) {
+	items := make([]string, 200)
+	for i := range items {
+		items[i] = "clean-entry"
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	got, ok := JSONDocument(string(raw), func(s string) string {
+		calls++
+		return SensitiveText(s)
+	})
+	if !ok || got != string(raw) {
+		t.Fatalf("JSONDocument() = %q, %t, want unchanged", got, ok)
+	}
+	if calls != 1 {
+		t.Fatalf("JSONDocument() invoked redactText %d times on clean array of %d leaves, want 1", calls, len(items))
 	}
 }

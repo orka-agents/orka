@@ -20,11 +20,16 @@ func JSONDocument(document string, redactText func(string) string) (string, bool
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	splitMask, err := collectSplitStringRedactions(rawBytes, redactText)
+	leaves, redactedLeaves, splitMask, err := collectSplitStringRedactions(rawBytes, redactText)
 	if err != nil {
 		return document, false
 	}
-	state := &jsonRedactionState{redactText: redactText, splitMask: splitMask}
+	state := &jsonRedactionState{
+		redactText:     redactText,
+		leaves:         leaves,
+		redactedLeaves: redactedLeaves,
+		splitMask:      splitMask,
+	}
 	redacted, err := state.redactValue(rawBytes, 0)
 	if err != nil {
 		return document, false
@@ -34,9 +39,11 @@ func JSONDocument(document string, redactText func(string) string) (string, bool
 }
 
 type jsonRedactionState struct {
-	redactText func(string) string
-	splitMask  map[int]bool
-	leafIndex  int
+	redactText     func(string) string
+	leaves         []string
+	redactedLeaves []string
+	splitMask      map[int]bool
+	leafIndex      int
 }
 
 func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) {
@@ -47,8 +54,16 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 		if s.splitMask[idx] {
 			return []byte(`"` + redactedValue + `"`), nil
 		}
+		if idx < len(s.redactedLeaves) {
+			if s.redactedLeaves[idx] == s.leaves[idx] {
+				return raw, nil
+			}
+			return encodeJSONString(s.redactedLeaves[idx])
+		}
 		var value string
-		if err := json.Unmarshal(raw, &value); err != nil {
+		if idx < len(s.leaves) {
+			value = s.leaves[idx]
+		} else if err := json.Unmarshal(raw, &value); err != nil {
 			return nil, err
 		}
 		redacted := s.redactText(value)
@@ -165,7 +180,17 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if normalized == "tokenizer" || strings.HasSuffix(normalized, "tokenizer") {
 		return true
 	}
-	if len(value) == 0 || !isJSONNumberStart(value[0]) {
+	if len(value) == 0 {
+		return false
+	}
+	if value[0] == '{' {
+		switch normalized {
+		case "tokenusage", "tokenstats", "tokencounts", "tokenmetrics":
+			return true
+		}
+		return false
+	}
+	if !isJSONNumberStart(value[0]) {
 		return false
 	}
 	switch normalized {
@@ -178,22 +203,25 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	}
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string) (map[int]bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string) ([]string, []string, map[int]bool, error) {
 	var leaves []string
 	if err := collectJSONStringLeaves(raw, 0, &leaves); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if len(leaves) < 2 {
-		return nil, nil
+		return leaves, nil, nil, nil
+	}
+	joined := strings.Join(leaves, "\n")
+	joinedRedacted := redactText(joined)
+	if joinedRedacted == joined {
+		return leaves, leaves, nil, nil
 	}
 	redactedLeaves := make([]string, len(leaves))
 	for i, leaf := range leaves {
 		redactedLeaves[i] = redactText(leaf)
 	}
-	joined := strings.Join(leaves, "\n")
-	joinedRedacted := redactText(joined)
 	if joinedRedacted == strings.Join(redactedLeaves, "\n") {
-		return nil, nil
+		return leaves, redactedLeaves, nil, nil
 	}
 	mask := make(map[int]bool)
 	markSplitMatches(leaves, mask, joined, joinedRedacted)
@@ -202,7 +230,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string) (m
 			mask[i] = true
 		}
 	}
-	return mask, nil
+	return leaves, redactedLeaves, mask, nil
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
