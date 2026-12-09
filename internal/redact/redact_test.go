@@ -191,6 +191,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password => "is required"`:                                                         `password => "is required"`,
 		`const validate = password => "is required"`:                                        `const validate = password => "is required"`,
 		`{validate:password => "is required"}`:                                              `{validate:password => "is required"}`,
+		`{validate :password => "is required"}`:                                             `{validate :password => "is required"}`,
 		`const note = 'password => "is required"'`:                                          `const note = 'password => "is required"'`,
 		`token=` + value + `\"`:                                                             `token=[REDACTED]\"`,
 		`token=` + value + `\\"`:                                                            `token=[REDACTED]"`,
@@ -484,9 +485,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"chained":["Cookie: sid=first","second\npassword=third","fourth"],"escapedCont":["PASSWORD=first\\"," private-tail done"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"assignSpace":["PASSWORD=first-half","synthetic-private-tail and public"],"proseMid":["the token is first-half","private-tail"," go test ./..."],"Cookie: sid=example":{"severity":"critical"},"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"chained":["[REDACTED]","[REDACTED]","[REDACTED]"],"escapedCont":["[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"assignSpace":["[REDACTED]","[REDACTED]"],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"Cookie: [REDACTED]":{"severity":"critical"},"severity":"critical"}`,
-			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail", "synthetic-private-tail", "third", "fourth", "sid=example"},
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"chained":["Cookie: sid=first","second\npassword=third","fourth"],"escapedCont":["PASSWORD=first\\"," private-tail done"],"escapedCRLF":["PASSWORD=first\\","\r","\nfixture-tail"," done"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"assignMid":["PASSWORD=first-half","private-tail"," go test ./..."],"assignSpace":["PASSWORD=first-half","synthetic-private-tail and public"],"proseMid":["the token is first-half","private-tail"," go test ./..."],"Cookie: sid=example":{"severity":"critical"},"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"chained":["[REDACTED]","[REDACTED]","[REDACTED]"],"escapedCont":["[REDACTED]","[REDACTED]"],"escapedCRLF":["[REDACTED]","[REDACTED]","[REDACTED]"," done"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"assignMid":["[REDACTED]","[REDACTED]"," go test ./..."],"assignSpace":["[REDACTED]","[REDACTED]"],"proseMid":["[REDACTED]","[REDACTED]"," go test ./..."],"Cookie: [REDACTED]":{"severity":"critical"},"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail", "synthetic-private-tail", "third", "fourth", "sid=example", "fixture-tail"},
 		},
 		{
 			name:      "complete token in object field preserves metadata while adjacent array continuation is redacted",
@@ -645,6 +646,11 @@ func TestJSONDocumentRedactsExactCredentialSplitAcrossLeaves(t *testing.T) {
 	if !headerOK || headerGot != headerWant {
 		t.Fatalf("JSONDocumentWithExactValues(headerThenNewline) = %s, %t, want %s", headerGot, headerOK, headerWant)
 	}
+	overlapExact := "the token is private-tail"
+	overlapGot, overlapOK := JSONDocumentWithExactValues(headerThenNewline, redactWithExact, []string{overlapExact})
+	if !overlapOK || overlapGot != headerWant {
+		t.Fatalf("JSONDocumentWithExactValues(overlapExact) = %s, %t, want %s", overlapGot, overlapOK, headerWant)
+	}
 }
 
 func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T) {
@@ -672,5 +678,10 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 		if HasOpenSensitiveAssignment(closed) {
 			t.Fatalf("HasOpenSensitiveAssignment(%q) = true, want false", closed)
 		}
+	}
+	longLine := strings.Repeat(`password = "a\"; token=" * 1; `, 6000)
+	longRedacted := SensitiveText(longLine)
+	if strings.Contains(longRedacted, `"a\"`) || !strings.Contains(longRedacted, `password = "[REDACTED]"`) {
+		t.Fatalf("SensitiveText(longLine) failed to redact repeated escaped quotes")
 	}
 }

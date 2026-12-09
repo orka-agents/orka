@@ -222,7 +222,13 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues
 			if emitted == value && !containsAnyExactValue(raw, exactValues) {
 				return raw, nil
 			}
-			return encodeJSONString(emitted)
+			encoded, err := encodeJSONString(emitted)
+			if err != nil {
+				return nil, err
+			}
+			if !containsAnyExactValue(encoded, exactValues) {
+				return encoded, nil
+			}
 		}
 	}
 	redacted := redactedValue
@@ -234,6 +240,8 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues
 				if encoded, err := encodeJSONString(redacted); err == nil {
 					encodedCheck = encoded
 				}
+			} else if encoded, err := encodeJSONString(value); err == nil && containsAnyExactValue(encoded, exactValues) {
+				encodedCheck = encoded
 			}
 			if containsAnyExactValue(encodedCheck, exactValues) {
 				redacted = redactedValue
@@ -396,14 +404,10 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 				nonExactMask[idx] = true
 			}
 			for _, group := range arrayGroups {
-				groupBefore := len(mask)
-				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
-				if len(mask) > groupBefore {
-					for idx := group[0]; idx < group[1]; idx++ {
-						if mask[idx] && !exactMask[idx] {
-							nonExactMask[idx] = true
-						}
-					}
+				newlineGroupMask := markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, nil, joined, joinedRedacted)
+				for idx := range newlineGroupMask {
+					mask[idx] = true
+					nonExactMask[idx] = true
 				}
 			}
 		}
@@ -487,7 +491,10 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	if openHeader {
 		stopMask = nonExactMask
 	}
-	pendingEscape := openWord && hasTrailingOddBackslashes(leaves[idx])
+	escapeState := openWordEscapeNone
+	if openWord && hasTrailingOddBackslashes(leaves[idx]) {
+		escapeState = openWordEscapeBackslash
+	}
 	spanEnd := idx + 1
 	for spanEnd < end && !stopMask[spanEnd] {
 		if openWord {
@@ -496,11 +503,11 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 				spanEnd++
 				continue
 			}
-			include, nextPending, done := advanceOpenWordLeaf(leaf, pendingEscape)
+			include, nextState, done := advanceOpenWordLeaf(leaf, escapeState)
 			if include {
 				spanEnd++
 			}
-			pendingEscape = nextPending
+			escapeState = nextState
 			if done {
 				break
 			}
@@ -527,47 +534,70 @@ func hasTrailingOddBackslashes(s string) bool {
 	return bs%2 == 1
 }
 
-func advanceOpenWordLeaf(leaf string, pendingEscape bool) (bool, bool, bool) {
+const (
+	openWordEscapeNone = iota
+	openWordEscapeBackslash
+	openWordEscapeBackslashCR
+)
+
+func advanceOpenWordLeaf(leaf string, escapeState int) (bool, int, bool) {
 	i := 0
-	if pendingEscape {
+	switch escapeState {
+	case openWordEscapeBackslashCR:
+		if leaf[0] != '\n' {
+			return false, openWordEscapeNone, true
+		}
+		i = 1
+	case openWordEscapeBackslash:
 		if leaf[0] == '\f' {
-			return false, false, true
+			return false, openWordEscapeNone, true
 		}
 		if leaf[0] == '\r' {
-			if len(leaf) >= 2 && leaf[1] == '\n' {
+			if len(leaf) == 1 {
+				return true, openWordEscapeBackslashCR, false
+			}
+			if leaf[1] == '\n' {
 				i = 2
 			} else {
-				return false, false, true
+				return false, openWordEscapeNone, true
 			}
 		} else {
 			i = 1
 		}
-	} else if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
-		return false, false, true
+	default:
+		if leaf[0] == ' ' || leaf[0] == '\t' || leaf[0] == '\r' || leaf[0] == '\n' || leaf[0] == '\f' {
+			return false, openWordEscapeNone, true
+		}
 	}
 	for i < len(leaf) {
 		c := leaf[i]
 		if c == '\\' {
 			if i+1 == len(leaf) {
-				return true, true, false
+				return true, openWordEscapeBackslash, false
 			}
 			next := leaf[i+1]
-			if next == '\r' && i+2 < len(leaf) && leaf[i+2] == '\n' {
-				i += 3
-				continue
+			if next == '\r' {
+				if i+2 == len(leaf) {
+					return true, openWordEscapeBackslashCR, false
+				}
+				if leaf[i+2] == '\n' {
+					i += 3
+					continue
+				}
+				return true, openWordEscapeNone, true
 			}
-			if next == '\r' || next == '\f' {
-				return true, false, true
+			if next == '\f' {
+				return true, openWordEscapeNone, true
 			}
 			i += 2
 			continue
 		}
 		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '"' || c == '\'' || c == '`' {
-			return true, false, true
+			return true, openWordEscapeNone, true
 		}
 		i++
 	}
-	return true, false, false
+	return true, openWordEscapeNone, false
 }
 
 func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int {
@@ -596,21 +626,21 @@ func hasSensitiveAssignmentHeadAtEnd(text string) bool {
 
 func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
 	spanEnd := headIdx + 1
-	pendingEscape := false
+	escapeState := openWordEscapeNone
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if leaf == "" {
 			spanEnd++
 			continue
 		}
-		if spanEnd == headIdx+1 && !pendingEscape && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
+		if spanEnd == headIdx+1 && escapeState == openWordEscapeNone && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
 			return headIdx + 1
 		}
-		include, nextPending, done := advanceOpenWordLeaf(leaf, pendingEscape)
+		include, nextState, done := advanceOpenWordLeaf(leaf, escapeState)
 		if include {
 			spanEnd++
 		}
-		pendingEscape = nextPending
+		escapeState = nextState
 		if done {
 			break
 		}

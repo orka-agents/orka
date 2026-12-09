@@ -840,4 +840,9 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 	if strings.Contains(escapedKeyGot, escapedSecret) || !json.Valid([]byte(escapedKeyGot)) {
 		t.Fatalf("escaped key terminal result = %s, want valid redacted JSON", escapedKeyGot)
 	}
+
+	dupKeyGot := redactor.redactTerminalResult(`{"alpha\u000aomega":"first","alpha\nomega":"second"}`)
+	if strings.Contains(dupKeyGot, escapedSecret) || !json.Valid([]byte(dupKeyGot)) {
+		t.Fatalf("duplicate escaped key terminal result = %s, want valid redacted JSON", dupKeyGot)
+	}
 }
