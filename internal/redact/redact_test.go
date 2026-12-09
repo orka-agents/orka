@@ -198,6 +198,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`PASSWORD=prefix"secret suffix" done`:                                     `PASSWORD=[REDACTED] done`,
 		`PASSWORD=prefix'secret suffix' done`:                                     `PASSWORD=[REDACTED] done`,
 		`PASSWORD="prefix"'secret suffix'tail done`:                               `PASSWORD=[REDACTED] done`,
+		`password = "` + value + `"+suffix;`:                                      `password = "[REDACTED]"+suffix;`,
 	} {
 		got := SensitiveText(input)
 		if got != want {
@@ -417,8 +418,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "distinct URL keys with different credentials remain distinct after redaction",
-			input:     `{"https://alice:secret1@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://bob:secret2@example.test/check":"finding-b","https://carol:secret3@example.test/check":"finding-c"}`,
-			want:      `{"https://[REDACTED]@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://[REDACTED]@example.test/check (3)":"finding-b","https://[REDACTED]@example.test/check (4)":"finding-c"}`,
+			input:     `{"https://alice:secret1@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://bob:secret2@example.test/check":"finding-b","https://bob:secret2@example.test/check":"finding-b-dup","https://carol:secret3@example.test/check":"finding-c"}`,
+			want:      `{"https://[REDACTED]@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://[REDACTED]@example.test/check (3)":"finding-b","https://[REDACTED]@example.test/check (3)":"finding-b-dup","https://[REDACTED]@example.test/check (4)":"finding-c"}`,
 			forbidden: []string{"secret1", "secret2", "secret3"},
 		},
 		{
@@ -489,9 +490,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
-			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","tokenUsage":[5,7]}`,
-			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","tokenUsage":[5,7]}`,
-			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix"},
+			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","prose":"the token is ","val":"synthetic-prose-secret","tokenUsage":[5,7]}`,
+			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","prose":"the token is ","val":"[REDACTED]","tokenUsage":[5,7]}`,
+			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value", "synthetic-prose-secret"},
 		},
 	}
 	for _, tc := range cases {

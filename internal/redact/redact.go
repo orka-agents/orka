@@ -72,7 +72,7 @@ func redactSensitiveAssignments(s string) string {
 		matchStart := pos + loc[0]
 		valStart := pos + loc[1]
 		head := s[matchStart:valStart]
-		valLen := scanSensitiveAssignmentValue(s[valStart:])
+		valLen := scanSensitiveAssignmentValue(head, s[valStart:])
 		if valLen == 0 {
 			out.WriteString(s[pos:valStart])
 			pos = valStart
@@ -94,11 +94,12 @@ func HasOpenSensitiveAssignment(s string) bool {
 			return false
 		}
 		valStart := pos + loc[1]
+		head := s[pos+loc[0] : valStart]
 		rest := s[valStart:]
 		if hasOpenTemplateOrQuote(rest) {
 			return true
 		}
-		valLen := scanSensitiveAssignmentValue(rest)
+		valLen := scanSensitiveAssignmentValue(head, rest)
 		if valLen == 0 {
 			pos = valStart
 			continue
@@ -146,7 +147,7 @@ func hasClosingQuote(rest string, quote byte) bool {
 	return false
 }
 
-func scanSensitiveAssignmentValue(rest string) int {
+func scanSensitiveAssignmentValue(head, rest string) int {
 	if len(rest) == 0 {
 		return 0
 	}
@@ -156,6 +157,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 		}
 		return scanUnterminatedEscapedQuotedValue(rest)
 	}
+	shellCtx := isShellAssignmentHead(head)
 	switch rest[0] {
 	case '`':
 		end, _ := scanBacktickTemplate(rest)
@@ -163,7 +165,7 @@ func scanSensitiveAssignmentValue(rest string) int {
 			end = scanRawBacktickValue(rest)
 		}
 		if end > 0 {
-			if end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
+			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
 				return end + scanUnquotedAssignmentValue(rest[end:])
 			}
 			return end
@@ -171,13 +173,24 @@ func scanSensitiveAssignmentValue(rest string) int {
 		return scanUnterminatedBacktickValue(rest)
 	case '"', '\'':
 		end := scanQuotedAssignmentValue(rest)
-		if end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
+		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(rest[end:])) {
 			return end + scanUnquotedAssignmentValue(rest[end:])
 		}
 		return end
 	default:
 		return scanUnquotedAssignmentValue(rest)
 	}
+}
+
+func isShellAssignmentHead(head string) bool {
+	if len(head) < 2 || head[len(head)-1] != '=' {
+		return false
+	}
+	prev := head[len(head)-2]
+	if prev == ':' || prev == ' ' || prev == '\t' || prev == '\r' || prev == '\n' {
+		return false
+	}
+	return head[0] != '"' && head[0] != '\'' && head[0] != '\\'
 }
 
 func scanUnterminatedEscapedQuotedValue(rest string) int {

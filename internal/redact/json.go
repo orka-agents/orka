@@ -103,9 +103,11 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	}
 	object := raw[0] == '{'
 	var seenKeys map[string]string
+	var emittedByOriginal map[string]string
 	var nextSuffix map[string]int
 	if object {
 		seenKeys = make(map[string]string)
+		emittedByOriginal = make(map[string]string)
 		nextSuffix = make(map[string]int)
 	}
 	var out bytes.Buffer
@@ -124,7 +126,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 				return nil, errors.New("JSON object key has no opening quote")
 			}
 			key = raw[previous+offset : end]
-			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys, nextSuffix)
+			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys, emittedByOriginal, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -153,10 +155,16 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]string, nextSuffix map[string]int) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
+	}
+	if emitted, ok := emittedByOriginal[value]; ok {
+		if emitted == value {
+			return raw, nil
+		}
+		return encodeJSONString(emitted)
 	}
 	redacted := redactText(value)
 	candidate := redacted
@@ -171,6 +179,7 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[st
 		}
 	}
 	seen[candidate] = value
+	emittedByOriginal[value] = candidate
 	if candidate == value {
 		return raw, nil
 	}
@@ -251,6 +260,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 				mask = make(map[int]bool)
 			}
 			markGlobalPEMSpans(leaves, joined, mask)
+			markCrossObjectNewlineMatches(leaves, mask)
 			for _, group := range arrayGroups {
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
 			}
@@ -264,6 +274,23 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 		mask = nil
 	}
 	return leaves, redactedLeaves, mask, nil
+}
+
+func markCrossObjectNewlineMatches(leaves []string, mask map[int]bool) {
+	for i := 0; i+1 < len(leaves); i++ {
+		if mask[i] || mask[i+1] {
+			continue
+		}
+		pair := leaves[i] + "\n" + leaves[i+1]
+		if naturalLanguageSecretRe.FindStringIndex(pair) == nil {
+			continue
+		}
+		if naturalLanguageSecretRe.ReplaceAllString(pair, `${1}`+redactedValue) !=
+			naturalLanguageSecretRe.ReplaceAllString(leaves[i], `${1}`+redactedValue)+"\n"+
+				naturalLanguageSecretRe.ReplaceAllString(leaves[i+1], `${1}`+redactedValue) {
+			mask[i+1] = true
+		}
+	}
 }
 
 func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask map[int]bool) map[int]bool {
