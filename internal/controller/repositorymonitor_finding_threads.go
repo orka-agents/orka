@@ -455,25 +455,6 @@ func repositoryMonitorExtractVerdictFromReviewBody(body string) string {
 	}
 }
 
-func repositoryMonitorMarkerField(body, markerPrefix, key string) string {
-	start := strings.Index(body, markerPrefix)
-	if start < 0 {
-		return ""
-	}
-	end := strings.Index(body[start:], "-->")
-	if end < 0 {
-		return ""
-	}
-	marker := body[start : start+end]
-	prefix := key + "="
-	for field := range strings.FieldsSeq(marker) {
-		if after, ok := strings.CutPrefix(field, prefix); ok {
-			return strings.Trim(after, " \t\n\r-<>")
-		}
-	}
-	return ""
-}
-
 func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnGitHub(
 	ctx context.Context,
 	monitor *corev1alpha1.RepositoryMonitor,
@@ -540,14 +521,26 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	}
 
 	now := time.Now()
-	publishID := firstNonEmptyString(
-		repositoryMonitorMarkerField(matched.Body, markerPrefix, "publish"),
-		"monpub-gh-"+repositoryMonitorShortHash(fmt.Sprintf("%s|%s|%d|%s|%d", monitor.Namespace, monitor.Name, pr.Number, pr.HeadSHA, matched.ID)),
-	)
-	reviewRecordID := firstNonEmptyString(
-		repositoryMonitorMarkerField(matched.Body, markerPrefix, "review"),
-		"rev-gh-"+repositoryMonitorShortHash(fmt.Sprintf("%s|%s|%d|%s|%d", monitor.Namespace, monitor.Name, pr.Number, pr.HeadSHA, matched.ID)),
-	)
+	importKey := fmt.Sprintf("%s|%s|%d|%s|%d", monitor.Namespace, monitor.Name, pr.Number, pr.HeadSHA, matched.ID)
+	publishID := "monpub-gh-" + repositoryMonitorShortHash(importKey)
+	reviewRecordID := "rev-gh-" + repositoryMonitorShortHash(importKey)
+	reviewRecord := &store.ReviewRecord{
+		ID:               reviewRecordID,
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		Kind:             repositoryMonitorPullRequestKind,
+		Number:           pr.Number,
+		HeadSHA:          pr.HeadSHA,
+		Verdict:          verdict,
+		Repairable:       false,
+		FindingsJSON:     "[]",
+		Summary:          "Imported from an existing Orka review on GitHub.",
+		GitHubReviewID:   strconv.FormatInt(matched.ID, 10),
+		CreatedAt:        now,
+	}
+	if err := r.Store.CreateReviewRecord(ctx, reviewRecord); err != nil && !store.IsDuplicateCreate(err) {
+		return false, err
+	}
 	pubRecord := &store.ReviewPublishRecord{
 		ID:               publishID,
 		MonitorNamespace: monitor.Namespace,

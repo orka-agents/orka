@@ -603,6 +603,13 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 				if item.LastPublishPhase != repositoryMonitorPublishPhaseSucceeded {
 					t.Fatalf("item.LastPublishPhase = %q, want succeeded", item.LastPublishPhase)
 				}
+				imported, err := db.GetReviewRecord(context.Background(), monCopy.Namespace, item.LastReviewID)
+				if err != nil || imported.Verdict != tc.wantVerdict || imported.HeadSHA != headSHA || imported.Repairable {
+					t.Fatalf("imported review record = %+v err=%v, want a non-repairable %s record for the head", imported, err, tc.wantVerdict)
+				}
+				if repairable, err := r.repositoryMonitorReviewFindingsRepairable(context.Background(), monCopy, pr, item, true); err != nil || repairable {
+					t.Fatalf("repositoryMonitorReviewFindingsRepairable() = %t, %v, want false without an error", repairable, err)
+				}
 			}
 		})
 	}

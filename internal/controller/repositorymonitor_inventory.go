@@ -572,6 +572,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	}
 	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil && len(threads) > 0 {
 		reviewContext.ExistingThreads = threads
+		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes)
 	}
 	plan, err := r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
 	if err != nil {
