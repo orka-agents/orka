@@ -19,15 +19,14 @@ const (
 )
 
 var (
-	authorizationQuotedHeaderRe     = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `\\?["'])` + authorizationScheme + `(?:` + authParam + `(?:[ \t]*,[ \t]*` + authParam + `)*|` + token68 + `)`)
-	authorizationHeaderRe           = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
-	txnTokenHeaderRe                = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
-	cookieHeaderRe                  = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
-	sensitiveAssignmentHeadRe       = regexp.MustCompile(`(?i)` + sensitiveAssignmentHead)
-	sensitiveAssignmentHeadPrefixRe = regexp.MustCompile(`(?i)^` + sensitiveAssignmentHead)
-	escapedQuotedValueRe            = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
-	naturalLanguageSecretRe         = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
-	wellKnownTokenBody              = `(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
+	authorizationQuotedHeaderRe = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `\\?["'])` + authorizationScheme + `(?:` + authParam + `(?:[ \t]*,[ \t]*` + authParam + `)*|` + token68 + `)`)
+	authorizationHeaderRe       = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
+	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
+	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
+	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)` + sensitiveAssignmentHead)
+	escapedQuotedValueRe        = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
+	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
+	wellKnownTokenBody          = `(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
 		`ya29\.[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|ptt|dt|rt)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,})`
 	wellKnownTokenRe     = regexp.MustCompile(`\b` + wellKnownTokenBody + `\b`)
 	splitTokenRe         = regexp.MustCompile(wellKnownTokenBody + `|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)
@@ -431,45 +430,7 @@ func scanLiteralQuotedValue(rest string, quote byte) int {
 }
 
 func isLiteralDoubleQuoteClose(rest string, idx int) bool {
-	if idx == len(rest)-1 {
-		return true
-	}
-	if countPrecedingBackslashes(rest, idx)%2 == 0 {
-		return true
-	}
-	after := rest[idx+1:]
-	switch after[0] {
-	case ';', ',', '\r', '\n':
-		return nextQuoteIsImmediatelyFollowingAssignment(after[1:], '"')
-	case '&', '|':
-		return nextQuoteIsImmediatelyFollowingAssignment(strings.TrimLeft(after, "&|"), '"')
-	case ' ', '\t':
-		trimmed := strings.TrimLeft(after, " \t")
-		if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
-			return nextQuoteIsImmediatelyFollowingAssignment(strings.TrimLeft(trimmed, "&|;"), '"')
-		}
-		return startsWithClosedQuotedAssignment(trimmed, '"')
-	default:
-		return false
-	}
-}
-
-func nextQuoteIsImmediatelyFollowingAssignment(after string, quote byte) bool {
-	trimmed := strings.TrimLeft(after, " \t\r\n")
-	if trimmed == "" {
-		return true
-	}
-	return startsWithClosedQuotedAssignment(trimmed, quote)
-}
-
-func startsWithClosedQuotedAssignment(trimmed string, quote byte) bool {
-	stripped := strings.TrimLeft(trimmed, "-$")
-	loc := sensitiveAssignmentHeadPrefixRe.FindStringIndex(stripped)
-	if loc == nil {
-		return false
-	}
-	afterHead := stripped[loc[1]:]
-	return len(afterHead) > 0 && afterHead[0] == quote && strings.IndexByte(afterHead[1:], quote) >= 0
+	return isLiteralQuoteClose(rest, idx, '"')
 }
 
 func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
@@ -481,35 +442,51 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	}
 	after := rest[idx+1:]
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
-		return nextQuoteBelongsToLaterAssignment(after[1:], quote, true)
+		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
 	}
 	if after[0] == '&' || after[0] == '|' {
-		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(after, "&|"), quote, true)
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(after, "&|"), quote)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
 	}
 	trimmed := strings.TrimLeft(after, " \t")
 	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
-		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote, true)
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote)
 	}
-	return nextQuoteBelongsToLaterAssignment(trimmed, quote, false)
+	return nextQuoteBelongsToLaterAssignment(trimmed, quote)
 }
 
-func nextQuoteBelongsToLaterAssignment(after string, quote byte, allowNoQuote bool) bool {
+func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	trimmed := strings.TrimLeft(after, " \t\r\n")
 	if trimmed == "" {
 		return true
 	}
 	beforeNextQuote, restAfterQuote, ok := strings.Cut(trimmed, string(quote))
 	if !ok {
-		return allowNoQuote
+		return false
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
 	if len(locs) == 0 || locs[len(locs)-1][1] != len(beforeNextQuote) {
 		return false
 	}
-	return strings.IndexByte(restAfterQuote, quote) >= 0
+	if quote == '`' {
+		return strings.IndexByte(restAfterQuote, '`') >= 0
+	}
+	return countQuotesOnFirstLine(restAfterQuote, quote)%2 == 1
+}
+
+func countQuotesOnFirstLine(s string, quote byte) int {
+	count := 0
+	for i := range len(s) {
+		if s[i] == '\r' || s[i] == '\n' {
+			break
+		}
+		if s[i] == quote {
+			count++
+		}
+	}
+	return count
 }
 
 func scanUnquotedAssignmentValue(rest string) int {

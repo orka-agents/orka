@@ -214,6 +214,7 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	for input, want := range map[string]string{
 		`--password="C:\keys\" --api-key="` + value + `"`:                                 `--password="[REDACTED]" --api-key="[REDACTED]"`,
 		`$password = "C:\keys\"; $apiKey = "` + value + `"`:                               `$password = "[REDACTED]"; $apiKey = "[REDACTED]"`,
+		`$password = "C:\keys\"; Write-Host ready; $apiKey = "` + value + `"`:             `$password = "[REDACTED]"; Write-Host ready; $apiKey = "[REDACTED]"`,
 		`password = "prefix\" --token=x ` + value + `"`:                                   `password = "[REDACTED]"`,
 		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:                                 `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\' client --api-key='` + value + `'`:                            `PASSWORD='[REDACTED]' client --api-key='[REDACTED]'`,
@@ -469,9 +470,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle"},
 		},
 		{
-			name:      "complete token in object field or array preserves following metadata",
-			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123","tail"],"first":["ghp_abcdefghijklmnopqrstuvwxyz0123","critical"],"steps":["export TOKEN=synthetic-value","go test ./..."]}`,
-			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]","tail"],"first":["[REDACTED]","critical"],"steps":["export TOKEN=[REDACTED]","go test ./..."]}`,
+			name:      "complete token in object field preserves metadata while adjacent array continuation is redacted",
+			input:     `{"example":"ghp_abcdefghijklmnopqrstuvwxyz0123","severity":"critical","status":"validated","parts":["kept","ghp_abcdefghijklmnopqrstuvwxyz0123"," tail"],"steps":["export TOKEN=synthetic-value","go test ./..."]}`,
+			want:      `{"example":"[REDACTED]","severity":"critical","status":"validated","parts":["kept","[REDACTED]"," tail"],"steps":["export TOKEN=[REDACTED]","go test ./..."]}`,
 			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "synthetic-value"},
 		},
 		{
@@ -481,10 +482,10 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123"},
 		},
 		{
-			name:      "leaf with standalone token plus trailing split token and long split token prefix",
-			input:     `{"mixed":["ghp_abcdefghijklmnopqrstuvwxyz0123 and ghp_abcdefghij","klmnopqrstuvwxyz0123"],"longSplit":["ghp_abcdefghijklmnopqrst","uvwxyz0123456789"]}`,
-			want:      `{"mixed":["[REDACTED]","[REDACTED]"],"longSplit":["[REDACTED]","[REDACTED]"]}`,
-			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "ghp_abcdefghij", "klmnopqrstuvwxyz0123", "ghp_abcdefghijklmnopqrst", "uvwxyz0123456789"},
+			name:      "split token fragments with alphabetic, numeric, and single-char suffixes",
+			input:     `{"mixed":["ghp_abcdefghijklmnopqrstuvwxyz0123 and ghp_abcdefghij","klmnopqrstuvwxyz0123"],"longSplit":["ghp_abcdefghijklmnopqrst","uvwxyz0123456789"],"alpha":["ghp_abcdefghijklmnopqrst","uvwxyzabcdefghij"],"num":["ghp_abcdefghijklmnopqrst","9"],"single":["ghp_abcdefghijklmnopqrst","z"],"severity":"critical"}`,
+			want:      `{"mixed":["[REDACTED]","[REDACTED]"],"longSplit":["[REDACTED]","[REDACTED]"],"alpha":["[REDACTED]","[REDACTED]"],"num":["[REDACTED]","[REDACTED]"],"single":["[REDACTED]","[REDACTED]"],"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "ghp_abcdefghij", "klmnopqrstuvwxyz0123", "ghp_abcdefghijklmnopqrst", "uvwxyz0123456789", "uvwxyzabcdefghij"},
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",

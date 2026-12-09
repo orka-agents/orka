@@ -349,64 +349,14 @@ func markSplitTokensInGroup(leaves []string, start, end int, mask map[int]bool) 
 		if matchEnd <= offsets[first][1] {
 			continue
 		}
-		firstMatch := concat[matchStart:offsets[first][1]]
-		alreadyComplete := wellKnownTokenRe.MatchString(firstMatch) || jwtRe.MatchString(firstMatch)
-		last := first
-		for i := first + 1; i < len(offsets) && offsets[i][0] < matchEnd; i++ {
-			partEnd := min(offsets[i][1], matchEnd)
-			part := concat[offsets[i][0]:partEnd]
-			if alreadyComplete && !hasMixedTokenClasses(part) {
-				break
-			}
-			last = i
-			if !alreadyComplete {
-				prefix := concat[matchStart:partEnd]
-				alreadyComplete = wellKnownTokenRe.MatchString(prefix) || jwtRe.MatchString(prefix)
-			}
-		}
-		if last == first {
-			continue
-		}
 		if mask == nil {
 			mask = make(map[int]bool)
 		}
-		for i := first; i <= last; i++ {
+		for i := first; i < len(offsets) && offsets[i][0] < matchEnd; i++ {
 			mask[start+i] = true
 		}
 	}
 	return mask
-}
-
-func hasMixedTokenClasses(s string) bool {
-	var hasLower, hasUpper, hasDigit, hasSymbol bool
-	upperCount := 0
-	for i := range len(s) {
-		c := s[i]
-		switch {
-		case c >= 'a' && c <= 'z':
-			hasLower = true
-		case c >= 'A' && c <= 'Z':
-			hasUpper = true
-			upperCount++
-		case c >= '0' && c <= '9':
-			hasDigit = true
-		case c == '_' || c == '-' || c == '.':
-			hasSymbol = true
-		}
-	}
-	classes := 0
-	for _, present := range []bool{hasLower, hasUpper, hasDigit, hasSymbol} {
-		if present {
-			classes++
-		}
-	}
-	if classes < 2 {
-		return false
-	}
-	if classes == 2 && hasUpper && hasLower && upperCount == 1 && len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z' {
-		return false
-	}
-	return true
 }
 
 func isTokenWordByte(b byte) bool {
