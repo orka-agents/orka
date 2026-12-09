@@ -238,45 +238,115 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	mask := markExactSplitLeaves(leaves, exactValues)
 	joined := strings.Join(leaves, "\n")
 	joinedRedacted := redactText(joined)
+	var redactedLeaves []string
 	if joinedRedacted == joined {
-		return leaves, leaves, mask, nil
-	}
-	redactedLeaves := make([]string, len(leaves))
-	for i, leaf := range leaves {
-		redactedLeaves[i] = redactText(leaf)
-	}
-	if joinedRedacted == strings.Join(redactedLeaves, "\n") {
-		return leaves, redactedLeaves, mask, nil
+		redactedLeaves = leaves
+	} else {
+		redactedLeaves = make([]string, len(leaves))
+		for i, leaf := range leaves {
+			redactedLeaves[i] = redactText(leaf)
+		}
+		if joinedRedacted != strings.Join(redactedLeaves, "\n") {
+			if mask == nil {
+				mask = make(map[int]bool)
+			}
+			markGlobalPEMSpans(leaves, joined, mask)
+			for _, group := range arrayGroups {
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
+			}
+		}
 	}
 	if mask == nil {
 		mask = make(map[int]bool)
 	}
-	markGlobalPEMSpans(leaves, joined, mask)
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		groupLeaves := leaves[start:end]
-		groupRedactedLeaves := redactedLeaves[start:end]
-		groupJoined := joined
-		groupJoinedRedacted := joinedRedacted
-		if start != 0 || end != len(leaves) {
-			groupJoined = strings.Join(groupLeaves, "\n")
-			groupJoinedRedacted = redactText(groupJoined)
-		}
-		if groupJoinedRedacted == strings.Join(groupRedactedLeaves, "\n") {
-			continue
-		}
-		groupMask := make(map[int]bool)
-		markSplitMatches(groupLeaves, groupRedactedLeaves, groupMask, redactText, groupJoined, groupJoinedRedacted)
-		if len(groupMask) == 0 {
-			for i := range groupLeaves {
-				groupMask[i] = true
-			}
-		}
-		for i := range groupMask {
-			mask[start+i] = true
-		}
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask)
+	}
+	markGlobalSplitTokens(leaves, mask)
+	if len(mask) == 0 {
+		mask = nil
 	}
 	return leaves, redactedLeaves, mask, nil
+}
+
+func markGlobalSplitTokens(leaves []string, mask map[int]bool) {
+	concat := strings.Join(leaves, "")
+	spans := splitTokenRe.FindAllStringIndex(concat, -1)
+	if len(spans) == 0 {
+		return
+	}
+	offsets := make([][2]int, len(leaves))
+	cursor := 0
+	for i, leaf := range leaves {
+		offsets[i] = [2]int{cursor, cursor + len(leaf)}
+		cursor += len(leaf)
+	}
+	for _, span := range spans {
+		first := sort.Search(len(offsets), func(i int) bool {
+			return offsets[i][1] > span[0]
+		})
+		if first >= len(offsets) {
+			continue
+		}
+		matchStart := span[0]
+		matchEnd := span[1]
+		if matchStart > offsets[first][0] && isTokenWordByte(concat[matchStart-1]) {
+			continue
+		}
+		if matchEnd <= offsets[first][1] {
+			continue
+		}
+		for i := first; i < len(offsets) && offsets[i][0] < matchEnd; i++ {
+			mask[i] = true
+		}
+	}
+}
+
+func isTokenWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask map[int]bool) map[int]bool {
+	runStart := start
+	for i := start; i <= end; i++ {
+		if i < end && !mask[i] {
+			continue
+		}
+		if i-runStart >= 2 {
+			mask = markArrayGroupSplitMatches(leaves, redactedLeaves, runStart, i, "", redactText, mask, "", "")
+		}
+		runStart = i + 1
+	}
+	return mask
+}
+
+func markArrayGroupSplitMatches(leaves, redactedLeaves []string, start, end int, sep string, redactText func(string) string, mask map[int]bool, cachedJoined, cachedRedacted string) map[int]bool {
+	groupLeaves := leaves[start:end]
+	groupRedactedLeaves := redactedLeaves[start:end]
+	groupJoined := cachedJoined
+	groupJoinedRedacted := cachedRedacted
+	if groupJoined == "" || start != 0 || end != len(leaves) {
+		groupJoined = strings.Join(groupLeaves, sep)
+		groupJoinedRedacted = redactText(groupJoined)
+	}
+	if groupJoinedRedacted == strings.Join(groupRedactedLeaves, sep) {
+		return mask
+	}
+	if mask == nil {
+		mask = make(map[int]bool)
+	}
+	groupMask := make(map[int]bool)
+	markSplitMatches(groupLeaves, groupRedactedLeaves, sep, groupMask, redactText, groupJoined, groupJoinedRedacted)
+	if len(groupMask) == 0 {
+		for i := range groupLeaves {
+			groupMask[i] = true
+		}
+	}
+	for i := range groupMask {
+		mask[start+i] = true
+	}
+	return mask
 }
 
 func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
@@ -418,12 +488,12 @@ func markGlobalPEMSpans(leaves []string, joined string, mask map[int]bool) {
 	}
 }
 
-func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redactText func(string) string, joined, joinedRedacted string) {
+func markSplitMatches(leaves, redactedLeaves []string, sep string, mask map[int]bool, redactText func(string) string, joined, joinedRedacted string) {
 	offsets := make([][2]int, len(leaves))
 	cursor := 0
 	for i, leaf := range leaves {
 		offsets[i] = [2]int{cursor, cursor + len(leaf)}
-		cursor += len(leaf) + 1
+		cursor += len(leaf) + len(sep)
 	}
 	pemSpans := findPEMSpans(joined)
 	pemCursor := 0

@@ -451,6 +451,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			want:      `{"js_ret":"const password = ` + "`[REDACTED]`;" + `","js_esc":"const password = \"[REDACTED]\";"}`,
 			forbidden: []string{"synthetic-private-tail", "correct-horse-battery-staple"},
 		},
+		{
+			name:      "split well-known token and split cookie header across array elements",
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","violet-meadow-copper-kettle"],"obj":{"a":"ghp_1234567890","b":"abcdefghij1234567890","ok":" kept"}}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]"],"obj":{"a":"[REDACTED]","b":"[REDACTED]","ok":" kept"}}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "ghp_1234567890", "abcdefghij1234567890"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -508,8 +514,8 @@ func TestJSONDocumentSkipsPerLeafRedactionWhenJoinedClean(t *testing.T) {
 	if !ok || got != string(raw) {
 		t.Fatalf("JSONDocument() = %q, %t, want unchanged", got, ok)
 	}
-	if calls != 1 {
-		t.Fatalf("JSONDocument() invoked redactText %d times on clean array of %d leaves, want 1", calls, len(items))
+	if calls > 2 {
+		t.Fatalf("JSONDocument() invoked redactText %d times on clean array of %d leaves, want <= 2", calls, len(items))
 	}
 }
 
