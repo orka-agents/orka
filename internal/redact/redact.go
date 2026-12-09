@@ -14,7 +14,7 @@ const (
 	authParamEscapedValue   = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68                 = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName           = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	sensitiveAssignmentHead = `((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`
+	sensitiveAssignmentHead = `((?:\\?["']|:)?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`
 )
 
 var (
@@ -72,6 +72,11 @@ func redactSensitiveAssignments(s string) string {
 		matchStart := pos + loc[0]
 		valStart := pos + loc[1]
 		head := s[matchStart:valStart]
+		if isArrowFunctionHead(s, matchStart, valStart) {
+			out.WriteString(s[pos:valStart])
+			pos = valStart
+			continue
+		}
 		valLen := scanSensitiveAssignmentValue(s, valStart, head, &parity)
 		if valLen == 0 {
 			out.WriteString(s[pos:valStart])
@@ -94,8 +99,13 @@ func HasOpenSensitiveAssignment(s string) bool {
 		if loc == nil {
 			return false
 		}
+		matchStart := pos + loc[0]
 		valStart := pos + loc[1]
-		head := s[pos+loc[0] : valStart]
+		head := s[matchStart:valStart]
+		if isArrowFunctionHead(s, matchStart, valStart) {
+			pos = valStart
+			continue
+		}
 		rest := s[valStart:]
 		if hasOpenTemplateOrQuote(rest) {
 			return true
@@ -108,6 +118,27 @@ func HasOpenSensitiveAssignment(s string) bool {
 		pos = valStart + valLen
 	}
 	return false
+}
+
+func isArrowFunctionHead(s string, matchStart, valStart int) bool {
+	head := s[matchStart:valStart]
+	beforeArrow, _, ok := strings.Cut(head, "=>")
+	if !ok {
+		return false
+	}
+	keyPart := strings.TrimSpace(beforeArrow)
+	if keyPart == "" {
+		return true
+	}
+	for _, quote := range []string{`\"`, `\'`, `"`, `'`} {
+		if len(keyPart) >= 2*len(quote) && strings.HasPrefix(keyPart, quote) && strings.HasSuffix(keyPart, quote) {
+			return false
+		}
+	}
+	if keyPart[0] == ':' && (matchStart == 0 || !isJSIdentChar(s[matchStart-1])) {
+		return false
+	}
+	return true
 }
 
 func hasOpenTemplateOrQuote(rest string) bool {
@@ -485,7 +516,11 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 		return false
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
-	if len(locs) == 0 || locs[len(locs)-1][1] != len(beforeNextQuote) {
+	if len(locs) == 0 {
+		return false
+	}
+	last := locs[len(locs)-1]
+	if last[1] != len(beforeNextQuote) || isArrowFunctionHead(beforeNextQuote, last[0], last[1]) {
 		return false
 	}
 	if quote == '`' {

@@ -427,7 +427,7 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 			runStart = i + 1
 			continue
 		}
-		if redactedLeaves[i] == leaves[i] && matchesToEnd(leaves[i], sensitiveAssignmentHeadRe) {
+		if redactedLeaves[i] == leaves[i] && hasSensitiveAssignmentHeadAtEnd(leaves[i]) {
 			spanEnd := extendUnquotedAssignmentSpan(leaves, i, end, pemMask)
 			if spanEnd-i >= 2 {
 				flushRun(runStart, i)
@@ -454,7 +454,7 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 }
 
 func extendContinuationSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
-	if redactedLeaves[idx] == leaves[idx] && matchesToEnd(leaves[idx], sensitiveAssignmentHeadRe) {
+	if redactedLeaves[idx] == leaves[idx] && hasSensitiveAssignmentHeadAtEnd(leaves[idx]) {
 		return extendUnquotedAssignmentSpan(leaves, idx, end, pemMask)
 	}
 	if redactedLeaves[idx] != leaves[idx] {
@@ -567,9 +567,18 @@ func nextConcatScanIndex(leaves, redactedLeaves []string, spanEnd, end int) int 
 
 func hasTrailingOpenTail(leaf, redactedLeaf string) bool {
 	if redactedLeaf == leaf {
-		return matchesToEnd(leaf, sensitiveAssignmentHeadRe)
+		return hasSensitiveAssignmentHeadAtEnd(leaf)
 	}
 	return hasSplitTailHeader(leaf, redactedLeaf) || hasSplitTailURL(leaf, redactedLeaf) || hasSplitTailWordSecret(leaf)
+}
+
+func hasSensitiveAssignmentHeadAtEnd(text string) bool {
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(text, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	last := locs[len(locs)-1]
+	return last[1] == len(text) && !isArrowFunctionHead(text, last[0], last[1])
 }
 
 func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
