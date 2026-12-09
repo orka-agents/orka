@@ -23,6 +23,7 @@ var (
 	authorizationHeaderRe       = regexp.MustCompile(`(?i)\b(` + authorizationPrefix + `)` + authorizationScheme + `(?:` + authParamOpen + `(?:[ \t]*,[ \t]*` + authParamOpen + `)*|` + token68 + `)`)
 	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
 	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
+	openHeaderPrefixRe          = regexp.MustCompile(`(?i)\b(?:(?:proxy-)?authorization\s*:\s*(?:` + authorizationScheme + `)?|(?:txn-token|transaction-token|set-cookie|cookie)\s*:\s*)$`)
 	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)` + sensitiveAssignmentHead)
 	escapedQuotedValueRe        = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
 	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)

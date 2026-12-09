@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -260,7 +261,6 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 				mask = make(map[int]bool)
 			}
 			markGlobalPEMSpans(leaves, joined, mask)
-			markCrossObjectNewlineMatches(leaves, mask)
 			for _, group := range arrayGroups {
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, mask, joined, joinedRedacted)
 			}
@@ -274,23 +274,6 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 		mask = nil
 	}
 	return leaves, redactedLeaves, mask, nil
-}
-
-func markCrossObjectNewlineMatches(leaves []string, mask map[int]bool) {
-	for i := 0; i+1 < len(leaves); i++ {
-		if mask[i] || mask[i+1] {
-			continue
-		}
-		pair := leaves[i] + "\n" + leaves[i+1]
-		if naturalLanguageSecretRe.FindStringIndex(pair) == nil {
-			continue
-		}
-		if naturalLanguageSecretRe.ReplaceAllString(pair, `${1}`+redactedValue) !=
-			naturalLanguageSecretRe.ReplaceAllString(leaves[i], `${1}`+redactedValue)+"\n"+
-				naturalLanguageSecretRe.ReplaceAllString(leaves[i+1], `${1}`+redactedValue) {
-			mask[i+1] = true
-		}
-	}
 }
 
 func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask map[int]bool) map[int]bool {
@@ -309,8 +292,8 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 		}
 		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			openHeader := hasOpenHeaderSuffix(leaves[i])
-			openURL := hasOpenURLQuerySuffix(leaves[i])
+			openHeader := hasSplitTailHeader(leaves[i])
+			openURL := hasSplitTailURL(leaves[i])
 			if openHeader || openURL {
 				spanEnd := i + 1
 				for spanEnd < end && !mask[spanEnd] {
@@ -347,32 +330,43 @@ func hasURLDelimiter(leaf string) bool {
 	return strings.ContainsAny(leaf, " \t\r\n<>\"'`")
 }
 
-func hasOpenHeaderSuffix(leaf string) bool {
+func hasSplitTailHeader(leaf string) bool {
 	lastLine := leaf
 	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
 		lastLine = leaf[idx+1:]
 	}
-	trimmed := strings.TrimRight(lastLine, " \t")
-	if trimmed == "" {
+	if lastLine == "" {
 		return false
 	}
-	last := trimmed[len(trimmed)-1]
-	if last != '=' && last != ':' && last != ';' && last != ',' {
-		return false
+	if openHeaderPrefixRe.MatchString(lastLine) {
+		return true
 	}
-	return cookieHeaderRe.MatchString(lastLine) || authorizationHeaderRe.MatchString(lastLine)
+	return matchesToEnd(lastLine, cookieHeaderRe, authorizationHeaderRe, txnTokenHeaderRe)
 }
 
-func hasOpenURLQuerySuffix(leaf string) bool {
+func hasSplitTailURL(leaf string) bool {
 	if leaf == "" {
 		return false
 	}
 	switch leaf[len(leaf)-1] {
 	case '?', '&', '=', '#':
 		return true
-	default:
-		return false
 	}
+	lastLine := leaf
+	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
+		lastLine = leaf[idx+1:]
+	}
+	return matchesToEnd(lastLine, signedURLQueryRe)
+}
+
+func matchesToEnd(text string, patterns ...*regexp.Regexp) bool {
+	for _, re := range patterns {
+		locs := re.FindAllStringIndex(text, -1)
+		if len(locs) > 0 && locs[len(locs)-1][1] == len(text) {
+			return true
+		}
+	}
+	return false
 }
 
 func markSplitTokensInGroup(leaves []string, start, end int, mask map[int]bool) map[int]bool {

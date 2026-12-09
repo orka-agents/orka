@@ -453,9 +453,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup", "synthetic-second-credential"},
 		},
 		{
-			name:      "unrelated object field after dangling TOKEN= stays unredacted",
-			input:     `{"command":"TOKEN=","severity":"critical"}`,
-			want:      `{"command":"TOKEN=","severity":"critical"}`,
+			name:      "unrelated object field after dangling TOKEN= or prose note stays unredacted",
+			input:     `{"command":"TOKEN=","severity":"critical","note":"the token is ","status":"validated","description":"SQL injection"}`,
+			want:      `{"command":"TOKEN=","severity":"critical","note":"the token is ","status":"validated","description":"SQL injection"}`,
 			forbidden: nil,
 		},
 		{
@@ -466,9 +466,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split well-known token and split cookie header across array elements",
-			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"severity":"critical"}`,
-			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"severity":"critical"}`,
-			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle"},
+			input:     `{"parts":["kept","ghp_abcdefghij","klmnopqrstuvwxyz0123"," tail"],"headers":["Cookie: sessionid=","first","violet-meadow-copper-kettle"],"bearer":["Authorization: Bearer first-half","private-tail"],"cookieMid":["Cookie: sessionid=first-half","private-tail"],"urlMid":["https://example.test/a?sig=first-half","private-tail"],"severity":"critical"}`,
+			want:      `{"parts":["kept","[REDACTED]","[REDACTED]"," tail"],"headers":["[REDACTED]","[REDACTED]","[REDACTED]"],"bearer":["[REDACTED]","[REDACTED]"],"cookieMid":["[REDACTED]","[REDACTED]"],"urlMid":["[REDACTED]","[REDACTED]"],"severity":"critical"}`,
+			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123", "violet-meadow-copper-kettle", "first-half", "private-tail"},
 		},
 		{
 			name:      "complete token in object field preserves metadata while adjacent array continuation is redacted",
@@ -490,9 +490,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
-			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","prose":"the token is ","val":"synthetic-prose-secret","tokenUsage":[5,7]}`,
-			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","prose":"the token is ","val":"[REDACTED]","tokenUsage":[5,7]}`,
-			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value", "synthetic-prose-secret"},
+			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","tokenUsage":[5,7]}`,
+			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","tokenUsage":[5,7]}`,
+			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value"},
 		},
 	}
 	for _, tc := range cases {
