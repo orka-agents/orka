@@ -14,8 +14,6 @@ const (
 	jsonContainerProbeBytes = 256
 )
 
-var errJSONDocumentTooDeep = errors.New("JSON document nests too deeply to redact by value")
-
 func JSONDocument(document string, redactText func(string) string) (string, bool) {
 	return JSONDocumentWithExactValues(document, redactText, nil)
 }
@@ -79,7 +77,7 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 		return encodeJSONString(redacted)
 	case '{', '[':
 		if depth >= maxJSONDocumentDepth {
-			return nil, errJSONDocumentTooDeep
+			return []byte(`"` + redactedValue + `"`), nil
 		}
 		return s.redactContainer(raw, depth+1)
 	default:
@@ -104,9 +102,9 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 		return nil, err
 	}
 	object := raw[0] == '{'
-	var seenKeys map[string]struct{}
+	var seenKeys map[string]string
 	if object {
-		seenKeys = make(map[string]struct{})
+		seenKeys = make(map[string]string)
 	}
 	var out bytes.Buffer
 	out.Grow(len(raw))
@@ -153,22 +151,22 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]struct{}) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]string) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
 	}
 	redacted := redactText(value)
 	candidate := redacted
-	if _, taken := seen[candidate]; taken {
+	if prevOriginal, taken := seen[candidate]; taken && prevOriginal != value {
 		for n := 2; ; n++ {
 			candidate = fmt.Sprintf("%s (%d)", redacted, n)
-			if _, taken := seen[candidate]; !taken {
+			if existing, taken := seen[candidate]; !taken || existing == value {
 				break
 			}
 		}
 	}
-	seen[candidate] = struct{}{}
+	seen[candidate] = value
 	if candidate == value {
 		return raw, nil
 	}
@@ -315,7 +313,7 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
 		return nil
 	case '{', '[':
 		if depth >= maxJSONDocumentDepth {
-			return errJSONDocumentTooDeep
+			return nil
 		}
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()

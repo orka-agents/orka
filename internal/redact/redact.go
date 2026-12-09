@@ -242,7 +242,7 @@ func scanQuotedAssignmentValue(rest string) int {
 		if countPrecedingBackslashes(rest, i)%2 == 0 {
 			return i + 1
 		}
-		if isQuotedAssignmentBoundary(rest[i+1:]) {
+		if isQuotedAssignmentBoundary(rest[i+1:], quote) {
 			return i + 1
 		}
 		candidates = append(candidates, i)
@@ -280,7 +280,7 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 		return true
 	}
 	after := rest[idx+1:]
-	if isQuotedAssignmentBoundary(after) {
+	if isQuotedAssignmentBoundary(after, quote) {
 		return true
 	}
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
@@ -316,7 +316,7 @@ func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
 	return len(locs) > 0 && locs[len(locs)-1][1] == len(beforeNextQuote)
 }
 
-func isQuotedAssignmentBoundary(rest string) bool {
+func isQuotedAssignmentBoundary(rest string, quote byte) bool {
 	if rest == "" {
 		return true
 	}
@@ -327,7 +327,8 @@ func isQuotedAssignmentBoundary(rest string) bool {
 	if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
 		stripped := strings.TrimLeft(trimmed, "-")
 		if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
-			return true
+			afterHead := stripped[loc[1]:]
+			return len(afterHead) > 0 && afterHead[0] == quote
 		}
 	}
 	return false

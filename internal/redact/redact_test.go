@@ -194,6 +194,7 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
 		`--password="C:\keys\" --api-key="` + value + `"`:                                 `--password="[REDACTED]" --api-key="[REDACTED]"`,
+		`password = "prefix\" --token=x ` + value + `"`:                                   `password = "[REDACTED]"`,
 		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:                                 `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:                                `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:                        `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
@@ -391,6 +392,18 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			forbidden: []string{"secret1", "secret2"},
 		},
 		{
+			name:      "duplicate unredacted keys are preserved without renaming",
+			input:     `{"a":"kept","a":"last"}`,
+			want:      `{"a":"kept","a":"last"}`,
+			forbidden: nil,
+		},
+		{
+			name:      "escaped quote followed by CLI option stays redacted inside JSON command",
+			input:     `{"command":"password = \"prefix\\\" --token=x violet-meadow-copper-kettle\""}`,
+			want:      `{"command":"password = \"[REDACTED]\""}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
+		{
 			name:      "escaped-quoted assignment split across adjacent string leaves",
 			input:     `{"parts":["const token = \\\"first","violet-meadow-copper-kettle\\\"","tail"]}`,
 			want:      `{"parts":["[REDACTED]","[REDACTED]","tail"]}`,
@@ -423,9 +436,16 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 
 func TestJSONDocumentRejectsWhatItCannotRedactByValue(t *testing.T) {
 	deep := strings.Repeat("[", maxJSONDocumentDepth+1) + strings.Repeat("]", maxJSONDocumentDepth+1)
-	for _, input := range []string{"", "  ", `"password=x"`, "42", `Result: {"a":1}`, `{"a":1} trailing`, `{"a":`, `{"a":1}{"b":2}`, deep} {
+	for _, input := range []string{"", "  ", `"password=x"`, "42", `Result: {"a":1}`, `{"a":1} trailing`, `{"a":`, `{"a":1}{"b":2}`} {
 		if got, ok := JSONDocument(input, SensitiveText); ok || got != input {
 			t.Fatalf("JSONDocument(%q) = %q, %t, want the input rejected unchanged", input, got, ok)
+		}
+	}
+	deepSecret := strings.Repeat("[", maxJSONDocumentDepth) + `{"maxTokens":4096,"password":"secret"}` + strings.Repeat("]", maxJSONDocumentDepth)
+	for _, input := range []string{deep, deepSecret} {
+		got, ok := JSONDocument(input, SensitiveText)
+		if !ok || !json.Valid([]byte(got)) || strings.Contains(got, "secret") || !strings.Contains(got, redactedValue) {
+			t.Fatalf("JSONDocument(deep) = %q, %t, want valid redacted JSON", got, ok)
 		}
 	}
 	for _, input := range []string{`[]`, `{}`, " {\"a\":[1,{\"b\":null}]}\n", deep[1 : len(deep)-1]} {
