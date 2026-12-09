@@ -352,6 +352,17 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 		}
 		monitoredRepo := owner + "/" + repository
 		currentRepairJobID := "repair-" + repositoryMonitorShortHash(command.ID)
+		settled, err := r.Store.GetRepairJob(ctx, monitor.Namespace, currentRepairJobID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return true, 0, err
+		}
+		if err == nil && strings.TrimSpace(settled.Phase) != repositoryMonitorRepairPhaseQueued {
+			workStatus := repositoryMonitorWorkActionStatusFailed
+			if settled.Phase == repositoryMonitorRepairPhaseSucceeded {
+				workStatus = repositoryMonitorWorkActionStatusSucceeded
+			}
+			return true, 0, r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), workStatus, settled.Phase, settled.TaskName, settled.LastError)
+		}
 		var existingTask corev1alpha1.Task
 		if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorRepairTaskName(monitor, pr, command)}, &existingTask); apierrors.IsNotFound(err) {
 			reason, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
@@ -364,31 +375,33 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 		} else if err != nil {
 			return true, 0, err
 		}
-		reason, repairCountPR, repairCountHead, err := r.repositoryMonitorRepairPolicy(ctx, monitor, monitoredRepo, pr, currentRepairJobID, command.Intent)
+		preflight, repairCountPR, repairCountHead, err := r.repositoryMonitorRepairPreflight(ctx, monitor, monitoredRepo, pr, item, command, currentRepairJobID, command.Intent, time.Now())
 		if err != nil {
 			return true, 0, err
 		}
-		if reason != "" {
+		if !preflight.Allowed {
+			reason := firstNonEmptyString(preflight.Reason, preflight.FailureClass)
 			item.RepairState = repositoryMonitorRepairPhaseFailed
 			item.SkipReason = reason
-			if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, "repair_blocked", "", reason); err != nil {
+			if err := r.recordRepositoryMonitorWorkActionStateWithMetadata(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, "repair_blocked", "", reason, map[string]any{
+				repositoryMonitorEventFieldFailureClass:   preflight.FailureClass,
+				repositoryMonitorReviewTaskStateRetryable: preflight.Retryable,
+			}); err != nil {
 				return true, 0, err
 			}
 			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 				return true, 0, err
 			}
-			return true, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_blocked", fmt.Sprintf("Pull request #%d repair blocked: %s", pr.Number, reason), map[string]any{intentField: command.Intent, eventReasonField: reason})
-		}
-		settled, err := r.Store.GetRepairJob(ctx, monitor.Namespace, currentRepairJobID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return true, 0, err
-		}
-		if err == nil && strings.TrimSpace(settled.Phase) != repositoryMonitorRepairPhaseQueued {
-			workStatus := repositoryMonitorWorkActionStatusFailed
-			if settled.Phase == repositoryMonitorRepairPhaseSucceeded {
-				workStatus = repositoryMonitorWorkActionStatusSucceeded
+			eventMeta := map[string]any{
+				intentField:                               command.Intent,
+				eventReasonField:                          reason,
+				repositoryMonitorEventFieldFailureClass:   preflight.FailureClass,
+				repositoryMonitorReviewTaskStateRetryable: preflight.Retryable,
 			}
-			return true, 0, r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), workStatus, settled.Phase, settled.TaskName, settled.LastError)
+			if !preflight.NextRetryAt.IsZero() {
+				eventMeta["nextRetryAt"] = preflight.NextRetryAt.UTC().Format(time.RFC3339)
+			}
+			return true, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_blocked", fmt.Sprintf("Pull request #%d repair blocked [%s]: %s", pr.Number, preflight.FailureClass, reason), eventMeta)
 		}
 		created, ciInput, err := r.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, owner, repository, pr, item, repairCountPR+1, repairCountHead+1)
 		if err != nil {
@@ -1844,7 +1857,8 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			}
 		} else {
 			job.Phase = repositoryMonitorRepairPhaseFailed
-			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
+			classification := classifyRepositoryMonitorRepairTaskFailure(&task, fmt.Sprintf("task ended in phase %s", task.Status.Phase))
+			job.LastError = formatRepositoryMonitorRepairLastError(classification)
 		}
 		if reason := repositoryMonitorWorkspacePathRejectionReason(&task); reason != "" {
 			job.Phase = repositoryMonitorRepairPhaseFailed

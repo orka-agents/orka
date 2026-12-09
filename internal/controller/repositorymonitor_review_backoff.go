@@ -253,3 +253,117 @@ func repositoryMonitorReviewFailureReadiness(state repositoryMonitorReviewFailur
 		return "", "", false
 	}
 }
+
+type repositoryMonitorRepairFailureState struct {
+	ConsecutiveFailures int
+	MaxAttempts         int
+	LastFailureAt       time.Time
+	NextAttemptAt       time.Time
+	DeterministicClass  string
+	DeterministicReason string
+}
+
+func (s repositoryMonitorRepairFailureState) parked() bool {
+	return s.ConsecutiveFailures > 0 && s.ConsecutiveFailures >= s.MaxAttempts
+}
+
+func (s repositoryMonitorRepairFailureState) backingOff(now time.Time) bool {
+	return s.ConsecutiveFailures > 0 && !s.parked() && now.Before(s.NextAttemptAt)
+}
+
+func repositoryMonitorRepairMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
+	return repositoryMonitorRepairDefaultMaxRetryableFailures
+}
+
+func repositoryMonitorRepairFailedAttemptDelay(spec corev1alpha1.RepositoryMonitorSpec, failures int, seed string) time.Duration {
+	if failures < 1 {
+		return 0
+	}
+	base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+	if base <= 0 {
+		base = repositoryMonitorRepairDefaultBaseBackoff
+	}
+	if ceiling < base {
+		ceiling = repositoryMonitorRepairDefaultMaxBackoff
+	}
+	delay := base
+	for i := 1; i < failures && delay < ceiling; i++ {
+		if delay > ceiling/2 {
+			delay = ceiling
+			break
+		}
+		delay *= 2
+	}
+	delay = min(delay, ceiling)
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(seed))
+	jitter := time.Duration(hash.Sum64() % uint64(delay/repositoryMonitorFailedAttemptJitterDivisor+1))
+	if jitter > ceiling-delay {
+		return ceiling - jitter
+	}
+	return delay + jitter
+}
+
+func repositoryMonitorRepairFailureStateFromJobs(
+	spec corev1alpha1.RepositoryMonitorSpec,
+	jobs []store.RepairJob,
+	currentHeadSHA string,
+	currentJobID string,
+	resetAt time.Time,
+) repositoryMonitorRepairFailureState {
+	state := repositoryMonitorRepairFailureState{
+		MaxAttempts: repositoryMonitorRepairMaxFailedAttempts(spec),
+	}
+	currentHeadSHA = strings.TrimSpace(currentHeadSHA)
+	seed := ""
+	for i := range jobs {
+		job := &jobs[i]
+		if strings.TrimSpace(currentJobID) != "" && job.ID == currentJobID {
+			continue
+		}
+		if currentHeadSHA != "" && strings.TrimSpace(job.HeadSHA) != currentHeadSHA {
+			continue
+		}
+		ts := job.CreatedAt
+		if job.CompletedAt != nil && !job.CompletedAt.IsZero() {
+			ts = *job.CompletedAt
+		} else if !job.UpdatedAt.IsZero() {
+			ts = job.UpdatedAt
+		}
+		if !resetAt.IsZero() && !ts.After(resetAt) {
+			break
+		}
+		switch strings.TrimSpace(job.Phase) {
+		case repositoryMonitorRepairPhaseSucceeded:
+			return finalizeRepositoryMonitorRepairFailureState(spec, state, seed)
+		case repositoryMonitorRepairPhaseFailed:
+		default:
+			continue
+		}
+		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand {
+			continue
+		}
+		class := parseRepositoryMonitorRepairFailureClass(job.LastError)
+		if class != "" && !repositoryMonitorRepairFailureClassRetryable(class) {
+			state.DeterministicClass = class
+			state.DeterministicReason = job.LastError
+			return state
+		}
+		if state.ConsecutiveFailures == 0 {
+			state.LastFailureAt = ts
+			seed = job.ID
+		}
+		state.ConsecutiveFailures++
+		if state.ConsecutiveFailures >= state.MaxAttempts {
+			break
+		}
+	}
+	return finalizeRepositoryMonitorRepairFailureState(spec, state, seed)
+}
+
+func finalizeRepositoryMonitorRepairFailureState(spec corev1alpha1.RepositoryMonitorSpec, state repositoryMonitorRepairFailureState, seed string) repositoryMonitorRepairFailureState {
+	if state.ConsecutiveFailures > 0 && !state.LastFailureAt.IsZero() {
+		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorRepairFailedAttemptDelay(spec, state.ConsecutiveFailures, seed))
+	}
+	return state
+}

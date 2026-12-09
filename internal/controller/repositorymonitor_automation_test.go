@@ -141,6 +141,15 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if _, err := reconciler.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor); err != nil {
 		t.Fatal(err)
 	}
+	pastFailure := time.Now().Add(-5 * time.Minute)
+	jobs, _, err = monitorStore.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: "default", MonitorName: "pr-fix", PRNumber: 31, Limit: 10})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("ListRepairJobs(after fail) = %#v, err=%v", jobs, err)
+	}
+	jobs[0].CompletedAt = &pastFailure
+	if err := monitorStore.UpdateRepairJob(ctx, &jobs[0]); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, _, err := reconciler.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "retry-inventory", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31"}, "orka-agents", "orka"); err != nil {
 		t.Fatal(err)
 	}
