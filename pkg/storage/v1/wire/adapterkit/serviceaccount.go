@@ -394,9 +394,9 @@ type tokenReviewSpec struct {
 }
 
 type tokenReviewResponse struct {
-	APIVersion string            `json:"apiVersion"`
-	Kind       string            `json:"kind"`
-	Status     tokenReviewStatus `json:"status"`
+	APIVersion string             `json:"apiVersion"`
+	Kind       string             `json:"kind"`
+	Status     *tokenReviewStatus `json:"status"`
 }
 
 type tokenReviewStatus struct {
@@ -480,7 +480,10 @@ func (r *tokenReviewer) send(token string) (*tokenReviewStatus, error) {
 	if decoded.APIVersion != tokenReviewAPIVersion || decoded.Kind != tokenReviewKind {
 		return nil, errors.New("the review response is not a TokenReview")
 	}
-	return &decoded.Status, nil
+	if decoded.Status == nil {
+		return nil, errors.New("the review response has no status")
+	}
+	return decoded.Status, nil
 }
 
 func transportCause(err error) error {
