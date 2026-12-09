@@ -505,6 +505,18 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","budget_tokens":2048,"api_key_tokens":"[REDACTED]","reset_tokens":"[REDACTED]","tokenUsage":[5,7]}`,
 			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value", "987654321", "123456"},
 		},
+		{
+			name:      "PEM marker in object key masks payload through END marker while preserving trailing fields",
+			input:     `{"-----BEGIN RSA PRIVATE KEY-----":"` + body + `","footer":"-----END RSA PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
+		},
+		{
+			name:      "PEM marker in object key with single value masks payload",
+			input:     `{"-----BEGIN RSA PRIVATE KEY-----":"` + body + `"}`,
+			want:      `{"[REDACTED]":"[REDACTED]"}`,
+			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
