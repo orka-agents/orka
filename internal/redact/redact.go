@@ -651,7 +651,7 @@ func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
 		return true
 	}
 	switch trimmed[0] {
-	case ';', ',', ')', ']', '}', '+', '|', '&', '?', ':', '=', '!', '#', '\r', '\n':
+	case ';', ',', ')', ']', '}', '+', '|', '&', '?', ':', '=', '!', '#', '.', '\r', '\n':
 		return true
 	default:
 		return false

@@ -166,6 +166,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password = "prefix\"; ` + value + `; token="`:                                              `password = "[REDACTED]"`,
 		`const password = "prefix\"; ` + value + `-token=";`:                                        `const password = "[REDACTED]";`,
 		`const password = "prefix\"; ` + value + `; token="; const note = "a\"b";`:                  `const password = "[REDACTED]"; const note = "a\"b";`,
+		`const password = "prefix\"; ` + value + `; token=".split('"');`:                            `const password = "[REDACTED]".split('"');`,
 		`password = "prefix\" --token="`:                                                            `password = "[REDACTED]"`,
 		`password = "prefix\",` + value + `"`:                                                       `password = "[REDACTED]"`,
 		`password = 'prefix\',` + value + `'`:                                                       `password = '[REDACTED]'`,
@@ -590,9 +591,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split assignment across already-masked or independently redacted boundary leaf",
-			input:     `{"masked":["PASSWORD","=first","private-tail"," done"],"inline":["pass","word = \"prefix ghp_abcdefghijklmnopqrstuvwxyz0123 ","private-tail\""," done"],"openQuoted":["password = \"prefix ","private-tail\""," done"],"closed":["pass","word = \"ghp_abcdefghijklmnopqrstuvwxyz0123\"","unrelated"]}`,
-			want:      `{"masked":["PASSWORD","[REDACTED]","[REDACTED]"," done"],"inline":["pass","[REDACTED]","[REDACTED]"," done"],"openQuoted":["[REDACTED]","[REDACTED]"," done"],"closed":["pass","word = \"[REDACTED]\"","unrelated"]}`,
-			forbidden: []string{"first", "private-tail", "ghp_abcdefghijklmnopqrstuvwxyz0123"},
+			input:     `{"masked":["PASSWORD","=first","private-tail"," done"],"inline":["pass","word = \"prefix ghp_abcdefghijklmnopqrstuvwxyz0123 ","private-tail\""," done"],"openQuoted":["password = \"prefix ","private-tail\""," done"],"escapedLeaf":["password=\"prefix\\","\"inside ","synthetic-private-tail\""],"splitDot":"const password = \"prefix\\\"; violet-meadow-copper-kettle; token=\".split('\"');","closed":["pass","word = \"ghp_abcdefghijklmnopqrstuvwxyz0123\"","unrelated"]}`,
+			want:      `{"masked":["PASSWORD","[REDACTED]","[REDACTED]"," done"],"inline":["pass","[REDACTED]","[REDACTED]"," done"],"openQuoted":["[REDACTED]","[REDACTED]"," done"],"escapedLeaf":["[REDACTED]","[REDACTED]","[REDACTED]"],"splitDot":"const password = \"[REDACTED]\".split('\"');","closed":["pass","word = \"[REDACTED]\"","unrelated"]}`,
+			forbidden: []string{"first", "private-tail", "synthetic-private-tail", "violet-meadow-copper-kettle", "ghp_abcdefghijklmnopqrstuvwxyz0123"},
 		},
 		{
 			name:      "short PEM body key paired directly with END value is masked",

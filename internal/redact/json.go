@@ -598,8 +598,10 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 	if openWord {
 		if quote := openQuoteInSensitiveAssignmentTail(prefix); quote != 0 {
 			state.quote = quote
-		}
-		if hasTrailingOddBackslashes(leaves[idx]) {
+			if quote != '\'' && hasTrailingOddBackslashes(leaves[idx]) {
+				state.escape = openWordEscapeBackslash
+			}
+		} else if hasTrailingOddBackslashes(leaves[idx]) {
 			state.escape = openWordEscapeBackslash
 		}
 	}
@@ -771,8 +773,10 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	if openWord {
 		if quote := openQuoteInSensitiveAssignmentTail(leaves[idx]); quote != 0 {
 			state.quote = quote
-		}
-		if hasTrailingOddBackslashes(leaves[idx]) {
+			if quote != '\'' && hasTrailingOddBackslashes(leaves[idx]) {
+				state.escape = openWordEscapeBackslash
+			}
+		} else if hasTrailingOddBackslashes(leaves[idx]) {
 			state.escape = openWordEscapeBackslash
 		}
 	}
