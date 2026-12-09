@@ -180,6 +180,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `${/[}`]/.source}" + value + "`;":                                         "const password = `[REDACTED]`;",
 		"const password = `${(() => { return /[}`]/.source; })()}" + value + "`;":                   "const password = `[REDACTED]`;",
 		"const password = `${(() => { if (true) /[}}`]/.test('x'); return ''; })()}" + value + "`;": "const password = `[REDACTED]`;",
+		"const password = `${(()=>{if(true){}/[}}`]/.test(x);return(1)})()}" + value + "`;":         "const password = `[REDACTED]`;",
 		"const password = `prefix${fn(\"}`" + value:                                                 "const password = [REDACTED]",
 		"const password = `prefix${fn(\"`" + value:                                                  "const password = [REDACTED]",
 		"const password = `${/*}`*/1}" + value + "`;":                                               "const password = `[REDACTED]`;",

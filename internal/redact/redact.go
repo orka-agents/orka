@@ -465,7 +465,7 @@ func canStartJSRegex(before string) bool {
 	}
 	last := trimmed[len(trimmed)-1]
 	switch last {
-	case '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
+	case '(', '[', '{', '}', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
 		return true
 	case ')':
 		return isControlStatementHeaderParen(trimmed)
