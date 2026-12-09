@@ -177,7 +177,8 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 
 func isJSONNonSecretKey(key string, value []byte) bool {
 	normalized := strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(strings.ToLower(key))
-	if normalized == "tokenizer" || strings.HasSuffix(normalized, "tokenizer") {
+	switch normalized {
+	case "tokenizer", "tokenizername", "tokenizermodel", "tokenizerencoding", "tokenizerid":
 		return true
 	}
 	if len(value) == 0 {
@@ -312,9 +313,7 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 		afterPEM = afterPEMBuf.String()
 		afterPEMRedacted = redactText(afterPEM)
 	}
-	var expectedBuf strings.Builder
-	expectedOffsets := make([][2]int, len(leaves))
-	afterCursor := 0
+	afterOffsets := make([][2]int, len(leaves))
 	spanIdx := 0
 	delta := 0
 	for i, bounds := range offsets {
@@ -325,27 +324,22 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 			delta += len(redactedValue) - (pemSpans[spanIdx][1] - pemSpans[spanIdx][0])
 			spanIdx++
 		}
-		afterStart := bounds[0] + delta
-		afterEnd := bounds[1] + delta
-		expectedBuf.WriteString(afterPEM[afterCursor:afterStart])
-		expStart := expectedBuf.Len()
-		expectedBuf.WriteString(redactedLeaves[i])
-		expectedOffsets[i] = [2]int{expStart, expectedBuf.Len()}
-		afterCursor = afterEnd
+		afterOffsets[i] = [2]int{bounds[0] + delta, bounds[1] + delta}
 	}
-	expectedBuf.WriteString(afterPEM[afterCursor:])
-	afterPEMExpected := expectedBuf.String()
-	if afterPEMRedacted == afterPEMExpected {
+	if afterPEMRedacted == afterPEM {
 		return
 	}
-	markJoinedDiffLeaves(expectedOffsets, mask, afterPEMExpected, afterPEMRedacted)
+	markDisjointDiffSpans(leaves, redactedLeaves, afterOffsets, mask, afterPEM, afterPEMRedacted)
 }
 
-func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRedacted string) {
-	markDisjointDiffSpans(offsets, mask, joined, joinedRedacted)
+type leafDiff struct {
+	start       int
+	end         int
+	replacement string
 }
 
-func markDisjointDiffSpans(offsets [][2]int, mask map[int]bool, expected, actual string) {
+func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, mask map[int]bool, expected, actual string) {
+	leafDiffs := make(map[int][]leafDiff)
 	expPos := 0
 	actPos := 0
 	for expPos < len(expected) || actPos < len(actual) {
@@ -357,18 +351,97 @@ func markDisjointDiffSpans(offsets [][2]int, mask map[int]bool, expected, actual
 			break
 		}
 		diffStart := expPos
+		actStart := actPos
 		if strings.HasPrefix(actual[actPos:], redactedValue) {
 			actAfter := actPos + len(redactedValue)
 			if nextExp, ok := resyncAfterRedaction(expected, expPos, actual, actAfter); ok {
-				markDiffRange(offsets, mask, expected, diffStart, nextExp)
+				recordDiffSpan(offsets, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
 				expPos = nextExp
 				actPos = actAfter
 				continue
 			}
 		}
-		markSingleDiffSpan(offsets, mask, expected, expPos, actual, actPos)
+		if actPos > 0 && strings.HasPrefix(actual[actPos-1:], redactedValue) {
+			if diffStart > 0 {
+				diffStart--
+				actStart--
+			}
+			actAfter := actStart + len(redactedValue)
+			if nextExp, ok := resyncAfterRedaction(expected, diffStart, actual, actAfter); ok {
+				recordDiffSpan(offsets, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
+				expPos = nextExp
+				actPos = actAfter
+				continue
+			}
+		}
+		suffix := 0
+		for suffix < len(expected)-expPos && suffix < len(actual)-actPos &&
+			expected[len(expected)-1-suffix] == actual[len(actual)-1-suffix] {
+			suffix++
+		}
+		recordDiffSpan(offsets, mask, leafDiffs, expected, expPos, len(expected)-suffix, actual[actPos:len(actual)-suffix])
+		break
+	}
+	for i, diffs := range leafDiffs {
+		if mask[i] {
+			continue
+		}
+		if applyLeafDiffs(leaves[i], diffs) != redactedLeaves[i] {
+			mask[i] = true
+		}
+	}
+}
+
+func recordDiffSpan(offsets [][2]int, mask map[int]bool, leafDiffs map[int][]leafDiff, expected string, start, end int, replacement string) {
+	spanStart, spanEnd := start, end
+	if spanEnd <= spanStart {
+		if spanStart > 0 {
+			spanStart--
+		}
+		spanEnd = min(spanStart+2, len(expected))
+	}
+	matched := -1
+	for i, bounds := range offsets {
+		if mask[i] {
+			continue
+		}
+		if bounds[1] > spanStart && bounds[0] < spanEnd {
+			if matched >= 0 {
+				mask[matched] = true
+				mask[i] = true
+				continue
+			}
+			matched = i
+		}
+	}
+	if matched < 0 || mask[matched] {
 		return
 	}
+	bounds := offsets[matched]
+	if start < bounds[0] || end > bounds[1] {
+		mask[matched] = true
+		return
+	}
+	leafDiffs[matched] = append(leafDiffs[matched], leafDiff{
+		start:       start - bounds[0],
+		end:         end - bounds[0],
+		replacement: replacement,
+	})
+}
+
+func applyLeafDiffs(leaf string, diffs []leafDiff) string {
+	var out strings.Builder
+	pos := 0
+	for _, d := range diffs {
+		if d.start < pos || d.end < d.start || d.end > len(leaf) {
+			return ""
+		}
+		out.WriteString(leaf[pos:d.start])
+		out.WriteString(d.replacement)
+		pos = d.end
+	}
+	out.WriteString(leaf[pos:])
+	return out.String()
 }
 
 func resyncAfterRedaction(expected string, expPos int, actual string, actAfter int) (int, bool) {
@@ -385,42 +458,20 @@ func resyncAfterRedaction(expected string, expPos int, actual string, actAfter i
 	if anchor == "" {
 		return 0, false
 	}
-	if idx := strings.Index(expected[expPos:], anchor); idx >= 0 {
-		return expPos + idx, true
+	idx := strings.Index(expected[expPos:], anchor)
+	if idx < 0 {
+		return 0, false
 	}
-	return 0, false
-}
-
-func markSingleDiffSpan(offsets [][2]int, mask map[int]bool, expected string, expPos int, actual string, actPos int) {
-	suffix := 0
-	for suffix < len(expected)-expPos && suffix < len(actual)-actPos &&
-		expected[len(expected)-1-suffix] == actual[len(actual)-1-suffix] {
-		suffix++
+	if nextMarker >= 0 && strings.Contains(expected[expPos+idx+1:], anchor) {
+		return 0, false
 	}
-	markDiffRange(offsets, mask, expected, expPos, len(expected)-suffix)
-}
-
-func markDiffRange(offsets [][2]int, mask map[int]bool, expected string, start, end int) {
-	if end > start {
-		markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
-		return
-	}
-	if start > 0 {
-		start--
-	}
-	end = min(start+2, len(expected))
-	markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
-}
-
-func markUnmaskedLeavesOverlappingSpan(offsets [][2]int, start, end int, mask map[int]bool) {
-	for i, bounds := range offsets {
-		if mask[i] {
-			continue
+	if nextMarker < 0 {
+		if strings.HasSuffix(expected[expPos:], anchor) {
+			return len(expected) - len(anchor), true
 		}
-		if bounds[1] > start && bounds[0] < end {
-			mask[i] = true
-		}
+		return 0, false
 	}
+	return expPos + idx, true
 }
 
 func markLeavesOverlappingSpan(offsets [][2]int, start, end int, mask map[int]bool) {

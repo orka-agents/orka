@@ -234,7 +234,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 
 func TestJSONDocumentRedactsByValue(t *testing.T) {
 	value := "correct-horse-battery-staple"
-	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"tokenizer\": \"cl100k_base\",\n  \"tokenUsage\": {\"input_tokens\": 5, \"output_tokens\": 7},\n  \"pass\\u0077ord\": \"" + value + "\",\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
+	input := "{\n  \"kind\": \"result\",\n  \"count\": 4096,\n  \"maxTokens\": 4096,\n  \"tokenizer\": \"cl100k_base\",\n  \"api_key_tokenizer\": \"" + value + "\",\n  \"tokenUsage\": {\"input_tokens\": 5, \"output_tokens\": 7},\n  \"pass\\u0077ord\": \"" + value + "\",\n  \"password\": \"" + value + "\",\n  \"my password\": \"" + value + "\",\n" +
 		"  \"pin_secret\": 12345678,\n  \"Authorization\": \"Bearer " + value + "\",\n  \"proxy-authorization\": [\"Basic " + value + "\"],\n" +
 		"  \"secrets\": {\"a\": \"" + value + "\"},\n  \"quoted\": {\"password\": \"ab\\\"" + value + "\"},\n" +
 		"  \"note\": \"the token is " + value + "\",\n" +
@@ -254,7 +254,7 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &decoded); err != nil {
 		t.Fatalf("JSONDocument() = %s, want valid JSON: %v", got, err)
 	}
-	for _, key := range []string{"password", "my password", "pin_secret", "Authorization", "proxy-authorization", "secrets"} {
+	for _, key := range []string{"password", "my password", "pin_secret", "Authorization", "proxy-authorization", "secrets", "api_key_tokenizer"} {
 		if decoded[key] != redactedValue {
 			t.Fatalf("JSONDocument() %q = %#v, want %q", key, decoded[key], redactedValue)
 		}
@@ -359,6 +359,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"go":"password = ` + "`C:\\\\keys\\\\`; api_key = `violet-meadow-copper-kettle`" + `","go_const":"const password = ` + "`C:\\\\keys\\\\`; const apiKey = `violet-meadow-copper-kettle`" + `","sh_mid":"PASSWORD='C:\\keys\\'; echo ready; API_KEY='violet-meadow-copper-kettle'","sh":"PASSWORD=first\\\nprivate-tail done"}`,
 			want:      `{"go":"password = ` + "`[REDACTED]`; api_key = `[REDACTED]`" + `","go_const":"const password = ` + "`[REDACTED]`; const apiKey = `[REDACTED]`" + `","sh_mid":"PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'","sh":"PASSWORD=[REDACTED] done"}`,
 			forbidden: []string{"violet-meadow-copper-kettle", "private-tail"},
+		},
+		{
+			name:      "repeated leaf value after split quoted credential",
+			input:     `["password = \"prefix\\\"","violet-meadow-copper-kettle","suffix\"","violet-meadow-copper-kettle","tail"]`,
+			want:      `["[REDACTED]","[REDACTED]","[REDACTED]","violet-meadow-copper-kettle","tail"]`,
+			forbidden: nil,
 		},
 	}
 	for _, tc := range cases {
