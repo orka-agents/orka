@@ -704,14 +704,23 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 }
 
 func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) bool {
-	if pos+1 >= len(s) || looksLikeOuterClosingQuote(s[pos+1:]) {
+	if pos+1 >= len(s) {
 		return false
 	}
 	p.advanceTo(s, pos)
 	if quote == '"' {
-		return p.remDouble >= 2 && p.remDouble%2 == 0
+		if p.remDouble < 2 || p.remDouble%2 != 0 {
+			return false
+		}
+	} else {
+		if p.remSingle < 2 || p.remSingle%2 != 0 {
+			return false
+		}
 	}
-	return p.remSingle >= 2 && p.remSingle%2 == 0
+	if looksLikeOuterClosingQuote(s, pos, quote) {
+		return false
+	}
+	return true
 }
 
 func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity) bool {
@@ -721,17 +730,33 @@ func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity
 	return parity.canStartAdjacentQuote(s, pos, s[pos])
 }
 
-func looksLikeOuterClosingQuote(after string) bool {
-	trimmed := strings.TrimLeft(after, " \t")
-	if trimmed == "" {
-		return true
+func looksLikeOuterClosingQuote(s string, pos int, quote byte) bool {
+	if quote == '"' && hasUnescapedOuterQuoteBefore(s, pos, quote) {
+		trimmed := strings.TrimLeft(s[pos+1:], " \t")
+		if trimmed == "" {
+			return true
+		}
+		switch trimmed[0] {
+		case ',', ';', ')', ']', '}', ':', '\r', '\n':
+			return true
+		}
 	}
-	switch trimmed[0] {
-	case ',', ';', ')', ']', '}', ':', '\r', '\n':
-		return true
-	default:
-		return false
+	return false
+}
+
+func hasUnescapedOuterQuoteBefore(s string, pos int, quote byte) bool {
+	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	count := 0
+	for i := lineStart; i < pos; i++ {
+		if quote == '"' && s[i] == '\\' && i+1 < pos && (s[i+1] == '\\' || s[i+1] == '"') {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			count++
+		}
 	}
+	return count%2 == 1
 }
 
 func continuesUnquotedAfterEscapedQuote(after string) bool {

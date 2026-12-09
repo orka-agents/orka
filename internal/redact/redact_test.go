@@ -204,6 +204,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`PASSWORD=prefix"secret suffix" done`:                                               `PASSWORD=[REDACTED] done`,
 		`PASSWORD=prefix'secret suffix' done`:                                               `PASSWORD=[REDACTED] done`,
 		`PASSWORD="prefix"'secret suffix'tail done`:                                         `PASSWORD=[REDACTED] done`,
+		`PASSWORD=prefix";private-tail" done`:                                               `PASSWORD=[REDACTED] done`,
+		`PASSWORD="prefix"';private-tail' done`:                                             `PASSWORD=[REDACTED] done`,
 		`PASSWORD=pre'one' TOKEN=abc\\"two words"`:                                          `PASSWORD=[REDACTED] TOKEN=[REDACTED]`,
 		`const password = "prefix\"; private-fragment; token="; // comment "`:               `const password = "[REDACTED]"; // comment "`,
 		`const password = "prefix\"; synthetic-private-tail; token="; const note = 'a"b';`:  `const password = "[REDACTED]"; const note = 'a"b';`,
@@ -521,6 +523,24 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"-----BEGIN RSA PRIVATE KEY-----":"` + body + `"}`,
 			want:      `{"[REDACTED]":"[REDACTED]"}`,
 			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
+		},
+		{
+			name:      "PEM body stored as object key is masked through END key",
+			input:     `{"-----BEGIN PRIVATE KEY-----":"","` + body + `":"","-----END PRIVATE KEY-----":"","after":"kept"}`,
+			want:      `{"[REDACTED]":"","[REDACTED] (2)":"","[REDACTED] (3)":"","after":"kept"}`,
+			forbidden: []string{body, "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+		},
+		{
+			name:      "PEM BEGIN in value and body in subsequent object key are masked",
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","` + body + `":"","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{body, "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+		},
+		{
+			name:      "PEM body key with non-empty value is also masked",
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","` + body + `":"second-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{body, "second-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 	}
 	for _, tc := range cases {

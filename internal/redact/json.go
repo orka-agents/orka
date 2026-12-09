@@ -46,7 +46,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
+	leaves, redactedLeaves, splitMask, splitKeyMask, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
 	if err != nil {
 		return document, false
 	}
@@ -56,6 +56,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		leaves:         leaves,
 		redactedLeaves: redactedLeaves,
 		splitMask:      splitMask,
+		splitKeyMask:   splitKeyMask,
 	}
 	redacted, err := state.redactValue(rawBytes, 0)
 	if err != nil {
@@ -71,7 +72,9 @@ type jsonRedactionState struct {
 	leaves         []string
 	redactedLeaves []string
 	splitMask      map[int]bool
+	splitKeyMask   map[int]bool
 	leafIndex      int
+	keyIndex       int
 }
 
 func containsAnyExactValue(raw []byte, exactValues []string) bool {
@@ -178,7 +181,9 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 				return nil, errors.New("JSON object key has no opening quote")
 			}
 			key = raw[previous+offset : end]
-			redactedKey, err := redactJSONObjectKey(key, s.redactText, s.exactValues, seenKeys, emittedByOriginal, nextSuffix)
+			keyIdx := s.keyIndex
+			s.keyIndex++
+			redactedKey, err := redactJSONObjectKey(key, s.redactText, s.exactValues, s.splitKeyMask[keyIdx], seenKeys, emittedByOriginal, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -207,42 +212,49 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues []string, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues []string, forceRedact bool, seen, emittedByOriginal map[string]string, nextSuffix map[string]int) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
 	}
-	if emitted, ok := emittedByOriginal[value]; ok {
-		if emitted == value && !containsAnyExactValue(raw, exactValues) {
-			return raw, nil
-		}
-		return encodeJSONString(emitted)
-	}
-	redacted := redactText(value)
-	if len(exactValues) > 0 {
-		encodedCheck := raw
-		if redacted != value {
-			if encoded, err := encodeJSONString(redacted); err == nil {
-				encodedCheck = encoded
+	if !forceRedact {
+		if emitted, ok := emittedByOriginal[value]; ok {
+			if emitted == value && !containsAnyExactValue(raw, exactValues) {
+				return raw, nil
 			}
+			return encodeJSONString(emitted)
 		}
-		if containsAnyExactValue(encodedCheck, exactValues) {
-			redacted = redactedValue
+	}
+	redacted := redactedValue
+	if !forceRedact {
+		redacted = redactText(value)
+		if len(exactValues) > 0 {
+			encodedCheck := raw
+			if redacted != value {
+				if encoded, err := encodeJSONString(redacted); err == nil {
+					encodedCheck = encoded
+				}
+			}
+			if containsAnyExactValue(encodedCheck, exactValues) {
+				redacted = redactedValue
+			}
 		}
 	}
 	candidate := redacted
-	if prevOriginal, taken := seen[candidate]; taken && prevOriginal != value {
+	if prevOriginal, taken := seen[candidate]; taken && (forceRedact || prevOriginal != value) {
 		n := max(nextSuffix[redacted], 2)
 		for ; ; n++ {
 			candidate = fmt.Sprintf("%s (%d)", redacted, n)
-			if existing, taken := seen[candidate]; !taken || existing == value {
+			if existing, taken := seen[candidate]; !taken || (!forceRedact && existing == value) {
 				nextSuffix[redacted] = n + 1
 				break
 			}
 		}
 	}
 	seen[candidate] = value
-	emittedByOriginal[value] = candidate
+	if !forceRedact {
+		emittedByOriginal[value] = candidate
+	}
 	if candidate == value {
 		return raw, nil
 	}
@@ -322,31 +334,32 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	return false
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, error) {
 	var leaves []string
 	var arrayGroups [][2]int
 	var tokens []jsonStringToken
 	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups, &tokens); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	if len(leaves) == 0 {
-		return leaves, nil, nil, nil
+	if len(leaves) == 0 && len(tokens) == 0 {
+		return leaves, nil, nil, nil, nil
 	}
 	var mask map[int]bool
 	var pemMask map[int]bool
 	var nonExactMask map[int]bool
-	if keyPEMMask := markGlobalPEMSpansFromTokens(tokens); len(keyPEMMask) > 0 {
-		mask = make(map[int]bool, len(keyPEMMask))
-		pemMask = make(map[int]bool, len(keyPEMMask))
-		nonExactMask = make(map[int]bool, len(keyPEMMask))
-		for idx := range keyPEMMask {
+	keyPEMLeaves, splitKeyMask := markGlobalPEMSpansFromTokens(tokens)
+	if len(keyPEMLeaves) > 0 {
+		mask = make(map[int]bool, len(keyPEMLeaves))
+		pemMask = make(map[int]bool, len(keyPEMLeaves))
+		nonExactMask = make(map[int]bool, len(keyPEMLeaves))
+		for idx := range keyPEMLeaves {
 			mask[idx] = true
 			pemMask[idx] = true
 			nonExactMask[idx] = true
 		}
 	}
 	if len(leaves) < 2 {
-		return leaves, nil, mask, nil
+		return leaves, nil, mask, splitKeyMask, nil
 	}
 	exactMask := markExactSplitLeaves(leaves, exactValues)
 	if len(exactMask) > 0 {
@@ -402,7 +415,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if len(mask) == 0 {
 		mask = nil
 	}
-	return leaves, redactedLeaves, mask, nil
+	return leaves, redactedLeaves, mask, splitKeyMask, nil
 }
 
 func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask, pemMask, nonExactMask map[int]bool) map[int]bool {
@@ -807,9 +820,15 @@ func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
 type jsonStringToken struct {
 	text    string
 	leafIdx int
+	keyIdx  int
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken) error {
+	keyIdx := 0
+	return collectJSONStringLeavesWithKeys(raw, depth, leaves, arrayGroups, tokens, &keyIdx)
+}
+
+func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken, keyIdx *int) error {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -821,7 +840,7 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroup
 		}
 		leafIdx := len(*leaves)
 		*leaves = append(*leaves, value)
-		*tokens = append(*tokens, jsonStringToken{text: value, leafIdx: leafIdx})
+		*tokens = append(*tokens, jsonStringToken{text: value, leafIdx: leafIdx, keyIdx: -1})
 		return nil
 	case '{', '[':
 		if depth >= maxJSONDocumentDepth {
@@ -847,7 +866,9 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroup
 					return err
 				}
 				if key, ok := tok.(string); ok {
-					*tokens = append(*tokens, jsonStringToken{text: key, leafIdx: -1})
+					idx := *keyIdx
+					*keyIdx++
+					*tokens = append(*tokens, jsonStringToken{text: key, leafIdx: -1, keyIdx: idx})
 				}
 			}
 			var value json.RawMessage
@@ -863,7 +884,7 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroup
 					flushRun()
 				}
 			}
-			if err := collectJSONStringLeaves(value, depth+1, leaves, arrayGroups, tokens); err != nil {
+			if err := collectJSONStringLeavesWithKeys(value, depth+1, leaves, arrayGroups, tokens, keyIdx); err != nil {
 				return err
 			}
 		}
@@ -876,16 +897,16 @@ func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroup
 	}
 }
 
-func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) map[int]bool {
-	hasPEMKey := false
+func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[int]bool) {
+	hasPEM := false
 	for _, tok := range tokens {
-		if tok.leafIdx < 0 && strings.Contains(tok.text, "PRIVATE KEY") {
-			hasPEMKey = true
+		if strings.Contains(tok.text, "PRIVATE KEY") {
+			hasPEM = true
 			break
 		}
 	}
-	if !hasPEMKey {
-		return nil
+	if !hasPEM {
+		return nil, nil
 	}
 	var joined strings.Builder
 	offsets := make([][2]int, len(tokens))
@@ -899,9 +920,10 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) map[int]bool {
 	}
 	pemSpans := findPEMSpans(joined.String())
 	if len(pemSpans) == 0 {
-		return nil
+		return nil, nil
 	}
-	var mask map[int]bool
+	var leafMask map[int]bool
+	var keyMask map[int]bool
 	tokenCursor := 0
 	for _, span := range pemSpans {
 		for tokenCursor < len(offsets) && offsets[tokenCursor][1] <= span[0] {
@@ -911,15 +933,49 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) map[int]bool {
 			if offsets[i][0] >= span[1] {
 				break
 			}
-			if offsets[i][1] > span[0] && tokens[i].leafIdx >= 0 {
-				if mask == nil {
-					mask = make(map[int]bool)
+			if offsets[i][1] > span[0] {
+				if tokens[i].leafIdx >= 0 {
+					if tokens[i].text != "" {
+						if leafMask == nil {
+							leafMask = make(map[int]bool)
+						}
+						leafMask[tokens[i].leafIdx] = true
+					}
+				} else if tokens[i].keyIdx >= 0 && shouldMaskPEMObjectKey(tokens, i) {
+					if keyMask == nil {
+						keyMask = make(map[int]bool)
+					}
+					keyMask[tokens[i].keyIdx] = true
 				}
-				mask[tokens[i].leafIdx] = true
 			}
 		}
 	}
-	return mask
+	return leafMask, keyMask
+}
+
+func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int) bool {
+	key := tokens[idx].text
+	if strings.Contains(key, "PRIVATE KEY") {
+		return true
+	}
+	if idx+1 < len(tokens) && tokens[idx+1].leafIdx >= 0 && tokens[idx+1].text != "" {
+		return looksLikePEMKeyLine(key)
+	}
+	return true
+}
+
+func looksLikePEMKeyLine(text string) bool {
+	if len(text) < 16 {
+		return false
+	}
+	for i := range len(text) {
+		c := text[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func findPEMSpans(text string) [][2]int {
