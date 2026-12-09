@@ -14,7 +14,7 @@ const (
 	authParamEscapedValue = `\\["'](?:[^\\\r\n]|\\[^"'\r\n])*(?:\\["']|$)`
 	token68               = `[A-Za-z0-9._~+/=-]+`
 	sensitiveName         = `[A-Z0-9_.-]*(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token)[A-Z0-9_.-]*`
-	sensitiveValue        = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'|"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*'|(?:[^\s"'\\]|\\[^\s"'])+`
+	escapedQuotedValue    = `\\"(?:[^"\\\r\n]|\\\\\\"|\\[^"\r\n])*\\"|\\'(?:[^'\\\r\n]|\\\\\\'|\\[^'\r\n])*\\'`
 )
 
 var (
@@ -23,7 +23,7 @@ var (
 	txnTokenHeaderRe            = regexp.MustCompile(`(?i)\b(txn-token\s*:\s*)[A-Za-z0-9._~+/=-]+`)
 	cookieHeaderRe              = regexp.MustCompile(`(?i)\b((?:set-cookie|cookie)\s*:\s*)[^\r\n]+`)
 	sensitiveAssignmentHeadRe   = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)`)
-	sensitiveAssignmentRe       = regexp.MustCompile(`(?i)((?:\\?["'])?)(` + sensitiveName + `)((?:\\?["'])?)(\s*(?::=|=>|[:=])\s*)(` + sensitiveValue + `)`)
+	escapedQuotedValueRe        = regexp.MustCompile(`^(?:` + escapedQuotedValue + `)`)
 	naturalLanguageSecretRe     = regexp.MustCompile(`(?i)\b((?:api\s+key|token|secret|password|credential)\s+is\s+)([^\s]+)`)
 	wellKnownTokenRe            = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|` +
 		`ya29\.[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{30,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|ptt|dt|rt)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,})\b`)
@@ -61,69 +61,155 @@ func redactSensitiveAssignments(s string) string {
 	var out strings.Builder
 	pos := 0
 	for pos < len(s) {
-		loc := sensitiveAssignmentRe.FindStringIndex(s[pos:])
+		loc := sensitiveAssignmentHeadRe.FindStringIndex(s[pos:])
 		if loc == nil {
 			out.WriteString(s[pos:])
 			break
 		}
 		matchStart := pos + loc[0]
-		matchEnd := pos + loc[1]
-		match := s[matchStart:matchEnd]
-		parts := sensitiveAssignmentRe.FindStringSubmatch(match)
-		val := parts[5]
-		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
-			if shrunk := shrinkSwallowedQuotedAssignment(val); shrunk > 0 && shrunk < len(val) {
-				matchEnd = matchStart + len(match) - len(val) + shrunk
-				val = val[:shrunk]
-			}
+		valStart := pos + loc[1]
+		head := s[matchStart:valStart]
+		valLen := scanSensitiveAssignmentValue(s[valStart:])
+		if valLen == 0 {
+			out.WriteString(s[pos:valStart])
+			pos = valStart
+			continue
 		}
+		val := s[valStart : valStart+valLen]
 		out.WriteString(s[pos:matchStart])
-		out.WriteString(parts[1] + parts[2] + parts[3] + parts[4] + redactedAssignmentValue(val))
-		pos = matchEnd
+		out.WriteString(head + redactedAssignmentValue(val))
+		pos = valStart + valLen
 	}
 	return out.String()
 }
 
-func shrinkSwallowedQuotedAssignment(val string) int {
-	quote := val[0]
-	for i := 1; i < len(val)-1; i++ {
-		if val[i] != quote {
+func scanSensitiveAssignmentValue(rest string) int {
+	if len(rest) == 0 {
+		return 0
+	}
+	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
+		if loc := escapedQuotedValueRe.FindStringIndex(rest); loc != nil {
+			return loc[1]
+		}
+		return 0
+	}
+	switch rest[0] {
+	case '`':
+		if end := strings.IndexByte(rest[1:], '`'); end >= 0 {
+			return end + 2
+		}
+		return scanUnquotedAssignmentValue(rest)
+	case '"', '\'':
+		return scanQuotedAssignmentValue(rest)
+	default:
+		return scanUnquotedAssignmentValue(rest)
+	}
+}
+
+func scanQuotedAssignmentValue(rest string) int {
+	quote := rest[0]
+	lineEnd := strings.IndexAny(rest, "\r\n")
+	if lineEnd < 0 {
+		lineEnd = len(rest)
+	}
+	line := rest[:lineEnd]
+	if quote == '\'' {
+		for i := 1; i < len(line); i++ {
+			if line[i] != '\'' {
+				continue
+			}
+			if isShellSingleQuoteClose(line, i) {
+				return i + 1
+			}
+		}
+		if end := strings.IndexByte(line[1:], '\''); end >= 0 {
+			return end + 2
+		}
+		return 0
+	}
+	var candidates []int
+	for i := 1; i < len(line); i++ {
+		if line[i] != quote {
 			continue
 		}
 		bs := 0
-		for j := i - 1; j >= 1 && val[j] == '\\'; j-- {
+		for j := i - 1; j >= 1 && line[j] == '\\'; j-- {
 			bs++
 		}
 		if bs%2 == 0 {
 			return i + 1
 		}
-		rest := val[i+1:]
-		if hasAssignmentBoundaryAfterQuote(rest) {
+		if isQuotedAssignmentBoundary(line[i+1:]) {
 			return i + 1
 		}
+		candidates = append(candidates, i)
 	}
-	return len(val)
+	if len(candidates) > 0 {
+		return candidates[len(candidates)-1] + 1
+	}
+	return 0
 }
 
-func hasAssignmentBoundaryAfterQuote(rest string) bool {
-	if len(rest) == 0 {
+func isShellSingleQuoteClose(line string, idx int) bool {
+	if idx == len(line)-1 {
+		return true
+	}
+	bs := 0
+	for j := idx - 1; j >= 1 && line[j] == '\\'; j-- {
+		bs++
+	}
+	if bs%2 == 0 {
+		return true
+	}
+	return isQuotedAssignmentBoundary(line[idx+1:])
+}
+
+func isQuotedAssignmentBoundary(rest string) bool {
+	if rest == "" {
+		return true
+	}
+	switch rest[0] {
+	case ';', ',', ')', ']', '}':
+		return true
+	case ' ', '\t':
+		trimmed := strings.TrimLeft(rest, " \t")
+		if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
+			stripped := strings.TrimLeft(trimmed, "-")
+			if loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped); loc != nil && loc[0] == 0 {
+				return true
+			}
+		}
+		return false
+	default:
 		return false
 	}
-	trimmed := strings.TrimLeft(rest, " \t;,)&|")
-	if len(trimmed) == len(rest) || trimmed == "" {
-		return false
+}
+
+func scanUnquotedAssignmentValue(rest string) int {
+	i := 0
+	for i < len(rest) {
+		c := rest[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' || c == '\'' {
+			break
+		}
+		if c == '\\' {
+			if i+1 >= len(rest) {
+				break
+			}
+			next := rest[i+1]
+			if next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '"' || next == '\'' {
+				break
+			}
+			i += 2
+			continue
+		}
+		i++
 	}
-	if strings.HasPrefix(trimmed, "--") || strings.HasPrefix(trimmed, "-") {
-		stripped := strings.TrimLeft(trimmed, "-")
-		loc := sensitiveAssignmentHeadRe.FindStringIndex(stripped)
-		return loc != nil && loc[0] == 0
-	}
-	loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed)
-	return loc != nil && loc[0] == 0 && (rest[0] == ';' || rest[0] == ',' || rest[0] == ' ' || rest[0] == '\t')
+	return i
 }
 
 func redactedAssignmentValue(value string) string {
-	for _, quote := range []string{`\"`, `\'`, `"`, `'`} {
+	for _, quote := range []string{`\"`, `\'`, `"`, `'`, "`"} {
 		if len(value) >= 2*len(quote) && strings.HasPrefix(value, quote) && strings.HasSuffix(value, quote) {
 			return quote + redactedValue + quote
 		}
