@@ -7,6 +7,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/gateway"
@@ -14,6 +15,96 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/usage"
 )
+
+const maxUsageRetainedCacheEntries = 4096
+
+type usageTaskRetentionKey struct {
+	namespace        string
+	taskName         string
+	sessionName      string
+	parentTaskUID    string
+	phase            string
+	phaseAttempt     int32
+	runtime          string
+	startedAt        int64
+	phaseObservedAt  int64
+	gatewayNamespace string
+	gatewayNSUID     string
+	gatewayName      string
+	gatewayUID       string
+	requesterIssuer  string
+	requesterSubject string
+	ahpTurn          bool
+	deleting         bool
+}
+
+func usageTaskRetentionKeyFor(task *corev1alpha1.Task, snapshot store.UsageTask) usageTaskRetentionKey {
+	key := usageTaskRetentionKey{
+		namespace:       snapshot.Namespace,
+		taskName:        snapshot.TaskName,
+		sessionName:     snapshot.SessionName,
+		parentTaskUID:   snapshot.ParentTaskUID,
+		phase:           snapshot.Phase,
+		phaseAttempt:    snapshot.PhaseAttempt,
+		runtime:         snapshot.Runtime,
+		startedAt:       snapshot.StartedAt.UTC().UnixNano(),
+		phaseObservedAt: snapshot.PhaseObservedAt.UTC().UnixNano(),
+		ahpTurn:         snapshot.AHPTurn,
+		deleting:        !task.DeletionTimestamp.IsZero(),
+	}
+	if snapshot.GatewayOwner != nil {
+		key.gatewayNamespace = snapshot.GatewayOwner.Namespace
+		key.gatewayNSUID = snapshot.GatewayOwner.NamespaceUID
+		key.gatewayName = snapshot.GatewayOwner.Name
+		key.gatewayUID = snapshot.GatewayOwner.UID
+	}
+	if snapshot.Requester != nil {
+		key.requesterIssuer = snapshot.Requester.Issuer
+		key.requesterSubject = snapshot.Requester.Subject
+	}
+	return key
+}
+
+func usageTaskSnapshotHasStableTimestamp(task *corev1alpha1.Task) bool {
+	if !task.DeletionTimestamp.IsZero() && !task.Status.Phase.IsTerminal() {
+		return true
+	}
+	if task.Status.CompletionTime != nil {
+		return true
+	}
+	switch task.Status.Phase {
+	case "", corev1alpha1.TaskPhasePending:
+		return true
+	case corev1alpha1.TaskPhaseRunning:
+		return task.Status.StartTime != nil
+	case corev1alpha1.TaskPhaseFinalizing:
+		return task.Status.ExecutionOutcome != nil && !task.Status.ExecutionOutcome.RecordedAt.IsZero()
+	default:
+		return false
+	}
+}
+
+func (r *TaskReconciler) hasRetainedUsageTask(uid types.UID, key usageTaskRetentionKey) bool {
+	r.usageRetainedMu.Lock()
+	defer r.usageRetainedMu.Unlock()
+	if r.usageRetained == nil {
+		return false
+	}
+	existing, ok := r.usageRetained[uid]
+	return ok && existing == key
+}
+
+func (r *TaskReconciler) recordRetainedUsageTask(uid types.UID, key usageTaskRetentionKey) {
+	r.usageRetainedMu.Lock()
+	defer r.usageRetainedMu.Unlock()
+	if r.usageRetained == nil {
+		r.usageRetained = make(map[types.UID]usageTaskRetentionKey)
+	}
+	if len(r.usageRetained) >= maxUsageRetainedCacheEntries {
+		clear(r.usageRetained)
+	}
+	r.usageRetained[uid] = key
+}
 
 func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 	phase := task.Status.Phase
@@ -72,13 +163,27 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 	if !ok || task.UID == "" || task.Spec.Schedule != "" {
 		return nil
 	}
+	snapshot := usageTaskSnapshot(task)
+	cacheable := usageTaskSnapshotHasStableTimestamp(task)
+	var key usageTaskRetentionKey
+	if cacheable {
+		key = usageTaskRetentionKeyFor(task, snapshot)
+		if r.hasRetainedUsageTask(task.UID, key) {
+			return nil
+		}
+	}
 	uid, err := usage.NamespaceUIDForObject(ctx, uncachedReader(r.APIReader, r.Client), task)
 	if err != nil {
 		return err
 	}
-	snapshot := usageTaskSnapshot(task)
 	snapshot.NamespaceUID = uid
-	return usageStore.RegisterUsageTask(ctx, snapshot)
+	if err := usageStore.RegisterUsageTask(ctx, snapshot); err != nil {
+		return err
+	}
+	if cacheable {
+		r.recordRetainedUsageTask(task.UID, key)
+	}
+	return nil
 }
 
 type taskTokenUsageReader interface {

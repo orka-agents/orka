@@ -166,6 +166,8 @@ type TaskReconciler struct {
 	WebhookDeliveryWorkers                int
 	webhookDeliveries                     *taskWebhookDispatcher
 	MaxConcurrentReconciles               int
+	usageRetainedMu                       sync.Mutex
+	usageRetained                         map[types.UID]usageTaskRetentionKey
 }
 
 const (
