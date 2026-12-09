@@ -1813,7 +1813,7 @@ artifact-fence cases run only in process.
   that item with the next part of its blob until it is whole. The next item
   starts a new message. Before it reads any item, the client checks every
   declared size against the largest limit of the response's item blobs, and
-  it checks each item's against that item's own limit when the item arrives,
+  it checks each item's declared size against its own limit when it arrives,
   before the rest of its blob: `MaxSealedNativeSessionBytes` for a sealed
   native session's ciphertext and its own blob limit otherwise. It refuses
   one over the limit as `TooLargeError`, and refuses, as `ErrIncompatible`, a
