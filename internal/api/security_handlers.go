@@ -509,6 +509,9 @@ func (h *Handlers) createSecurityScanRun(ctx context.Context, ui *UserInfo, scan
 		return nil, storageFailure(err, fmt.Sprintf("failed to create scan run: %v", err))
 	}
 	if err := security.CreateInitialScanTask(ctx, h.securityStore, h.client, h.apiReader, scan, run, task); err != nil {
+		if errors.Is(err, security.ErrScanRunAdmissionNotRolledBack) {
+			return nil, storageFailureAfterCommit(err, fmt.Sprintf("failed to create scan task: %v", err))
+		}
 		if apierrors.IsAlreadyExists(err) {
 			return nil, fiber.NewError(fiber.StatusConflict, "a security scan is already running for this repository")
 		}
