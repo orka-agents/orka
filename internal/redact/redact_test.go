@@ -162,6 +162,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password = "foo\" token=x ` + value + `"`:     `password = "[REDACTED]"`,
 		`--password='` + value + `\'`:                  `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":          "password = `[REDACTED]`",
+		"export PASSWORD=\"first\n" + value + "\n\"":   "export PASSWORD=\"[REDACTED]\"",
+		"export PASSWORD='first\n" + value + "\n'":     "export PASSWORD='[REDACTED]'",
 		`password = "ab\""; api_key = "` + value + `"`: `password = "[REDACTED]"; api_key = "[REDACTED]"`,
 		`password = 'ab\''; api_key = '` + value + `'`: `password = '[REDACTED]'; api_key = '[REDACTED]'`,
 		`const token = \"` + value + `\"`:              `const token = \"[REDACTED]\"`,
@@ -287,6 +289,24 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	mixedWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","between","[REDACTED]","[REDACTED]"]}`
 	if mixedGot != mixedWant {
 		t.Fatalf("JSONDocument(complete + incomplete PEM) = %s, want %s", mixedGot, mixedWant)
+	}
+	pemAndNatural := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","unrelated","the token is ","violet-meadow-copper-kettle","tail"]}`
+	pnGot, pnOK := JSONDocument(pemAndNatural, SensitiveText)
+	if !pnOK || strings.Contains(pnGot, body) || strings.Contains(pnGot, "violet-meadow-copper-kettle") {
+		t.Fatalf("JSONDocument(PEM + natural language) = %s, %t, want both secrets redacted", pnGot, pnOK)
+	}
+	pnWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","unrelated","the token is ","[REDACTED]","tail"]}`
+	if pnGot != pnWant {
+		t.Fatalf("JSONDocument(PEM + natural language) = %s, want %s", pnGot, pnWant)
+	}
+	multilineCmd := `{"command":"export PASSWORD=\"first\nviolet-meadow-copper-kettle\n\""}`
+	mcGot, mcOK := JSONDocument(multilineCmd, SensitiveText)
+	if !mcOK || strings.Contains(mcGot, "violet-meadow-copper-kettle") || !json.Valid([]byte(mcGot)) {
+		t.Fatalf("JSONDocument(multiline quoted command) = %s, %t, want valid JSON with secret redacted", mcGot, mcOK)
+	}
+	mcWant := `{"command":"export PASSWORD=\"[REDACTED]\""}`
+	if mcGot != mcWant {
+		t.Fatalf("JSONDocument(multiline quoted command) = %s, want %s", mcGot, mcWant)
 	}
 }
 
