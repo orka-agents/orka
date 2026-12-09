@@ -28,7 +28,7 @@ func StagePodSideInput(ctx context.Context, input PodInput, sourceDirectory, che
 	return stagePodChecks(ctx, input.Manifest, checksDirectory)
 }
 
-func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, source SourceIdentity, expected ApplicationArchiveMetadata) error {
+func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, _ SourceIdentity, expected ApplicationArchiveMetadata) error {
 	info, err := os.Lstat(sourceDirectory)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0555 {
 		return errors.New("staged full checkout root is not a sealed directory")
@@ -36,8 +36,6 @@ func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, sourc
 	if !checkRootOwnedFileInfo(info) {
 		return errors.New("staged full checkout root is not root-owned")
 	}
-	entries := 0
-	var contentBytes int64
 	if err := filepath.WalkDir(sourceDirectory, func(filename string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || ctx.Err() != nil {
 			return errors.New("staged full checkout walk failed")
@@ -46,8 +44,8 @@ func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, sourc
 			return nil
 		}
 		name := entry.Name()
-		if name == ".git" || name == gitmodulesFileName || entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("staged full checkout contains forbidden git metadata or symlink")
+		if strings.EqualFold(name, ".git") || strings.EqualFold(name, gitmodulesFileName) {
+			return errors.New("staged full checkout contains forbidden git metadata")
 		}
 		fileInfo, err := entry.Info()
 		if err != nil {
@@ -56,7 +54,9 @@ func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, sourc
 		if !checkRootOwnedFileInfo(fileInfo) {
 			return errors.New("staged full checkout entry is not root-owned")
 		}
-		entries++
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
 		if entry.IsDir() {
 			if fileInfo.Mode().Perm() != 0555 {
 				return errors.New("staged full checkout directory is writable")
@@ -66,17 +66,13 @@ func VerifyStagedFullCheckout(ctx context.Context, sourceDirectory string, sourc
 		if !fileInfo.Mode().IsRegular() || (fileInfo.Mode().Perm() != 0444 && fileInfo.Mode().Perm() != 0555) {
 			return errors.New("staged full checkout file has invalid mode")
 		}
-		contentBytes += fileInfo.Size()
 		return nil
 	}); err != nil {
 		return err
 	}
-	if entries != expected.Entries || contentBytes != expected.ContentBytes {
-		return errors.New("staged full checkout inventory does not match frozen metadata")
-	}
-	tree, err := applicationDirectoryTree(ctx, sourceDirectory, len(source.Tree))
-	if err != nil || tree != source.Tree {
-		return errors.New("staged full checkout tree does not match frozen git tree")
+	observedMeta, err := computeDirectoryArchiveMetadata(ctx, sourceDirectory)
+	if err != nil || observedMeta != expected {
+		return errors.New("staged full checkout does not match frozen archive metadata")
 	}
 	return nil
 }

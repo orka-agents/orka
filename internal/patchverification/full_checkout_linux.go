@@ -17,6 +17,12 @@ import (
 const (
 	applicationTreeListingLimit = 40 << 20
 	fullCheckoutGitApply        = "apply"
+	sourceGitCommit             = "commit"
+	gitModeTree                 = "40000"
+	gitModeRegular              = "100644"
+	gitModeExecutable           = "100755"
+	gitModeSymlink              = "120000"
+	gitModeSubmodule            = "160000"
 )
 
 func applicationApplyPatch(ctx context.Context, git *sourceGit, tree string, patch []byte) (string, error) {
@@ -73,14 +79,21 @@ func applicationTreeEntries(content []byte) ([]sourceTreeEntry, error) {
 			!gitIdentityPattern.MatchString(fields[2]) {
 			return nil, ErrEvidence
 		}
+		if strings.EqualFold(path.Base(name), gitmodulesFileName) && name != gitmodulesFileName {
+			return nil, ErrEvidence
+		}
 		entry := sourceTreeEntry{name: name, kind: fields[1], identity: fields[2]}
 		switch {
 		case fields[0] == "040000" && entry.kind == sourceGitTree:
-			entry.mode = 0755
-		case fields[0] == "100644" && entry.kind == sourceGitBlob:
-			entry.mode = 0644
-		case fields[0] == "100755" && entry.kind == sourceGitBlob:
-			entry.mode = 0755
+			entry.mode, entry.gitMode = 0755, gitModeTree
+		case fields[0] == gitModeRegular && entry.kind == sourceGitBlob:
+			entry.mode, entry.gitMode = 0644, gitModeRegular
+		case fields[0] == gitModeExecutable && entry.kind == sourceGitBlob:
+			entry.mode, entry.gitMode = 0755, gitModeExecutable
+		case fields[0] == gitModeSymlink && entry.kind == sourceGitBlob:
+			entry.mode, entry.gitMode = 0777, gitModeSymlink
+		case fields[0] == gitModeSubmodule && entry.kind == sourceGitCommit:
+			entry.mode, entry.gitMode = 0, gitModeSubmodule
 		default:
 			return nil, ErrEvidence
 		}
@@ -88,6 +101,77 @@ func applicationTreeEntries(content []byte) ([]sourceTreeEntry, error) {
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+func materializedFullCheckoutEntries(entries []sourceTreeEntry) []sourceTreeEntry {
+	out := make([]sourceTreeEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.gitMode == gitModeSubmodule || entry.name == gitmodulesFileName {
+			continue
+		}
+		out = append(out, entry)
+	}
+	slices.SortFunc(out, func(a, b sourceTreeEntry) int {
+		return strings.Compare(a.name, b.name)
+	})
+	return out
+}
+
+func verifyTreeSymlinkEntries(entries []sourceTreeEntry, symlinkTargets map[string]string) error {
+	entryByPath := make(map[string]sourceTreeEntry, len(entries))
+	for _, entry := range entries {
+		entryByPath[entry.name] = entry
+	}
+	for linkPath := range symlinkTargets {
+		if err := resolveTreeSymlinkPath(linkPath, entryByPath, symlinkTargets, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveTreeSymlinkPath(relPath string, entries map[string]sourceTreeEntry, targets map[string]string, depth int) error {
+	if depth > maxFullCheckoutSymlinkDepth {
+		return ErrEvidence
+	}
+	var resolved []string
+	parts := strings.Split(relPath, "/")
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if len(resolved) == 0 {
+				return ErrEvidence
+			}
+			resolved = resolved[:len(resolved)-1]
+			continue
+		}
+		resolved = append(resolved, part)
+		current := strings.Join(resolved, "/")
+		entry, exists := entries[current]
+		if !exists || entry.gitMode != gitModeSymlink {
+			continue
+		}
+		target, ok := targets[current]
+		if !ok {
+			return ErrEvidence
+		}
+		if err := validateRelativeSymlinkTarget(current, target); err != nil {
+			return err
+		}
+		parentParts := resolved[:len(resolved)-1]
+		remaining := make([]string, 0, len(parentParts)+len(strings.Split(target, "/"))+len(parts)-i-1)
+		remaining = append(remaining, parentParts...)
+		remaining = append(remaining, strings.Split(target, "/")...)
+		remaining = append(remaining, parts[i+1:]...)
+		return resolveTreeSymlinkPath(strings.Join(remaining, "/"), entries, targets, depth+1)
+	}
+	out := strings.Join(resolved, "/")
+	if !sourceValidPath(out) {
+		return ErrEvidence
+	}
+	return nil
 }
 
 func applicationVerifyEntries(entries []sourceTreeEntry, root string) error {
@@ -118,11 +202,14 @@ func applicationVerifyEntries(entries []sourceTreeEntry, root string) error {
 		})
 		content := []byte{}
 		for _, entry := range list {
-			mode := "100644"
-			if entry.kind == sourceGitTree {
-				mode = "40000"
-			} else if entry.mode == 0755 {
-				mode = "100755"
+			mode := entry.gitMode
+			if mode == "" {
+				mode = gitModeRegular
+				if entry.kind == sourceGitTree {
+					mode = gitModeTree
+				} else if entry.mode == 0755 {
+					mode = gitModeExecutable
+				}
 			}
 			digest, err := hex.DecodeString(entry.identity)
 			if err != nil || len(entry.identity) != len(root) {

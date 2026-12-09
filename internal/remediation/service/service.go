@@ -30,7 +30,7 @@ import (
 
 const (
 	MaxReportBytes = 64 << 10
-	MaxPatchBytes  = 256 << 10
+	MaxPatchBytes  = 512 << 10
 	maxPromptBytes = 96 << 10
 	defaultTimeout = 45 * time.Minute
 )

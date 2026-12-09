@@ -13,10 +13,10 @@ int main(void) {
         int resource;
         rlim_t value;
     } limits[] = {
-        {RLIMIT_AS, 512UL << 20},
-        {RLIMIT_CPU, 15},
-        {RLIMIT_FSIZE, 64UL << 20},
-        {RLIMIT_NOFILE, 128},
+        {RLIMIT_AS, 2048UL << 20},
+        {RLIMIT_CPU, 120},
+        {RLIMIT_FSIZE, 512UL << 20},
+        {RLIMIT_NOFILE, 256},
         {RLIMIT_CORE, 0},
     };
     for (unsigned int i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
@@ -44,10 +44,10 @@ int main(void) {
     if (environment == NULL || strlen(environment) != 96 * 1024) {
         return 5;
     }
-    void *mapping = mmap(NULL, 513UL << 20, PROT_NONE,
+    void *mapping = mmap(NULL, 2049UL << 20, PROT_NONE,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mapping != MAP_FAILED) {
-        munmap(mapping, 513UL << 20);
+        munmap(mapping, 2049UL << 20);
         return 6;
     }
     if (errno != ENOMEM) {

@@ -12,21 +12,23 @@ import (
 )
 
 const (
-	PreparationProtocolVersion  = 1
-	MaxPreparationInputBytes    = 512 << 10
-	MaxPreparationPatchBytes    = 256 << 10
-	MaxPreparationReportBytes   = 2 << 20
-	MaxPublicSourceArchiveBytes = 512 << 10
-	PreparationTaskKey          = "orka.remediation.preparation-task"
-	PreparationUIDKey           = "orka.remediation.preparation-uid"
-	PreparationDigestKey        = "orka.remediation.preparation-digest"
-	PreparationParentTaskKey    = "orka.remediation.parent-task"
-	PreparationParentUIDKey     = "orka.remediation.parent-uid"
-	PreparationPolicyKey        = "orka.remediation.preparation-policy"
-	PreparationConfigurationKey = "orka.remediation.configuration"
-	PreparationPolicy           = "public-git-v2-cgroup-pids"
-	PreparationInputAnnotation  = ValidationTaskPrefix + "preparation-input"
-	PreparationCancelAnnotation = ValidationTaskPrefix + "preparation-cancelled"
+	PreparationProtocolVersion      = 1
+	MaxPreparationInputBytes        = 768 << 10
+	MaxPreparationPatchBytes        = 512 << 10
+	MaxPreparationDeltaBytes        = 32 << 20
+	MaxPreparationReportBytes       = 48 << 20
+	maxLegacyPreparationReportBytes = 2 << 20
+	MaxPublicSourceArchiveBytes     = 512 << 10
+	PreparationTaskKey              = "orka.remediation.preparation-task"
+	PreparationUIDKey               = "orka.remediation.preparation-uid"
+	PreparationDigestKey            = "orka.remediation.preparation-digest"
+	PreparationParentTaskKey        = "orka.remediation.parent-task"
+	PreparationParentUIDKey         = "orka.remediation.parent-uid"
+	PreparationPolicyKey            = "orka.remediation.preparation-policy"
+	PreparationConfigurationKey     = "orka.remediation.configuration"
+	PreparationPolicy               = "public-git-v2-cgroup-pids"
+	PreparationInputAnnotation      = ValidationTaskPrefix + "preparation-input"
+	PreparationCancelAnnotation     = ValidationTaskPrefix + "preparation-cancelled"
 )
 
 var publicRepositoryPattern = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}$`)
@@ -249,7 +251,7 @@ func ValidatePreparationReport(input PreparationInput, report PreparationReport)
 	if len(report.Provenance) != len(required) {
 		return ErrEvidence
 	}
-	archiveLimit, reportLimit := MaxPublicSourceArchiveBytes, MaxPreparationReportBytes
+	archiveLimit, reportLimit := MaxPublicSourceArchiveBytes, maxLegacyPreparationReportBytes
 	for id := range required {
 		blob, ok := report.Provenance[id]
 		if !ok || Digest(blob) != id || len(blob) > archiveLimit || ContainsCredentialMaterial(blob) {
@@ -279,7 +281,7 @@ func validateFullCheckoutPreparationReport(input PreparationInput, report Prepar
 	}
 	for _, id := range requiredList {
 		blob, ok := report.Provenance[id]
-		if !ok || Digest(blob) != id || len(blob) > MaxPreparationInputBytes || ContainsCredentialMaterial(blob) {
+		if !ok || Digest(blob) != id || len(blob) > MaxPreparationDeltaBytes || ContainsCredentialMaterial(blob) {
 			return ErrEvidence
 		}
 	}

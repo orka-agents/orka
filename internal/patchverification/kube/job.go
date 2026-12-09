@@ -176,7 +176,7 @@ func (s *Service) buildSideJob(submission *pv.KubernetesSubmission, task *corev1
 		corev1.EnvVar{Name: "HOME", Value: checkoutWorkspacePath},
 		corev1.EnvVar{Name: "TMPDIR", Value: checkoutWorkspacePath},
 		corev1.EnvVar{Name: "GOMAXPROCS", Value: "2"},
-		corev1.EnvVar{Name: goMemLimitEnv, Value: "768MiB"},
+		corev1.EnvVar{Name: goMemLimitEnv, Value: "1280MiB"},
 	)
 	validationEnv := append(validationIdentityEnv(string(task.UID)),
 		corev1.EnvVar{Name: goMemLimitEnv, Value: "512MiB"},
@@ -212,7 +212,7 @@ func (s *Service) buildSideJob(submission *pv.KubernetesSubmission, task *corev1
 							Env:             checkoutEnv,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("512Mi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
-								Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
+								Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("4Gi")},
 							},
 							SecurityContext: &corev1.SecurityContext{
 								RunAsUser: ptr.To[int64](1000), RunAsGroup: ptr.To[int64](1000), RunAsNonRoot: new(true),
@@ -230,7 +230,7 @@ func (s *Service) buildSideJob(submission *pv.KubernetesSubmission, task *corev1
 							Name: installRunnerContainerName, Image: submission.Manifest.Environment.Dependencies[helperImageKey],
 							ImagePullPolicy: corev1.PullIfNotPresent,
 							Command:         []string{shellBinaryPath, "-ceu"},
-							Args: []string{`chown -R 0:0 /src
+							Args: []string{`chown -Rh 0:0 /src
 find /src -type d -exec chmod 0555 {} +
 chmod 0555 /src
 cp /artifacts/orka-validation-worker /runner/orka-validation-worker
@@ -313,7 +313,7 @@ func (s *Service) validationSideInputData(submission *pv.KubernetesSubmission, s
 		ExpectedTree:     submission.Manifest.Sources.Original.Tree,
 		ExpectedMetadata: submission.Manifest.ApplicationSourceMetadata.Original,
 	}
-	var delta []byte
+	var compressedDelta []byte
 	if side == pv.Patched {
 		if submission.Manifest.ApplicationSourceMetadata.Patched == nil {
 			return nil, nil, nil, fmt.Errorf("patched full-checkout submission lacks patched metadata")
@@ -321,9 +321,14 @@ func (s *Service) validationSideInputData(submission *pv.KubernetesSubmission, s
 		checkout.ExpectedTree = submission.Manifest.Sources.Patched.Tree
 		checkout.ExpectedMetadata = *submission.Manifest.ApplicationSourceMetadata.Patched
 		checkout.ExpectedDeltaDigest = submission.Manifest.Sources.DeltaDigest
-		delta = submission.Provenance[submission.Manifest.Sources.DeltaDigest]
-		if len(delta) == 0 || pv.Digest(delta) != checkout.ExpectedDeltaDigest {
+		delta := submission.Provenance[submission.Manifest.Sources.DeltaDigest]
+		if len(delta) == 0 || len(delta) > pv.MaxPreparationDeltaBytes || pv.Digest(delta) != checkout.ExpectedDeltaDigest {
 			return nil, nil, nil, fmt.Errorf("patched full-checkout workspace delta is missing")
+		}
+		var gzErr error
+		compressedDelta, gzErr = gzipBytes(delta)
+		if gzErr != nil || len(compressedDelta) > 768<<10 {
+			return nil, nil, nil, fmt.Errorf("compressed workspace delta exceeds ConfigMap limit")
 		}
 	}
 	if err := pv.ValidateSideCheckoutInput(checkout); err != nil {
@@ -333,7 +338,7 @@ func (s *Service) validationSideInputData(submission *pv.KubernetesSubmission, s
 	if err != nil || len(checkoutJSON) > pv.MaxPodInputBytes {
 		return nil, nil, nil, fmt.Errorf("validation checkout input exceeds limit")
 	}
-	return bundle, checkoutJSON, delta, nil
+	return bundle, checkoutJSON, compressedDelta, nil
 }
 
 func (s *Service) validationInputBundle(submission *pv.KubernetesSubmission, side, checkID string) ([]byte, error) {
@@ -351,6 +356,18 @@ func (s *Service) validationInputBundle(submission *pv.KubernetesSubmission, sid
 		return nil, fmt.Errorf("validation pod input exceeds its compressed limit")
 	}
 	return bundle, nil
+}
+
+func gzipBytes(raw []byte) ([]byte, error) {
+	var output bytes.Buffer
+	writer := gzip.NewWriter(&output)
+	if _, err := writer.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
 }
 
 func gzipJSON(input pv.PodInput) ([]byte, error) {

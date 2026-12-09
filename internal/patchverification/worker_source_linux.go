@@ -202,7 +202,7 @@ func prepareFullCheckoutReport(ctx context.Context, git *sourceGit, input Prepar
 		if err != nil {
 			return nil, PreparationFailure(PreparationPatchedArchive, err)
 		}
-		diff, err := git.run(ctx, nil, MaxPreparationInputBytes, "diff", "--no-ext-diff", "--no-textconv",
+		diff, err := git.run(ctx, nil, MaxPreparationDeltaBytes, "diff", "--no-ext-diff", "--no-textconv",
 			"--binary", "--full-index", "--no-renames", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", tree, patchedTree, "--")
 		if err != nil {
 			return nil, PreparationFailure(PreparationDiff, err)
@@ -240,7 +240,7 @@ func fullCheckoutTreeEntries(ctx context.Context, git *sourceGit, tree string) (
 	if err != nil || applicationVerifyEntries(entries, tree) != nil {
 		return nil, ErrIntegrity
 	}
-	return entries, nil
+	return materializedFullCheckoutEntries(entries), nil
 }
 
 func fullCheckoutTreeMetadata(ctx context.Context, git *sourceGit, tree string) (ApplicationArchiveMetadata, error) {
@@ -252,6 +252,7 @@ func fullCheckoutTreeMetadata(ctx context.Context, git *sourceGit, tree string) 
 	output := &applicationArchiveWriter{writer: hasher}
 	writer := tar.NewWriter(output)
 	metadata := ApplicationArchiveMetadata{Entries: len(entries)}
+	symlinkTargets := map[string]string{}
 	for start := 0; start < len(entries); {
 		end := start
 		blobCount := 0
@@ -275,21 +276,38 @@ func fullCheckoutTreeMetadata(ctx context.Context, git *sourceGit, tree string) 
 			header := &tar.Header{Name: entry.name, Mode: entry.mode, Typeflag: tar.TypeDir, ModTime: time.Unix(0, 0), Format: tar.FormatPAX}
 			var content []byte
 			if entry.kind == sourceGitBlob {
-				content = blobs[entry.identity]
-				if int64(len(content)) > MaxApplicationSourceContentBytes-metadata.ContentBytes {
+				rawBlob := blobs[entry.identity]
+				if int64(len(rawBlob)) > MaxApplicationSourceContentBytes-metadata.ContentBytes {
 					return ApplicationArchiveMetadata{}, ErrLimit
 				}
-				metadata.ContentBytes += int64(len(content))
-				header.Size, header.Typeflag = int64(len(content)), tar.TypeReg
+				metadata.ContentBytes += int64(len(rawBlob))
+				if entry.gitMode == gitModeSymlink {
+					target := string(rawBlob)
+					if validErr := validateRelativeSymlinkTarget(entry.name, target); validErr != nil {
+						return ApplicationArchiveMetadata{}, validErr
+					}
+					symlinkTargets[entry.name] = target
+					header.Typeflag, header.Mode, header.Linkname = tar.TypeSymlink, 0777, target
+				} else {
+					content = rawBlob
+					header.Size, header.Typeflag = int64(len(content)), tar.TypeReg
+				}
 			}
 			if err := writer.WriteHeader(header); err != nil {
 				return ApplicationArchiveMetadata{}, err
 			}
-			if _, err := writer.Write(content); err != nil {
-				return ApplicationArchiveMetadata{}, err
+			if len(content) > 0 {
+				if _, err := writer.Write(content); err != nil {
+					return ApplicationArchiveMetadata{}, err
+				}
 			}
 		}
 		start = end
+	}
+	if len(symlinkTargets) > 0 {
+		if err := verifyTreeSymlinkEntries(entries, symlinkTargets); err != nil {
+			return ApplicationArchiveMetadata{}, err
+		}
 	}
 	if err := writer.Close(); err != nil {
 		return ApplicationArchiveMetadata{}, err
@@ -311,6 +329,10 @@ type patchDiffEntry struct {
 	status  string
 }
 
+func validPatchEntryMode(mode string) bool {
+	return mode == gitModeRegular || mode == gitModeExecutable || mode == gitModeSymlink
+}
+
 func parsePatchDiffTree(raw []byte) ([]patchDiffEntry, error) {
 	var out []patchDiffEntry
 	seen := map[string]bool{}
@@ -326,7 +348,7 @@ func parsePatchDiffTree(raw []byte) ([]patchDiffEntry, error) {
 		raw = next
 		fields := strings.Fields(string(meta[1:]))
 		name := string(filePath)
-		if len(fields) != 5 || !sourceValidPath(name) || seen[name] {
+		if len(fields) != 5 || !sourceValidPath(name) || seen[name] || strings.EqualFold(path.Base(name), gitmodulesFileName) {
 			return nil, ErrEvidence
 		}
 		seen[name] = true
@@ -336,16 +358,15 @@ func parsePatchDiffTree(raw []byte) ([]patchDiffEntry, error) {
 		}
 		switch entry.status {
 		case "A":
-			if entry.oldMode != "000000" || (entry.newMode != "100644" && entry.newMode != "100755") {
+			if entry.oldMode != "000000" || !validPatchEntryMode(entry.newMode) {
 				return nil, ErrEvidence
 			}
 		case "D":
-			if entry.newMode != "000000" || (entry.oldMode != "100644" && entry.oldMode != "100755") {
+			if entry.newMode != "000000" || !validPatchEntryMode(entry.oldMode) {
 				return nil, ErrEvidence
 			}
 		case "M":
-			if (entry.oldMode != "100644" && entry.oldMode != "100755") ||
-				(entry.newMode != "100644" && entry.newMode != "100755") {
+			if !validPatchEntryMode(entry.oldMode) || !validPatchEntryMode(entry.newMode) {
 				return nil, ErrEvidence
 			}
 		default:
@@ -381,7 +402,7 @@ func buildPatchWorkspaceDelta(ctx context.Context, git *sourceGit, root, tree, p
 		return nil, "", err
 	}
 	writeTreeBlob := func(targetRoot, relPath, mode, sha string) error {
-		content, err := git.object(ctx, sourceGitBlob, sha, MaxPreparationPatchBytes)
+		content, err := git.object(ctx, sourceGitBlob, sha, MaxPreparationDeltaBytes)
 		if err != nil {
 			return err
 		}
@@ -389,8 +410,14 @@ func buildPatchWorkspaceDelta(ctx context.Context, git *sourceGit, root, tree, p
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 			return err
 		}
+		if mode == gitModeSymlink {
+			if validErr := validateRelativeSymlinkTarget(relPath, string(content)); validErr != nil {
+				return validErr
+			}
+			return os.Symlink(string(content), fullPath)
+		}
 		perm := os.FileMode(0644)
-		if mode == "100755" {
+		if mode == gitModeExecutable {
 			perm = 0755
 		}
 		return os.WriteFile(fullPath, content, perm)
@@ -409,25 +436,25 @@ func buildPatchWorkspaceDelta(ctx context.Context, git *sourceGit, root, tree, p
 	}
 	baseSnap, err := workspacedelta.CaptureContext(ctx, baseDir, workspacedelta.Options{
 		AdditionalReservedNames: []string{gitmodulesFileName, ".gitattributes"},
-		Limits:                  workspacedelta.Limits{MaxArtifactBytes: MaxPreparationPatchBytes},
+		Limits:                  workspacedelta.Limits{MaxFileBytes: MaxPreparationDeltaBytes, MaxTotalBytes: MaxPreparationDeltaBytes, MaxArtifactBytes: MaxPreparationDeltaBytes},
 	})
 	if err != nil {
 		return nil, "", err
 	}
 	deltaResult, err := workspacedelta.BuildWithLimitsContext(ctx, baseSnap, postDir, workspacedelta.IntentWrite, workspacedelta.BuildLimits{
-		MaxArtifactBytes: MaxPreparationPatchBytes,
+		MaxArtifactBytes: MaxPreparationDeltaBytes,
 	})
 	if err != nil {
 		return nil, "", err
 	}
 	if deltaResult.Classification != workspacedelta.ClassificationWriteDelta ||
 		len(deltaResult.Changes)+len(deltaResult.Deletions) < len(changes) ||
-		len(deltaResult.Artifact) == 0 || len(deltaResult.Artifact) > MaxPreparationPatchBytes {
+		len(deltaResult.Artifact) == 0 || len(deltaResult.Artifact) > MaxPreparationDeltaBytes {
 		return nil, "", ErrEvidence
 	}
 	if _, err := workspacedelta.ApplyToDirectoryWithResult(baseDir, deltaResult.Artifact, workspacedelta.ApplyOptions{
 		ExpectedDigest: deltaResult.ArtifactDigest,
-		MaxBytes:       MaxPreparationPatchBytes,
+		MaxBytes:       MaxPreparationDeltaBytes,
 	}); err != nil {
 		return nil, "", err
 	}
@@ -491,12 +518,12 @@ func prepareSideCheckoutWithLauncher(ctx context.Context, input SideCheckoutInpu
 		return err
 	}
 	if input.Side == Patched {
-		if len(delta) == 0 || len(delta) > MaxPreparationPatchBytes || Digest(delta) != input.ExpectedDeltaDigest {
+		if len(delta) == 0 || len(delta) > MaxPreparationDeltaBytes || Digest(delta) != input.ExpectedDeltaDigest {
 			return ErrBinding
 		}
 		if _, err := workspacedelta.ApplyToDirectoryWithResult(destDir, delta, workspacedelta.ApplyOptions{
 			ExpectedDigest: input.ExpectedDeltaDigest,
-			MaxBytes:       MaxPreparationPatchBytes,
+			MaxBytes:       MaxPreparationDeltaBytes,
 		}); err != nil {
 			return err
 		}
@@ -540,6 +567,16 @@ func writeFullCheckoutEntries(ctx context.Context, git *sourceGit, entries []sou
 					return err
 				}
 			}
+			if entry.gitMode == gitModeSymlink {
+				linkTarget := string(blobs[entry.identity])
+				if validErr := validateRelativeSymlinkTarget(entry.name, linkTarget); validErr != nil {
+					return validErr
+				}
+				if err := os.Symlink(linkTarget, target); err != nil {
+					return err
+				}
+				continue
+			}
 			perm := os.FileMode(0644)
 			if entry.mode == 0755 {
 				perm = 0755
@@ -554,12 +591,6 @@ func writeFullCheckoutEntries(ctx context.Context, git *sourceGit, entries []sou
 }
 
 func sealAndVerifySideCheckout(ctx context.Context, destDir string, input SideCheckoutInput) error {
-	actualTree, err := applicationDirectoryTree(ctx, destDir, len(input.ExpectedTree))
-	if err != nil || actualTree != input.ExpectedTree {
-		return ErrIntegrity
-	}
-	count := 0
-	var contentBytes int64
 	if err := filepath.WalkDir(destDir, func(filename string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || ctx.Err() != nil {
 			return ErrIntegrity
@@ -567,21 +598,22 @@ func sealAndVerifySideCheckout(ctx context.Context, destDir string, input SideCh
 		if filename == destDir {
 			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 || entry.Name() == ".git" || entry.Name() == gitmodulesFileName {
+		if strings.EqualFold(entry.Name(), ".git") || strings.EqualFold(entry.Name(), gitmodulesFileName) {
 			return ErrIntegrity
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
 			return ErrIntegrity
 		}
-		count++
 		if entry.IsDir() {
 			return os.Chmod(filename, 0755)
 		}
 		if !info.Mode().IsRegular() {
 			return ErrIntegrity
 		}
-		contentBytes += info.Size()
 		perm := os.FileMode(0444)
 		if info.Mode().Perm()&0111 != 0 {
 			perm = 0555
@@ -590,7 +622,8 @@ func sealAndVerifySideCheckout(ctx context.Context, destDir string, input SideCh
 	}); err != nil {
 		return err
 	}
-	if count != input.ExpectedMetadata.Entries || contentBytes != input.ExpectedMetadata.ContentBytes {
+	observedMeta, err := computeDirectoryArchiveMetadata(ctx, destDir)
+	if err != nil || observedMeta != input.ExpectedMetadata {
 		return ErrIntegrity
 	}
 	return nil

@@ -22,7 +22,7 @@ import (
 
 const (
 	maxRemediationReportBytes  = 64 << 10
-	maxRemediationPatchBytes   = 256 << 10
+	maxRemediationPatchBytes   = 512 << 10
 	maxRemediationRequestBytes = 2 << 20
 	remediationResource        = "remediations"
 	remediationCreateVerb      = "create"

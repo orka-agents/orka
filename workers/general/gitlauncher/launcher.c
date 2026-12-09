@@ -20,10 +20,10 @@ int main(int argc, char **argv) {
         int resource;
         rlim_t value;
     } limits[] = {
-        {RLIMIT_AS, 512UL << 20},
-        {RLIMIT_CPU, 15},
-        {RLIMIT_FSIZE, 64UL << 20},
-        {RLIMIT_NOFILE, 128},
+        {RLIMIT_AS, 2048UL << 20},
+        {RLIMIT_CPU, 120},
+        {RLIMIT_FSIZE, 512UL << 20},
+        {RLIMIT_NOFILE, 256},
         {RLIMIT_CORE, 0},
     };
     /* This single-threaded native process, not the Go runtime, owns the

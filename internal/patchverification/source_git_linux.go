@@ -257,6 +257,7 @@ type sourceTreeEntry struct {
 	kind     string
 	identity string
 	mode     int64
+	gitMode  string
 }
 
 func (git *sourceGit) treeEntries(ctx context.Context, tree string) ([]sourceTreeEntry, error) {

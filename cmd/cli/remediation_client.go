@@ -25,7 +25,7 @@ import (
 
 const (
 	remediationMaxReportBytes   = 64 << 10
-	remediationMaxPatchBytes    = 256 << 10
+	remediationMaxPatchBytes    = 512 << 10
 	remediationMaxRequestBytes  = 2 << 20
 	remediationMaxResponseBytes = 16 << 10
 	remediationJSONMIME         = "application/json"

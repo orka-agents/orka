@@ -428,7 +428,7 @@ func (s *Service) resumePlannedSideJob(ctx context.Context, submission *pv.Kuber
 	}
 	binaryData := map[string][]byte{"bundle.gz": bundle}
 	if len(delta) > 0 {
-		binaryData["delta.tar"] = delta
+		binaryData["delta.tar.gz"] = delta
 	}
 	input := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-input", Namespace: job.Namespace},

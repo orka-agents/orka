@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -124,7 +126,7 @@ func validationPreparationPolicy(leader bool) error {
 	maxWorkspaceBytes := uint64(256 << 20)
 	cgroupCheck := pv.CheckWorkerCgroupBounds
 	if fullCheckoutEnv == fullCheckoutEnabledValue {
-		maxWorkspaceBytes = 1 << 30
+		maxWorkspaceBytes = 2 << 30
 		cgroupCheck = pv.CheckWorkerSideCgroupBounds
 	}
 	var root, work unix.Statfs_t
@@ -168,14 +170,34 @@ func runValidationSideCheckout(ctx context.Context, args []string) error {
 	}
 	var delta []byte
 	if input.Side == pv.Patched {
-		delta, err = os.ReadFile("/bundle/delta.tar")
-		if err != nil || len(delta) == 0 || len(delta) > pv.MaxPreparationPatchBytes {
+		delta, err = readSideCheckoutDelta()
+		if err != nil {
 			return errValidationPreparation
 		}
 	}
 	operation, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	return pv.PrepareSideCheckout(operation, input, delta, "/workspace", "/src", "/worker")
+}
+
+func readSideCheckoutDelta() ([]byte, error) {
+	if compressed, err := os.ReadFile("/bundle/delta.tar.gz"); err == nil {
+		reader, gzErr := gzip.NewReader(bytes.NewReader(compressed))
+		if gzErr != nil {
+			return nil, gzErr
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(reader, int64(pv.MaxPreparationDeltaBytes)+1))
+		closeErr := reader.Close()
+		if readErr != nil || closeErr != nil || len(raw) == 0 || len(raw) > pv.MaxPreparationDeltaBytes {
+			return nil, errValidationPreparation
+		}
+		return raw, nil
+	}
+	raw, err := os.ReadFile("/bundle/delta.tar")
+	if err != nil || len(raw) == 0 || len(raw) > pv.MaxPreparationDeltaBytes {
+		return nil, errValidationPreparation
+	}
+	return raw, nil
 }
 
 func validationSideCheckoutPolicy(leader bool) error {

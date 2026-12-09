@@ -70,13 +70,13 @@ func (b *Backend) buildPreparationJob(task *corev1alpha1.Task) (*batchv1.Job, er
 		{Name: "HOME", Value: preparationWorkspace}, {Name: "TMPDIR", Value: preparationWorkspace},
 	}
 	if fullCheckout {
-		workLimit = resource.MustParse("1Gi")
+		workLimit = resource.MustParse("2Gi")
 		deadlineSeconds = min(int64(300), int64(b.config.RunTimeout/time.Second))
 		goMaxProcs = "2"
-		goMemLimit = "768MiB"
+		goMemLimit = "1536MiB"
 		containerResources = corev1.ResourceRequirements{
 			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("512Mi")},
-			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("1Gi")},
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("3Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("2Gi")},
 		}
 		envVars = append(envVars, corev1.EnvVar{Name: "ORKA_VALIDATION_FULL_CHECKOUT", Value: preparationMarkerSet})
 	}
