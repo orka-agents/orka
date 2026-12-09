@@ -486,34 +486,29 @@ func isLiteralQuoteClose(rest string, idx int, quote byte) bool {
 	}
 	after := rest[idx+1:]
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
-		return nextQuoteBelongsToLaterAssignment(after[1:], quote)
+		return nextQuoteBelongsToLaterAssignment(after[1:], quote, true)
 	}
 	if after[0] == '&' || after[0] == '|' {
-		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(after, "&|"), quote)
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(after, "&|"), quote, true)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
 	}
 	trimmed := strings.TrimLeft(after, " \t")
 	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
-		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote)
+		return nextQuoteBelongsToLaterAssignment(strings.TrimLeft(trimmed, "&|;"), quote, true)
 	}
-	stripped := strings.TrimLeft(trimmed, "-")
-	if loc := sensitiveAssignmentHeadPrefixRe.FindStringIndex(stripped); loc != nil {
-		afterHead := stripped[loc[1]:]
-		return len(afterHead) > 0 && afterHead[0] == quote && strings.IndexByte(afterHead[1:], quote) >= 0
-	}
-	return false
+	return nextQuoteBelongsToLaterAssignment(trimmed, quote, false)
 }
 
-func nextQuoteBelongsToLaterAssignment(after string, quote byte) bool {
+func nextQuoteBelongsToLaterAssignment(after string, quote byte, allowNoQuote bool) bool {
 	trimmed := strings.TrimLeft(after, " \t\r\n")
 	if trimmed == "" {
 		return true
 	}
 	beforeNextQuote, restAfterQuote, ok := strings.Cut(trimmed, string(quote))
 	if !ok {
-		return true
+		return allowNoQuote
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
 	if len(locs) == 0 || locs[len(locs)-1][1] != len(beforeNextQuote) {

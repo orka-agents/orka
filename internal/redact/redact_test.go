@@ -212,6 +212,7 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 		`$password = "C:\keys\"; $apiKey = "` + value + `"`:                               `$password = "[REDACTED]"; $apiKey = "[REDACTED]"`,
 		`password = "prefix\" --token=x ` + value + `"`:                                   `password = "[REDACTED]"`,
 		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:                                 `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+		`PASSWORD='C:\keys\' client --api-key='` + value + `'`:                            `PASSWORD='[REDACTED]' client --api-key='[REDACTED]'`,
 		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:                                `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:                        `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
 		`PASSWORD='C:\keys\'; TOKEN=one; API_KEY='` + value + `'`:                         `PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'`,
@@ -474,6 +475,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"parts":["ghp_abcdefghij","klmnopqrstuvwxyz0123"],"severity":"critical","status":"validated"}`,
 			want:      `{"parts":["[REDACTED]","[REDACTED]"],"severity":"critical","status":"validated"}`,
 			forbidden: []string{"ghp_abcdefghij", "klmnopqrstuvwxyz0123"},
+		},
+		{
+			name:      "leaf with standalone token plus trailing split token and long split token prefix",
+			input:     `{"mixed":["ghp_abcdefghijklmnopqrstuvwxyz0123 and ghp_abcdefghij","klmnopqrstuvwxyz0123"],"longSplit":["ghp_abcdefghijklmnopqrst","uvwxyz0123456789"]}`,
+			want:      `{"mixed":["[REDACTED]","[REDACTED]"],"longSplit":["[REDACTED]","[REDACTED]"]}`,
+			forbidden: []string{"ghp_abcdefghijklmnopqrstuvwxyz0123", "ghp_abcdefghij", "klmnopqrstuvwxyz0123", "ghp_abcdefghijklmnopqrst", "uvwxyz0123456789"},
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",

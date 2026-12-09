@@ -258,7 +258,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	}
 	for _, group := range arrayGroups {
 		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, mask)
+		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask)
 	}
 	if len(mask) == 0 {
 		mask = nil
@@ -266,36 +266,12 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	return leaves, redactedLeaves, mask, nil
 }
 
-func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, mask map[int]bool) map[int]bool {
+func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, redactText func(string) string, mask map[int]bool) map[int]bool {
 	flushRun := func(runStart, runEnd int) {
 		if runEnd-runStart < 2 {
 			return
 		}
-		runLeaves := leaves[runStart:runEnd]
-		concat := strings.Join(runLeaves, "")
-		concatRedacted := SensitiveText(concat)
-		if concatRedacted != concat {
-			runSensitive := make([]string, len(runLeaves))
-			for j, leaf := range runLeaves {
-				runSensitive[j] = SensitiveText(leaf)
-			}
-			if concatRedacted != strings.Join(runSensitive, "") {
-				if mask == nil {
-					mask = make(map[int]bool)
-				}
-				groupMask := make(map[int]bool)
-				markSplitMatches(runLeaves, runSensitive, "", groupMask, SensitiveText, concat, concatRedacted)
-				if len(groupMask) == 0 {
-					for j := range runLeaves {
-						groupMask[j] = true
-					}
-				}
-				for j := range groupMask {
-					mask[runStart+j] = true
-				}
-			}
-		}
-		mask = markSplitTokensInGroup(leaves, runStart, runEnd, mask)
+		mask = markArrayGroupSplitMatches(leaves, redactedLeaves, runStart, runEnd, "", redactText, mask, "", "")
 	}
 	runStart := start
 	for i := start; i < end; i++ {
@@ -304,17 +280,16 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, mas
 			runStart = i + 1
 			continue
 		}
-		if hasOpenHeaderSuffix(leaves[i]) {
+		if redactedLeaves[i] != leaves[i] {
 			flushRun(runStart, i)
-			runStart = i
-			continue
-		}
-		if redactedLeaves[i] != leaves[i] && SensitiveText(leaves[i]) != leaves[i] {
-			flushRun(runStart, i)
+			if i+1 < end && !mask[i+1] && (hasOpenHeaderSuffix(leaves[i]) || hasOpenURLQuerySuffix(leaves[i])) {
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, i+2, "", redactText, mask, "", "")
+			}
 			runStart = i + 1
 		}
 	}
 	flushRun(runStart, end)
+	mask = markSplitTokensInGroup(leaves, start, end, mask)
 	return mask
 }
 
@@ -332,6 +307,18 @@ func hasOpenHeaderSuffix(leaf string) bool {
 		return false
 	}
 	return cookieHeaderRe.MatchString(lastLine) || authorizationHeaderRe.MatchString(lastLine)
+}
+
+func hasOpenURLQuerySuffix(leaf string) bool {
+	if leaf == "" {
+		return false
+	}
+	switch leaf[len(leaf)-1] {
+	case '?', '&', '=', '#':
+		return true
+	default:
+		return false
+	}
 }
 
 func markSplitTokensInGroup(leaves []string, start, end int, mask map[int]bool) map[int]bool {
@@ -362,17 +349,64 @@ func markSplitTokensInGroup(leaves []string, start, end int, mask map[int]bool) 
 		if matchEnd <= offsets[first][1] {
 			continue
 		}
-		if wellKnownTokenRe.MatchString(groupLeaves[first]) || jwtRe.MatchString(groupLeaves[first]) {
+		firstMatch := concat[matchStart:offsets[first][1]]
+		alreadyComplete := wellKnownTokenRe.MatchString(firstMatch) || jwtRe.MatchString(firstMatch)
+		last := first
+		for i := first + 1; i < len(offsets) && offsets[i][0] < matchEnd; i++ {
+			partEnd := min(offsets[i][1], matchEnd)
+			part := concat[offsets[i][0]:partEnd]
+			if alreadyComplete && !hasMixedTokenClasses(part) {
+				break
+			}
+			last = i
+			if !alreadyComplete {
+				prefix := concat[matchStart:partEnd]
+				alreadyComplete = wellKnownTokenRe.MatchString(prefix) || jwtRe.MatchString(prefix)
+			}
+		}
+		if last == first {
 			continue
 		}
 		if mask == nil {
 			mask = make(map[int]bool)
 		}
-		for i := first; i < len(offsets) && offsets[i][0] < matchEnd; i++ {
+		for i := first; i <= last; i++ {
 			mask[start+i] = true
 		}
 	}
 	return mask
+}
+
+func hasMixedTokenClasses(s string) bool {
+	var hasLower, hasUpper, hasDigit, hasSymbol bool
+	upperCount := 0
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+			upperCount++
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == '_' || c == '-' || c == '.':
+			hasSymbol = true
+		}
+	}
+	classes := 0
+	for _, present := range []bool{hasLower, hasUpper, hasDigit, hasSymbol} {
+		if present {
+			classes++
+		}
+	}
+	if classes < 2 {
+		return false
+	}
+	if classes == 2 && hasUpper && hasLower && upperCount == 1 && len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z' {
+		return false
+	}
+	return true
 }
 
 func isTokenWordByte(b byte) bool {

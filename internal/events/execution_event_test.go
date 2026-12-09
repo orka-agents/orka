@@ -324,6 +324,7 @@ func TestRedactExecutionEventResultTextPreservesFieldsBetweenURLRewriteAndSplitS
 	for input, want := range map[string]string{
 		`{"url":"https://example.test/a?x=1","severity":"critical","parts":["the token is ","synthetic-private-value"],"tail":"kept"}`: `{"url":"https://example.test/a","severity":"critical","parts":["the token is ","[REDACTED]"],"tail":"kept"}`,
 		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["https://example.test/a","critical"]}`,
+		`{"steps":["https://example.test/a?opaque=","synthetic-private-value"]}`:                                                       `{"steps":["https://example.test/a","[REDACTED]"]}`,
 	} {
 		if got := RedactExecutionEventResultText(input); got != want {
 			t.Fatalf("RedactExecutionEventResultText(%s) = %s, want %s", input, got, want)
