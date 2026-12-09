@@ -226,7 +226,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckPathScope(
 	for _, f := range openFindings {
 		path := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(f.File), "\\", "/"), "./")
 		if path == "" {
-			continue
+			return repositoryMonitorPreflightResult{Allowed: true}, nil
 		}
 		fileScoped++
 		if repositoryMonitorPathIsControlPath(path) {

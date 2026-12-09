@@ -242,6 +242,23 @@ func TestRepositoryMonitorPreflightPathPolicyAndChangedFilesRejectAtZeroTokens(t
 		if item.SkipReason != repositoryMonitorPatchPathDenied {
 			t.Fatalf("SkipReason = %q, want %q", item.SkipReason, repositoryMonitorPatchPathDenied)
 		}
+
+		mixedJSON, _ := json.Marshal([]repositoryMonitorReviewFinding{
+			{ID: "f1", File: ".github/workflows/ci.yml", Line: 10, Title: "Workflow issue", Status: "open"},
+			{ID: "f2", Title: "General design problem", Status: "open"},
+		})
+		mixed := *review
+		mixed.ID = "rev-22-mixed"
+		mixed.FindingsJSON = string(mixedJSON)
+		if err := db.CreateReviewRecord(ctx, &mixed); err != nil {
+			t.Fatal(err)
+		}
+		mixedItem := *item
+		mixedItem.LastReviewID = mixed.ID
+		res, err := r.repositoryMonitorPreflightCheckPathScope(ctx, monitor, pr, &mixedItem, repositoryMonitorCommandIntentFix)
+		if err != nil || !res.Allowed {
+			t.Fatalf("path scope with a finding that has no path = %+v err=%v, want allowed", res, err)
+		}
 	})
 }
 
