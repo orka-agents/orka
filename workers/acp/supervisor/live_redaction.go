@@ -264,7 +264,11 @@ func (r *credentialRedactor) redactText(value string) string {
 }
 
 func (r *credentialRedactor) redactTerminalResult(value string) string {
-	if document, ok := redact.JSONDocument(value, r.redactText); ok {
+	var exact []string
+	if r != nil {
+		exact = r.values
+	}
+	if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, exact); ok {
 		return document
 	}
 	return executionevents.RedactExecutionEventText(r.replace(value))

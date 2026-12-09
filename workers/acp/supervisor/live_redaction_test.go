@@ -729,6 +729,7 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 		"header pair":        {"schemaVersion": 1, "Authorization": "Bearer " + secret},
 		"spaced key":         {"schemaVersion": 1, "my password": secret},
 		"split key":          {"schemaVersion": 1, "lines": []string{"-----BEGIN RSA PRIVATE KEY-----", secret, "-----END RSA PRIVATE KEY-----"}},
+		"split exact":        {"schemaVersion": 1, "parts": []string{testLiveCredential[:16], testLiveCredential[16:]}},
 		"cookie line":        {"schemaVersion": 1, "summary": "Set-Cookie: sessionid=" + secret, "next": "kept"},
 	}
 	for name, document := range cases {
@@ -738,7 +739,8 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := redactor.redactTerminalResult(string(raw))
-			if strings.Contains(got, secret) || strings.Contains(got, testLiveCredential) {
+			if strings.Contains(got, secret) || strings.Contains(got, testLiveCredential) ||
+				strings.Contains(got, testLiveCredential[:16]) || strings.Contains(got, testLiveCredential[16:]) {
 				t.Fatalf("terminal result = %s, want every credential redacted", got)
 			}
 			var decoded struct {

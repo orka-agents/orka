@@ -420,3 +420,22 @@ func TestJSONDocumentSkipsPerLeafRedactionWhenJoinedClean(t *testing.T) {
 		t.Fatalf("JSONDocument() invoked redactText %d times on clean array of %d leaves, want 1", calls, len(items))
 	}
 }
+
+func TestJSONDocumentRedactsExactCredentialSplitAcrossLeaves(t *testing.T) {
+	credential := "orka-session-secret-0123456789abcdef"
+	redactWithExact := func(s string) string {
+		return SensitiveText(strings.ReplaceAll(s, credential, redactedValue))
+	}
+	input := `{"kept":"ok","parts":["` + credential[:16] + `","` + credential[16:] + `"],"after":"clean"}`
+	got, ok := JSONDocumentWithExactValues(input, redactWithExact, []string{credential})
+	if !ok || !json.Valid([]byte(got)) {
+		t.Fatalf("JSONDocumentWithExactValues() = %s, %t, want valid JSON", got, ok)
+	}
+	if strings.Contains(got, credential[:16]) || strings.Contains(got, credential[16:]) {
+		t.Fatalf("JSONDocumentWithExactValues() = %s, want both split credential leaves redacted", got)
+	}
+	want := `{"kept":"ok","parts":["[REDACTED]","[REDACTED]"],"after":"clean"}`
+	if got != want {
+		t.Fatalf("JSONDocumentWithExactValues() = %s, want %s", got, want)
+	}
+}

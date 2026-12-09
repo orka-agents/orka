@@ -15,12 +15,16 @@ const (
 var errJSONDocumentTooDeep = errors.New("JSON document nests too deeply to redact by value")
 
 func JSONDocument(document string, redactText func(string) string) (string, bool) {
+	return JSONDocumentWithExactValues(document, redactText, nil)
+}
+
+func JSONDocumentWithExactValues(document string, redactText func(string) string, exactValues []string) (string, bool) {
 	trimmed := strings.TrimSpace(document)
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid([]byte(trimmed)) {
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, err := collectSplitStringRedactions(rawBytes, redactText)
+	leaves, redactedLeaves, splitMask, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
 	if err != nil {
 		return document, false
 	}
@@ -204,7 +208,7 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	}
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string) ([]string, []string, map[int]bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, error) {
 	var leaves []string
 	if err := collectJSONStringLeaves(raw, 0, &leaves); err != nil {
 		return nil, nil, nil, err
@@ -212,19 +216,22 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string) ([
 	if len(leaves) < 2 {
 		return leaves, nil, nil, nil
 	}
+	mask := markExactSplitLeaves(leaves, exactValues)
 	joined := strings.Join(leaves, "\n")
 	joinedRedacted := redactText(joined)
 	if joinedRedacted == joined {
-		return leaves, leaves, nil, nil
+		return leaves, leaves, mask, nil
 	}
 	redactedLeaves := make([]string, len(leaves))
 	for i, leaf := range leaves {
 		redactedLeaves[i] = redactText(leaf)
 	}
 	if joinedRedacted == strings.Join(redactedLeaves, "\n") {
-		return leaves, redactedLeaves, nil, nil
+		return leaves, redactedLeaves, mask, nil
 	}
-	mask := make(map[int]bool)
+	if mask == nil {
+		mask = make(map[int]bool)
+	}
 	markSplitMatches(leaves, redactedLeaves, mask, redactText, joined, joinedRedacted)
 	if len(mask) == 0 {
 		for i := range leaves {
@@ -232,6 +239,43 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string) ([
 		}
 	}
 	return leaves, redactedLeaves, mask, nil
+}
+
+func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
+	if len(exactValues) == 0 {
+		return nil
+	}
+	concat := strings.Join(leaves, "")
+	var offsets [][2]int
+	var mask map[int]bool
+	for _, secret := range exactValues {
+		if secret == "" {
+			continue
+		}
+		searchFrom := 0
+		for searchFrom < len(concat) {
+			idx := strings.Index(concat[searchFrom:], secret)
+			if idx < 0 {
+				break
+			}
+			if offsets == nil {
+				offsets = make([][2]int, len(leaves))
+				cursor := 0
+				for i, leaf := range leaves {
+					offsets[i] = [2]int{cursor, cursor + len(leaf)}
+					cursor += len(leaf)
+				}
+			}
+			if mask == nil {
+				mask = make(map[int]bool)
+			}
+			start := searchFrom + idx
+			end := start + len(secret)
+			markLeavesOverlappingSpan(offsets, start, end, mask)
+			searchFrom = start + 1
+		}
+	}
+	return mask
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {
