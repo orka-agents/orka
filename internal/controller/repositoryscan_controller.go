@@ -129,6 +129,8 @@ type RepositoryScanReconciler struct {
 	GitHubAPIBaseURL              string
 }
 
+var reportedValidationRejections sync.Map
+
 func validationStatusChanged(previousStatus, previousJSON string, finding *store.Finding) bool {
 	if finding == nil {
 		return false
@@ -5876,8 +5878,10 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		var validationMetricStatus string
 		if validationProblem != "" {
-			log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
-				"task", task.Name, "finding", finding.ID, "reason", validationProblem)
+			if _, reported := reportedValidationRejections.LoadOrStore(task.UID, struct{}{}); !reported {
+				log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
+					"task", task.Name, "finding", finding.ID, "reason", validationProblem)
+			}
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
