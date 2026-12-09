@@ -22,6 +22,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  wait
   if [[ "$builder_created" == 1 ]]; then
     docker buildx rm --timeout 120s "$run_id" >/dev/null || status=1
   fi
@@ -49,14 +50,10 @@ checkout_source() {
   git -C "$work/$name" checkout --quiet --detach FETCH_HEAD
   [[ "$(git -C "$work/$name" rev-parse HEAD)" == "$revision" ]]
 }
-checkout_source agentkit https://github.com/sozercan/agentkit.git "$agentkit_revision"
-checkout_source foundry https://github.com/orka-agents/agent-runtime-foundry.git "$foundry_revision"
-python3 -m venv "$work/venv"
-python="$work/venv/bin/python"
-"$python" -m pip --quiet install "$work/agentkit/runtimes/common"
-"$python" -B -m unittest discover -s examples/human-approval-v2 -p 'test_*.py' -v
-"$python" -B -m unittest discover -s "$fixture" -p 'test_*.py' -v
-"$python" "$fixture/prepare.py" --agentkit "$work/agentkit" --output "$work/context"
+checkout_source agentkit https://github.com/sozercan/agentkit.git "$agentkit_revision" &
+agentkit_checkout_pid=$!
+checkout_source foundry https://github.com/orka-agents/agent-runtime-foundry.git "$foundry_revision" &
+foundry_checkout_pid=$!
 
 architecture="$(docker info --format '{{.Architecture}}')"
 case "$architecture" in
@@ -64,14 +61,33 @@ case "$architecture" in
   aarch64|arm64) architecture=arm64 ;;
   *) echo "unsupported Docker architecture: $architecture" >&2; exit 1 ;;
 esac
+
+cluster_created=1
+"$kindctl" create --tag "$run_id" &
+kind_create_pid=$!
+
+wait "$agentkit_checkout_pid"
+python3 -m venv "$work/venv"
+python="$work/venv/bin/python"
+"$python" -m pip --quiet install "$work/agentkit/runtimes/common"
+"$python" -B -m unittest discover -s examples/human-approval-v2 -p 'test_*.py' -v &
+example_test_pid=$!
+"$python" -B -m unittest discover -s "$fixture" -p 'test_*.py' -v &
+fixture_test_pid=$!
+"$python" "$fixture/prepare.py" --agentkit "$work/agentkit" --output "$work/context"
+
+wait "$foundry_checkout_pid"
 (
   cd "$work/foundry"
   CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath \
     -o "$work/context/agent-runtime-foundry" ./cmd/agent-runtime-foundry
-)
+) &
+foundry_build_pid=$!
 
-cluster_created=1
-"$kindctl" create --tag "$run_id"
+wait "$example_test_pid"
+wait "$fixture_test_pid"
+wait "$foundry_build_pid"
+wait "$kind_create_pid"
 export KUBECONFIG
 KUBECONFIG="$("$kindctl" path --tag "$run_id")"
 context="$(kubectl --kubeconfig "$KUBECONFIG" config current-context)"
@@ -91,11 +107,25 @@ docker buildx create --name "$run_id" --driver docker-container \
   --buildkitd-config "$work/buildkitd.toml" >/dev/null
 export BUILDX_BUILDER="$run_id"
 
+build_with_cache() {
+  local scope="$1"
+  shift
+  local cache_args=()
+  if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" && -f "${E2E_BUILDX_CACHE_SRC}/${scope}/index.json" ]]; then
+    cache_args+=(--cache-from "type=local,src=${E2E_BUILDX_CACHE_SRC}/${scope}")
+  fi
+  if [[ -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+    mkdir -p "${E2E_BUILDX_CACHE_DEST}/${scope}"
+    cache_args+=(--cache-to "type=local,dest=${E2E_BUILDX_CACHE_DEST}/${scope},mode=min,compression=zstd")
+  fi
+  docker buildx build --load "${cache_args[@]}" "$@"
+}
+
 printf '{}\n' >"$work/images.json"
 base_pids=()
 for image in agentkit-base agentkit-hosted foundry-base fixture; do
   (
-    docker build \
+    build_with_cache "human-approval-$image" \
       --platform "linux/$architecture" -f "$work/context/Dockerfile.$image" \
       -t "orka-approval-$image:$run_id" "$work/context"
     orka_kind_registry_push "orka-approval-$image:$run_id" "orka/approval-$image" >"$work/ref-$image.txt"
@@ -103,14 +133,14 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   base_pids+=($!)
 done
 (
-  docker build \
+  build_with_cache "ghcr.io-orka-agents-orka-latest" \
     --platform "linux/$architecture" -f Dockerfile \
     -t "orka-approval-controller:$run_id" .
   orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller >"$work/ref-controller.txt"
 ) &
 controller_pid=$!
 (
-  docker build \
+  build_with_cache "ghcr.io-orka-agents-orka-workspace-publisher-e2e" \
     --platform "linux/$architecture" -f workers/publisher/Dockerfile \
     -t "orka-approval-publisher:$run_id" .
   orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher >"$work/ref-publisher.txt"
@@ -133,7 +163,7 @@ for provider in agentkit foundry; do
   (
     source_image="$(jq -r --arg name "$provider-base" '.[$name].image' "$work/images.json")"
     upper="$(printf '%s' "$provider" | tr '[:lower:]' '[:upper:]')"
-    docker build \
+    build_with_cache "human-approval-$provider" \
       --platform "linux/$architecture" \
       --build-arg "${upper}_RUNTIME_IMAGE=$source_image" \
       --build-arg "${upper}_ADAPTER_DIGEST=${source_image##*@}" \
