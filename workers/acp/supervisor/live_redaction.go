@@ -274,6 +274,23 @@ func (r *credentialRedactor) redactTerminalResult(value string) string {
 	if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, exact); ok {
 		return document
 	}
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) >= 2 && trimmed[0] == '"' && json.Valid([]byte(trimmed)) {
+		var decoded string
+		if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+			redacted := r.redactText(decoded)
+			if redacted != decoded {
+				var buf bytes.Buffer
+				enc := json.NewEncoder(&buf)
+				enc.SetEscapeHTML(false)
+				if enc.Encode(redacted) == nil {
+					encoded := strings.TrimSuffix(buf.String(), "\n")
+					start := strings.Index(value, trimmed)
+					return value[:start] + encoded + value[start+len(trimmed):]
+				}
+			}
+		}
+	}
 	return executionevents.RedactExecutionEventText(r.replace(value))
 }
 

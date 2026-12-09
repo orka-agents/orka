@@ -226,14 +226,10 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if !isJSONNumberStart(value[0]) {
 		return false
 	}
-	switch normalized {
-	case "maxtokens", "maxoutputtokens", "maxinputtokens", "maxcompletiontokens", "contextwindowtokens",
-		"prompttokens", "completiontokens", "inputtokens", "outputtokens", "cachedinputtokens",
-		"cachewriteinputtokens", "totaltokens", "totaltokencount", "tokencount", "cachedtokens", "reasoningtokens":
+	if strings.HasSuffix(normalized, "tokens") || strings.HasSuffix(normalized, "tokencount") || strings.HasSuffix(normalized, "tokenlimit") || strings.HasSuffix(normalized, "tokenbudget") {
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, error) {

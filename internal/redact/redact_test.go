@@ -491,8 +491,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
-			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","tokenUsage":[5,7]}`,
-			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","tokenUsage":[5,7]}`,
+			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","expr":"password = \"secret-value\"+suffix;","budget_tokens":2048,"tokenUsage":[5,7]}`,
+			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","expr":"password = \"[REDACTED]\"+suffix;","budget_tokens":2048,"tokenUsage":[5,7]}`,
 			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix", "secret-value"},
 		},
 	}
