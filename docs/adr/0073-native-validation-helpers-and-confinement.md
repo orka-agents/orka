@@ -77,18 +77,25 @@ achieved reliably in Go or via recreate-on-drift reconciliation alone:
   `userfaultfd`, `io_uring`, raw/packet/netlink sockets, device creation, and
   privilege-changing syscalls remain denied.
 
-### Non-recreating `NetworkPolicy` verification after dispatch (`internal/patchverification/kube`)
+### Non-recreating, non-overlapping `NetworkPolicy` verification (`internal/patchverification/kube`)
 
-- **Create `NetworkPolicy` only before workload execution; fail closed if lost afterward**
-  (`kube.Service.ensureNetworkPolicy`, `kube.Service.verifyDispatchedNetworkPolicy`,
-  `kube.Service.observeCheckJob`, `kube.Service.reconcileSideCheckoutGate`):
+- **Create `NetworkPolicy` only before workload execution; reject overlapping allow policies
+  and fail closed if isolation is lost afterward**
+  (`kube.Service.ensureNetworkPolicy`, `kube.Service.verifyExistingNetworkPolicy`,
+  `kube.Service.verifyNoOverlappingNetworkPolicies`,
+  `kube.Service.verifyDispatchedNetworkPolicy`, `kube.Service.observeCheckJob`,
+  `kube.Service.reconcileSideCheckoutGate`):
   `ensureNetworkPolicy` is restricted to pre-dispatch setup (before `Create(Job)` for
   bounded-archive checks, and before releasing `<job>-gate` after `prepare-checkout` exits
-  for full-checkout side Jobs). Once the Job is running or the gate is released,
-  reconciliation calls `verifyDispatchedNetworkPolicy` and never recreates a missing or
-  mutated `NetworkPolicy`; non-transient absence or drift marks the dispatch failed
-  (`MarkKubernetesValidationDispatchFailed`) so unconfined execution can never be sealed as
-  valid evidence.
+  for full-checkout side Jobs). Because Kubernetes `NetworkPolicy` rules are additive, both
+  pre-execution admission (`ensureNetworkPolicy`) and post-release observation
+  (`verifyDispatchedNetworkPolicy`) scan all `NetworkPolicy` objects in the validation
+  namespace (`verifyNoOverlappingNetworkPolicies`) against the Job template, projected Job
+  controller labels, and observed Pod labels: any other `NetworkPolicy` selecting the
+  validation Pod with non-empty `Ingress` or `Egress` rules is rejected before Job creation
+  or gate release and invalidates active dispatches (`MarkKubernetesValidationDispatchFailed`)
+  if introduced later. Once execution begins, missing, mutated, or overlapped policies are
+  never recreated or ignored so unconfined execution can never be sealed as valid evidence.
 
 ## Consequences
 

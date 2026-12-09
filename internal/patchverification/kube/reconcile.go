@@ -223,7 +223,7 @@ func (s *Service) resumePlannedJob(ctx context.Context, submission *pv.Kubernete
 		if existing.UID == "" || !metav1.IsControlledBy(existing, task) || !jobExecutionMatches(job, existing) {
 			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "existing Job identity or execution specification changed")
 		}
-		if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, job.Name, "validation NetworkPolicy disappeared after Job dispatch"); netErr != nil || failureReason != "" {
+		if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, existing, nil, "validation NetworkPolicy disappeared after Job dispatch"); netErr != nil || failureReason != "" {
 			if netErr != nil {
 				return netErr
 			}
@@ -265,9 +265,10 @@ func (s *Service) resumePlannedJob(ctx context.Context, submission *pv.Kubernete
 			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "input ConfigMap identity changed")
 		}
 	}
-	if err := s.ensureNetworkPolicy(ctx, task, job); err != nil {
+	if err := s.ensureNetworkPolicy(ctx, task, job, nil); err != nil {
 		if permanentAPIError(err) {
-			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "Kubernetes rejected network isolation policy")
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID,
+				networkIsolationFailureReason(err, "Kubernetes rejected network isolation policy"))
 		}
 		return err
 	}
@@ -302,15 +303,19 @@ func (s *Service) observeCheckJob(ctx context.Context, submission *pv.Kubernetes
 	if !jobExecutionMatches(expected, job) {
 		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "Job execution specification changed")
 	}
-	if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, expected.Name, "validation NetworkPolicy disappeared during execution"); netErr != nil || failureReason != "" {
+	pods := &corev1.PodList{}
+	if err := s.reader.List(ctx, pods, client.InNamespace(task.Namespace), client.MatchingLabels{"job-name": job.Name}); err != nil {
+		return ctrl.Result{}, err
+	}
+	var observedPod *corev1.Pod
+	if len(pods.Items) == 1 {
+		observedPod = &pods.Items[0]
+	}
+	if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, job, observedPod, "validation NetworkPolicy disappeared during execution"); netErr != nil || failureReason != "" {
 		if netErr != nil {
 			return ctrl.Result{}, netErr
 		}
 		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, dispatch.CheckID, failureReason)
-	}
-	pods := &corev1.PodList{}
-	if err := s.reader.List(ctx, pods, client.InNamespace(task.Namespace), client.MatchingLabels{"job-name": job.Name}); err != nil {
-		return ctrl.Result{}, err
 	}
 	if len(pods.Items) == 0 {
 		if job.Status.Failed > 0 || time.Since(job.CreationTimestamp.Time) > time.Duration(check.TimeoutSeconds+150)*time.Second {
@@ -544,16 +549,16 @@ func (s *Service) reconcileSideCheckoutGate(ctx context.Context, submission *pv.
 		return "side network gate identity or state is invalid", nil
 	}
 	if gate.Data[sideGateKey] == sideGateReady || sideValidationContainerStarted(pod) {
-		return s.verifyDispatchedNetworkPolicy(ctx, task, expected.Name, "validation NetworkPolicy disappeared after network gate release")
+		return s.verifyDispatchedNetworkPolicy(ctx, task, expected, pod, "validation NetworkPolicy disappeared after network gate release")
 	}
 	for _, initStatus := range pod.Status.InitContainerStatuses {
 		if initStatus.Name == checkoutContainerName && initStatus.State.Terminated != nil {
 			if initStatus.State.Terminated.ExitCode != 0 {
 				return "side checkout or workspace delta preparation failed", nil
 			}
-			if err := s.ensureNetworkPolicy(ctx, task, expected); err != nil {
+			if err := s.ensureNetworkPolicy(ctx, task, expected, pod); err != nil {
 				if permanentAPIError(err) {
-					return "Kubernetes rejected network isolation policy", nil
+					return networkIsolationFailureReason(err, "Kubernetes rejected network isolation policy"), nil
 				}
 				return "", err
 			}

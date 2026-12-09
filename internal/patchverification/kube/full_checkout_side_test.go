@@ -206,3 +206,215 @@ func TestFullCheckoutSideJobRunsOneJobPerSideWithNetworkCutoffGate(t *testing.T)
 	err = ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName}, &networkingv1.NetworkPolicy{})
 	require.True(t, apierrors.IsNotFound(err))
 }
+
+func TestFullCheckoutSideGateRefusesOverlappingAllowNetworkPolicyBeforeAndAfterRelease(t *testing.T) {
+	t.Run("before-gate-release", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		for _, add := range []func(*runtime.Scheme) error{corev1alpha1.AddToScheme, corev1.AddToScheme, batchv1.AddToScheme, networkingv1.AddToScheme} {
+			require.NoError(t, add(scheme))
+		}
+		counter := 0
+		ctrlClient := ctrlfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).
+			WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				counter++
+				if obj.GetUID() == "" {
+					obj.SetUID(types.UID("uid-" + string(rune('a'+counter))))
+				}
+				obj.SetCreationTimestamp(metav1.Now())
+				return c.Create(ctx, obj, opts...)
+			}}).Build()
+		db, err := sqlite.NewDB(":memory:")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		store := sqlite.NewStore(db, ":memory:")
+		digest := pv.Digest([]byte("img"))
+		service, err := New(ctrlClient, ctrlClient, kubernetesfake.NewSimpleClientset(), store, scheme, Config{
+			Enabled: true, Namespace: "default",
+			HelperImage: "example/helper@" + digest, HelperImageID: digest,
+			ToolImage: "example/tool@" + digest, ToolImageID: digest,
+			Platform: "linux/amd64", Profile: pv.Offline,
+			NodeSelectorKey: "orka.ai/validation", NodeSelectorValue: "dedicated",
+		})
+		require.NoError(t, err)
+		service.SetJobRenderer(service.BuildValidationJob)
+
+		manifest, _ := testManifest(t, service)
+		manifest.Action = pv.ValidateReport
+		manifest.DeclaredChanges = nil
+		manifest.Sources.Repository = "https://github.com/example/keda"
+		manifest.Sources.Patched = pv.SourceIdentity{}
+		manifest.Sources.DiffDigest = ""
+		manifest.Sources.Original.ArchiveDigest = pv.Digest([]byte("meta"))
+		manifest.ApplicationSourceMetadata = &pv.ApplicationSourceMetadata{
+			Version: pv.ApplicationProtocolVersion,
+			Original: pv.ApplicationArchiveMetadata{
+				ArchiveDigest: manifest.Sources.Original.ArchiveDigest,
+				Entries:       1, ArchiveBytes: 512, ContentBytes: 10,
+			},
+		}
+		metaBytes, err := json.Marshal(manifest.ApplicationSourceMetadata)
+		require.NoError(t, err)
+		provenance := map[string][]byte{pv.Digest(metaBytes): metaBytes}
+		manifest.Environment.Dependencies[pv.FullCheckoutPolicyKey] = pv.FullCheckoutPolicy
+		manifest.Environment.Dependencies["orka.remediation.general-image"] = "example/general@" + digest
+		manifest.Environment.Dependencies["orka.remediation.general-image-id"] = digest
+		manifest.Files = []pv.FrozenFile{{Path: "check", Content: []byte("#!/bin/sh\n"), Digest: pv.Digest([]byte("#!/bin/sh\n")), Executable: true},
+			{Path: "normal", Content: []byte("#!/bin/sh\n"), Digest: pv.Digest([]byte("#!/bin/sh\n")), Executable: true}}
+		for _, f := range manifest.Files {
+			provenance[f.Digest] = f.Content
+		}
+		require.NoError(t, pv.ValidateManifest(manifest))
+
+		submission, err := service.Submit(t.Context(), "default", "user", manifest, provenance)
+		require.NoError(t, err)
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		loaded, err := service.GetSubmission(t.Context(), "default", submission.RequestID)
+		require.NoError(t, err)
+
+		origJobName := validationJobName(loaded.RunID, pv.Original, pv.SideDispatchCheckID)
+		origJob := &batchv1.Job{}
+		require.NoError(t, ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName}, origJob))
+
+		require.NoError(t, ctrlClient.Create(t.Context(), &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "allow-egress", Namespace: "default"},
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{validationRequestLabel: submission.RequestID}},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+				Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+			},
+		}))
+
+		origPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: origJobName + "-pod", Namespace: "default", UID: "pod-orig-uid",
+				Labels:          origJob.Spec.Template.Labels,
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(origJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+			},
+			Spec: origJob.Spec.Template.Spec,
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				InitContainerStatuses: []corev1.ContainerStatus{
+					{Name: checkoutContainerName, ContainerID: "c-checkout", ImageID: digest, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}},
+				},
+			},
+		}
+		origPod.Labels["job-name"] = origJobName
+		require.NoError(t, ctrlClient.Create(t.Context(), origPod))
+
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		gate := &corev1.ConfigMap{}
+		require.NoError(t, ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName + "-gate"}, gate))
+		require.Equal(t, "false", gate.Data["ready"])
+		dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), loaded.RunID, pv.Original, pv.SideDispatchCheckID)
+		require.NoError(t, err)
+		require.Equal(t, pv.DispatchFailed, dispatch.State)
+		require.Contains(t, dispatch.Failure, "overlapping NetworkPolicy")
+	})
+
+	t.Run("after-gate-release", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		for _, add := range []func(*runtime.Scheme) error{corev1alpha1.AddToScheme, corev1.AddToScheme, batchv1.AddToScheme, networkingv1.AddToScheme} {
+			require.NoError(t, add(scheme))
+		}
+		counter := 0
+		ctrlClient := ctrlfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).
+			WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				counter++
+				if obj.GetUID() == "" {
+					obj.SetUID(types.UID("uid-" + string(rune('a'+counter))))
+				}
+				obj.SetCreationTimestamp(metav1.Now())
+				return c.Create(ctx, obj, opts...)
+			}}).Build()
+		db, err := sqlite.NewDB(":memory:")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		store := sqlite.NewStore(db, ":memory:")
+		digest := pv.Digest([]byte("img"))
+		service, err := New(ctrlClient, ctrlClient, kubernetesfake.NewSimpleClientset(), store, scheme, Config{
+			Enabled: true, Namespace: "default",
+			HelperImage: "example/helper@" + digest, HelperImageID: digest,
+			ToolImage: "example/tool@" + digest, ToolImageID: digest,
+			Platform: "linux/amd64", Profile: pv.Offline,
+			NodeSelectorKey: "orka.ai/validation", NodeSelectorValue: "dedicated",
+		})
+		require.NoError(t, err)
+		service.SetJobRenderer(service.BuildValidationJob)
+
+		manifest, _ := testManifest(t, service)
+		manifest.Action = pv.ValidateReport
+		manifest.DeclaredChanges = nil
+		manifest.Sources.Repository = "https://github.com/example/keda"
+		manifest.Sources.Patched = pv.SourceIdentity{}
+		manifest.Sources.DiffDigest = ""
+		manifest.Sources.Original.ArchiveDigest = pv.Digest([]byte("meta"))
+		manifest.ApplicationSourceMetadata = &pv.ApplicationSourceMetadata{
+			Version: pv.ApplicationProtocolVersion,
+			Original: pv.ApplicationArchiveMetadata{
+				ArchiveDigest: manifest.Sources.Original.ArchiveDigest,
+				Entries:       1, ArchiveBytes: 512, ContentBytes: 10,
+			},
+		}
+		metaBytes, err := json.Marshal(manifest.ApplicationSourceMetadata)
+		require.NoError(t, err)
+		provenance := map[string][]byte{pv.Digest(metaBytes): metaBytes}
+		manifest.Environment.Dependencies[pv.FullCheckoutPolicyKey] = pv.FullCheckoutPolicy
+		manifest.Environment.Dependencies["orka.remediation.general-image"] = "example/general@" + digest
+		manifest.Environment.Dependencies["orka.remediation.general-image-id"] = digest
+		manifest.Files = []pv.FrozenFile{{Path: "check", Content: []byte("#!/bin/sh\n"), Digest: pv.Digest([]byte("#!/bin/sh\n")), Executable: true},
+			{Path: "normal", Content: []byte("#!/bin/sh\n"), Digest: pv.Digest([]byte("#!/bin/sh\n")), Executable: true}}
+		for _, f := range manifest.Files {
+			provenance[f.Digest] = f.Content
+		}
+		require.NoError(t, pv.ValidateManifest(manifest))
+
+		submission, err := service.Submit(t.Context(), "default", "user", manifest, provenance)
+		require.NoError(t, err)
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		loaded, err := service.GetSubmission(t.Context(), "default", submission.RequestID)
+		require.NoError(t, err)
+
+		origJobName := validationJobName(loaded.RunID, pv.Original, pv.SideDispatchCheckID)
+		origJob := &batchv1.Job{}
+		require.NoError(t, ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName}, origJob))
+
+		origPod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: origJobName + "-pod", Namespace: "default", UID: "pod-orig-uid",
+				Labels:          origJob.Spec.Template.Labels,
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(origJob, batchv1.SchemeGroupVersion.WithKind("Job"))},
+			},
+			Spec: origJob.Spec.Template.Spec,
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				InitContainerStatuses: []corev1.ContainerStatus{
+					{Name: checkoutContainerName, ContainerID: "c-checkout", ImageID: digest, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}},
+				},
+			},
+		}
+		origPod.Labels["job-name"] = origJobName
+		require.NoError(t, ctrlClient.Create(t.Context(), origPod))
+
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		gate := &corev1.ConfigMap{}
+		require.NoError(t, ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: origJobName + "-gate"}, gate))
+		require.Equal(t, "true", gate.Data["ready"])
+
+		require.NoError(t, ctrlClient.Create(t.Context(), &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "late-allow-egress", Namespace: "default"},
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+				Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+			},
+		}))
+
+		require.NoError(t, service.Advance(t.Context(), "default", submission.RequestID))
+		dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), loaded.RunID, pv.Original, pv.SideDispatchCheckID)
+		require.NoError(t, err)
+		require.Equal(t, pv.DispatchFailed, dispatch.State)
+		require.Contains(t, dispatch.Failure, "overlapping NetworkPolicy")
+	})
+}

@@ -316,7 +316,9 @@ func (s *Service) prepareSubmission(ctx context.Context, submission *pv.Kubernet
 }
 
 func permanentAPIError(err error) bool {
-	return apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err)
+	var isolationErr validationNetworkIsolationError
+	return errors.As(err, &isolationErr) || apierrors.IsForbidden(err) ||
+		apierrors.IsUnauthorized(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err)
 }
 
 func (s *Service) validationTask(submission *pv.KubernetesSubmission, side, name string) *corev1alpha1.Task {

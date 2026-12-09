@@ -340,7 +340,7 @@ func TestPlannedDispatchResumesExactJobWithoutReplay(t *testing.T) {
 	if err := store.CreateKubernetesValidationDispatch(t.Context(), dispatch); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.ensureNetworkPolicy(t.Context(), task, job); err != nil {
+	if err := service.ensureNetworkPolicy(t.Context(), task, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.client.Create(t.Context(), job); err != nil {
@@ -439,6 +439,25 @@ func TestCheckJobFailsWhenNetworkPolicyDeletedOrMutatedAfterDispatch(t *testing.
 			wantMissing: false,
 			wantFailure: "NetworkPolicy identity or deny-all specification changed",
 		},
+		{
+			name: "overlapping-egress-added-after-dispatch",
+			mutate: func(t *testing.T, s *Service, _ *networkingv1.NetworkPolicy) {
+				t.Helper()
+				allow := &networkingv1.NetworkPolicy{
+					ObjectMeta: metav1.ObjectMeta{Name: "namespace-allow-dns", Namespace: "default"},
+					Spec: networkingv1.NetworkPolicySpec{
+						PodSelector: metav1.LabelSelector{},
+						PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+						Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+					},
+				}
+				if err := s.client.Create(t.Context(), allow); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantMissing: false,
+			wantFailure: "overlapping NetworkPolicy grants ingress or egress",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service, store := testService(t, true)
@@ -469,4 +488,65 @@ func TestCheckJobFailsWhenNetworkPolicyDeletedOrMutatedAfterDispatch(t *testing.
 			}
 		})
 	}
+}
+
+func TestOverlappingAllowNetworkPolicyRejectedBeforeDispatchWhileNonOverlappingOrDenyOnlyAllowed(t *testing.T) {
+	t.Run("overlapping-allow-blocks-job-creation", func(t *testing.T) {
+		service, store := testService(t, true)
+		allow := &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "broad-egress", Namespace: "default"},
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+				Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+			},
+		}
+		if err := service.client.Create(t.Context(), allow); err != nil {
+			t.Fatal(err)
+		}
+		submission := boundSubmission(t, service, pv.ValidateReport)
+		if err := service.Advance(t.Context(), "default", submission.RequestID); err != nil {
+			t.Fatal(err)
+		}
+		dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), submission.RunID, pv.Original, submission.Manifest.Checks[0].ID)
+		if err != nil || dispatch.State != pv.DispatchFailed || !strings.Contains(dispatch.Failure, "overlapping NetworkPolicy") {
+			t.Fatalf("expected pre-dispatch failure on overlapping NetworkPolicy: dispatch=%+v err=%v", dispatch, err)
+		}
+		jobs := &batchv1.JobList{}
+		if err := service.reader.List(t.Context(), jobs); err != nil || len(jobs.Items) != 0 {
+			t.Fatalf("overlapping allow NetworkPolicy must prevent Job creation: jobs=%d err=%v", len(jobs.Items), err)
+		}
+	})
+
+	t.Run("unrelated-component-allow-and-namespace-deny-all-permitted", func(t *testing.T) {
+		service, store := testService(t, true)
+		unrelatedAllow := &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "proxy-egress", Namespace: "default"},
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/component": "scm-egress-proxy"}},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+				Egress:      []networkingv1.NetworkPolicyEgressRule{{}},
+			},
+		}
+		defaultDeny := &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "default-deny-all", Namespace: "default"},
+			Spec: networkingv1.NetworkPolicySpec{
+				PodSelector: metav1.LabelSelector{},
+				PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			},
+		}
+		for _, np := range []*networkingv1.NetworkPolicy{unrelatedAllow, defaultDeny} {
+			if err := service.client.Create(t.Context(), np); err != nil {
+				t.Fatal(err)
+			}
+		}
+		submission := boundSubmission(t, service, pv.ValidateReport)
+		if err := service.Advance(t.Context(), "default", submission.RequestID); err != nil {
+			t.Fatal(err)
+		}
+		dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), submission.RunID, pv.Original, submission.Manifest.Checks[0].ID)
+		if err != nil || dispatch.State != pv.DispatchCreated {
+			t.Fatalf("expected clean dispatch with non-overlapping/deny-only policies: dispatch=%+v err=%v", dispatch, err)
+		}
+	})
 }
