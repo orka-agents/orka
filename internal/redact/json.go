@@ -254,16 +254,17 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 		offsets[i] = [2]int{cursor, cursor + len(leaf)}
 		cursor += len(leaf) + 1
 	}
-	var pemSpans [][2]int
 	completed := pemPrivateKeyRe.FindAllStringIndex(joined, -1)
-	for _, span := range completed {
-		pemSpans = append(pemSpans, [2]int{span[0], span[1]})
-	}
 	tailStart := 0
 	if len(completed) > 0 {
 		tailStart = completed[len(completed)-1][1]
 	}
-	for _, span := range pemPrivateHeadRe.FindAllStringIndex(joined[tailStart:], -1) {
+	incomplete := pemPrivateHeadRe.FindAllStringIndex(joined[tailStart:], -1)
+	pemSpans := make([][2]int, 0, len(completed)+len(incomplete))
+	for _, span := range completed {
+		pemSpans = append(pemSpans, [2]int{span[0], span[1]})
+	}
+	for _, span := range incomplete {
 		pemSpans = append(pemSpans, [2]int{tailStart + span[0], tailStart + span[1]})
 	}
 	for _, span := range pemSpans {
@@ -331,10 +332,7 @@ func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRed
 	if start > 0 {
 		start--
 	}
-	end := prefix + 1
-	if end > len(joined) {
-		end = len(joined)
-	}
+	end := min(prefix+1, len(joined))
 	markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
 }
 
