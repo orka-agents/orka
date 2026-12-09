@@ -743,10 +743,26 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 			if err := json.Unmarshal([]byte(got), &decoded); err != nil || decoded.SchemaVersion != 1 {
 				t.Fatalf("terminal result = %s, want valid JSON with its schema version: %v", got, err)
 			}
-			if text := redactor.redactText(string(raw)); json.Valid([]byte(text)) && got != text {
-				t.Fatalf("terminal result = %s, want the valid text redaction %s", got, text)
-			}
 		})
+	}
+	markdown := "# Threat Model\n\n## 1. System overview\n\nSee docs/security.md#scope and `pkg/webhook/policy.go:12`.\n\n## 2. Trust boundaries\n\nRuntime authorization is the embedder's job.\n"
+	document, err := json.Marshal(map[string]any{"schemaVersion": 1, "threatModel": markdown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		ThreatModel string `json:"threatModel"`
+	}
+	if err := json.Unmarshal([]byte(redactor.redactTerminalResult(string(document))), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, heading := range []string{"# Threat Model\n\n## 1. System overview\n", "\n\n## 2. Trust boundaries\n"} {
+		if !strings.Contains(decoded.ThreatModel, heading) {
+			t.Fatalf("terminal result threat model = %q, want heading %q kept", decoded.ThreatModel, heading)
+		}
+	}
+	if strings.Contains(decoded.ThreatModel, "%5C") {
+		t.Fatalf("terminal result threat model = %q, want JSON escapes left alone", decoded.ThreatModel)
 	}
 	prose := "Result follows.\n{\"maxTokens\":4096,\"password\":\"" + secret + "\"}"
 	if got := redactor.redactTerminalResult(prose); got != redactor.redactText(prose) {

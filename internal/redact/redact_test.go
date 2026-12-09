@@ -251,6 +251,19 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 	}
 }
 
+func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
+	body := "MIIEowIBAAKCAQEAcorrecthorsebatterystaple"
+	input := `{"kept":["first line","second line"],"lines":["-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----"],"count":[1,2]}`
+	got, ok := JSONDocument(input, SensitiveText)
+	if !ok || strings.Contains(got, body) {
+		t.Fatalf("JSONDocument() = %s, %t, want the split key redacted", got, ok)
+	}
+	want := `{"kept":["first line","second line"],"lines":["[REDACTED]","[REDACTED]","[REDACTED]"],"count":[1,2]}`
+	if got != want {
+		t.Fatalf("JSONDocument() = %s, want %s", got, want)
+	}
+}
+
 func TestJSONDocumentRejectsWhatItCannotRedactByValue(t *testing.T) {
 	deep := strings.Repeat("[", maxJSONDocumentDepth+1) + strings.Repeat("]", maxJSONDocumentDepth+1)
 	for _, input := range []string{"", "  ", `"password=x"`, "42", `Result: {"a":1}`, `{"a":1} trailing`, `{"a":`, `{"a":1}{"b":2}`, deep} {

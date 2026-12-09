@@ -56,6 +56,7 @@ func redactJSONContainer(raw []byte, redactText func(string) string, depth int) 
 		return nil, err
 	}
 	object := raw[0] == '{'
+	redactSiblings := !object && jsonArrayRedactsAcrossElements(raw, redactText)
 	var out bytes.Buffer
 	out.Grow(len(raw))
 	copied := 0
@@ -90,7 +91,7 @@ func redactJSONContainer(raw []byte, redactText func(string) string, depth int) 
 		if err != nil {
 			return nil, err
 		}
-		if object && jsonKeyRedactsValue(key, value, redactText) {
+		if (object && jsonKeyRedactsValue(key, value, redactText)) || (redactSiblings && value[0] == '"') {
 			redacted = []byte(`"` + redactedValue + `"`)
 		}
 		out.Write(raw[copied:start])
@@ -108,6 +109,27 @@ func jsonKeyRedactsValue(key, value []byte, redactText func(string) string) bool
 	}
 	prefix := string(key) + ":"
 	return redactText(prefix+probe) != prefix+redactText(probe)
+}
+
+func jsonArrayRedactsAcrossElements(raw []byte, redactText func(string) string) bool {
+	var elements []json.RawMessage
+	if err := json.Unmarshal(raw, &elements); err != nil {
+		return false
+	}
+	lines := make([]string, 0, len(elements))
+	redacted := make([]string, 0, len(elements))
+	for _, element := range elements {
+		var line string
+		if len(element) == 0 || element[0] != '"' || json.Unmarshal(element, &line) != nil {
+			continue
+		}
+		lines = append(lines, line)
+		redacted = append(redacted, redactText(line))
+	}
+	if len(lines) < 2 {
+		return false
+	}
+	return redactText(strings.Join(lines, "\n")) != strings.Join(redacted, "\n")
 }
 
 func encodeJSONString(value string) ([]byte, error) {
