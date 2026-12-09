@@ -1669,7 +1669,8 @@ sends that record as the whole request. A response field marked `write_back`
 carries back the record a pointer parameter of the same name points to, so
 the ID `SendMessage` assigns reaches the caller's `Message`, and the key
 `UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do in
-process. Each RPC declares its kind (`READ`, `WRITE` or `ADMIN`), which must
+process. The server refuses a request that omits that record with
+`ErrValidation` before it calls the provider. Each RPC declares its kind (`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
 class, an upload a write and a download or list stream a read. Generation fails when a method of a Go interface a service names
