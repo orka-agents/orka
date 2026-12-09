@@ -5968,12 +5968,16 @@ func rejectedValidationLogReason(problem string) string {
 		return "validation_rejected"
 	case strings.HasPrefix(trimmed, "decode security task result:"),
 		strings.HasPrefix(trimmed, "decode trailing security task result:"),
-		strings.Contains(trimmed, "trailing JSON"),
-		strings.Contains(trimmed, "not valid UTF-8"),
+		trimmed == "security task result contains trailing JSON",
+		trimmed == "security task result is not valid UTF-8",
 		strings.HasPrefix(trimmed, "security task result is empty"),
 		strings.HasPrefix(trimmed, "security task result exceeds "):
 		return "invalid_json_result"
-	case strings.Contains(trimmed, "does not match"),
+	case strings.HasPrefix(trimmed, "security result repositoryScan does not match"),
+		strings.HasPrefix(trimmed, "security result scanId does not match"),
+		strings.HasPrefix(trimmed, "security result policyDigest does not match"),
+		strings.HasPrefix(trimmed, "security result contextDigest does not match"),
+		strings.HasPrefix(trimmed, "security validation result findingId does not match"),
 		strings.HasPrefix(trimmed, "validation task "):
 		return "binding_mismatch"
 	case strings.HasPrefix(trimmed, "result store is not configured"),

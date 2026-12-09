@@ -9734,6 +9734,16 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 	if got := rejectedValidationLogReason(`unsupported validation.git_history_check.verdict "secret-verdict"`); got != "invalid_git_history_check" {
 		t.Fatalf("rejectedValidationLogReason(unsupported git_history_check.verdict) = %q, want invalid_git_history_check", got)
 	}
+	for input, want := range map[string]string{
+		`unsupported validation status "does not match"`: "unsupported_status",
+		`unsupported validation status "trailing JSON"`:  "unsupported_status",
+		`security task result contains trailing JSON`:    "invalid_json_result",
+		`security result scanId does not match task run`: "binding_mismatch",
+	} {
+		if got := rejectedValidationLogReason(input); got != want {
+			t.Fatalf("rejectedValidationLogReason(%q) = %q, want %q", input, got, want)
+		}
+	}
 
 	if err := cl.Delete(ctx, scan); err != nil {
 		t.Fatalf("Delete(scan) error = %v", err)
