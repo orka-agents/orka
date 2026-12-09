@@ -1367,6 +1367,57 @@ func TestJournalReconcilesAnAppendThatOutlivedItsDeadline(t *testing.T) {
 	}
 }
 
+func TestJournalStrictDeadlineDoesNotExtendFailedAppendReconciliation(t *testing.T) {
+	t.Parallel()
+	for _, blockList := range []bool{false, true} {
+		t.Run(fmt.Sprintf("blockList=%t", blockList), func(t *testing.T) {
+			eventStore := &stallingAppendEventStore{ExecutionEventStore: storetest.NewFakeExecutionEventStore()}
+			state, err := (Journal{EventStore: eventStore, MapContext: testMapContext(), StrictCallerDeadline: true}).Open(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			listsBefore := eventStore.listCalls
+			eventStore.blockList, eventStore.failAppends, eventStore.skipCommit = blockList, blockList, !blockList
+			eventStore.listStarted = make(chan struct{}, 1)
+			event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+				Kind: harnessv2.UpdateUsage, Usage: &harnessv2.UsageUpdate{InputTokens: 10},
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, _, err := state.AppendUpdateIfNew(ctx, event)
+				result <- err
+			}()
+			watchdog, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			if blockList {
+				select {
+				case <-eventStore.listStarted:
+				case <-watchdog.Done():
+					t.Fatal("reconciliation did not start")
+				}
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("append error = %v, want deadline exceeded", err)
+				}
+			case <-watchdog.Done():
+				t.Fatal("append reconciliation exceeded the caller deadline")
+			}
+			wantLists := 0
+			if blockList {
+				wantLists = 1
+			}
+			if eventStore.appendCalls != 1 || eventStore.listCalls-listsBefore != wantLists || state.HasUpdate(event) {
+				t.Fatalf("appends = %d and reconcile lists = %d, want 1 and %d without recording the update",
+					eventStore.appendCalls, eventStore.listCalls-listsBefore, wantLists)
+			}
+		})
+	}
+}
+
 func TestJournalDoesNotRetryAnAppendAfterItsDeadline(t *testing.T) {
 	t.Parallel()
 	base := storetest.NewFakeExecutionEventStore()

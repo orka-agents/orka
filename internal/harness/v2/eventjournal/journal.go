@@ -25,9 +25,10 @@ const (
 )
 
 type Journal struct {
-	EventStore       store.ExecutionEventStore
-	MapContext       MapContext
-	RecoveryIdentity MappedUpdateIdentity
+	EventStore           store.ExecutionEventStore
+	MapContext           MapContext
+	RecoveryIdentity     MappedUpdateIdentity
+	StrictCallerDeadline bool
 }
 
 type PromptTerminalEvidence struct {
@@ -1188,6 +1189,9 @@ func (s *State) appendMappedEventWithPlan(
 	}
 	dedupeKey := mappedJournalDedupeKey(key)
 	appendIfAbsent := func() (*store.ExecutionEvent, bool, error) {
+		if s.journal.StrictCallerDeadline && appendCtx.Err() != nil {
+			return nil, false, appendCtx.Err()
+		}
 		if plan != nil {
 			atomicStore, ok := s.journal.EventStore.(store.AtomicExecutionEventPlanStore)
 			if !ok {
@@ -1263,6 +1267,9 @@ func (s *State) markPersisted(identity MappedUpdateIdentity, kind mappedJournalR
 }
 
 func (j Journal) reconcileFailedAppend(ctx context.Context, key string) (bool, error) {
+	if j.StrictCallerDeadline {
+		return j.hasPersistedIdentity(ctx, key)
+	}
 	if deadline, ok := ctx.Deadline(); ok && !errors.Is(ctx.Err(), context.Canceled) &&
 		time.Until(deadline) < mappedAppendReconcileTimeout {
 		caller := ctx
@@ -1283,6 +1290,9 @@ func (j Journal) hasPersistedIdentity(ctx context.Context, key string) (bool, er
 	mapCtx := j.MapContext.normalized()
 	var afterSeq int64
 	for {
+		if j.StrictCallerDeadline && ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		listed, err := j.EventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
 			Namespace:  mapCtx.Namespace,
 			StreamType: store.ExecutionEventStreamTypeTask,

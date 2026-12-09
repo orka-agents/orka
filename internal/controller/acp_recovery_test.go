@@ -2684,6 +2684,140 @@ func testRecoveredTaskScopedRuntimeSessionCleanupRetriesBeforeEpochAdvance(t *te
 	}
 }
 
+func TestScheduledStaleRecoveryDeadlineReleasesActive(t *testing.T) {
+	t.Parallel()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "scheduled", UID: "scheduled"},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},
+		Status: corev1alpha1.TaskStatus{
+			AgentExecutionBinding: testACPExecuteBindingForDispatcher(),
+			Execution:             &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt-scheduled", RuntimePoolName: "pool"},
+		},
+	}
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	defer close(release)
+	proceed := make(chan struct{})
+	kubeClient := interceptor.NewClient(fake.NewClientBuilder().Build(), interceptor.Funcs{
+		Get: func(ctx context.Context, _ client.WithWatch, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+			started <- ctx
+			select {
+			case <-proceed:
+			case <-release:
+			}
+			*obj.(*corev1alpha1.Task) = *task.DeepCopy()
+			return nil
+		},
+	})
+	control := &missingRecoveryPromptAttemptStore{}
+	dispatcher := &ACPDispatcher{Client: kubeClient, Store: control, active: make(map[types.UID]struct{})}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	dispatcher.scheduleStaleAttemptRecoveries(ctx, []corev1alpha1.Task{*task}, store.ControllerEpochFence{Epoch: 1})
+	watchdog, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	select {
+	case attemptCtx := <-started:
+		select {
+		case <-attemptCtx.Done():
+		case <-watchdog.Done():
+			t.Fatal("scheduled attempt did not expire")
+		}
+	case <-watchdog.Done():
+		t.Fatal("scheduled attempt did not start")
+	}
+	if !dispatcher.isActive(task.UID) {
+		t.Fatal("Task UID was released before the recovery call returned")
+	}
+	close(proceed)
+	finished := make(chan struct{})
+	go func() {
+		dispatcher.staleRecoveryMu.Lock()
+		dispatcher.staleRecoveryMu.Unlock()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-watchdog.Done():
+		t.Fatal("scheduled recovery did not return")
+	}
+	if dispatcher.isActive(task.UID) || control.calls.Load() != 0 {
+		t.Fatal("recovery did not release the Task UID or continued after expiry")
+	}
+}
+
+type recoveryTestTransport func(*http.Request) (*http.Response, error)
+
+func (transport recoveryTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestScheduledStaleRecoveryCleanupUsesAttemptDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		method string
+		state  harnessv2.RuntimeSessionState
+	}{
+		{http.MethodPut, harnessv2.RuntimeSessionStatePublicationPrepared},
+		{http.MethodDelete, harnessv2.RuntimeSessionStateFinalizing},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "scheduled", UID: "scheduled"},
+				Spec:       corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentWrite}},
+				Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt-scheduled"}},
+			}
+			fence := harnessv2.Fence{
+				RuntimeInstanceID: "instance", SupervisorBootID: "boot", ControllerEpoch: 1,
+				RuntimePoolUID: "pool", RuntimePoolGeneration: 1, RuntimeSessionUID: "session", RuntimeSessionGeneration: 1,
+				RuntimeProfileDigest:       harnessv2.ProfileDigest(testControlDigestForDispatcher("profile")),
+				ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion,
+			}
+			control := &recoveredPublicationStore{publication: &store.Publication{
+				ID: publicationIDForTaskUID(task, task.UID), Generation: 1, Version: 1, State: store.PublicationVerifiedExact,
+			}}
+			dispatcher := &ACPDispatcher{Store: control}
+			watchdog, stop := context.WithTimeout(t.Context(), 3*time.Second)
+			defer stop()
+			ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), scheduledRecoveryKey{}, true), 500*time.Millisecond)
+			defer cancel()
+			deadline, _ := ctx.Deadline()
+			var calls []string
+			runtimeClient, err := harnessv2.NewClient("http://runtime.test",
+				harnessv2.WithControllerBearerToken("<your-api-key>"),
+				harnessv2.WithOperationCapabilitySecret(make([]byte, harnessv2.MinCapabilitySecretBytes)),
+				harnessv2.WithHTTPClient(&http.Client{Transport: recoveryTestTransport(func(request *http.Request) (*http.Response, error) {
+					calls = append(calls, request.Method)
+					requestDeadline, ok := request.Context().Deadline()
+					if !ok || !requestDeadline.Equal(deadline) {
+						t.Errorf("request deadline = %v, want %v", requestDeadline, deadline)
+						return nil, errors.New("unexpected request deadline")
+					}
+					select {
+					case <-request.Context().Done():
+					case <-watchdog.Done():
+						return nil, errors.New("request did not observe attempt expiry")
+					}
+					response := httptest.NewRecorder()
+					response.WriteHeader(http.StatusNotFound)
+					return response.Result(), nil
+				})}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			complete, err := dispatcher.reconcileObservedRecoverySession(ctx, task, task.UID, nil, runtimeClient, fence,
+				harnessv2.RuntimeSessionStatus{State: tc.state}, true, false, nil)
+			if complete || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("cleanup complete = %t, error = %v; want deadline exceeded", complete, err)
+			}
+			if len(calls) != 1 || calls[0] != tc.method {
+				t.Fatalf("runtime calls = %v, want only %s", calls, tc.method)
+			}
+		})
+	}
+}
+
 func TestRecoveredWriteSessionPublicationCleanupByRuntimeState(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
