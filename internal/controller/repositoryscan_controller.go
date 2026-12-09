@@ -5897,7 +5897,7 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 			if r.shouldLogRejectedValidation(scan, task.UID) {
 				log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
 					"task", task.Name, "finding", finding.ID,
-					"reason", boundACPStatusMessage(repositoryMonitorReviewContextSanitize(validationProblem)))
+					"reason", rejectedValidationLogReason(validationProblem))
 			}
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
@@ -5959,6 +5959,43 @@ func applyValidationArtifactOutcome(finding *store.Finding, taskName string, art
 		finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
 	}
 	return nil
+}
+
+func rejectedValidationLogReason(problem string) string {
+	trimmed := strings.TrimSpace(problem)
+	switch {
+	case trimmed == "":
+		return "validation_rejected"
+	case strings.HasPrefix(trimmed, "decode security task result:"),
+		strings.HasPrefix(trimmed, "decode trailing security task result:"),
+		strings.Contains(trimmed, "trailing JSON"),
+		strings.Contains(trimmed, "not valid UTF-8"),
+		strings.HasPrefix(trimmed, "security task result is empty"),
+		strings.HasPrefix(trimmed, "security task result exceeds "):
+		return "invalid_json_result"
+	case strings.Contains(trimmed, "does not match"),
+		strings.HasPrefix(trimmed, "validation task "):
+		return "binding_mismatch"
+	case strings.HasPrefix(trimmed, "result store is not configured"),
+		strings.HasPrefix(trimmed, "terminal task result "):
+		return "missing_result"
+	case strings.HasPrefix(trimmed, "unsupported security result schemaVersion"),
+		strings.HasPrefix(trimmed, "security result kind "),
+		strings.HasPrefix(trimmed, "unsupported validation version"):
+		return "unsupported_schema"
+	case strings.HasPrefix(trimmed, "unsupported validation status"):
+		return "unsupported_status"
+	case strings.HasPrefix(trimmed, "validation.poc"):
+		return "invalid_poc"
+	case strings.HasPrefix(trimmed, "validation.attack_trace"):
+		return "invalid_attack_trace"
+	case strings.HasPrefix(trimmed, "validation.git_history_check"):
+		return "invalid_git_history_check"
+	case strings.HasPrefix(trimmed, "validation.evidence"):
+		return "invalid_evidence"
+	default:
+		return "invalid_validation_artifact"
+	}
 }
 
 func validationTaskBindingProblem(task *corev1alpha1.Task, finding *store.Finding) string {

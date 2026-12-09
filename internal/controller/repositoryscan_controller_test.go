@@ -9652,9 +9652,9 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadScannerPolicy() error = %v", err)
 	}
-	const leakedToken = "ghp_0123456789abcdef0123456789abcdef0123"
+	const opaqueSecret = "opaque-secret-value-without-known-prefix"
 	badResult := []byte(`{"schemaVersion":1,"kind":"orka.security.validation.v1","repositoryScan":"kaset","scanId":"scan_validate_log","findingId":"fnd_validate_log","policyDigest":"` +
-		policy.Digest + `","validation":{"version":1,"finding_id":"fnd_validate_log","status":"token=` + leakedToken + `"}}`)
+		policy.Digest + `","validation":{"version":1,"finding_id":"fnd_validate_log","status":"` + opaqueSecret + `"}}`)
 	if err := store.SaveResult(ctx, defaultNS, task1.Name, badResult); err != nil {
 		t.Fatalf("SaveResult(task1) error = %v", err)
 	}
@@ -9674,11 +9674,11 @@ func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
 		t.Fatalf("first reconcile logged %d lines, want 2 (one per distinct Task UID): %v", len(lines), lines)
 	}
 	for _, line := range lines {
-		if strings.Contains(line, leakedToken) {
-			t.Fatalf("rejected validation log leaked credential: %q", line)
+		if strings.Contains(line, opaqueSecret) {
+			t.Fatalf("rejected validation log echoed opaque value: %q", line)
 		}
-		if !strings.Contains(line, "[REDACTED]") {
-			t.Fatalf("rejected validation log did not exercise redaction of echoed status: %q", line)
+		if !strings.Contains(line, "unsupported_status") {
+			t.Fatalf("rejected validation log missing fixed reason category: %q", line)
 		}
 	}
 	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
