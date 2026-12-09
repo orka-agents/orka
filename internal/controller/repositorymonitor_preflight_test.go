@@ -183,12 +183,12 @@ func TestRepositoryMonitorPreflightPathPolicyAndChangedFilesRejectAtZeroTokens(t
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("changed files exceeds maxChangedFiles", func(t *testing.T) {
+	t.Run("pull request size above the implementation limit does not block repair", func(t *testing.T) {
 		tmpMonitor, _ := repositoryMonitorInventoryTestObjects("preflight-maxfiles")
 		configureRepositoryMonitorTestWriteCredentials(tmpMonitor)
 		secrets := repositoryMonitorPreflightTestSecrets(tmpMonitor.Namespace, tmpMonitor)
 		maxFiles := int32(5)
-		r, monitor, db, tasks := repositoryMonitorPreflightTestFixture(t, "preflight-maxfiles", func(m *corev1alpha1.RepositoryMonitor) {
+		r, monitor, db, _ := repositoryMonitorPreflightTestFixture(t, "preflight-maxfiles", func(m *corev1alpha1.RepositoryMonitor) {
 			m.Spec.IssueWorkflow.Implementation.MaxChangedFiles = &maxFiles
 		}, secrets...)
 
@@ -200,15 +200,11 @@ func TestRepositoryMonitorPreflightPathPolicyAndChangedFilesRejectAtZeroTokens(t
 		run := &store.MonitorRun{ID: "run-maxfiles", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: cmd.ID}
 		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "21", Number: pr.Number, HeadSHA: pr.HeadSHA}
 
-		handled, created, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, "orka-agents", "orka", pr, item)
-		if err != nil || !handled || created != 0 {
-			t.Fatalf("got (handled=%v, created=%d, err=%v), want (true, 0, nil)", handled, created, err)
+		if _, _, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, "orka-agents", "orka", pr, item); err != nil {
+			t.Fatalf("tryProcessPullRequestCommandRun() error = %v", err)
 		}
-		if err := r.List(ctx, tasks); err != nil || len(tasks.Items) != 0 {
-			t.Fatalf("expected 0 Tasks created, got %d (err=%v)", len(tasks.Items), err)
-		}
-		if item.SkipReason != "repair_changed_file_limit_exceeded" {
-			t.Fatalf("SkipReason = %q, want repair_changed_file_limit_exceeded", item.SkipReason)
+		if item.SkipReason == "repair_changed_file_limit_exceeded" {
+			t.Fatalf("SkipReason = %q, repair must not be refused for total pull request size", item.SkipReason)
 		}
 	})
 

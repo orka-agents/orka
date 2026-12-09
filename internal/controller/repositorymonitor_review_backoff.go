@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -340,7 +341,7 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		default:
 			continue
 		}
-		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand {
+		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand || job.LastError == repairbudget.PreStartFailureReason {
 			continue
 		}
 		class := parseRepositoryMonitorRepairFailureClass(job.LastError)

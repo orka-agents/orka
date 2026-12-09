@@ -223,15 +223,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckPathScope(
 	if intent == repositoryMonitorCommandIntentUpdateBranch || monitor == nil {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
-	if maxFiles := monitor.Spec.IssueWorkflow.Implementation.MaxChangedFiles; maxFiles != nil && *maxFiles > 0 && pr.ChangedFiles > int(*maxFiles) {
-		return repositoryMonitorPreflightResult{
-			Allowed:      false,
-			FailureClass: repairFailureClassPreflightPathPolicy,
-			Reason:       "repair_changed_file_limit_exceeded",
-			Detail:       fmt.Sprintf("pull request changes %d files which exceeds configured limit %d", pr.ChangedFiles, *maxFiles),
-		}, nil
-	}
-
 	if intent != repositoryMonitorCommandIntentFix || item == nil || strings.TrimSpace(item.LastReviewID) == "" || r.Store == nil {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
