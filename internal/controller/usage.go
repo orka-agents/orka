@@ -144,7 +144,7 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 	signal := r.storeCacheSignal()
 	if cacheable {
 		key = usageTaskRetentionKeyFor(task, snapshot)
-		if r.usageRetained.contains(signal, task.UID, key) {
+		if r.usageRetained.contains(r.ControllerEpochManager, signal, task.UID, key) {
 			return nil
 		}
 	}
@@ -157,7 +157,7 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	if cacheable {
-		r.usageRetained.store(signal, r.storeCacheSignal(), task.UID, key)
+		r.usageRetained.store(r.ControllerEpochManager, signal, task.UID, key)
 	}
 	return nil
 }

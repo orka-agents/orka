@@ -687,7 +687,7 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 	}
 	cacheKey := terminalLifecycleEventKey{uid: task.UID, eventType: eventType}
 	signal := r.storeCacheSignal()
-	if task.UID != "" && r.terminalEventRecorded.contains(signal, cacheKey, struct{}{}) {
+	if task.UID != "" && r.terminalEventRecorded.contains(r.ControllerEpochManager, signal, cacheKey, struct{}{}) {
 		return true
 	}
 	listed, err := r.ExecutionEventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -728,7 +728,7 @@ func (r *TaskReconciler) markTerminalLifecycleEventRecorded(signal <-chan struct
 	if key.uid == "" {
 		return
 	}
-	r.terminalEventRecorded.store(signal, r.storeCacheSignal(), key, struct{}{})
+	r.terminalEventRecorded.store(r.ControllerEpochManager, signal, key, struct{}{})
 }
 
 func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {

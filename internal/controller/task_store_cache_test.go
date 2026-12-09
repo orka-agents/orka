@@ -78,14 +78,26 @@ func TestTaskStoreCacheDropsWritesThatRacedAStorageChange(t *testing.T) {
 	var cache taskStoreCache[types.UID, int]
 	observed := epochs.StorageChanged()
 	signalStorageChange(epochs)
-	cache.store(observed, epochs.StorageChanged(), "uid", 1)
-	require.False(t, cache.contains(epochs.StorageChanged(), "uid", 1))
+	cache.store(epochs, observed, "uid", 1)
+	require.False(t, cache.contains(epochs, epochs.StorageChanged(), "uid", 1))
 
-	cache.store(epochs.StorageChanged(), epochs.StorageChanged(), "uid", 1)
-	require.True(t, cache.contains(epochs.StorageChanged(), "uid", 1))
-	require.False(t, cache.contains(epochs.StorageChanged(), "uid", 2))
+	cache.store(epochs, epochs.StorageChanged(), "uid", 1)
+	require.True(t, cache.contains(epochs, epochs.StorageChanged(), "uid", 1))
+	require.False(t, cache.contains(epochs, epochs.StorageChanged(), "uid", 2))
 	signalStorageChange(epochs)
-	require.False(t, cache.contains(epochs.StorageChanged(), "uid", 1))
+	require.False(t, cache.contains(epochs, epochs.StorageChanged(), "uid", 1))
+}
+
+func TestTaskStoreCacheMissesWhenStorageChangesAfterTheCallerSampled(t *testing.T) {
+	t.Parallel()
+	epochs := &ControllerEpochManager{}
+	var cache taskStoreCache[types.UID, int]
+	observed := epochs.StorageChanged()
+	cache.store(epochs, observed, "uid", 1)
+	require.True(t, cache.contains(epochs, observed, "uid", 1))
+	signalStorageChange(epochs)
+	require.False(t, cache.contains(epochs, observed, "uid", 1))
+	require.Empty(t, cache.entries)
 }
 
 func TestTaskStoreCacheStaysBounded(t *testing.T) {
@@ -97,5 +109,5 @@ func TestTaskStoreCacheStaysBounded(t *testing.T) {
 	}
 	cache.store(nil, nil, "uid-last", struct{}{})
 	cache.store(nil, nil, "uid-last", struct{}{})
-	require.True(t, cache.contains(nil, "uid-last", struct{}{}))
+	require.True(t, cache.contains(nil, nil, "uid-last", struct{}{}))
 }

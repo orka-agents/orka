@@ -10,21 +10,26 @@ type taskStoreCache[K comparable, V comparable] struct {
 	entries map[K]V
 }
 
-func (c *taskStoreCache[K, V]) contains(signal <-chan struct{}, key K, value V) bool {
+func (c *taskStoreCache[K, V]) contains(epochs *ControllerEpochManager, observed <-chan struct{}, key K, value V) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.syncLocked(signal)
+	current := epochs.StorageChanged()
+	c.syncLocked(current)
+	if observed != current {
+		return false
+	}
 	existing, ok := c.entries[key]
 	return ok && existing == value
 }
 
-func (c *taskStoreCache[K, V]) store(observed, current <-chan struct{}, key K, value V) {
+func (c *taskStoreCache[K, V]) store(epochs *ControllerEpochManager, observed <-chan struct{}, key K, value V) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current := epochs.StorageChanged()
+	c.syncLocked(current)
 	if observed != current {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.syncLocked(current)
 	if c.entries == nil {
 		c.entries = make(map[K]V)
 	}
