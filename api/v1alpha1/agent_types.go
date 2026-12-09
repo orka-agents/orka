@@ -398,6 +398,14 @@ type ModelConfig struct {
 	// +optional
 	MaxTokens *int32 `json:"maxTokens,omitempty"`
 
+	// ToolOutputTokenLimit caps the tokens of each tool result that a built-in
+	// ACP runtime puts into the model context. Only runtimes that advertise
+	// supportsToolOutputTokenLimit accept it. Unset keeps the runtime default.
+	// +kubebuilder:validation:Minimum=256
+	// +kubebuilder:validation:Maximum=32768
+	// +optional
+	ToolOutputTokenLimit *int32 `json:"toolOutputTokenLimit,omitempty"`
+
 	// Fallbacks defines alternative providers to try when the primary fails.
 	// Each fallback specifies a Provider CRD and optional model override.
 	// +optional

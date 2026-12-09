@@ -26,6 +26,7 @@ func (f *externalAuthorizationFixture) signInAs(t *testing.T, name string, permi
 }
 
 func TestMemoryCreateRejectsClientProposalProvenance(t *testing.T) {
+	t.Parallel()
 	for _, path := range memoryCreateRoutes {
 		for _, tc := range []struct {
 			name, body, field string
@@ -51,6 +52,7 @@ func TestMemoryCreateRejectsClientProposalProvenance(t *testing.T) {
 }
 
 func TestMemoryCreateKeepsClientSource(t *testing.T) {
+	t.Parallel()
 	for _, path := range memoryCreateRoutes {
 		t.Run(path, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -76,6 +78,7 @@ func TestMemoryCreateKeepsClientSource(t *testing.T) {
 var memoryUpdateRoutes = []string{"/api/v1/memories/", "/internal/v1/memories/default/"}
 
 func TestMemoryUpdateRejectsClientProposalSource(t *testing.T) {
+	t.Parallel()
 	for _, route := range memoryUpdateRoutes {
 		for _, tc := range []struct{ name, body string }{
 			{"proposal source", `{"source":"memory_proposal"}`},
@@ -108,6 +111,7 @@ func TestMemoryUpdateRejectsClientProposalSource(t *testing.T) {
 }
 
 func TestMemoryUpdateKeepsAppliedProvenance(t *testing.T) {
+	t.Parallel()
 	for _, route := range memoryUpdateRoutes {
 		t.Run(route, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -155,6 +159,7 @@ func TestMemoryUpdateKeepsAppliedProvenance(t *testing.T) {
 }
 
 func TestMemoryUpdateRelabelsUnlinkedProposalSource(t *testing.T) {
+	t.Parallel()
 	for _, route := range memoryUpdateRoutes {
 		for _, tc := range []struct {
 			name             string
@@ -185,6 +190,7 @@ func TestMemoryUpdateRelabelsUnlinkedProposalSource(t *testing.T) {
 }
 
 func TestMemoryUpdateProtectsAndRestoresRelabeledAppliedMemory(t *testing.T) {
+	t.Parallel()
 	for _, route := range memoryUpdateRoutes {
 		t.Run(route, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -221,6 +227,7 @@ func TestMemoryUpdateProtectsAndRestoresRelabeledAppliedMemory(t *testing.T) {
 }
 
 func TestReviewedProposalApplyLinksReviewedContent(t *testing.T) {
+	t.Parallel()
 	const reviewed = "Returns go through the dock 4 intake desk."
 	f := newExternalAuthorizationFixture(t)
 
@@ -287,6 +294,7 @@ func TestReviewedProposalApplyLinksReviewedContent(t *testing.T) {
 }
 
 func TestConsolidationApplyRecordsServerOwnedProvenance(t *testing.T) {
+	t.Parallel()
 	for _, proposalType := range []string{store.MemoryProposalTypeMerge, store.MemoryProposalTypeSupersede} {
 		t.Run(proposalType, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -337,6 +345,7 @@ func TestConsolidationApplyRecordsServerOwnedProvenance(t *testing.T) {
 }
 
 func TestRetireApplyLeavesTargetProvenance(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	protected, err := f.store.GetMemory(t.Context(), "default", "protected")
 	require.NoError(t, err)
@@ -366,6 +375,7 @@ func TestRetireApplyLeavesTargetProvenance(t *testing.T) {
 }
 
 func TestMemoryUpdateCannotLinkAPendingProposal(t *testing.T) {
+	t.Parallel()
 	for _, route := range memoryUpdateRoutes {
 		t.Run(route, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)

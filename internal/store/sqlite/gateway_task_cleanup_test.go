@@ -49,6 +49,7 @@ func requireGatewayTaskCleanupReceipt(t *testing.T, s *Store, event store.Gatewa
 }
 
 func TestGatewayTaskCleanupReceiptRequiresRetentionCompaction(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -91,6 +92,7 @@ func TestGatewayTaskCleanupReceiptRequiresRetentionCompaction(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptWaitsForDeliveryRetention(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -134,6 +136,7 @@ func TestGatewayTaskCleanupReceiptWaitsForDeliveryRetention(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -204,6 +207,7 @@ func TestGatewayTaskCleanupReceiptSurvivesTombstoneExpiryAndReopen(t *testing.T)
 }
 
 func TestGatewayTaskCleanupReceiptRollsBackWithCompaction(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name    string
 		trigger string
@@ -253,6 +257,7 @@ func TestGatewayTaskCleanupReceiptRollsBackWithCompaction(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRefusesContradictoryOwnership(t *testing.T) {
+	t.Parallel()
 	for _, change := range []struct {
 		name   string
 		mutate func(*store.GatewayEvent)
@@ -296,6 +301,7 @@ func TestGatewayTaskCleanupReceiptRefusesContradictoryOwnership(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRequiresLinkedTask(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []string{"Task name", "Task UID", "both"} {
 		t.Run(missing, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -323,6 +329,7 @@ func TestGatewayTaskCleanupReceiptRequiresLinkedTask(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptRejectsInvalidReads(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -365,6 +372,7 @@ func TestGatewayTaskCleanupReceiptRejectsInvalidReads(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptReadPropagatesStoreError(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -375,6 +383,7 @@ func TestGatewayTaskCleanupReceiptReadPropagatesStoreError(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptPagesUseExactCursor(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -419,6 +428,7 @@ func TestGatewayTaskCleanupReceiptPagesUseExactCursor(t *testing.T) {
 }
 
 func TestGatewayTaskCleanupReceiptMaintenanceRejectsInvalidInputAndStoreErrors(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	for _, filter := range []store.GatewayTaskCleanupReceiptFilter{
 		{Limit: 0}, {Limit: -1}, {Limit: 101},

@@ -21,6 +21,7 @@ import (
 )
 
 func TestCreateTaskJobPersistsCreatedUID(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	r := newUnitReconciler(newTestScheme(), task)
 	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
@@ -51,6 +52,7 @@ func TestCreateTaskJobPersistsCreatedUID(t *testing.T) {
 }
 
 func TestTaskJobAuthorityRevokedBeforeStatusChange(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		revoke bool
@@ -107,6 +109,7 @@ func (s failingTaskJobAuthorityStore) DeleteTaskJobRevocations(context.Context, 
 }
 
 func TestTaskJobRevocationCleanupBeforeFinalizerRemoval(t *testing.T) {
+	t.Parallel()
 	for _, failCleanup := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cleanup succeeds", true: "cleanup fails"}[failCleanup], func(t *testing.T) {
 			task := taskJobIdentityFixture()
@@ -152,6 +155,7 @@ func TestTaskJobRevocationCleanupBeforeFinalizerRemoval(t *testing.T) {
 }
 
 func TestTaskJobRevocationFailurePreservesStatus(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	task.Status.Phase, task.Status.JobName, task.Status.JobUID = corev1alpha1.TaskPhaseRunning, "job", "job-uid"
 	r := newUnitReconciler(newTestScheme(), task)
@@ -168,6 +172,7 @@ func TestTaskJobRevocationFailurePreservesStatus(t *testing.T) {
 }
 
 func TestCreateTaskJobDoesNotAdoptUnboundOrReplacedJob(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unbound after crash", true: "replaced after binding"}[bound], func(t *testing.T) {
 			task := taskJobIdentityFixture()
@@ -198,6 +203,7 @@ func TestCreateTaskJobDoesNotAdoptUnboundOrReplacedJob(t *testing.T) {
 }
 
 func TestRejectedTaskJobRetirementRetriesWithoutReplay(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"record rejection", "delete Job", "record failure"} {
 		t.Run(stage, func(t *testing.T) {
 			task := taskJobIdentityFixture()
@@ -275,6 +281,7 @@ func TestRejectedTaskJobRetirementRetriesWithoutReplay(t *testing.T) {
 }
 
 func TestRejectedTaskJobRetirementPreservesReplacement(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	r := newUnitReconciler(newTestScheme(), task)
 	job, err := r.JobBuilder.Build(t.Context(), task, nil, nil)
@@ -316,6 +323,7 @@ func TestRejectedTaskJobRetirementPreservesReplacement(t *testing.T) {
 }
 
 func TestCreateTaskJobRecoversOnlyRecordedJobUID(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	r := newUnitReconciler(newTestScheme(), task)
 	existing, err := r.JobBuilder.Build(t.Context(), task, nil, nil)
@@ -332,6 +340,7 @@ func TestCreateTaskJobRecoversOnlyRecordedJobUID(t *testing.T) {
 }
 
 func TestCreateTaskJobDoesNotReplayJobRemovedDuringRecovery(t *testing.T) {
+	t.Parallel()
 	for _, deleting := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disappeared", true: "deleting"}[deleting], func(t *testing.T) {
 			task := taskJobIdentityFixture()
@@ -370,6 +379,7 @@ func TestCreateTaskJobDoesNotReplayJobRemovedDuringRecovery(t *testing.T) {
 }
 
 func TestCreateTaskJobPreservesLiveBindingWhenCacheIsStale(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	r := newUnitReconciler(newTestScheme(), task)
 	existing, err := r.JobBuilder.Build(t.Context(), task, nil, nil)
@@ -388,6 +398,7 @@ func TestCreateTaskJobPreservesLiveBindingWhenCacheIsStale(t *testing.T) {
 }
 
 func TestCreateTaskJobDoesNotBindRecreatedTask(t *testing.T) {
+	t.Parallel()
 	task := taskJobIdentityFixture()
 	r := newUnitReconciler(newTestScheme(), task)
 	r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{

@@ -41,6 +41,7 @@ func originRequest(t *testing.T, f *gatewayMessageAPIFixture, wantStatus int) {
 }
 
 func TestInternalGatewayReplyOriginAdmissionWithdrawalAndRecovery(t *testing.T) {
+	t.Parallel()
 	for _, readiness := range []bool{true, false} {
 		t.Run(map[bool]string{true: "readiness", false: "capability"}[readiness], func(t *testing.T) {
 			f := newGatewayMessageAPIFixture(t)
@@ -84,6 +85,7 @@ func TestInternalGatewayReplyOriginAdmissionWithdrawalAndRecovery(t *testing.T) 
 }
 
 func TestInternalGatewayReplyOriginRejectsInvalidIdentities(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, *gatewayMessageAPIFixture)
@@ -157,6 +159,7 @@ func TestInternalGatewayReplyOriginRejectsInvalidIdentities(t *testing.T) {
 }
 
 func TestInternalGatewayReplyOriginClientWaitsForJobPublication(t *testing.T) {
+	t.Parallel()
 	for _, revoke := range []bool{false, true} {
 		t.Run(map[bool]string{false: "published", true: "revoked before retry"}[revoke], func(t *testing.T) {
 			f := newGatewayMessageAPIFixture(t)
@@ -202,6 +205,7 @@ func TestInternalGatewayReplyOriginClientWaitsForJobPublication(t *testing.T) {
 }
 
 func TestInternalGatewayReplyOriginWriterClosure(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	closed := false
 	fresh := interceptor.NewClient(f.h.k8sClient.(client.WithWatch), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -218,6 +222,7 @@ func TestInternalGatewayReplyOriginWriterClosure(t *testing.T) {
 }
 
 func TestInternalGatewayReplyOriginServerRouteKeepsCallerAuthority(t *testing.T) {
+	t.Parallel()
 	for _, identity := range []string{"valid", "forged", "revoked"} {
 		t.Run(identity, func(t *testing.T) {
 			f := newGatewayMessageAPIFixture(t)
@@ -238,6 +243,7 @@ func TestInternalGatewayReplyOriginServerRouteKeepsCallerAuthority(t *testing.T)
 }
 
 func TestInternalGatewayReplyOriginInvalidTokenStillUnauthorized(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	var reviews atomic.Int32
 	kube := interceptor.NewClient(f.h.k8sClient.(client.WithWatch), interceptor.Funcs{
@@ -259,6 +265,7 @@ func TestInternalGatewayReplyOriginInvalidTokenStillUnauthorized(t *testing.T) {
 }
 
 func TestInternalGatewayReplyOriginTokenReviewBackendFailureIsScoped(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"create error", "status error", "authenticated status error"} {
 		t.Run(failure, func(t *testing.T) {
 			for _, request := range []struct {
@@ -340,6 +347,7 @@ func TestInternalGatewayReplyOriginTokenReviewBackendFailureIsScoped(t *testing.
 }
 
 func TestInternalGatewayReplyOriginWriterRevocation(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	revoked := false
 	fresh := interceptor.NewClient(f.h.k8sClient.(client.WithWatch), interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {

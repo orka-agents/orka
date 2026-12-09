@@ -141,6 +141,7 @@ func setupTestInternalHandlers() (*InternalHandlers, *fiber.App, *storageclient.
 }
 
 func TestSubmitPlan(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestInternalHandlers()
 	app.Post("/internal/v1/plans/:namespace/:taskName", h.SubmitPlan)
 
@@ -184,6 +185,7 @@ func TestSubmitPlan(t *testing.T) {
 }
 
 func TestGetPlan(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Get("/internal/v1/plans/:namespace/:taskName", h.GetPlan)
 
@@ -219,6 +221,7 @@ func TestGetPlan(t *testing.T) {
 }
 
 func TestSendMessage(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Post("/internal/v1/messages/:namespace", h.SendMessage)
 
@@ -284,6 +287,7 @@ func TestSendMessage(t *testing.T) {
 }
 
 func TestGetMessages(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Get("/internal/v1/messages/:namespace/:taskName", h.GetMessages)
 
@@ -384,6 +388,7 @@ func TestGetMessages(t *testing.T) {
 }
 
 func TestSubmitResult(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestInternalHandlers()
 	app.Post("/internal/v1/results/:namespace/:taskName", h.SubmitResult)
 
@@ -445,6 +450,7 @@ func TestSubmitResult(t *testing.T) {
 }
 
 func TestUpdateExecutionWorkspaceStatus(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, batchv1.AddToScheme(scheme))
@@ -678,6 +684,7 @@ func TestUpdateExecutionWorkspaceStatus(t *testing.T) {
 }
 
 func TestUpdateExecutionWorkspaceStatusBuildsFreshStatusOnConflictRetry(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, batchv1.AddToScheme(scheme))
@@ -807,6 +814,7 @@ func TestUpdateExecutionWorkspaceStatusBuildsFreshStatusOnConflictRetry(t *testi
 }
 
 func TestGetSessionTranscript(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Get("/internal/v1/sessions/:namespace/:name/transcript", h.GetSessionTranscript)
 
@@ -917,6 +925,7 @@ func (s *countingTranscriptSearchStore) SearchTranscript(
 }
 
 func TestSearchAuthorizedTranscriptResultsUsesSingleBoundedQuery(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
 	dataStore := testStorageClient(sqlite.NewStore(db, ":memory:"))
@@ -945,6 +954,7 @@ func TestSearchAuthorizedTranscriptResultsUsesSingleBoundedQuery(t *testing.T) {
 }
 
 func TestSearchTranscript(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	capture := &countingTranscriptSearchStore{SessionStore: ss, TaskDataAccessStore: ss}
 	h.sessionStore = capture
@@ -1053,6 +1063,7 @@ func TestSearchTranscript(t *testing.T) {
 }
 
 func TestVerifyCallerNamespace(t *testing.T) {
+	t.Parallel()
 	h, _, _ := setupTestInternalHandlers()
 
 	t.Run("no auth returns unauthorized", func(t *testing.T) {
@@ -1124,6 +1135,7 @@ func TestVerifyCallerNamespace(t *testing.T) {
 }
 
 func TestSubmitPlanAdditional(t *testing.T) {
+	t.Parallel()
 	h, _, _ := setupTestInternalHandlers()
 
 	t.Run("invalid json body", func(t *testing.T) {
@@ -1165,6 +1177,7 @@ func TestSubmitPlanAdditional(t *testing.T) {
 }
 
 func TestSendMessageAdditional(t *testing.T) {
+	t.Parallel()
 	_, _, ss := setupTestInternalHandlers()
 
 	t.Run("messaging not enabled", func(t *testing.T) {
@@ -1240,6 +1253,7 @@ func TestSendMessageAdditional(t *testing.T) {
 }
 
 func TestInternalApplyMemoryProposal(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Post("/internal/v1/memory-proposals/:namespace/:id/apply", h.ApplyMemoryProposal)
 
@@ -1280,6 +1294,7 @@ func TestInternalApplyMemoryProposal(t *testing.T) {
 }
 
 func TestInternalApplyMemoryProposalRejectsNamespaceMismatch(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestInternalHandlers()
 	app.Post("/internal/v1/memory-proposals/:namespace/:id/apply", h.ApplyMemoryProposal)
 
@@ -1292,6 +1307,7 @@ func TestInternalApplyMemoryProposalRejectsNamespaceMismatch(t *testing.T) {
 }
 
 func TestGetPlanAdditional(t *testing.T) {
+	t.Parallel()
 	h, _, _ := setupTestInternalHandlers()
 
 	t.Run("missing taskName", func(t *testing.T) {
@@ -1310,6 +1326,7 @@ func TestGetPlanAdditional(t *testing.T) {
 }
 
 func TestGetSessionTranscriptAppliesTaskCutoff(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -1455,6 +1472,7 @@ func recallFixture(t *testing.T, memoryStore func(*storageclient.Client) store.M
 }
 
 func TestInternalListMemoriesCountsOnlyRecalls(t *testing.T) {
+	t.Parallel()
 	app, ss := recallFixture(t, nil, internalCallerAuthWorkerUser("pod-a", "pod-uid"))
 	ctx := context.Background()
 	for _, id := range []string{"mem-a", "mem-b"} {
@@ -1491,6 +1509,7 @@ func TestInternalListMemoriesCountsOnlyRecalls(t *testing.T) {
 }
 
 func TestInternalListMemoriesDoesNotCountARecallTooLargeToReturn(t *testing.T) {
+	t.Parallel()
 	app, ss := recallFixture(t, nil, internalCallerAuthWorkerUser("pod-a", "pod-uid"))
 	ctx := context.Background()
 	require.NoError(t, ss.CreateMemory(ctx, &store.Memory{ID: "mem-big", Namespace: "default",
@@ -1518,6 +1537,7 @@ func TestInternalListMemoriesDoesNotCountARecallTooLargeToReturn(t *testing.T) {
 }
 
 func TestInternalListMemoriesCountsRecallsOnlyFromTaskWorkers(t *testing.T) {
+	t.Parallel()
 	other := &UserInfo{Username: "system:serviceaccount:default:worker", Namespace: "default", AuthType: AuthTypeTokenReview}
 	app, ss := recallFixture(t, nil, other)
 	require.NoError(t, ss.CreateMemory(context.Background(), &store.Memory{ID: "mem-a", Namespace: "default", Content: "note"}))
@@ -1547,6 +1567,7 @@ func (s slowRecallStore) RecordMemoryRecall(ctx context.Context, _ store.MemoryR
 }
 
 func TestInternalListMemoriesDoesNotWaitOnASlowCount(t *testing.T) {
+	t.Parallel()
 	previous := tools.MemoryRecallRecordTimeout
 	tools.MemoryRecallRecordTimeout = time.Minute
 	t.Cleanup(func() { tools.MemoryRecallRecordTimeout = previous })
@@ -1568,6 +1589,7 @@ func TestInternalListMemoriesDoesNotWaitOnASlowCount(t *testing.T) {
 }
 
 func TestInternalRoutesRefuseToReviewOrApplyConsolidationProposals(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Post("/internal/v1/memory-proposals/:namespace/:id/review", h.ReviewMemoryProposal)
 	app.Post("/internal/v1/memory-proposals/:namespace/:id/apply", h.ApplyMemoryProposal)

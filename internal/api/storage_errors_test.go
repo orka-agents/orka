@@ -64,6 +64,7 @@ func TestStorageFailureMapsAdapterErrors(t *testing.T) {
 }
 
 func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 	routes := map[string]struct {
 		err    error
@@ -143,6 +144,7 @@ func (s *uncertainTaskDataAccessStore) WithAuthorizedTaskDataAccess(
 }
 
 func TestTaskDataUnknownOutcomeTakesPriorityOverCleanupRetry(t *testing.T) {
+	t.Parallel()
 	backing := &uncertainTaskDataAccessStore{}
 	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 	app.Get("/namespaces/:namespace/messages", func(c fiber.Ctx) error {
@@ -165,6 +167,7 @@ func (unacceptedEventStore) AppendExecutionEvent(context.Context, *store.Executi
 }
 
 func TestInternalSubmitExecutionEventAnswersServiceUnavailableWhileStorageIsNotReady(t *testing.T) {
+	t.Parallel()
 	eventStore := unacceptedEventStore{Client: newInternalExecutionEventStore(t)}
 	app := setupOwnedInternalExecutionEventApp(t, eventStore, "task-1", "worker-pod", "worker-pod-uid")
 	resp := doJSONRequest(t, app, "/internal/v1/events/default/task/task-1", map[string]any{"type": events.ExecutionEventTypeTaskStarted})
@@ -173,6 +176,7 @@ func TestInternalSubmitExecutionEventAnswersServiceUnavailableWhileStorageIsNotR
 }
 
 func TestMemoryStoreErrorAnswersServiceUnavailableWhileStorageIsNotReady(t *testing.T) {
+	t.Parallel()
 	err := memoryStoreError("create memory", "memory", fmt.Errorf("create: %w", store.ErrNotReady))
 	fiberErr, ok := errors.AsType[*fiber.Error](err)
 	require.True(t, ok)

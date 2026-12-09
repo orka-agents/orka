@@ -30,6 +30,7 @@ func setupTestStore(t *testing.T) *Store {
 }
 
 func TestResultStore(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -149,6 +150,7 @@ func TestResultStore(t *testing.T) {
 }
 
 func TestSessionStore(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -251,6 +253,7 @@ func TestSessionStore(t *testing.T) {
 }
 
 func TestSessionLocking(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -326,6 +329,7 @@ func TestSessionLocking(t *testing.T) {
 }
 
 func TestSessionLockFencesTaskUID(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -361,6 +365,7 @@ func TestSessionLockFencesTaskUID(t *testing.T) {
 }
 
 func TestAppendMessagesRejectsStableIDPayloadMismatch(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -396,6 +401,7 @@ func TestAppendMessagesRejectsStableIDPayloadMismatch(t *testing.T) {
 }
 
 func TestAppendMessagesGeneratesUniqueIDs(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -416,6 +422,7 @@ func TestAppendMessagesGeneratesUniqueIDs(t *testing.T) {
 }
 
 func TestSessionMessages(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -552,6 +559,7 @@ func TestSessionMessages(t *testing.T) {
 }
 
 func TestCascadeDelete(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -597,6 +605,7 @@ func TestCascadeDelete(t *testing.T) {
 }
 
 func TestHealthCheck(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -606,6 +615,7 @@ func TestHealthCheck(t *testing.T) {
 }
 
 func TestConcurrentAccess(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -637,6 +647,7 @@ func TestConcurrentAccess(t *testing.T) {
 }
 
 func TestGetSessionIncludesMessages(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -674,6 +685,7 @@ func TestGetSessionIncludesMessages(t *testing.T) {
 }
 
 func TestUpdateTokenCounts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -736,6 +748,7 @@ func TestUpdateTokenCounts(t *testing.T) {
 }
 
 func TestAppendMessagesZeroTimestamp(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -769,6 +782,7 @@ func TestAppendMessagesZeroTimestamp(t *testing.T) {
 }
 
 func TestAppendMessagesNilFields(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -808,6 +822,7 @@ func TestAppendMessagesNilFields(t *testing.T) {
 }
 
 func TestNewDBInvalidPath(t *testing.T) {
+	t.Parallel()
 	_, err := NewDB("/nonexistent-dir/sub/sub/test.db")
 	if err == nil {
 		t.Fatal("expected error for invalid DB path, got nil")
@@ -815,6 +830,7 @@ func TestNewDBInvalidPath(t *testing.T) {
 }
 
 func TestAppendMessagesUnmarshalableInput(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -835,6 +851,7 @@ func TestAppendMessagesUnmarshalableInput(t *testing.T) {
 }
 
 func TestAppendMessagesUnmarshalableToolCalls(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -855,6 +872,7 @@ func TestAppendMessagesUnmarshalableToolCalls(t *testing.T) {
 }
 
 func TestLoadTranscriptCorruptedInput(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -880,6 +898,7 @@ func TestLoadTranscriptCorruptedInput(t *testing.T) {
 }
 
 func TestLoadTranscriptCorruptedToolCalls(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -905,6 +924,7 @@ func TestLoadTranscriptCorruptedToolCalls(t *testing.T) {
 }
 
 func TestGetSessionWithCorruptedMessages(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -930,6 +950,7 @@ func TestGetSessionWithCorruptedMessages(t *testing.T) {
 }
 
 func TestClosedDBErrors(t *testing.T) {
+	t.Parallel()
 	db, err := NewDB(":memory:")
 	if err != nil {
 		t.Fatalf("NewDB: %v", err)
@@ -984,6 +1005,7 @@ func TestClosedDBErrors(t *testing.T) {
 }
 
 func TestUpdateDBSizeMetricEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("empty path is no-op", func(t *testing.T) {
 		db, err := NewDB(":memory:")
 		if err != nil {
@@ -1006,6 +1028,7 @@ func TestUpdateDBSizeMetricEdgeCases(t *testing.T) {
 }
 
 func TestAcquireLockNonexistentSession(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1016,6 +1039,7 @@ func TestAcquireLockNonexistentSession(t *testing.T) {
 }
 
 func TestDeletePlanNonexistent(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1025,6 +1049,7 @@ func TestDeletePlanNonexistent(t *testing.T) {
 }
 
 func TestDeleteSessionNonexistent(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1034,6 +1059,7 @@ func TestDeleteSessionNonexistent(t *testing.T) {
 }
 
 func TestSessionCancelledField(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -1060,6 +1086,7 @@ func TestSessionCancelledField(t *testing.T) {
 }
 
 func TestListSessionsMetadata(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
@@ -1096,6 +1123,7 @@ func TestListSessionsMetadata(t *testing.T) {
 }
 
 func TestLoadTranscriptEmptySession(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1109,6 +1137,7 @@ func TestLoadTranscriptEmptySession(t *testing.T) {
 }
 
 func TestNilIfEmpty(t *testing.T) {
+	t.Parallel()
 	if got := nilIfEmpty(""); got != nil {
 		t.Errorf("nilIfEmpty(\"\") = %v, want nil", got)
 	}
@@ -1118,6 +1147,7 @@ func TestNilIfEmpty(t *testing.T) {
 }
 
 func TestContextCancellation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1175,6 +1205,7 @@ func TestContextCancellation(t *testing.T) {
 }
 
 func TestSpecialCharacters(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1223,6 +1254,7 @@ func TestSpecialCharacters(t *testing.T) {
 }
 
 func TestPlanStore(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
