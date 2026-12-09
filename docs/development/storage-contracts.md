@@ -1687,10 +1687,13 @@ carries back the record a pointer parameter of the same name points to, so
 the ID `SendMessage` assigns reaches the caller's `Message`, the defaults
 `CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, the
 times and defaults `CreateScanRun` and `UpsertReviewSlice` fill in reach the
-caller's `ScanRun` and `ReviewSlice`, and the key `UpsertMonitorItem` derives
-reaches the caller's `MonitorItem`, as they do in process. The server refuses
-a request that omits that record with `ErrValidation` before it calls the
-provider. Each RPC declares its kind
+caller's `ScanRun` and `ReviewSlice`, the ID, times and decision time
+`UpsertFinding` and `UpsertObservedFinding` fill in, the times the patch
+proposal writes fill in, and the ID and time `CreateDroppedFinding` assigns
+reach the caller's `Finding`, `PatchProposal` and `DroppedFinding`, and the key
+`UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do in
+process. The server refuses a request that omits that record with
+`ErrValidation` before it calls the provider. Each RPC declares its kind
 (`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
@@ -1716,7 +1719,9 @@ lineage and turn records), the `Gateway` service (ingress events, deliveries,
 message budgets, retention maintenance, Task cleanup receipts and Session
 cleanup candidates), the `SecurityScans` service (scan Task ingestion
 receipts, scan runs and their cancellation, review slices and threat
-models), usage accounting (monitor work, Task rows, counter
+models) and the `SecurityFindings` service (findings and their counts, patch
+proposals with their publication evidence, and dropped findings), usage
+accounting (monitor work, Task rows, counter
 observations, pull request links and observations, the as-of report and
 retention), sealed execution snapshots with their retention view, sealed
 native session records, repository monitors (monitors, runs, items, work
@@ -1839,7 +1844,9 @@ artifact-fence cases run only in process.
   as an item's body, and the scan lists `ListScanRuns`, `ListReviewSlices`,
   `ListActiveScanRuns` and `ListScanRunsPendingCancellation`, whose limits the
   contract does not cap (the active and pending-cancellation lists take
-  none), so each is a server-streaming
+  none), and the finding lists `ListFindings`, `ListDroppedFindings` and
+  `ListPatchProposals`, whose limits it does not cap either (the last takes
+  none) and whose records carry unbounded evidence, so each is a server-streaming
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
   in the response or, like `GetSession`'s Session messages and a gateway
@@ -1897,8 +1904,9 @@ artifact-fence cases run only in process.
   the Session RPCs, 8 since the Session turn record RPCs, 9 since the
   usage RPCs, 10 since the sealed execution snapshot and native session
   RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
-  RPCs, 13 since `ListGatewayEventsForTasks` and 14 since the `SecurityScans`
-  RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 13 since `ListGatewayEventsForTasks`, 14 since the `SecurityScans`
+  RPCs and 15 since the `SecurityFindings` RPCs; a release raises it when it
+  adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

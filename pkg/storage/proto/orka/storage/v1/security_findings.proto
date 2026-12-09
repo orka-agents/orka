@@ -1,0 +1,349 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/options.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// SecurityFindings serves the finding half of the security store: findings and
+// their counts, patch proposals with their publication evidence, and dropped
+// findings. The scan runs, slices and threat models are served by
+// SecurityScans, and the grouped ingestion that applies findings by its own
+// service.
+//
+// ListFindings, ListPatchProposals and ListDroppedFindings return lists the
+// contract does not bound: a limit is not capped and a finding's evidence and
+// a proposal's publication evidence are not bounded in size, and
+// ListPatchProposals takes no limit. So they stream them, and a provider's own
+// limit still decides how many records the list holds.
+service SecurityFindings {
+  option (go_interface) = "SecurityFindingStore";
+
+  rpc UpsertFinding(UpsertFindingRequest) returns (UpsertFindingResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc UpsertObservedFinding(UpsertObservedFindingRequest) returns (UpsertObservedFindingResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc GetFinding(GetFindingRequest) returns (GetFindingResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 15;
+  }
+  rpc ListFindings(ListFindingsRequest) returns (stream ListFindingsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 15;
+  }
+  rpc GetFindingCounts(GetFindingCountsRequest) returns (GetFindingCountsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 15;
+  }
+  rpc UpdateFindingState(UpdateFindingStateRequest) returns (UpdateFindingStateResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc ResolveFindingIfCurrent(ResolveFindingIfCurrentRequest) returns (ResolveFindingIfCurrentResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc MarkFindingDuplicate(MarkFindingDuplicateRequest) returns (MarkFindingDuplicateResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc CreatePatchProposal(CreatePatchProposalRequest) returns (CreatePatchProposalResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc UpdatePatchProposal(UpdatePatchProposalRequest) returns (UpdatePatchProposalResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc BindPatchProposalPublicationEvidence(BindPatchProposalPublicationEvidenceRequest) returns (BindPatchProposalPublicationEvidenceResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc ListPatchProposals(ListPatchProposalsRequest) returns (stream ListPatchProposalsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 15;
+  }
+  rpc CreateDroppedFinding(CreateDroppedFindingRequest) returns (CreateDroppedFindingResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 15;
+  }
+  rpc ListDroppedFindings(ListDroppedFindingsRequest) returns (stream ListDroppedFindingsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 15;
+  }
+}
+
+message FindingEvidenceRef {
+  string kind = 1;
+  string task_name = 2;
+  string name = 3;
+  string label = 4;
+  string path = 5;
+  int64 start_line = 6;
+  int64 end_line = 7;
+  string symbol = 8;
+  string quote = 9;
+  string role = 10;
+}
+
+message Finding {
+  string id = 1;
+  string namespace = 2;
+  string repository_scan = 3;
+  string scan_run_id = 4;
+  string scan_task_name = 5;
+  string slice_id = 6;
+  string fingerprint = 7;
+  string target_key = 8;
+  string title = 9;
+  string category = 10;
+  string summary = 11;
+  string severity = 12;
+  string confidence = 13;
+  string triage = 14;
+  string validation_status = 15;
+  string state = 16;
+  google.protobuf.Timestamp decision_at = 17;
+  string duplicate_of = 18;
+  string file_path = 19;
+  int64 line = 20;
+  string commit_sha = 21;
+  string root_cause = 22;
+  string reproduction = 23;
+  string remediation = 24;
+  string suggested_action = 25;
+  string why_tests_do_not_already_cover_this = 26;
+  string suggested_regression_test = 27;
+  string minimum_fix_scope = 28;
+  repeated FindingEvidenceRef evidence = 29;
+  string validation_json = 30;
+  string patch_proposal_id = 31;
+  optional int64 pr_number = 32;
+  string pr_url = 33 [(go_name) = "PRURL"];
+  google.protobuf.Timestamp created_at = 34;
+  google.protobuf.Timestamp updated_at = 35;
+}
+
+message FindingFilter {
+  string namespace = 1;
+  string repository_scan = 2;
+  string scan_run_id = 3;
+  string slice_id = 4;
+  string category = 5;
+  string severity = 6;
+  string validation_status = 7;
+  string state = 8;
+  string file_path = 9;
+  bool recommended = 10;
+  bool include_duplicates = 11;
+  int64 limit = 12;
+  string cursor = 13;
+}
+
+message DroppedFinding {
+  string id = 1;
+  string namespace = 2;
+  string repository_scan = 3;
+  string scan_run_id = 4;
+  string task_name = 5;
+  string slice_id = 6;
+  string reason = 7;
+  string layer = 8;
+  string sample_json = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+message DroppedFindingFilter {
+  string namespace = 1;
+  string repository_scan = 2;
+  string scan_run_id = 3;
+  string slice_id = 4;
+  string layer = 5;
+  string reason = 6;
+  string reason_contains = 7;
+  int64 limit = 8;
+  string cursor = 9;
+}
+
+message FindingCounts {
+  int32 total = 1;
+  int32 critical = 2;
+  int32 high = 3;
+  int32 medium = 4;
+  int32 low = 5;
+}
+
+message PullRequestIntent {
+  string base_repository_id = 1;
+  string base_ref = 2;
+  string head_repository_id = 3;
+  string head_ref = 4;
+  int64 publication_generation = 5;
+  string expected_head_sha = 6;
+}
+
+message PatchPullRequestEvidence {
+  string intent_key = 1;
+  string forge_id = 2;
+  int64 number = 3;
+  string url = 4;
+  string state = 5;
+  string head_sha = 6;
+}
+
+message PatchPublicationEvidence {
+  string publication_id = 1;
+  string artifact_digest = 2;
+  string source_repository_id = 3;
+  string source_ref = 4;
+  string source_baseline_sha = 5;
+  string target_repository_id = 6;
+  string target_ref = 7;
+  string expected_commit_sha = 8;
+  string verified_remote_sha = 9;
+  PullRequestIntent pr_intent = 10;
+  PatchPullRequestEvidence pr_receipt = 11;
+}
+
+message PatchProposal {
+  string id = 1;
+  string namespace = 2;
+  string repository_scan = 3;
+  string finding_id = 4;
+  string task_name = 5;
+  string branch = 6;
+  string diff_artifact = 7;
+  string summary_artifact = 8;
+  string status = 9;
+  string reason = 10;
+  optional int64 pr_number = 11;
+  string pr_url = 12 [(go_name) = "PRURL"];
+  PatchPublicationEvidence publication_evidence = 13;
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+message UpsertFindingRequest {
+  Finding finding = 1;
+}
+
+message UpsertFindingResponse {
+  Finding finding = 1 [(write_back) = true];
+}
+
+message UpsertObservedFindingRequest {
+  Finding finding = 1;
+}
+
+message UpsertObservedFindingResponse {
+  Finding finding = 1 [(write_back) = true];
+}
+
+message GetFindingRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetFindingResponse {
+  Finding finding = 1;
+}
+
+message ListFindingsRequest {
+  FindingFilter filter = 1;
+}
+
+message ListFindingsResponse {
+  repeated Finding findings = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message GetFindingCountsRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+}
+
+message GetFindingCountsResponse {
+  FindingCounts counts = 1;
+}
+
+message UpdateFindingStateRequest {
+  string namespace = 1;
+  string id = 2;
+  string state = 3;
+}
+
+message UpdateFindingStateResponse {}
+
+message ResolveFindingIfCurrentRequest {
+  string namespace = 1;
+  string id = 2;
+  string scan_run_id = 3;
+  int64 pr_number = 4;
+}
+
+message ResolveFindingIfCurrentResponse {
+  bool resolved = 1;
+}
+
+message MarkFindingDuplicateRequest {
+  string namespace = 1;
+  string id = 2;
+  string canonical_id = 3;
+}
+
+message MarkFindingDuplicateResponse {}
+
+message CreatePatchProposalRequest {
+  PatchProposal proposal = 1;
+}
+
+message CreatePatchProposalResponse {
+  PatchProposal proposal = 1 [(write_back) = true];
+}
+
+message UpdatePatchProposalRequest {
+  PatchProposal proposal = 1;
+}
+
+message UpdatePatchProposalResponse {
+  PatchProposal proposal = 1 [(write_back) = true];
+}
+
+message BindPatchProposalPublicationEvidenceRequest {
+  PatchProposal proposal = 1;
+}
+
+message BindPatchProposalPublicationEvidenceResponse {
+  PatchProposal proposal = 1 [(write_back) = true];
+}
+
+message ListPatchProposalsRequest {
+  string namespace = 1;
+  string finding_id = 2;
+}
+
+message ListPatchProposalsResponse {
+  repeated PatchProposal proposals = 1 [(list) = true];
+}
+
+message CreateDroppedFindingRequest {
+  DroppedFinding dropped = 1;
+}
+
+message CreateDroppedFindingResponse {
+  DroppedFinding dropped = 1 [(write_back) = true];
+}
+
+message ListDroppedFindingsRequest {
+  DroppedFindingFilter filter = 1;
+}
+
+message ListDroppedFindingsResponse {
+  repeated DroppedFinding dropped = 1 [(list) = true];
+  string next_cursor = 2;
+}
