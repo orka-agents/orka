@@ -77,7 +77,7 @@ func redactSensitiveAssignments(s string) string {
 			pos = valStart
 			continue
 		}
-		valLen := scanSensitiveAssignmentValue(s, valStart, head, &parity)
+		valLen := scanSensitiveAssignmentValue(s, matchStart, valStart, head, &parity)
 		if valLen == 0 {
 			out.WriteString(s[pos:valStart])
 			pos = valStart
@@ -106,10 +106,10 @@ func HasOpenSensitiveAssignment(s string) bool {
 			pos = valStart
 			continue
 		}
-		if hasOpenTemplateOrQuote(s, valStart, &parity) {
+		if hasOpenTemplateOrQuote(s, valStart, head, &parity) {
 			return true
 		}
-		valLen := scanSensitiveAssignmentValue(s, valStart, head, &parity)
+		valLen := scanSensitiveAssignmentValue(s, matchStart, valStart, head, &parity)
 		if valLen == 0 {
 			pos = valStart
 			continue
@@ -156,7 +156,7 @@ func isStandaloneSymbolColon(s string, colonIdx int) bool {
 	}
 }
 
-func hasOpenTemplateOrQuote(s string, valStart int, parity *lineQuoteParity) bool {
+func hasOpenTemplateOrQuote(s string, valStart int, head string, parity *lineQuoteParity) bool {
 	rest := s[valStart:]
 	if len(rest) == 0 {
 		return false
@@ -167,16 +167,16 @@ func hasOpenTemplateOrQuote(s string, valStart int, parity *lineQuoteParity) boo
 	}
 	switch rest[0] {
 	case '`':
-		_, closed := scanBacktickTemplate(rest)
+		_, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
 		return !closed
 	case '"', '\'':
-		return !hasClosingQuote(s, valStart, rest[0], parity)
+		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentHead(head), parity)
 	default:
 		return false
 	}
 }
 
-func hasClosingQuote(s string, valStart int, quote byte, parity *lineQuoteParity) bool {
+func hasClosingQuote(s string, valStart int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
 	rest := s[valStart:]
 	for i := 1; i < len(rest); i++ {
 		if rest[i] != quote {
@@ -189,7 +189,7 @@ func hasClosingQuote(s string, valStart int, quote byte, parity *lineQuoteParity
 			if quote == '"' && isLiteralDoubleQuoteClose(s, valStart, i, parity) {
 				return true
 			}
-			if quote == '\'' && isLiteralQuoteClose(s, valStart, i, quote, parity) {
+			if quote == '\'' && isLiteralQuoteClose(s, valStart, i, quote, shellCtx, parity) {
 				return true
 			}
 		}
@@ -197,7 +197,7 @@ func hasClosingQuote(s string, valStart int, quote byte, parity *lineQuoteParity
 	return false
 }
 
-func scanSensitiveAssignmentValue(s string, valStart int, head string, parity *lineQuoteParity) int {
+func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head string, parity *lineQuoteParity) int {
 	rest := s[valStart:]
 	if len(rest) == 0 {
 		return 0
@@ -209,27 +209,31 @@ func scanSensitiveAssignmentValue(s string, valStart int, head string, parity *l
 	shellCtx := isShellAssignmentHead(head)
 	switch rest[0] {
 	case '`':
-		end, closed := scanBacktickTemplate(rest)
+		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
 		if end == 0 && strings.Contains(rest, "${") && !strings.Contains(rest, "${`") {
 			end = scanRawBacktickValue(rest)
 			closed = end > 0
 		}
 		if end > 0 && closed {
-			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+			if shellCtx && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
 				return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 			}
 			return end
 		}
 		return scanUnterminatedBacktickValue(s, valStart, parity)
 	case '"', '\'':
-		end := scanQuotedAssignmentValue(s, valStart, parity)
-		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(rest[end:]) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
+		end := scanQuotedAssignmentValue(s, valStart, shellCtx, parity)
+		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
 			return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
 		}
 		return end
 	default:
 		return scanUnquotedAssignmentValue(s, valStart, parity)
 	}
+}
+
+func isGoRawBacktickHead(head string) bool {
+	return strings.Contains(head, ":=")
 }
 
 func isShellAssignmentHead(head string) bool {
@@ -290,7 +294,8 @@ func scanRawBacktickValue(rest string) int {
 	return end
 }
 
-func hasAdjacentShellWordSuffix(after string) bool {
+func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int) bool {
+	after := s[afterPos:]
 	if len(after) == 0 {
 		return false
 	}
@@ -300,11 +305,28 @@ func hasAdjacentShellWordSuffix(after string) bool {
 			continue
 		}
 		if c == '`' {
+			if isEnclosedInInlineCode(s, matchStart, afterPos+i) {
+				return false
+			}
 			return strings.IndexByte(after[i+1:], '`') >= 0
 		}
 		return isAdjacentShellWordChar(c)
 	}
 	return false
+}
+
+func isEnclosedInInlineCode(s string, matchStart, backtickPos int) bool {
+	lineStart := strings.LastIndexAny(s[:matchStart], "\r\n") + 1
+	beforeCount := 0
+	for i := lineStart; i < matchStart; i++ {
+		if s[i] == '`' {
+			beforeCount++
+		}
+	}
+	if beforeCount%2 == 1 {
+		return true
+	}
+	return backtickPos+1 < len(s) && (s[backtickPos+1] == ' ' || s[backtickPos+1] == '\t' || s[backtickPos+1] == '.' || s[backtickPos+1] == ',' || s[backtickPos+1] == ';') && matchStart > lineStart && s[matchStart-1] == '`'
 }
 
 func isAdjacentShellWordChar(c byte) bool {
@@ -324,7 +346,13 @@ type templateScanFrame struct {
 	braceDepth int
 }
 
-func scanBacktickTemplate(rest string) (int, bool) {
+func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
+	if literalBackslash {
+		if idx := strings.IndexByte(rest[1:], '`'); idx >= 0 {
+			return idx + 2, true
+		}
+		return 0, false
+	}
 	stack := []templateScanFrame{{expr: false}}
 	backslashes := 0
 	unclosedQuote := false
@@ -347,7 +375,7 @@ func scanBacktickTemplate(rest string) (int, bool) {
 				continue
 			}
 			if len(stack) == 1 {
-				if evenBS || isLiteralQuoteClose(rest, 0, i, '`', nil) {
+				if evenBS || isLiteralQuoteClose(rest, 0, i, '`', false, nil) {
 					return i + 1, !unclosedQuote
 				}
 			} else if evenBS {
@@ -519,11 +547,11 @@ func countPrecedingBackslashes(s string, idx int) int {
 	return bs
 }
 
-func scanQuotedAssignmentValue(s string, valStart int, parity *lineQuoteParity) int {
+func scanQuotedAssignmentValue(s string, valStart int, shellCtx bool, parity *lineQuoteParity) int {
 	rest := s[valStart:]
 	quote := rest[0]
 	if quote == '\'' {
-		return scanLiteralQuotedValue(s, valStart, '\'', parity)
+		return scanLiteralQuotedValue(s, valStart, '\'', shellCtx, parity)
 	}
 	for i := 1; i < len(rest); i++ {
 		if rest[i] == quote && isLiteralDoubleQuoteClose(s, valStart, i, parity) {
@@ -533,10 +561,10 @@ func scanQuotedAssignmentValue(s string, valStart int, parity *lineQuoteParity) 
 	return len(rest)
 }
 
-func scanLiteralQuotedValue(s string, valStart int, quote byte, parity *lineQuoteParity) int {
+func scanLiteralQuotedValue(s string, valStart int, quote byte, shellCtx bool, parity *lineQuoteParity) int {
 	rest := s[valStart:]
 	for i := 1; i < len(rest); i++ {
-		if rest[i] == quote && isLiteralQuoteClose(s, valStart, i, quote, parity) {
+		if rest[i] == quote && isLiteralQuoteClose(s, valStart, i, quote, shellCtx, parity) {
 			return i + 1
 		}
 	}
@@ -544,10 +572,10 @@ func scanLiteralQuotedValue(s string, valStart int, quote byte, parity *lineQuot
 }
 
 func isLiteralDoubleQuoteClose(s string, valStart, idx int, parity *lineQuoteParity) bool {
-	return isLiteralQuoteClose(s, valStart, idx, '"', parity)
+	return isLiteralQuoteClose(s, valStart, idx, '"', false, parity)
 }
 
-func isLiteralQuoteClose(s string, valStart, idx int, quote byte, parity *lineQuoteParity) bool {
+func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
 	rest := s[valStart:]
 	if idx == len(rest)-1 {
 		return true
@@ -558,11 +586,11 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, parity *lineQu
 	afterOffset := valStart + idx + 1
 	after := s[afterOffset:]
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
-		return nextQuoteBelongsToLaterAssignment(s, afterOffset+1, quote, parity)
+		return nextQuoteBelongsToLaterAssignment(s, afterOffset+1, quote, shellCtx, parity)
 	}
 	if after[0] == '&' || after[0] == '|' {
 		trimmed := strings.TrimLeft(after, "&|")
-		return nextQuoteBelongsToLaterAssignment(s, afterOffset+len(after)-len(trimmed), quote, parity)
+		return nextQuoteBelongsToLaterAssignment(s, afterOffset+len(after)-len(trimmed), quote, shellCtx, parity)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
@@ -571,12 +599,12 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, parity *lineQu
 	trimmedOffset := afterOffset + len(after) - len(trimmed)
 	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
 		stripped := strings.TrimLeft(trimmed, "&|;")
-		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, parity)
+		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, shellCtx, parity)
 	}
-	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, parity)
+	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, shellCtx, parity)
 }
 
-func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, parity *lineQuoteParity) bool {
+func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
 	after := s[afterStart:]
 	trimmed := strings.TrimLeft(after, " \t\r\n")
 	if trimmed == "" {
@@ -585,7 +613,7 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, par
 	trimmedOffset := afterStart + len(after) - len(trimmed)
 	beforeNextQuote, restAfterQuote, ok := strings.Cut(trimmed, string(quote))
 	if !ok {
-		return false
+		return shellCtx && quote == '\'' && !strings.ContainsAny(trimmed, `"'`)
 	}
 	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
 	if len(locs) == 0 {
@@ -688,7 +716,7 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 			if !parity.canStartAdjacentQuote(s, start+i, c) {
 				break
 			}
-			segLen := scanQuotedAssignmentValue(s, start+i, parity)
+			segLen := scanQuotedAssignmentValue(s, start+i, true, parity)
 			if segLen == 0 {
 				break
 			}
@@ -696,7 +724,7 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 			continue
 		}
 		if c == '`' {
-			if end, _ := scanBacktickTemplate(rest[i:]); end > 0 {
+			if end, _ := scanBacktickTemplate(rest[i:], false); end > 0 {
 				i += end
 				continue
 			}

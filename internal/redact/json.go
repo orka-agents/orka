@@ -1078,6 +1078,9 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 		for tokenCursor < len(offsets) && offsets[tokenCursor][1] <= span[0] {
 			tokenCursor++
 		}
+		if tokenCursor < len(offsets) && offsets[tokenCursor][0] <= span[0] && offsets[tokenCursor][1] >= span[1] && tokens[tokenCursor].leafIdx >= 0 {
+			continue
+		}
 		spanStartsAtKey := tokenCursor < len(offsets) && offsets[tokenCursor][0] < span[1] && tokens[tokenCursor].keyIdx >= 0
 		for i := tokenCursor; i < len(offsets); i++ {
 			if offsets[i][0] >= span[1] {
@@ -1109,20 +1112,32 @@ func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int, spanStartsAtKey b
 		return true
 	}
 	if idx+1 < len(tokens) && tokens[idx+1].leafIdx >= 0 && tokens[idx+1].text != "" {
-		if strings.Contains(tokens[idx+1].text, "-----END ") {
-			return false
-		}
 		if spanStartsAtKey {
+			if strings.Contains(tokens[idx+1].text, "-----END ") {
+				return !isKnownPEMEndKey(key)
+			}
 			return true
 		}
-		return !isKnownPEMWrapperKey(key)
+		if strings.Contains(tokens[idx+1].text, "-----END ") {
+			return !isKnownPEMEndKey(key)
+		}
+		return !isKnownPEMBodyKey(key)
 	}
 	return true
 }
 
-func isKnownPEMWrapperKey(key string) bool {
+func isKnownPEMEndKey(key string) bool {
 	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "begin", "head", "header", "start", "body", "content", "data", "payload", "key", "line", "lines", "part", "parts", "chunk", "chunks", "end", "foot", "footer", "tail", "pem", "value", "text", "secret", "privatekey", "private_key":
+	case "end", "footer", "foot", "tail":
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownPEMBodyKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "begin", "head", "header", "start", "body", "content", "payload", "lines", "parts", "chunks", "end", "footer", "foot", "tail", "privatekey", "private_key":
 		return true
 	default:
 		return false
@@ -1159,7 +1174,7 @@ func markGlobalPEMSpans(leaves []string, joined string, mask map[int]bool) {
 	}
 	pemCursor := 0
 	for _, span := range pemSpans {
-		pemCursor = markLeavesOverlappingSpan(offsets, pemCursor, span[0], span[1], mask)
+		pemCursor = markLeavesOverlappingSplitSpan(offsets, pemCursor, span[0], span[1], mask)
 	}
 }
 
@@ -1173,7 +1188,7 @@ func markSplitMatches(leaves, redactedLeaves []string, sep string, mask map[int]
 	pemSpans := findPEMSpans(joined)
 	pemCursor := 0
 	for _, span := range pemSpans {
-		pemCursor = markLeavesOverlappingSpan(offsets, pemCursor, span[0], span[1], mask)
+		pemCursor = markLeavesOverlappingSplitSpan(offsets, pemCursor, span[0], span[1], mask)
 	}
 	afterPEM := joined
 	afterPEMRedacted := joinedRedacted
@@ -1395,9 +1410,12 @@ func resyncAfterRedaction(expected string, expPos int, actual string, actAfter i
 	return expPos + idx, true
 }
 
-func markLeavesOverlappingSpan(offsets [][2]int, cursor, start, end int, mask map[int]bool) int {
+func markLeavesOverlappingSplitSpan(offsets [][2]int, cursor, start, end int, mask map[int]bool) int {
 	for cursor < len(offsets) && offsets[cursor][1] <= start {
 		cursor++
+	}
+	if cursor < len(offsets) && offsets[cursor][0] <= start && offsets[cursor][1] >= end {
+		return cursor
 	}
 	for i := cursor; i < len(offsets); i++ {
 		if offsets[i][0] >= end {

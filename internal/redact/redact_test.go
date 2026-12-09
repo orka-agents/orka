@@ -17,6 +17,8 @@ func TestSensitiveTextPreservesRedactedMarkdown(t *testing.T) {
 	for input, want := range map[string]string{
 		"Environment assignment `API_KEY=\"" + value + "\"`.": "Environment assignment `API_KEY=\"[REDACTED]\"`.",
 		"Environment assignment `API_KEY='" + value + "'`.":   "Environment assignment `API_KEY='[REDACTED]'`.",
+		"Use `API_KEY=\"" + value + "\"` with `curl`.":        "Use `API_KEY=\"[REDACTED]\"` with `curl`.",
+		"Use `export API_KEY=\"" + value + "\"` and `curl`.":  "Use `export API_KEY=\"[REDACTED]\"` and `curl`.",
 		`{"api_key":"` + value + `","line":12}`:               `{"api_key":"[REDACTED]","line":12}`,
 	} {
 		if got := SensitiveText(input); got != want || SensitiveText(got) != got {
@@ -166,6 +168,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password = "prefix\" --token="`:                                                            `password = "[REDACTED]"`,
 		`password = "prefix\",` + value + `"`:                                                       `password = "[REDACTED]"`,
 		`password = 'prefix\',` + value + `'`:                                                       `password = '[REDACTED]'`,
+		`password = 'prefix\'; ` + value:                                                            `password = [REDACTED]`,
+		`connect(password='prefix\'` + value + `')`:                                                 `connect(password='[REDACTED]')`,
 		`--password='` + value + `\'`:                                                               `--password='[REDACTED]'`,
 		"password = `first\n" + value + "\n`":                                                       "password = `[REDACTED]`",
 		"const password = `prefix\\`" + value + "`":                                                 "const password = `[REDACTED]`",
@@ -243,6 +247,8 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 		`PASSWORD='C:\keys\' client --api-key='` + value + `'`:                            `PASSWORD='[REDACTED]' client --api-key='[REDACTED]'`,
 		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`:                                `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
 		`PASSWORD='C:\keys\'; echo ready; API_KEY='` + value + `'`:                        `PASSWORD='[REDACTED]'; echo ready; API_KEY='[REDACTED]'`,
+		`export PASSWORD='abc\'; echo ready`:                                              `export PASSWORD='[REDACTED]'; echo ready`,
+		"password := `abc\\`; fmt.Println(\"ready\")":                                     "password := `[REDACTED]`; fmt.Println(\"ready\")",
 		`PASSWORD='C:\keys\'; TOKEN=one; API_KEY='` + value + `'`:                         `PASSWORD='[REDACTED]'; TOKEN=[REDACTED] API_KEY='[REDACTED]'`,
 		`PASSWORD='C:\keys\' && API_KEY='` + value + `'`:                                  `PASSWORD='[REDACTED]' && API_KEY='[REDACTED]'`,
 		`PASSWORD='C:\keys\' || API_KEY='` + value + `'`:                                  `PASSWORD='[REDACTED]' || API_KEY='[REDACTED]'`,
@@ -377,6 +383,18 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nthe token is ","violet-meadow-copper-kettle","tail"]}`,
 			want:      `{"lines":["kept","[REDACTED]","[REDACTED]","tail"]}`,
 			forbidden: []string{body, "violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "contained PEM block inside single JSON string preserves surrounding text",
+			input:     `{"threatModel":"Finding before\n-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nRemediation after.","other":"kept"}`,
+			want:      `{"threatModel":"Finding before\n[REDACTED]\nRemediation after.","other":"kept"}`,
+			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
+		},
+		{
+			name:      "contained PEM block alongside unrelated array elements preserves surrounding text",
+			input:     `{"lines":["Finding before\n-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nRemediation after.","unrelated"]}`,
+			want:      `{"lines":["Finding before\n[REDACTED]\nRemediation after.","unrelated"]}`,
+			forbidden: []string{body, "BEGIN RSA PRIVATE KEY"},
 		},
 		{
 			name:      "quoted assignment spanning PEM leaves",
@@ -560,9 +578,15 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "short PEM base64 key after value BEGIN is masked",
-			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","abcd":"tail-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
-			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
-			forbidden: []string{"QUJDRA==", "abcd", "remaining-body", "tail-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","QUJDRA==":"remaining-body","abcd":"tail-body","data":"more-body","footer":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","[REDACTED] (3)":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{"QUJDRA==", "abcd", "data", "remaining-body", "tail-body", "more-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+		},
+		{
+			name:      "short PEM body key paired directly with END value is masked",
+			input:     `{"head":"-----BEGIN PRIVATE KEY-----","abcd":"-----END PRIVATE KEY-----","after":"kept"}`,
+			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","after":"kept"}`,
+			forbidden: []string{"abcd", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
 	}
 	for _, tc := range cases {
