@@ -405,9 +405,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "distinct URL keys with different credentials remain distinct after redaction",
-			input:     `{"https://alice:secret1@example.test/check":"finding-a","https://bob:secret2@example.test/check":"finding-b"}`,
-			want:      `{"https://[REDACTED]@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"finding-b"}`,
-			forbidden: []string{"secret1", "secret2"},
+			input:     `{"https://alice:secret1@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://bob:secret2@example.test/check":"finding-b","https://carol:secret3@example.test/check":"finding-c"}`,
+			want:      `{"https://[REDACTED]@example.test/check":"finding-a","https://[REDACTED]@example.test/check (2)":"existing","https://[REDACTED]@example.test/check (3)":"finding-b","https://[REDACTED]@example.test/check (4)":"finding-c"}`,
+			forbidden: []string{"secret1", "secret2", "secret3"},
 		},
 		{
 			name:      "duplicate unredacted keys are preserved without renaming",

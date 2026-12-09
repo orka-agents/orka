@@ -103,8 +103,10 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	}
 	object := raw[0] == '{'
 	var seenKeys map[string]string
+	var nextSuffix map[string]int
 	if object {
 		seenKeys = make(map[string]string)
+		nextSuffix = make(map[string]int)
 	}
 	var out bytes.Buffer
 	out.Grow(len(raw))
@@ -122,7 +124,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 				return nil, errors.New("JSON object key has no opening quote")
 			}
 			key = raw[previous+offset : end]
-			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys)
+			redactedKey, err := redactJSONObjectKey(key, s.redactText, seenKeys, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -151,7 +153,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 	return out.Bytes(), nil
 }
 
-func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]string) ([]byte, error) {
+func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[string]string, nextSuffix map[string]int) ([]byte, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil, err
@@ -159,9 +161,11 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, seen map[st
 	redacted := redactText(value)
 	candidate := redacted
 	if prevOriginal, taken := seen[candidate]; taken && prevOriginal != value {
-		for n := 2; ; n++ {
+		n := max(nextSuffix[redacted], 2)
+		for ; ; n++ {
 			candidate = fmt.Sprintf("%s (%d)", redacted, n)
 			if existing, taken := seen[candidate]; !taken || existing == value {
+				nextSuffix[redacted] = n + 1
 				break
 			}
 		}
