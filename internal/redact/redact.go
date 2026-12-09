@@ -216,12 +216,77 @@ func scanBacktickTemplate(rest string) (int, bool) {
 				continue
 			}
 			i = end
+		case '/':
+			if end, handled := skipSlashConstructInTemplateExpr(rest, i); handled {
+				if end < 0 {
+					unclosedQuote = true
+					continue
+				}
+				i = end
+			}
 		}
 	}
 	if len(stack) == 1 && firstOuter > 0 {
 		return firstOuter + 1, !unclosedQuote
 	}
 	return 0, false
+}
+
+func skipSlashConstructInTemplateExpr(rest string, start int) (int, bool) {
+	if start+1 >= len(rest) {
+		return 0, false
+	}
+	if rest[start+1] == '/' {
+		if nl := strings.IndexByte(rest[start+2:], '\n'); nl >= 0 {
+			return start + 2 + nl, true
+		}
+		return len(rest) - 1, true
+	}
+	if rest[start+1] == '*' {
+		if end := strings.Index(rest[start+2:], "*/"); end >= 0 {
+			return start + 2 + end + 1, true
+		}
+		return -1, true
+	}
+	if !canStartJSRegex(rest[:start]) {
+		return 0, false
+	}
+	inClass := false
+	for j := start + 1; j < len(rest); j++ {
+		c := rest[j]
+		if c == '\r' || c == '\n' {
+			return 0, false
+		}
+		if c == '\\' {
+			j++
+			continue
+		}
+		if c == '[' {
+			inClass = true
+			continue
+		}
+		if c == ']' && inClass {
+			inClass = false
+			continue
+		}
+		if c == '/' && !inClass {
+			return j, true
+		}
+	}
+	return -1, true
+}
+
+func canStartJSRegex(before string) bool {
+	trimmed := strings.TrimRight(before, " \t\r\n")
+	if trimmed == "" {
+		return true
+	}
+	switch trimmed[len(trimmed)-1] {
+	case '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
+		return true
+	default:
+		return false
+	}
 }
 
 func skipQuotedInTemplateExpr(rest string, start int) int {

@@ -168,6 +168,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `first\\` --token=x " + value + "`": "const password = `[REDACTED]`",
 		"password := `${don't} " + value + "`":                "password := `[REDACTED]`",
 		"const password = `prefix${`" + value + "`}`":         "const password = `[REDACTED]`",
+		"const password = `${/[}`]/.source}" + value + "`;":   "const password = `[REDACTED]`;",
 		"password = `C:\\keys\\`":                             "password = `[REDACTED]`",
 		"export PASSWORD=\"first\n" + value + "\n\"":          "export PASSWORD=\"[REDACTED]\"",
 		"export PASSWORD='first\n" + value + "\n'":            "export PASSWORD='[REDACTED]'",
@@ -421,8 +422,8 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "Go raw string with apostrophe, escaped backtick option, and PowerShell paths in JSON",
-			input:     `{"go":"password := ` + "`${don't} violet-meadow-copper-kettle`" + `","js":"const password = ` + "`first\\\\` --token=x amber-orchard-silver-cup`" + `","ps":"$password = \"C:\\keys\\\"; $apiKey = \"synthetic-second-credential\""}`,
-			want:      `{"go":"password := ` + "`[REDACTED]`" + `","js":"const password = ` + "`[REDACTED]`" + `","ps":"$password = \"[REDACTED]\"; $apiKey = \"[REDACTED]\""}`,
+			input:     `{"go":"password := ` + "`${don't} violet-meadow-copper-kettle`" + `","js":"const password = ` + "`first\\\\` --token=x amber-orchard-silver-cup`" + `","js_re":"const password = ` + "`${/[}`]/.source}violet-meadow-copper-kettle`;" + `","ps":"$password = \"C:\\keys\\\"; $apiKey = \"synthetic-second-credential\""}`,
+			want:      `{"go":"password := ` + "`[REDACTED]`" + `","js":"const password = ` + "`[REDACTED]`" + `","js_re":"const password = ` + "`[REDACTED]`;" + `","ps":"$password = \"[REDACTED]\"; $apiKey = \"[REDACTED]\""}`,
 			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup", "synthetic-second-credential"},
 		},
 	}
