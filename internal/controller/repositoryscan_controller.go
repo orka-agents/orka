@@ -125,49 +125,63 @@ type RepositoryScanReconciler struct {
 	ACPDispatchMaxConcurrentTasks int
 	createdReviewTasks            *createdTasks
 	reportedValidationRejections  *reportedValidationRejectionLog
-	reportedValidationInit        sync.Once
 	APIReader                     client.Reader
 	HTTPClient                    *http.Client
 	GitHubAPIBaseURL              string
 }
 
-const maxReportedValidationRejections = 4096
-
 type reportedValidationRejectionLog struct {
-	mu       sync.Mutex
-	current  map[types.UID]struct{}
-	previous map[types.UID]struct{}
+	mu     sync.Mutex
+	byScan map[types.NamespacedName]map[types.UID]struct{}
 }
 
-func (l *reportedValidationRejectionLog) markReported(uid types.UID) bool {
+func (l *reportedValidationRejectionLog) markReported(scanKey types.NamespacedName, uid types.UID) bool {
 	if uid == "" {
 		return true
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, seen := l.current[uid]; seen {
+	if l.byScan == nil {
+		l.byScan = make(map[types.NamespacedName]map[types.UID]struct{})
+	}
+	seen := l.byScan[scanKey]
+	if seen == nil {
+		seen = make(map[types.UID]struct{})
+		l.byScan[scanKey] = seen
+	}
+	if _, exists := seen[uid]; exists {
 		return false
 	}
-	if _, seen := l.previous[uid]; seen {
-		return false
-	}
-	if len(l.current) >= maxReportedValidationRejections {
-		l.previous = l.current
-		l.current = make(map[types.UID]struct{}, maxReportedValidationRejections)
-	} else if l.current == nil {
-		l.current = make(map[types.UID]struct{})
-	}
-	l.current[uid] = struct{}{}
+	seen[uid] = struct{}{}
 	return true
 }
 
-func (r *RepositoryScanReconciler) shouldLogRejectedValidation(uid types.UID) bool {
-	r.reportedValidationInit.Do(func() {
-		if r.reportedValidationRejections == nil {
-			r.reportedValidationRejections = &reportedValidationRejectionLog{}
+func (l *reportedValidationRejectionLog) retainScanTasks(scanKey types.NamespacedName, live map[types.UID]struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := l.byScan[scanKey]
+	if len(seen) == 0 {
+		return
+	}
+	for uid := range seen {
+		if _, ok := live[uid]; !ok {
+			delete(seen, uid)
 		}
-	})
-	return r.reportedValidationRejections.markReported(uid)
+	}
+	if len(seen) == 0 {
+		delete(l.byScan, scanKey)
+	}
+}
+
+func (r *RepositoryScanReconciler) validationRejectionLog() *reportedValidationRejectionLog {
+	if r.reportedValidationRejections == nil {
+		r.reportedValidationRejections = &reportedValidationRejectionLog{}
+	}
+	return r.reportedValidationRejections
+}
+
+func (r *RepositoryScanReconciler) shouldLogRejectedValidation(scan *corev1alpha1.RepositoryScan, uid types.UID) bool {
+	return r.validationRejectionLog().markReported(client.ObjectKeyFromObject(scan), uid)
 }
 
 func validationStatusChanged(previousStatus, previousJSON string, finding *store.Finding) bool {
@@ -227,6 +241,7 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	scan := &corev1alpha1.RepositoryScan{}
 	if err := r.Get(ctx, req.NamespacedName, scan); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.validationRejectionLog().retainScanTasks(req.NamespacedName, nil)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -2336,6 +2351,13 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 	if err != nil {
 		return err
 	}
+	liveValidationTasks := make(map[types.UID]struct{}, len(tasks.Items))
+	for i := range tasks.Items {
+		if taskSecurityStage(&tasks.Items[i]) == security.StageValidation {
+			liveValidationTasks[tasks.Items[i].UID] = struct{}{}
+		}
+	}
+	r.validationRejectionLog().retainScanTasks(client.ObjectKeyFromObject(scan), liveValidationTasks)
 
 	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
 
@@ -5917,7 +5939,7 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		var validationMetricStatus string
 		if validationProblem != "" {
-			if r.shouldLogRejectedValidation(task.UID) {
+			if r.shouldLogRejectedValidation(scan, task.UID) {
 				log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
 					"task", task.Name, "finding", finding.ID,
 					"reason", boundACPStatusMessage(repositoryMonitorReviewContextSanitize(validationProblem)))
@@ -6623,6 +6645,7 @@ func (r *RepositoryScanReconciler) updateStatusWithRetry(ctx context.Context, sc
 
 func (r *RepositoryScanReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.reviewTaskLedger()
+	r.validationRejectionLog()
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.RepositoryScan{}).
 		Owns(&corev1alpha1.Task{}).
