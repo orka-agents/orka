@@ -467,11 +467,14 @@ the observable parts.
   `Tags` of `ListMemories`, the `Query` of `ListMemoryProposals` and the
   `ReasonContains` filter of `ListDroppedFindings`. `ListMemories` matches
   `Query` against the content and each tag, and each of `Tags` against an
-  equal tag. `SearchTranscript` splits its query into terms at whitespace
-  outside quotes; text between a pair of `'` or `"` quotes is one term, and
-  an unclosed quote runs to the end. Blank terms are dropped, terms equal
-  under the fold count once, and a message matches when its content holds
-  every term. SQLite folds memory tags the same way when it stores them; tags
+  equal tag. The `Query` of `ListMemories` and `ListMemoryProposals` is
+  matched without its leading and trailing whitespace. `SearchTranscript`
+  splits its query into terms at whitespace outside quotes; a `'` or `"`
+  starts a new term even without whitespace before it, text up to the
+  matching quote is one term, and an unclosed quote runs to the end. Each
+  term is matched without its leading and trailing whitespace, blank terms
+  are dropped, terms equal under the fold count once, and a message matches
+  when its content holds every term. SQLite folds memory tags the same way when it stores them; tags
   stored by an earlier release keep the form they were stored in.
 - **Artifacts.** Requests carry an `ArtifactOwner` (namespace, Task name and
   Task UID) so the identity can grow with a Job and cleanup generation without
