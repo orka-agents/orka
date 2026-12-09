@@ -270,17 +270,31 @@ main() {
   trap cleanup EXIT
   substrate_prepare_upstream "${ROOT_DIR}" "${TMP_ROOT}" "${KIND_CLUSTER}"
   CLUSTER_PREPARED=1
-  (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate)
+  (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate) &
+  local kubectl_ate_pid=$!
   local controller mcp client worker registry_ip
-  controller="$(build_image controller Dockerfile)"
-  mcp="$(build_image mcp-e2e-server cmd/orka-mcp-e2e-server/Dockerfile)"
-  client="$(build_image tool-e2e-client cmd/orka-tool-e2e-client/Dockerfile)"
+  build_image controller Dockerfile >"${TMP_ROOT}/controller.ref" &
+  local controller_pid=$!
+  build_image mcp-e2e-server cmd/orka-mcp-e2e-server/Dockerfile >"${TMP_ROOT}/mcp.ref" &
+  local mcp_pid=$!
+  build_image tool-e2e-client cmd/orka-tool-e2e-client/Dockerfile >"${TMP_ROOT}/client.ref" &
+  local client_pid=$!
+  publish_worker_image >"${TMP_ROOT}/worker.ref" &
+  local worker_pid=$!
+  wait "${kubectl_ate_pid}"
+  wait "${controller_pid}"
+  wait "${mcp_pid}"
+  wait "${client_pid}"
+  wait "${worker_pid}"
+  controller="$(<"${TMP_ROOT}/controller.ref")"
+  mcp="$(<"${TMP_ROOT}/mcp.ref")"
+  client="$(<"${TMP_ROOT}/client.ref")"
+  worker="$(<"${TMP_ROOT}/worker.ref")"
   registry_ip="$(docker inspect -f '{{with index .NetworkSettings.Networks "kind"}}{{.IPAddress}}{{end}}' kind-registry)"
   [[ -n "${registry_ip}" ]] || { echo 'shared registry is not reachable from kind' >&2; return 1; }
   mcp="${mcp/localhost:${KIND_REGISTRY_PORT}/${registry_ip}:5000}"
   openssl rand -hex 32 >"${TMP_ROOT}/bootstrap-token"
   chmod 600 "${TMP_ROOT}/bootstrap-token"
-  worker="$(publish_worker_image)"
   create_native_resources "${worker}" "${mcp}"
   kubectl -n orka-system create secret generic orka-substrate-bootstrap --from-file="token=${TMP_ROOT}/bootstrap-token" --dry-run=client -o yaml | kubectl apply -f -
   deploy_orka "${controller}"

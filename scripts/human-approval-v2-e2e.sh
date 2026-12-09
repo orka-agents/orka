@@ -92,36 +92,74 @@ docker buildx create --name "$run_id" --driver docker-container \
 export BUILDX_BUILDER="$run_id"
 
 printf '{}\n' >"$work/images.json"
+base_pids=()
 for image in agentkit-base agentkit-hosted foundry-base fixture; do
-  docker build --platform "linux/$architecture" -f "$work/context/Dockerfile.$image" \
-    -t "orka-approval-$image:$run_id" "$work/context"
-  ref="$(orka_kind_registry_push "orka-approval-$image:$run_id" "orka/approval-$image")"
+  (
+    docker build \
+      --platform "linux/$architecture" -f "$work/context/Dockerfile.$image" \
+      -t "orka-approval-$image:$run_id" "$work/context"
+    orka_kind_registry_push "orka-approval-$image:$run_id" "orka/approval-$image" >"$work/ref-$image.txt"
+  ) &
+  base_pids+=($!)
+done
+(
+  docker build \
+    --platform "linux/$architecture" -f Dockerfile \
+    -t "orka-approval-controller:$run_id" .
+  orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller >"$work/ref-controller.txt"
+) &
+controller_pid=$!
+(
+  docker build \
+    --platform "linux/$architecture" -f workers/publisher/Dockerfile \
+    -t "orka-approval-publisher:$run_id" .
+  orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher >"$work/ref-publisher.txt"
+) &
+publisher_pid=$!
+
+for pid in "${base_pids[@]}"; do
+  wait "$pid"
+done
+for image in agentkit-base agentkit-hosted foundry-base fixture; do
+  ref="$(<"$work/ref-$image.txt")"
   jq --arg name "$image" --arg ref "$ref" '. + {($name): {image: $ref}}' \
     "$work/images.json" >"$work/images.next.json"
   mv "$work/images.next.json" "$work/images.json"
 done
+
 printf '{}\n' >"$work/composed-images.json"
+composed_pids=()
 for provider in agentkit foundry; do
-  source_image="$(jq -r --arg name "$provider-base" '.[$name].image' "$work/images.json")"
-  upper="$(printf '%s' "$provider" | tr '[:lower:]' '[:upper:]')"
-  docker build --platform "linux/$architecture" \
-    --build-arg "${upper}_RUNTIME_IMAGE=$source_image" \
-    --build-arg "${upper}_ADAPTER_DIGEST=${source_image##*@}" \
-    -f "workers/acp/images/$provider/Dockerfile" -t "orka-approval-$provider:$run_id" .
-  ref="$(orka_kind_registry_push "orka-approval-$provider:$run_id" "orka/approval-$provider")"
+  (
+    source_image="$(jq -r --arg name "$provider-base" '.[$name].image' "$work/images.json")"
+    upper="$(printf '%s' "$provider" | tr '[:lower:]' '[:upper:]')"
+    docker build \
+      --platform "linux/$architecture" \
+      --build-arg "${upper}_RUNTIME_IMAGE=$source_image" \
+      --build-arg "${upper}_ADAPTER_DIGEST=${source_image##*@}" \
+      -f "workers/acp/images/$provider/Dockerfile" -t "orka-approval-$provider:$run_id" .
+    orka_kind_registry_push "orka-approval-$provider:$run_id" "orka/approval-$provider" >"$work/ref-$provider.txt"
+    config="$work/context/foundry.json"
+    [[ "$provider" != agentkit ]] || config="$work/context/agent-direct.yaml"
+    go run ./examples/human-approval-v2/profile --provider "$provider" \
+      --adapter-digest "${source_image##*@}" --config "$config" >"$work/$provider-profile.json"
+  ) &
+  composed_pids+=($!)
+done
+for pid in "${composed_pids[@]}"; do
+  wait "$pid"
+done
+for provider in agentkit foundry; do
+  ref="$(<"$work/ref-$provider.txt")"
   jq --arg name "$provider" --arg ref "$ref" '. + {($name): $ref}' \
     "$work/composed-images.json" >"$work/composed-images.next.json"
   mv "$work/composed-images.next.json" "$work/composed-images.json"
-  config="$work/context/foundry.json"
-  [[ "$provider" != agentkit ]] || config="$work/context/agent-direct.yaml"
-  go run ./examples/human-approval-v2/profile --provider "$provider" \
-    --adapter-digest "${source_image##*@}" --config "$config" >"$work/$provider-profile.json"
 done
 
-make docker-build IMG="orka-approval-controller:$run_id"
-make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG="orka-approval-publisher:$run_id"
-controller="$(orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller)"
-publisher="$(orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher)"
+wait "$controller_pid"
+wait "$publisher_pid"
+controller="$(<"$work/ref-controller.txt")"
+publisher="$(<"$work/ref-publisher.txt")"
 make install
 "$python" "$fixture/e2e.py" secrets --work "$work" --context "$context" --cluster "$cluster"
 kubectl --context "$context" create namespace vekil-system

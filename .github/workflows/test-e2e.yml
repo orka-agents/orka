@@ -6,6 +6,8 @@ on:
     # patterns override earlier ones, so the self and shared-action paths are
     # re-included after .github is excluded. UI, docs, website, and example
     # changes are covered by UI Lint/Tests, Website, Docs Check, and Go Tests.
+    branches:
+      - main
     paths:
       - "**"
       - "!.agents/**"
@@ -93,6 +95,7 @@ jobs:
       E2E_GO_TEST_TIMEOUT: ${{ matrix.test_timeout }}
       E2E_GINKGO_TIMEOUT: ${{ matrix.ginkgo_timeout }}
       E2E_GINKGO_GRACE_PERIOD: 2m
+      E2E_IMAGE_BUILD_JOBS: "4"
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
