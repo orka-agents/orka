@@ -159,6 +159,9 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`const token = \"ab\\\"` + value + `\"`:        `const token = \"[REDACTED]\"`,
 		`const token = "ab\"` + value + `"`:            `const token = "[REDACTED]"`,
 		`token = "foo\" ` + value + `"`:                `token = "[REDACTED]"`,
+		`password = "foo\" token=x ` + value + `"`:     `password = "[REDACTED]"`,
+		`--password='` + value + `\'`:                  `--password='[REDACTED]'`,
+		"password = `first\n" + value + "\n`":          "password = `[REDACTED]`",
 		`password = "ab\""; api_key = "` + value + `"`: `password = "[REDACTED]"; api_key = "[REDACTED]"`,
 		`password = 'ab\''; api_key = '` + value + `'`: `password = '[REDACTED]'; api_key = '[REDACTED]'`,
 		`const token = \"` + value + `\"`:              `const token = \"[REDACTED]\"`,
@@ -275,6 +278,15 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	objWant := `{"ok":"kept","begin":"[REDACTED]","body":"[REDACTED]","end":"[REDACTED]","after":"also kept"}`
 	if objGot != objWant {
 		t.Fatalf("JSONDocument(object split PEM) = %s, want %s", objGot, objWant)
+	}
+	mixedInput := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","between","-----BEGIN RSA PRIVATE KEY-----","second-private-body"]}`
+	mixedGot, mixedOK := JSONDocument(mixedInput, SensitiveText)
+	if !mixedOK || strings.Contains(mixedGot, body) || strings.Contains(mixedGot, "second-private-body") {
+		t.Fatalf("JSONDocument(complete + incomplete PEM) = %s, %t, want both redacted", mixedGot, mixedOK)
+	}
+	mixedWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","between","[REDACTED]","[REDACTED]"]}`
+	if mixedGot != mixedWant {
+		t.Fatalf("JSONDocument(complete + incomplete PEM) = %s, want %s", mixedGot, mixedWant)
 	}
 }
 

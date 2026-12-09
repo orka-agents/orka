@@ -719,13 +719,15 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 	secret := "correct-horse-battery-staple"
 	source := "pocSecretRaw = `{\"apiVersion\":\"v1\",\"kind\":\"Secret\"}`\nconst token = \"" + secret + "\"\nsession := \"" + testLiveCredential + "\""
 	cases := map[string]map[string]any{
-		"embedded code": {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": source}}},
-		"numeric value": {"schemaVersion": 1, "maxTokens": 4096, "summary": "the token is " + secret},
-		"escaped quote": {"schemaVersion": 1, "password": "ab\"" + secret},
-		"header pair":   {"schemaVersion": 1, "Authorization": "Bearer " + secret},
-		"spaced key":    {"schemaVersion": 1, "my password": secret},
-		"split key":     {"schemaVersion": 1, "lines": []string{"-----BEGIN RSA PRIVATE KEY-----", secret, "-----END RSA PRIVATE KEY-----"}},
-		"cookie line":   {"schemaVersion": 1, "summary": "Set-Cookie: sessionid=" + secret, "next": "kept"},
+		"embedded code":      {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": source}}},
+		"multiline backtick": {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": "password = `first\n" + secret + "\n`"}}},
+		"embedded assign":    {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": `password = "foo\" token=x ` + secret + `"`}}},
+		"numeric value":      {"schemaVersion": 1, "maxTokens": 4096, "summary": "the token is " + secret},
+		"escaped quote":      {"schemaVersion": 1, "password": "ab\"" + secret},
+		"header pair":        {"schemaVersion": 1, "Authorization": "Bearer " + secret},
+		"spaced key":         {"schemaVersion": 1, "my password": secret},
+		"split key":          {"schemaVersion": 1, "lines": []string{"-----BEGIN RSA PRIVATE KEY-----", secret, "-----END RSA PRIVATE KEY-----"}},
+		"cookie line":        {"schemaVersion": 1, "summary": "Set-Cookie: sessionid=" + secret, "next": "kept"},
 	}
 	for name, document := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -254,13 +254,16 @@ func markSplitMatches(leaves []string, mask map[int]bool, joined, joinedRedacted
 		offsets[i] = [2]int{cursor, cursor + len(leaf)}
 		cursor += len(leaf) + 1
 	}
-	for _, span := range pemPrivateKeyRe.FindAllStringIndex(joined, -1) {
+	completed := pemPrivateKeyRe.FindAllStringIndex(joined, -1)
+	for _, span := range completed {
 		markLeavesOverlappingSpan(offsets, span[0], span[1], mask)
 	}
-	if len(mask) == 0 {
-		for _, span := range pemPrivateHeadRe.FindAllStringIndex(joined, -1) {
-			markLeavesOverlappingSpan(offsets, span[0], span[1], mask)
-		}
+	tailStart := 0
+	if len(completed) > 0 {
+		tailStart = completed[len(completed)-1][1]
+	}
+	for _, span := range pemPrivateHeadRe.FindAllStringIndex(joined[tailStart:], -1) {
+		markLeavesOverlappingSpan(offsets, tailStart+span[0], tailStart+span[1], mask)
 	}
 	if len(mask) > 0 {
 		return
