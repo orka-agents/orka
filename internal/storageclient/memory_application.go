@@ -85,7 +85,7 @@ func tagsFromProposalDescription(description string) []string {
 		seen := map[string]struct{}{}
 		tags := []string{}
 		for tag := range strings.SplitSeq(value, ",") {
-			tag = strings.ToLower(strings.TrimSpace(tag))
+			tag = foldASCII(strings.TrimSpace(tag))
 			if _, duplicate := seen[tag]; tag == "" || duplicate {
 				continue
 			}
@@ -95,4 +95,14 @@ func tagsFromProposalDescription(description string) []string {
 		return tags
 	}
 	return nil
+}
+
+func foldASCII(value string) string {
+	folded := []byte(value)
+	for i, c := range folded {
+		if 'A' <= c && c <= 'Z' {
+			folded[i] = c + 'a' - 'A'
+		}
+	}
+	return string(folded)
 }
