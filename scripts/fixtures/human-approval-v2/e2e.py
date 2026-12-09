@@ -573,13 +573,15 @@ def run_acceptance(cluster, args):
             runs.append(FixtureAcceptance(run_args, cluster, witness))
 
         def scenarios(run):
+            print("Starting " + run.args.backend + " approve", flush=True)
+            run.run_case("approve")
             with ThreadPoolExecutor(max_workers=2) as case_pool:
                 expire_future = case_pool.submit(lambda: (
                     print("Starting " + run.args.backend + " expire", flush=True),
                     run.run_case("expire"),
                 ))
                 review_permissions(work, run)
-                for scenario in ("approve", "decline", "cancel"):
+                for scenario in ("decline", "cancel"):
                     print("Starting " + run.args.backend + " " + scenario, flush=True)
                     run.run_case(scenario)
                 expire_future.result()
