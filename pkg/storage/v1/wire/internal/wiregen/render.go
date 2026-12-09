@@ -532,6 +532,9 @@ func renderClientMethod(f *goFile, method *rpcMethod) {
 	names := make([]string, 0, len(method.results)+1)
 	for _, result := range method.results {
 		f.printf("var %s %s\n", result.goName, f.typeString(result.goType))
+		if result.conv.kind == convRecord {
+			f.printf("if %s.%s == nil {\nerr = missingResult(%q)\n%s\n}\n", responseVar, wireField(result.field), string(result.field.Name()), responseErr)
+		}
 		fromWire(f, result.goName, responseVar+"."+wireField(result.field), result.conv, method.name+" result", "false", responseErr)
 		names = append(names, result.goName)
 	}
