@@ -247,8 +247,20 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if !isJSONNumberStart(value[0]) {
 		return false
 	}
+	if hasNonTokenSensitiveTerm(normalized) {
+		return false
+	}
 	if strings.HasSuffix(normalized, "tokens") || strings.HasSuffix(normalized, "tokencount") || strings.HasSuffix(normalized, "tokenlimit") || strings.HasSuffix(normalized, "tokenbudget") {
 		return true
+	}
+	return false
+}
+
+func hasNonTokenSensitiveTerm(normalized string) bool {
+	for _, term := range []string{"apikey", "secret", "password", "passwd", "pwd", "credential", "privatekey", "accesstoken", "refreshtoken"} {
+		if strings.Contains(normalized, term) {
+			return true
+		}
 	}
 	return false
 }
