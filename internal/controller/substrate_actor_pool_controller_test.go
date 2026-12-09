@@ -55,6 +55,7 @@ func substrateActorPoolFixtureValidator(reader client.Reader) func(context.Conte
 }
 
 func TestSubstrateActorPoolReconcilerPrecreatesActorsAndUpdatesDensity(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-pool", Namespace: "default"},
@@ -136,6 +137,7 @@ func TestSubstrateActorPoolReconcilerPrecreatesActorsAndUpdatesDensity(t *testin
 }
 
 func TestSubstrateActorPoolReconcilerAcceptsMCPOnlyTemplate(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: "mcp-pool", Namespace: "default"},
@@ -183,6 +185,7 @@ func TestSubstrateActorPoolReconcilerAcceptsMCPOnlyTemplate(t *testing.T) {
 }
 
 func TestSubstrateActorPoolReconcilerPrecreatesZeroTarget(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-pool", Namespace: "default"},
@@ -227,6 +230,7 @@ func TestSubstrateActorPoolReconcilerPrecreatesZeroTarget(t *testing.T) {
 }
 
 func TestSubstrateActorPoolReconcilerRejectsOversizedTargetBeforeConverge(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-pool", Namespace: "default"},
@@ -270,6 +274,7 @@ func TestSubstrateActorPoolReconcilerRejectsOversizedTargetBeforeConverge(t *tes
 }
 
 func TestSubstrateActorPoolReconcilerPrunesActorsWithoutPrecreate(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-pool", Namespace: "default"},
@@ -330,6 +335,7 @@ func TestSubstrateActorPoolReconcilerPrunesActorsWithoutPrecreate(t *testing.T) 
 }
 
 func TestSubstrateActorPoolReconcilerFinalizesPrecreatedActors(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{
@@ -367,6 +373,7 @@ func TestSubstrateActorPoolReconcilerFinalizesPrecreatedActors(t *testing.T) {
 }
 
 func TestSubstrateActorPoolReconcilerDefersScaleDownWithActiveLease(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{
@@ -424,6 +431,7 @@ func TestSubstrateActorPoolReconcilerDefersScaleDownWithActiveLease(t *testing.T
 }
 
 func TestSubstrateActorPoolReconcilerFinalizerWaitsForActiveLeases(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{
@@ -467,6 +475,7 @@ func TestSubstrateActorPoolReconcilerFinalizerWaitsForActiveLeases(t *testing.T)
 }
 
 func TestSubstrateActorPoolReconcilerFinalizerWaitsForActiveToolLease(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{

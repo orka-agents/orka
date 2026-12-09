@@ -12,6 +12,7 @@ import (
 )
 
 func TestSharedAdmissionNetworkPolicyAllowsKubernetesAPIServiceAndBackendPorts(t *testing.T) {
+	t.Parallel()
 	manifestPath := filepath.Join("..", "..", "..", "config", "orka-admission", "networkpolicy.yaml")
 	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {

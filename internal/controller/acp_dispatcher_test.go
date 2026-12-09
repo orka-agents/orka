@@ -3883,6 +3883,7 @@ type dispatcherRuntimeServerOptions struct {
 	disableAgentSessionConfiguration bool
 	disablePermissions               bool
 	nativePermissionAsk              bool
+	toolOutputTokenLimit             bool
 	rejectCreate                     func(request harnessv2.CreateRuntimeSessionRequest) (status int, response *harnessv2.ErrorResponse, resident bool)
 	onDelete                         func(harnessv2.DeleteRuntimeSessionRequest)
 	deleteFailure                    func() *harnessv2.ErrorResponse
@@ -3943,7 +3944,7 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 			AdapterDigests: profile.AdapterDigests, Limits: limits,
 			Provider: harnessv2.ProviderCapabilities{
 				ProviderKinds: []string{profile.ProviderKind}, Models: []string{profile.Model}, SupportsCancel: true,
-				SupportsPermissions: !options.disablePermissions, SupportsTools: true, SupportsNativePermissionAsk: options.nativePermissionAsk,
+				SupportsPermissions: !options.disablePermissions, SupportsTools: true, SupportsNativePermissionAsk: options.nativePermissionAsk, SupportsToolOutputTokenLimit: options.toolOutputTokenLimit,
 			},
 			WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 			SupportsDrain:                     true,

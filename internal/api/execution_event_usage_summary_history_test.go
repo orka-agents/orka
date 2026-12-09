@@ -15,6 +15,7 @@ import (
 )
 
 func TestExecutionEventUsageSummarySameEvent(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		for _, contextOnly := range []bool{false, true} {
 			for _, field := range []string{"provider", "model", "explicit-model"} {
@@ -69,6 +70,7 @@ func TestExecutionEventUsageSummarySameEvent(t *testing.T) {
 }
 
 func TestExecutionEventUsageSummaryProtectsLaterText(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		for _, contextOnly := range []bool{false, true} {
 			for _, fixture := range []struct {
@@ -126,6 +128,7 @@ func TestExecutionEventUsageSummaryProtectsLaterText(t *testing.T) {
 }
 
 func TestExecutionEventUsageSummaryAfterAcceptedMetadata(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(usageSummaryTestName(terminal, false), func(t *testing.T) {
 			journal, state := newProviderModelHistoryJournal(t, "=fixture-value", "")
@@ -148,6 +151,7 @@ func TestExecutionEventUsageSummaryAfterAcceptedMetadata(t *testing.T) {
 }
 
 func TestExecutionEventUsageSummaryWithOverriddenHistoricalModel(t *testing.T) {
+	t.Parallel()
 	journal, state := newProviderModelHistoryJournal(t, "", "=fixture-value")
 	appendModelHistoryAccepted(t, state, true)
 	appendUsageSummaryEvent(t, state, true, false, modelHistoryBenign)
@@ -166,6 +170,7 @@ func TestExecutionEventUsageSummaryWithOverriddenHistoricalModel(t *testing.T) {
 }
 
 func TestExecutionEventUsageSummaryOptionalCounts(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct {
 		name, summary string
 		usage         harnessv2.UsageUpdate

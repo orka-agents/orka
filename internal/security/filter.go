@@ -526,7 +526,7 @@ func sanitizeDroppedSampleValue(value string) string {
 	}
 	value = redactSensitiveSampleText(value)
 	if len(value) > maxDroppedSampleValueBytes {
-		value = strings.TrimSpace(value[:maxDroppedSampleValueBytes]) + "…"
+		value = strings.TrimSpace(truncateUTF8(value, maxDroppedSampleValueBytes)) + "…"
 	}
 	return value
 }

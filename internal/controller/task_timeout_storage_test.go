@@ -19,6 +19,7 @@ import (
 )
 
 func TestHandleRunningCompletesAJobThatSucceededBeforeTheTimeout(t *testing.T) {
+	t.Parallel()
 	timeout := metav1.Duration{Duration: 10 * time.Second}
 	started := metav1.NewTime(time.Now().Add(-time.Minute))
 	beforeDeadline := metav1.NewTime(started.Add(5 * time.Second))
@@ -91,6 +92,7 @@ func TestHandleRunningCompletesAJobThatSucceededBeforeTheTimeout(t *testing.T) {
 }
 
 func TestOverdueAutonomousTaskDefersOnAgentLookupFailure(t *testing.T) {
+	t.Parallel()
 	started := metav1.NewTime(time.Now().Add(-time.Minute))
 	completed := metav1.NewTime(started.Add(5 * time.Second))
 	task := &corev1alpha1.Task{
@@ -140,6 +142,7 @@ func TestOverdueAutonomousTaskDefersOnAgentLookupFailure(t *testing.T) {
 }
 
 func TestOverdueTaskWithDeletedAgentRecordsJobOutcome(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"failed", "missing", "running", "completed in time", "completed late", "completion unknown", "replacement"} {
 		t.Run(state, func(t *testing.T) {
 			started := metav1.NewTime(time.Now().Add(-time.Minute))

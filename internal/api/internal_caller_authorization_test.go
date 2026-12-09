@@ -31,6 +31,7 @@ import (
 )
 
 func TestInternalCallerAuthorizerVerifyNamespace(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		userInfo   *UserInfo
@@ -66,6 +67,7 @@ func TestInternalCallerAuthorizerVerifyNamespace(t *testing.T) {
 }
 
 func TestInternalCallerAuthorizerVerifyTaskWorker(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	task := internalCallerAuthTask()
 	job := internalCallerAuthJob(task, "job-a", "job-uid")
@@ -104,6 +106,7 @@ func TestInternalCallerAuthorizerVerifyTaskWorker(t *testing.T) {
 }
 
 func TestSubmitResultRequiresCurrentTaskWorkerWithKubernetesClient(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	task := internalCallerAuthTask()
 	job := internalCallerAuthJob(task, "job-a", "job-uid")
@@ -126,6 +129,7 @@ func TestSubmitResultRequiresCurrentTaskWorkerWithKubernetesClient(t *testing.T)
 }
 
 func TestSubmitResultAcceptsOnlyTheTasksOwnWorkerPod(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	taskA := internalCallerAuthTask()
 	jobA := internalCallerAuthJob(taskA, "job-a", "job-uid")

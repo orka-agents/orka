@@ -29,6 +29,7 @@ import (
 )
 
 func TestRepositoryScanRetainedPipelineTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "scans.db")
 	db, err := sqlitestore.NewDB(path)
@@ -160,6 +161,7 @@ func TestRepositoryScanRetainedPipelineTasks(t *testing.T) {
 }
 
 func TestRepositoryScanIngestsTerminalPipelineOnRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -232,6 +234,7 @@ func scanStageTasks(t *testing.T, cl client.Client, runID, stage string) []corev
 }
 
 func TestProgressLatestScanRunFailsUningestedMalformedThreatModelBeforeMapper(t *testing.T) {
+	t.Parallel()
 	const runID = "scan_threat_race"
 	ctx, s, cl, r, scan, tasks := newUningestedStageRace(t, runID, false)
 	run, err := s.GetScanRun(ctx, defaultNS, runID)
@@ -257,6 +260,7 @@ func TestProgressLatestScanRunFailsUningestedMalformedThreatModelBeforeMapper(t 
 }
 
 func TestProgressLatestScanRunIngestsUningestedMapperBeforeCompleting(t *testing.T) {
+	t.Parallel()
 	const runID = "scan_mapper_race"
 	ctx, s, cl, r, scan, _ := newUningestedStageRace(t, runID, true)
 
@@ -358,6 +362,7 @@ func (s *scanIngestionFaultStore) UpdateReviewSliceStatus(context.Context, strin
 }
 
 func TestReviewIngestionRequiresSliceUpdate(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"missing row", "unassigned row", "failed update"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newReviewIngestionFixture(t)
@@ -412,6 +417,7 @@ func (s *scanIngestionBeforeCommitStore) ApplyScanTaskIngestion(ctx context.Cont
 }
 
 func TestRepositoryScanIngestionRejectsLiveIdentityChange(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{security.StageThreatModel, security.StageReview} {
 		for _, timing := range []string{"before ingestion", "before commit"} {
 			t.Run(stage+"/"+timing, func(t *testing.T) {
@@ -522,6 +528,7 @@ func defaultRecoveredScanTask(task *corev1alpha1.Task) {
 }
 
 func TestReviewIngestionResumesFollowupWithoutRecounting(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name           string
 		validationMode string
@@ -620,6 +627,7 @@ func TestReviewIngestionResumesFollowupWithoutRecounting(t *testing.T) {
 }
 
 func TestReviewIngestionRejectsConflictingValidationTask(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*corev1alpha1.Task){
 		"owner": func(task *corev1alpha1.Task) { task.OwnerReferences[0].UID = "another-scan" },
 		"run": func(task *corev1alpha1.Task) {

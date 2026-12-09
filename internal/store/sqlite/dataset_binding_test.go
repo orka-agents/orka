@@ -36,6 +36,7 @@ func describeDataset(t *testing.T, s *Store) string {
 }
 
 func TestDatasetBindingEmbeddedNeedsTheProcessLock(t *testing.T) {
+	t.Parallel()
 	unlocked := setupDiskStore(t)
 	_, err := unlocked.BindDataset(t.Context(), embeddedBindRequest(describeDataset(t, unlocked)))
 	require.ErrorIs(t, err, store.ErrValidation)
@@ -79,6 +80,7 @@ func TestDatasetBindingEmbeddedNeedsTheProcessLock(t *testing.T) {
 }
 
 func TestDatasetBindingFreshRefusesAnAdoptedDataset(t *testing.T) {
+	t.Parallel()
 	path, db := historicalSchemaDB(t, "abd2c040")
 	require.NoError(t, db.Close())
 	s, err := OpenLockedStore(path)
@@ -97,6 +99,7 @@ func TestDatasetBindingFreshRefusesAnAdoptedDataset(t *testing.T) {
 }
 
 func TestDatasetBindingIsSynchronizedAndSurvivesReopen(t *testing.T) {
+	t.Parallel()
 	s, path := lockedTestStore(t)
 	dataset := describeDataset(t, s)
 	bound, err := s.BindDataset(t.Context(), embeddedBindRequest(dataset))
@@ -126,6 +129,7 @@ func TestDatasetBindingIsSynchronizedAndSurvivesReopen(t *testing.T) {
 }
 
 func TestDatasetBindingRefusesMirrorSync(t *testing.T) {
+	t.Parallel()
 	s, _ := lockedTestStore(t)
 	dataset := describeDataset(t, s)
 	epoch := store.ControllerEpoch{Name: store.DefaultControllerEpochName, Epoch: 1, HolderID: "holder",
@@ -139,6 +143,7 @@ func TestDatasetBindingRefusesMirrorSync(t *testing.T) {
 }
 
 func TestDatasetBindingRefusesAnEnclosingTransaction(t *testing.T) {
+	t.Parallel()
 	s, _ := lockedTestStore(t)
 	dataset := describeDataset(t, s)
 	err := s.withTaskDataTransaction(t.Context(), func(ctx context.Context) error {
@@ -165,6 +170,7 @@ func TestDatasetBindingRefusesAnEnclosingTransaction(t *testing.T) {
 }
 
 func TestDatasetBindingCompleteBootstrapEndsKeyMinting(t *testing.T) {
+	t.Parallel()
 	s, path := lockedTestStore(t)
 	dataset := describeDataset(t, s)
 	require.NoError(t, s.CompleteDatasetBootstrap(t.Context(), dataset))
@@ -185,6 +191,7 @@ func readCheckpointedBinding(t *testing.T, path string) (string, string) {
 }
 
 func TestDatasetBindingSynchronizationFailureIsAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	s.ownsProcessLock = true
 	dataset := describeDataset(t, s)
@@ -238,6 +245,7 @@ func TestDatasetBindingSynchronizationFailureIsAnUnknownOutcome(t *testing.T) {
 }
 
 func TestDatasetBindingRefusesAnIncompatibleDataset(t *testing.T) {
+	t.Parallel()
 	s, _ := lockedTestStore(t)
 	dataset := describeDataset(t, s)
 	_, err := s.BindDataset(t.Context(), embeddedBindRequest(dataset))

@@ -71,6 +71,7 @@ func nativeImportFixture(t *testing.T, name, text string) store.NativeSessionImp
 }
 
 func TestNativeSessionImportOwnershipAndRetry(t *testing.T) {
+	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
 	request := nativeImportFixture(t, "fresh", "private original history")
@@ -112,6 +113,7 @@ func TestNativeSessionImportOwnershipAndRetry(t *testing.T) {
 }
 
 func TestNativeSessionImportAndCaptureOperationIDsAreIndependent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "operation-kinds.db")
 	s := nativeTestStore(t, path)
 	ctx := t.Context()
@@ -149,6 +151,7 @@ func TestNativeSessionImportAndCaptureOperationIDsAreIndependent(t *testing.T) {
 }
 
 func TestNativeSessionRejectsChatTurnWithoutChangingCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []bool{false, true} {
 		t.Run(map[bool]string{false: "staged import", true: "bound native Session"}[bound], func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")
@@ -184,6 +187,7 @@ func TestNativeSessionRejectsChatTurnWithoutChangingCheckpoint(t *testing.T) {
 }
 
 func TestNativeSessionCaptureMonotonicBoundary(t *testing.T) {
+	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
 	require.NoError(t, s.CreateSession(ctx, &store.SessionRecord{Namespace: "tenant", Name: "captured", SessionType: "task"}))
@@ -224,6 +228,7 @@ func TestNativeSessionCaptureMonotonicBoundary(t *testing.T) {
 }
 
 func TestNativeSessionRestartEncryptionAndMetadataAuthentication(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "native.db")
 	s := nativeTestStore(t, path)
 	ctx := t.Context()
@@ -250,6 +255,7 @@ func TestNativeSessionRestartEncryptionAndMetadataAuthentication(t *testing.T) {
 }
 
 func TestNativeSessionCleanupErasesPrivateStateAndPreventsResurrection(t *testing.T) {
+	t.Parallel()
 	for _, coordinated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "coordinated"}[coordinated], func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")
@@ -285,6 +291,7 @@ func TestNativeSessionCleanupErasesPrivateStateAndPreventsResurrection(t *testin
 }
 
 func TestNativeSessionStorageFailsClosedWithoutCipher(t *testing.T) {
+	t.Parallel()
 	db, err := NewDB(":memory:")
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
@@ -300,6 +307,7 @@ func TestNativeSessionStorageFailsClosedWithoutCipher(t *testing.T) {
 }
 
 func TestNativeSessionDeletedNameSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "native-delete.db")
 	s := nativeTestStore(t, path)
 	request := nativeImportFixture(t, "deleted-before-restart", "private")
@@ -315,6 +323,7 @@ func TestNativeSessionDeletedNameSurvivesRestart(t *testing.T) {
 }
 
 func TestNativeSessionAtomicCanonicalFinalization(t *testing.T) {
+	t.Parallel()
 	for _, persistenceOnly := range []bool{true, false} {
 		t.Run(map[bool]string{true: "hybrid-persistence", false: "sqlite-control"}[persistenceOnly], func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")
@@ -380,6 +389,7 @@ func TestNativeSessionAtomicCanonicalFinalization(t *testing.T) {
 }
 
 func TestNativeSessionFinalizationAfterMessageWithoutID(t *testing.T) {
+	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
 	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, true, "legacy-message-task")
@@ -405,6 +415,7 @@ func TestNativeSessionFinalizationAfterMessageWithoutID(t *testing.T) {
 }
 
 func TestNativeSessionCarriedAcrossOutcomeMarker(t *testing.T) {
+	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
 	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, false, "carried-task-uid")
@@ -469,6 +480,7 @@ func mustTurnID(t *testing.T, key store.SessionTurnKey) string {
 }
 
 func TestNativeSessionRejectsLegacyTaskMutation(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprint(bound), func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")

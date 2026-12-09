@@ -201,6 +201,7 @@ func agentHostReady(host *corev1alpha1.AgentHost) *metav1.Condition {
 }
 
 func TestAgentHostRelayCreatesHardenedObjects(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -306,6 +307,7 @@ func assertHardenedHostPod(t *testing.T, pod *corev1.Pod) {
 }
 
 func TestAgentHostReportsARefusedPod(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.podCreateErr = apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "alice",
@@ -325,6 +327,7 @@ func TestAgentHostReportsARefusedPod(t *testing.T) {
 }
 
 func TestAgentHostRequiresItsGitHubToken(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	host.Spec.GitHubTokenSecretRef = nil
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired), host)
@@ -339,6 +342,7 @@ func TestAgentHostRequiresItsGitHubToken(t *testing.T) {
 }
 
 func TestAgentHostMissingTemplateFails(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testHost())
 	h.settle()
 	if got := h.host(); agentHostReady(got).Reason != agentHostReasonTemplateNotFound {
@@ -347,6 +351,7 @@ func TestAgentHostMissingTemplateFails(t *testing.T) {
 }
 
 func TestAgentHostNeverAdoptsForeignObjects(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	names := agenthost.ObjectNames(host, testHostNamespace)
 	foreign := &corev1.PersistentVolumeClaim{
@@ -375,6 +380,7 @@ func TestAgentHostNeverAdoptsForeignObjects(t *testing.T) {
 }
 
 func TestAgentHostAdoptsObjectFromAnInterruptedCreate(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	host.Spec.GitHubTokenSecretRef = nil
 	host.Status.HostNamespace = testHostNamespace
@@ -392,6 +398,7 @@ func TestAgentHostAdoptsObjectFromAnInterruptedCreate(t *testing.T) {
 }
 
 func TestAgentHostStandaloneConnectionSecret(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessStandalone, corev1alpha1.AgentHostCredentialNone), testHost())
 	h.settle()
 	host := h.host()
@@ -412,6 +419,7 @@ func TestAgentHostStandaloneConnectionSecret(t *testing.T) {
 }
 
 func TestAgentHostReplacesATerminatedPod(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -459,6 +467,7 @@ func TestAgentHostReplacesATerminatedPod(t *testing.T) {
 }
 
 func TestAgentHostHostContainerExitRetiresThePod(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -477,6 +486,7 @@ func TestAgentHostHostContainerExitRetiresThePod(t *testing.T) {
 }
 
 func TestAgentHostHelperContainerExitRetiresThePod(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -496,6 +506,7 @@ func TestAgentHostHelperContainerExitRetiresThePod(t *testing.T) {
 }
 
 func TestAgentHostSuspendsWithoutItsTemplateOrToken(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -522,6 +533,7 @@ func TestAgentHostSuspendsWithoutItsTemplateOrToken(t *testing.T) {
 }
 
 func TestAgentHostStopsWhenItsTokenIsRevoked(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -549,6 +561,7 @@ func TestAgentHostStopsWhenItsTokenIsRevoked(t *testing.T) {
 }
 
 func TestAgentHostRefusesAForgedConnectionSecret(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	names := agenthost.ObjectNames(host, testHostNamespace)
 	forged := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
@@ -573,6 +586,7 @@ func TestAgentHostRefusesAForgedConnectionSecret(t *testing.T) {
 }
 
 func TestAgentHostNeverRecoversUserNamespaceObjectsByNonce(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	host.Spec.GitHubTokenSecretRef = nil
 	host.Finalizers = []string{agentHostFinalizer}
@@ -602,6 +616,7 @@ func TestAgentHostNeverRecoversUserNamespaceObjectsByNonce(t *testing.T) {
 }
 
 func TestAgentHostNamespaceChangeFailsWithoutTouchingObjects(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -617,6 +632,7 @@ func TestAgentHostNamespaceChangeFailsWithoutTouchingObjects(t *testing.T) {
 }
 
 func TestAgentHostSuspendKeepsStateAndResumes(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -650,6 +666,7 @@ func TestAgentHostSuspendKeepsStateAndResumes(t *testing.T) {
 }
 
 func TestAgentHostIdleSuspendAndWake(t *testing.T) {
+	t.Parallel()
 	template := testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired)
 	template.Spec.IdleSuspend = &corev1alpha1.AgentHostIdleSuspend{After: metav1.Duration{Duration: 30 * time.Minute}}
 	h := newAgentHostHarness(t, template, testHost(), userToken("ghs_user_token"))
@@ -708,6 +725,7 @@ func TestAgentHostIdleSuspendAndWake(t *testing.T) {
 }
 
 func TestAgentHostFutureWakeRequestWakesOnceAtItsTime(t *testing.T) {
+	t.Parallel()
 	template := testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired)
 	template.Spec.IdleSuspend = &corev1alpha1.AgentHostIdleSuspend{After: metav1.Duration{Duration: 30 * time.Minute}}
 	h := newAgentHostHarness(t, template, testHost(), userToken("ghs_user_token"))
@@ -749,6 +767,7 @@ func TestAgentHostFutureWakeRequestWakesOnceAtItsTime(t *testing.T) {
 }
 
 func TestAgentHostNetworkPolicyFollowsTheController(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -768,6 +787,7 @@ func TestAgentHostNetworkPolicyFollowsTheController(t *testing.T) {
 }
 
 func TestAgentHostIdleStatusErrorsNeverSuspend(t *testing.T) {
+	t.Parallel()
 	template := testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired)
 	template.Spec.IdleSuspend = &corev1alpha1.AgentHostIdleSuspend{After: metav1.Duration{Duration: time.Minute}}
 	h := newAgentHostHarness(t, template, testHost(), userToken("ghs_user_token"))
@@ -781,6 +801,7 @@ func TestAgentHostIdleStatusErrorsNeverSuspend(t *testing.T) {
 }
 
 func TestAgentHostRotatesTheGitHubTokenCopy(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_first"))
 	h.settle()
@@ -807,6 +828,7 @@ func TestAgentHostRotatesTheGitHubTokenCopy(t *testing.T) {
 }
 
 func TestAgentHostReplacesItsPodForAnotherTokenSecretOrKey(t *testing.T) {
+	t.Parallel()
 	second := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "alice-github-2", Namespace: testUserNamespace},
 		Data:       map[string][]byte{"token": []byte("ghs_second"), "other": []byte("ghs_third")},
@@ -844,6 +866,7 @@ func TestAgentHostReplacesItsPodForAnotherTokenSecretOrKey(t *testing.T) {
 }
 
 func TestAgentHostCopiesAnotherTokenOnlyAfterTheOldPodIsGone(t *testing.T) {
+	t.Parallel()
 	bob := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "bob-github", Namespace: testUserNamespace},
 		Data:       map[string][]byte{"token": []byte("ghs_bob")},
@@ -895,6 +918,7 @@ func TestAgentHostCopiesAnotherTokenOnlyAfterTheOldPodIsGone(t *testing.T) {
 }
 
 func TestAgentHostConfirmsTheOldPodIsGoneWithoutTheCache(t *testing.T) {
+	t.Parallel()
 	bob := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "bob-github", Namespace: testUserNamespace},
 		Data:       map[string][]byte{"token": []byte("ghs_bob")},
@@ -950,6 +974,7 @@ func agentUpdatePending(host *corev1alpha1.AgentHost) *metav1.Condition {
 }
 
 func TestAgentHostMovesToANewHostAgentWhenIdle(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -995,6 +1020,7 @@ func TestAgentHostMovesToANewHostAgentWhenIdle(t *testing.T) {
 }
 
 func TestAgentHostMovesToANewHostAgentWithinADay(t *testing.T) {
+	t.Parallel()
 	template := testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired)
 	template.Spec.IdleStatusFile = ""
 	h := newAgentHostHarness(t, template, testHost(), userToken("ghs_user_token"))
@@ -1019,6 +1045,7 @@ func TestAgentHostMovesToANewHostAgentWithinADay(t *testing.T) {
 }
 
 func TestAgentHostAgentUpdateDeadlineSurvivesReadinessChanges(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -1064,6 +1091,7 @@ func TestAgentHostAgentUpdateDeadlineSurvivesReadinessChanges(t *testing.T) {
 }
 
 func TestAgentHostMovesToARecreatedTemplate(t *testing.T) {
+	t.Parallel()
 	template := testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired)
 	h := newAgentHostHarness(t, template, testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -1107,6 +1135,7 @@ func TestAgentHostMovesToARecreatedTemplate(t *testing.T) {
 }
 
 func TestAgentHostLostStateVolumeFailsInsteadOfRecreating(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessStandalone, corev1alpha1.AgentHostCredentialNone), testHost())
 	h.settle()
 	pvc := &corev1.PersistentVolumeClaim{}
@@ -1127,6 +1156,7 @@ func TestAgentHostLostStateVolumeFailsInsteadOfRecreating(t *testing.T) {
 }
 
 func TestAgentHostDeletionRemovesEverythingItCreated(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessRelay, corev1alpha1.AgentHostCredentialRequired),
 		testHost(), userToken("ghs_user_token"))
 	h.settle()
@@ -1150,6 +1180,7 @@ func TestAgentHostDeletionRemovesEverythingItCreated(t *testing.T) {
 }
 
 func TestAgentHostObjectNamesAreStableAndBounded(t *testing.T) {
+	t.Parallel()
 	host := testHost()
 	host.Name = strings.Repeat("a", 250)
 	names := agenthost.ObjectNames(host, testHostNamespace)

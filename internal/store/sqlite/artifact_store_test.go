@@ -16,6 +16,7 @@ import (
 )
 
 func TestSaveAndGetArtifact(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -39,6 +40,7 @@ func TestSaveAndGetArtifact(t *testing.T) {
 }
 
 func TestGetArtifactNotFound(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -49,6 +51,7 @@ func TestGetArtifactNotFound(t *testing.T) {
 }
 
 func TestListArtifacts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -96,6 +99,7 @@ func TestListArtifacts(t *testing.T) {
 }
 
 func TestListArtifactsEmpty(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -112,6 +116,7 @@ func TestListArtifactsEmpty(t *testing.T) {
 }
 
 func TestDeleteArtifacts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -141,6 +146,7 @@ func TestDeleteArtifacts(t *testing.T) {
 }
 
 func TestSaveArtifactOverwrite(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -175,6 +181,7 @@ func TestSaveArtifactOverwrite(t *testing.T) {
 }
 
 func TestSaveArtifactSizeLimit(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -196,6 +203,7 @@ func TestSaveArtifactSizeLimit(t *testing.T) {
 }
 
 func TestArtifactIsolation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 

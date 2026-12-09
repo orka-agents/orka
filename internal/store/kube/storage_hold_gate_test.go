@@ -19,6 +19,7 @@ func testStorageHold(id string) controlstore.StorageRecoveryHold {
 }
 
 func TestRecordedStorageHoldRefusesControlStoreChanges(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	hold := testStorageHold("hold-1")
@@ -49,6 +50,7 @@ func TestRecordedStorageHoldRefusesControlStoreChanges(t *testing.T) {
 }
 
 func TestStorageHoldWaitsForAControlStoreChangeInProgress(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	recorder, err := New(kubeClient, testControlNamespace, WithAPIReader(kubeClient))
