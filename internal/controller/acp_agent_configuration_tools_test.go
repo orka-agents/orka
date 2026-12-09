@@ -21,6 +21,7 @@ import (
 const unsupportedACPAgentToolsMessage = "built-in ACP runtimes do not support enabled Agent.spec.tools; refusing to omit declared tools"
 
 func TestPlanACPRuntimeAgentToolReferenceSemantics(t *testing.T) {
+	t.Parallel()
 	enabled := true
 	disabled := false
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
@@ -76,6 +77,7 @@ func TestPlanACPRuntimeAgentToolReferenceSemantics(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRejectsEnabledAgentToolsBeforePoolDemand(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

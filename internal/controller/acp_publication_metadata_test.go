@@ -11,6 +11,7 @@ import (
 )
 
 func TestPublicationPullRequestUsesFrozenTaskMetadata(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		workspace := &corev1alpha1.WorkspaceConfig{}
 		wantTitle := "fix: use the frozen prompt"
@@ -34,6 +35,7 @@ func TestPublicationPullRequestUsesFrozenTaskMetadata(t *testing.T) {
 }
 
 func TestValidateACPWorkspacePreflightPullRequestText(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, title, body string }{
 		{name: "prTitle", title: strings.Repeat("界", publisher.MaxPullRequestTitleLength+1)},
 		{name: "prBody", body: strings.Repeat("界", publisher.MaxPullRequestBodyLength+1)},

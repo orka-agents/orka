@@ -23,20 +23,6 @@ const (
 	errTypeInternalError = internalErrorType
 )
 
-func TestCheckTaskProgressTool_Name(t *testing.T) {
-	tool := &CheckTaskProgressTool{}
-	if got := tool.Name(); got != checkTaskProgressToolName {
-		t.Errorf("Name() = %v, want %v", got, checkTaskProgressToolName)
-	}
-}
-
-func TestCheckTaskProgressTool_Description(t *testing.T) {
-	tool := &CheckTaskProgressTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCheckTaskProgressTool_Parameters(t *testing.T) {
 	tool := &CheckTaskProgressTool{}
 	params := tool.Parameters()

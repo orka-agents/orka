@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentRuntimeRecoveryRetainedDeletingBootSecretAllowsOriginalDrain(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"local", "foundry"} {
 		for _, deleting := range []bool{false, true} {
 			name := provider + "/ordinary"

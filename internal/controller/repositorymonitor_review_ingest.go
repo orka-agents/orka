@@ -55,6 +55,10 @@ const (
 	repositoryMonitorValidationStatusPassed      = "passed"
 	repositoryMonitorValidationStatusFailed      = "failed"
 	repositoryMonitorValidationStatusUnavailable = "unavailable"
+	repositoryMonitorValidationStatusRefused     = "refused"
+	repositoryMonitorValidationStatusEnvFailed   = "environment_failed"
+	repositoryMonitorValidationOOMKilledReason   = "OOMKilled"
+	repositoryMonitorValidationEnvFailedSummary  = "Validation could not judge this change because its environment failed; the validation image needs attention."
 	repositoryMonitorValidationEvidenceLimit     = 8192
 	repositoryMonitorValidationPurpose           = "repository-validation"
 	repositoryMonitorTaskCreatedBy               = "repository-monitor"
@@ -246,6 +250,19 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		repairable = repairable || verdict == repositoryMonitorReviewVerdictNeedsChanges
 		summary = strings.TrimSpace(repositoryMonitorDerivedVerdictNote(monitor.Spec, verdict) + " " + summary)
 	}
+	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
+		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
+		previous := verdict
+		verdict = repositoryMonitorReviewVerdictNeedsHuman
+		repairable = false
+		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from %s to %s. %s %s", previous, verdict, repositoryMonitorValidationEnvFailedSummary, summary))
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, strings.TrimSpace(review.HeadSHA), "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because the validation environment failed", item.Number, verdict), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return false, err
+		}
+	}
 	if verdict == repositoryMonitorReviewVerdictPassed && validation.Required && validation.Status != repositoryMonitorValidationStatusPassed {
 		verdict = repositoryMonitorReviewVerdictNeedsHuman
 		if validation.Status == repositoryMonitorValidationStatusFailed {
@@ -400,7 +417,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Evidence = "The validation task could not be created after its command was durably bound."
 			return result, false, nil
 		}
+		refusal, refusalErr := tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
+		if refusalErr != nil {
+			return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
+		}
 		result.TaskName = ""
+		if refusal != nil {
+			result.Status = repositoryMonitorValidationStatusRefused
+			result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
+			return result, false, nil
+		}
 		result.Evidence = "The reviewer did not run required validation."
 		return result, false, nil
 	} else if err != nil {
@@ -458,10 +484,27 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 		validationTask.Status.ExecutionOutcome != nil &&
 		validationTask.Status.ExecutionOutcome.Phase == corev1alpha1.TaskPhaseFailed {
 		result.Status = repositoryMonitorValidationStatusFailed
+		if cause := repositoryMonitorValidationEnvironmentFailure(monitor, validationTask.Status.ExecutionOutcome); cause != "" {
+			result.Status = repositoryMonitorValidationStatusEnvFailed
+			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
+		}
 		return result, false, nil
 	}
 	result.Status = repositoryMonitorValidationStatusUnavailable
 	return result, false, nil
+}
+
+func repositoryMonitorValidationEnvironmentFailure(monitor *corev1alpha1.RepositoryMonitor, outcome *corev1alpha1.TaskWorkloadExecutionOutcome) string {
+	if monitor == nil || outcome == nil || outcome.Phase != corev1alpha1.TaskPhaseFailed {
+		return ""
+	}
+	if outcome.TerminationReason == repositoryMonitorValidationOOMKilledReason {
+		return "Validation environment failed: the validation container was OOMKilled."
+	}
+	if outcome.ExitCode != nil && slices.Contains(monitor.Spec.Validation.UnavailableExitCodes, *outcome.ExitCode) {
+		return fmt.Sprintf("Validation environment failed: exit code %d is declared environmental by spec.validation.unavailableExitCodes.", *outcome.ExitCode)
+	}
+	return ""
 }
 
 func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
@@ -730,6 +773,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx co
 		parts = append(parts, fmt.Sprintf("Validation task ended in phase %s.", task.Status.Phase))
 	}
 	return boundRepositoryMonitorValidationEvidence(strings.Join(parts, "\n"))
+}
+
+func repositoryMonitorValidationRefusalEvidence(refusal *tools.RepositoryValidationRefusal) string {
+	evidence := fmt.Sprintf("run_validation was refused before a validation task was created (%s).", refusal.Code)
+	if refusal.Reason != "" {
+		evidence += " " + refusal.Reason
+	}
+	return boundRepositoryMonitorValidationEvidence(evidence)
 }
 
 func boundRepositoryMonitorValidationEvidence(value string) string {

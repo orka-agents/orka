@@ -176,6 +176,7 @@ func nativeIngressReviewFixtureWith(t *testing.T, prepare func(*externalRuntimeP
 }
 
 func TestExternalNativeIngressRejectsUnboundOrAmbiguousWorker(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing allocation", "missing instance", "sibling", "deleting sibling", "replacement after inventory", "inventory outage"} {
 		t.Run(mode, func(t *testing.T) {
 			f, cl, transport, worker := nativeIngressReviewFixture(t)
@@ -227,6 +228,7 @@ func TestExternalNativeIngressRejectsUnboundOrAmbiguousWorker(t *testing.T) {
 }
 
 func TestExternalNativeIngressUsesUncachedFrozenTargetsAndRecoversLostCreate(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, worker := nativeIngressReviewFixture(t)
 	cl.lostCreate = true
 	if _, err := f.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f.pool)}); err == nil {
@@ -256,6 +258,7 @@ func TestExternalNativeIngressUsesUncachedFrozenTargetsAndRecoversLostCreate(t *
 }
 
 func TestExternalNativeIngressPoolFenceFailuresNeverSeedOrCreate(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, annotation string
 		lost             bool
@@ -304,6 +307,7 @@ func nativeIngressReviewDeletePool(t *testing.T, f *externalRuntimePoolFixture) 
 }
 
 func TestExternalNativeIngressCleanupIgnoresForeignLabelsAndUsesFrozenNamespaces(t *testing.T) {
+	t.Parallel()
 	for _, spoofKey := range []bool{false, true} {
 		name := "wrong key"
 		if spoofKey {
@@ -365,6 +369,7 @@ func TestExternalNativeIngressCleanupIgnoresForeignLabelsAndUsesFrozenNamespaces
 }
 
 func TestExternalNativeIngressPolicyReadsUseAuthoritativeAPIReader(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, _ := nativeIngressReviewFixture(t)
 	for range 2 {
 		runtimePoolReconcile(t, f.r, f.pool)
@@ -380,6 +385,7 @@ func TestExternalNativeIngressPolicyReadsUseAuthoritativeAPIReader(t *testing.T)
 }
 
 func TestExternalNativeIngressRejectsMalformedOrMissingFrozenIntent(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"malformed saved targets", "wrong saved target name", "missing frozen network policy"} {
 		t.Run(mode, func(t *testing.T) {
 			f, cl, transport, _ := nativeIngressReviewFixture(t)
@@ -424,6 +430,7 @@ func TestExternalNativeIngressRejectsMalformedOrMissingFrozenIntent(t *testing.T
 }
 
 func TestExternalNativeIngressLegacyCleanupRequiresValidFrozenRequest(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []bool{false, true} {
 		name := "changed revision"
 		if valid {
@@ -460,6 +467,7 @@ func TestExternalNativeIngressLegacyCleanupRequiresValidFrozenRequest(t *testing
 }
 
 func TestExternalNativeIngressColdResumeRetiresPredecessorBeforeBindingAndRecovers(t *testing.T) {
+	t.Parallel()
 	f, cl, transport, worker := nativeIngressReviewFixture(t)
 	runtimePoolReconcile(t, f.r, f.pool)
 	w := f.currentWorkspace(t)
@@ -555,6 +563,7 @@ func TestExternalNativeIngressColdResumeRetiresPredecessorBeforeBindingAndRecove
 }
 
 func TestExternalNativeIngressRejectsChangedExactPolicyBeforeBootstrapAndDeletion(t *testing.T) {
+	t.Parallel()
 	for _, deleting := range []bool{false, true} {
 		name := "startup"
 		if deleting {

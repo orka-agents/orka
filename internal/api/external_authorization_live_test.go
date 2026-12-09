@@ -31,6 +31,7 @@ import (
 )
 
 func TestExternalAPILiveTokenReviewAuthorization(t *testing.T) {
+	t.Parallel()
 	kubeconfig := os.Getenv("ORKA_AUTHORIZATION_E2E_KUBECONFIG")
 	if kubeconfig == "" {
 		t.Skip("set ORKA_AUTHORIZATION_E2E_KUBECONFIG to a disposable cluster's scoped kubeconfig")

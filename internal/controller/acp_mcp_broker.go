@@ -790,6 +790,7 @@ type ACPMCPBrokerDependencies struct {
 	ContextFactory          func(context.Context, harnessv2.MCPBrokerCallRequest) (*tools.ToolContext, error)
 	SubstrateMCPRouter      *workerexecutor.SubstrateMCPRouter
 	Connections             outboundaccess.ConnectionCredentialSource
+	ValidationRefusals      tools.RepositoryValidationBindingStore
 
 	EnforceTransactionCredentialAuth bool
 	TransactionCredentialReadScopes  []string
@@ -831,6 +832,7 @@ func NewProductionACPMCPBroker(dependencies ACPMCPBrokerDependencies) (*ACPMCPBr
 		},
 		Effects: dependencies.ControlStore, EpochMutations: epochMutations,
 		ApprovalEvents: dependencies.ExecutionEvents, ApprovalSecrets: dependencies.KubeClient,
+		ValidationRefusals: dependencies.ValidationRefusals, ValidationReader: dependencies.Reader,
 	}
 	if err := broker.Validate(); err != nil {
 		return nil, err
@@ -849,6 +851,8 @@ type ACPMCPBroker struct {
 	ApprovalSecrets      kubernetes.Interface
 	ApprovalWaitTimeout  time.Duration
 	ApprovalPollInterval time.Duration
+	ValidationRefusals   tools.RepositoryValidationBindingStore
+	ValidationReader     client.Reader
 }
 
 func (b *ACPMCPBroker) Validate() error {
@@ -859,20 +863,25 @@ func (b *ACPMCPBroker) Validate() error {
 }
 
 //nolint:gocyclo // The MCP request dispatcher keeps authentication and per-operation authorization explicit.
-func (b *ACPMCPBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.URL.Path != harnessv2.MCPBrokerCallPath {
-		http.NotFound(w, r)
+		http.NotFound(responseWriter, r)
 		return
 	}
+	outcome := &acpMCPBrokerOutcome{ResponseWriter: responseWriter}
+	var w http.ResponseWriter = outcome
+	var request harnessv2.MCPBrokerCallRequest
+	defer func() { b.observeOutcome(r.Context(), outcome, &request) }()
 	if err := b.Validate(); err != nil {
-		writeACPMCPError(w, http.StatusServiceUnavailable, "MCP broker is unavailable")
+		writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorUnavailable, "MCP broker is unavailable")
 		return
 	}
+	_, preAuthenticated := b.Credentials.(ACPMCPBrokerPreAuthenticator)
 	if preAuth, ok := b.Credentials.(ACPMCPBrokerPreAuthenticator); ok {
 		poolNamespace := r.Header.Get(harnessv2.MCPBrokerPoolNamespaceHeader)
 		poolUID := r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader)
 		if err := preAuth.PreAuthenticateACPMCPBroker(r.Context(), poolNamespace, poolUID, r.Header.Get("Authorization")); err != nil {
-			writeACPMCPError(w, http.StatusUnauthorized, "MCP broker authentication failed")
+			writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
 			return
 		}
 	}
@@ -884,56 +893,65 @@ func (b *ACPMCPBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer body.Close() //nolint:errcheck
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
-	var request harnessv2.MCPBrokerCallRequest
 	if err := decoder.Decode(&request); err != nil {
-		writeACPMCPError(w, http.StatusBadRequest, "invalid MCP broker request")
+		writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorInvalidRequest, "invalid MCP broker request")
 		return
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeACPMCPError(w, http.StatusBadRequest, "invalid MCP broker request")
+		writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorInvalidRequest, "invalid MCP broker request")
 		return
 	}
 	now := time.Now().UTC()
 	descriptor, err := request.ValidateAt(now)
 	if err != nil {
-		writeACPMCPError(w, http.StatusBadRequest, "invalid MCP broker request")
+		writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorInvalidRequest, "invalid MCP broker request")
 		return
 	}
 	if _, ok := b.Credentials.(ACPMCPBrokerPreAuthenticator); ok {
 		if request.Namespace != r.Header.Get(harnessv2.MCPBrokerPoolNamespaceHeader) ||
 			string(request.Metadata.Fence.RuntimePoolUID) != r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader) {
-			writeACPMCPError(w, http.StatusBadRequest, "MCP broker request does not match its authenticated pool identity")
+			writeACPMCPError(w, http.StatusBadRequest, harnessv2.MCPBrokerErrorPoolIdentityMismatch, "MCP broker request does not match its authenticated pool identity")
 			return
 		}
 	}
 	credentials, err := b.Credentials.ResolveACPMCPBrokerCredentials(r.Context(), request)
-	if err != nil || !constantTimeBearerMatch(r.Header.Get("Authorization"), credentials.ControllerBearerToken) {
-		writeACPMCPError(w, http.StatusUnauthorized, "MCP broker authentication failed")
+	if err != nil {
+		if stateErr, ok := errors.AsType[*acpMCPTaskStateError](err); ok && preAuthenticated {
+			outcome.task = stateErr.attributedTask(request, r.Header.Get(harnessv2.MCPBrokerPoolUIDHeader))
+			outcome.refuse(http.StatusGone, stateErr.code, "MCP task is not active for this runtime session", err)
+			return
+		}
+		outcome.refuse(http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed", err)
 		return
 	}
+	if !constantTimeBearerMatch(r.Header.Get("Authorization"), credentials.ControllerBearerToken) {
+		writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
+		return
+	}
+	outcome.task = &credentials.Task
 	if mismatch := harnessv2.CompareFence(credentials.ExpectedFence, request.Metadata.Fence, true); mismatch != harnessv2.FenceMatch {
-		writeACPMCPError(w, http.StatusGone, "MCP broker fence is stale")
+		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorFenceStale, "MCP broker fence is stale")
 		return
 	}
 	if err := request.Authorization.ValidateProfile(credentials.RuntimeProfile); err != nil {
-		writeACPMCPError(w, http.StatusGone, "MCP broker policy is stale")
+		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorPolicyStale, "MCP broker policy is stale")
 		return
 	}
 	if credentials.ExpectedMCPConfiguration != nil &&
 		!request.Authorization.Configuration().Matches(*credentials.ExpectedMCPConfiguration) {
-		writeACPMCPError(w, http.StatusGone, "MCP broker policy is stale")
+		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorPolicyStale, "MCP broker policy is stale")
 		return
 	}
 	if err := harnessv2.VerifyOperationCapability(
 		credentials.CapabilitySecret, r.Header.Get(harnessv2.OperationCapabilityHeader), request.Metadata, true, time.Now().UTC(),
 	); err != nil {
-		writeACPMCPError(w, http.StatusForbidden, "MCP broker operation authorization failed")
+		outcome.refuse(http.StatusForbidden, harnessv2.MCPBrokerErrorOperationNotAuthorized, "MCP broker operation authorization failed", err)
 		return
 	}
 	promptCtx := withACPMCPAuthenticatedTask(r.Context(), credentials.Task)
 	if err := b.authorizeMCPPromptAdmission(promptCtx, request); err != nil {
-		writeACPMCPError(w, http.StatusForbidden, "MCP prompt is not active")
+		outcome.refuse(http.StatusForbidden, harnessv2.MCPBrokerErrorPromptInactive, "MCP prompt is not active", err)
 		return
 	}
 	promptCtx = context.WithValue(promptCtx, acpMCPTaskDataGuardContextKey{}, b.taskDataGuard(request, credentials))
@@ -972,7 +990,7 @@ func (b *ACPMCPBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
 			digest, digestErr := digester.ConnectionDigest(promptCtx, request, descriptor)
 			if digestErr != nil {
-				writeACPMCPError(w, http.StatusBadGateway, "MCP tool connection binding is unavailable")
+				outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable", digestErr)
 				return
 			}
 			if digest != "" {
@@ -1016,7 +1034,7 @@ func (b *ACPMCPBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = settleExternalEffectStore(settleCtx, b.Effects, credentials.ControllerFence, *effectIdentity, store.ExternalEffectOutcomeUnknown, nil)
 			cancel()
 		}
-		writeACPMCPError(w, http.StatusBadGateway, "MCP tool execution failed")
+		outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorToolExecutionFailed, "MCP tool execution failed", err)
 		return
 	}
 	response := harnessv2.MCPBrokerCallResponse{
@@ -1024,9 +1042,10 @@ func (b *ACPMCPBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		IsError: mcpToolResultIsError(result), Replayed: replayed,
 	}
 	if err := response.Validate(); err != nil {
-		writeACPMCPError(w, http.StatusBadGateway, "MCP tool returned an invalid result")
+		outcome.refuse(http.StatusBadGateway, harnessv2.MCPBrokerErrorInvalidToolResult, "MCP tool returned an invalid result", err)
 		return
 	}
+	outcome.response = &response
 	writeACPMCPJSON(w, http.StatusOK, response)
 }
 
@@ -1281,7 +1300,7 @@ func (r KubernetesACPMCPBrokerCredentialResolver) ResolveACPMCPBrokerCredentials
 		return ACPMCPBrokerCredentials{}, acpMCPAuthorityReadError(err)
 	}
 	if uint64(controllerFence.Epoch) != request.Metadata.Fence.ControllerEpoch {
-		return ACPMCPBrokerCredentials{}, fmt.Errorf("MCP request uses a stale controller epoch")
+		return ACPMCPBrokerCredentials{}, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskIdentityChanged, nil, nil, fmt.Errorf("MCP request uses a stale controller epoch"))
 	}
 	task, execution, err := findACPMCPTaskExecution(ctx, r.Reader, request, controllerFence)
 	if err != nil {
@@ -1574,28 +1593,28 @@ func findACPMCPTaskExecution(
 		}
 	}
 	if execution == nil {
-		return nil, nil, fmt.Errorf("active MCP task was not found")
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskInactive, task, nil, fmt.Errorf("active MCP task was not found"))
 	}
 	_, cancelRequested := task.Annotations[labels.AnnotationCancelRequested]
 	if !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled || cancelRequested {
-		return nil, nil, errACPMCPTaskCancelled
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskInactive, task, execution, errACPMCPTaskCancelled)
 	}
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded || task.Status.Phase == corev1alpha1.TaskPhaseFailed {
-		return nil, nil, fmt.Errorf("MCP task is no longer active")
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskInactive, task, execution, fmt.Errorf("MCP task is no longer active"))
 	}
 	if deadline, ok := acpTaskDeadline(task, time.Now().UTC()); ok && !time.Now().UTC().Before(deadline) {
-		return nil, nil, errACPMCPTaskExpired
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskInactive, task, execution, errACPMCPTaskExpired)
 	}
 	if execution.State != corev1alpha1.TaskExecutionStateSubmitting &&
 		execution.State != corev1alpha1.TaskExecutionStateAccepted && execution.State != corev1alpha1.TaskExecutionStateRunning {
-		return nil, nil, fmt.Errorf("active MCP task is not running")
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskInactive, task, execution, fmt.Errorf("active MCP task is not running"))
 	}
 	if execution.Attempt != int32(request.Metadata.TaskAttempt) || execution.PromptID != string(request.Metadata.PromptID) ||
 		execution.RuntimeSessionUID != string(request.Authorization.RuntimeSessionUID) ||
 		execution.RuntimeSessionGeneration != int64(request.Authorization.SessionGeneration) ||
 		execution.RuntimeInstanceID != string(request.Metadata.Fence.RuntimeInstanceID) ||
 		execution.ControllerEpoch != controllerFence.Epoch {
-		return nil, nil, fmt.Errorf("active MCP task identity does not match request")
+		return nil, nil, newACPMCPTaskStateError(harnessv2.MCPBrokerErrorTaskIdentityChanged, task, execution, fmt.Errorf("active MCP task identity does not match request"))
 	}
 	return task, execution, nil
 }
@@ -1719,8 +1738,11 @@ func runtimePoolAuthSecretsForEpoch(secrets []corev1.Secret, epoch int64) []core
 	return matched
 }
 
-func writeACPMCPError(w http.ResponseWriter, status int, message string) {
-	writeACPMCPJSON(w, status, map[string]any{errorField: message})
+func writeACPMCPError(w http.ResponseWriter, status int, code harnessv2.MCPBrokerErrorCode, message string) {
+	if outcome, ok := w.(*acpMCPBrokerOutcome); ok {
+		outcome.status, outcome.code = status, code
+	}
+	writeACPMCPJSON(w, status, harnessv2.MCPBrokerErrorBody{Error: message, Code: code})
 }
 
 func writeACPMCPJSON(w http.ResponseWriter, status int, value any) {

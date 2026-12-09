@@ -67,6 +67,7 @@ func externalRuntimePoolVolumeNamespaceFixture(t *testing.T) (*externalRuntimePo
 }
 
 func TestExternalRuntimePoolRejectsCrossNamespaceDurableClaimBeforeBootstrap(t *testing.T) {
+	t.Parallel()
 	f, _, foreign := externalRuntimePoolVolumeNamespaceFixture(t)
 	w := f.currentWorkspace(t)
 	w.Status.Allocation.Startup.PersistentVolumes = []workspacev1alpha1.PersistentVolumeEvidence{foreign}
@@ -82,6 +83,7 @@ func TestExternalRuntimePoolRejectsCrossNamespaceDurableClaimBeforeBootstrap(t *
 }
 
 func TestExternalRuntimePoolRejectsCrossNamespaceDurableClaimDuringDrain(t *testing.T) {
+	t.Parallel()
 	f, pod, foreign := externalRuntimePoolVolumeNamespaceFixture(t)
 	runtimePoolReconcile(t, f.r, f.pool)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -121,6 +123,7 @@ func TestExternalRuntimePoolRejectsCrossNamespaceDurableClaimDuringDrain(t *test
 }
 
 func TestExternalRuntimePoolAcceptsDurableClaimInActualRuntimeNamespace(t *testing.T) {
+	t.Parallel()
 	f, pod, _ := externalRuntimePoolVolumeNamespaceFixture(t)
 	w := f.currentWorkspace(t)
 	if w.Namespace == pod.Namespace || w.Status.Allocation.Startup.PersistentVolumes[0].Claim.Namespace != pod.Namespace {
