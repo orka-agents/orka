@@ -44,7 +44,7 @@ export function RepositoryCreateForm() {
   const [patchAgentRef, setPatchAgentRef] = useState('')
   const [gitSecretRef, setGitSecretRef] = useState('')
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
 
     const trimmedRepoURL = repoURL.trim()
@@ -80,7 +80,7 @@ export function RepositoryCreateForm() {
       }
       await createRepository.mutateAsync(body)
       toast.success('Repository registered')
-      navigate({ to: '/security' })
+      void navigate({ to: '/security' })
     } catch (error) {
       toast.error(`Failed to register repository: ${error instanceof Error ? error.message : 'Unknown error'}`)
     }

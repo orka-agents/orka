@@ -120,13 +120,13 @@ export function useCreateRepositoryMonitorCommand(name: string) {
   return useMutation({
     mutationFn: (body: CreateRepositoryMonitorCommandBody) => api.post<MonitorCommand>(`/monitors/repositories/${name}/commands`, body, { namespace }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'commands', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'runs', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'work-actions', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'implementation-jobs', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'mutations', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'items', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'commands', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'runs', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'work-actions', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'implementation-jobs', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'mutations', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'items', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', namespace, name] })
     },
   })
 }
@@ -140,10 +140,10 @@ export function useCreateRepositoryMonitor() {
       const createdNamespace = monitor.metadata.namespace ?? variables.namespace ?? variables.metadata?.namespace ?? namespace
       const createdName = monitor.metadata.name ?? variables.name ?? variables.metadata?.name
 
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories'] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories', createdNamespace] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories'] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories', createdNamespace] })
       if (createdName) {
-        queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', createdNamespace, createdName] })
+        void queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', createdNamespace, createdName] })
       }
     },
   })
@@ -155,9 +155,9 @@ export function useRunRepositoryMonitor(name: string) {
   return useMutation({
     mutationFn: () => api.post<MonitorRun>(`/monitors/repositories/${name}/runs`, {}, { namespace }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'runs', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', namespace, name] })
-      queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories', namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'runs', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'repository', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['monitors', 'repositories', namespace] })
     },
   })
 }

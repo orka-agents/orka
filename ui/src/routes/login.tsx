@@ -41,11 +41,11 @@ function LoginPage() {
 
   useEffect(() => {
     if (token && !isValidating && !error && location.pathname === '/login') {
-      navigate({ href: takeLoginReturn(location.hash) })
+      void navigate({ href: takeLoginReturn(location.hash) })
     }
   }, [token, isValidating, error, location.pathname, location.hash, navigate])
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()
     const trimmed = tokenInput.trim()
     if (!trimmed) return

@@ -9,6 +9,7 @@ import { DiffViewer } from './diff-viewer'
 import { TaskFilesChanged } from './task-files-changed'
 import { isNotFoundError } from '@/lib/api-client'
 import { isTaskTerminal } from '@/lib/task-phase'
+import type { TaskPhase } from '@/schemas/task'
 
 interface StructuredResult {
   summary?: string
@@ -98,7 +99,7 @@ function StructuredResultView({ result }: { result: StructuredResult }) {
 
 interface TaskResultViewerProps {
   taskId: string
-  taskPhase?: string
+  taskPhase?: TaskPhase
   taskUid?: string
 }
 

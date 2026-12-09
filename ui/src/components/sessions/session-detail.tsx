@@ -57,7 +57,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const activeTab = SESSION_TABS.has(requestedTab) ? requestedTab : 'overview'
   const setTab = (tab: string) => {
     setTabState({ override: tab, seen: search.tab })
-    navigate({ to: '/sessions/$sessionId', params: { sessionId }, search: { tab }, replace: true })
+    void navigate({ to: '/sessions/$sessionId', params: { sessionId }, search: { tab }, replace: true })
   }
 
   const handleDelete = async (name: string) => {
@@ -65,7 +65,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     try {
       await deleteSession.mutateAsync(name)
       toast.success('Session deleted')
-      navigate({ to: '/sessions' })
+      void navigate({ to: '/sessions' })
     } catch (err) {
       toast.error(`Failed to delete session: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }

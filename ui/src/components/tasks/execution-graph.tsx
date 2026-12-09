@@ -8,8 +8,8 @@ import type { Task, TaskPhase, TaskType, ExecutionEvent } from '@/schemas/task'
 interface GraphNode {
   name: string
   agent?: string
-  phase?: TaskPhase | string
-  type?: TaskType | string
+  phase?: TaskPhase
+  type?: TaskType
   children: GraphNode[]
   telemetry?: string
   result?: string
@@ -153,7 +153,7 @@ export function ExecutionGraph({
 
   const handleNavigate = (name: string) => {
     if (onSelect) onSelect(name)
-    else navigate({ to: '/tasks/$taskId', params: { taskId: name } })
+    else void navigate({ to: '/tasks/$taskId', params: { taskId: name } })
   }
 
   return (

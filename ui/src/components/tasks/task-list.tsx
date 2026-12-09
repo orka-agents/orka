@@ -142,7 +142,7 @@ export function TaskList() {
                   className="cursor-pointer"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest('a, button')) return
-                    navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
+                    void navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
                   }}
                 >
                   <TableCell className="w-full max-w-0">

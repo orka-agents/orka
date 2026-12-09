@@ -19,7 +19,7 @@ export function query(request: Request, key: string): string | undefined {
   return new URL(request.url).searchParams.get(key) || undefined
 }
 
-export function list<T>(items: T[]) {
+export function list(items: unknown[]) {
   return HttpResponse.json({ items, metadata: {} })
 }
 

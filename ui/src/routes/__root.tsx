@@ -21,7 +21,7 @@ function RootComponent() {
     if (signingIn && location.pathname !== '/login') {
       rememberLoginReturn(location.pathname + location.searchStr)
       const hash = location.hash
-      navigate({ to: '/login', ...(hash && { hash }) })
+      void navigate({ to: '/login', ...(hash && { hash }) })
     }
   }, [signingIn, location.pathname, location.searchStr, location.hash, navigate])
 

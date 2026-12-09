@@ -7,7 +7,7 @@ import { usageHandlers } from './usage'
 
 const deliveries: GatewayDelivery[] = gatewayDeliveries.map((delivery) => ({ ...delivery }))
 
-function ledgerPage<T extends { gatewayName: string; state: string }>(request: Request, items: T[]) {
+function ledgerPage(request: Request, items: { gatewayName: string; state: string }[]) {
   if (!inDemoNamespace(request)) return HttpResponse.json({ items: [], metadata: {} })
   const gateway = query(request, 'gateway')
   const state = query(request, 'state')
