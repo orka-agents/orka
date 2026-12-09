@@ -5831,6 +5831,8 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		var validationMetricStatus string
 		if validationProblem != "" {
+			log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
+				"task", task.Name, "finding", finding.ID, "reason", validationProblem)
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
