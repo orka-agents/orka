@@ -7,7 +7,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/gateway"
@@ -15,8 +14,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/usage"
 )
-
-const maxUsageRetainedCacheEntries = 4096
 
 type usageTaskRetentionKey struct {
 	namespace        string
@@ -84,28 +81,6 @@ func usageTaskSnapshotHasStableTimestamp(task *corev1alpha1.Task) bool {
 	}
 }
 
-func (r *TaskReconciler) hasRetainedUsageTask(uid types.UID, key usageTaskRetentionKey) bool {
-	r.usageRetainedMu.Lock()
-	defer r.usageRetainedMu.Unlock()
-	if r.usageRetained == nil {
-		return false
-	}
-	existing, ok := r.usageRetained[uid]
-	return ok && existing == key
-}
-
-func (r *TaskReconciler) recordRetainedUsageTask(uid types.UID, key usageTaskRetentionKey) {
-	r.usageRetainedMu.Lock()
-	defer r.usageRetainedMu.Unlock()
-	if r.usageRetained == nil {
-		r.usageRetained = make(map[types.UID]usageTaskRetentionKey)
-	}
-	if len(r.usageRetained) >= maxUsageRetainedCacheEntries {
-		clear(r.usageRetained)
-	}
-	r.usageRetained[uid] = key
-}
-
 func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 	phase := task.Status.Phase
 	if phase == "" {
@@ -166,9 +141,10 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 	snapshot := usageTaskSnapshot(task)
 	cacheable := usageTaskSnapshotHasStableTimestamp(task)
 	var key usageTaskRetentionKey
+	signal := r.storeCacheSignal()
 	if cacheable {
 		key = usageTaskRetentionKeyFor(task, snapshot)
-		if r.hasRetainedUsageTask(task.UID, key) {
+		if r.usageRetained.contains(signal, task.UID, key) {
 			return nil
 		}
 	}
@@ -181,7 +157,7 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 		return err
 	}
 	if cacheable {
-		r.recordRetainedUsageTask(task.UID, key)
+		r.usageRetained.store(signal, r.storeCacheSignal(), task.UID, key)
 	}
 	return nil
 }

@@ -166,10 +166,8 @@ type TaskReconciler struct {
 	WebhookDeliveryWorkers                int
 	webhookDeliveries                     *taskWebhookDispatcher
 	MaxConcurrentReconciles               int
-	usageRetainedMu                       sync.Mutex
-	usageRetained                         map[types.UID]usageTaskRetentionKey
-	terminalEventRecordedMu               sync.Mutex
-	terminalEventRecorded                 map[terminalLifecycleEventKey]struct{}
+	usageRetained                         taskStoreCache[types.UID, usageTaskRetentionKey]
+	terminalEventRecorded                 taskStoreCache[terminalLifecycleEventKey, struct{}]
 }
 
 const (
@@ -674,39 +672,9 @@ func executionEventSeverityForTaskPhase(phase corev1alpha1.TaskPhase) string {
 	}
 }
 
-const maxTerminalEventCacheEntries = 4096
-
 type terminalLifecycleEventKey struct {
 	uid       types.UID
 	eventType string
-}
-
-func (r *TaskReconciler) hasRecordedTerminalLifecycleEvent(uid types.UID, eventType string) bool {
-	if uid == "" {
-		return false
-	}
-	r.terminalEventRecordedMu.Lock()
-	defer r.terminalEventRecordedMu.Unlock()
-	if r.terminalEventRecorded == nil {
-		return false
-	}
-	_, ok := r.terminalEventRecorded[terminalLifecycleEventKey{uid: uid, eventType: eventType}]
-	return ok
-}
-
-func (r *TaskReconciler) markRecordedTerminalLifecycleEvent(uid types.UID, eventType string) {
-	if uid == "" {
-		return
-	}
-	r.terminalEventRecordedMu.Lock()
-	defer r.terminalEventRecordedMu.Unlock()
-	if r.terminalEventRecorded == nil {
-		r.terminalEventRecorded = make(map[terminalLifecycleEventKey]struct{})
-	}
-	if len(r.terminalEventRecorded) >= maxTerminalEventCacheEntries {
-		clear(r.terminalEventRecorded)
-	}
-	r.terminalEventRecorded[terminalLifecycleEventKey{uid: uid, eventType: eventType}] = struct{}{}
 }
 
 func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.Context, task *corev1alpha1.Task) bool {
@@ -717,7 +685,9 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 	if eventType == "" {
 		return true
 	}
-	if r.hasRecordedTerminalLifecycleEvent(task.UID, eventType) {
+	cacheKey := terminalLifecycleEventKey{uid: task.UID, eventType: eventType}
+	signal := r.storeCacheSignal()
+	if task.UID != "" && r.terminalEventRecorded.contains(signal, cacheKey, struct{}{}) {
 		return true
 	}
 	listed, err := r.ExecutionEventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -738,7 +708,7 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 		return false
 	}
 	if len(listed) > 0 {
-		r.markRecordedTerminalLifecycleEvent(task.UID, eventType)
+		r.markTerminalLifecycleEventRecorded(signal, cacheKey)
 		return true
 	}
 	if r.recordTaskLifecycleEvent(
@@ -750,8 +720,15 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 	) != nil {
 		return false
 	}
-	r.markRecordedTerminalLifecycleEvent(task.UID, eventType)
+	r.markTerminalLifecycleEventRecorded(signal, cacheKey)
 	return true
+}
+
+func (r *TaskReconciler) markTerminalLifecycleEventRecorded(signal <-chan struct{}, key terminalLifecycleEventKey) {
+	if key.uid == "" {
+		return
+	}
+	r.terminalEventRecorded.store(signal, r.storeCacheSignal(), key, struct{}{})
 }
 
 func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
