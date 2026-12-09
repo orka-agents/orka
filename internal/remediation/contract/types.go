@@ -57,23 +57,21 @@ type Checks struct {
 	Files               []pv.FrozenFile             `json:"files"`
 	Checks              []pv.Check                  `json:"checks"`
 	Services            []pv.Service                `json:"services,omitempty"`
-	Application         *pv.ApplicationPlan         `json:"application,omitempty"`
 }
 
 type ExecutionRequest struct {
-	ID                string                `json:"id"`
-	Namespace         string                `json:"namespace"`
-	ParentTaskName    string                `json:"parentTaskName"`
-	ParentTaskUID     string                `json:"parentTaskUID"`
-	Action            pv.Action             `json:"action"`
-	Problem           string                `json:"problem"`
-	Source            Source                `json:"source"`
-	Checks            Checks                `json:"checks"`
-	Patch             string                `json:"patch,omitempty"`
-	DeclaredChanges   []pv.DeclaredChange   `json:"declaredChanges,omitempty"`
-	EvidenceScope     EvidenceScope         `json:"evidenceScope,omitempty"`
-	ApplicationPolicy *pv.ApplicationPolicy `json:"applicationPolicy,omitempty"`
-	Deadline          *time.Time            `json:"deadline,omitempty"`
+	ID              string              `json:"id"`
+	Namespace       string              `json:"namespace"`
+	ParentTaskName  string              `json:"parentTaskName"`
+	ParentTaskUID   string              `json:"parentTaskUID"`
+	Action          pv.Action           `json:"action"`
+	Problem         string              `json:"problem"`
+	Source          Source              `json:"source"`
+	Checks          Checks              `json:"checks"`
+	Patch           string              `json:"patch,omitempty"`
+	DeclaredChanges []pv.DeclaredChange `json:"declaredChanges,omitempty"`
+	EvidenceScope   EvidenceScope       `json:"evidenceScope,omitempty"`
+	Deadline        *time.Time          `json:"deadline,omitempty"`
 }
 
 type ExecutionReceipt struct {
@@ -95,12 +93,6 @@ type ExecutionBackend interface {
 	Recover(context.Context, ExecutionRequest) (ExecutionRecovery, error)
 	Resume(context.Context, ExecutionRequest, ExecutionReceipt) (*pv.Record, error)
 	Cancel(context.Context, ExecutionReceipt) error
-}
-
-type ApplicationPlanningBackend interface {
-	EvidenceScopedBackend
-	ApplicationPlanDefaults() pv.ApplicationPlan
-	ApplicationPolicy() *pv.ApplicationPolicy
 }
 
 type Service interface {

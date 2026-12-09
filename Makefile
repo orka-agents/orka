@@ -19,7 +19,6 @@ AGENTKIT_RUNTIME_IMAGE ?=
 AGENTKIT_ADAPTER_DIGEST ?=
 WORKSPACE_PUBLISHER_IMG ?= ghcr.io/orka-agents/orka/workspace-publisher:latest
 VALIDATION_HELPER_IMG ?= ghcr.io/orka-agents/orka/validation-helper:latest
-APPLICATION_WORKER_IMG ?= ghcr.io/orka-agents/orka/application-worker:latest
 VALIDATION_TEST_TOOL_IMAGE ?= docker.io/library/golang:1.27.2@sha256:5bc7f572bbaa98885a3a1fd9c0aa76b59e3e14e8628bfc316bbfd0c701e4818c
 # Providers backing the generated docker-build-acp-<provider>-runtime and
 # docker-push-acp-<provider>-runtime targets.
@@ -407,10 +406,6 @@ docker-build-general-worker: ## Build docker image for the general worker.
 .PHONY: docker-build-validation-helper
 docker-build-validation-helper: ## Build the opt-in report-validation observer and guard image.
 	$(CONTAINER_TOOL) build -t ${VALIDATION_HELPER_IMG} -f workers/validation/Dockerfile .
-
-.PHONY: docker-build-application-worker
-docker-build-application-worker: ## Build the opt-in application-runtime builder and independent observer.
-	$(CONTAINER_TOOL) build -t ${APPLICATION_WORKER_IMG} -f workers/application/Dockerfile .
 
 # Recipes for the docker-build-acp-<provider>-runtime targets are generated
 # from ACP_RUNTIME_PROVIDERS below; these dependency-less rules carry their

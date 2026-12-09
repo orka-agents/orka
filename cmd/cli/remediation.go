@@ -23,7 +23,7 @@ func newRemediationCmd() *cobra.Command {
 		Args:  remediationArgs(0),
 		Long: "Submit one report to the operator-configured Orka remediation service. " +
 			"The service uses separate agent stages; failed candidates are not automatically retried or published. " +
-			"The default backend provides source-harness evidence. Application-runtime evidence requires explicit operator qualification.",
+			"The backend provides source-harness evidence; application-runtime requests fail closed.",
 		RunE: func(*cobra.Command, []string) error {
 			return errors.New("select a remediation action: start, status, cancel, or download")
 		},
@@ -122,7 +122,7 @@ func newRemediationStartCmd() *cobra.Command {
 	command.Flags().BoolVar(&validateOnly, "validate-only", false, "validate report reproduction and normal controls on Original without patch generation")
 	command.Flags().StringVar(&patchFile, "patch", "", "existing unified diff file to verify across Original and Patched without LLM patch generation")
 	command.Flags().StringVar(&checksFile, "checks", "", "optional frozen check proposal JSON file for deterministic validate or verify runs")
-	command.Flags().StringVar(&requiredEvidenceScope, "required-evidence-scope", "", "source-harness (default) or application-runtime (strict; requires an operator-qualified application backend)")
+	command.Flags().StringVar(&requiredEvidenceScope, "required-evidence-scope", "", "source-harness (default); application-runtime is rejected fail-closed")
 	command.Flags().StringVar(&requestID, "request-id", "", "stable request ID; reuse only with the identical request")
 	command.Flags().BoolVar(&wait, "wait", false, "wait and print the normal parent Task result; progress goes to stderr, without resubmitting")
 	command.Flags().DurationVar(&timeout, "timeout", 45*time.Minute, "command deadline; expiry does not cancel the remote run")

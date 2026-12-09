@@ -158,9 +158,6 @@ func validPreparationIdentity(input PreparationInput) bool {
 
 func validPreparationContract(input PreparationInput) bool {
 	manifest := input.Manifest
-	if manifest.Application != nil {
-		return validApplicationPreparationContract(input)
-	}
 	fullCheckout := IsFullCheckoutManifest(manifest)
 	validProfile := manifest.Environment.Profile == LocalServices || (fullCheckout && manifest.Environment.Profile == Offline)
 	if (manifest.Action != ValidateReport && manifest.Action != VerifyPatch) ||
@@ -180,12 +177,6 @@ func validPreparationContract(input PreparationInput) bool {
 }
 
 func validatePreparationFiles(manifest Manifest) error {
-	if manifest.Application != nil {
-		if len(manifest.Files) != 0 {
-			return ErrEvidence
-		}
-		return nil
-	}
 	files := make(map[string]FrozenFile)
 	for _, file := range manifest.Files {
 		if _, found := files[file.Path]; found {
@@ -204,7 +195,7 @@ func validatePreparationFiles(manifest Manifest) error {
 	fullCheckout := IsFullCheckoutManifest(manifest)
 	for _, check := range manifest.Checks {
 		if check.HTTP == nil && fullCheckout {
-			if check.Application != nil || len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
+			if len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
 				!strings.HasPrefix(check.Command[0], "/checks/") || !sourceValidPath(strings.TrimPrefix(check.Command[0], "/checks/")) {
 				return ErrEvidence
 			}
@@ -224,9 +215,6 @@ func validatePreparationFiles(manifest Manifest) error {
 }
 
 func ValidatePreparationReport(input PreparationInput, report PreparationReport) error {
-	if input.Manifest.Application != nil {
-		return ErrEvidence
-	}
 	digest, err := PreparationInputDigest(input)
 	if err != nil || ValidatePreparationInput(input) != nil || report.Version != PreparationProtocolVersion ||
 		report.TaskUID != input.TaskUID || report.InputDigest != digest || ValidateManifest(report.Manifest) != nil {
@@ -300,21 +288,6 @@ func validateFullCheckoutPreparationReport(input PreparationInput, report Prepar
 		return ErrLimit
 	}
 	return nil
-}
-
-func validApplicationPreparationContract(input PreparationInput) bool {
-	manifest := input.Manifest
-	return (manifest.Action == ValidateReport || manifest.Action == VerifyPatch) &&
-		(manifest.Action != ValidateReport || len(input.Patch) == 0) &&
-		(manifest.Action != VerifyPatch || len(input.Patch) != 0) &&
-		len(input.Patch) <= MaxPreparationPatchBytes && sourceCleanText(string(input.Patch)) &&
-		len(manifest.Files) == 0 && len(manifest.Sources.Paths) == 0 && manifest.EarlierValidation == nil &&
-		manifest.ApplicationSourceMetadata == nil &&
-		manifest.Environment.Profile == ApplicationRuntimeProfile &&
-		len(manifest.Environment.Services) == 0 && len(manifest.Environment.Variables) == 0 &&
-		sha256Pattern.MatchString(manifest.Environment.Dependencies[PreparationConfigurationKey]) &&
-		manifest.Environment.Dependencies[PreparationPolicyKey] == PreparationPolicy &&
-		len(MissingRequirements(manifest.Environment)) == 0
 }
 
 func DecodePreparationInput(reader io.Reader) (PreparationInput, error) {

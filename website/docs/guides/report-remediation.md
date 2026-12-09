@@ -24,25 +24,29 @@ execution produce an inconclusive result. If the candidate fails validation,
 the run stops and returns the candidate as unverified with feedback; it does
 not automatically generate another candidate.
 
-The MVP accepts only report validation and generation of one candidate.
-Caller-supplied patches and remote ACP proposal clients are outside this scope.
+The workflow supports three first-class modes (`--mode` / shorthand flags):
+
+- **`generate` (default):** Reproduce on `Original`, generate one candidate patch, and verify `Original` vs `Patched`.
+- **`validate` (`--validate-only`):** Reproduce on `Original` and establish normal-behavior controls without patch generation.
+- **`verify` (`--patch <diff-file>`):** Verify a caller-supplied unified diff across `Original` and `Patched` using identical frozen checks without LLM patch generation.
+
+Optional `--checks <checks.json>` supplies a frozen check proposal directly for deterministic `validate` or `verify` runs without LLM check authoring. Remote ACP proposal clients are outside this scope.
 Source-level findings do not establish unexecuted cluster, authorization, or
 network behavior; missing required runtime evidence remains inconclusive.
 
 ## Evidence scopes
 
-The default evidence scope is **`source-harness`**: independently observed checks
-against the selected source inside the validation harness. A `Verified` outcome
+The supported evidence scope is **`source-harness`**: independently observed checks
+against the selected source inside the confined validation harness. A `Verified` outcome
 means the frozen reproduction and normal-behavior checks passed for the candidate
 in that scope. Running the harness in Kubernetes does not qualify the application's
 cluster, authorization, deployment, or network behavior.
 
-**`application-runtime`** is an explicit strict requirement for evidence from the
-running application environment, not a source-level substitute. It requires the
-separately qualified, opt-in application backend described below. The default
-source-harness backend rejects requests requiring it with HTTP **422** before
-run admission, model Tasks, or executor workloads. Neither `generate` nor
-`validate` silently falls back to a different evidence scope.
+**`application-runtime`** is reserved as a strict requirement for running-application
+evidence, not a source-level substitute. It is unsupported in the `source-harness`
+backend: requests setting `requiredEvidenceScope: "application-runtime"` fail
+closed with HTTP **422** before run admission, model Tasks, or executor workloads.
+Neither `generate`, `validate`, nor `verify` silently falls back to a weaker scope.
 
 The backend selects the actual scope; report text, a model's coverage `scope`,
 and agent verdicts cannot grant it. Scope is frozen with the run's authority and
@@ -88,318 +92,28 @@ the existing hard limits after replacing the Go process, so Go's argument and
 environment allocation cannot fail under Git's 512 MiB address-space limit.
 There is no fallback when the helper is missing or cannot install the limits.
 
-The initial execution profile supports independently observed HTTP checks
-against source in the validation container, not arbitrary cluster or external
-service scenarios. Configure `--validation-network-canary` to a reachable
-literal IP and TCP port outside the check container. An enforcing NetworkPolicy
-implementation must block that connection from validation workloads.
+The execution profile runs one confined Job per side (`Original` and `Patched`),
+checking out the pinned commit in an unprivileged init container (`Patched`
+applies a digest-bound `workspacedelta` tar), attaching a deny-all
+`NetworkPolicy` before releasing the execution gate, optionally running a single
+offline `buildCommand` into sealed `/work/shared`, and executing direct CLI/test
+commands or loopback HTTP checks under the validation supervisor and seccomp
+guard. Configure `--validation-network-canary` to a reachable literal IP and TCP
+port outside the check container. An enforcing NetworkPolicy implementation must
+block that connection from validation workloads.
 
 Qualified workers must expose cgroup-v2 memory, CPU, PID, and swap limits to the
-container. Source preparation requires at most 512 MiB memory, one CPU, 512
-processes, and zero swap, plus the worker's native per-process limits. An
-unobservable inherited limit is not assumed to be enforced. Use
+container. An unobservable inherited limit is not assumed to be enforced. Use
 `--validation-node-selector` to select qualified nodes; its default is
 `remediation.orka.ai/qualified=true`. Apply that node label only after validating
 the required limits and network isolation. A runtime that cannot
 prove these boundaries returns an unsupported-environment result before
 executing subject code.
 
-### Application-runtime backend
-
-Select `--remediation-backend=application-runtime` together with
-`--remediation-enabled` and the native `--remediation-agent`. The default remains
-`--remediation-backend=source-harness`; its HTTP checks and legacy retained
-evidence are unchanged. Application-specific settings without explicit backend
-selection are rejected. A runtime-only instance rejects omitted or
-`source-harness` requirements rather than relabelling them.
-
-The application backend requires a **different, dedicated target cluster**.
-The controller retains authority and receipts in Orka; target resources have
-their own exact cluster, namespace, Pod, Job, and container identities. Do not
-give the application, model, or target observer Orka's kubeconfig.
-
-The Orka controller identity must be able to `get` the control cluster's
-`kube-system` Namespace to verify its UID. A namespace-scoped installation needs
-an explicit cluster-scoped grant restricted to that resource name; it does not
-need permission to read other namespaces. Target credentials must separately
-authorize the backend's resource lifecycle and the exact permissions it grants.
-
-Retire unused probe namespaces before enabling dispatch. Beyond `kube-system`
-and `local-path-storage`, only the empty standard namespaces and exact run-owned
-namespaces are accepted. Default public API and service-account issuer discovery
-grants, including their trailing-slash paths, are allowed; unrelated additive
-workload privileges remain an isolation failure.
-
-Configure these operator-owned inputs:
-
-| Flags | Required purpose |
-| --- | --- |
-| `--remediation-application-kubeconfig`, `--remediation-application-context` | Separate kubeconfig and explicit context; no global-context fallback, exec/auth plugins, impersonation, insecure TLS, or proxy URL |
-| `--remediation-application-control-cluster-uid`, `--remediation-application-target-cluster-uid` | Distinct expected `kube-system` Namespace UIDs, revalidated against live APIs |
-| `--remediation-application-worker-image`, `--remediation-application-worker-image-id` | Digest-pinned trusted worker and independently resolved CRI image ID |
-| `--remediation-application-toolchain-image`, `--remediation-application-toolchain-image-id`, `--remediation-application-go-version` | Pinned offline compiler image/identity and exact compiler version |
-| `--remediation-application-runtime-image`, `--remediation-application-runtime-image-id` | Optional approved runtime image pair; otherwise the trusted worker image is used |
-| `--remediation-application-platform`, `--remediation-application-storage-class` | Target architecture and isolated artifact storage |
-| `--remediation-application-node-selector`, `--remediation-application-network-canary` | Dedicated qualified node selector and reachable literal canary `IP:port` |
-| `--remediation-application-policy-file` | Optional strict JSON operator profile (at most 32 KiB) admitting resource GVRs/CRD identities, subject privileges, actor identities, synthetic Secret recipes, and pinned fixture catalogue entries |
-| `--remediation-application-runtime-class` | Optional target RuntimeClass, bound to its exact observed UID; selecting a class does not replace measured isolation |
-| `--remediation-application-api-server` | Optional worker-reachable target HTTPS literal endpoint, distinct from the controller-side kubeconfig endpoint when necessary |
-| `--remediation-application-source-endpoint` | Repeatable `github.com=IP` or `api.github.com=IP`; `github.com` is required, only literal IPs on HTTPS port 443 are admitted |
-| `--remediation-application-runtime-qualification-file` | Optional strict operator-qualified runtime metadata (at most 16 KiB); omission preserves the native-v2 path, never infers an exemption from RuntimeClass names |
-
-Build the trusted worker with `make docker-build-application-worker`. The target
-API endpoint must use verified TLS with an explicit CA. Worker/API policy uses a
-directly reachable HTTPS literal IP; configure the worker endpoint separately
-when the controller's kubeconfig endpoint is not reachable inside target Pods.
-Image references and observed image IDs are different
-authorities and must not be substituted for each other. The expected image ID
-must match the target Pod's `status.containerStatuses[].imageID`, which may be a
-runtime manifest/index reference rather than the image-config ID returned by an
-image inspection command. Verify the runtime reference resolves to the admitted
-platform manifest and image configuration.
-
-The qualified target must ignore implicit image-defined volumes, for example
-with containerd's `ignore_image_defined_volumes = true`. Otherwise a Dockerfile
-`VOLUME` can add an unrequested writable node-backed path outside the Pod's
-explicit bounded volumes. Include this setting and actual mount verification in
-the operator qualification evidence.
-
-Source preparation receives only the configured GitHub host aliases and
-destination-IP/443 egress rules. There is no implicit public-host DNS fallback
-or broad Internet rule. Source TLS qualification must validate the configured
-hostname/SNI and certificate with a live HTTP response, not merely an open TCP
-relay. These source endpoints do not replace the target API endpoint, and the
-subject, actors, and fixtures do not inherit source-preparation egress.
-
-Static configuration is insufficient: startup readiness and each execution
-must establish the backend's measured isolation boundary, positive connectivity
-control, denied subject egress, and restricted target API identity/permissions.
-Qualification failure leaves runtime admission unavailable. A node label or
-NetworkPolicy object alone is not isolation evidence.
-
-Qualification starts under elected controller ownership after the storage
-dataset accepts that controller's epoch. Until it completes, new submissions
-return unavailable rather than bypassing storage fencing or claiming runtime
-evidence. Fresh source and artifact PVCs may retain a real `lost+found` directory;
-stale application files, foreign entries, and symlinks remain rejected.
-
-An explicitly qualified `gvisor-bounded-v1` profile is not a blanket sandbox
-waiver. It must bind the operator qualification digest and exact target
-cluster/node/runtime identities, retain Pod/container/image/ServiceAccount
-fences and the required UID/PID/capability/NNP/read-only/seccomp checks, and use
-actual non-writable guest cgroup-v1 CPU/memory readback plus the inherited,
-non-raiseable hard/soft guest process limit. Virtual unlimited `pids.max` is not
-PID-limit evidence. Native ancestor/node no-swap qualification must be labelled
-as that source, never invented as a guest measurement. Drift or node loss fails
-closed.
-
-Qualified-profile writable work/runner/scratch storage is memory-backed within
-the existing finite Pod memory limit. Qualification `nodeMemoryBytes` is the
-native node **memory** cap, never a node disk quota. `aggregatePVCBytes` and
-`aggregateLogBytes` remain separate aggregate claims with
-`aggregate-only-no-per-pvc-guarantee` and
-`ephemeral-node-loss-fail-closed` attribution; neither implies an individual
-volume's hard disk quota. The installed runtime executable digest, base-spec
-digest (`runtimeBaseSpecDigest`) and options digest (`runtimeOptionsDigest`) are
-bound separately, without an ambiguous combined configuration hash.
-`runtimeHandler` must exactly match the qualified handler; it is not inferred
-from a runtime family name. Memory-backed EmptyDirs alone do not qualify every
-writable mount: kubelet/runtime-injected termination files and other writable
-paths require their own demonstrated backing/bounds. An unbounded writable
-termination file remains a readiness blocker. The generic closure is a measured,
-inherited, non-raiseable hard **and** soft `RLIMIT_FSIZE`, established by the
-trusted worker before consuming untrusted input or executing code. Fixed
-prepare/build/installer roles allow at most 512 MiB; subject, fixture (including
-replica), observer/actor, boundary and marker roles allow at most 16 MiB.
-These are trusted role limits, not model parameters or a caller waiver.
-Child launchers must preserve tighter inherited hard limits rather than attempt
-to raise them. The termination file remains host-backed and writable but
-file-size-bounded; it is not described as tmpfs or read-only. Work/PVC/log
-aggregate limits remain separately required. Missing
-qualification cannot be replaced by a runtime-name check, fabricated files,
-silent native-runtime fallback, or a new privileged inspection service.
-
-After accepting the measured qualification—not before—the operator's Node
-configuration must bind these non-secret drift fences:
-
-| Node annotation | Qualification field |
-| --- | --- |
-| `applicationexec.orka.ai/runtime-qualification` | `qualificationDigest` |
-| `applicationexec.orka.ai/runtime-binary` | `runtimeBinaryDigest` |
-| `applicationexec.orka.ai/runtime-base-spec` | `runtimeBaseSpecDigest` |
-| `applicationexec.orka.ai/runtime-options` | `runtimeOptionsDigest` |
-
-The exact RuntimeClass also requires
-`applicationexec.orka.ai/runtime-qualification=qualificationDigest`; its UID and
-handler must match the qualification. These annotations detect configuration
-drift; they do not measure isolation or authorize admission by themselves.
-Backend-generated `/input/runtime.json` carries the qualification and exact
-rendered **role** limits, including lower observer/fixture budgets—not a forced
-2 GiB/2 CPU allocation for every role. No operator/model cap overrides are
-accepted through the proposal.
-
-The first application profile builds one Go main package from the **complete
-immutable upstream source tree**, offline and with CGO disabled. It does not
-require an application image registry or a Docker build daemon. The model still
-receives a bounded source packet; the build context is never silently reduced to
-that packet. Unsupported or oversized full source fails closed.
-Application preparation admits at most 256 MiB of source content, 320 MiB per
-canonical archive, and 32,768 entries. Archives stay in isolated target PVCs;
-the existing private record store receives bounded immutable provenance
-metadata, patch/diff, and digests, not expanded archives. Legacy source-harness
-limits are unchanged.
-
-The optional operator profile is runtime data, not a model-granted policy or
-per-project adapter. Custom resources require preinstalled, approved CRDs;
-the complete CRD spec digest, actual scope, and live CRD UID are frozen and
-revalidated. The controller does not install model-proposed CRDs. Subject
-permissions are explicit subsets of the operator profile. Actor policies and
-fixture image catalogue entries are likewise operator-owned. Keep actual
-profiles outside public source and never put credentials or Secret values in
-them. They are read once at startup, frozen with backend authority, and cannot
-be reloaded into an active run.
-
-A resource rule must explicitly declare a non-null `namespaced` boolean.
-`namespaced:false` permits only subject `get/list/watch` on the exact
-operator-pinned **custom** GVR, with `status:false`. These grants use separate
-subject-only ClusterRole/ClusterRoleBinding identities with exact-UID cleanup
-and additive-grant checks. A bounded metadata UID/resourceVersion read set
-protects original/candidate parity without transporting cluster object contents.
-This does not admit cluster built-ins such as Secrets, Nodes or RBAC; wildcard
-authority, cluster fixtures, actor actions, observation predicates, creation,
-mutation, deletion, status/finalizer writes, and ownership operations remain
-unsupported. A controller that actually requires those writes cannot be
-qualified by silently replacing or simulating them.
-
-`subjectEnvironment` is an operator-owned map with at most eight variable names
-(at most 64 characters each). The **only** supported value is the exact literal
-template `{{namespace}}`, substituted with each side's trusted run namespace.
-Reserved identity, worker, Kubernetes, runtime/loader, credential, proxy and CA
-controls cannot be overridden. There are no arbitrary literals, model environment
-maps, `EnvFrom`, `ValueFrom`, or wider PodSpec permissions. The same frozen policy
-is used on both sides; a namespace-watching application does not need a
-project-specific code adapter.
-
-Operator `subjectTLS` may declare at most two bounded bundle IDs and optional
-non-wildcard lab DNS names. The backend generates fresh synthetic CA/server
-material, never production credentials; the CA private key is not retained.
-Only `ca.crt`, `tls.crt`, and `tls.key` are mounted read-only under the fixed
-`/subject-config/<ID>` directory. Exact immutable Secret UID and bundle digest,
-read-only mount, and certificate/key validity must bind before execution and
-cleanup. Arguments may select that directory; models cannot provide bundles,
-values, Secret references, host volumes, or mounts. Both sides use the same
-frozen declaration. The standard projected serviceaccount namespace file or
-approved namespace-template environment supplies application namespace context.
-
-An operator service-fixture catalogue may select up to four `secretFiles`
-entries `{id, secretName, key}` from this plan's **declared synthetic** Secret
-keys. Only those generated values may be copied into immutable protected fixture
-storage and exposed read-only at `/fixture-secrets/<ID>`, with exact UID/digest
-checks. No arbitrary Secret namespace/reference, value, environment expansion,
-or general volume surface is available. Fixed catalogue argv may read the files;
-replica fixtures cannot request configuration or Secret-file inputs.
-
-The native preparation role proposes a frozen `application` plan alongside
-declarative reproduction and normal checks. Package selection, arguments,
-manifests, narrow permissions, and marker fixtures are run data, not per-project
-adapters. Operator-owned compiler/runtime identities cannot be changed by the
-proposal. Supported observations are named target API `/status` values and
-protected TCP marker observations. Fixture-declared `/spec` values are not proof.
-Every API reproduction requires a normal control for the same API resource and
-status pointer. Non-replica normal API checks declare `normalValue`, the exact
-public healthy value matching their canonical healthy expectation. Null,
-whitespace, empty and vacuous nested values cannot establish normal behavior;
-genuine non-initial `false` and `0` values are allowed.
-
-The target must be a real owned plan/check fixture or a matching successful actor
-create/update, with admitted subject update/patch authority. The baseline comes
-from the authoritative fixture Create response or latest matching successful
-actor response—not a later GET. Healthy evidence must retain the same UID and
-show both a changed resourceVersion and changed reduced status value. Missing
-targets cannot stand in for a positive normal control. Replica descendant and
-TCP-positive requirements remain separate.
-
-TCP checks support both protected marker reads and a run-owned
-receiver observing **subject-originated** traffic. Receive windows begin before
-test actions, bind the exact live sender identity, and require a matched positive
-normal control at the same receiver/port/marker. Failed setup, truncated frames,
-and incomplete windows are not absence proof. Plaintext EOF or bounded explicit
-frame termination is supported, not arbitrary TLS protocol plugins.
-Zero connections can establish a negative receive observation only after a
-complete, data-plane-qualified window with actor stimulus and the matched
-positive normal control.
-
-Tests may declare synthetic Secret names/keys, but only the trusted backend
-generates their fresh protected values. The model receives references and safe
-metadata only. Subject Secret informer access is limited to the isolated
-candidate namespace; protected marker copies and observer/actor credentials are
-in a separate owned namespace inaccessible to the subject.
-
-Bounded `create`/`update` actions use explicit actor identities from the operator
-profile. They use actual actor tokens, not observer impersonation or privileged
-fallback, and record actual HTTP authorization outcomes and exact resource
-identities. Create names and existing update UID/resourceVersion are fenced
-before dispatch. Unknown mutation outcomes cannot be replayed as new work or
-treated as successful evidence. Actor receipts must accompany independent
-status/receiver evidence and real normal reconciliation.
-A 403 is authorization evidence only when the actual actor's exact
-SelfSubjectAccessReview independently denies the action; admission or quota
-rejections cannot substitute for authorization proof.
-
-API expectations are proposed as
-exact values and frozen into canonical value digests by trusted code; models
-need not calculate hashes. Runtime evidence does not expose arbitrary API values
-or marker contents. Executable check scripts, Dockerfiles, arbitrary fixture
-images, caller-supplied credentials or Secret values, model-created CRDs,
-cluster-scoped mutation or unadmitted cluster access, and publication are unsupported.
-Declared gaps in required runtime behavior stop validation rather than produce
-partial evidence presented as a verified report.
-
-The original must reproduce the report **and** establish normal behavior before
-one candidate can be generated. The same frozen application and checks run on
-the original and candidate. An independent native review receives the recorded
-observations, not the generator's conversation. One check revision may repair or
-add probes, but must preserve coverage, check identities/kinds, setup resources,
-actor actions, the complete application plan, and operator policy. Additional
-probes cannot add resource mutations or authority. It reruns both sides without
-changing the candidate.
-
-Replica/scaling uses only the bounded operator catalogue `replicaTarget`
-`{name, initialReplicas, maxReplicas}`. At most one target is admitted, with
-`maxReplicas` between one and four and an operator-fixed initial count between
-zero and that maximum. A plan selects `kind: replica`, the catalogue profile and
-its exact target name; it cannot change the image, argv, template, security,
-runtime class or counts. Non-network replica targets may omit ports.
-
-Subject permissions are Deployment reads and exact-name `deployments/scale`
-get/patch/update, never full Deployment or Pod/template mutation. HPA
-get/list/watch/create/update requires built-in target admission with
-`FailurePolicy: Fail` and `Deny` bindings enforcing the same owned namespace,
-exact fixture Deployment reference and finite replica limits. The backend must
-prove allowed and forbidden dry-run operations before granting those privileges;
-policy objects or proposal validation alone are insufficient. Namespace
-Deployment/ReplicaSet/Pod/HPA and aggregate resource quotas remain additional
-bounds. Exact Deployment→ReplicaSet→Pod UID/template lifecycle and cleanup must
-hold; admission must not be removed while an authorized workload can still act.
-
-Normal zero-to-one activation requires actual actor stimulus, subject
-reconciliation and real changed replica/ready-replica observations, not an
-actor/model-created HPA or fabricated status. The positive, non-initial ready
-transition is required only for a healthy normal result. Failed normal results
-still require exact Deployment/descendant identities and measured count/output
-agreement, so an unchanged or partially ready count can be compared against the
-frozen failure expectation rather than discarded as invalid evidence.
-Full one-to-many autoscaling and
-metrics-adapter behavior are outside that minimal control claim and require
-their real operator-provided prerequisites. No general `apps`/`batch`,
-cross-namespace target, arbitrary model PodSpec, Jobs or template mutation is
-admitted. Missing admission, metrics, lifecycle or runtime qualification leaves
-the requested behavior unsupported rather than permitting a surrogate.
-
 ### Native run and model-call limits
 
-Application runs have one durable active-run slot, one candidate, and a
-90-minute deadline beginning at submission. Queued time counts toward the
+Remediation runs have one durable active-run slot, one candidate, and a
+bounded deadline beginning at submission. Queued time counts toward the
 deadline. A restart, expired deadline, or missing acknowledgement does not release
 the active slot; the exact prior run must settle before another starts.
 The same absolute deadline is carried into mechanical backend recovery and the
@@ -495,14 +209,12 @@ it does not substitute a newer version when the supplied version is unavailable.
 ```bash
 orka --server "$ORKA_URL" --namespace "$ORKA_NAMESPACE" \
   remediate start --input /private/report.json --wait
-```
 
-For an explicitly qualified application-runtime instance:
-
-```bash
 orka --server "$ORKA_URL" --namespace "$ORKA_NAMESPACE" \
-  remediate start --input /private/report.json \
-  --required-evidence-scope application-runtime --wait --timeout 90m
+  remediate start --input /private/report.json --validate-only --wait
+
+orka --server "$ORKA_URL" --namespace "$ORKA_NAMESPACE" \
+  remediate start --input /private/report.json --patch /private/fix.patch --wait
 ```
 
 The CLI reports the request identity before submitting. Retain it if the
@@ -515,12 +227,15 @@ verification. Status includes the parent Task name and UID, so the usual Task
 commands remain available with their ordinary permissions. There is no separate
 remediation feedback format or endpoint.
 
-Use `--mode validate` to assess the report without generating a fix.
+Use `--validate-only` (`--mode validate`) to assess the report without
+generating a fix, `--patch <diff-file>` (`--mode verify`) to verify a
+caller-supplied unified diff across `Original` and `Patched`, and optional
+`--checks <checks.json>` to run a supplied frozen check bundle deterministically.
 
 The optional `--required-evidence-scope` accepts `source-harness` or
-`application-runtime`. Omitting it preserves the existing source-harness default.
-For example, the following deliberately fails admission with the default source-harness backend
-rather than running a weaker substitute:
+`application-runtime`. Omitting it uses `source-harness`.
+Requesting `application-runtime` fails closed with HTTP **422** rather than
+running a weaker substitute:
 
 ```bash
 orka remediate start --input /private/report.json --mode validate \
@@ -578,11 +293,10 @@ requires comparing both original and candidate under the changed checks.
 Successful verification is limited to those checks and their configured
 environment; it is not a claim that the project is free of defects.
 
-Agent assessments receive readable HTTP output or application-observation
-metadata only when its exit code, byte length, and digest exactly match a frozen
-expectation. Application API values remain represented by value digests and byte
-counts. Unmatched or incomplete observations remain unavailable, not inferred
-from result labels.
+Agent assessments receive readable command stdout or HTTP output only when its
+exit code, byte length, and digest exactly match a frozen expectation.
+Unmatched or incomplete observations remain unavailable, not inferred from
+result labels.
 
 Reports, patches, and execution results are runtime data governed by namespace
 authorization and retention. They are not examples to commit to a public

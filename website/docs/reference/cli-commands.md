@@ -3594,7 +3594,7 @@ Global Flags:
 ## `orka remediate`
 
 ```text
-Submit one report to the operator-configured Orka remediation service. The service uses separate agent stages; failed candidates are not automatically retried or published. The default backend provides source-harness evidence. Application-runtime evidence requires explicit operator qualification.
+Submit one report to the operator-configured Orka remediation service. The service uses separate agent stages; failed candidates are not automatically retried or published. The backend provides source-harness evidence; application-runtime requests fail closed.
 
 Usage:
   orka remediate [flags]
@@ -3679,7 +3679,7 @@ Flags:
       --mode string                      generate, validate (report only), or verify (requires --patch) (default "generate")
       --patch string                     existing unified diff file to verify across Original and Patched without LLM patch generation
       --request-id string                stable request ID; reuse only with the identical request
-      --required-evidence-scope string   source-harness (default) or application-runtime (strict; requires an operator-qualified application backend)
+      --required-evidence-scope string   source-harness (default); application-runtime is rejected fail-closed
       --timeout duration                 command deadline; expiry does not cancel the remote run (default 45m0s)
       --validate-only                    validate report reproduction and normal controls on Original without patch generation
       --wait                             wait and print the normal parent Task result; progress goes to stderr, without resubmitting

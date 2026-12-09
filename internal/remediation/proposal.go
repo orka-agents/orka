@@ -30,7 +30,6 @@ type CheckProposal struct {
 	Files               []ProposedFile              `json:"files"`
 	Checks              []pv.Check                  `json:"checks"`
 	Services            []pv.Service                `json:"services"`
-	Application         *pv.ApplicationPlan         `json:"application,omitempty"`
 }
 
 type PatchProposal struct {
@@ -110,73 +109,6 @@ func uniqueProposalJSON(decoder *json.Decoder, depth int) error {
 }
 
 func DecodeCheckProposal(raw string) (CheckProposal, error) {
-	return decodeCheckProposal(raw, nil)
-}
-
-func DecodeApplicationCheckProposal(raw string, policy *pv.ApplicationPolicy) (CheckProposal, error) {
-	proposal, err := decodeCheckProposal(raw, policy)
-	if err == nil && proposal.Application == nil {
-		err = errors.New("application-runtime proposals require a frozen application plan")
-	}
-	return proposal, err
-}
-
-func DecodeApplicationPolicy(raw []byte) (*pv.ApplicationPolicy, error) {
-	var policy pv.ApplicationPolicy
-	if err := decodeProposal(string(raw), &policy); err != nil {
-		return nil, errors.New("application policy must be a strict bounded JSON object")
-	}
-	var wire struct {
-		Resources []map[string]json.RawMessage `json:"resources"`
-	}
-	if json.Unmarshal(raw, &wire) != nil {
-		return nil, errors.New("application policy resources are invalid")
-	}
-	for _, resource := range wire.Resources {
-		var scope json.RawMessage
-		for key, value := range resource {
-			if strings.EqualFold(key, "namespaced") {
-				scope = bytes.TrimSpace(value)
-			}
-		}
-		if !bytes.Equal(scope, []byte("true")) && !bytes.Equal(scope, []byte("false")) {
-			return nil, errors.New("application resource scope requires an explicit namespaced boolean")
-		}
-	}
-	if err := pv.ValidateApplicationPolicy(policy); err != nil {
-		return nil, errors.New("application policy is invalid")
-	}
-	return &policy, nil
-}
-
-func DecodeApplicationRuntimeQualification(raw []byte) (*pv.ApplicationRuntimeQualification, error) {
-	var qualification pv.ApplicationRuntimeQualification
-	if err := decodeProposal(string(raw), &qualification); err != nil {
-		return nil, errors.New("application runtime qualification must be a strict bounded JSON object")
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return nil, errors.New("application runtime qualification is invalid")
-	}
-	var swap json.RawMessage
-	for name, value := range fields {
-		if strings.EqualFold(name, "nodeStorageBytes") || strings.EqualFold(name, "runtimeConfigDigest") {
-			return nil, errors.New("application runtime qualification contains ambiguous resource or configuration evidence")
-		}
-		if strings.EqualFold(name, "nativeSwapMax") {
-			swap = bytes.TrimSpace(value)
-		}
-	}
-	if !bytes.Equal(swap, []byte("0")) {
-		return nil, errors.New("application runtime qualification requires an explicit native no-swap bound")
-	}
-	if err := pv.ValidateApplicationRuntimeQualification(qualification); err != nil {
-		return nil, errors.New("application runtime qualification is invalid")
-	}
-	return &qualification, nil
-}
-
-func decodeCheckProposal(raw string, policy *pv.ApplicationPolicy) (CheckProposal, error) {
 	var proposal CheckProposal
 	if err := decodeProposal(raw, &proposal); err != nil {
 		return proposal, err
@@ -186,31 +118,7 @@ func decodeCheckProposal(raw string, policy *pv.ApplicationPolicy) (CheckProposa
 		len(proposal.Checks) == 0 || len(proposal.Checks) > 100 || len(proposal.Services) > pv.MaxServices {
 		return proposal, errors.New("check proposal is incomplete or exceeds its bounds")
 	}
-	if proposal.Application != nil {
-		err := validateApplicationCheckProposal(&proposal, policy)
-		return proposal, err
-	}
 	return proposal, validateSourceCheckProposal(proposal)
-}
-
-func validateApplicationCheckProposal(proposal *CheckProposal, policy *pv.ApplicationPolicy) error {
-	if len(proposal.Files) != 0 || len(proposal.Services) != 0 || len(proposal.Requirements) != 0 ||
-		len(proposal.BuildCommand) != 0 || proposal.BuildTimeoutSeconds != 0 {
-		return errors.New("application plans cannot add executable check files, services, or ambient requirements")
-	}
-	if err := canonicalApplicationResources(proposal); err != nil {
-		return err
-	}
-	if err := pv.ValidateApplicationPlanWithPolicy(*proposal.Application, policy); err != nil {
-		return errors.New("application plan is invalid")
-	}
-	for index := range proposal.Checks {
-		normalizeApplicationExpectations(&proposal.Checks[index])
-		if err := pv.ValidateApplicationCheckWithPolicy(proposal.Checks[index], policy); err != nil {
-			return errors.New("application check is invalid")
-		}
-	}
-	return nil
 }
 
 func validateSourceCheckProposal(proposal CheckProposal) error {
@@ -242,9 +150,6 @@ func validateSourceCheckProposal(proposal CheckProposal) error {
 	}
 	httpCount := 0
 	for _, check := range proposal.Checks {
-		if check.Application != nil {
-			return errors.New("application checks require an application plan")
-		}
 		if check.HTTP != nil {
 			httpCount++
 			commands = append(commands, check.HTTP.ServerCommand)
@@ -265,74 +170,6 @@ func validateSourceCheckProposal(proposal CheckProposal) error {
 		}
 	}
 	return nil
-}
-
-func canonicalApplicationResources(proposal *CheckProposal) error {
-	canonical := func(content *json.RawMessage) error {
-		decoder := json.NewDecoder(bytes.NewReader(*content))
-		decoder.UseNumber()
-		var value map[string]any
-		if decoder.Decode(&value) != nil || value == nil {
-			return errors.New("application resources must be JSON objects")
-		}
-		var trailing any
-		if !errors.Is(decoder.Decode(&trailing), io.EOF) {
-			return errors.New("application resource contains trailing data")
-		}
-		data, err := json.Marshal(value)
-		if err != nil {
-			return errors.New("application resource is invalid")
-		}
-		*content = data
-		return nil
-	}
-	for index := range proposal.Application.Resources {
-		if err := canonical(&proposal.Application.Resources[index]); err != nil {
-			return err
-		}
-	}
-	for index := range proposal.Checks {
-		check := proposal.Checks[index].Application
-		if check == nil {
-			continue
-		}
-		for index := range check.Resources {
-			if err := canonical(&check.Resources[index]); err != nil {
-				return err
-			}
-		}
-		for index := range check.Actions {
-			if err := canonical(&check.Actions[index].Resource); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func normalizeApplicationExpectations(check *pv.Check) {
-	if check.Application == nil || check.Application.Kubernetes == nil {
-		return
-	}
-	for _, expectation := range []*pv.Expectation{&check.Healthy, &check.Failure} {
-		if expectation.ExitCode != 0 || len(expectation.Services) != 0 ||
-			uniqueProposalJSON(json.NewDecoder(strings.NewReader(expectation.Stdout)), 0) != nil {
-			continue
-		}
-		var value pv.ApplicationAPIValue
-		decoder := json.NewDecoder(strings.NewReader(expectation.Stdout))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&value) != nil {
-			continue
-		}
-		var extra any
-		if !errors.Is(decoder.Decode(&extra), io.EOF) {
-			continue
-		}
-		if frozen, err := pv.ApplicationAPIExpectation(value); err == nil {
-			*expectation = frozen
-		}
-	}
 }
 
 func DecodePatchProposal(raw string) (PatchProposal, error) {

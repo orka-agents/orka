@@ -1,9 +1,6 @@
 package verification
 
-import (
-	"encoding/json"
-	"time"
-)
+import "time"
 
 const (
 	ValidateReport       Action          = "validate-report"
@@ -34,68 +31,6 @@ const (
 
 type Action string
 
-type ApplicationAPIIdentity struct {
-	APIVersion      string               `json:"apiVersion"`
-	Resource        string               `json:"resource"`
-	Name            string               `json:"name"`
-	Pointer         string               `json:"pointer,omitempty"`
-	UID             string               `json:"uid,omitempty"`
-	ResourceVersion string               `json:"resourceVersion,omitempty"`
-	Result          ApplicationAPIResult `json:"result"`
-}
-
-type ApplicationAPIResult struct {
-	Exists      bool   `json:"exists"`
-	Found       bool   `json:"found"`
-	ValueDigest string `json:"valueDigest,omitempty"`
-	ValueBytes  int    `json:"valueBytes,omitempty"`
-}
-
-type ApplicationAction struct {
-	ActorID        string          `json:"actorID"`
-	Verb           string          `json:"verb"`
-	Resource       json.RawMessage `json:"resource"`
-	ExpectedStatus int             `json:"expectedStatus"`
-}
-
-type ApplicationActionObservation struct {
-	Index               int                      `json:"index"`
-	Actor               ApplicationActorIdentity `json:"actor"`
-	APIVersion          string                   `json:"apiVersion"`
-	Resource            string                   `json:"resource"`
-	Name                string                   `json:"name"`
-	StatusCode          int                      `json:"statusCode"`
-	UID                 string                   `json:"uid,omitempty"`
-	ResourceVersion     string                   `json:"resourceVersion,omitempty"`
-	Target              ApplicationActionTarget  `json:"target"`
-	AuthorizationDenied bool                     `json:"authorizationDenied,omitempty"`
-	InitialAPI          *ApplicationAPIIdentity  `json:"initialAPI,omitempty"`
-}
-
-type ApplicationActionTarget struct {
-	Index           int    `json:"index"`
-	APIVersion      string `json:"apiVersion"`
-	Resource        string `json:"resource"`
-	Name            string `json:"name"`
-	MustBeAbsent    bool   `json:"mustBeAbsent"`
-	UID             string `json:"uid,omitempty"`
-	ResourceVersion string `json:"resourceVersion,omitempty"`
-	OwnerUID        string `json:"ownerUID"`
-}
-
-type ApplicationActorIdentity struct {
-	ID                 string `json:"id"`
-	Namespace          string `json:"namespace"`
-	NamespaceUID       string `json:"namespaceUID"`
-	ServiceAccountName string `json:"serviceAccountName"`
-	ServiceAccountUID  string `json:"serviceAccountUID"`
-}
-
-type ApplicationActorPolicy struct {
-	ID          string                  `json:"id"`
-	Permissions []ApplicationPermission `json:"permissions"`
-}
-
 type ApplicationArchiveMetadata struct {
 	ArchiveDigest string `json:"archiveDigest"`
 	ArchiveBytes  int64  `json:"archiveBytes"`
@@ -103,257 +38,10 @@ type ApplicationArchiveMetadata struct {
 	Entries       int    `json:"entries"`
 }
 
-type ApplicationArtifact struct {
-	Version        int                          `json:"version"`
-	RunID          string                       `json:"runID"`
-	AttemptID      string                       `json:"attemptID"`
-	TaskID         string                       `json:"taskID"`
-	ManifestDigest string                       `json:"manifestDigest"`
-	PlanDigest     string                       `json:"planDigest"`
-	Side           string                       `json:"side"`
-	Source         SourceIdentity               `json:"source"`
-	BinaryDigest   string                       `json:"binaryDigest"`
-	BinaryBytes    int64                        `json:"binaryBytes"`
-	GoVersion      string                       `json:"goVersion"`
-	Platform       string                       `json:"platform"`
-	Build          ApplicationContainerIdentity `json:"build"`
-}
-
-type ApplicationBuild struct {
-	Profile   string `json:"profile"`
-	Package   string `json:"package"`
-	GoVersion string `json:"goVersion"`
-}
-
-type ApplicationCRDIdentity struct {
-	Name         string `json:"name"`
-	UID          string `json:"uid"`
-	SchemaDigest string `json:"schemaDigest"`
-}
-
-type ApplicationCheck struct {
-	Version       int                         `json:"version"`
-	SettleSeconds int                         `json:"settleSeconds,omitempty"`
-	Resources     []json.RawMessage           `json:"resources,omitempty"`
-	Kubernetes    *ApplicationKubernetesCheck `json:"kubernetes,omitempty"`
-	TCP           *ApplicationTCPCheck        `json:"tcp,omitempty"`
-	Actions       []ApplicationAction         `json:"actions,omitempty"`
-}
-
-type ApplicationContainerIdentity struct {
-	PodName            string `json:"podName"`
-	PodUID             string `json:"podUID"`
-	ContainerName      string `json:"containerName"`
-	ContainerID        string `json:"containerID"`
-	ImageID            string `json:"imageID"`
-	JobUID             string `json:"jobUID,omitempty"`
-	ServiceAccountName string `json:"serviceAccountName"`
-	ServiceAccountUID  string `json:"serviceAccountUID"`
-	Namespace          string `json:"namespace,omitempty"`
-	NamespaceUID       string `json:"namespaceUID,omitempty"`
-}
-
-type ApplicationEndpoint struct {
-	ID      string                       `json:"id"`
-	Address string                       `json:"address"`
-	Port    int                          `json:"port"`
-	Pod     ApplicationContainerIdentity `json:"pod"`
-}
-
-type ApplicationFixture struct {
-	ID      string            `json:"id"`
-	Port    int               `json:"port"`
-	Kind    string            `json:"kind,omitempty"`
-	Profile string            `json:"profile,omitempty"`
-	Config  map[string]string `json:"config,omitempty"`
-}
-
-type ApplicationFixtureProfile struct {
-	ID            string                           `json:"id"`
-	Image         string                           `json:"image"`
-	ImageID       string                           `json:"imageID"`
-	Args          []string                         `json:"args,omitempty"`
-	Ports         []int                            `json:"ports"`
-	ConfigKeys    []string                         `json:"configKeys,omitempty"`
-	ReplicaTarget *ApplicationReplicaTargetProfile `json:"replicaTarget,omitempty"`
-	SecretFiles   []ApplicationFixtureSecretFile   `json:"secretFiles,omitempty"`
-}
-
-type ApplicationFixtureSecretFile struct {
-	ID         string `json:"id"`
-	SecretName string `json:"secretName"`
-	Key        string `json:"key"`
-}
-
-type ApplicationKubernetesCheck struct {
-	APIVersion  string          `json:"apiVersion"`
-	Resource    string          `json:"resource"`
-	Name        string          `json:"name"`
-	Pointer     string          `json:"pointer"`
-	NormalValue json.RawMessage `json:"normalValue,omitempty"`
-}
-
-type ApplicationObservation struct {
-	Version     int                             `json:"version"`
-	Completed   bool                            `json:"completed"`
-	PlanDigest  string                          `json:"planDigest"`
-	Target      ApplicationTarget               `json:"target"`
-	Artifact    ApplicationArtifact             `json:"artifact"`
-	Subject     ApplicationContainerIdentity    `json:"subject"`
-	Kubernetes  *ApplicationAPIIdentity         `json:"kubernetes,omitempty"`
-	APIBaseline *ApplicationAPIIdentity         `json:"apiBaseline,omitempty"`
-	TCP         *ApplicationTCPIdentity         `json:"tcp,omitempty"`
-	Actions     []ApplicationActionObservation  `json:"actions,omitempty"`
-	SubjectTLS  []ApplicationSubjectTLSIdentity `json:"subjectTLS,omitempty"`
-	Replica     *ApplicationReplicaObservation  `json:"replica,omitempty"`
-}
-
-type ApplicationPermission struct {
-	APIGroup      string   `json:"apiGroup"`
-	Resources     []string `json:"resources"`
-	Verbs         []string `json:"verbs"`
-	ResourceNames []string `json:"resourceNames,omitempty"`
-}
-
-type ApplicationPlan struct {
-	Version          int                          `json:"version"`
-	Build            ApplicationBuild             `json:"build"`
-	Runtime          ApplicationRuntime           `json:"runtime"`
-	Resources        []json.RawMessage            `json:"resources,omitempty"`
-	Permissions      []ApplicationPermission      `json:"permissions,omitempty"`
-	Fixtures         []ApplicationFixture         `json:"fixtures,omitempty"`
-	SyntheticSecrets []ApplicationSyntheticSecret `json:"syntheticSecrets,omitempty"`
-}
-
-type ApplicationPolicy struct {
-	Version             int                           `json:"version"`
-	Resources           []ApplicationResourceRule     `json:"resources"`
-	Actors              []ApplicationActorPolicy      `json:"actors,omitempty"`
-	SubjectPermissions  []ApplicationPermission       `json:"subjectPermissions,omitempty"`
-	Fixtures            []ApplicationFixtureProfile   `json:"fixtures,omitempty"`
-	MaxSyntheticSecrets int                           `json:"maxSyntheticSecrets,omitempty"`
-	SubjectEnvironment  map[string]string             `json:"subjectEnvironment,omitempty"`
-	SubjectTLS          []ApplicationSubjectTLSBundle `json:"subjectTLS,omitempty"`
-}
-
-type ApplicationProtectedMarkerRef struct {
-	Namespace    string `json:"namespace"`
-	NamespaceUID string `json:"namespaceUID"`
-	Name         string `json:"name"`
-	UID          string `json:"uid"`
-	Key          string `json:"key"`
-	Digest       string `json:"digest"`
-}
-
-type ApplicationReceiverRoute struct {
-	Version                      int    `json:"version"`
-	Namespace                    string `json:"namespace"`
-	ServiceUID                   string `json:"serviceUID"`
-	PodUID                       string `json:"podUID"`
-	EndpointSliceName            string `json:"endpointSliceName"`
-	EndpointSliceUID             string `json:"endpointSliceUID"`
-	EndpointSliceResourceVersion string `json:"endpointSliceResourceVersion"`
-}
-
-type ApplicationReplicaObservation struct {
-	DeploymentUID   string                         `json:"deploymentUID"`
-	ReplicaSetUIDs  []string                       `json:"replicaSetUIDs"`
-	Pods            []ApplicationContainerIdentity `json:"pods"`
-	DesiredReplicas int32                          `json:"desiredReplicas"`
-	ReadyReplicas   int32                          `json:"readyReplicas"`
-	InitialReplicas int32                          `json:"initialReplicas"`
-	MaxReplicas     int32                          `json:"maxReplicas"`
-}
-
-type ApplicationReplicaTargetProfile struct {
-	Name            string `json:"name"`
-	InitialReplicas int32  `json:"initialReplicas"`
-	MaxReplicas     int32  `json:"maxReplicas"`
-}
-
-type ApplicationResourceRule struct {
-	APIVersion string                  `json:"apiVersion"`
-	Kind       string                  `json:"kind"`
-	Resource   string                  `json:"resource"`
-	Namespaced bool                    `json:"namespaced"`
-	Verbs      []string                `json:"verbs"`
-	Status     bool                    `json:"status,omitempty"`
-	Scale      bool                    `json:"scale,omitempty"`
-	CRD        *ApplicationCRDIdentity `json:"crd,omitempty"`
-}
-
-type ApplicationRuntime struct {
-	Image   string   `json:"image"`
-	ImageID string   `json:"imageID"`
-	Args    []string `json:"args,omitempty"`
-	Ports   []int    `json:"ports,omitempty"`
-}
-
 type ApplicationSourceMetadata struct {
 	Version  int                         `json:"version"`
 	Original ApplicationArchiveMetadata  `json:"original"`
 	Patched  *ApplicationArchiveMetadata `json:"patched,omitempty"`
-}
-
-type ApplicationSubjectTLSBundle struct {
-	ID       string   `json:"id"`
-	DNSNames []string `json:"dnsNames"`
-}
-
-type ApplicationSubjectTLSIdentity struct {
-	ID           string `json:"id"`
-	Namespace    string `json:"namespace"`
-	NamespaceUID string `json:"namespaceUID"`
-	Name         string `json:"name"`
-	UID          string `json:"uid"`
-	Digest       string `json:"digest"`
-}
-
-type ApplicationSyntheticSecret struct {
-	Name string                          `json:"name"`
-	Keys []ApplicationSyntheticSecretKey `json:"keys"`
-}
-
-type ApplicationSyntheticSecretKey struct {
-	Name     string `json:"name"`
-	MarkerID string `json:"markerID"`
-}
-
-type ApplicationTCPCheck struct {
-	Target        string `json:"target"`
-	Port          int    `json:"port"`
-	Request       []byte `json:"request,omitempty"`
-	MarkerID      string `json:"markerID"`
-	MaxBytes      int    `json:"maxBytes"`
-	Mode          string `json:"mode,omitempty"`
-	WindowSeconds int    `json:"windowSeconds,omitempty"`
-	Terminator    []byte `json:"terminator,omitempty"`
-	Response      []byte `json:"response,omitempty"`
-}
-
-type ApplicationTCPIdentity struct {
-	Endpoint      ApplicationEndpoint            `json:"endpoint"`
-	MarkerID      string                         `json:"markerID"`
-	MarkerDigest  string                         `json:"markerDigest"`
-	MarkerBytes   int                            `json:"markerBytes"`
-	Bytes         int                            `json:"bytes"`
-	Result        ApplicationTCPValue            `json:"result"`
-	Mode          string                         `json:"mode,omitempty"`
-	WindowSeconds int                            `json:"windowSeconds,omitempty"`
-	Connections   int                            `json:"connections,omitempty"`
-	MarkerRef     *ApplicationProtectedMarkerRef `json:"markerRef,omitempty"`
-	ReceiverRoute *ApplicationReceiverRoute      `json:"receiverRoute,omitempty"`
-}
-
-type ApplicationTCPValue struct {
-	Connected     bool `json:"connected"`
-	MarkerMatched bool `json:"markerMatched"`
-}
-
-type ApplicationTarget struct {
-	ClusterUID   string `json:"clusterUID"`
-	Namespace    string `json:"namespace"`
-	NamespaceUID string `json:"namespaceUID"`
 }
 
 type Assessment struct {
@@ -382,16 +70,15 @@ type CapturedOutput struct {
 }
 
 type Check struct {
-	ID             string            `json:"id"`
-	Kind           string            `json:"kind"`
-	Command        []string          `json:"command"`
-	HTTP           *HTTPCheck        `json:"http,omitempty"`
-	Application    *ApplicationCheck `json:"application,omitempty"`
-	Stdin          string            `json:"stdin,omitempty"`
-	Healthy        Expectation       `json:"healthy"`
-	Failure        Expectation       `json:"failure"`
-	TimeoutSeconds int               `json:"timeoutSeconds"`
-	Lifecycle      []string          `json:"lifecycle,omitempty"`
+	ID             string      `json:"id"`
+	Kind           string      `json:"kind"`
+	Command        []string    `json:"command"`
+	HTTP           *HTTPCheck  `json:"http,omitempty"`
+	Stdin          string      `json:"stdin,omitempty"`
+	Healthy        Expectation `json:"healthy"`
+	Failure        Expectation `json:"failure"`
+	TimeoutSeconds int         `json:"timeoutSeconds"`
+	Lifecycle      []string    `json:"lifecycle,omitempty"`
 }
 
 type CheckResult struct {
@@ -523,8 +210,6 @@ type Manifest struct {
 	Environment               Environment                 `json:"environment"`
 	Files                     []FrozenFile                `json:"files"`
 	Checks                    []Check                     `json:"checks"`
-	Application               *ApplicationPlan            `json:"application,omitempty"`
-	ApplicationPolicy         *ApplicationPolicy          `json:"applicationPolicy,omitempty"`
 	ApplicationSourceMetadata *ApplicationSourceMetadata  `json:"applicationSourceMetadata,omitempty"`
 }
 
@@ -555,7 +240,6 @@ type Observation struct {
 	OutputTruncated bool                      `json:"outputTruncated"`
 	SetupError      string                    `json:"setupError,omitempty"`
 	ServiceOutputs  map[string]CapturedOutput `json:"serviceOutputs,omitempty"`
-	Application     *ApplicationObservation   `json:"application,omitempty"`
 }
 
 type Record struct {

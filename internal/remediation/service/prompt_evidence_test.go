@@ -129,38 +129,4 @@ func TestReadableEvidencePreflightUsesExactPromptByteLimit(t *testing.T) {
 			require.Equal(t, "source-too-large", failure.reason)
 		}
 	}
-
-}
-
-func TestApplicationPromptDistinguishesAuthorizationFromOther403s(t *testing.T) {
-	record := &pv.Record{Evidence: []pv.EvidenceRecord{{Observation: pv.Observation{
-		Application: &pv.ApplicationObservation{Actions: []pv.ApplicationActionObservation{{
-			Actor:      pv.ApplicationActorIdentity{ID: "reporter", ServiceAccountUID: "actor-uid"},
-			StatusCode: 403,
-		}}},
-	}}}}
-	projected := modelExecution(record)
-	require.False(t, projected.Evidence[0].Application.Actions[0].AuthorizationDenied)
-	require.Contains(t, marshalTest(t, projected), `"authorizationDenied":false`)
-	record.Evidence[0].Observation.Application.Actions[0].AuthorizationDenied = true
-	projected = modelExecution(record)
-	require.True(t, projected.Evidence[0].Application.Actions[0].AuthorizationDenied)
-	require.Equal(t, "actor-uid", projected.Evidence[0].Application.Actions[0].ActorUID)
-}
-
-func TestApplicationPromptKeepsReplicaEvidenceSeparateFromStatus(t *testing.T) {
-	record := &pv.Record{Evidence: []pv.EvidenceRecord{{Observation: pv.Observation{
-		Application: &pv.ApplicationObservation{Replica: &pv.ApplicationReplicaObservation{}},
-	}}}}
-	projected := modelExecution(record)
-	require.NotNil(t, projected.Evidence[0].Application.Replica)
-	require.Contains(t, marshalTest(t, projected), `"replica":`)
-	require.Equal(t, record.Evidence[0].Observation.Application.Replica, projected.Evidence[0].Application.Replica)
-	withoutReplica := []pv.Check{{Application: &pv.ApplicationCheck{
-		Kubernetes: &pv.ApplicationKubernetesCheck{APIVersion: "v1", Resource: "services"},
-	}}}
-	withReplica := []pv.Check{{Application: &pv.ApplicationCheck{
-		Kubernetes: &pv.ApplicationKubernetesCheck{APIVersion: "apps/v1", Resource: "deployments"},
-	}}}
-	require.Equal(t, 8<<10, modelEvidenceBudget(withReplica)-modelEvidenceBudget(withoutReplica))
 }

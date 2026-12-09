@@ -119,13 +119,6 @@ func (git *sourceGit) run(ctx context.Context, input []byte, limit int, argument
 		"GIT_ASKPASS=/bin/false", "SSH_ASKPASS=/bin/false",
 		"TMPDIR=" + git.root,
 	}
-	if len(git.launcher) > 1 && git.launcher[0] == ApplicationWorkerPath && git.launcher[1] == "git" {
-		for _, name := range []string{"ORKA_APPLICATION_RUNTIME_PROFILE", "ORKA_APPLICATION_NODE_NAME", "ORKA_APPLICATION_TARGET_CLUSTER_UID"} {
-			if value := os.Getenv(name); value != "" {
-				command.Env = append(command.Env, name+"="+value)
-			}
-		}
-	}
 	if git.objects != "" {
 		command.Env = append(command.Env, "GIT_OBJECT_DIRECTORY="+git.objects)
 	}

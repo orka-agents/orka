@@ -60,7 +60,7 @@ func MatchedHTTPOutput(check Check, observation Observation) (string, bool) {
 }
 
 func MatchedCommandOutput(check Check, observation Observation) (string, bool) {
-	if check.ID != observation.CheckID || check.HTTP != nil || check.Application != nil || !usableCheck(check, observation) {
+	if check.ID != observation.CheckID || check.HTTP != nil || !usableCheck(check, observation) {
 		return "", false
 	}
 	for _, expectation := range []Expectation{check.Healthy, check.Failure} {

@@ -583,7 +583,6 @@ func requireKubernetesValidationDispatchBinding(ctx context.Context, tx *sql.Tx,
 		return nil, nil, verification.ErrBinding
 	}
 	found := checkID == verification.SideDispatchCheckID &&
-		submission.Manifest.Application == nil &&
 		submission.Manifest.Environment.Dependencies["orka.kubernetes.checkout"] == "full-checkout-v1"
 	for _, check := range submission.Manifest.Checks {
 		found = found || check.ID == checkID

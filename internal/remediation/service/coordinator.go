@@ -312,26 +312,14 @@ func (s *Coordinator) proposeChecks(ctx context.Context, r *run, report intake.R
 	if err := s.readJSON(ctx, r, r.state.Packet, &packet); err != nil {
 		return err
 	}
-	instructions := checksPrompt(report, packet)
-	var policy *pv.ApplicationPolicy
-	if r.state.Authority.EvidenceScope == contract.ApplicationRuntime {
-		backend, ok := s.config.Backend.(contract.ApplicationPlanningBackend)
-		if !ok {
-			return fail("environment-unsupported")
-		}
-		policy = backend.ApplicationPolicy()
-		instructions = applicationChecksPrompt(report, packet, backend.ApplicationPlanDefaults(), policy)
+	if r.state.Authority.EvidenceScope != "" && r.state.Authority.EvidenceScope != contract.SourceHarness {
+		return fail(contract.ReasonEvidenceScopeUnsupported)
 	}
-	output, ready, err := s.agentOutput(ctx, r, "checks", instructions)
+	output, ready, err := s.agentOutput(ctx, r, "checks", checksPrompt(report, packet))
 	if err != nil || !ready {
 		return err
 	}
-	var proposal remediation.CheckProposal
-	if r.state.Authority.EvidenceScope == contract.ApplicationRuntime {
-		proposal, err = remediation.DecodeApplicationCheckProposal(output, policy)
-	} else {
-		proposal, err = remediation.DecodeCheckProposal(output)
-	}
+	proposal, err := remediation.DecodeCheckProposal(output)
 	if err != nil {
 		return fail("checks-invalid")
 	}
@@ -347,25 +335,12 @@ func (s *Coordinator) freezeChecks(ctx context.Context, r *run, proposal remedia
 	if err != nil {
 		return fail("checks-invalid")
 	}
-	if (proposal.Application != nil) != (r.state.Authority.EvidenceScope == contract.ApplicationRuntime) {
+	if r.state.Authority.EvidenceScope != "" && r.state.Authority.EvidenceScope != contract.SourceHarness {
 		return fail(contract.ReasonEvidenceScopeUnsupported)
 	}
-	var policy *pv.ApplicationPolicy
-	if r.state.Authority.EvidenceScope == contract.ApplicationRuntime {
-		backend, ok := s.config.Backend.(contract.ApplicationPlanningBackend)
-		if !ok {
-			return fail("environment-unsupported")
-		}
-		policy = backend.ApplicationPolicy()
-		proposal, err = remediation.DecodeApplicationCheckProposal(string(raw), policy)
-	} else {
-		proposal, err = remediation.DecodeCheckProposal(string(raw))
-	}
+	proposal, err = remediation.DecodeCheckProposal(string(raw))
 	if err != nil {
 		return fail("checks-invalid")
-	}
-	if proposal.Application != nil && len(proposal.Gaps) != 0 {
-		return fail("environment-unsupported")
 	}
 	if !r.state.Checks.empty() {
 		var previous contract.Checks
@@ -376,19 +351,14 @@ func (s *Coordinator) freezeChecks(ctx context.Context, r *run, proposal remedia
 			return fail("validation-invalid")
 		}
 	}
-	var files []pv.FrozenFile
-	if proposal.Application != nil {
-		files, err = remediation.FreezeApplicationProposalFiles(proposal, policy)
-	} else {
-		files, err = remediation.FreezeProposalFiles(proposal)
-	}
+	files, err := remediation.FreezeProposalFiles(proposal)
 	if err != nil {
 		return fail("environment-unsupported")
 	}
 	checks := contract.Checks{
 		Scope: proposal.Scope, Gaps: proposal.Gaps, Requirements: proposal.Requirements,
 		BuildCommand: proposal.BuildCommand, BuildTimeoutSeconds: proposal.BuildTimeoutSeconds,
-		Files: files, Checks: proposal.Checks, Services: proposal.Services, Application: proposal.Application,
+		Files: files, Checks: proposal.Checks, Services: proposal.Services,
 	}
 	reference, err := s.putJSON(ctx, r, checks)
 	if err != nil {
@@ -411,6 +381,9 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 	if candidate {
 		key, action = fmt.Sprintf("compare-%d", r.state.ReviewRound), pv.VerifyPatch
 	}
+	if r.state.Authority.EvidenceScope != "" && r.state.Authority.EvidenceScope != contract.SourceHarness {
+		return fail(contract.ReasonEvidenceScopeUnsupported)
+	}
 	request := contract.ExecutionRequest{
 		ID: r.object.Name + "-" + key, Namespace: s.config.Namespace,
 		ParentTaskName: r.state.Parent.Name, ParentTaskUID: r.state.Parent.UID,
@@ -419,18 +392,9 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 			Repository:   r.state.Source.Repository.URL,
 			Commit:       r.state.Source.Commit,
 			Tree:         r.state.Source.Tree,
-			FullCheckout: r.state.Authority.EvidenceScope != contract.ApplicationRuntime,
+			FullCheckout: true,
 		},
 		Checks: checks, EvidenceScope: r.state.Authority.EvidenceScope,
-	}
-	if request.EvidenceScope == contract.ApplicationRuntime {
-		deadline := r.state.Deadline
-		request.Deadline = &deadline
-		backend, ok := s.config.Backend.(contract.ApplicationPlanningBackend)
-		if !ok {
-			return fail("environment-unsupported")
-		}
-		request.ApplicationPolicy = backend.ApplicationPolicy()
 	}
 	if candidate {
 		patch, err := s.readBlob(ctx, r, r.state.Candidate)
@@ -506,25 +470,12 @@ func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckP
 	}
 	for _, check := range previous.Checks {
 		if !slices.ContainsFunc(revised.Checks, func(next pv.Check) bool {
-			if next.ID != check.ID || next.Kind != check.Kind {
-				return false
-			}
-			return previous.Application == nil || (check.Application != nil && next.Application != nil &&
-				jsonEqual(check.Application.Resources, next.Application.Resources) &&
-				jsonEqual(check.Application.Actions, next.Application.Actions))
+			return next.ID == check.ID && next.Kind == check.Kind
 		}) {
 			return false
 		}
 	}
-	if previous.Application != nil {
-		for _, next := range revised.Checks {
-			if !slices.ContainsFunc(previous.Checks, func(check pv.Check) bool { return check.ID == next.ID }) &&
-				(next.Application == nil || len(next.Application.Resources) != 0 || len(next.Application.Actions) != 0) {
-				return false
-			}
-		}
-	}
-	return jsonEqual(previous.Application, revised.Application)
+	return true
 }
 
 func (s *Coordinator) assessReproduction(ctx context.Context, r *run, report intake.Report) error {
@@ -872,9 +823,6 @@ func declaredChangesFromPatch(patch string) []pv.DeclaredChange {
 }
 
 func validateSuppliedChecks(checks contract.Checks) error {
-	if checks.Application != nil {
-		return contract.ErrInvalid
-	}
 	proposal := remediation.CheckProposal{
 		Scope:               checks.Scope,
 		Gaps:                checks.Gaps,

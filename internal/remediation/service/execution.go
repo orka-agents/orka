@@ -308,14 +308,8 @@ func checkRecord(request contract.ExecutionRequest, record *pv.Record) error {
 	return nil
 }
 
-func validRecordScope(request contract.ExecutionRequest, manifest *pv.Manifest) bool {
-	if request.EvidenceScope == contract.ApplicationRuntime {
-		return request.Deadline != nil && !request.Deadline.IsZero() &&
-			request.Checks.Application != nil && manifest.Application != nil &&
-			manifest.Environment.Profile == pv.ApplicationRuntimeProfile
-	}
-	return request.Checks.Application == nil && manifest.Application == nil &&
-		request.ApplicationPolicy == nil && manifest.ApplicationPolicy == nil
+func validRecordScope(request contract.ExecutionRequest, _ *pv.Manifest) bool {
+	return request.EvidenceScope == "" || request.EvidenceScope == contract.SourceHarness
 }
 
 func manifestMatchesRequest(manifest *pv.Manifest, request contract.ExecutionRequest) bool {
@@ -325,8 +319,6 @@ func manifestMatchesRequest(manifest *pv.Manifest, request contract.ExecutionReq
 		slices.Equal(manifest.Sources.Paths, request.Source.Paths) &&
 		jsonEqual(manifest.Scope, request.Checks.Scope) && jsonEqual(manifest.Gaps, request.Checks.Gaps) &&
 		jsonEqual(manifest.Checks, request.Checks.Checks) && jsonEqual(manifest.Files, request.Checks.Files) &&
-		jsonEqual(manifest.Application, request.Checks.Application) &&
-		jsonEqual(manifest.ApplicationPolicy, request.ApplicationPolicy) &&
 		jsonEqual(manifest.Environment.Requirements, request.Checks.Requirements) &&
 		jsonEqual(manifest.Environment.Services, request.Checks.Services) &&
 		slices.Equal(manifest.Environment.BuildCommand, request.Checks.BuildCommand) &&

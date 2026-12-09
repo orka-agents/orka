@@ -21,10 +21,6 @@ func indexObservations(manifest Manifest, binding Binding, observations []Observ
 		index.reason = err.Error()
 		return index
 	}
-	if err := validateApplicationObservationSet(manifest, observations); err != nil {
-		index.reason = err.Error()
-		return index
-	}
 	for _, observation := range observations {
 		key := observation.Side + ":" + observation.CheckID
 		if err := ValidateObservation(manifest, binding, observation); err != nil {

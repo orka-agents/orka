@@ -20,7 +20,7 @@ import (
 )
 
 func PrepareWorkerSource(ctx context.Context, input PreparationInput, root, launcher string) (*PreparationReport, error) {
-	if input.Manifest.Application != nil || launcher != "/worker" || root != "/workspace" {
+	if launcher != "/worker" || root != "/workspace" {
 		return nil, PreparationFailure(PreparationInputDecode, ErrEvidence)
 	}
 	return prepareWorkerSourceWithLauncher(ctx, input, root, []string{launcher, "--validation-git"})

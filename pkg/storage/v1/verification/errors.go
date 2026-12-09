@@ -9,4 +9,5 @@ var (
 	ErrClosed      = errors.New("verification run is closed")
 	ErrIntegrity   = errors.New("verification evidence integrity failure")
 	ErrLimit       = errors.New("verification storage limit exceeded")
+	ErrEvidence    = errors.New("verification evidence is invalid")
 )

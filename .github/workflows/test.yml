@@ -74,7 +74,6 @@ jobs:
       - name: Build isolated remediation worker images
         run: |
           docker build --platform linux/amd64 -f workers/validation/Dockerfile -t orka-validation-helper:ci .
-          docker build --platform linux/amd64 -f workers/application/Dockerfile -t orka-application-worker:ci .
 
       - name: Exercise real supervisor, guard, listener, and cleanup
         run: make test-remediation-worker

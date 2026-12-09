@@ -82,12 +82,6 @@ func MissingRequirements(environment Environment) []string {
 	var missing []string
 	for _, requirement := range environment.Requirements {
 		available := requirement.Kind == "process"
-		if environment.Profile == ApplicationRuntimeProfile && environment.Dependencies[ApplicationPolicyKey] == ApplicationPolicyVersion {
-			available = available ||
-				(requirement.Kind == "cluster" && requirement.Name == "disposable-target") ||
-				(requirement.Kind == "controller" && requirement.Name == "application") ||
-				(requirement.Kind == "test-identity" && requirement.Name == "application")
-		}
 		if requirement.Kind == LocalServices && environment.Profile == LocalServices {
 			for _, service := range environment.Services {
 				available = available || service.ID == requirement.Name

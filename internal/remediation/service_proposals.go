@@ -78,37 +78,6 @@ func validReviewText(summary string, limitations []string) bool {
 }
 
 func FreezeProposalFiles(proposal CheckProposal) ([]pv.FrozenFile, error) {
-	return freezeProposalFiles(proposal, nil)
-}
-
-func FreezeApplicationProposalFiles(proposal CheckProposal, policy *pv.ApplicationPolicy) ([]pv.FrozenFile, error) {
-	if proposal.Application == nil {
-		return nil, errors.New("application-runtime proposals require an application plan")
-	}
-	return freezeProposalFiles(proposal, policy)
-}
-
-func freezeProposalFiles(proposal CheckProposal, policy *pv.ApplicationPolicy) ([]pv.FrozenFile, error) {
-	if proposal.Application != nil {
-		if len(proposal.Files) != 0 || len(proposal.Services) != 0 || len(proposal.Requirements) != 0 {
-			return nil, errors.New("application checks cannot carry executable files or ambient services")
-		}
-		if err := pv.ValidateApplicationPlanWithPolicy(*proposal.Application, policy); err != nil {
-			return nil, err
-		}
-		reproduction, normal := false, false
-		for _, check := range proposal.Checks {
-			if err := pv.ValidateApplicationCheckWithPolicy(check, policy); err != nil {
-				return nil, err
-			}
-			reproduction = reproduction || check.Kind == pv.Reproduction
-			normal = normal || check.Kind == pv.Normal
-		}
-		if !reproduction || !normal {
-			return nil, errors.New("application reproduction and normal behavior checks are both required")
-		}
-		return nil, nil
-	}
 	if err := validateFrozenSourceProposalChecks(proposal); err != nil {
 		return nil, err
 	}
@@ -128,7 +97,7 @@ func freezeProposalFiles(proposal CheckProposal, policy *pv.ApplicationPolicy) (
 }
 
 func validateCommandProposalCheck(check pv.Check) error {
-	if check.Application != nil || len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
+	if len(check.Lifecycle) != 0 || len(check.Command) == 0 || len(check.Command) > 128 ||
 		check.TimeoutSeconds < 1 || check.TimeoutSeconds > 300 ||
 		check.Healthy.ExitCode < 0 || check.Healthy.ExitCode > 124 ||
 		check.Failure.ExitCode < 0 || check.Failure.ExitCode > 124 ||
