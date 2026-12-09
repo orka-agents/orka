@@ -429,6 +429,17 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "FindingDuplicate",
+		goType:  reflect.TypeFor[storagev1.FindingDuplicate](),
+		newWire: func() proto.Message { return &storagepb.FindingDuplicate{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireFindingDuplicate(value.(storagev1.FindingDuplicate))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFindingDuplicate(message.(*storagepb.FindingDuplicate), exact)
+		},
+	},
+	{
 		name:    "FindingEvidenceRef",
 		goType:  reflect.TypeFor[storagev1.FindingEvidenceRef](),
 		newWire: func() proto.Message { return &storagepb.FindingEvidenceRef{} },
@@ -446,6 +457,15 @@ var recordCodecs = []recordCodec{
 		toWire:  func(value any) (proto.Message, error) { return toWireFindingFilter(value.(storagev1.FindingFilter)) },
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireFindingFilter(message.(*storagepb.FindingFilter), exact)
+		},
+	},
+	{
+		name:    "FindingKey",
+		goType:  reflect.TypeFor[storagev1.FindingKey](),
+		newWire: func() proto.Message { return &storagepb.FindingKey{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireFindingKey(value.(storagev1.FindingKey)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireFindingKey(message.(*storagepb.FindingKey), exact)
 		},
 	},
 	{
@@ -1081,6 +1101,26 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ReviewSliceKey",
+		goType:  reflect.TypeFor[storagev1.ReviewSliceKey](),
+		newWire: func() proto.Message { return &storagepb.ReviewSliceKey{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireReviewSliceKey(value.(storagev1.ReviewSliceKey)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSliceKey(message.(*storagepb.ReviewSliceKey), exact)
+		},
+	},
+	{
+		name:    "ReviewSliceStatusUpdate",
+		goType:  reflect.TypeFor[storagev1.ReviewSliceStatusUpdate](),
+		newWire: func() proto.Message { return &storagepb.ReviewSliceStatusUpdate{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewSliceStatusUpdate(value.(storagev1.ReviewSliceStatusUpdate))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSliceStatusUpdate(message.(*storagepb.ReviewSliceStatusUpdate), exact)
+		},
+	},
+	{
 		name:    "ReviewSliceTest",
 		goType:  reflect.TypeFor[storagev1.ReviewSliceTest](),
 		newWire: func() proto.Message { return &storagepb.ReviewSliceTest{} },
@@ -1114,12 +1154,54 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ScanIngestionPreview",
+		goType:  reflect.TypeFor[storagev1.ScanIngestionPreview](),
+		newWire: func() proto.Message { return &storagepb.ScanIngestionPreview{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanIngestionPreview(value.(storagev1.ScanIngestionPreview))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanIngestionPreview(message.(*storagepb.ScanIngestionPreview), exact)
+		},
+	},
+	{
+		name:    "ScanIngestionReadResult",
+		goType:  reflect.TypeFor[storagev1.ScanIngestionReadResult](),
+		newWire: func() proto.Message { return &storagepb.ScanIngestionReadResult{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanIngestionReadResult(value.(storagev1.ScanIngestionReadResult))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanIngestionReadResult(message.(*storagepb.ScanIngestionReadResult), exact)
+		},
+	},
+	{
+		name:    "ScanIngestionStep",
+		goType:  reflect.TypeFor[storagev1.ScanIngestionStep](),
+		newWire: func() proto.Message { return &storagepb.ScanIngestionStep{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanIngestionStep(value.(storagev1.ScanIngestionStep))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanIngestionStep(message.(*storagepb.ScanIngestionStep), exact)
+		},
+	},
+	{
 		name:    "ScanRun",
 		goType:  reflect.TypeFor[storagev1.ScanRun](),
 		newWire: func() proto.Message { return &storagepb.ScanRun{} },
 		toWire:  func(value any) (proto.Message, error) { return toWireScanRun(value.(storagev1.ScanRun)) },
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireScanRun(message.(*storagepb.ScanRun), exact)
+		},
+	},
+	{
+		name:    "ScanRunKey",
+		goType:  reflect.TypeFor[storagev1.ScanRunKey](),
+		newWire: func() proto.Message { return &storagepb.ScanRunKey{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireScanRunKey(value.(storagev1.ScanRunKey)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanRunKey(message.(*storagepb.ScanRunKey), exact)
 		},
 	},
 	{
@@ -1142,6 +1224,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireScanTaskIngestion(message.(*storagepb.ScanTaskIngestion), exact)
+		},
+	},
+	{
+		name:    "ScanTaskIngestionCommit",
+		goType:  reflect.TypeFor[storagev1.ScanTaskIngestionCommit](),
+		newWire: func() proto.Message { return &storagepb.ScanTaskIngestionCommit{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanTaskIngestionCommit(value.(storagev1.ScanTaskIngestionCommit))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanTaskIngestionCommit(message.(*storagepb.ScanTaskIngestionCommit), exact)
 		},
 	},
 	{
@@ -1414,6 +1507,15 @@ var recordCodecs = []recordCodec{
 		toWire:  func(value any) (proto.Message, error) { return toWireThreatModel(value.(storagev1.ThreatModel)) },
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireThreatModel(message.(*storagepb.ThreatModel), exact)
+		},
+	},
+	{
+		name:    "ThreatModelKey",
+		goType:  reflect.TypeFor[storagev1.ThreatModelKey](),
+		newWire: func() proto.Message { return &storagepb.ThreatModelKey{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireThreatModelKey(value.(storagev1.ThreatModelKey)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireThreatModelKey(message.(*storagepb.ThreatModelKey), exact)
 		},
 	},
 	{

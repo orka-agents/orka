@@ -1476,6 +1476,28 @@ func fromWireFindingCounts(in *storagepb.FindingCounts, exact bool) (storagev1.F
 	return out, err
 }
 
+func toWireFindingDuplicate(in storagev1.FindingDuplicate) (*storagepb.FindingDuplicate, error) {
+	out := &storagepb.FindingDuplicate{}
+	var err error
+	out.Namespace = in.Namespace
+	out.Id = in.ID
+	out.CanonicalId = in.CanonicalID
+	return out, err
+}
+
+func fromWireFindingDuplicate(in *storagepb.FindingDuplicate, exact bool) (storagev1.FindingDuplicate, error) {
+	var out storagev1.FindingDuplicate
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.ID = in.Id
+	out.CanonicalID = in.CanonicalId
+	return out, err
+}
+
 func toWireFindingEvidenceRef(in storagev1.FindingEvidenceRef) (*storagepb.FindingEvidenceRef, error) {
 	out := &storagepb.FindingEvidenceRef{}
 	var err error
@@ -1557,6 +1579,26 @@ func fromWireFindingFilter(in *storagepb.FindingFilter, exact bool) (storagev1.F
 		return out, err
 	}
 	out.Cursor = in.Cursor
+	return out, err
+}
+
+func toWireFindingKey(in storagev1.FindingKey) (*storagepb.FindingKey, error) {
+	out := &storagepb.FindingKey{}
+	var err error
+	out.Namespace = in.Namespace
+	out.Id = in.ID
+	return out, err
+}
+
+func fromWireFindingKey(in *storagepb.FindingKey, exact bool) (storagev1.FindingKey, error) {
+	var out storagev1.FindingKey
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.ID = in.Id
 	return out, err
 }
 
@@ -4566,6 +4608,54 @@ func fromWireReviewSliceFilter(in *storagepb.ReviewSliceFilter, exact bool) (sto
 	return out, err
 }
 
+func toWireReviewSliceKey(in storagev1.ReviewSliceKey) (*storagepb.ReviewSliceKey, error) {
+	out := &storagepb.ReviewSliceKey{}
+	var err error
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	out.Id = in.ID
+	return out, err
+}
+
+func fromWireReviewSliceKey(in *storagepb.ReviewSliceKey, exact bool) (storagev1.ReviewSliceKey, error) {
+	var out storagev1.ReviewSliceKey
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	out.ID = in.Id
+	return out, err
+}
+
+func toWireReviewSliceStatusUpdate(in storagev1.ReviewSliceStatusUpdate) (*storagepb.ReviewSliceStatusUpdate, error) {
+	out := &storagepb.ReviewSliceStatusUpdate{}
+	var err error
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	out.Id = in.ID
+	out.LastScanRunId = in.LastScanRunID
+	out.Status = in.Status
+	return out, err
+}
+
+func fromWireReviewSliceStatusUpdate(in *storagepb.ReviewSliceStatusUpdate, exact bool) (storagev1.ReviewSliceStatusUpdate, error) {
+	var out storagev1.ReviewSliceStatusUpdate
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	out.ID = in.Id
+	out.LastScanRunID = in.LastScanRunId
+	out.Status = in.Status
+	return out, err
+}
+
 func toWireReviewSliceTest(in storagev1.ReviewSliceTest) (*storagepb.ReviewSliceTest, error) {
 	out := &storagepb.ReviewSliceTest{}
 	var err error
@@ -4638,6 +4728,306 @@ func fromWireSaveSealedNativeSessionRequest(in *storagepb.SaveSealedNativeSessio
 		return out, err
 	}
 	out.RequestDigest = in.RequestDigest
+	return out, err
+}
+
+func toWireScanIngestionPreview(in storagev1.ScanIngestionPreview) (*storagepb.ScanIngestionPreview, error) {
+	out := &storagepb.ScanIngestionPreview{}
+	var err error
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	if out.At, err = timeToWire(in.At, "ScanIngestionPreview.At"); err != nil {
+		return nil, err
+	}
+	for _, e85 := range in.Steps {
+		w86, err := toWireScanIngestionStep(e85)
+		if err != nil {
+			return nil, err
+		}
+		out.Steps = append(out.Steps, w86)
+	}
+	return out, err
+}
+
+func fromWireScanIngestionPreview(in *storagepb.ScanIngestionPreview, exact bool) (storagev1.ScanIngestionPreview, error) {
+	var out storagev1.ScanIngestionPreview
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	if out.At, err = timeFromWire(in.At, "ScanIngestionPreview.At"); err != nil {
+		return out, err
+	}
+	if len(in.Steps) > 0 {
+		out.Steps = make([]storagev1.ScanIngestionStep, 0, len(in.Steps))
+	}
+	for _, e87 := range in.Steps {
+		g88, err := fromWireScanIngestionStep(e87, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Steps = append(out.Steps, g88)
+	}
+	return out, err
+}
+
+func toWireScanIngestionReadResult(in storagev1.ScanIngestionReadResult) (*storagepb.ScanIngestionReadResult, error) {
+	out := &storagepb.ScanIngestionReadResult{}
+	var err error
+	out.NotFound = in.NotFound
+	if in.ScanRun != nil {
+		if out.ScanRun, err = toWireScanRun(*in.ScanRun); err != nil {
+			return nil, err
+		}
+	}
+	if in.ReviewSlice != nil {
+		if out.ReviewSlice, err = toWireReviewSlice(*in.ReviewSlice); err != nil {
+			return nil, err
+		}
+	}
+	if in.ThreatModel != nil {
+		if out.ThreatModel, err = toWireThreatModel(*in.ThreatModel); err != nil {
+			return nil, err
+		}
+	}
+	if in.Finding != nil {
+		if out.Finding, err = toWireFinding(*in.Finding); err != nil {
+			return nil, err
+		}
+	}
+	for _, e89 := range in.Findings {
+		w90, err := toWireFinding(e89)
+		if err != nil {
+			return nil, err
+		}
+		out.Findings = append(out.Findings, w90)
+	}
+	out.NextCursor = in.NextCursor
+	return out, err
+}
+
+func fromWireScanIngestionReadResult(in *storagepb.ScanIngestionReadResult, exact bool) (storagev1.ScanIngestionReadResult, error) {
+	var out storagev1.ScanIngestionReadResult
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.NotFound = in.NotFound
+	if in.ScanRun != nil {
+		var v91 storagev1.ScanRun
+		if v91, err = fromWireScanRun(in.ScanRun, exact); err != nil {
+			return out, err
+		}
+		out.ScanRun = &v91
+	}
+	if in.ReviewSlice != nil {
+		var v92 storagev1.ReviewSlice
+		if v92, err = fromWireReviewSlice(in.ReviewSlice, exact); err != nil {
+			return out, err
+		}
+		out.ReviewSlice = &v92
+	}
+	if in.ThreatModel != nil {
+		var v93 storagev1.ThreatModel
+		if v93, err = fromWireThreatModel(in.ThreatModel, exact); err != nil {
+			return out, err
+		}
+		out.ThreatModel = &v93
+	}
+	if in.Finding != nil {
+		var v94 storagev1.Finding
+		if v94, err = fromWireFinding(in.Finding, exact); err != nil {
+			return out, err
+		}
+		out.Finding = &v94
+	}
+	if len(in.Findings) > 0 {
+		out.Findings = make([]storagev1.Finding, 0, len(in.Findings))
+	}
+	for _, e95 := range in.Findings {
+		g96, err := fromWireFinding(e95, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Findings = append(out.Findings, g96)
+	}
+	out.NextCursor = in.NextCursor
+	return out, err
+}
+
+func toWireScanIngestionStep(in storagev1.ScanIngestionStep) (*storagepb.ScanIngestionStep, error) {
+	out := &storagepb.ScanIngestionStep{}
+	var err error
+	if in.GetScanRun != nil {
+		if out.GetScanRun, err = toWireScanRunKey(*in.GetScanRun); err != nil {
+			return nil, err
+		}
+	}
+	if in.GetReviewSlice != nil {
+		if out.GetReviewSlice, err = toWireReviewSliceKey(*in.GetReviewSlice); err != nil {
+			return nil, err
+		}
+	}
+	if in.GetLatestThreatModel != nil {
+		if out.GetLatestThreatModel, err = toWireThreatModelKey(*in.GetLatestThreatModel); err != nil {
+			return nil, err
+		}
+	}
+	if in.GetFinding != nil {
+		if out.GetFinding, err = toWireFindingKey(*in.GetFinding); err != nil {
+			return nil, err
+		}
+	}
+	if in.ListFindings != nil {
+		if out.ListFindings, err = toWireFindingFilter(*in.ListFindings); err != nil {
+			return nil, err
+		}
+	}
+	if in.UpsertReviewSlice != nil {
+		if out.UpsertReviewSlice, err = toWireReviewSlice(*in.UpsertReviewSlice); err != nil {
+			return nil, err
+		}
+	}
+	if in.UpdateReviewSliceStatus != nil {
+		if out.UpdateReviewSliceStatus, err = toWireReviewSliceStatusUpdate(*in.UpdateReviewSliceStatus); err != nil {
+			return nil, err
+		}
+	}
+	if in.SaveThreatModel != nil {
+		if out.SaveThreatModel, err = toWireThreatModel(*in.SaveThreatModel); err != nil {
+			return nil, err
+		}
+	}
+	if in.UpsertFinding != nil {
+		if out.UpsertFinding, err = toWireFinding(*in.UpsertFinding); err != nil {
+			return nil, err
+		}
+	}
+	if in.UpsertObservedFinding != nil {
+		if out.UpsertObservedFinding, err = toWireFinding(*in.UpsertObservedFinding); err != nil {
+			return nil, err
+		}
+	}
+	if in.MarkFindingDuplicate != nil {
+		if out.MarkFindingDuplicate, err = toWireFindingDuplicate(*in.MarkFindingDuplicate); err != nil {
+			return nil, err
+		}
+	}
+	if in.CreateDroppedFinding != nil {
+		if out.CreateDroppedFinding, err = toWireDroppedFinding(*in.CreateDroppedFinding); err != nil {
+			return nil, err
+		}
+	}
+	if in.Expect != nil {
+		if out.Expect, err = toWireScanIngestionReadResult(*in.Expect); err != nil {
+			return nil, err
+		}
+	}
+	return out, err
+}
+
+func fromWireScanIngestionStep(in *storagepb.ScanIngestionStep, exact bool) (storagev1.ScanIngestionStep, error) {
+	var out storagev1.ScanIngestionStep
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	if in.GetScanRun != nil {
+		var v97 storagev1.ScanRunKey
+		if v97, err = fromWireScanRunKey(in.GetScanRun, exact); err != nil {
+			return out, err
+		}
+		out.GetScanRun = &v97
+	}
+	if in.GetReviewSlice != nil {
+		var v98 storagev1.ReviewSliceKey
+		if v98, err = fromWireReviewSliceKey(in.GetReviewSlice, exact); err != nil {
+			return out, err
+		}
+		out.GetReviewSlice = &v98
+	}
+	if in.GetLatestThreatModel != nil {
+		var v99 storagev1.ThreatModelKey
+		if v99, err = fromWireThreatModelKey(in.GetLatestThreatModel, exact); err != nil {
+			return out, err
+		}
+		out.GetLatestThreatModel = &v99
+	}
+	if in.GetFinding != nil {
+		var v100 storagev1.FindingKey
+		if v100, err = fromWireFindingKey(in.GetFinding, exact); err != nil {
+			return out, err
+		}
+		out.GetFinding = &v100
+	}
+	if in.ListFindings != nil {
+		var v101 storagev1.FindingFilter
+		if v101, err = fromWireFindingFilter(in.ListFindings, exact); err != nil {
+			return out, err
+		}
+		out.ListFindings = &v101
+	}
+	if in.UpsertReviewSlice != nil {
+		var v102 storagev1.ReviewSlice
+		if v102, err = fromWireReviewSlice(in.UpsertReviewSlice, exact); err != nil {
+			return out, err
+		}
+		out.UpsertReviewSlice = &v102
+	}
+	if in.UpdateReviewSliceStatus != nil {
+		var v103 storagev1.ReviewSliceStatusUpdate
+		if v103, err = fromWireReviewSliceStatusUpdate(in.UpdateReviewSliceStatus, exact); err != nil {
+			return out, err
+		}
+		out.UpdateReviewSliceStatus = &v103
+	}
+	if in.SaveThreatModel != nil {
+		var v104 storagev1.ThreatModel
+		if v104, err = fromWireThreatModel(in.SaveThreatModel, exact); err != nil {
+			return out, err
+		}
+		out.SaveThreatModel = &v104
+	}
+	if in.UpsertFinding != nil {
+		var v105 storagev1.Finding
+		if v105, err = fromWireFinding(in.UpsertFinding, exact); err != nil {
+			return out, err
+		}
+		out.UpsertFinding = &v105
+	}
+	if in.UpsertObservedFinding != nil {
+		var v106 storagev1.Finding
+		if v106, err = fromWireFinding(in.UpsertObservedFinding, exact); err != nil {
+			return out, err
+		}
+		out.UpsertObservedFinding = &v106
+	}
+	if in.MarkFindingDuplicate != nil {
+		var v107 storagev1.FindingDuplicate
+		if v107, err = fromWireFindingDuplicate(in.MarkFindingDuplicate, exact); err != nil {
+			return out, err
+		}
+		out.MarkFindingDuplicate = &v107
+	}
+	if in.CreateDroppedFinding != nil {
+		var v108 storagev1.DroppedFinding
+		if v108, err = fromWireDroppedFinding(in.CreateDroppedFinding, exact); err != nil {
+			return out, err
+		}
+		out.CreateDroppedFinding = &v108
+	}
+	if in.Expect != nil {
+		var v109 storagev1.ScanIngestionReadResult
+		if v109, err = fromWireScanIngestionReadResult(in.Expect, exact); err != nil {
+			return out, err
+		}
+		out.Expect = &v109
+	}
 	return out, err
 }
 
@@ -4727,6 +5117,26 @@ func fromWireScanRun(in *storagepb.ScanRun, exact bool) (storagev1.ScanRun, erro
 	return out, err
 }
 
+func toWireScanRunKey(in storagev1.ScanRunKey) (*storagepb.ScanRunKey, error) {
+	out := &storagepb.ScanRunKey{}
+	var err error
+	out.Namespace = in.Namespace
+	out.Id = in.ID
+	return out, err
+}
+
+func fromWireScanRunKey(in *storagepb.ScanRunKey, exact bool) (storagev1.ScanRunKey, error) {
+	var out storagev1.ScanRunKey
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.ID = in.Id
+	return out, err
+}
+
 func toWireScanTaskIdentity(in storagev1.ScanTaskIdentity) (*storagepb.ScanTaskIdentity, error) {
 	out := &storagepb.ScanTaskIdentity{}
 	var err error
@@ -4763,8 +5173,8 @@ func toWireScanTaskIngestion(in storagev1.ScanTaskIngestion) (*storagepb.ScanTas
 	if out.ScanTaskIdentity, err = toWireScanTaskIdentity(in.ScanTaskIdentity); err != nil {
 		return nil, err
 	}
-	for _, e85 := range in.FindingIDs {
-		out.FindingIds = append(out.FindingIds, string(e85))
+	for _, e110 := range in.FindingIDs {
+		out.FindingIds = append(out.FindingIds, string(e110))
 	}
 	out.DroppedFindingsJson = in.DroppedFindingsJSON
 	out.Completed = in.Completed
@@ -4787,13 +5197,70 @@ func fromWireScanTaskIngestion(in *storagepb.ScanTaskIngestion, exact bool) (sto
 	if len(in.FindingIds) > 0 {
 		out.FindingIDs = make([]string, 0, len(in.FindingIds))
 	}
-	for _, e86 := range in.FindingIds {
-		out.FindingIDs = append(out.FindingIDs, string(e86))
+	for _, e111 := range in.FindingIds {
+		out.FindingIDs = append(out.FindingIDs, string(e111))
 	}
 	out.DroppedFindingsJSON = in.DroppedFindingsJson
 	out.Completed = in.Completed
 	if out.IngestedAt, err = timeFromWire(in.IngestedAt, "ScanTaskIngestion.IngestedAt"); err != nil {
 		return out, err
+	}
+	return out, err
+}
+
+func toWireScanTaskIngestionCommit(in storagev1.ScanTaskIngestionCommit) (*storagepb.ScanTaskIngestionCommit, error) {
+	out := &storagepb.ScanTaskIngestionCommit{}
+	var err error
+	if out.Ingestion, err = toWireScanTaskIngestion(in.Ingestion); err != nil {
+		return nil, err
+	}
+	if out.ExpectedRun, err = toWireScanRun(in.ExpectedRun); err != nil {
+		return nil, err
+	}
+	if out.Run, err = toWireScanRun(in.Run); err != nil {
+		return nil, err
+	}
+	if out.At, err = timeToWire(in.At, "ScanTaskIngestionCommit.At"); err != nil {
+		return nil, err
+	}
+	for _, e112 := range in.Steps {
+		w113, err := toWireScanIngestionStep(e112)
+		if err != nil {
+			return nil, err
+		}
+		out.Steps = append(out.Steps, w113)
+	}
+	return out, err
+}
+
+func fromWireScanTaskIngestionCommit(in *storagepb.ScanTaskIngestionCommit, exact bool) (storagev1.ScanTaskIngestionCommit, error) {
+	var out storagev1.ScanTaskIngestionCommit
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	if out.Ingestion, err = fromWireScanTaskIngestion(in.Ingestion, exact); err != nil {
+		return out, err
+	}
+	if out.ExpectedRun, err = fromWireScanRun(in.ExpectedRun, exact); err != nil {
+		return out, err
+	}
+	if out.Run, err = fromWireScanRun(in.Run, exact); err != nil {
+		return out, err
+	}
+	if out.At, err = timeFromWire(in.At, "ScanTaskIngestionCommit.At"); err != nil {
+		return out, err
+	}
+	if len(in.Steps) > 0 {
+		out.Steps = make([]storagev1.ScanIngestionStep, 0, len(in.Steps))
+	}
+	for _, e114 := range in.Steps {
+		g115, err := fromWireScanIngestionStep(e114, exact)
+		if err != nil {
+			return out, err
+		}
+		out.Steps = append(out.Steps, g115)
 	}
 	return out, err
 }
@@ -4841,12 +5308,12 @@ func fromWireSealedAgentExecutionSnapshot(in *storagepb.SealedAgentExecutionSnap
 func toWireSealedAgentExecutionSnapshotPage(in storagev1.SealedAgentExecutionSnapshotPage) (*storagepb.SealedAgentExecutionSnapshotPage, error) {
 	out := &storagepb.SealedAgentExecutionSnapshotPage{}
 	var err error
-	for _, e87 := range in.Snapshots {
-		w88, err := toWireSealedAgentExecutionSnapshot(e87)
+	for _, e116 := range in.Snapshots {
+		w117, err := toWireSealedAgentExecutionSnapshot(e116)
 		if err != nil {
 			return nil, err
 		}
-		out.Snapshots = append(out.Snapshots, w88)
+		out.Snapshots = append(out.Snapshots, w117)
 	}
 	out.NextCursor = in.NextCursor
 	return out, err
@@ -4862,12 +5329,12 @@ func fromWireSealedAgentExecutionSnapshotPage(in *storagepb.SealedAgentExecution
 	if len(in.Snapshots) > 0 {
 		out.Snapshots = make([]storagev1.SealedAgentExecutionSnapshot, 0, len(in.Snapshots))
 	}
-	for _, e89 := range in.Snapshots {
-		g90, err := fromWireSealedAgentExecutionSnapshot(e89, exact)
+	for _, e118 := range in.Snapshots {
+		g119, err := fromWireSealedAgentExecutionSnapshot(e118, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Snapshots = append(out.Snapshots, g90)
+		out.Snapshots = append(out.Snapshots, g119)
 	}
 	out.NextCursor = in.NextCursor
 	return out, err
@@ -4956,12 +5423,12 @@ func fromWireSealedNativeSessionFinalization(in *storagepb.SealedNativeSessionFi
 func toWireSealedNativeSessionPage(in storagev1.SealedNativeSessionPage) (*storagepb.SealedNativeSessionPage, error) {
 	out := &storagepb.SealedNativeSessionPage{}
 	var err error
-	for _, e91 := range in.Sessions {
-		w92, err := toWireSealedNativeSession(e91)
+	for _, e120 := range in.Sessions {
+		w121, err := toWireSealedNativeSession(e120)
 		if err != nil {
 			return nil, err
 		}
-		out.Sessions = append(out.Sessions, w92)
+		out.Sessions = append(out.Sessions, w121)
 	}
 	out.NextCursor = in.NextCursor
 	return out, err
@@ -4977,12 +5444,12 @@ func fromWireSealedNativeSessionPage(in *storagepb.SealedNativeSessionPage, exac
 	if len(in.Sessions) > 0 {
 		out.Sessions = make([]storagev1.SealedNativeSession, 0, len(in.Sessions))
 	}
-	for _, e93 := range in.Sessions {
-		g94, err := fromWireSealedNativeSession(e93, exact)
+	for _, e122 := range in.Sessions {
+		g123, err := fromWireSealedNativeSession(e122, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Sessions = append(out.Sessions, g94)
+		out.Sessions = append(out.Sessions, g123)
 	}
 	out.NextCursor = in.NextCursor
 	return out, err
@@ -5053,11 +5520,11 @@ func fromWireSealedSessionTurnFinalization(in *storagepb.SealedSessionTurnFinali
 	out.SkipUserPromptAppend = in.SkipUserPromptAppend
 	out.PublicationID = in.PublicationId
 	if in.PublicationReceipt != nil {
-		var v95 storagev1.PublicationReceipt
-		if v95, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
+		var v124 storagev1.PublicationReceipt
+		if v124, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
 			return out, err
 		}
-		out.PublicationReceipt = &v95
+		out.PublicationReceipt = &v124
 	}
 	if out.Projection, err = fromWireOutboxProjection(in.Projection, exact); err != nil {
 		return out, err
@@ -5069,11 +5536,11 @@ func fromWireSealedSessionTurnFinalization(in *storagepb.SealedSessionTurnFinali
 	out.TerminalMessageID = in.TerminalMessageId
 	out.NativeSessionDigest = in.NativeSessionDigest
 	if in.NativeSession != nil {
-		var v96 storagev1.SealedNativeSessionFinalization
-		if v96, err = fromWireSealedNativeSessionFinalization(in.NativeSession, exact); err != nil {
+		var v125 storagev1.SealedNativeSessionFinalization
+		if v125, err = fromWireSealedNativeSessionFinalization(in.NativeSession, exact); err != nil {
 			return out, err
 		}
-		out.NativeSession = &v96
+		out.NativeSession = &v125
 	}
 	out.InputTokens = in.InputTokens
 	out.OutputTokens = in.OutputTokens
@@ -5175,12 +5642,12 @@ func toWireSessionCleanupIntent(in storagev1.SessionCleanupIntent) (*storagepb.S
 	}
 	out.LeaseName = in.LeaseName
 	out.LeaseObjectUid = in.LeaseObjectUID
-	for _, e97 := range in.BranchClaims {
-		w98, err := toWireSessionCleanupBranchClaim(e97)
+	for _, e126 := range in.BranchClaims {
+		w127, err := toWireSessionCleanupBranchClaim(e126)
 		if err != nil {
 			return nil, err
 		}
-		out.BranchClaims = append(out.BranchClaims, w98)
+		out.BranchClaims = append(out.BranchClaims, w127)
 	}
 	out.OperationId = in.OperationID
 	out.OperationDigest = in.OperationDigest
@@ -5212,23 +5679,23 @@ func fromWireSessionCleanupIntent(in *storagepb.SessionCleanupIntent, exact bool
 	out.ExpectedControlLastOperationID = in.ExpectedControlLastOperationId
 	out.ExpectedControlLastDigest = in.ExpectedControlLastDigest
 	if in.ExpectedVerifiedBaseline != nil {
-		var v99 storagev1.VerifiedBranchBaseline
-		if v99, err = fromWireVerifiedBranchBaseline(in.ExpectedVerifiedBaseline, exact); err != nil {
+		var v128 storagev1.VerifiedBranchBaseline
+		if v128, err = fromWireVerifiedBranchBaseline(in.ExpectedVerifiedBaseline, exact); err != nil {
 			return out, err
 		}
-		out.ExpectedVerifiedBaseline = &v99
+		out.ExpectedVerifiedBaseline = &v128
 	}
 	out.LeaseName = in.LeaseName
 	out.LeaseObjectUID = in.LeaseObjectUid
 	if len(in.BranchClaims) > 0 {
 		out.BranchClaims = make([]storagev1.SessionCleanupBranchClaim, 0, len(in.BranchClaims))
 	}
-	for _, e100 := range in.BranchClaims {
-		g101, err := fromWireSessionCleanupBranchClaim(e100, exact)
+	for _, e129 := range in.BranchClaims {
+		g130, err := fromWireSessionCleanupBranchClaim(e129, exact)
 		if err != nil {
 			return out, err
 		}
-		out.BranchClaims = append(out.BranchClaims, g101)
+		out.BranchClaims = append(out.BranchClaims, g130)
 	}
 	out.OperationID = in.OperationId
 	out.OperationDigest = in.OperationDigest
@@ -5236,11 +5703,11 @@ func fromWireSessionCleanupIntent(in *storagepb.SessionCleanupIntent, exact bool
 		return out, err
 	}
 	if in.Gateway != nil {
-		var v102 storagev1.GatewaySessionCleanupProof
-		if v102, err = fromWireGatewaySessionCleanupProof(in.Gateway, exact); err != nil {
+		var v131 storagev1.GatewaySessionCleanupProof
+		if v131, err = fromWireGatewaySessionCleanupProof(in.Gateway, exact); err != nil {
 			return out, err
 		}
-		out.Gateway = &v102
+		out.Gateway = &v131
 	}
 	return out, err
 }
@@ -5276,8 +5743,8 @@ func toWireSessionExecutionEventFilter(in storagev1.SessionExecutionEventFilter)
 	var err error
 	out.Namespace = in.Namespace
 	out.SessionName = in.SessionName
-	for _, e103 := range in.EventTypes {
-		out.EventTypes = append(out.EventTypes, string(e103))
+	for _, e132 := range in.EventTypes {
+		out.EventTypes = append(out.EventTypes, string(e132))
 	}
 	out.AfterSeq = in.AfterSeq
 	out.Limit = int64(in.Limit)
@@ -5296,8 +5763,8 @@ func fromWireSessionExecutionEventFilter(in *storagepb.SessionExecutionEventFilt
 	if len(in.EventTypes) > 0 {
 		out.EventTypes = make([]string, 0, len(in.EventTypes))
 	}
-	for _, e104 := range in.EventTypes {
-		out.EventTypes = append(out.EventTypes, string(e104))
+	for _, e133 := range in.EventTypes {
+		out.EventTypes = append(out.EventTypes, string(e133))
 	}
 	out.AfterSeq = in.AfterSeq
 	if out.Limit, err = intFromWire(in.Limit, "SessionExecutionEventFilter.Limit"); err != nil {
@@ -5524,12 +5991,12 @@ func toWireSessionRecord(in storagev1.SessionRecord) (*storagepb.SessionRecord, 
 	if out.UpdatedAt, err = timeToWire(in.UpdatedAt, "SessionRecord.UpdatedAt"); err != nil {
 		return nil, err
 	}
-	for _, e105 := range in.Messages {
-		w106, err := toWireSessionMessage(e105)
+	for _, e134 := range in.Messages {
+		w135, err := toWireSessionMessage(e134)
 		if err != nil {
 			return nil, err
 		}
-		out.Messages = append(out.Messages, w106)
+		out.Messages = append(out.Messages, w135)
 	}
 	return out, err
 }
@@ -5565,12 +6032,12 @@ func fromWireSessionRecord(in *storagepb.SessionRecord, exact bool) (storagev1.S
 	if len(in.Messages) > 0 {
 		out.Messages = make([]storagev1.SessionMessage, 0, len(in.Messages))
 	}
-	for _, e107 := range in.Messages {
-		g108, err := fromWireSessionMessage(e107, exact)
+	for _, e136 := range in.Messages {
+		g137, err := fromWireSessionMessage(e136, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Messages = append(out.Messages, g108)
+		out.Messages = append(out.Messages, g137)
 	}
 	return out, err
 }
@@ -5666,11 +6133,11 @@ func fromWireSessionTurn(in *storagepb.SessionTurn, exact bool) (storagev1.Sessi
 	out.NativeSessionDigest = in.NativeSessionDigest
 	out.PublicationID = in.PublicationId
 	if in.PublicationReceipt != nil {
-		var v109 storagev1.PublicationReceipt
-		if v109, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
+		var v138 storagev1.PublicationReceipt
+		if v138, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
 			return out, err
 		}
-		out.PublicationReceipt = &v109
+		out.PublicationReceipt = &v138
 	}
 	out.ProjectionID = in.ProjectionId
 	out.ProjectionKind = in.ProjectionKind
@@ -5752,11 +6219,11 @@ func fromWireSessionTurnCleanupReceipt(in *storagepb.SessionTurnCleanupReceipt, 
 	}
 	out.PublicationID = in.PublicationId
 	if in.PublicationReceipt != nil {
-		var v110 storagev1.PublicationReceipt
-		if v110, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
+		var v139 storagev1.PublicationReceipt
+		if v139, err = fromWirePublicationReceipt(in.PublicationReceipt, exact); err != nil {
 			return out, err
 		}
-		out.PublicationReceipt = &v110
+		out.PublicationReceipt = &v139
 	}
 	out.ProjectionID = in.ProjectionId
 	out.ProjectionKind = in.ProjectionKind
@@ -5807,11 +6274,11 @@ func fromWireSessionTurnFinalizationBasis(in *storagepb.SessionTurnFinalizationB
 	}
 	out.LastMessageID = in.LastMessageId
 	if in.NativeSession != nil {
-		var v111 storagev1.SealedNativeSession
-		if v111, err = fromWireSealedNativeSession(in.NativeSession, exact); err != nil {
+		var v140 storagev1.SealedNativeSession
+		if v140, err = fromWireSealedNativeSession(in.NativeSession, exact); err != nil {
 			return out, err
 		}
-		out.NativeSession = &v111
+		out.NativeSession = &v140
 	}
 	return out, err
 }
@@ -5876,12 +6343,12 @@ func toWireTaskDataFence(in storagev1.TaskDataFence) (*storagepb.TaskDataFence, 
 	out.Namespace = in.Namespace
 	out.TaskName = in.TaskName
 	out.Generation = in.Generation
-	for _, e112 := range in.Jobs {
-		w113, err := toWireTaskJobIdentity(e112)
+	for _, e141 := range in.Jobs {
+		w142, err := toWireTaskJobIdentity(e141)
 		if err != nil {
 			return nil, err
 		}
-		out.Jobs = append(out.Jobs, w113)
+		out.Jobs = append(out.Jobs, w142)
 	}
 	return out, err
 }
@@ -5899,12 +6366,12 @@ func fromWireTaskDataFence(in *storagepb.TaskDataFence, exact bool) (storagev1.T
 	if len(in.Jobs) > 0 {
 		out.Jobs = make([]storagev1.TaskJobIdentity, 0, len(in.Jobs))
 	}
-	for _, e114 := range in.Jobs {
-		g115, err := fromWireTaskJobIdentity(e114, exact)
+	for _, e143 := range in.Jobs {
+		g144, err := fromWireTaskJobIdentity(e143, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Jobs = append(out.Jobs, g115)
+		out.Jobs = append(out.Jobs, g144)
 	}
 	return out, err
 }
@@ -5971,25 +6438,45 @@ func fromWireThreatModel(in *storagepb.ThreatModel, exact bool) (storagev1.Threa
 	return out, err
 }
 
+func toWireThreatModelKey(in storagev1.ThreatModelKey) (*storagepb.ThreatModelKey, error) {
+	out := &storagepb.ThreatModelKey{}
+	var err error
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	return out, err
+}
+
+func fromWireThreatModelKey(in *storagepb.ThreatModelKey, exact bool) (storagev1.ThreatModelKey, error) {
+	var out storagev1.ThreatModelKey
+	if in == nil {
+		return out, nil
+	}
+	var err error
+	_ = exact
+	out.Namespace = in.Namespace
+	out.RepositoryScan = in.RepositoryScan
+	return out, err
+}
+
 func toWireTranscriptSearchFilter(in storagev1.TranscriptSearchFilter) (*storagepb.TranscriptSearchFilter, error) {
 	out := &storagepb.TranscriptSearchFilter{}
 	var err error
 	out.Namespace = in.Namespace
 	out.Query = in.Query
 	out.SessionName = in.SessionName
-	for _, e116 := range in.SessionNames {
-		out.SessionNames = append(out.SessionNames, string(e116))
+	for _, e145 := range in.SessionNames {
+		out.SessionNames = append(out.SessionNames, string(e145))
 	}
-	for _, e117 := range in.HistoryBounds {
-		w118, err := toWireTranscriptSearchHistoryBound(e117)
+	for _, e146 := range in.HistoryBounds {
+		w147, err := toWireTranscriptSearchHistoryBound(e146)
 		if err != nil {
 			return nil, err
 		}
-		out.HistoryBounds = append(out.HistoryBounds, w118)
+		out.HistoryBounds = append(out.HistoryBounds, w147)
 	}
 	out.ExcludeSessionName = in.ExcludeSessionName
-	for _, e119 := range in.Roles {
-		out.Roles = append(out.Roles, string(e119))
+	for _, e148 := range in.Roles {
+		out.Roles = append(out.Roles, string(e148))
 	}
 	out.Limit = int64(in.Limit)
 	out.MaxSnippetLength = int64(in.MaxSnippetLength)
@@ -6009,25 +6496,25 @@ func fromWireTranscriptSearchFilter(in *storagepb.TranscriptSearchFilter, exact 
 	if len(in.SessionNames) > 0 {
 		out.SessionNames = make([]string, 0, len(in.SessionNames))
 	}
-	for _, e120 := range in.SessionNames {
-		out.SessionNames = append(out.SessionNames, string(e120))
+	for _, e149 := range in.SessionNames {
+		out.SessionNames = append(out.SessionNames, string(e149))
 	}
 	if len(in.HistoryBounds) > 0 {
 		out.HistoryBounds = make([]storagev1.TranscriptSearchHistoryBound, 0, len(in.HistoryBounds))
 	}
-	for _, e121 := range in.HistoryBounds {
-		g122, err := fromWireTranscriptSearchHistoryBound(e121, exact)
+	for _, e150 := range in.HistoryBounds {
+		g151, err := fromWireTranscriptSearchHistoryBound(e150, exact)
 		if err != nil {
 			return out, err
 		}
-		out.HistoryBounds = append(out.HistoryBounds, g122)
+		out.HistoryBounds = append(out.HistoryBounds, g151)
 	}
 	out.ExcludeSessionName = in.ExcludeSessionName
 	if len(in.Roles) > 0 {
 		out.Roles = make([]string, 0, len(in.Roles))
 	}
-	for _, e123 := range in.Roles {
-		out.Roles = append(out.Roles, string(e123))
+	for _, e152 := range in.Roles {
+		out.Roles = append(out.Roles, string(e152))
 	}
 	if out.Limit, err = intFromWire(in.Limit, "TranscriptSearchFilter.Limit"); err != nil {
 		return out, err
@@ -6127,40 +6614,40 @@ func fromWireUpdateBindingKeyRequest(in *storagepb.UpdateBindingKeyRequest, exac
 func toWireUsageData(in storagev1.UsageData) (*storagepb.UsageData, error) {
 	out := &storagepb.UsageData{}
 	var err error
-	for _, e124 := range in.Works {
-		w125, err := toWireUsageWorkRequest(e124)
+	for _, e153 := range in.Works {
+		w154, err := toWireUsageWorkRequest(e153)
 		if err != nil {
 			return nil, err
 		}
-		out.Works = append(out.Works, w125)
+		out.Works = append(out.Works, w154)
 	}
-	for _, e126 := range in.Tasks {
-		w127, err := toWireUsageTask(e126)
+	for _, e155 := range in.Tasks {
+		w156, err := toWireUsageTask(e155)
 		if err != nil {
 			return nil, err
 		}
-		out.Tasks = append(out.Tasks, w127)
+		out.Tasks = append(out.Tasks, w156)
 	}
-	for _, e128 := range in.Observations {
-		w129, err := toWireUsageObservation(e128)
+	for _, e157 := range in.Observations {
+		w158, err := toWireUsageObservation(e157)
 		if err != nil {
 			return nil, err
 		}
-		out.Observations = append(out.Observations, w129)
+		out.Observations = append(out.Observations, w158)
 	}
-	for _, e130 := range in.Links {
-		w131, err := toWireUsagePRLink(e130)
+	for _, e159 := range in.Links {
+		w160, err := toWireUsagePRLink(e159)
 		if err != nil {
 			return nil, err
 		}
-		out.Links = append(out.Links, w131)
+		out.Links = append(out.Links, w160)
 	}
-	for _, e132 := range in.PullRequests {
-		w133, err := toWireUsagePullRequest(e132)
+	for _, e161 := range in.PullRequests {
+		w162, err := toWireUsagePullRequest(e161)
 		if err != nil {
 			return nil, err
 		}
-		out.PullRequests = append(out.PullRequests, w133)
+		out.PullRequests = append(out.PullRequests, w162)
 	}
 	if out.RetainedSince, err = nullableTimeToWire(in.RetainedSince, "UsageData.RetainedSince"); err != nil {
 		return nil, err
@@ -6180,52 +6667,52 @@ func fromWireUsageData(in *storagepb.UsageData, exact bool) (storagev1.UsageData
 	if len(in.Works) > 0 {
 		out.Works = make([]storagev1.UsageWorkRequest, 0, len(in.Works))
 	}
-	for _, e134 := range in.Works {
-		g135, err := fromWireUsageWorkRequest(e134, exact)
+	for _, e163 := range in.Works {
+		g164, err := fromWireUsageWorkRequest(e163, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Works = append(out.Works, g135)
+		out.Works = append(out.Works, g164)
 	}
 	if len(in.Tasks) > 0 {
 		out.Tasks = make([]storagev1.UsageTask, 0, len(in.Tasks))
 	}
-	for _, e136 := range in.Tasks {
-		g137, err := fromWireUsageTask(e136, exact)
+	for _, e165 := range in.Tasks {
+		g166, err := fromWireUsageTask(e165, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Tasks = append(out.Tasks, g137)
+		out.Tasks = append(out.Tasks, g166)
 	}
 	if len(in.Observations) > 0 {
 		out.Observations = make([]storagev1.UsageObservation, 0, len(in.Observations))
 	}
-	for _, e138 := range in.Observations {
-		g139, err := fromWireUsageObservation(e138, exact)
+	for _, e167 := range in.Observations {
+		g168, err := fromWireUsageObservation(e167, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Observations = append(out.Observations, g139)
+		out.Observations = append(out.Observations, g168)
 	}
 	if len(in.Links) > 0 {
 		out.Links = make([]storagev1.UsagePRLink, 0, len(in.Links))
 	}
-	for _, e140 := range in.Links {
-		g141, err := fromWireUsagePRLink(e140, exact)
+	for _, e169 := range in.Links {
+		g170, err := fromWireUsagePRLink(e169, exact)
 		if err != nil {
 			return out, err
 		}
-		out.Links = append(out.Links, g141)
+		out.Links = append(out.Links, g170)
 	}
 	if len(in.PullRequests) > 0 {
 		out.PullRequests = make([]storagev1.UsagePullRequest, 0, len(in.PullRequests))
 	}
-	for _, e142 := range in.PullRequests {
-		g143, err := fromWireUsagePullRequest(e142, exact)
+	for _, e171 := range in.PullRequests {
+		g172, err := fromWireUsagePullRequest(e171, exact)
 		if err != nil {
 			return out, err
 		}
-		out.PullRequests = append(out.PullRequests, g143)
+		out.PullRequests = append(out.PullRequests, g172)
 	}
 	if out.RetainedSince, err = nullableTimeFromWire(in.RetainedSince, "UsageData.RetainedSince"); err != nil {
 		return out, err
@@ -6238,8 +6725,8 @@ func fromWireUsageData(in *storagepb.UsageData, exact bool) (storagev1.UsageData
 func toWireUsageFilter(in storagev1.UsageFilter) (*storagepb.UsageFilter, error) {
 	out := &storagepb.UsageFilter{}
 	var err error
-	for _, e144 := range in.Namespaces {
-		out.Namespaces = append(out.Namespaces, string(e144))
+	for _, e173 := range in.Namespaces {
+		out.Namespaces = append(out.Namespaces, string(e173))
 	}
 	out.NamespaceUids = map[string]string(in.NamespaceUIDs)
 	out.WorkId = in.WorkID
@@ -6269,8 +6756,8 @@ func fromWireUsageFilter(in *storagepb.UsageFilter, exact bool) (storagev1.Usage
 	if len(in.Namespaces) > 0 {
 		out.Namespaces = make([]string, 0, len(in.Namespaces))
 	}
-	for _, e145 := range in.Namespaces {
-		out.Namespaces = append(out.Namespaces, string(e145))
+	for _, e174 := range in.Namespaces {
+		out.Namespaces = append(out.Namespaces, string(e174))
 	}
 	out.NamespaceUIDs = map[string]string(in.NamespaceUids)
 	out.WorkID = in.WorkId
@@ -6332,20 +6819,20 @@ func toWireUsageObservation(in storagev1.UsageObservation) (*storagepb.UsageObse
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v146 := int64(*in.InputTokens)
-		out.InputTokens = &v146
+		v175 := int64(*in.InputTokens)
+		out.InputTokens = &v175
 	}
 	if in.OutputTokens != nil {
-		v147 := int64(*in.OutputTokens)
-		out.OutputTokens = &v147
+		v176 := int64(*in.OutputTokens)
+		out.OutputTokens = &v176
 	}
 	if in.CachedInputTokens != nil {
-		v148 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v148
+		v177 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v177
 	}
 	if in.CacheWriteInputTokens != nil {
-		v149 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v149
+		v178 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v178
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
@@ -6375,20 +6862,20 @@ func fromWireUsageObservation(in *storagepb.UsageObservation, exact bool) (stora
 	out.Provider = in.Provider
 	out.Model = in.Model
 	if in.InputTokens != nil {
-		v150 := int64(*in.InputTokens)
-		out.InputTokens = &v150
+		v179 := int64(*in.InputTokens)
+		out.InputTokens = &v179
 	}
 	if in.OutputTokens != nil {
-		v151 := int64(*in.OutputTokens)
-		out.OutputTokens = &v151
+		v180 := int64(*in.OutputTokens)
+		out.OutputTokens = &v180
 	}
 	if in.CachedInputTokens != nil {
-		v152 := int64(*in.CachedInputTokens)
-		out.CachedInputTokens = &v152
+		v181 := int64(*in.CachedInputTokens)
+		out.CachedInputTokens = &v181
 	}
 	if in.CacheWriteInputTokens != nil {
-		v153 := int64(*in.CacheWriteInputTokens)
-		out.CacheWriteInputTokens = &v153
+		v182 := int64(*in.CacheWriteInputTokens)
+		out.CacheWriteInputTokens = &v182
 	}
 	out.Status = in.Status
 	out.Complete = in.Complete
@@ -6532,12 +7019,12 @@ func toWireUsageTask(in storagev1.UsageTask) (*storagepb.UsageTask, error) {
 	if out.StartedAt, err = timeToWire(in.StartedAt, "UsageTask.StartedAt"); err != nil {
 		return nil, err
 	}
-	for _, e154 := range in.PhaseHistory {
-		w155, err := toWireUsageTaskPhase(e154)
+	for _, e183 := range in.PhaseHistory {
+		w184, err := toWireUsageTaskPhase(e183)
 		if err != nil {
 			return nil, err
 		}
-		out.PhaseHistory = append(out.PhaseHistory, w155)
+		out.PhaseHistory = append(out.PhaseHistory, w184)
 	}
 	if out.PhaseObservedAt, err = timeToWire(in.PhaseObservedAt, "UsageTask.PhaseObservedAt"); err != nil {
 		return nil, err
@@ -6582,30 +7069,30 @@ func fromWireUsageTask(in *storagepb.UsageTask, exact bool) (storagev1.UsageTask
 	if len(in.PhaseHistory) > 0 {
 		out.PhaseHistory = make([]storagev1.UsageTaskPhase, 0, len(in.PhaseHistory))
 	}
-	for _, e156 := range in.PhaseHistory {
-		g157, err := fromWireUsageTaskPhase(e156, exact)
+	for _, e185 := range in.PhaseHistory {
+		g186, err := fromWireUsageTaskPhase(e185, exact)
 		if err != nil {
 			return out, err
 		}
-		out.PhaseHistory = append(out.PhaseHistory, g157)
+		out.PhaseHistory = append(out.PhaseHistory, g186)
 	}
 	if out.PhaseObservedAt, err = timeFromWire(in.PhaseObservedAt, "UsageTask.PhaseObservedAt"); err != nil {
 		return out, err
 	}
 	out.PhaseAttempt = in.PhaseAttempt
 	if in.GatewayOwner != nil {
-		var v158 storagev1.UsageGatewayOwner
-		if v158, err = fromWireUsageGatewayOwner(in.GatewayOwner, exact); err != nil {
+		var v187 storagev1.UsageGatewayOwner
+		if v187, err = fromWireUsageGatewayOwner(in.GatewayOwner, exact); err != nil {
 			return out, err
 		}
-		out.GatewayOwner = &v158
+		out.GatewayOwner = &v187
 	}
 	if in.Requester != nil {
-		var v159 storagev1.UsageRequester
-		if v159, err = fromWireUsageRequester(in.Requester, exact); err != nil {
+		var v188 storagev1.UsageRequester
+		if v188, err = fromWireUsageRequester(in.Requester, exact); err != nil {
 			return out, err
 		}
-		out.Requester = &v159
+		out.Requester = &v188
 	}
 	out.AHPTurn = in.AhpTurn
 	return out, err

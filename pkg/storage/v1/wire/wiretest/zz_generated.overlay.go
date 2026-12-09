@@ -164,6 +164,8 @@ var overlayMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"CommitScanTaskIngestion",
+	"PreviewScanTaskIngestion",
 	"BindPatchProposalPublicationEvidence",
 	"CreateDroppedFinding",
 	"CreatePatchProposal",
@@ -819,6 +821,14 @@ func (overlay stateOverlay) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (overlay stateOverlay) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	return overlay.client.SaveResult(ctx, namespace, taskName, data)
+}
+
+func (overlay stateOverlay) CommitScanTaskIngestion(ctx context.Context, commit storagev1.ScanTaskIngestionCommit) (bool, error) {
+	return overlay.client.CommitScanTaskIngestion(ctx, commit)
+}
+
+func (overlay stateOverlay) PreviewScanTaskIngestion(ctx context.Context, preview storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
+	return overlay.client.PreviewScanTaskIngestion(ctx, preview)
 }
 
 func (overlay stateOverlay) BindPatchProposalPublicationEvidence(ctx context.Context, proposal *storagev1.PatchProposal) error {
