@@ -269,77 +269,76 @@ func TestJSONDocumentRedactsByValue(t *testing.T) {
 
 func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 	body := "MIIEowIBAAKCAQEAcorrecthorsebatterystaple"
-	input := `{"kept":["first line","second line"],"lines":["prefix","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","suffix"],"count":[1,2]}`
-	got, ok := JSONDocument(input, SensitiveText)
-	if !ok || strings.Contains(got, body) {
-		t.Fatalf("JSONDocument() = %s, %t, want the split key redacted", got, ok)
+	cases := []struct {
+		name      string
+		input     string
+		want      string
+		forbidden []string
+	}{
+		{
+			name:      "array split PEM",
+			input:     `{"kept":["first line","second line"],"lines":["prefix","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","suffix"],"count":[1,2]}`,
+			want:      `{"kept":["first line","second line"],"lines":["prefix","[REDACTED]","[REDACTED]","[REDACTED]","suffix"],"count":[1,2]}`,
+			forbidden: []string{body},
+		},
+		{
+			name:      "object split PEM",
+			input:     `{"ok":"kept","begin":"-----BEGIN RSA PRIVATE KEY-----","body":"` + body + `","end":"-----END RSA PRIVATE KEY-----","after":"also kept"}`,
+			want:      `{"ok":"kept","begin":"[REDACTED]","body":"[REDACTED]","end":"[REDACTED]","after":"also kept"}`,
+			forbidden: []string{body},
+		},
+		{
+			name:      "complete + incomplete PEM",
+			input:     `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","between","-----BEGIN RSA PRIVATE KEY-----","second-private-body"]}`,
+			want:      `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","between","[REDACTED]","[REDACTED]"]}`,
+			forbidden: []string{body, "second-private-body"},
+		},
+		{
+			name:      "PEM + natural language",
+			input:     `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","unrelated","the token is ","violet-meadow-copper-kettle","tail"]}`,
+			want:      `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","unrelated","the token is ","[REDACTED]","tail"]}`,
+			forbidden: []string{body, "violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "PEM+prefix in one leaf, token in next",
+			input:     `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nthe token is ","violet-meadow-copper-kettle","tail"]}`,
+			want:      `{"lines":["kept","[REDACTED]","[REDACTED]","tail"]}`,
+			forbidden: []string{body, "violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "quoted assignment spanning PEM leaves",
+			input:     `{"lines":["kept","password = \"-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","violet-meadow-copper-kettle\"","tail"]}`,
+			want:      `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","[REDACTED]","tail"]}`,
+			forbidden: []string{body, "violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "multiline quoted command",
+			input:     `{"command":"export PASSWORD=\"first\nviolet-meadow-copper-kettle\n\""}`,
+			want:      `{"command":"export PASSWORD=\"[REDACTED]\""}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "escaped quote + punctuation",
+			input:     `{"command":"password = \"prefix\\\",violet-meadow-copper-kettle\""}`,
+			want:      `{"command":"password = \"[REDACTED]\""}`,
+			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
 	}
-	want := `{"kept":["first line","second line"],"lines":["prefix","[REDACTED]","[REDACTED]","[REDACTED]","suffix"],"count":[1,2]}`
-	if got != want {
-		t.Fatalf("JSONDocument() = %s, want %s", got, want)
-	}
-	objInput := `{"ok":"kept","begin":"-----BEGIN RSA PRIVATE KEY-----","body":"` + body + `","end":"-----END RSA PRIVATE KEY-----","after":"also kept"}`
-	objGot, objOK := JSONDocument(objInput, SensitiveText)
-	if !objOK || strings.Contains(objGot, body) {
-		t.Fatalf("JSONDocument(object split PEM) = %s, %t, want the split key redacted", objGot, objOK)
-	}
-	objWant := `{"ok":"kept","begin":"[REDACTED]","body":"[REDACTED]","end":"[REDACTED]","after":"also kept"}`
-	if objGot != objWant {
-		t.Fatalf("JSONDocument(object split PEM) = %s, want %s", objGot, objWant)
-	}
-	mixedInput := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","between","-----BEGIN RSA PRIVATE KEY-----","second-private-body"]}`
-	mixedGot, mixedOK := JSONDocument(mixedInput, SensitiveText)
-	if !mixedOK || strings.Contains(mixedGot, body) || strings.Contains(mixedGot, "second-private-body") {
-		t.Fatalf("JSONDocument(complete + incomplete PEM) = %s, %t, want both redacted", mixedGot, mixedOK)
-	}
-	mixedWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","between","[REDACTED]","[REDACTED]"]}`
-	if mixedGot != mixedWant {
-		t.Fatalf("JSONDocument(complete + incomplete PEM) = %s, want %s", mixedGot, mixedWant)
-	}
-	pemAndNatural := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","unrelated","the token is ","violet-meadow-copper-kettle","tail"]}`
-	pnGot, pnOK := JSONDocument(pemAndNatural, SensitiveText)
-	if !pnOK || strings.Contains(pnGot, body) || strings.Contains(pnGot, "violet-meadow-copper-kettle") {
-		t.Fatalf("JSONDocument(PEM + natural language) = %s, %t, want both secrets redacted", pnGot, pnOK)
-	}
-	pnWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","unrelated","the token is ","[REDACTED]","tail"]}`
-	if pnGot != pnWant {
-		t.Fatalf("JSONDocument(PEM + natural language) = %s, want %s", pnGot, pnWant)
-	}
-	pemInlineToken := `{"lines":["kept","-----BEGIN RSA PRIVATE KEY-----\n` + body + `\n-----END RSA PRIVATE KEY-----\nthe token is ","violet-meadow-copper-kettle","tail"]}`
-	pitGot, pitOK := JSONDocument(pemInlineToken, SensitiveText)
-	if !pitOK || strings.Contains(pitGot, body) || strings.Contains(pitGot, "violet-meadow-copper-kettle") {
-		t.Fatalf("JSONDocument(PEM+prefix in one leaf, token in next) = %s, %t, want both redacted", pitGot, pitOK)
-	}
-	pitWant := `{"lines":["kept","[REDACTED]","[REDACTED]","tail"]}`
-	if pitGot != pitWant {
-		t.Fatalf("JSONDocument(PEM+prefix in one leaf, token in next) = %s, want %s", pitGot, pitWant)
-	}
-	quotedOverPEM := `{"lines":["kept","password = \"-----BEGIN RSA PRIVATE KEY-----","` + body + `","-----END RSA PRIVATE KEY-----","violet-meadow-copper-kettle\"","tail"]}`
-	qopGot, qopOK := JSONDocument(quotedOverPEM, SensitiveText)
-	if !qopOK || strings.Contains(qopGot, body) || strings.Contains(qopGot, "violet-meadow-copper-kettle") {
-		t.Fatalf("JSONDocument(quoted assignment spanning PEM leaves) = %s, %t, want all secret leaves redacted", qopGot, qopOK)
-	}
-	qopWant := `{"lines":["kept","[REDACTED]","[REDACTED]","[REDACTED]","[REDACTED]","tail"]}`
-	if qopGot != qopWant {
-		t.Fatalf("JSONDocument(quoted assignment spanning PEM leaves) = %s, want %s", qopGot, qopWant)
-	}
-	multilineCmd := `{"command":"export PASSWORD=\"first\nviolet-meadow-copper-kettle\n\""}`
-	mcGot, mcOK := JSONDocument(multilineCmd, SensitiveText)
-	if !mcOK || strings.Contains(mcGot, "violet-meadow-copper-kettle") || !json.Valid([]byte(mcGot)) {
-		t.Fatalf("JSONDocument(multiline quoted command) = %s, %t, want valid JSON with secret redacted", mcGot, mcOK)
-	}
-	mcWant := `{"command":"export PASSWORD=\"[REDACTED]\""}`
-	if mcGot != mcWant {
-		t.Fatalf("JSONDocument(multiline quoted command) = %s, want %s", mcGot, mcWant)
-	}
-	punctCmd := `{"command":"password = \"prefix\\\",violet-meadow-copper-kettle\""}`
-	pcGot, pcOK := JSONDocument(punctCmd, SensitiveText)
-	if !pcOK || strings.Contains(pcGot, "violet-meadow-copper-kettle") || !json.Valid([]byte(pcGot)) {
-		t.Fatalf("JSONDocument(escaped quote + punctuation) = %s, %t, want valid JSON with secret redacted", pcGot, pcOK)
-	}
-	pcWant := `{"command":"password = \"[REDACTED]\""}`
-	if pcGot != pcWant {
-		t.Fatalf("JSONDocument(escaped quote + punctuation) = %s, want %s", pcGot, pcWant)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := JSONDocument(tc.input, SensitiveText)
+			if !ok || !json.Valid([]byte(got)) {
+				t.Fatalf("JSONDocument(%s) = %s, %t, want valid JSON", tc.name, got, ok)
+			}
+			for _, secret := range tc.forbidden {
+				if strings.Contains(got, secret) {
+					t.Fatalf("JSONDocument(%s) leaked %q in %s", tc.name, secret, got)
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("JSONDocument(%s) = %s, want %s", tc.name, got, tc.want)
+			}
+		})
 	}
 }
 
