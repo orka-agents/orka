@@ -833,10 +833,15 @@ func BuildThreatModelResultPrompt(scan *corev1alpha1.RepositoryScan, mode, baseC
 		PolicyDigest:   binding.PolicyDigest,
 		ThreatModel:    "# Threat Model\n\n...",
 	}
+	envelopeGuidance := "Use this exact envelope and identity values; replace only threatModel with the complete markdown document:\n"
+	if baseCommit == "" {
+		result.Investigations = []SecurityInvestigation{{Title: "...", Question: "...", Paths: []string{"dir/file"}}}
+		envelopeGuidance = "Use this exact envelope and identity values; replace threatModel with the complete markdown document and the investigations item with your own items. investigations is a key of this same object, next to threatModel, not a second object:\n"
+	}
 	resultJSON, _ := json.Marshal(result)
 	prompt.WriteString("\nTERMINAL RESULT CONTRACT:\n")
 	prompt.WriteString("Do not write artifacts. Return exactly one JSON object and no markdown fence, commentary, or tool transcript.\n")
-	prompt.WriteString("Use this exact envelope and identity values; replace only threatModel with the complete markdown document, and add investigations when requested above:\n")
+	prompt.WriteString(envelopeGuidance)
 	prompt.Write(resultJSON)
 	prompt.WriteString("\n")
 	if hasExistingThreatModel {
