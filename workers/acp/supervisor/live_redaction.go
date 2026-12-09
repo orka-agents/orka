@@ -181,6 +181,9 @@ func patternSafeCut(text string, limit int) int {
 }
 
 func patternFinal(prefix, rest string) bool {
+	if redact.HasOpenSensitiveAssignment(prefix) {
+		return false
+	}
 	redacted := executionevents.RedactExecutionEventText(prefix)
 	for _, probe := range redactionProbes {
 		if executionevents.RedactExecutionEventText(prefix+probe) != redacted+probe {

@@ -456,4 +456,13 @@ func TestJSONDocumentRedactsExactCredentialSplitAcrossLeaves(t *testing.T) {
 	if got != want {
 		t.Fatalf("JSONDocumentWithExactValues() = %s, want %s", got, want)
 	}
+	contained := `{"kind":"result","text":"Important finding before ` + credential + ` and remediation after."}`
+	containedGot, containedOK := JSONDocumentWithExactValues(contained, redactWithExact, []string{credential})
+	if !containedOK || strings.Contains(containedGot, credential) {
+		t.Fatalf("JSONDocumentWithExactValues(contained) = %s, %t, want credential redacted", containedGot, containedOK)
+	}
+	containedWant := `{"kind":"result","text":"Important finding before [REDACTED] and remediation after."}`
+	if containedGot != containedWant {
+		t.Fatalf("JSONDocumentWithExactValues(contained) = %s, want %s", containedGot, containedWant)
+	}
 }

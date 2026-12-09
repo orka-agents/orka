@@ -266,16 +266,34 @@ func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {
 					cursor += len(leaf)
 				}
 			}
-			if mask == nil {
-				mask = make(map[int]bool)
-			}
 			start := searchFrom + idx
 			end := start + len(secret)
-			markLeavesOverlappingSpan(offsets, start, end, mask)
+			if spansMultipleLeaves(offsets, start, end) {
+				if mask == nil {
+					mask = make(map[int]bool)
+				}
+				markLeavesOverlappingSpan(offsets, start, end, mask)
+			}
 			searchFrom = start + 1
 		}
 	}
 	return mask
+}
+
+func spansMultipleLeaves(offsets [][2]int, start, end int) bool {
+	hits := 0
+	for _, bounds := range offsets {
+		if bounds[0] >= end {
+			break
+		}
+		if bounds[1] > start {
+			hits++
+			if hits > 1 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string) error {

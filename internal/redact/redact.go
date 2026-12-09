@@ -83,6 +83,55 @@ func redactSensitiveAssignments(s string) string {
 	return out.String()
 }
 
+func HasOpenSensitiveAssignment(s string) bool {
+	pos := 0
+	for pos < len(s) {
+		loc := sensitiveAssignmentHeadRe.FindStringIndex(s[pos:])
+		if loc == nil {
+			return false
+		}
+		valStart := pos + loc[1]
+		rest := s[valStart:]
+		if hasOpenTemplateOrQuote(rest) {
+			return true
+		}
+		valLen := scanSensitiveAssignmentValue(rest)
+		if valLen == 0 {
+			pos = valStart
+			continue
+		}
+		pos = valStart + valLen
+	}
+	return false
+}
+
+func hasOpenTemplateOrQuote(rest string) bool {
+	if len(rest) == 0 || rest[0] != '`' {
+		return false
+	}
+	return backtickTemplateDepthOpen(rest)
+}
+
+func backtickTemplateDepthOpen(rest string) bool {
+	for i := 1; i < len(rest); i++ {
+		if rest[i] == '$' && i+1 < len(rest) && rest[i+1] == '{' && countPrecedingBackslashes(rest, i)%2 == 0 {
+			end := skipTemplateExpression(rest, i+2)
+			if end < 0 {
+				return true
+			}
+			i = end
+			continue
+		}
+		if rest[i] != '`' {
+			continue
+		}
+		if isLiteralQuoteClose(rest, i, '`') {
+			return false
+		}
+	}
+	return true
+}
+
 func scanSensitiveAssignmentValue(rest string) int {
 	if len(rest) == 0 {
 		return 0
