@@ -6496,6 +6496,9 @@ func (service *gatewayService) CreateGatewayDelivery(ctx context.Context, wireRe
 		}
 		a0 = &v172
 	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateGatewayDeliveryRequest.delivery is required")
+	}
 	if err := service.server.checkDigest(ctx, &methodCreateGatewayDelivery, a0); err != nil {
 		return nil, err
 	}
