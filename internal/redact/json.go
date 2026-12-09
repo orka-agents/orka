@@ -206,7 +206,7 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if len(value) == 0 {
 		return false
 	}
-	if value[0] == '{' {
+	if value[0] == '{' || value[0] == '[' {
 		switch normalized {
 		case "tokenusage", "tokenstats", "tokencounts", "tokenmetrics":
 			return true

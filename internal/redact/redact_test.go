@@ -190,10 +190,14 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`token=` + value + `\\"`:                                                  `token=[REDACTED]"`,
 		`client_secret=` + value + `\n`:                                           `client_secret=[REDACTED]`,
 		`password="correct horse battery`:                                         `password=[REDACTED]`,
+		`password="prefix\"private-tail`:                                          `password=[REDACTED]`,
 		`password='correct horse battery`:                                         `password=[REDACTED]`,
 		`PASSWORD=correct\ horse done`:                                            `PASSWORD=[REDACTED] done`,
 		`PASSWORD=correct\"horse done`:                                            `PASSWORD=[REDACTED] done`,
 		`PASSWORD=correct\'horse done`:                                            `PASSWORD=[REDACTED] done`,
+		`PASSWORD=prefix"secret suffix" done`:                                     `PASSWORD=[REDACTED] done`,
+		`PASSWORD=prefix'secret suffix' done`:                                     `PASSWORD=[REDACTED] done`,
+		`PASSWORD="prefix"'secret suffix'tail done`:                               `PASSWORD=[REDACTED] done`,
 	} {
 		got := SensitiveText(input)
 		if got != want {
@@ -484,9 +488,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "incomplete quoted assignment and escaped whitespace in JSON command",
-			input:     `{"open":"password=\"correct horse battery","escaped":"PASSWORD=correct\\ horse done"}`,
-			want:      `{"open":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done"}`,
-			forbidden: []string{"correct horse battery", "horse"},
+			input:     `{"open":"password=\"correct horse battery","openEsc":"password=\"prefix\\\"private-tail","escaped":"PASSWORD=correct\\ horse done","shell":"PASSWORD=prefix\"secret suffix\" done","tokenUsage":[5,7]}`,
+			want:      `{"open":"password=[REDACTED]","openEsc":"password=[REDACTED]","escaped":"PASSWORD=[REDACTED] done","shell":"PASSWORD=[REDACTED] done","tokenUsage":[5,7]}`,
+			forbidden: []string{"correct horse battery", "private-tail", "horse", "secret suffix"},
 		},
 	}
 	for _, tc := range cases {
