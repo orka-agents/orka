@@ -42,6 +42,7 @@ cat > "${fake_bin}/go" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "${FAKE_GO_LOG}"
+printf '%s\n' "${LC_ALL-unset}" > "${FAKE_GO_LOG}.locale"
 case "$1" in
   list)
     cat "${FAKE_GO_PACKAGES}"
@@ -200,6 +201,9 @@ if [[ "$(sort "${fixture_dir}/run-packages.txt")" != "$(cat "${fixture_dir}/expe
   fail 'package shards do not run every non-controller, non-E2E package exactly once'
 fi
 printf 'ok - shards run every fixture test and package exactly once\n'
+
+expect_success 'shards keep the caller locale for go test' env -u LC_ALL bash "${script}" 3 4
+[[ "$(cat "${FAKE_GO_LOG}.locale")" == unset ]] || fail "go test ran with LC_ALL=$(cat "${FAKE_GO_LOG}.locale")"
 
 expect_success 'shard listing' bash "${script}" --list 3 4
 grep -Fqx "${module}/internal/api" "${fixture_dir}/out.txt" || fail 'shard listing: expected the heaviest package on shard 3'

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-export LC_ALL=C
+
+awk() { LC_ALL=C command awk "$@"; }
+comm() { LC_ALL=C command comm "$@"; }
+sort() { LC_ALL=C command sort "$@"; }
+uniq() { LC_ALL=C command uniq "$@"; }
 
 module=github.com/orka-agents/orka
 controller_package="${module}/internal/controller"
@@ -190,7 +194,8 @@ verify_partition() {
   fi
   sort -u "${work_dir}/tests-matched.txt" > "${work_dir}/tests-matched-unique.txt"
   if ! cmp -s "${work_dir}/tests-matched-unique.txt" "${work_dir}/tests-all.txt"; then
-    comm -3 "${work_dir}/tests-all.txt" "${work_dir}/tests-matched-unique.txt" | head -n 5 >&2
+    comm -3 "${work_dir}/tests-all.txt" "${work_dir}/tests-matched-unique.txt" > "${work_dir}/tests-mismatched.txt"
+    head -n 5 "${work_dir}/tests-mismatched.txt" >&2
     die "controller patterns do not cover exactly the tests go test -list reports"
   fi
 

@@ -127,7 +127,7 @@ jobs:
         with:
           name: go-coverage-shard-${{ matrix.shard }}
           path: cover-shard-${{ matrix.shard }}.out
-          retention-days: 1
+          retention-days: 7
 
   test:
     name: Go Tests
