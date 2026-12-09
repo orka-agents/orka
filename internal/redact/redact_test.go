@@ -552,6 +552,12 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			want:      `{"head":"[REDACTED]","[REDACTED]":"[REDACTED]","footer":"[REDACTED]","after":"kept"}`,
 			forbidden: []string{body[:20], body[20:], "second-body", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
 		},
+		{
+			name:      "short PEM body key with non-empty value is masked",
+			input:     `{"-----BEGIN PRIVATE KEY-----":"x","YWJj":"y","-----END PRIVATE KEY-----":"","after":"kept"}`,
+			want:      `{"[REDACTED]":"[REDACTED]","[REDACTED] (2)":"[REDACTED]","[REDACTED] (3)":"","after":"kept"}`,
+			forbidden: []string{"YWJj", "BEGIN PRIVATE KEY", "END PRIVATE KEY"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -692,6 +698,12 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	longRedacted := SensitiveText(longLine)
 	if strings.Contains(longRedacted, `"a\"`) || !strings.Contains(longRedacted, `password = "[REDACTED]"`) {
 		t.Fatalf("SensitiveText(longLine) failed to redact repeated escaped quotes")
+	}
+	mixedLine := strings.Repeat(`password = "a\"; token=" * 1; password = 'a\'; token=' * 1; `, 3000)
+	mixedRedacted := SensitiveText(mixedLine)
+	if strings.Contains(mixedRedacted, `"a\"`) || strings.Contains(mixedRedacted, `'a\'`) ||
+		!strings.Contains(mixedRedacted, `password = "[REDACTED]"`) || !strings.Contains(mixedRedacted, `password = '[REDACTED]'`) {
+		t.Fatalf("SensitiveText(mixedLine) failed to redact alternating quote types")
 	}
 	manySegments := "PASSWORD=prefix" + strings.Repeat(`"a"`, 6000) + " done"
 	if got := SensitiveText(manySegments); got != "PASSWORD=[REDACTED] done" {

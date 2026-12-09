@@ -1016,6 +1016,7 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 		for tokenCursor < len(offsets) && offsets[tokenCursor][1] <= span[0] {
 			tokenCursor++
 		}
+		spanStartsAtKey := tokenCursor < len(offsets) && offsets[tokenCursor][0] < span[1] && tokens[tokenCursor].keyIdx >= 0
 		for i := tokenCursor; i < len(offsets); i++ {
 			if offsets[i][0] >= span[1] {
 				break
@@ -1028,7 +1029,7 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 						}
 						leafMask[tokens[i].leafIdx] = true
 					}
-				} else if tokens[i].keyIdx >= 0 && shouldMaskPEMObjectKey(tokens, i) {
+				} else if tokens[i].keyIdx >= 0 && shouldMaskPEMObjectKey(tokens, i, spanStartsAtKey) {
 					if keyMask == nil {
 						keyMask = make(map[int]bool)
 					}
@@ -1040,12 +1041,18 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 	return leafMask, keyMask
 }
 
-func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int) bool {
+func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int, spanStartsAtKey bool) bool {
 	key := tokens[idx].text
 	if strings.Contains(key, "PRIVATE KEY") {
 		return true
 	}
 	if idx+1 < len(tokens) && tokens[idx+1].leafIdx >= 0 && tokens[idx+1].text != "" {
+		if strings.Contains(tokens[idx+1].text, "-----END ") {
+			return false
+		}
+		if spanStartsAtKey {
+			return true
+		}
 		return looksLikePEMKeyLine(key)
 	}
 	return true
@@ -1053,18 +1060,33 @@ func shouldMaskPEMObjectKey(tokens []jsonStringToken, idx int) bool {
 
 func looksLikePEMKeyLine(text string) bool {
 	base64Chars := 0
+	hasUpper := false
+	hasNonLowerBase64 := false
 	for i := range len(text) {
 		c := text[i]
 		if c == '\r' || c == '\n' {
 			continue
 		}
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
+		if c >= 'a' && c <= 'z' {
 			base64Chars++
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			base64Chars++
+			hasUpper = true
+			continue
+		}
+		if (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' {
+			base64Chars++
+			hasNonLowerBase64 = true
 			continue
 		}
 		return false
 	}
-	return base64Chars >= 16
+	if base64Chars >= 16 {
+		return true
+	}
+	return base64Chars >= 4 && (hasUpper || hasNonLowerBase64)
 }
 
 func findPEMSpans(text string) [][2]int {

@@ -728,31 +728,39 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 	return i
 }
 
+type lineCloseQuoteCache struct {
+	ready     bool
+	lineStart int
+	lineEnd   int
+	parity    []uint8
+}
+
 type lineQuoteParity struct {
-	ready          bool
-	cursor         int
-	lineEnd        int
-	remDouble      int
-	remSingle      int
-	seenDouble     int
-	closeReady     bool
-	closeQuote     byte
-	closeLineStart int
-	closeLineEnd   int
-	closeParity    []uint8
+	ready       bool
+	cursor      int
+	lineEnd     int
+	remDouble   int
+	remSingle   int
+	seenDouble  int
+	closeDouble lineCloseQuoteCache
+	closeSingle lineCloseQuoteCache
 }
 
 func (p *lineQuoteParity) hasOddCloseQuotesOnLine(s string, pos int, quote byte) bool {
 	if pos >= len(s) {
 		return false
 	}
-	if !p.closeReady || p.closeQuote != quote || pos < p.closeLineStart || pos >= p.closeLineEnd {
-		p.initCloseQuotesOnLine(s, pos, quote)
+	cache := &p.closeSingle
+	if quote == '"' {
+		cache = &p.closeDouble
 	}
-	return (p.closeParity[pos-p.closeLineStart] & 1) == 1
+	if !cache.ready || pos < cache.lineStart || pos >= cache.lineEnd {
+		initCloseQuotesOnLine(cache, s, pos, quote)
+	}
+	return (cache.parity[pos-cache.lineStart] & 1) == 1
 }
 
-func (p *lineQuoteParity) initCloseQuotesOnLine(s string, pos int, quote byte) {
+func initCloseQuotesOnLine(cache *lineCloseQuoteCache, s string, pos int, quote byte) {
 	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
 	lineEnd := len(s)
 	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 {
@@ -785,11 +793,10 @@ func (p *lineQuoteParity) initCloseQuotesOnLine(s string, pos int, quote byte) {
 			}
 		}
 	}
-	p.closeReady = true
-	p.closeQuote = quote
-	p.closeLineStart = lineStart
-	p.closeLineEnd = lineEnd
-	p.closeParity = dp
+	cache.ready = true
+	cache.lineStart = lineStart
+	cache.lineEnd = lineEnd
+	cache.parity = dp
 }
 
 func stepCloseParityEven(s string, i, lineStart, lineEnd int, quote byte, lastDouble int, dp []uint8) uint8 {
