@@ -164,6 +164,23 @@ var overlayMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"CompleteScanRunCancellation",
+	"CompleteScanTaskIngestion",
+	"CreateScanRun",
+	"GetLatestThreatModel",
+	"GetReviewSlice",
+	"GetScanRun",
+	"GetScanTaskIngestion",
+	"ListActiveScanRuns",
+	"ListReviewSlices",
+	"ListScanRuns",
+	"ListScanRunsPendingCancellation",
+	"RequestScanRunCancellation",
+	"SaveThreatModel",
+	"SaveThreatModelIfVersion",
+	"UpdateReviewSliceStatus",
+	"UpdateScanRun",
+	"UpsertReviewSlice",
 	"AcquireChatTurn",
 	"AcquireLock",
 	"ActivateSessionTurnProjection",
@@ -788,6 +805,74 @@ func (overlay stateOverlay) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (overlay stateOverlay) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	return overlay.client.SaveResult(ctx, namespace, taskName, data)
+}
+
+func (overlay stateOverlay) CompleteScanRunCancellation(ctx context.Context, run *storagev1.ScanRun) error {
+	return overlay.client.CompleteScanRunCancellation(ctx, run)
+}
+
+func (overlay stateOverlay) CompleteScanTaskIngestion(ctx context.Context, task storagev1.ScanTaskIdentity) error {
+	return overlay.client.CompleteScanTaskIngestion(ctx, task)
+}
+
+func (overlay stateOverlay) CreateScanRun(ctx context.Context, run *storagev1.ScanRun) error {
+	return overlay.client.CreateScanRun(ctx, run)
+}
+
+func (overlay stateOverlay) GetLatestThreatModel(ctx context.Context, namespace string, repositoryScan string) (*storagev1.ThreatModel, error) {
+	return overlay.client.GetLatestThreatModel(ctx, namespace, repositoryScan)
+}
+
+func (overlay stateOverlay) GetReviewSlice(ctx context.Context, namespace string, repositoryScan string, id string) (*storagev1.ReviewSlice, error) {
+	return overlay.client.GetReviewSlice(ctx, namespace, repositoryScan, id)
+}
+
+func (overlay stateOverlay) GetScanRun(ctx context.Context, namespace string, id string) (*storagev1.ScanRun, error) {
+	return overlay.client.GetScanRun(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetScanTaskIngestion(ctx context.Context, task storagev1.ScanTaskIdentity) (*storagev1.ScanTaskIngestion, error) {
+	return overlay.client.GetScanTaskIngestion(ctx, task)
+}
+
+func (overlay stateOverlay) ListActiveScanRuns(ctx context.Context, namespace string, repositoryScan string) ([]storagev1.ScanRun, error) {
+	return overlay.client.ListActiveScanRuns(ctx, namespace, repositoryScan)
+}
+
+func (overlay stateOverlay) ListReviewSlices(ctx context.Context, filter storagev1.ReviewSliceFilter) ([]storagev1.ReviewSlice, string, error) {
+	return overlay.client.ListReviewSlices(ctx, filter)
+}
+
+func (overlay stateOverlay) ListScanRuns(ctx context.Context, namespace string, repositoryScan string, limit int, cursor string) ([]storagev1.ScanRun, string, error) {
+	return overlay.client.ListScanRuns(ctx, namespace, repositoryScan, limit, cursor)
+}
+
+func (overlay stateOverlay) ListScanRunsPendingCancellation(ctx context.Context, namespace string, repositoryScan string) ([]storagev1.ScanRun, error) {
+	return overlay.client.ListScanRunsPendingCancellation(ctx, namespace, repositoryScan)
+}
+
+func (overlay stateOverlay) RequestScanRunCancellation(ctx context.Context, run *storagev1.ScanRun, reason string) error {
+	return overlay.client.RequestScanRunCancellation(ctx, run, reason)
+}
+
+func (overlay stateOverlay) SaveThreatModel(ctx context.Context, model *storagev1.ThreatModel) error {
+	return overlay.client.SaveThreatModel(ctx, model)
+}
+
+func (overlay stateOverlay) SaveThreatModelIfVersion(ctx context.Context, model *storagev1.ThreatModel, expectedVersion int64) error {
+	return overlay.client.SaveThreatModelIfVersion(ctx, model, expectedVersion)
+}
+
+func (overlay stateOverlay) UpdateReviewSliceStatus(ctx context.Context, namespace string, repositoryScan string, id string, lastScanRunID string, status string) error {
+	return overlay.client.UpdateReviewSliceStatus(ctx, namespace, repositoryScan, id, lastScanRunID, status)
+}
+
+func (overlay stateOverlay) UpdateScanRun(ctx context.Context, run *storagev1.ScanRun) error {
+	return overlay.client.UpdateScanRun(ctx, run)
+}
+
+func (overlay stateOverlay) UpsertReviewSlice(ctx context.Context, slice *storagev1.ReviewSlice) error {
+	return overlay.client.UpsertReviewSlice(ctx, slice)
 }
 
 func (overlay stateOverlay) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
