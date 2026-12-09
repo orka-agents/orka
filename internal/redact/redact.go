@@ -156,7 +156,18 @@ func isShellSingleQuoteClose(rest string, idx int) bool {
 	if bs%2 == 0 {
 		return true
 	}
-	return isQuotedAssignmentBoundary(rest[idx+1:])
+	after := rest[idx+1:]
+	if isQuotedAssignmentBoundary(after) {
+		return true
+	}
+	if after[0] != ' ' && after[0] != '\t' {
+		return false
+	}
+	trimmed := strings.TrimLeft(after, " \t")
+	if loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
+		return true
+	}
+	return false
 }
 
 func isQuotedAssignmentBoundary(rest string) bool {

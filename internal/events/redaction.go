@@ -48,6 +48,13 @@ func RedactExecutionEventText(value string) string {
 	return redacted
 }
 
+func RedactExecutionEventResultText(value string) string {
+	if document, ok := redact.JSONDocument(value, RedactExecutionEventText); ok {
+		return document
+	}
+	return RedactExecutionEventText(value)
+}
+
 func stripExecutionEventURLQueries(value string) string {
 	value = executionEventAbsoluteURLRe.ReplaceAllStringFunc(value, stripExecutionEventURLQuery)
 	value = executionEventSchemeRelativeURLRe.ReplaceAllStringFunc(value, stripPrefixedExecutionEventURLQuery)

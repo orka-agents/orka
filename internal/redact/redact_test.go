@@ -189,9 +189,13 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 
 func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	value := "correct-horse-battery-staple"
-	got := SensitiveText(`--password="C:\keys\" --api-key="` + value + `"`)
-	if want := `--password="[REDACTED]" --api-key="[REDACTED]"`; got != want {
-		t.Fatalf("SensitiveText() = %q, want %q", got, want)
+	for input, want := range map[string]string{
+		`--password="C:\keys\" --api-key="` + value + `"`: `--password="[REDACTED]" --api-key="[REDACTED]"`,
+		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`: `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+	} {
+		if got := SensitiveText(input); got != want {
+			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
 

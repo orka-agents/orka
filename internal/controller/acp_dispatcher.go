@@ -7430,7 +7430,7 @@ func (p *acpLivePublisher) observe(event harnessv2.Event) {
 		completed := *event.Completed
 		completed.Result.Content = make([]harnessv2.ContentBlock, len(event.Completed.Result.Content))
 		for i, block := range event.Completed.Result.Content {
-			block.Text = events.RedactExecutionEventText(block.Text)
+			block.Text = events.RedactExecutionEventResultText(block.Text)
 			completed.Result.Content[i] = block
 		}
 		event.Completed = &completed

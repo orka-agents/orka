@@ -6287,6 +6287,38 @@ func TestACPLivePublisherPatternRedactsTheFinalAnswer(t *testing.T) {
 	}
 }
 
+func TestACPLivePublisherKeepsCompletedJSONResultValid(t *testing.T) {
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: "task-uid"}}
+	secret := "correct-horse-battery-staple"
+	input := `{"maxTokens":4096,"tokenUsage":{"input_tokens":5},"password":"` + secret + `"}`
+	completed := harnessv2.Event{Type: harnessv2.EventCompleted, Completed: &harnessv2.CompletedEvent{
+		Result: harnessv2.PromptResult{Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: input}}},
+	}}
+	broker := liveevents.NewBroker(0)
+	live := broker.Subscribe("default", "task")
+	livePublisher := acpLivePublisher{broker: broker, task: task}
+	livePublisher.observe(harnessv2.Event{Type: harnessv2.EventAccepted, Accepted: &harnessv2.AcceptedEvent{LiveUpdates: true}})
+	livePublisher.observe(completed)
+	live.Close()
+	var final *harnessv2.Event
+	for event := range live.C() {
+		if event.Runtime != nil && event.Runtime.Type == harnessv2.EventCompleted {
+			final = event.Runtime
+		}
+	}
+	if final == nil {
+		t.Fatal("the completed event was not published")
+	}
+	got := final.Completed.Result.Content[0].Text
+	if !json.Valid([]byte(got)) || strings.Contains(got, secret) {
+		t.Fatalf("published JSON final answer = %q, want valid JSON with secret redacted", got)
+	}
+	want := `{"maxTokens":4096,"tokenUsage":{"input_tokens":5},"password":"[REDACTED]"}`
+	if got != want {
+		t.Fatalf("published JSON final answer = %q, want %q", got, want)
+	}
+}
+
 func TestACPLivePublisherPublishesOnlyConfirmedPrompts(t *testing.T) {
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: "task-uid"}}
 	update := harnessv2.Event{Type: harnessv2.EventUpdate, Update: &harnessv2.UpdateEvent{
