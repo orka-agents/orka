@@ -342,25 +342,73 @@ func markSplitMatches(leaves, redactedLeaves []string, mask map[int]bool, redact
 }
 
 func markJoinedDiffLeaves(offsets [][2]int, mask map[int]bool, joined, joinedRedacted string) {
-	prefix := 0
-	for prefix < len(joined) && prefix < len(joinedRedacted) && joined[prefix] == joinedRedacted[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(joined)-prefix && suffix < len(joinedRedacted)-prefix &&
-		joined[len(joined)-1-suffix] == joinedRedacted[len(joinedRedacted)-1-suffix] {
-		suffix++
-	}
-	diffEnd := len(joined) - suffix
-	if diffEnd > prefix {
-		markUnmaskedLeavesOverlappingSpan(offsets, prefix, diffEnd, mask)
+	markDisjointDiffSpans(offsets, mask, joined, joinedRedacted)
+}
+
+func markDisjointDiffSpans(offsets [][2]int, mask map[int]bool, expected, actual string) {
+	expPos := 0
+	actPos := 0
+	for expPos < len(expected) || actPos < len(actual) {
+		for expPos < len(expected) && actPos < len(actual) && expected[expPos] == actual[actPos] {
+			expPos++
+			actPos++
+		}
+		if expPos >= len(expected) && actPos >= len(actual) {
+			break
+		}
+		diffStart := expPos
+		if strings.HasPrefix(actual[actPos:], redactedValue) {
+			actAfter := actPos + len(redactedValue)
+			if nextExp, ok := resyncAfterRedaction(expected, expPos, actual, actAfter); ok {
+				markDiffRange(offsets, mask, expected, diffStart, nextExp)
+				expPos = nextExp
+				actPos = actAfter
+				continue
+			}
+		}
+		markSingleDiffSpan(offsets, mask, expected, expPos, actual, actPos)
 		return
 	}
-	start := prefix
+}
+
+func resyncAfterRedaction(expected string, expPos int, actual string, actAfter int) (int, bool) {
+	if actAfter >= len(actual) {
+		return len(expected), true
+	}
+	nextMarker := strings.Index(actual[actAfter:], redactedValue)
+	var anchor string
+	if nextMarker < 0 {
+		anchor = actual[actAfter:]
+	} else {
+		anchor = actual[actAfter : actAfter+nextMarker]
+	}
+	if anchor == "" {
+		return 0, false
+	}
+	if idx := strings.Index(expected[expPos:], anchor); idx >= 0 {
+		return expPos + idx, true
+	}
+	return 0, false
+}
+
+func markSingleDiffSpan(offsets [][2]int, mask map[int]bool, expected string, expPos int, actual string, actPos int) {
+	suffix := 0
+	for suffix < len(expected)-expPos && suffix < len(actual)-actPos &&
+		expected[len(expected)-1-suffix] == actual[len(actual)-1-suffix] {
+		suffix++
+	}
+	markDiffRange(offsets, mask, expected, expPos, len(expected)-suffix)
+}
+
+func markDiffRange(offsets [][2]int, mask map[int]bool, expected string, start, end int) {
+	if end > start {
+		markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
+		return
+	}
 	if start > 0 {
 		start--
 	}
-	end := min(prefix+1, len(joined))
+	end = min(start+2, len(expected))
 	markUnmaskedLeavesOverlappingSpan(offsets, start, end, mask)
 }
 

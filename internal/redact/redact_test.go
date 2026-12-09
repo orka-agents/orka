@@ -192,8 +192,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
-		`--password="C:\keys\" --api-key="` + value + `"`: `--password="[REDACTED]" --api-key="[REDACTED]"`,
-		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`: `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+		`--password="C:\keys\" --api-key="` + value + `"`:  `--password="[REDACTED]" --api-key="[REDACTED]"`,
+		`PASSWORD='C:\keys\' API_KEY='` + value + `' cmd`:  `PASSWORD='[REDACTED]' API_KEY='[REDACTED]' cmd`,
+		`PASSWORD='C:\keys\'; API_KEY='` + value + `' cmd`: `PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd`,
+		"PASSWORD='C:\\keys\\'\nAPI_KEY='" + value + "'":   "PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'",
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
@@ -334,6 +336,18 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			input:     `{"command":"const password = ` + "`prefix\\\\`violet-meadow-copper-kettle`" + `"}`,
 			want:      `{"command":"const password = ` + "`[REDACTED]`" + `"}`,
 			forbidden: []string{"violet-meadow-copper-kettle"},
+		},
+		{
+			name:      "semicolon and newline separated single-quoted shell assignments",
+			input:     `{"a":"PASSWORD='C:\\keys\\'; API_KEY='violet-meadow-copper-kettle' cmd","b":"PASSWORD='C:\\keys\\'\nAPI_KEY='amber-orchard-silver-cup'"}`,
+			want:      `{"a":"PASSWORD='[REDACTED]'; API_KEY='[REDACTED]' cmd","b":"PASSWORD='[REDACTED]'\nAPI_KEY='[REDACTED]'"}`,
+			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup"},
+		},
+		{
+			name:      "two disjoint split secrets preserve intervening field",
+			input:     `{"first":["the token is ","violet-meadow-copper-kettle"],"severity":"critical","second":["the token is ","amber-orchard-silver-cup"]}`,
+			want:      `{"first":["the token is ","[REDACTED]"],"severity":"critical","second":["the token is ","[REDACTED]"]}`,
+			forbidden: []string{"violet-meadow-copper-kettle", "amber-orchard-silver-cup"},
 		},
 	}
 	for _, tc := range cases {

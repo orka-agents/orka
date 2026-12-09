@@ -179,6 +179,16 @@ func isLiteralQuoteClose(rest string, idx int) bool {
 	if isQuotedAssignmentBoundary(after) {
 		return true
 	}
+	if after[0] == ';' || after[0] == '\r' || after[0] == '\n' {
+		trimmed := strings.TrimLeft(after[1:], " \t\r\n")
+		if trimmed == "" {
+			return true
+		}
+		if loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 {
+			return true
+		}
+		return false
+	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
 	}
