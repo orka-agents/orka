@@ -237,10 +237,12 @@ func fetchGitRefShallow(ctx context.Context, workspaceDir, ref string) (gitRefFe
 	fetch := func(depth int, refspec string) error {
 		return execGitContext(ctx, workspaceDir, "fetch", fmt.Sprintf("--depth=%d", depth), "origin", refspec)
 	}
-	if branch, ok := gitBranchNameFromRef(ctx, workspaceDir, ref); ok {
-		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
-		if err := fetch(1, refspec); err == nil {
-			return gitRefFetchRemoteBranch, nil
+	if !isFullHexGitObjectID(ref) {
+		if branch, ok := gitBranchNameFromRef(ctx, workspaceDir, ref); ok {
+			refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
+			if err := fetch(1, refspec); err == nil {
+				return gitRefFetchRemoteBranch, nil
+			}
 		}
 	}
 	if err := fetch(1, ref); err == nil {
@@ -264,10 +266,12 @@ func fetchGitRefWithArgs(ctx context.Context, workspaceDir, ref string, fetchArg
 		args = append(args, "origin", refspec)
 		return execGitContext(ctx, workspaceDir, args...)
 	}
-	if branch, ok := gitBranchNameFromRef(ctx, workspaceDir, ref); ok {
-		refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
-		if err := fetch(refspec); err == nil {
-			return gitRefFetchRemoteBranch, nil
+	if !isFullHexGitObjectID(ref) {
+		if branch, ok := gitBranchNameFromRef(ctx, workspaceDir, ref); ok {
+			refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
+			if err := fetch(refspec); err == nil {
+				return gitRefFetchRemoteBranch, nil
+			}
 		}
 	}
 	if err := fetch(ref); err == nil {
@@ -280,6 +284,20 @@ func fetchGitRefWithArgs(ctx context.Context, workspaceDir, ref string, fetchArg
 }
 
 func checkoutGitRef(ctx context.Context, workspaceDir, ref string, fetchMode gitRefFetchMode) error {
+	if isFullHexGitObjectID(ref) {
+		target := ref
+		if fetchMode == gitRefFetchDirect {
+			target = "FETCH_HEAD"
+		}
+		if err := execGitContext(ctx, workspaceDir, "checkout", "--detach", target); err != nil {
+			return fmt.Errorf("git checkout fetched commit ref %q failed: %w", ref, err)
+		}
+		head, err := execGitOutputContext(ctx, workspaceDir, "rev-parse", "HEAD")
+		if err != nil || !strings.EqualFold(strings.TrimSpace(head), strings.TrimSpace(ref)) {
+			return fmt.Errorf("git checkout commit ref %q resolved to %q", ref, strings.TrimSpace(head))
+		}
+		return nil
+	}
 	if fetchMode == gitRefFetchRemoteBranch || fetchMode == gitRefFetchRemoteHeads {
 		if err := checkoutRemoteGitBranch(ctx, workspaceDir, ref); err == nil {
 			return nil
@@ -299,6 +317,11 @@ func checkoutGitRef(ctx context.Context, workspaceDir, ref string, fetchMode git
 		return nil
 	}
 	return fmt.Errorf("git checkout ref %q failed", ref)
+}
+
+func isFullHexGitObjectID(ref string) bool {
+	trimmed := strings.TrimSpace(ref)
+	return (len(trimmed) == 40 || len(trimmed) == 64) && isHexGitObjectID(trimmed)
 }
 
 func gitBranchNameFromRef(ctx context.Context, workspaceDir, ref string) (string, bool) {

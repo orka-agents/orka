@@ -317,6 +317,7 @@ var _ = BeforeSuite(func() {
 		dumpControllerManagerDiagnostics()
 	}
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed waiting for the controller-manager rollout")
+	waitControllerWriteFencesOpen()
 })
 
 var _ = AfterSuite(func() {
@@ -453,6 +454,7 @@ func dumpControllerManagerDiagnostics() {
 		{"describe", "pods", "-l", "control-plane=controller-manager", "-n", namespace},
 		{"logs", "-l", "control-plane=controller-manager", "-n", namespace, "--all-containers=true", "--prefix=true", "--tail=500"},
 		{"get", "lease", "03b49a10.orka.ai", "-n", namespace, "-o", "yaml"},
+		{"get", "controllerepoch", "-n", namespace, "-o", "yaml"},
 		{"get", "events", "-n", namespace, "--sort-by=.lastTimestamp"},
 		{"get", "deployments", "-l", "control-plane=controller-manager", "-n", namespace, "-o", "yaml"},
 	} {

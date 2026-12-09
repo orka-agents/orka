@@ -21,6 +21,7 @@ import (
 )
 
 func TestGatewayTaskPassRootExecution(t *testing.T) {
+	t.Parallel()
 	issued, called := 0, 0
 	mode := "ok"
 	var boundUID, gatewayUID string

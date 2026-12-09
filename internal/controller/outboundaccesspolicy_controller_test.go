@@ -38,6 +38,7 @@ import (
 )
 
 func TestOutboundAccessPolicyReconcilerConditions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		policy       *corev1alpha1.OutboundAccessPolicy
@@ -205,6 +206,7 @@ func reconcileOutboundPolicy(t *testing.T, reconciler *OutboundAccessPolicyRecon
 }
 
 func TestOutboundAccessPolicyReconcilerRestrictsTokenRequestsToReferencedServiceAccounts(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa", "actor-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -273,6 +275,7 @@ func TestOutboundAccessPolicyReconcilerRestrictsTokenRequestsToReferencedService
 }
 
 func TestOutboundAccessPolicyReconcilerRevokesTokenRequestsWhenReferenceBreaks(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -307,6 +310,7 @@ func TestOutboundAccessPolicyReconcilerRevokesTokenRequestsWhenReferenceBreaks(t
 }
 
 func TestOutboundAccessPolicyReconcilerDoesNotOverwriteUnmanagedTokenRequestRole(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -339,6 +343,7 @@ func TestOutboundAccessPolicyReconcilerDoesNotOverwriteUnmanagedTokenRequestRole
 }
 
 func TestOutboundAccessPolicyReconcilerKeepsResolvedRefsUnknownUntilObsoleteGrantIsRevoked(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -380,6 +385,7 @@ func TestOutboundAccessPolicyReconcilerKeepsResolvedRefsUnknownUntilObsoleteGran
 }
 
 func TestOutboundAccessPolicyReconcilerUsesAPIReaderForGrantInventory(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "old-sa")
 	oldServiceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "old-sa", Namespace: policy.Namespace}}
@@ -427,6 +433,7 @@ func TestOutboundAccessPolicyReconcilerUsesAPIReaderForGrantInventory(t *testing
 }
 
 func TestOutboundAccessPolicyReconcilerRevokesBeforeChangingServiceAccountGrant(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "old-sa")
 	oldServiceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "old-sa", Namespace: policy.Namespace}}
@@ -485,6 +492,7 @@ func TestOutboundAccessPolicyReconcilerRevokesBeforeChangingServiceAccountGrant(
 }
 
 func TestOutboundAccessPolicyReconcilerFinalizerRevokesGrantBeforeDeletion(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -535,6 +543,7 @@ func TestOutboundAccessPolicyReconcilerFinalizerRevokesGrantBeforeDeletion(t *te
 }
 
 func TestOutboundAccessPolicyReconcilerRepairsDriftByRevokingBindingFirst(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -580,6 +589,7 @@ func TestOutboundAccessPolicyReconcilerRepairsDriftByRevokingBindingFirst(t *tes
 }
 
 func TestOutboundAccessPolicyReconcilerKeepsFinalizerWhenRevocationFails(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("workload-token", "subject-sa")
 	subject := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "subject-sa", Namespace: policy.Namespace}}
@@ -621,6 +631,7 @@ func TestOutboundAccessPolicyReconcilerKeepsFinalizerWhenRevocationFails(t *test
 }
 
 func TestOutboundTokenRequestServiceAccountNamesDeduplicate(t *testing.T) {
+	t.Parallel()
 	policy := controllerServiceAccountPolicy("workload-token", "same-sa", "same-sa")
 	if got := outboundTokenRequestServiceAccountNames(policy); !slices.Equal(got, []string{"same-sa"}) {
 		t.Fatalf("service account names = %#v", got)
@@ -628,6 +639,7 @@ func TestOutboundTokenRequestServiceAccountNamesDeduplicate(t *testing.T) {
 }
 
 func TestOutboundTokenRequestRBACNameUsesPolicyUIDAndValidLength(t *testing.T) {
+	t.Parallel()
 	policy := controllerServiceAccountPolicy(strings.Repeat("a", 253), "subject-sa")
 	name, err := outboundTokenRequestRBACName(policy, []string{"subject-sa"}, testAIWorkerServiceAccountName)
 	if err != nil {
@@ -652,6 +664,7 @@ func TestOutboundTokenRequestRBACNameUsesPolicyUIDAndValidLength(t *testing.T) {
 }
 
 func TestOutboundAccessPolicyReferenceMapping(t *testing.T) {
+	t.Parallel()
 	policy := controllerDirectPolicy("tenant", "policy", "subject")
 	if !outboundPolicyReferencesObject(policy, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "subject", Namespace: "tenant"}}) {
 		t.Fatal("policy did not map its subject Secret")
@@ -683,6 +696,7 @@ func (f outboundPolicyRoundTripFunc) RoundTrip(req *http.Request) (*http.Respons
 }
 
 func TestToolReconcilerDirectPolicyHealthCheckAcceptsAuthenticationRequiredResponse(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -712,6 +726,7 @@ func TestToolReconcilerDirectPolicyHealthCheckAcceptsAuthenticationRequiredRespo
 }
 
 func TestToolReconcilerGatewayPolicySkipsDirectHealthCheck(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -744,6 +759,7 @@ func TestToolReconcilerGatewayPolicySkipsDirectHealthCheck(t *testing.T) {
 }
 
 func TestToolReconcilerRejectsTerminatingOutboundAccessPolicy(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -764,6 +780,7 @@ func TestToolReconcilerRejectsTerminatingOutboundAccessPolicy(t *testing.T) {
 }
 
 func TestToolReconcilerOutboundAccessPolicyAuthCompatibility(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -791,6 +808,7 @@ func TestToolReconcilerOutboundAccessPolicyAuthCompatibility(t *testing.T) {
 }
 
 func TestToolReconcilerRejectsPlaintextDirectToolURL(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	direct := readyControllerPolicy("tenant", "direct", corev1alpha1.OutboundAccessPolicySpec{Direct: &corev1alpha1.DirectOutboundAccess{}})
@@ -819,6 +837,7 @@ func readyControllerPolicy(namespace, name string, spec corev1alpha1.OutboundAcc
 }
 
 func TestToolReconcilerRejectsOutboundAccessPolicyOnSubstrateMCPTool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	policy := readyControllerPolicy("tenant", "direct-mcp", corev1alpha1.OutboundAccessPolicySpec{Direct: &corev1alpha1.DirectOutboundAccess{}})
@@ -840,6 +859,7 @@ func TestToolReconcilerRejectsOutboundAccessPolicyOnSubstrateMCPTool(t *testing.
 }
 
 func TestOutboundAccessPolicyReconcilerReportsACappedDelegationAge(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, rbacv1.AddToScheme, corev1alpha1.AddToScheme} {
 		if err := add(scheme); err != nil {
@@ -885,6 +905,7 @@ func TestOutboundAccessPolicyReconcilerReportsACappedDelegationAge(t *testing.T)
 }
 
 func TestOutboundAccessPolicyReconcilerRevokesTokenRequestForAIWorkerServiceAccount(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("worker-token", testAIWorkerServiceAccountName)
 	policy.Finalizers = []string{outboundTokenRequestRBACFinalizer}

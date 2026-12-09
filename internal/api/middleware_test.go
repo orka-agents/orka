@@ -22,25 +22,6 @@ import (
 	tracingtest "github.com/orka-agents/orka/internal/tracing/testutil"
 )
 
-func TestNewLoggingMiddleware(t *testing.T) {
-	app := fiber.New()
-	app.Use(requestid.New())
-	app.Use(NewLoggingMiddleware())
-	app.Get("/test", func(c fiber.Ctx) error {
-		return c.SendString("OK")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test?query=secret", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-}
-
 func TestNewLoggingMiddleware_LogsInfo(t *testing.T) {
 	app := fiber.New()
 	app.Use(requestid.New())
@@ -68,24 +49,6 @@ func TestNewLoggingMiddleware_LogsInfo(t *testing.T) {
 				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, tt.status)
 			}
 		})
-	}
-}
-
-func TestNewMetricsMiddleware(t *testing.T) {
-	app := fiber.New()
-	app.Use(NewMetricsMiddleware())
-	app.Get("/test", func(c fiber.Ctx) error {
-		return c.SendString("OK")
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 }
 

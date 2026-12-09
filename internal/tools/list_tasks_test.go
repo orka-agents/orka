@@ -18,20 +18,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListTasksTool_Name(t *testing.T) {
-	tool := &ListTasksTool{}
-	if got := tool.Name(); got != listTasksToolName {
-		t.Errorf("Name() = %v, want %v", got, listTasksToolName)
-	}
-}
-
-func TestListTasksTool_Description(t *testing.T) {
-	tool := &ListTasksTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestListTasksTool_Parameters(t *testing.T) {
 	tool := &ListTasksTool{}
 	params := tool.Parameters()

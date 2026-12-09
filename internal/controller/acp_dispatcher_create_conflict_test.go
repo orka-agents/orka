@@ -50,6 +50,7 @@ func TestRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	digest := harnessv2.ProfileDigest("sha256:" + strings.Repeat("d", 64))
 	const sessionUID = harnessv2.RuntimeSessionUID("session-adopt")
 	sessionID := harnessv2.RuntimeSessionID(runtimeSessionID(harnessv2.Fence{RuntimeSessionUID: sessionUID, RuntimeSessionGeneration: 2}))
@@ -200,6 +201,20 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 	taskOptions ...func(*corev1alpha1.Task),
 ) *taskScopedCreateConflictFixture {
 	t.Helper()
+	return newTaskScopedCreateConflictFixtureForAgent(t, ctx, name, taskUID, runtimeType, nil, serverFactory, taskOptions...)
+}
+
+func newTaskScopedCreateConflictFixtureForAgent(
+	t *testing.T,
+	ctx context.Context,
+	name string,
+	taskUID types.UID,
+	runtimeType corev1alpha1.AgentRuntimeType,
+	agentOptions []func(*corev1alpha1.Agent),
+	serverFactory func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, kubeClient *client.Client) *httptest.Server,
+	taskOptions ...func(*corev1alpha1.Task),
+) *taskScopedCreateConflictFixture {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -230,6 +245,9 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 				Type: runtimeType, ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 			},
 		},
+	}
+	for _, option := range agentOptions {
+		option(agent)
 	}
 	image := "docker.io/example/acp@sha256:" + strings.Repeat("a", 64)
 	images := ACPRuntimeImages{Codex: image, Claude: image}
@@ -331,6 +349,7 @@ func digestConflictErrorResponse() *harnessv2.ErrorResponse {
 }
 
 func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var createCalls, deleteCalls atomic.Int32
@@ -379,6 +398,7 @@ func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t 
 }
 
 func TestACPDispatcherReadmittedTaskScopedAttemptAdvancesPromptAttemptGeneration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	recorder := &readmissionRuntimeRecorder{t: t, ctx: ctx}

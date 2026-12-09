@@ -12,6 +12,7 @@ import (
 )
 
 // RepositoryMonitorSpec defines the desired state of RepositoryMonitor.
+// +kubebuilder:validation:XValidation:rule="!has(self.review) || !has(self.review.requesters) || (has(self.targets) && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels) && size(self.targets.pullRequests.includeLabels) > 0)",message="spec.review.requesters needs spec.targets.pullRequests.includeLabels; without review labels every pull request is reviewed and no request can be gated"
 type RepositoryMonitorSpec struct {
 	// Provider is the source control provider. GitHub is the only supported v1 provider.
 	// +kubebuilder:validation:Enum=github
@@ -239,6 +240,65 @@ type RepositoryMonitorGitHubTriggers struct {
 	// Labels maps GitHub labels to durable RepositoryMonitor commands.
 	// +optional
 	Labels RepositoryMonitorGitHubLabelTriggers `json:"labels,omitempty"`
+
+	// Comments maps issue comments that start with a fixed command grammar to
+	// durable RepositoryMonitor commands.
+	// +optional
+	Comments RepositoryMonitorGitHubCommentTriggers `json:"comments,omitempty"`
+}
+
+// RepositoryMonitorGitHubCommentTriggers configures issue comment command intake.
+//
+// Only newly created issue and pull request comments are commands; edited and
+// deleted comments are ignored. Comments on pull requests can only start ask.
+// A comment is a command only when its first line is
+// "<prefix> <command>", where the prefix and command match this spec exactly.
+// The remaining text is stored, sanitized and bounded, as untrusted context
+// for the run the command starts. It never selects the intent, the agent, the
+// tools, or the repository scope.
+type RepositoryMonitorGitHubCommentTriggers struct {
+	// Enabled enables durable command intake for issue comments.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
+
+	// Prefix is the first word of a command comment, for example /orka or
+	// @my-bot. It is matched case-insensitively. Required when enabled.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[^\s]+$`
+	// +optional
+	Prefix string `json:"prefix,omitempty"`
+
+	// RequireActorPermission is the minimum GitHub repository permission the
+	// comment author needs for every comment command, including read-only
+	// ones. Supported values are write, maintain, and admin. Defaults to
+	// maintain. spec.policy.allowedRepositoryPermissions also applies.
+	// +kubebuilder:validation:Enum=write;maintain;admin
+	// +kubebuilder:default=maintain
+	// +optional
+	RequireActorPermission string `json:"requireActorPermission,omitempty"`
+
+	// Commands maps command words to intents. When empty, each supported
+	// intent is available under its own name; ask is available only when
+	// spec.agents.researcher is set.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	Commands []RepositoryMonitorGitHubCommentCommand `json:"commands,omitempty"`
+}
+
+// RepositoryMonitorGitHubCommentCommand maps one comment command word to an intent.
+type RepositoryMonitorGitHubCommentCommand struct {
+	// Name is the command word that follows the prefix. It is matched
+	// case-insensitively.
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9-]{0,31}$`
+	Name string `json:"name"`
+
+	// Intent is the intent the command starts: an issue workflow intent, or
+	// ask, which answers the comment with a reply on the issue or pull
+	// request from a read-only Task run by spec.agents.researcher.
+	// +kubebuilder:validation:Enum=ask;triage;research;plan;implement;decompose;stop;resume
+	Intent string `json:"intent"`
 }
 
 // RepositoryMonitorGitHubLabelTriggers configures orka:* label command intake.
@@ -369,6 +429,7 @@ type RepositoryMonitorIssueImplementationSpec struct {
 }
 
 // RepositoryMonitorReviewSpec configures review behavior.
+// +kubebuilder:validation:XValidation:rule="(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff) : duration('1h')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff) : duration('1m'))",message="maxFailedAttemptBackoff (default 1h) must not be less than failedAttemptBackoff (default 1m)"
 type RepositoryMonitorReviewSpec struct {
 	// Event is the legacy/default GitHub review event value included in review task input.
 	// It does not control RepositoryMonitor GitHub publishing; use Publish.Event.
@@ -385,9 +446,10 @@ type RepositoryMonitorReviewSpec struct {
 	// push reviews every new head: after a pull request's first review, a head
 	// that builds on the last reviewed head gets a follow-up review of the new
 	// changes and the open findings, and any other head a full review. open
-	// reviews each pull request once and later heads only on a review command;
-	// pull requests that automatic repair may fix are still reviewed on every
-	// push. Defaults to push.
+	// reviews each pull request once and later heads only on a review command
+	// or, with Requesters set, when an admitted account applies a review label
+	// again; pull requests that automatic repair may fix are still reviewed on
+	// every push. Defaults to push.
 	// +kubebuilder:validation:Enum=open;push
 	// +kubebuilder:default=push
 	// +optional
@@ -421,9 +483,52 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	MaxRounds *int32 `json:"maxRounds,omitempty"`
 
+	// MaxFailedAttempts bounds how many review attempts in a row may fail on
+	// one pull request head. A failed attempt is a review Task that failed,
+	// was cancelled, or produced no usable result. After this many, Orka
+	// records needs_human with reason review_failed_repeatedly, reports it in
+	// the readiness status, and stops starting reviews of that head
+	// automatically. A new head, an explicit review command, or a fresh
+	// admitted review request starts the count again. Defaults to 3; at
+	// most 20.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=20
+	// +optional
+	MaxFailedAttempts *int32 `json:"maxFailedAttempts,omitempty"`
+
+	// FailedAttemptBackoff is the delay before Orka retries the review of a
+	// head after its first failed attempt. The delay doubles after each
+	// further failure, up to MaxFailedAttemptBackoff, with up to 25%
+	// jitter that stays within that cap. Defaults to 1m; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="failedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	FailedAttemptBackoff *metav1.Duration `json:"failedAttemptBackoff,omitempty"`
+
+	// MaxFailedAttemptBackoff caps the delay between failed review attempts
+	// on one head. It bounds when a retry becomes due; the retry itself runs
+	// on the first inventory poll or repository event after that. Defaults to
+	// 1h; at most 168h.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s') && duration(self) <= duration('168h')",message="maxFailedAttemptBackoff must be positive and at most 168h"
+	// +optional
+	MaxFailedAttemptBackoff *metav1.Duration `json:"maxFailedAttemptBackoff,omitempty"`
+
 	// StaleReviewTTL bounds how long an unchanged head review remains fresh.
 	// +optional
 	StaleReviewTTL *metav1.Duration `json:"staleReviewTTL,omitempty"`
+
+	// Requesters limits who may request a pull request review by applying a
+	// spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
+	// label. When set, a labelled pull request is reviewed only while the
+	// account that last applied one of its present labels is admitted by
+	// CodeOwners or Teams, and that account applying the label again reviews
+	// the current head once more. Orka reads labellers from the GitHub issue
+	// events API and checks them on every run, so a webhook sender is never
+	// trusted. Lookups that fail or are refused admit nobody and are reported
+	// in the ReviewRequestersReady condition. It requires
+	// spec.targets.pullRequests.includeLabels, because without review labels
+	// every pull request is reviewed. Unset keeps label-only review selection.
+	// +optional
+	Requesters *RepositoryMonitorReviewRequestersSpec `json:"requesters,omitempty"`
 
 	// ExactEventEnabled enables exact-head review from repository events.
 	// +optional
@@ -433,6 +538,32 @@ type RepositoryMonitorReviewSpec struct {
 	// Publishing is disabled by default and V1 only supports neutral COMMENT reviews.
 	// +optional
 	Publish RepositoryMonitorReviewPublishSpec `json:"publish,omitempty"`
+}
+
+// RepositoryMonitorReviewRequestersSpec names the GitHub accounts allowed to
+// request pull request reviews. An account is admitted when any configured
+// source admits it.
+// +kubebuilder:validation:XValidation:rule="has(self.codeOwners) || (has(self.teams) && size(self.teams) > 0)",message="requesters must set codeOwners or at least one team"
+type RepositoryMonitorReviewRequestersSpec struct {
+	// CodeOwners admits code owners from the CODEOWNERS file on the pull
+	// request's base branch (.github/CODEOWNERS, CODEOWNERS, then
+	// docs/CODEOWNERS). Repository admits an account named as an owner on any
+	// rule, or an active member of a team named as an owner on any rule, when
+	// that account has write, maintain or admin permission on the repository.
+	// Email owners are ignored. Reading the file requires Contents read
+	// permission, and team owners require organization Members read permission.
+	// +kubebuilder:validation:Enum=Repository
+	// +optional
+	CodeOwners string `json:"codeOwners,omitempty"`
+
+	// Teams admits active members of these GitHub teams, written as
+	// org/team-slug. Membership checks require organization Members read
+	// permission, and the team must be visible to the monitor credential.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`
+	// +optional
+	Teams []string `json:"teams,omitempty"`
 }
 
 // RepositoryMonitorReviewPublishSpec configures safe GitHub review publishing.
@@ -571,6 +702,37 @@ type RepositoryMonitorRepairSpec struct {
 	// +kubebuilder:default=merge
 	// +optional
 	UpdateBranchStrategy string `json:"updateBranchStrategy,omitempty"`
+
+	// Settle makes automatic repair wait for a pull request head to settle
+	// and then repair findings, external threads and broken CI in one round.
+	// Unset, or with maxWait 0, repairs and reviews act on whatever has
+	// arrived, as before. Commands sent through the API skip settling.
+	// +optional
+	Settle *RepositoryMonitorRepairSettleSpec `json:"settle,omitempty"`
+}
+
+// RepositoryMonitorRepairSettleSpec configures when a pull request head has
+// settled. A head is settled when no new head has been pushed for QuietPeriod,
+// every check run and commit status on it has completed (not counting the
+// monitor's own readiness status), and every login in
+// spec.repair.externalComments.allowedBots has submitted a review on it or
+// ReviewerGrace has passed since the push. A head is also settled once MaxWait
+// has passed since the push, and Orka then goes ahead with whatever has
+// arrived. Reviews wait for the quiet period and reviewer grace, not for CI.
+type RepositoryMonitorRepairSettleSpec struct {
+	// QuietPeriod is how long a head must go without a new push. Defaults to 2m.
+	// +optional
+	QuietPeriod *metav1.Duration `json:"quietPeriod,omitempty"`
+
+	// ReviewerGrace is how long after a push Orka waits for the allowlisted
+	// review bots to review the head. Defaults to 10m.
+	// +optional
+	ReviewerGrace *metav1.Duration `json:"reviewerGrace,omitempty"`
+
+	// MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+	// settling off.
+	// +optional
+	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
 // RepositoryMonitorRepairExternalCommentsSpec configures trust-gated ingestion
@@ -664,6 +826,8 @@ type RepositoryMonitorPolicySpec struct {
 }
 
 // RepositoryMonitorValidationSpec configures isolated validation.
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || size(self.unavailableExitCodes) == 0 || (has(self.image) && size(self.image) > 0)",message="unavailableExitCodes requires image"
+// +kubebuilder:validation:XValidation:rule="!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c, c == 125)",message="unavailableExitCodes cannot include 125, which the validation wrapper reports as exit 1"
 type RepositoryMonitorValidationSpec struct {
 	// Image is the digest-pinned repository-specific container image used for validation.
 	// The reviewer chooses the validation command from the checked-out code.
@@ -685,6 +849,20 @@ type RepositoryMonitorValidationSpec struct {
 	// Deprecated: configure a digest-pinned image and let the reviewer select one command.
 	// +optional
 	Commands []string `json:"commands,omitempty"`
+
+	// UnavailableExitCodes lists exit codes that the validation image uses for
+	// environment failures, such as setup problems, stale caches or missing
+	// tools. A validation command that exits with one of these codes, or whose
+	// container is OOMKilled, ends as environment_failed and does not count
+	// against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+	// is reserved for the validation wrapper, and 128 and above encode signals,
+	// so none of them may be listed.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Minimum=3
+	// +kubebuilder:validation:items:Maximum=127
+	// +listType=set
+	// +optional
+	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.

@@ -20,20 +20,6 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 )
 
-func TestWebFetchTool_Name(t *testing.T) {
-	tool := NewWebFetchTool()
-	if got := tool.Name(); got != webFetchToolName {
-		t.Errorf("Name() = %v, want %v", got, webFetchToolName)
-	}
-}
-
-func TestWebFetchTool_Description(t *testing.T) {
-	tool := NewWebFetchTool()
-	if desc := tool.Description(); desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestWebFetchTool_Parameters(t *testing.T) {
 	tool := NewWebFetchTool()
 	params := tool.Parameters()

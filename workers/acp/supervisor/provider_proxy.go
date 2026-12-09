@@ -146,6 +146,7 @@ type providerProxySession struct {
 	firstInferenceResponseStartedAt time.Time
 	lastSuccessSeq                  uint64
 	lastFailureSeq                  uint64
+	lastModelMismatchSeq            uint64
 	lastCodexRejectionSeq           uint64
 	lastUpstreamStatus              int
 	lastUpstreamDetail              string
@@ -377,6 +378,7 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.firstInferenceResponseStartedAt = time.Time{}
 	s.lastSuccessSeq = 0
 	s.lastFailureSeq = 0
+	s.lastModelMismatchSeq = 0
 	s.lastCodexRejectionSeq = 0
 	s.lastUpstreamStatus = 0
 	s.lastUpstreamDetail = ""
@@ -738,16 +740,41 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
+func (s *providerProxySession) recordModelMismatchRejection(promptID string, class providerRequestClass, seq uint64) {
+	if s == nil || class != providerRequestInference {
+		return
+	}
+	promptID = strings.TrimSpace(promptID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if promptID == "" || s.turnPromptID != promptID {
+		return
+	}
+	if seq == 0 {
+		s.issuedInference++
+		seq = s.issuedInference
+	}
+	if seq > s.lastModelMismatchSeq {
+		s.lastModelMismatchSeq = seq
+	}
+}
+
 func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
 	if s == nil {
 		return false, 0, ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq == 0 || s.lastFailureSeq < s.lastSuccessSeq {
+	if s.turnPromptID != strings.TrimSpace(promptID) {
 		return false, 0, ""
 	}
-	return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	if s.lastFailureSeq != 0 && s.lastFailureSeq >= s.lastSuccessSeq {
+		return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+	}
+	if s.inferenceSuccesses == 0 && s.lastModelMismatchSeq != 0 {
+		return true, http.StatusForbidden, "provider request is outside the immutable profile"
+	}
+	return false, 0, ""
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
@@ -939,12 +966,39 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	requestClass, err := validateProviderRequest(p.providerKind, p.model, suffix, r.Method, body)
 	if err != nil {
+		logPath := "<disallowed-path>"
+		if allowed, _, _ := providerRequestRoute(p.providerKind, suffix, r.Method); allowed {
+			logPath = suffix
+		}
+		slog.Warn(
+			"ACP provider proxy rejected request outside the immutable profile",
+			"promptID", authorization.promptID,
+			"provider", p.providerKind,
+			"method", r.Method,
+			"path", logPath,
+			"pinnedModel", p.model,
+			"reason", err.Error(),
+		)
+		if errors.Is(err, errProviderModelMismatch) {
+			session.recordModelMismatchRejection(authorization.promptID, routeClass, authorization.inferenceSeq)
+			providerproxy.WriteError(w, http.StatusForbidden, "provider request is outside the immutable profile")
+			return
+		}
 		reject(http.StatusForbidden, "provider request is outside the immutable profile")
 		return
 	}
 	originalBody := body
 	body, err = normalizeProviderRequestBody(p.providerKind, p.model, suffix, p.modelOutputLimit, body)
 	if err != nil {
+		slog.Warn(
+			"ACP provider proxy rejected request during body normalization",
+			"promptID", authorization.promptID,
+			"provider", p.providerKind,
+			"method", r.Method,
+			"path", suffix,
+			"pinnedModel", p.model,
+			"reason", err.Error(),
+		)
 		reject(http.StatusForbidden, "provider request is outside the immutable profile")
 		return
 	}
@@ -1561,6 +1615,8 @@ func providerRequestRoute(providerKind, requestPath, method string) (allowed, re
 	return allowed, requiresModel, class
 }
 
+var errProviderModelMismatch = errors.New("provider model does not match immutable profile")
+
 func validateProviderRequest(providerKind, model, requestPath, method string, body []byte) (providerRequestClass, error) {
 	allowed, requiresModel, class := providerRequestRoute(providerKind, requestPath, method)
 	if !allowed {
@@ -1572,8 +1628,11 @@ func validateProviderRequest(providerKind, model, requestPath, method string, bo
 	var envelope struct {
 		Model string `json:"model"`
 	}
-	if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.Model) != model {
-		return providerRequestMetadata, fmt.Errorf("provider model does not match immutable profile")
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return providerRequestMetadata, fmt.Errorf("provider request body is invalid JSON")
+	}
+	if strings.TrimSpace(envelope.Model) != model {
+		return providerRequestMetadata, errProviderModelMismatch
 	}
 	return class, nil
 }

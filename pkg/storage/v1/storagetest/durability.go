@@ -23,7 +23,7 @@ func WithDurability(harness DurabilityHarness) Option {
 
 const failoverWriters = 8
 
-func runDurability[P suiteProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], harness DurabilityHarness) {
+func runDurability[P suiteProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], harness DurabilityHarness, settings suiteOptions) {
 	require.NotNil(t, harness.Restart, "a durability harness needs Restart")
 	require.True(t, len(harness.Failovers) == 0 || harness.HoldWrites != nil,
 		"a durability harness that declares failovers needs HoldWrites")
@@ -67,7 +67,7 @@ func runDurability[P suiteProvider](t *testing.T, newProvider func(t *testing.T)
 		failover := name != "restart"
 		t.Run(name, func(t *testing.T) {
 			for _, c := range cases {
-				t.Run(c.method, func(t *testing.T) {
+				settings.run(t, c.method, func(t *testing.T) {
 					runDurableWrite(t, newProvider(t), c, reopen, failover)
 				})
 			}

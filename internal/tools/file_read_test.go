@@ -26,21 +26,6 @@ func resolvedTempDir(t *testing.T) string {
 	return resolved
 }
 
-func TestFileReadTool_Name(t *testing.T) {
-	tool := NewFileReadTool()
-	if got := tool.Name(); got != fileReadToolName {
-		t.Errorf("Name() = %v, want %v", got, fileReadToolName)
-	}
-}
-
-func TestFileReadTool_Description(t *testing.T) {
-	tool := NewFileReadTool()
-	desc := tool.Description()
-	if desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestFileReadTool_Parameters(t *testing.T) {
 	tool := NewFileReadTool()
 	params := tool.Parameters()

@@ -42,6 +42,7 @@ func (s *uncertainGatewayAdmissionStore) AdmitGatewayEvent(ctx context.Context, 
 }
 
 func TestGatewayIngressRetriesUnknownAdmissionWithoutDuplicatingEvents(t *testing.T) {
+	t.Parallel()
 	for _, committed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("committed=%t", committed), func(t *testing.T) {
 			backing := newGatewayHandlerStore(t)

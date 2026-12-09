@@ -19,6 +19,7 @@ import (
 )
 
 func TestJobBuilder_Build_AgentLabels(t *testing.T) {
+	t.Parallel()
 	const agentNameLabel = "orka.ai/agent-name"
 	const agentUIDLabel = "orka.ai/agent-uid"
 	longName := strings.Repeat("agent-", 12) + "long"
