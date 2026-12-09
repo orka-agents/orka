@@ -87,6 +87,7 @@ func withActivePrompt(probe RuntimePoolProbeResult) RuntimePoolProbeResult {
 }
 
 func TestExternalNativeWorkerTerminationDrainsBeforeSuspendOnly(t *testing.T) {
+	t.Parallel()
 	f, w, pod, worker := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	if !externalWorkspaceSuspendable(w, false) {
 		t.Fatal("fixture workspace is not data-only suspendable")
@@ -145,6 +146,7 @@ func TestExternalNativeWorkerTerminationDrainsBeforeSuspendOnly(t *testing.T) {
 }
 
 func TestExternalNativeEvictionNeverAuthorizesSuspendAfterDeadline(t *testing.T) {
+	t.Parallel()
 	f, _, pod, worker := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	terminateNativeWorker(t, f, worker)
 	runtimePoolReconcile(t, f.r, f.pool)
@@ -178,6 +180,7 @@ func TestExternalNativeEvictionNeverAuthorizesSuspendAfterDeadline(t *testing.T)
 }
 
 func TestExternalNativeEvictionOfNonSuspendableWorkspaceKeepsLostInstanceSemantics(t *testing.T) {
+	t.Parallel()
 	f, _, _, worker := nativeRecycleReviewFixture(t)
 	terminateNativeWorker(t, f, worker)
 	runtimePoolReconcile(t, f.r, f.pool)
@@ -198,6 +201,7 @@ func TestExternalNativeEvictionOfNonSuspendableWorkspaceKeepsLostInstanceSemanti
 }
 
 func TestExternalNativeSupervisorEvictionSignalStartsEviction(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	probe := runtimePoolValidProbe(f.pool, &pod, "native-recycle-boot", true)
 	signaledAt := runtimePoolTestNow.Add(-2 * time.Minute)
@@ -226,6 +230,7 @@ func TestExternalNativeSupervisorEvictionSignalStartsEviction(t *testing.T) {
 }
 
 func TestExternalNativeSupervisorEvictionDuringCapacityDrainStartsEviction(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	probe := runtimePoolValidProbe(f.pool, &pod, "native-recycle-boot", true)
 	signaledAt := runtimePoolTestNow.Add(-2 * time.Minute)
@@ -248,6 +253,7 @@ func TestExternalNativeSupervisorEvictionDuringCapacityDrainStartsEviction(t *te
 }
 
 func TestExternalSupervisorEvictionDuringSuspendDrainIsGatedByItsDeadline(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	startRetirementDrain(t, f)
 	late := quiescentEvictionProbe(f, &pod, harnessv2.DrainReasonWorkspaceSuspend)
@@ -270,6 +276,7 @@ func TestExternalSupervisorEvictionDuringSuspendDrainIsGatedByItsDeadline(t *tes
 }
 
 func TestExternalNativeEvictionKeepsEarliestSignalAndShortestWindow(t *testing.T) {
+	t.Parallel()
 	f, w, _, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	early := runtimePoolTestNow.Add(-10 * time.Minute)
@@ -288,6 +295,7 @@ func TestExternalNativeEvictionKeepsEarliestSignalAndShortestWindow(t *testing.T
 }
 
 func TestExternalRuntimeEvictionRecordBindsExactInstance(t *testing.T) {
+	t.Parallel()
 	f, w, _, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	stale := externalRuntimeEviction{WorkspaceUID: w.UID, Sequence: w.Status.Allocation.Sequence + 1, Identity: w.Status.Allocation.Identity,
@@ -307,6 +315,7 @@ func TestExternalRuntimeEvictionRecordBindsExactInstance(t *testing.T) {
 }
 
 func TestExternalWorkerEvictionSignal(t *testing.T) {
+	t.Parallel()
 	now := runtimePoolTestNow
 	deleting := metav1.NewTime(now.Add(time.Hour))
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleting, DeletionGracePeriodSeconds: ptr.To[int64](3600)}}
@@ -339,6 +348,7 @@ func TestExternalWorkerEvictionSignal(t *testing.T) {
 }
 
 func TestExternalWorkerEvictionSignalKeepsEarliestSignalAndDeadline(t *testing.T) {
+	t.Parallel()
 	now := runtimePoolTestNow
 	disrupted := now.Add(-20 * time.Minute)
 	disruption := corev1.PodCondition{Type: podConditionDisruptionTarget, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(disrupted)}
@@ -371,6 +381,7 @@ func TestExternalWorkerEvictionSignalKeepsEarliestSignalAndDeadline(t *testing.T
 }
 
 func TestExternalEvictionFromFutureDisruptionTargetNeverExtendsTheWindow(t *testing.T) {
+	t.Parallel()
 	f, _, pod, worker := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	now := f.r.now()
 	current := &corev1.Pod{}
@@ -407,6 +418,7 @@ func TestExternalEvictionFromFutureDisruptionTargetNeverExtendsTheWindow(t *test
 }
 
 func TestExternalTerminatingWorkerIsReachableOnlyForCleanup(t *testing.T) {
+	t.Parallel()
 	f, w, _, worker := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	terminateNativeWorker(t, f, worker)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -427,6 +439,7 @@ func TestExternalTerminatingWorkerIsReachableOnlyForCleanup(t *testing.T) {
 }
 
 func TestExternalEvictionSettlesAsSuspendedOnlyWithRetainedData(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name              string
 		retained          bool
@@ -486,6 +499,7 @@ func TestExternalEvictionSettlesAsSuspendedOnlyWithRetainedData(t *testing.T) {
 }
 
 func TestExternalSuspendAuthorizationIsBoundedByTheEvictionDeadline(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	startRetirementDrain(t, f)
 	f.supervisor.probe = quiescentEvictionProbe(f, &pod, harnessv2.DrainReasonWorkspaceSuspend)
@@ -538,6 +552,7 @@ func TestExternalSuspendAuthorizationIsBoundedByTheEvictionDeadline(t *testing.T
 }
 
 func TestExternalWorkerEvictionAfterSuspendAuthorizationBoundsIt(t *testing.T) {
+	t.Parallel()
 	f, _, pod, worker := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	startRetirementDrain(t, f)
 	f.supervisor.probe = quiescentEvictionProbe(f, &pod, harnessv2.DrainReasonWorkspaceSuspend)
@@ -577,6 +592,7 @@ func startRetirementDrain(t *testing.T, f *externalRuntimePoolFixture) {
 }
 
 func TestExternalEvictionDuringRetirementDrainIsRecordedAndGated(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	startRetirementDrain(t, f)
 	if record := evictionRecord(t, f); record != nil {
@@ -602,6 +618,7 @@ func TestExternalEvictionDuringRetirementDrainIsRecordedAndGated(t *testing.T) {
 }
 
 func TestExternalEvictionDeadlineIsRecheckedAfterTheDrainProbe(t *testing.T) {
+	t.Parallel()
 	f, w, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	deadline := runtimePoolTestNow.Add(time.Minute)
@@ -623,6 +640,7 @@ func TestExternalEvictionDeadlineIsRecheckedAfterTheDrainProbe(t *testing.T) {
 }
 
 func TestExternalEvictionDuringSuspendRetirementReportsDrainingAndSettles(t *testing.T) {
+	t.Parallel()
 	f, _, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	f.r.setRuntimePoolCondition(&pool, &pool.Status, corev1alpha1.RuntimePoolConditionWorkerEviction, metav1.ConditionFalse,
@@ -686,6 +704,7 @@ func (w runtimePoolStatusConflictWriter) Patch(ctx context.Context, obj client.O
 }
 
 func TestExternalEvictionOutcomeIsRecordedBeforeColdBoot(t *testing.T) {
+	t.Parallel()
 	for _, interruption := range []string{"status conflict", "restart after marker removal"} {
 		t.Run(interruption, func(t *testing.T) {
 			f, w, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
@@ -747,6 +766,7 @@ func TestExternalEvictionOutcomeIsRecordedBeforeColdBoot(t *testing.T) {
 }
 
 func TestExternalSuspendDeadlineBreachIsTerminal(t *testing.T) {
+	t.Parallel()
 	f, w, pod, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	sequence := w.Spec.Workload.Sequence
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -787,6 +807,7 @@ func TestExternalSuspendDeadlineBreachIsTerminal(t *testing.T) {
 }
 
 func TestExternalEvictionOutcomeIsRecordedWhenItsDrainingReportWasLost(t *testing.T) {
+	t.Parallel()
 	const previousMessage = "an earlier instance's outcome"
 	for _, previous := range []struct {
 		name   string
@@ -871,6 +892,7 @@ func TestExternalEvictionOutcomeIsRecordedWhenItsDrainingReportWasLost(t *testin
 }
 
 func TestExternalEvictionRecordOfAnotherInstanceIsNotPending(t *testing.T) {
+	t.Parallel()
 	f, w, _, _ := nativeRecycleReviewFixtureWith(t, suspendableNativeWorkspace(t))
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
 	if _, err := f.r.recordExternalRuntimeEviction(t.Context(), &pool, w, externalEvictionSourceWorker, runtimePoolTestNow, runtimePoolTestNow.Add(time.Minute), true); err != nil {

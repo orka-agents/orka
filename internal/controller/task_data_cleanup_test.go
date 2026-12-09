@@ -52,6 +52,7 @@ func (s *failingTaskDataCleanup) DeleteParentMessages(context.Context, string, s
 }
 
 func TestTaskDataCleanupFailureRetainsFinalizer(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"result", "artifact", "task messages", "parent messages"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := context.Background()

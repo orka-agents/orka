@@ -68,6 +68,7 @@ const sidebars = {
             'operations/agent-host-protocol',
             'guides/mcp-server',
             'guides/gateways',
+            'guides/rex',
           ],
         },
         {

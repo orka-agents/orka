@@ -9,6 +9,7 @@ package api
 import "testing"
 
 func TestRequesterFromUserInfo(t *testing.T) {
+	t.Parallel()
 	person := &UserInfo{AuthType: AuthTypeOIDC, Issuer: "https://issuer.example.test", Subject: "alice", Username: "alice", Groups: []string{"dev"}}
 	requester := requesterFromUserInfo(person)
 	if requester == nil || requester.Issuer != person.Issuer || requester.Subject != "alice" || requester.Username != "alice" || len(requester.Groups) != 1 {

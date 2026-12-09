@@ -68,9 +68,6 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	delta harnessv2.WorkspaceDeltaDescriptor,
 	session *acpTaskSession,
 ) (acpPublicationResult, error) {
-	deliveryCtx, cancelDelivery := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
-	defer cancelDelivery()
-	ctx = deliveryCtx
 	if d.Publisher == nil {
 		return acpPublicationResult{}, fmt.Errorf("clean-room Workspace/Publisher is required")
 	}
@@ -78,7 +75,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
 		return acpPublicationResult{}, fmt.Errorf("non-empty workspace publication requires intent=write")
 	}
-	prPresentation, err := d.pullRequestPresentationCapability(ctx, task)
+	capabilityCtx, cancelCapability := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
+	prPresentation, err := d.pullRequestPresentationCapability(capabilityCtx, task)
+	cancelCapability()
 	if err != nil {
 		return acpPublicationResult{}, err
 	}
@@ -89,6 +88,12 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if delta.RelativeRoot != relativeRoot {
 		return acpPublicationResult{}, fmt.Errorf("workspace delta relative root does not match the Task workspace subpath")
 	}
+	if err := d.validateSecurityPatchDeltaBeforePublication(context.WithoutCancel(ctx), task, baseline, delta); err != nil {
+		return acpPublicationResult{}, err
+	}
+	deliveryCtx, cancelDelivery := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
+	defer cancelDelivery()
+	ctx = deliveryCtx
 	if workspace.PublicationCredentialRef == nil || strings.TrimSpace(workspace.PublicationCredentialRef.Name) == "" {
 		return acpPublicationResult{}, &acpDeliveryError{
 			state: corev1alpha1.TaskDeliveryStateCredentialBlocked, outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,

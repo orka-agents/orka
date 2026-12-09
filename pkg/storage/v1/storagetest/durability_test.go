@@ -212,7 +212,7 @@ var fakeReplicatedWrites = []writeCase[*fakeReplicated]{{
 }}
 
 func TestDurabilityPassesAProviderThatKeepsItsWrites(t *testing.T) {
-	runDurability(t, newFakeReplicated(fakeReplicatedFaults{}), fakeReplicatedWrites, fakeReplicatedHarness)
+	runDurability(t, newFakeReplicated(fakeReplicatedFaults{}), fakeReplicatedWrites, fakeReplicatedHarness, suiteOptions{})
 }
 
 func TestWritesDuringFailoverPassAProviderThatSettlesThem(t *testing.T) {
@@ -253,7 +253,7 @@ func TestDurabilityFailsAFailoverItCannotCheck(t *testing.T) {
 			run: func(t *testing.T) {
 				runDurability(t, newFakeReplicated(fakeReplicatedFaults{}), nil, DurabilityHarness{
 					Restart: fakeReplicatedHarness.Restart, Failovers: fakeReplicatedHarness.Failovers,
-				})
+				}, suiteOptions{})
 			},
 			want: "needs HoldWrites",
 		},
@@ -272,19 +272,19 @@ func TestDurabilityFailsAFailoverItCannotCheck(t *testing.T) {
 					HoldWrites: func(t *testing.T, p storagev1.ProviderDescriber) func(int) {
 						return p.(*fakeAsync).holdWrites(t)
 					},
-				})
+				}, suiteOptions{})
 			},
 			want: "an async-replicated switch may lose acknowledged writes",
 		},
 		"failover keeps the incarnation": {
 			run: func(t *testing.T) {
-				runDurability(t, newFakeReplicated(fakeReplicatedFaults{keepIncarnation: true}), fakeReplicatedWrites, fakeReplicatedHarness)
+				runDurability(t, newFakeReplicated(fakeReplicatedFaults{keepIncarnation: true}), fakeReplicatedWrites, fakeReplicatedHarness, suiteOptions{})
 			},
 			want: "a failover changes the incarnation",
 		},
 		"receipt lost and recorded again by the replay": {
 			run: func(t *testing.T) {
-				runDurability(t, newFakeReplicated(fakeReplicatedFaults{loseReceipts: true}), fakeReplicatedWrites, fakeReplicatedHarness)
+				runDurability(t, newFakeReplicated(fakeReplicatedFaults{loseReceipts: true}), fakeReplicatedWrites, fakeReplicatedHarness, suiteOptions{})
 			},
 			want: "the receipt survives with the change",
 		},
