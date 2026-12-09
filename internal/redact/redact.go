@@ -125,8 +125,12 @@ func scanSensitiveAssignmentValue(rest string) int {
 	}
 	switch rest[0] {
 	case '`':
-		if end, _ := scanBacktickTemplate(rest); end > 0 {
-			if end < len(rest) && isAdjacentShellWordChar(rest[end]) {
+		end, _ := scanBacktickTemplate(rest)
+		if end == 0 {
+			end = scanRawBacktickValue(rest)
+		}
+		if end > 0 {
+			if end < len(rest) && hasAdjacentShellWordSuffix(rest[end:]) {
 				return end + scanUnquotedAssignmentValue(rest[end:])
 			}
 			return end
@@ -144,6 +148,30 @@ func scanUnterminatedBacktickValue(rest string) int {
 		return len(rest)
 	}
 	return scanUnquotedAssignmentValue(rest)
+}
+
+func scanRawBacktickValue(rest string) int {
+	if idx := strings.IndexByte(rest[1:], '`'); idx >= 0 {
+		return idx + 2
+	}
+	return 0
+}
+
+func hasAdjacentShellWordSuffix(after string) bool {
+	if len(after) == 0 {
+		return false
+	}
+	for i := range len(after) {
+		c := after[i]
+		if c == ',' || c == ']' || c == '}' {
+			continue
+		}
+		if i > 0 && c == '`' {
+			return strings.IndexByte(after[i+1:], '`') >= 0
+		}
+		return isAdjacentShellWordChar(c)
+	}
+	return false
 }
 
 func isAdjacentShellWordChar(c byte) bool {

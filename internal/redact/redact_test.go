@@ -167,6 +167,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `prefix\\`" + value + "`":           "const password = `[REDACTED]`",
 		"const password = `first\\` --token=x " + value + "`": "const password = `[REDACTED]`",
 		"password := `${don't} " + value + "`":                "password := `[REDACTED]`",
+		"password := `${ " + value + "`":                      "password := `[REDACTED]`",
 		"const password = `prefix${`" + value + "`}`":         "const password = `[REDACTED]`",
 		"const password = `${/[}`]/.source}" + value + "`;":   "const password = `[REDACTED]`;",
 		"password = `C:\\keys\\`":                             "password = `[REDACTED]`",
@@ -213,6 +214,11 @@ func TestSensitiveTextKeepsNeighbouringQuotedValuesSeparate(t *testing.T) {
 		"PASSWORD=first\\\r\n" + value + " done":                                          "PASSWORD=[REDACTED] done",
 		"PASSWORD=first\fAPI_KEY=\"" + value + "\"":                                       "PASSWORD=[REDACTED]\fAPI_KEY=\"[REDACTED]\"",
 		"PASSWORD=`hostname`" + value + " done":                                           "PASSWORD=[REDACTED] done",
+		"PASSWORD=`hostname`," + value + " done":                                          "PASSWORD=[REDACTED] done",
+		"PASSWORD=`hostname`]" + value + " done":                                          "PASSWORD=[REDACTED] done",
+		"PASSWORD=`hostname`}" + value + " done":                                          "PASSWORD=[REDACTED] done",
+		"PASSWORD=`hostname`,," + value + " done":                                         "PASSWORD=[REDACTED] done",
+		"PASSWORD=`hostname`, done":                                                       "PASSWORD=`[REDACTED]`, done",
 	} {
 		if got := SensitiveText(input); got != want {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
@@ -225,6 +231,7 @@ func TestSensitiveTextKeepsSerializedJSONValid(t *testing.T) {
 	for _, source := range []string{
 		"pocSecretRaw = `{\"apiVersion\":\"v1\",\"kind\":\"Secret\"}`",
 		"pocSecretRaw := `{\"apiVersion\":\"v1\"}`",
+		"password := `${ " + value + "`",
 		"const token = \"" + value + "\"",
 		"password: \"" + value + " tail\"",
 		"client_secret=" + value + "\\",
