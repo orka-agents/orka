@@ -1261,6 +1261,15 @@ spec:
                     maximum: 2
                     minimum: 0
                     type: number
+                  toolOutputTokenLimit:
+                    description: |-
+                      ToolOutputTokenLimit caps the tokens of each tool result that a built-in
+                      ACP runtime puts into the model context. Only runtimes that advertise
+                      supportsToolOutputTokenLimit accept it. Unset keeps the runtime default.
+                    format: int32
+                    maximum: 32768
+                    minimum: 256
+                    type: integer
                 type: object
               providerRef:
                 description: |-

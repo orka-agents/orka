@@ -19,6 +19,7 @@ import (
 )
 
 func TestJobBuilderAzureDeploymentEnv(t *testing.T) {
+	t.Parallel()
 	for _, deployment := range []string{"primary-slot", ""} {
 		t.Run("deployment="+deployment, func(t *testing.T) {
 			primary := &corev1alpha1.Provider{Spec: corev1alpha1.ProviderSpec{
@@ -55,6 +56,7 @@ func TestJobBuilderAzureDeploymentEnv(t *testing.T) {
 }
 
 func TestJobBuilderAzureDeploymentEnvControllerOwned(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		spec *corev1alpha1.ProviderSpec

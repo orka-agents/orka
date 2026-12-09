@@ -42,6 +42,7 @@ var exportIntegerTimes = map[string]bool{
 }
 
 func TestExportFamiliesCoverEverySQLiteTable(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	tables := map[string]bool{}
 	rows, err := s.db.QueryContext(t.Context(), `SELECT name FROM sqlite_schema WHERE type = 'table'`)

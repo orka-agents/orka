@@ -22,6 +22,7 @@ func fileBytes(t *testing.T, path string) int64 {
 }
 
 func TestDescribeReportsBindingFacts(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
@@ -63,6 +64,7 @@ func TestDescribeReportsBindingFacts(t *testing.T) {
 }
 
 func TestDescribeCompletedEmptyDataset(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
@@ -77,12 +79,14 @@ func TestDescribeCompletedEmptyDataset(t *testing.T) {
 }
 
 func TestDescribeWithoutUsageForInMemoryDatabase(t *testing.T) {
+	t.Parallel()
 	info, err := setupTestStore(t).Describe(t.Context())
 	require.NoError(t, err)
 	require.Nil(t, info.Usage, "an in-memory database reports no usage")
 }
 
 func TestDescribeReportsUnsupportedSchemaAsIncompatible(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	_, err := s.db.Exec(`PRAGMA user_version=` + strconv.Itoa(SchemaVersion+1))
 	require.NoError(t, err)

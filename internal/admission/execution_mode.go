@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/acp"
 	"github.com/orka-agents/orka/internal/executionmode"
 	"github.com/orka-agents/orka/internal/labels"
 	admissionv1 "k8s.io/api/admission/v1"
@@ -106,6 +107,11 @@ func (v *AgentContractValidator) Handle(ctx context.Context, req ctrladmission.R
 		if !agentUsesBuiltInRuntime(oldObject) && agentUsesBuiltInRuntime(object) {
 			return ctrladmission.Denied("an external Agent cannot be reclassified as a built-in runtime")
 		}
+	}
+	if object.Spec.Model != nil && object.Spec.Model.ToolOutputTokenLimit != nil &&
+		(!agentUsesBuiltInRuntime(object) || object.Spec.Runtime.RuntimeRef != nil ||
+			!acp.BuiltInRuntimeSupportsToolOutputTokenLimit(string(object.Spec.Runtime.Type))) {
+		return ctrladmission.Denied("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
 	}
 	if !agentUsesBuiltInRuntime(object) {
 		return ctrladmission.Allowed("Agent derives its contract from AgentRuntime")

@@ -14,6 +14,7 @@ import (
 )
 
 func TestACPTaskCleanupScopesApprovalEffectsToTask(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name               string
 		owner              string

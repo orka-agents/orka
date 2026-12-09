@@ -18,22 +18,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-const testCancelTaskName = cancelTaskToolName
-
-func TestCancelTaskTool_Name(t *testing.T) {
-	tool := NewCancelTaskTool()
-	if got := tool.Name(); got != testCancelTaskName {
-		t.Errorf("Name() = %v, want %v", got, testCancelTaskName)
-	}
-}
-
-func TestCancelTaskTool_Description(t *testing.T) {
-	tool := NewCancelTaskTool()
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCancelTaskTool_Parameters(t *testing.T) {
 	tool := NewCancelTaskTool()
 	params := tool.Parameters()

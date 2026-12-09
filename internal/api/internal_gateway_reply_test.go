@@ -37,6 +37,7 @@ func budgetRequest(t *testing.T, f *gatewayMessageAPIFixture, id string) (int, m
 }
 
 func TestGatewayReplyExcludedFromCompatibilityAdvertisement(t *testing.T) {
+	t.Parallel()
 	request := &llm.CompletionRequest{}
 	injectOrkaTools(request)
 	require.NotEmpty(t, request.Tools)
@@ -46,6 +47,7 @@ func TestGatewayReplyExcludedFromCompatibilityAdvertisement(t *testing.T) {
 }
 
 func TestInternalGatewayMessageBudgetRevocationAndReceipts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, *gatewayMessageAPIFixture)
@@ -90,6 +92,7 @@ func TestInternalGatewayMessageBudgetRevocationAndReceipts(t *testing.T) {
 }
 
 func TestInternalGatewayMessageBudgetWriterRevocation(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	status, _ := f.request(t, []byte(`{"requestID":"existing","content":"working"}`))
 	require.Equal(t, 202, status)
@@ -110,6 +113,7 @@ func TestInternalGatewayMessageBudgetWriterRevocation(t *testing.T) {
 }
 
 func TestNativeGatewayReplyToolAPIAndSQLite(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	f.service.Config.InterimMessagesPerTask = 2
 	sessionBefore, err := f.db.GetSession(t.Context(), f.event.Namespace, f.event.SessionName)

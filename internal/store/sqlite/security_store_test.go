@@ -100,6 +100,7 @@ func onlyPatchProposal(t *testing.T, s *Store, namespace, findingID string) stor
 }
 
 func TestPatchProposalPublicationEvidenceBindIsImmutableAndReplaySafe(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	initial, bound := testPatchProposalPublication("immutable")
@@ -174,6 +175,7 @@ func TestPatchProposalPublicationEvidenceBindIsImmutableAndReplaySafe(t *testing
 }
 
 func TestCreateScanRunAtomicallyRejectsConcurrentActiveIdempotency(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	start := make(chan struct{})
@@ -245,6 +247,7 @@ func TestCreateScanRunAtomicallyRejectsConcurrentActiveIdempotency(t *testing.T)
 }
 
 func TestCreateScanRunAtomicallyRejectsConcurrentActiveAcrossConnections(t *testing.T) {
+	t.Parallel()
 	databasePath := filepath.Join(t.TempDir(), "security-scan-admission.db")
 	dbA, err := NewDB(databasePath)
 	if err != nil {
@@ -305,6 +308,7 @@ func TestCreateScanRunAtomicallyRejectsConcurrentActiveAcrossConnections(t *test
 }
 
 func TestSaveThreatModelReplacesCurrentModel(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -355,6 +359,7 @@ func TestSaveThreatModelReplacesCurrentModel(t *testing.T) {
 }
 
 func TestSaveThreatModelIfVersionRejectsStaleVersion(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	save := func(content string, expectedVersion int64) error {
@@ -391,6 +396,7 @@ func TestSaveThreatModelIfVersionRejectsStaleVersion(t *testing.T) {
 }
 
 func TestSaveThreatModelRedactsContent(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"generated", "edited"} {
 		t.Run(source, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -429,6 +435,7 @@ func TestSaveThreatModelRedactsContent(t *testing.T) {
 }
 
 func TestSaveThreatModelCollapsesExistingVersions(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	createdAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
@@ -481,6 +488,7 @@ func TestSaveThreatModelCollapsesExistingVersions(t *testing.T) {
 }
 
 func TestUpsertFindingPreservesMostAdvancedStateAndPRMetadata(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -547,6 +555,7 @@ func TestUpsertFindingPreservesMostAdvancedStateAndPRMetadata(t *testing.T) {
 }
 
 func TestFindingTargetKeyRoundTrips(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	finding := &store.Finding{
@@ -577,6 +586,7 @@ func TestFindingTargetKeyRoundTrips(t *testing.T) {
 }
 
 func TestUpsertFindingAllowsPendingValidationToBecomeTerminal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status         string
 		validationJSON string
@@ -636,6 +646,7 @@ func TestUpsertFindingAllowsPendingValidationToBecomeTerminal(t *testing.T) {
 }
 
 func TestUpsertFindingKeepsValidationJSONWhenValidatedStatusIsPreserved(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -678,6 +689,7 @@ func TestUpsertFindingKeepsValidationJSONWhenValidatedStatusIsPreserved(t *testi
 }
 
 func TestUpsertFindingAllowsPatchPendingToReturnOpen(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -716,6 +728,7 @@ func TestUpsertFindingAllowsPatchPendingToReturnOpen(t *testing.T) {
 }
 
 func TestUpsertFindingPreservesFinalStatesOverOpen(t *testing.T) {
+	t.Parallel()
 	for _, finalState := range []string{"fixed", "resolved", "dismissed", "suppressed", "false_positive"} {
 		t.Run(finalState, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -757,6 +770,7 @@ func TestUpsertFindingPreservesFinalStatesOverOpen(t *testing.T) {
 }
 
 func TestUpsertObservedFindingPreservesAndOrdersUserDecisionTime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	firstDecision := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
@@ -825,6 +839,7 @@ func TestUpsertObservedFindingPreservesAndOrdersUserDecisionTime(t *testing.T) {
 }
 
 func TestUpdateFindingStateTracksUserDecisionTime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	finding := &store.Finding{
@@ -866,6 +881,7 @@ func TestUpdateFindingStateTracksUserDecisionTime(t *testing.T) {
 }
 
 func TestResolveFindingIfCurrentRequiresMatchingOccurrenceAndState(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	newFinding := func(id, scanRunID string) *store.Finding {
@@ -944,6 +960,7 @@ func TestResolveFindingIfCurrentRequiresMatchingOccurrenceAndState(t *testing.T)
 }
 
 func TestUpsertObservedFindingReopensRemediatedStatesWhenObservedAgain(t *testing.T) {
+	t.Parallel()
 	for _, remediatedState := range []string{"fixed", "resolved"} {
 		t.Run(remediatedState, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -985,6 +1002,7 @@ func TestUpsertObservedFindingReopensRemediatedStatesWhenObservedAgain(t *testin
 }
 
 func TestMarkFindingDuplicateExcludesAliasFromListsAndCounts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	newFinding := func(suffix string) *store.Finding {
@@ -1020,6 +1038,7 @@ func TestMarkFindingDuplicateExcludesAliasFromListsAndCounts(t *testing.T) {
 }
 
 func TestFindingAliasStateMutationsFollowCanonical(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	newFinding := func(suffix string) *store.Finding {
@@ -1056,6 +1075,7 @@ func TestFindingAliasStateMutationsFollowCanonical(t *testing.T) {
 }
 
 func TestListPatchProposalsFollowsFlattenedFindingAliases(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	newFinding := func(suffix string) *store.Finding {
@@ -1094,6 +1114,7 @@ func TestListPatchProposalsFollowsFlattenedFindingAliases(t *testing.T) {
 }
 
 func TestReviewSliceStoreRoundTripFilteringAndNamespaceIsolation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1171,6 +1192,7 @@ func TestReviewSliceStoreRoundTripFilteringAndNamespaceIsolation(t *testing.T) {
 }
 
 func TestDroppedFindingStoreRoundTripFiltering(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 
@@ -1212,6 +1234,7 @@ func TestDroppedFindingStoreRoundTripFiltering(t *testing.T) {
 }
 
 func TestFailedValidationExcludesFindingFromRecommendedFilter(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	items := []*store.Finding{
@@ -1233,6 +1256,7 @@ func TestFailedValidationExcludesFindingFromRecommendedFilter(t *testing.T) {
 }
 
 func TestValidatedFindingsRankHigher(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	items := []*store.Finding{
@@ -1254,6 +1278,7 @@ func TestValidatedFindingsRankHigher(t *testing.T) {
 }
 
 func TestListFindingsFiltersByScanRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	for _, finding := range []store.Finding{
@@ -1274,6 +1299,7 @@ func TestListFindingsFiltersByScanRun(t *testing.T) {
 }
 
 func TestUpsertFindingKeepsVerdictsOverValidationErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	for _, prior := range []string{"failed", "skipped", "pending"} {

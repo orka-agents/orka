@@ -25,6 +25,7 @@ import (
 )
 
 func TestPromptCancelRequestedSendsUserRequestedAndEndsCancelled(t *testing.T) {
+	t.Parallel()
 	fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{
 		TerminalEvent: harnessv2.EventCancelled, Outcome: harnessv2.PromptOutcomeCancelled,
 		StopReason: harnessv2.ACPStopReasonCancelled, SettledAt: time.Now().UTC(),
@@ -58,6 +59,7 @@ func TestPromptCancelRequestedSendsUserRequestedAndEndsCancelled(t *testing.T) {
 }
 
 func TestWatchTaskCancellationNamesARequestedCancel(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Task)
