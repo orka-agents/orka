@@ -19,7 +19,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -208,63 +207,6 @@ func waitForFirstTaskPhase(t *testing.T, ctx context.Context, c client.Client, k
 	return 0
 }
 
-func TestTaskInitialListPredicate(t *testing.T) {
-	t.Parallel()
-	now := metav1.Now()
-	r := &TaskReconciler{WebhookNotifier: NewWebhookNotifier()}
-	pred := r.taskInitialListPredicate()
-
-	settled := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace:  "default",
-			Name:       "settled",
-			Finalizers: []string{labels.TaskFinalizer},
-		},
-		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
-		Status: corev1alpha1.TaskStatus{
-			Phase:          corev1alpha1.TaskPhaseSucceeded,
-			CompletionTime: &now,
-		},
-	}
-	if pred.Create(event.CreateEvent{Object: settled, IsInInitialList: true}) {
-		t.Fatal("settled terminal Task should be skipped during initial list")
-	}
-	if !pred.Create(event.CreateEvent{Object: settled, IsInInitialList: false}) {
-		t.Fatal("live CreateEvent must never be skipped")
-	}
-
-	deleting := settled.DeepCopy()
-	deleting.DeletionTimestamp = &now
-	if !pred.Create(event.CreateEvent{Object: deleting, IsInInitialList: true}) {
-		t.Fatal("deleting terminal Task must not be skipped")
-	}
-
-	running := settled.DeepCopy()
-	running.Status.Phase = corev1alpha1.TaskPhaseRunning
-	running.Status.CompletionTime = nil
-	if !pred.Create(event.CreateEvent{Object: running, IsInInitialList: true}) {
-		t.Fatal("running Task must not be skipped")
-	}
-
-	webhookPending := settled.DeepCopy()
-	webhookPending.Spec.WebhookURL = "https://example.invalid/hook"
-	if !pred.Create(event.CreateEvent{Object: webhookPending, IsInInitialList: true}) {
-		t.Fatal("terminal Task with pending webhook must not be skipped")
-	}
-
-	cancelled := settled.DeepCopy()
-	cancelled.Status.Phase = corev1alpha1.TaskPhaseCancelled
-	if !pred.Create(event.CreateEvent{Object: cancelled, IsInInitialList: true}) {
-		t.Fatal("cancelled Task must not be skipped in case child cancellation cascade is pending")
-	}
-
-	scheduledChild := settled.DeepCopy()
-	scheduledChild.Labels = map[string]string{labels.LabelScheduledRun: scheduledRunLabelValue}
-	if !pred.Create(event.CreateEvent{Object: scheduledChild, IsInInitialList: true}) {
-		t.Fatal("scheduled run child Task must not be skipped")
-	}
-}
-
 func measureSingleReconcileThroughput(
 	t *testing.T,
 	ctx context.Context,
@@ -441,9 +383,6 @@ func TestTaskControllerThroughputWiretest(t *testing.T) {
 
 	time.Sleep(2 * time.Second)
 	startupCounts := methodCounts(injector)
-	if startupCounts["ListExecutionEvents"] > 0 {
-		t.Fatalf("expected settled terminal Tasks to be skipped on startup, got ListExecutionEvents=%d", startupCounts["ListExecutionEvents"])
-	}
 	t.Logf("STARTUP_500 elapsed=%s new_task_first_phase=%s rpc=[%s]", time.Since(startTime), startupLatency, formatCounts(startupCounts))
 
 	injector.ResetCounts()

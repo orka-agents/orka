@@ -41,14 +41,11 @@ import (
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	controllerpkg "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -4358,61 +4355,6 @@ func effectiveMaxConcurrentReconciles(controllerName string, configured, default
 	return configured, nil
 }
 
-func (r *TaskReconciler) taskInitialListPredicate() predicate.Predicate {
-	return predicate.Funcs{
-		CreateFunc: func(e event.CreateEvent) bool {
-			if !e.IsInInitialList {
-				return true
-			}
-			task, ok := e.Object.(*corev1alpha1.Task)
-			if !ok {
-				return true
-			}
-			return !r.canSkipInitialListTerminalTask(task)
-		},
-	}
-}
-
-func (r *TaskReconciler) canSkipInitialListTerminalTask(task *corev1alpha1.Task) bool {
-	if task == nil || !task.DeletionTimestamp.IsZero() {
-		return false
-	}
-	if task.Status.Phase != corev1alpha1.TaskPhaseSucceeded && task.Status.Phase != corev1alpha1.TaskPhaseFailed {
-		return false
-	}
-	if task.Status.CompletionTime == nil {
-		return false
-	}
-	if !controllerutil.ContainsFinalizer(task, labels.TaskFinalizer) {
-		return false
-	}
-	if _, cancelRequested := task.Annotations[labels.AnnotationCancelRequested]; cancelRequested {
-		return false
-	}
-	if isMemoryConsolidationTask(task) || task.Labels[labels.LabelScheduledRun] == scheduledRunLabelValue {
-		return false
-	}
-	if task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil {
-		if r.ACPArtifactRetirer != nil && r.DurableControlStore != nil &&
-			!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) {
-			return false
-		}
-		if strings.TrimSpace(task.Labels[acpExecutionWorkspaceLinkLabel]) != "" &&
-			task.Annotations[acpTaskWorkspaceSettledAnnotation] == "" {
-			return false
-		}
-	}
-	if r.WebhookNotifier != nil {
-		if outstanding, _ := terminalNoticeOutstanding(task, r.WebhookNotifier.now()); outstanding {
-			return false
-		}
-		if len(selectedApprovalWebhookEvents(task)) > 0 || firstPendingApprovalNotice(task.Status.ApprovalWebhooks) >= 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	workers, err := effectiveTaskMaxConcurrentReconciles(r.MaxConcurrentReconciles)
 	if err != nil {
@@ -4449,12 +4391,12 @@ func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			return fmt.Errorf("register Task webhook delivery: %w", err)
 		}
 	}
-	taskBuilder := ctrl.NewControllerManagedBy(mgr).
-		For(&corev1alpha1.Task{}, builder.WithPredicates(r.taskInitialListPredicate())).
+	builder := ctrl.NewControllerManagedBy(mgr).
+		For(&corev1alpha1.Task{}).
 		Owns(&batchv1.Job{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(&corev1alpha1.Task{})
-	taskBuilder, err = registerACPTaskWakeWatches(context.Background(), mgr, taskBuilder)
+	builder, err = registerACPTaskWakeWatches(context.Background(), mgr, builder)
 	if err != nil {
 		return fmt.Errorf("register ACP workspace Task wakeups: %w", err)
 	}
@@ -4465,7 +4407,7 @@ func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			mgr.GetLogger().Error(handlerErr, "ACP pre-dispatch informer timing unavailable")
 		}
 	}
-	return taskBuilder.Named("task").
+	return builder.Named("task").
 		WithOptions(controllerpkg.Options{MaxConcurrentReconciles: workers}).
 		Complete(r)
 }
