@@ -90,6 +90,9 @@ func (c *Client) verifyRetainedSnapshots(ctx context.Context, custody *keyCustod
 		if err != nil {
 			return fmt.Errorf("verify agent execution snapshot key: %w", err)
 		}
+		if page == nil {
+			return fmt.Errorf("verify agent execution snapshot key: %w: the provider returned no page", storagev1.ErrIncompatible)
+		}
 		for _, sealed := range page.Snapshots {
 			body, err := openSnapshotBody(custody, sealed)
 			if err != nil {
@@ -115,6 +118,9 @@ func (c *Client) verifyRetainedNativeSessions(ctx context.Context, custody *keyC
 		page, err := c.ListSealedNativeSessions(ctx, cursor, nativeSessionVerificationPageSize)
 		if err != nil {
 			return fmt.Errorf("verify native session key: %w", err)
+		}
+		if page == nil {
+			return fmt.Errorf("verify native session key: %w: the provider returned no page", storagev1.ErrIncompatible)
 		}
 		for _, sealed := range page.Sessions {
 			if err := verifyNativeSessionSeal(custody, sealed); err != nil {

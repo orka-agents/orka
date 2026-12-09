@@ -407,3 +407,29 @@ func TestConcurrentSnapshotPersistsOfOneKey(t *testing.T) {
 		require.Equal(t, body, stored.Body)
 	})
 }
+
+type pagelessStore struct {
+	*recordingStore
+	snapshots bool
+}
+
+func (s *pagelessStore) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	if s.snapshots {
+		return nil, nil
+	}
+	return s.Store.ListSealedAgentExecutionSnapshots(ctx, cursor, limit)
+}
+
+func (s *pagelessStore) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	return nil, nil
+}
+
+func TestActivateSnapshotKeyRefusesAMissingPage(t *testing.T) {
+	for name, snapshots := range map[string]bool{"snapshots": true, "native sessions": false} {
+		t.Run(name, func(t *testing.T) {
+			client, err := storageclient.NewEmbedded(&pagelessStore{recordingStore: newRecordingStore(t), snapshots: snapshots})
+			require.NoError(t, err)
+			require.ErrorIs(t, client.ActivateSnapshotKey(t.Context(), sealedTestKey), storagev1.ErrIncompatible)
+		})
+	}
+}
