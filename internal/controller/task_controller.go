@@ -3361,6 +3361,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 	case corev1alpha1.TaskPhaseCancelled:
 		conditionStatus = metav1.ConditionFalse
 		reason = eventReasonTaskCancelled
+	default:
 	}
 
 	resultRef := task.Status.ResultRef
@@ -4243,6 +4244,7 @@ func (r *TaskReconciler) enforceHistoryLimits(ctx context.Context, task *corev1a
 			succeeded = append(succeeded, child)
 		case corev1alpha1.TaskPhaseFailed:
 			failed = append(failed, child)
+		default:
 		}
 	}
 

@@ -753,6 +753,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			workerArgs = append(workerArgs, task.Spec.Args...)
 			container.Args = workerArgs
 		}
+	default:
 	}
 
 	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{

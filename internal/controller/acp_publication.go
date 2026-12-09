@@ -418,6 +418,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			terminalReason = "publication remote state conflicts with the durable BranchClaim"
 		case store.PublicationOutcomeUnknown:
 			terminalReason = "publication remote outcome could not be independently observed"
+		default:
 		}
 	} else {
 		terminalReason = "publication remote outcome could not be independently observed"
@@ -618,6 +619,7 @@ func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID 
 		target = store.PromptDeliveryCredentialBlocked
 	case corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 		target = store.PromptDeliveryPublicationOutcomeUnknown
+	default:
 	}
 	if err := store.ValidatePromptDeliveryTransition(attempt.DeliveryState, target); err != nil {
 		return err

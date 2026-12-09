@@ -681,6 +681,7 @@ func mcpTaskTerminal(phase corev1alpha1.TaskPhase) bool {
 	switch phase {
 	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 		return true
+	default:
 	}
 	return false
 }
@@ -693,6 +694,7 @@ func (s mcpTaskState) status() string {
 		return mcpStatusFailed
 	case corev1alpha1.TaskPhaseCancelled:
 		return mcpStatusCancelled
+	default:
 	}
 	if !s.response.DeletionTimestamp.IsZero() {
 		return mcpStatusCancelled

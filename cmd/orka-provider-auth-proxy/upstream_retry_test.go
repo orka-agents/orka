@@ -556,6 +556,7 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 			open.Add(1)
 		case http.StateClosed, http.StateHijacked:
 			open.Add(-1)
+		default:
 		}
 	}
 	upstream.Start()

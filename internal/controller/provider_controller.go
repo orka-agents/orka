@@ -113,6 +113,7 @@ func (r *ProviderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		ready, message = false, credential.Message
 	case metav1.ConditionUnknown:
 		message = "Provider configuration is valid; " + credential.Message
+	default:
 	}
 	result, err := r.updateStatus(ctx, provider, ready, message)
 	if err != nil {

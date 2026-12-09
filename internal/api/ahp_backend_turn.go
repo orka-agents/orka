@@ -588,6 +588,7 @@ func (t *ahpTurn) handle(event liveevents.Event) {
 			}
 			t.chat(ahptypes.StateAction{Value: &ahptypes.ChatUsageAction{Type: ahptypes.ActionTypeChatUsage, TurnId: t.id, Usage: info}})
 		}
+	default:
 	}
 }
 
@@ -769,6 +770,7 @@ func (t *ahpTurn) tool(update *harnessv2.ToolCallUpdate) {
 			content = []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: call.output}}
 		}
 		t.completeTool(update.ToolCallID, call, update.Status == harnessv2.ToolCallStatusCompleted, title, content)
+	default:
 	}
 }
 
@@ -850,6 +852,7 @@ func ahpPlanMarkdown(plan *harnessv2.PlanUpdate) string {
 			mark = "x"
 		case harnessv2.PlanEntryInProgress:
 			mark = "~"
+		default:
 		}
 		fmt.Fprintf(&md, "- [%s] %s\n", mark, strings.Join(strings.Fields(entry.Content), " "))
 	}

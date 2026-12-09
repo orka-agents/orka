@@ -265,6 +265,7 @@ func zeroFields(value reflect.Value, path string) []string {
 				zero = append(zero, zeroFields(value.Index(index), fmt.Sprintf("%s[%d]", path, index))...)
 			}
 		}
+	default:
 	}
 	return zero
 }

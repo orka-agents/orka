@@ -135,6 +135,7 @@ func parkedTestTask(kind corev1alpha1.TaskWaitKind, phase corev1alpha1.TaskPhase
 		state, outcome = corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded
 	case corev1alpha1.TaskPhaseFailed:
 		state, outcome = corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed
+	default:
 	}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{

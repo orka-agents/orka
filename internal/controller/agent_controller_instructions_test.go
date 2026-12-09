@@ -224,6 +224,7 @@ func TestAgentDefaultInstructionsRoleConfigMapRecovery(t *testing.T) {
 				case corev1alpha1.AgentRuntimeCodex:
 					message = "codex session configuration exceeds the safe environment limit"
 					invalid = strings.Repeat("<", maxContainerDeliveredPromptBytes/2)
+				default:
 				}
 				roleMap.Data[copilotInstructionsRoleMapKey] = invalid
 				require.NoError(t, r.Update(ctx, roleMap))

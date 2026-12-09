@@ -249,6 +249,7 @@ func mutableArgument(t reflect.Type) bool {
 				return true
 			}
 		}
+	default:
 	}
 	return false
 }
@@ -318,6 +319,7 @@ func (g *generator) typeName(t reflect.Type) (string, error) {
 		if t.NumField() == 0 {
 			return "struct{}", nil
 		}
+	default:
 	}
 	return "", fmt.Errorf("unnamed type %s is not supported", t)
 }

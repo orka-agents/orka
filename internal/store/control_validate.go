@@ -138,6 +138,7 @@ func ValidatePublicationTransitionReceipts(publication Publication, transition P
 		if strings.TrimSpace(transition.TerminalReason) == "" {
 			return ValidationErrorf("terminal publication state %s requires a reason", transition.NewState)
 		}
+	default:
 	}
 	return nil
 }

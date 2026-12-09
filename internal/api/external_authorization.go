@@ -451,6 +451,7 @@ func (h *Handlers) externalRequestNamespace(c fiber.Ctx, policy apiRoutePolicy) 
 			if bodyNamespace != "" {
 				explicit = bodyNamespace
 			}
+		default:
 		}
 	}
 	if policy.trimStoreID && explicit != strings.TrimSpace(explicit) {

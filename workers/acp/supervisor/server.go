@@ -1503,6 +1503,7 @@ func writeClassificationError(w http.ResponseWriter, classification harnessv2.Cl
 		code = harnessv2.ErrorCodeSettled
 	case harnessv2.RequestClassificationDuplicate:
 		status = http.StatusConflict
+	default:
 	}
 	if status == 0 {
 		status = http.StatusConflict
