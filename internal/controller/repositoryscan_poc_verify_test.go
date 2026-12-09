@@ -1572,6 +1572,12 @@ func TestEvaluateControllerPoCVerificationResolvesDepsAndEnvtestBackend(t *testi
 	if err != nil {
 		t.Fatalf("Build(pocTask) error = %v", err)
 	}
+	if got := job.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory]; got.Cmp(defaultVerificationTaskResourceMemoryLimit) != 0 {
+		t.Fatalf("expected PoC verify Job memory limit %s, got %s", defaultVerificationTaskResourceMemoryLimit.String(), got.String())
+	}
+	if got := job.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU]; got.Cmp(defaultVerificationTaskResourceCPULimit) != 0 {
+		t.Fatalf("expected PoC verify Job CPU limit %s, got %s", defaultVerificationTaskResourceCPULimit.String(), got.String())
+	}
 	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, pocTask) {
 		t.Fatal("expected pocPodSpecMatchesTask to accept PoC Job with offline dependency bundle and envtest loopback sandbox")
 	}
