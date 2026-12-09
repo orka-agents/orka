@@ -12,6 +12,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -339,6 +340,9 @@ func TestPlannedDispatchResumesExactJobWithoutReplay(t *testing.T) {
 	if err := store.CreateKubernetesValidationDispatch(t.Context(), dispatch); err != nil {
 		t.Fatal(err)
 	}
+	if err := service.ensureNetworkPolicy(t.Context(), task, job); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.client.Create(t.Context(), job); err != nil {
 		t.Fatal(err)
 	}
@@ -402,5 +406,67 @@ func TestCancellationCleansExactJobAfterLabelRemoval(t *testing.T) {
 	}
 	if err := service.reader.List(t.Context(), jobs); err != nil || len(jobs.Items) != 0 {
 		t.Fatalf("cleanup relied on mutable Job labels: remaining=%d error=%v", len(jobs.Items), err)
+	}
+}
+
+func TestCheckJobFailsWhenNetworkPolicyDeletedOrMutatedAfterDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		mutate      func(*testing.T, *Service, *networkingv1.NetworkPolicy)
+		wantMissing bool
+		wantFailure string
+	}{
+		{
+			name: "deleted",
+			mutate: func(t *testing.T, s *Service, np *networkingv1.NetworkPolicy) {
+				t.Helper()
+				if err := s.client.Delete(t.Context(), np); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantMissing: true,
+			wantFailure: "NetworkPolicy disappeared",
+		},
+		{
+			name: "mutated",
+			mutate: func(t *testing.T, s *Service, np *networkingv1.NetworkPolicy) {
+				t.Helper()
+				np.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+				if err := s.client.Update(t.Context(), np); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantMissing: false,
+			wantFailure: "NetworkPolicy identity or deny-all specification changed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, store := testService(t, true)
+			submission := boundSubmission(t, service, pv.ValidateReport)
+			if err := service.Advance(t.Context(), "default", submission.RequestID); err != nil {
+				t.Fatal(err)
+			}
+			check := submission.Manifest.Checks[0]
+			dispatch, err := store.GetKubernetesValidationDispatch(t.Context(), submission.RunID, pv.Original, check.ID)
+			if err != nil || dispatch.State != pv.DispatchCreated {
+				t.Fatalf("expected created dispatch: dispatch=%+v err=%v", dispatch, err)
+			}
+			netpol := &networkingv1.NetworkPolicy{}
+			if err := service.reader.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: dispatch.JobName}, netpol); err != nil {
+				t.Fatal(err)
+			}
+			tc.mutate(t, service, netpol)
+			if err := service.Advance(t.Context(), "default", submission.RequestID); err != nil {
+				t.Fatal(err)
+			}
+			dispatch, err = store.GetKubernetesValidationDispatch(t.Context(), submission.RunID, pv.Original, check.ID)
+			if err != nil || dispatch.State != pv.DispatchFailed || !strings.Contains(dispatch.Failure, tc.wantFailure) {
+				t.Fatalf("expected failed dispatch (%q): dispatch=%+v err=%v", tc.wantFailure, dispatch, err)
+			}
+			err = service.reader.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: dispatch.JobName}, &networkingv1.NetworkPolicy{})
+			if tc.wantMissing && !apierrors.IsNotFound(err) {
+				t.Fatalf("observeCheckJob recreated deleted NetworkPolicy: err=%v", err)
+			}
+		})
 	}
 }

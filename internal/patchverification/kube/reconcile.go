@@ -223,6 +223,12 @@ func (s *Service) resumePlannedJob(ctx context.Context, submission *pv.Kubernete
 		if existing.UID == "" || !metav1.IsControlledBy(existing, task) || !jobExecutionMatches(job, existing) {
 			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "existing Job identity or execution specification changed")
 		}
+		if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, job.Name, "validation NetworkPolicy disappeared after Job dispatch"); netErr != nil || failureReason != "" {
+			if netErr != nil {
+				return netErr
+			}
+			return s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, failureReason)
+		}
 		return s.store.MarkKubernetesValidationDispatchCreated(ctx, dispatch.RunID, dispatch.Side, check.ID, string(existing.UID))
 	}
 	if !apierrors.IsNotFound(err) {
@@ -296,8 +302,11 @@ func (s *Service) observeCheckJob(ctx context.Context, submission *pv.Kubernetes
 	if !jobExecutionMatches(expected, job) {
 		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, check.ID, "Job execution specification changed")
 	}
-	if err := s.ensureNetworkPolicy(ctx, task, expected); err != nil {
-		return ctrl.Result{}, err
+	if failureReason, netErr := s.verifyDispatchedNetworkPolicy(ctx, task, expected.Name, "validation NetworkPolicy disappeared during execution"); netErr != nil || failureReason != "" {
+		if netErr != nil {
+			return ctrl.Result{}, netErr
+		}
+		return ctrl.Result{}, s.store.MarkKubernetesValidationDispatchFailed(ctx, dispatch.RunID, dispatch.Side, dispatch.CheckID, failureReason)
 	}
 	pods := &corev1.PodList{}
 	if err := s.reader.List(ctx, pods, client.InNamespace(task.Namespace), client.MatchingLabels{"job-name": job.Name}); err != nil {
@@ -535,16 +544,7 @@ func (s *Service) reconcileSideCheckoutGate(ctx context.Context, submission *pv.
 		return "side network gate identity or state is invalid", nil
 	}
 	if gate.Data[sideGateKey] == sideGateReady || sideValidationContainerStarted(pod) {
-		if err := s.verifyExistingNetworkPolicy(ctx, task, expected.Name); err != nil {
-			if apierrors.IsNotFound(err) {
-				return "validation NetworkPolicy disappeared after network gate release", nil
-			}
-			if !IsTransientError(err) {
-				return "validation NetworkPolicy identity or deny-all specification changed", nil
-			}
-			return "", err
-		}
-		return "", nil
+		return s.verifyDispatchedNetworkPolicy(ctx, task, expected.Name, "validation NetworkPolicy disappeared after network gate release")
 	}
 	for _, initStatus := range pod.Status.InitContainerStatuses {
 		if initStatus.Name == checkoutContainerName && initStatus.State.Terminated != nil {

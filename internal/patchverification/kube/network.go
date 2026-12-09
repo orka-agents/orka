@@ -38,6 +38,19 @@ func (s *Service) verifyExistingNetworkPolicy(ctx context.Context, task *corev1a
 	return nil
 }
 
+func (s *Service) verifyDispatchedNetworkPolicy(ctx context.Context, task *corev1alpha1.Task, jobName, missingReason string) (string, error) {
+	if err := s.verifyExistingNetworkPolicy(ctx, task, jobName); err != nil {
+		if apierrors.IsNotFound(err) {
+			return missingReason, nil
+		}
+		if !IsTransientError(err) {
+			return "validation NetworkPolicy identity or deny-all specification changed", nil
+		}
+		return "", err
+	}
+	return "", nil
+}
+
 func (s *Service) ensureNetworkPolicy(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) error {
 	policy := validationNetworkPolicy(task, job.Name)
 	if err := s.OwnObject(task, policy); err != nil {

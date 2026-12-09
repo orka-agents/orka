@@ -89,7 +89,7 @@ and must not be substituted for one another. The standard controller image needs
 `prlimit` installation. Source preparation happens in the worker.
 The general-worker image includes a native limit/exec helper for Git. It applies
 the existing hard limits after replacing the Go process, so Go's argument and
-environment allocation cannot fail under Git's 512 MiB address-space limit.
+environment allocation cannot fail under Git's 2 GiB address-space limit.
 There is no fallback when the helper is missing or cannot install the limits.
 
 The execution profile runs one confined Job per side (`Original` and `Patched`),

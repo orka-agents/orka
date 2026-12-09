@@ -110,7 +110,6 @@ static void accept_rule(struct policy *policy, unsigned int number) {
 static void send_rule(struct policy *policy, unsigned int number, unsigned int flags_argument) {
     size_t start = begin_rule(policy, number);
     load_argument(policy, flags_argument);
-    // TCP Fast Open can connect through sendmsg/sendto without connect(2).
     emit(policy, BPF_ALU | BPF_AND | BPF_K, 0, 0, MSG_FASTOPEN);
     require_value(policy, 0);
     emit(policy, BPF_RET | BPF_K, 0, 0, SECCOMP_RET_ALLOW);
@@ -433,8 +432,6 @@ static void build_policy(struct policy *policy, int local, int fixture, int loop
     ALLOW(vfork);
 #endif
 #undef ALLOW
-    // No namespace, mount, ptrace, process_vm, pidfd_getfd, BPF, keyring,
-    // userfaultfd, io_uring, device creation, or privilege-changing syscalls.
     emit(policy, BPF_RET | BPF_K, 0, 0, DENIED);
 }
 
@@ -462,8 +459,6 @@ static int bounded_limit(int resource, rlim_t ceiling) {
 }
 
 static int install_resource_limits(void) {
-    // NPROC is charged to the real UID across containers. The supervisor
-    // verifies this container's finite pids.max before launching any role.
     return bounded_limit(RLIMIT_CORE, 0) != 0 ||
            bounded_limit(RLIMIT_NOFILE, 2048) != 0 ||
            bounded_limit(RLIMIT_FSIZE, 512 * 1024 * 1024) != 0 ? -1 : 0;
@@ -518,9 +513,6 @@ static int listener_valid(unsigned long port) {
         getsockopt(3, IPPROTO_IPV6, IPV6_V6ONLY, &only_v6, &option_length) != 0) {
         return -1;
     }
-    // Linux makes a socket bound to ::1 IPv6-only even after V6ONLY was
-    // cleared. HTTP uses that exact loopback listener; legacy local fixtures
-    // use a dual-stack wildcard listener. Accept no other binding shape.
     int loopback = IN6_IS_ADDR_LOOPBACK(&address.sin6_addr);
     int wildcard = IN6_IS_ADDR_UNSPECIFIED(&address.sin6_addr);
     if ((!loopback && !wildcard) || only_v6 != (loopback ? 1 : 0)) {
@@ -557,7 +549,6 @@ _Noreturn static void failed(int status) {
 }
 
 int main(int argc, char **argv) {
-    // Positional protocol: UID, profile, role, listener port (0 for subject), --, command...
     if (argc < 7) {
         failed(-1);
     }
@@ -586,8 +577,6 @@ int main(int argc, char **argv) {
     umask(0077);
     char work[64];
     int length = snprintf(work, sizeof(work), "/work/%lu", uid);
-    // A root observer without CAP_DAC_OVERRIDE cannot chdir into the role's
-    // 0700 tree. Enter it only after dropping to that exact role.
     if (length <= 0 || (size_t)length >= sizeof(work) ||
         drop_identity((uid_t)uid) != 0 || chdir(work) != 0 ||
         prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || getppid() != parent ||

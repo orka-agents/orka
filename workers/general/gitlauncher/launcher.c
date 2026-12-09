@@ -26,8 +26,6 @@ int main(int argc, char **argv) {
         {RLIMIT_NOFILE, 256},
         {RLIMIT_CORE, 0},
     };
-    /* This single-threaded native process, not the Go runtime, owns the
-       post-limit interval. No argument or environment allocation follows. */
     for (unsigned int i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
         const struct rlimit limit = {limits[i].value, limits[i].value};
         if (setrlimit(limits[i].resource, &limit) != 0) {
