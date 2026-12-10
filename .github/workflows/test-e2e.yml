@@ -48,54 +48,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test-e2e:
-    name: ${{ matrix.name }} (${{ matrix.part }}/2)
+  build-images:
+    name: Build images (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.job_timeout }}
+    timeout-minutes: 30
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
-        lane: [general, agent-runtime]
-        # Each lane runs as two jobs with their own clusters: part 1 runs the
-        # spec files that match split, and part 2 runs the rest.
-        part: [1, 2]
         include:
-          - lane: general
-            name: Run on Ubuntu
-            cluster: orka-test-e2e
-            labels: "!agent-runtime"
-            # About half of the lane's spec time.
-            split: '/(scheduled_task|coordination_advanced|fake_forge)_test\.go'
-            idle_ttl: 5s
-            # The go test timeout also covers BeforeSuite's image build;
-            # passing runs take about 30m in total.
-            job_timeout: 60
-            test_timeout: 45m
-            ginkgo_timeout: 40m
-          # The built-in runtime lifecycle specs restart the controller and
-          # park, replace, and scale RuntimePools, so they get their own
-          # cluster.
-          - lane: agent-runtime
-            name: Agent runtime lifecycle
-            cluster: orka-test-e2e-agent-runtime
-            labels: agent-runtime
-            # One Ordered container with about 60% of the lane's spec time.
-            split: '/agent_runtime_lifecycle_test\.go'
-            idle_ttl: 15m
-            job_timeout: 75
-            test_timeout: 60m
-            ginkgo_timeout: 55m
+          - group: controller
+            cache: true
+          - group: workers
+            cache: true
+          - group: publisher
+            cache: true
+          - group: acp-a
+            cache: false
+          - group: acp-b
+            cache: false
     env:
-      KIND_CLUSTER: ${{ matrix.cluster }}
-      E2E_CLEANUP_REPORT_DIR: ${{ github.workspace }}/bin/e2e-cleanup/${{ matrix.lane }}-${{ matrix.part }}
-      E2E_GINKGO_LABEL_FILTER: ${{ matrix.labels }}
-      E2E_GINKGO_FOCUS_FILE: ${{ matrix.part == 1 && matrix.split || '' }}
-      E2E_GINKGO_SKIP_FILE: ${{ matrix.part == 2 && matrix.split || '' }}
-      E2E_ACP_IDLE_POOL_TTL: ${{ matrix.idle_ttl }}
-      E2E_GO_TEST_TIMEOUT: ${{ matrix.test_timeout }}
-      E2E_GINKGO_TIMEOUT: ${{ matrix.ginkgo_timeout }}
-      E2E_GINKGO_GRACE_PERIOD: 2m
-      E2E_IMAGE_BUILD_JOBS: "4"
+      E2E_BUILD_IMAGE_GROUP: ${{ matrix.group }}
+      E2E_BUILT_IMAGES_FILE: ${{ github.workspace }}/bin/e2e-built-images.txt
+      E2E_IMAGE_ARCHIVE: ${{ github.workspace }}/bin/e2e-images/${{ matrix.group }}.tar.zst
+      E2E_IMAGE_BUILD_JOBS: "5"
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +78,149 @@ jobs:
       - name: Free disk space for Docker-heavy E2E
         uses: ./.github/actions/free-disk-space
         with:
-          # The runner starts with ~86G free; the space is needed only later.
+          background: "true"
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          check-latest: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+
+      - name: Restore Buildx layer cache
+        id: buildx-cache
+        if: matrix.cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-test-e2e-${{ matrix.group }}-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            buildx-test-e2e-${{ matrix.group }}-${{ runner.os }}-
+
+      - name: Build and archive the images
+        env:
+          E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
+          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$(dirname "${E2E_BUILT_IMAGES_FILE}")" "$(dirname "${E2E_IMAGE_ARCHIVE}")"
+          go test -tags=e2e ./test/e2e/ -run '^TestE2EBuildImageGroup$' -count=1 -timeout 25m -v
+          mapfile -t images < "${E2E_BUILT_IMAGES_FILE}"
+          docker save "${images[@]}" | zstd -T0 -3 -q -o "${E2E_IMAGE_ARCHIVE}"
+          ls -lh "${E2E_IMAGE_ARCHIVE}"
+
+      - name: Rotate Buildx layer cache
+        if: matrix.cache && github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        run: |
+          if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
+            rm -rf "${{ runner.temp }}/buildx-cache"
+            mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
+          fi
+
+      - name: Save Buildx layer cache
+        if: matrix.cache && github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-test-e2e-${{ matrix.group }}-${{ runner.os }}-${{ github.sha }}
+
+      - name: Upload the image archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-images-${{ matrix.group }}
+          path: ${{ env.E2E_IMAGE_ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  test-e2e:
+    name: ${{ matrix.name }}
+    needs: build-images
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.job_timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: general-scheduling
+            name: General (scheduling)
+            cluster: orka-test-e2e
+            idle_ttl: 5s
+            job_timeout: 40
+            test_timeout: 30m
+            ginkgo_timeout: 25m
+          - shard: general-coordination
+            name: General (coordination)
+            cluster: orka-test-e2e
+            idle_ttl: 5s
+            job_timeout: 40
+            test_timeout: 30m
+            ginkgo_timeout: 25m
+          - shard: general-core
+            name: General (core)
+            cluster: orka-test-e2e
+            idle_ttl: 5s
+            job_timeout: 40
+            test_timeout: 30m
+            ginkgo_timeout: 25m
+          - shard: general-rest
+            name: General (remaining)
+            cluster: orka-test-e2e
+            idle_ttl: 5s
+            job_timeout: 40
+            test_timeout: 30m
+            ginkgo_timeout: 25m
+          # The built-in runtime lifecycle specs restart the controller and
+          # park, replace, and scale RuntimePools, so the agent-runtime shards
+          # run on their own clusters with a long idle TTL.
+          - shard: agent-lifecycle
+            name: Agent runtime (lifecycle)
+            cluster: orka-test-e2e-agent-runtime
+            idle_ttl: 15m
+            job_timeout: 45
+            test_timeout: 35m
+            ginkgo_timeout: 30m
+          - shard: agent-evals
+            name: Agent runtime (evals)
+            cluster: orka-test-e2e-agent-runtime
+            idle_ttl: 15m
+            job_timeout: 45
+            test_timeout: 35m
+            ginkgo_timeout: 30m
+          - shard: agent-rest
+            name: Agent runtime (remaining)
+            cluster: orka-test-e2e-agent-runtime
+            idle_ttl: 15m
+            job_timeout: 45
+            test_timeout: 35m
+            ginkgo_timeout: 30m
+    env:
+      KIND_CLUSTER: ${{ matrix.cluster }}
+      E2E_CLEANUP_REPORT_DIR: ${{ github.workspace }}/bin/e2e-cleanup/${{ matrix.shard }}
+      E2E_ACP_IDLE_POOL_TTL: ${{ matrix.idle_ttl }}
+      E2E_GO_TEST_TIMEOUT: ${{ matrix.test_timeout }}
+      E2E_GINKGO_TIMEOUT: ${{ matrix.ginkgo_timeout }}
+      E2E_GINKGO_GRACE_PERIOD: 2m
+      E2E_PREBUILT_IMAGES: "1"
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select the spec shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -Eeuo pipefail
+          bash scripts/e2e-shard.sh check
+          bash scripts/e2e-shard.sh env "${SHARD}" >> "${GITHUB_ENV}"
+
+      - name: Free disk space for Docker-heavy E2E
+        uses: ./.github/actions/free-disk-space
+        with:
           background: "true"
 
       - name: Setup Go
@@ -118,29 +235,36 @@ jobs:
       - name: Verify kind installation
         run: kind version
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Restore Buildx layer cache
-        id: buildx-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the image archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-test-e2e-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            buildx-test-e2e-${{ runner.os }}-
+          pattern: e2e-images-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/e2e-images
 
       - name: Running Test e2e
-        env:
-          E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
-          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
         run: |
           set -Eeuo pipefail
           go mod tidy
           . scripts/lib/e2e-cleanup.sh
           status=0
-          # make test-e2e would also run fmt and vet, which lint covers.
-          if make setup-test-e2e manifests generate test-e2e-run; then
+          make setup-test-e2e &
+          kind_pid=$!
+          go test -tags=e2e -count=1 -run '^$' ./test/e2e/ >/dev/null &
+          compile_pid=$!
+          make controller-gen kustomize >/dev/null &
+          tools_pid=$!
+          load_pids=()
+          for archive in "${RUNNER_TEMP}"/e2e-images/*.tar.zst; do
+            (zstd -dc "${archive}" | docker load >/dev/null) &
+            load_pids+=($!)
+          done
+          for pid in "${kind_pid}" "${compile_pid}" "${tools_pid}" "${load_pids[@]}"; do
+            wait "${pid}" || status=1
+          done
+          if [[ "${status}" -ne 0 ]]; then
+            echo "::error::E2E setup failed"
+          elif make test-e2e-run; then
             :
           else
             status=$?
@@ -155,26 +279,25 @@ jobs:
           fi
           exit "${status}"
 
-      - name: Rotate Buildx layer cache
-        if: github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && success()
-        run: |
-          if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
-            rm -rf "${{ runner.temp }}/buildx-cache"
-            mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
-          fi
-
-      - name: Save Buildx layer cache
-        if: github.ref == 'refs/heads/main' && matrix.lane == 'general' && matrix.part == 1 && steps.buildx-cache.outputs.cache-hit != 'true' && success()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-test-e2e-${{ runner.os }}-${{ github.sha }}
-
       - name: Upload exact cleanup evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-cleanup-evidence-${{ matrix.lane }}-${{ matrix.part }}
+          name: e2e-cleanup-evidence-${{ matrix.shard }}
           path: ${{ env.E2E_CLEANUP_REPORT_DIR }}/
           if-no-files-found: error
           retention-days: 7
+
+  e2e-result:
+    name: E2E Tests
+    needs: [build-images, test-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every E2E job to pass
+        env:
+          RESULTS: ${{ needs.build-images.result }} ${{ needs.test-e2e.result }}
+        run: |
+          echo "build-images / test-e2e: ${RESULTS}"
+          [[ "${RESULTS}" == "success success" ]]

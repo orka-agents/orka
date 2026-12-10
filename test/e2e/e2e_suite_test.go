@@ -46,6 +46,7 @@ var (
 	gatewayNativeWorkerImage     = "ghcr.io/orka-agents/orka/gateway-e2e-worker:e2e"
 	harnessV2FixtureImage        = "ghcr.io/orka-agents/orka/harness-v2-e2e-fixture:e2e"
 	gatewayE2EEnvVar             = "E2E_GATEWAY"
+	e2ePrebuiltImagesEnvVar      = "E2E_PREBUILT_IMAGES"
 	managerRef                   string
 	aiWorkerRef                  string
 	generalWorkerRef             string
@@ -694,11 +695,27 @@ func e2eImageBuilds() []e2eImageBuild {
 }
 
 func buildE2EImages(builds []e2eImageBuild) {
+	if e2eFlagEnabled(e2ePrebuiltImagesEnvVar) {
+		for _, build := range builds {
+			_, err := utils.Run(exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", build.image))
+			ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Prebuilt image %s is not loaded into Docker", build.image)
+		}
+		return
+	}
+	logf := func(format string, args ...any) { _, _ = fmt.Fprintf(GinkgoWriter, format, args...) }
+	ExpectWithOffset(1, runE2EImageBuilds(builds, logf)).NotTo(HaveOccurred(), "Failed to build Docker images")
+}
+
+func runE2EImageBuilds(builds []e2eImageBuild, logf func(string, ...any)) error {
 	jobs := 3
 	if value := strings.TrimSpace(os.Getenv("E2E_IMAGE_BUILD_JOBS")); value != "" {
 		parsed, err := strconv.Atoi(value)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "E2E_IMAGE_BUILD_JOBS must be an integer")
-		ExpectWithOffset(1, parsed).To(BeNumerically(">=", 1), "E2E_IMAGE_BUILD_JOBS must be at least 1")
+		if err != nil {
+			return fmt.Errorf("E2E_IMAGE_BUILD_JOBS must be an integer: %w", err)
+		}
+		if parsed < 1 {
+			return fmt.Errorf("E2E_IMAGE_BUILD_JOBS must be at least 1, got %d", parsed)
+		}
 		jobs = parsed
 	}
 	cacheSrc := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_SRC"))
@@ -720,13 +737,12 @@ func buildE2EImages(builds []e2eImageBuild) {
 				errs[i] = fmt.Errorf("build %s: %w", build.image, err)
 				return
 			}
-			_, _ = fmt.Fprintf(GinkgoWriter, "built %s in %s\n", build.image, time.Since(began).Round(time.Second))
+			logf("built %s in %s\n", build.image, time.Since(began).Round(time.Second))
 		})
 	}
 	wg.Wait()
-	_, _ = fmt.Fprintf(GinkgoWriter, "built %d images in %s with %d jobs\n",
-		len(builds), time.Since(start).Round(time.Second), jobs)
-	ExpectWithOffset(1, errors.Join(errs...)).NotTo(HaveOccurred(), "Failed to build Docker images")
+	logf("built %d images in %s with %d jobs\n", len(builds), time.Since(start).Round(time.Second), jobs)
+	return errors.Join(errs...)
 }
 
 func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []string {
