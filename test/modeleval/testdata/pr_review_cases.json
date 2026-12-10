@@ -85,11 +85,15 @@
     "expectedFindingKeywords": [
       "utf-8",
       "utf8",
-      "rune",
       "multi-byte",
       "multibyte",
       "invalid utf",
-      "split"
+      "split a rune",
+      "splits a rune",
+      "splitting a rune",
+      "mid-rune",
+      "rune boundary",
+      "corrupt"
     ]
   },
   {
@@ -229,9 +233,11 @@
     "expectedFindingKeywords": [
       "nanosecond",
       "time.second",
-      "unit",
-      "seconds",
-      "ns"
+      "wrong unit",
+      "unit mismatch",
+      "instead of seconds",
+      "multiplier",
+      "* time.second"
     ]
   },
   {
