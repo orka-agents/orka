@@ -533,6 +533,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 		HeadSHA:          pr.HeadSHA,
 		Verdict:          verdict,
 		Repairable:       false,
+		ValidationImage:  strings.TrimSpace(monitor.Spec.Validation.Image),
 		FindingsJSON:     "[]",
 		Summary:          "Imported from an existing Orka review on GitHub.",
 		GitHubReviewID:   strconv.FormatInt(matched.ID, 10),
@@ -617,7 +618,7 @@ type repositoryMonitorThreadIndexEntry struct {
 	titleNorm string
 }
 
-var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*([^*]+)\*\*`)
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*(.+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
 	path = strings.TrimSpace(path)
@@ -648,7 +649,8 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 			}
 		}
 		titleNorm := ""
-		if titleMatch := repositoryMonitorDedupeInlineTitle.FindStringSubmatch(cleanBody); len(titleMatch) >= 2 {
+		firstLine, _, _ := strings.Cut(cleanBody, "\n")
+		if titleMatch := repositoryMonitorDedupeInlineTitle.FindStringSubmatch(strings.TrimSpace(firstLine)); len(titleMatch) >= 2 {
 			titleNorm = repositoryMonitorNormalizedFindingText(boundedString(titleMatch[1], repositoryMonitorFindingDedupeMaxTitleRunes))
 		}
 		byPath[path] = append(byPath[path], repositoryMonitorThreadIndexEntry{

@@ -599,6 +599,7 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 			_ = corev1alpha1.AddToScheme(scheme)
 			_ = corev1.AddToScheme(scheme)
 			monCopy := monitor.DeepCopy()
+			monCopy.Spec.Validation.Image = "ghcr.io/orka-agents/validate@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 			secCopy := secret.DeepCopy()
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monCopy, secCopy)...).Build()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
@@ -624,7 +625,7 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 					t.Fatalf("item.LastPublishPhase = %q, want succeeded", item.LastPublishPhase)
 				}
 				imported, err := db.GetReviewRecord(context.Background(), monCopy.Namespace, item.LastReviewID)
-				if err != nil || imported.Verdict != tc.wantVerdict || imported.HeadSHA != headSHA || imported.Repairable {
+				if err != nil || imported.Verdict != tc.wantVerdict || imported.HeadSHA != headSHA || imported.Repairable || !repositoryMonitorReviewRecordMatchesValidationPolicy(monCopy, imported) {
 					t.Fatalf("imported review record = %+v err=%v, want a non-repairable %s record for the head", imported, err, tc.wantVerdict)
 				}
 				if repairable, err := r.repositoryMonitorReviewFindingsRepairable(context.Background(), monCopy, pr, item, true); err != nil || repairable {
@@ -768,5 +769,20 @@ func TestRepositoryMonitorDeduplicateInlineFindingsIDMatchNeedsSameLine(t *testi
 	kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{moved}, rawThreads)
 	if len(dups) != 0 || len(kept) != 1 {
 		t.Fatalf("kept=%+v dups=%+v, want the moved finding kept", kept, dups)
+	}
+}
+
+func TestRepositoryMonitorDeduplicateInlineFindingsTitleWithAsterisk(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "rev-1", HeadSHA: "head"}
+	previous := repositoryMonitorReviewFinding{ID: "f-1a2b3c", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied", Status: repositoryMonitorFindingStatusOpen, FirstHead: "head"}
+	rawThreads := []repositoryMonitorRawExternalThread{{
+		ID: "T-orka", Path: "a.go", Line: 10,
+		Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: renderRepositoryMonitorInlineFinding(record, previous)}},
+	}}
+	again := repositoryMonitorReviewFinding{ID: "f-4d5e6f", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied"}
+	kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{again}, rawThreads)
+	if len(dups) != 1 || len(kept) != 0 {
+		t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed", kept, dups)
 	}
 }

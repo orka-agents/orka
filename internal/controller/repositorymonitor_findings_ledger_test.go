@@ -1032,3 +1032,13 @@ func TestRepositoryMonitorMergeFindingLedgerKeepsAlreadyRaisedOnRepeat(t *testin
 		t.Fatalf("ledger = %+v, want the repeated finding to carry alreadyRaised", ledger)
 	}
 }
+
+func TestRepositoryMonitorMergeFindingLedgerClearsStaleAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old", AlreadyRaised: "T-gone", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].AlreadyRaised != "" || ledger[0].AlreadyRaisedURL != "" {
+		t.Fatalf("ledger = %+v, want stale alreadyRaised cleared", ledger)
+	}
+}

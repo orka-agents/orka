@@ -237,12 +237,10 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 					}
 				}
 			}
-			if strings.TrimSpace(finding.AlreadyRaised) != "" {
-				for j := range ledger {
-					if ledger[j].ID == id {
-						ledger[j].AlreadyRaised = finding.AlreadyRaised
-						ledger[j].AlreadyRaisedURL = finding.AlreadyRaisedURL
-					}
+			for j := range ledger {
+				if ledger[j].ID == id {
+					ledger[j].AlreadyRaised = finding.AlreadyRaised
+					ledger[j].AlreadyRaisedURL = finding.AlreadyRaisedURL
 				}
 			}
 			continue
