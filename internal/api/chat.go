@@ -1649,8 +1649,12 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 const noWaitTaskNouns = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
 
 var (
+	noWaitDelegatedPromptIntroPattern = regexp.MustCompile(
+		`(?i)\b(?:prompt|message|instructions?|command|script|saying|says|ask(?:ing)?\s+it\s+to|tell(?:ing)?\s+it\s+to)\s*(?::|=)?\s*$`,
+	)
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:` + noWaitTaskNouns + `|it|them|completion|results?|output|findings?)\b|` +
+			`\bwait\s+for\s+(?:the\s+|this\s+|that\s+)?[\w-]+\s+to\s+(?:finish|complete|succeed|pass|end)\b|` +
 			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b|` +
 			`\btell\s+me\s+(?:the\s+results?|the\s+output|whether|if)\b`,
@@ -1695,14 +1699,26 @@ func stripQuotedPromptContent(text string) string {
 		switch text[i] {
 		case '`', '"':
 			if end := strings.IndexByte(text[i+1:], text[i]); end >= 0 {
-				b.WriteByte(' ')
+				if noWaitDelegatedPromptIntroPattern.MatchString(text[:i]) {
+					b.WriteByte(' ')
+				} else {
+					b.WriteByte(' ')
+					b.WriteString(text[i+1 : i+1+end])
+					b.WriteByte(' ')
+				}
 				i += end + 2
 				continue
 			}
 		case '\'':
 			if i == 0 || !isNoWaitWordByte(text[i-1]) {
 				if end := findClosingSingleQuote(text, i+1); end >= 0 {
-					b.WriteByte(' ')
+					if noWaitDelegatedPromptIntroPattern.MatchString(text[:i]) {
+						b.WriteByte(' ')
+					} else {
+						b.WriteByte(' ')
+						b.WriteString(text[i+1 : end])
+						b.WriteByte(' ')
+					}
 					i = end + 1
 					continue
 				}
