@@ -2228,37 +2228,72 @@ application storage opens. Both sources produce the same `Config`:
 ```yaml
 bindings:
   state: postgres
-  artifacts: sqlite
+  artifacts: blobs
 adapters:
   postgres:
-    serviceRef: {name: orka-storage-postgres, port: 8443}   # or url: https://...
+    serviceRef: {name: storage-adapter, port: 8443}
     tls:
-      serverName: orka-storage-postgres.orka-system.svc     # optional
-      caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional
+      serverName: storage-adapter.orka-system.svc     # optional
+      caSecretRef: {name: storage-adapter-ca, key: ca.crt}   # optional
     clientAuth:
-      bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+      serviceAccountToken:
+        audience: orka.ai/storage/postgres                  # optional; this is the default
+        expirationSeconds: 3600                             # optional; this is the default
+        tokenPath: /var/run/secrets/orka.ai/storage/postgres/token
+  blobs:
+    url: https://blobs.example.com:8443
+    clientAuth:
+      bearerTokenSecretRef: {name: blobs-client, key: token}
 ```
+
+`clientAuth` sets exactly one mode:
+
+- **`serviceAccountToken`** is the recommended mode for an adapter in the
+  cluster. The controller presents a projected token for its own
+  ServiceAccount, which the adapter verifies with a TokenReview, so no static
+  credential exists to leak or rotate. It requires `serviceRef`: a token that
+  proves the controller's cluster identity is never sent to a `url`. The file
+  names the token file in `tokenPath`, a clean absolute path; the Helm chart
+  projects each adapter's token to
+  `/var/run/secrets/orka.ai/storage/<adapter>/token` and writes that path.
+  Because the kubelet replaces the token before it expires, a client reads the
+  file each time it authenticates. `audience` defaults to
+  `orka.ai/storage/<adapter>`; an explicit one has at most 253 characters,
+  starts with a letter or digit and uses only letters, digits and
+  `. _ ~ : / @ + = -`. It must be an audience the adapter accepts and the
+  Kubernetes API server does not, so the adapter cannot replay the token
+  against the API server, and two adapters cannot share one.
+  `expirationSeconds` defaults to 3600 and is bounded the way Kubernetes
+  bounds projected tokens, from 600 to 4294967296. An empty audience or zero
+  lifetime selects the default.
+- **`bearerTokenSecretRef`** names a static token in a Secret. It is the
+  mode for a `url` adapter outside the cluster. With `serviceRef` it is
+  deprecated in favour of `serviceAccountToken` but still accepted, since
+  earlier releases documented it.
 
 Loading rejects more than one YAML document, field names in another case,
 unknown and duplicate fields, a binding that names no adapter,
 an adapter bound to no contract, an adapter named `sqlite`, an adapter with
 both or neither of `serviceRef` and `url`, a URL that is not `https://` or has
-credentials, a query or a fragment, and an adapter without
-`clientAuth.bearerTokenSecretRef`. The file has no namespace fields: Services
-and Secrets resolve in the installation namespace.
+credentials, a query or a fragment, an adapter with both or neither
+authentication mode, a `serviceAccountToken` with a `url`, and a token
+audience, lifetime or path out of bounds. The file has no namespace fields:
+Services and Secrets resolve in the installation namespace.
 
 The configuration digest is `sha256:` followed by the hex SHA-256 of
 `orka.storage.configuration.v1`, a NUL byte and the compact JSON of the
-bindings in contract order. It covers each binding's backend, SQLite path,
-endpoint, TLS settings and Secret references, never Secret values, and does not
-depend on the source: the default flags and a file binding both contracts to
-the same SQLite path have the same digest. Startup logs the source, digest and
-backends.
+bindings in contract order, with the token defaults filled in. It covers each
+binding's backend, SQLite path, endpoint, TLS settings and authentication:
+the Secret references, or the token mode with its audience, lifetime and path.
+It never covers Secret or token values, and does not depend on the source:
+the default flags and a file binding both contracts to the same SQLite path
+have the same digest. Startup logs the source, digest and backends.
 
 `Config.Resolve` reads the referenced Secrets with the manager's direct API
 reader, so it does not wait for the cache. A configuration that uses only
-SQLite reads nothing. A bearer token must have at least 32 bytes of visible
-ASCII, and a CA bundle at least one PEM certificate.
+SQLite reads nothing, and a `serviceAccountToken` adapter reads only its CA
+Secret, if any. A bearer token must have at least 32 bytes of visible ASCII,
+and a CA bundle at least one PEM certificate.
 
 Until the adapter transport exists, the controller serves both contracts only
 from embedded SQLite. After the Secrets resolve, a contract bound to an

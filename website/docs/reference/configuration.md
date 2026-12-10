@@ -325,18 +325,45 @@ storage:
     artifacts: postgres
   adapters:
     postgres:
-      serviceRef: {name: orka-storage-postgres, port: 8443}   # or url: https://...
+      serviceRef: {name: storage-adapter, port: 8443}
       tls:
-        serverName: orka-storage-postgres.orka-system.svc     # optional
-        caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional; system roots otherwise
+        serverName: storage-adapter.orka-system.svc     # optional
+        caSecretRef: {name: storage-adapter-ca, key: ca.crt}   # optional; system roots otherwise
       clientAuth:
-        bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+        serviceAccountToken: {}   # optional: audience, expirationSeconds
 ```
 
 Each adapter sets exactly one of `serviceRef` and an `https://` `url`, and
 must be bound to at least one contract. Services and Secrets are in the
-release namespace. The controller reads the Secrets directly at startup; they
-are not mounted. A bearer token needs at least 32 visible ASCII characters.
+release namespace.
+
+Each adapter also sets exactly one `clientAuth` mode:
+
+- `serviceAccountToken` is recommended for an adapter in the cluster
+  (`serviceRef`). The controller presents a short-lived token for its own
+  ServiceAccount, which the adapter verifies with a TokenReview, so there is
+  no static credential to store or rotate. The chart projects the token into
+  the controller Pod at `/var/run/secrets/orka.ai/storage/<adapter>/token`,
+  and the kubelet replaces it before it expires. `audience` defaults to
+  `orka.ai/storage/<adapter>`; set another only if the adapter expects it,
+  never one the Kubernetes API server accepts, and give each adapter its own.
+  `expirationSeconds` defaults to `3600` and must be between `600` and
+  `4294967296`. A `url` adapter cannot use this mode, because the token must
+  not leave the cluster.
+- `bearerTokenSecretRef` names a static token of at least 32 visible ASCII
+  characters. Use it for a `url` adapter outside the cluster. With
+  `serviceRef` it still works but is deprecated in favour of
+  `serviceAccountToken`. The controller reads the Secret directly at startup;
+  it is not mounted. For example, with `artifacts: blobs` in the bindings:
+
+```yaml
+storage:
+  adapters:
+    blobs:
+      url: https://blobs.example.com:8443
+      clientAuth:
+        bearerTokenSecretRef: {name: blobs-client, key: token}
+```
 
 :::caution[SQLite only in this release]
 The controller cannot reach a storage adapter yet. With a contract bound to an
