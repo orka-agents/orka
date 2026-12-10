@@ -366,6 +366,7 @@ type templateScanFrame struct {
 	canRegex   bool
 	parenStack []bool
 	prevIdent  string
+	forAwait   bool
 	inIdent    bool
 }
 
@@ -406,6 +407,7 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 				if len(stack) > 0 && stack[len(stack)-1].expr {
 					stack[len(stack)-1].canRegex = false
 					stack[len(stack)-1].prevIdent = ""
+					stack[len(stack)-1].forAwait = false
 				}
 			}
 			continue
@@ -435,16 +437,19 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 		top.braceDepth++
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		return i, false, false, false
 	case '}':
 		top.braceDepth--
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		return i, false, top.braceDepth == 0, false
 	case '(':
-		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent))
+		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		return i, false, false, false
 	case ')':
 		isCtrl := false
@@ -454,14 +459,17 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 		}
 		top.canRegex = isCtrl
 		top.prevIdent = ""
+		top.forAwait = false
 		return i, false, false, false
 	case '`':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		return i, true, false, false
 	case '"', '\'':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		end := skipQuotedInTemplateExpr(rest, i)
 		if end < 0 {
 			return i, false, false, true
@@ -476,11 +484,13 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 			end++
 		}
 		ident := rest[i:end]
+		top.forAwait = top.prevIdent == jsKeywordFor && ident == jsKeywordAwait
 		top.prevIdent = ident
 		top.canRegex = isJSRegexPrefixKeyword(ident)
 		return end - 1, false, false, false
 	}
 	top.prevIdent = ""
+	top.forAwait = false
 	top.canRegex = isJSRegexPrefixPunct(c)
 	return i, false, false, false
 }
@@ -501,16 +511,19 @@ func stepTemplateExprSlash(rest string, start int, top *templateScanFrame) (int,
 	if !top.canRegex {
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		return start, false, false, false
 	}
 	end, matched := scanJSRegexLiteral(rest, start)
 	if !matched {
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		return start, false, false, false
 	}
 	top.canRegex = false
 	top.prevIdent = ""
+	top.forAwait = false
 	if end < 0 {
 		return start, false, false, true
 	}
@@ -616,6 +629,7 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 				if len(s.stack) > 0 && s.stack[len(s.stack)-1].expr {
 					s.stack[len(s.stack)-1].canRegex = false
 					s.stack[len(s.stack)-1].prevIdent = ""
+					s.stack[len(s.stack)-1].forAwait = false
 				}
 			}
 			continue
@@ -637,6 +651,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 	}
 	if isJSIdentChar(c) {
 		if !top.inIdent {
+			top.forAwait = top.prevIdent == jsKeywordFor
 			top.prevIdent = string(c)
 			top.inIdent = true
 		} else if len(top.prevIdent) < 16 {
@@ -645,7 +660,10 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
 		return
 	}
-	top.inIdent = false
+	if top.inIdent {
+		top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
+		top.inIdent = false
+	}
 	if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
 		return
 	}
@@ -720,6 +738,7 @@ func (s *backtickTemplateScanner) stepExprRegexByte(c byte, top *templateScanFra
 		s.inRegex = false
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		top.inIdent = false
 	}
 }
@@ -737,12 +756,14 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 		s.inRegex = true
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		top.inIdent = false
 		s.stepExprRegexByte(c, top)
 		return true
 	}
 	top.canRegex = true
 	top.prevIdent = ""
+	top.forAwait = false
 	top.inIdent = false
 	return false
 }
@@ -753,17 +774,20 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.braceDepth++
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 	case '}':
 		top.braceDepth--
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 		if top.braceDepth == 0 {
 			s.stack = s.stack[:len(s.stack)-1]
 		}
 	case '(':
-		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent))
+		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
 		top.canRegex = true
 		top.prevIdent = ""
+		top.forAwait = false
 	case ')':
 		isCtrl := false
 		if n := len(top.parenStack); n > 0 {
@@ -772,18 +796,22 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		}
 		top.canRegex = isCtrl
 		top.prevIdent = ""
+		top.forAwait = false
 	case '`':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		s.stack = append(s.stack, templateScanFrame{expr: false})
 	case '"', '\'':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.forAwait = false
 		s.quote = c
 	case '/':
 		s.pendingSlash = true
 	default:
 		top.prevIdent = ""
+		top.forAwait = false
 		top.canRegex = isJSRegexPrefixPunct(c)
 	}
 }
@@ -797,9 +825,14 @@ func isJSRegexPrefixPunct(c byte) bool {
 	}
 }
 
+const (
+	jsKeywordAwait = "await"
+	jsKeywordFor   = "for"
+)
+
 func isJSRegexPrefixKeyword(ident string) bool {
 	switch ident {
-	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", "await", "else", "do":
+	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, "else", "do":
 		return true
 	default:
 		return false
@@ -808,7 +841,7 @@ func isJSRegexPrefixKeyword(ident string) bool {
 
 func isJSControlHeaderKeyword(ident string) bool {
 	switch ident {
-	case "if", "while", "for", "with":
+	case "if", "while", jsKeywordFor, "with":
 		return true
 	default:
 		return false
@@ -1141,9 +1174,10 @@ func (p *lineQuoteParity) hasOddCloseQuotesOnLine(s string, pos int, quote byte)
 
 func initCloseQuotesOnLine(cache *lineCloseQuoteCache, s string, pos int, quote byte) {
 	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	rem := s[pos:]
 	lineEnd := len(s)
-	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 && idx <= len(s)-pos {
-		lineEnd = pos + idx
+	if idx := strings.IndexAny(rem, "\r\n"); idx >= 0 {
+		lineEnd = len(s) - (len(rem) - idx)
 	}
 	if lineEnd < lineStart || lineEnd-lineStart > maxCloseQuoteLineBytes {
 		return
