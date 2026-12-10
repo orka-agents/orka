@@ -754,7 +754,7 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 			return ctrl.Result{RequeueAfter: time.Second}, err
 		}
 		if r.acpDeletionRetry.pending(task.UID) {
-			if remaining := r.acpDeletionRetry.wait(task.UID, r.acpDeletionEvidence(ctx, task)); remaining > 0 {
+			if remaining := r.acpDeletionRetry.wait(task.UID, r.acpDeletionEvidence(ctx, task, true)); remaining > 0 {
 				return ctrl.Result{RequeueAfter: remaining}, nil
 			}
 		}
@@ -874,7 +874,7 @@ func (r *TaskReconciler) runACPDeletionCleanupStages(ctx context.Context, task *
 }
 
 func (r *TaskReconciler) acpDeletionRetryResult(ctx context.Context, task *corev1alpha1.Task, outcome acpDeletionOutcome) (ctrl.Result, error) {
-	decision := r.acpDeletionRetry.record(task.UID, outcome, r.acpDeletionEvidence(ctx, task))
+	decision := r.acpDeletionRetry.record(task.UID, outcome, r.acpDeletionEvidence(ctx, task, outcome.err != nil))
 	if decision.returnError {
 		return ctrl.Result{}, outcome.err
 	}

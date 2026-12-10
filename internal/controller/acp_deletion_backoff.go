@@ -171,12 +171,12 @@ func acpDeletionGrowingDelay(base, maximum time.Duration, count int) time.Durati
 	return min(delay, maximum)
 }
 
-func (r *TaskReconciler) acpDeletionEvidence(ctx context.Context, task *corev1alpha1.Task) acpDeletionEvidence {
+func (r *TaskReconciler) acpDeletionEvidence(ctx context.Context, task *corev1alpha1.Task, readAttempt bool) acpDeletionEvidence {
 	evidence := acpDeletionEvidence{generation: task.Generation, resourceVersion: task.ResourceVersion}
 	if current, ok := r.ControllerEpochManager.Current(); ok {
 		evidence.epoch = current.Epoch
 	}
-	if r.DurableControlStore == nil || task.Spec.Type != corev1alpha1.TaskTypeAgent ||
+	if !readAttempt || r.DurableControlStore == nil || task.Spec.Type != corev1alpha1.TaskTypeAgent ||
 		task.Status.Execution == nil || task.Status.Execution.Attempt < 1 {
 		return evidence
 	}

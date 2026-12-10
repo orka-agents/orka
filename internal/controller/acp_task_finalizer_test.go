@@ -681,6 +681,26 @@ func TestDeletingACPTaskCleanupBackoff(t *testing.T) {
 func TestDeletingACPTaskRetryStateExpiry(t *testing.T) {
 	t.Parallel()
 	conflict := fmt.Errorf("%w: restored terminal projection runtime instance does not match its source attempt", store.ErrConflict)
+	t.Run("only failures read the PromptAttempt for evidence", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		ctx := context.Background()
+		hold := acpDeletionOutcome{stage: "prepare", hold: "runtime Session cleanup pending", holdDelay: 2 * time.Second}
+		if _, err := fixture.reconciler.acpDeletionRetryResult(ctx, fixture.task, hold); err != nil {
+			t.Fatal(err)
+		}
+		if len(fixture.control.getAttemptIDs) != 0 {
+			t.Fatalf("a hold read the PromptAttempt %d times, want none", len(fixture.control.getAttemptIDs))
+		}
+		failure := acpDeletionOutcome{stage: "retire-artifacts", err: conflict}
+		if _, err := fixture.reconciler.acpDeletionRetryResult(ctx, fixture.task, failure); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("first failure error = %v, want the conflict", err)
+		}
+		if len(fixture.control.getAttemptIDs) != 1 {
+			t.Fatalf("a failure read the PromptAttempt %d times, want once", len(fixture.control.getAttemptIDs))
+		}
+	})
+
 	t.Run("evidence reads carry a deadline", func(t *testing.T) {
 		t.Parallel()
 		fixture := newDeletionBackoffFixture(t)
