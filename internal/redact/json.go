@@ -599,6 +599,14 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 			continue
 		}
 		if redactedLeaves[i] == leaves[i] && hasSensitiveAssignmentHeadAtEnd(leaves[i]) {
+			if runStart < i {
+				if spanStart, spanEnd := extendPrefixContinuationSpan(leaves, redactedLeaves, runStart, i, end, redactText, pemMask, nonExactMask); spanEnd-spanStart >= 2 {
+					flushRun(runStart, spanStart)
+					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, spanStart, spanEnd, "", redactText, mask, "", "")
+					i, runStart = advanceConcatAfterSpan(leaves, redactedLeaves, spanEnd, end, pemMask)
+					continue
+				}
+			}
 			if spanEnd := extendPrefixHeadValueSpan(leaves, i, end, leaves[i], pemMask); spanEnd-i >= 2 {
 				flushRun(runStart, i)
 				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, i, spanEnd, "", redactText, mask, "", "")
@@ -607,6 +615,14 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 			}
 		}
 		if redactedLeaves[i] == leaves[i] && hasSplitTailAssignmentBackslash(leaves[i]) {
+			if runStart < i {
+				if spanStart, spanEnd := extendPrefixContinuationSpan(leaves, redactedLeaves, runStart, i, end, redactText, pemMask, nonExactMask); spanEnd-spanStart >= 2 {
+					flushRun(runStart, spanStart)
+					mask = markArrayGroupSplitMatches(leaves, redactedLeaves, spanStart, spanEnd, "", redactText, mask, "", "")
+					i, runStart = advanceConcatAfterSpan(leaves, redactedLeaves, spanEnd, end, pemMask)
+					continue
+				}
+			}
 			spanEnd := extendEscapedQuoteAssignmentSpan(leaves, i, end, pemMask)
 			if spanEnd-i >= 2 {
 				flushRun(runStart, i)
@@ -645,7 +661,7 @@ func isCompletedRedactedLeaf(leaf string) bool {
 func extendAdjacentShellContinuationAfterRedacted(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, int) {
 	if quote, escape, ok := openAdjacentShellStateAtEnd(leaves[idx]); ok {
 		if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
-			return idx, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape}, stopMask)
+			return idx, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape, shellSingleQuote: true}, stopMask, nil)
 		}
 		return idx, idx + 1
 	}
@@ -653,7 +669,7 @@ func extendAdjacentShellContinuationAfterRedacted(leaves []string, runStart, idx
 		prefix := strings.Join(leaves[runStart:idx+1], "")
 		if quote, escape, ok := openAdjacentShellStateAtEnd(prefix); ok {
 			if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
-				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape}, stopMask)
+				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape, shellSingleQuote: true}, stopMask, nil)
 			}
 		}
 	}
@@ -738,14 +754,16 @@ func extendRedactedBoundarySpan(leaves, redactedLeaves []string, runStart, idx, 
 
 func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx, end int, redactText func(string) string, pemMask, nonExactMask map[int]bool) (int, int) {
 	prefix := strings.Join(leaves[runStart:idx+1], "")
-	if hasSensitiveAssignmentHeadAtEnd(prefix) {
-		if spanEnd := extendPrefixHeadValueSpan(leaves, idx, end, prefix, pemMask); spanEnd > idx+1 {
-			return runStart, spanEnd
+	if !hasOpenEnclosingValueInPrefix(prefix) {
+		if hasSensitiveAssignmentHeadAtEnd(prefix) {
+			if spanEnd := extendPrefixHeadValueSpan(leaves, idx, end, prefix, pemMask); spanEnd > idx+1 {
+				return runStart, spanEnd
+			}
 		}
-	}
-	if hasSplitTailAssignmentBackslash(prefix) {
-		if spanEnd := extendEscapedQuoteAssignmentSpan(leaves, idx, end, pemMask); spanEnd > idx+1 {
-			return runStart, spanEnd
+		if hasSplitTailAssignmentBackslash(prefix) {
+			if spanEnd := extendEscapedQuoteAssignmentSpan(leaves, idx, end, pemMask); spanEnd > idx+1 {
+				return runStart, spanEnd
+			}
 		}
 	}
 	redactedPrefix := redactText(prefix)
@@ -756,15 +774,18 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 	openURL := hasSplitTailURL(prefix, redactedPrefix)
 	openWord := !openHeader && !openURL && (strings.HasSuffix(redactedPrefix, redactedValue) || hasSplitTailWordSecret(prefix))
 	if !openHeader && !openURL && !openWord {
+		if quote, escape, ok := openAdjacentShellStateAtEnd(prefix); ok {
+			state := openWordScanState{quote: quote, escape: escape, shellSingleQuote: true}
+			if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
+				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, state, pemMask, nil)
+			}
+		}
 		return runStart, idx + 1
 	}
 	if openWord && isCompleteNewlineWordMask(leaves, runStart, idx, nonExactMask) {
 		return idx, idx + 1
 	}
 	stopMask := pemMask
-	if openHeader {
-		stopMask = nonExactMask
-	}
 	if openWord {
 		if spanEnd, ok := extendOpenBacktickTemplateSpan(leaves, runStart, idx, end, stopMask); ok {
 			return runStart, spanEnd
@@ -777,7 +798,7 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 	if openWord {
 		state = openWordStateForTail(prefix, leaves[idx])
 	}
-	return runStart, extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask)
+	return runStart, extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask, nonExactMask)
 }
 
 func extendPrefixHeadValueSpan(leaves []string, idx, end int, prefix string, stopMask map[int]bool) int {
@@ -842,7 +863,7 @@ func extendValueSpanFromLeaf(leaves []string, valIdx, valOffset int, prefix stri
 func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int, prefix string, stopMask map[int]bool) int {
 	shellCtx := isShellAssignmentHeadAtEnd(prefix)
 	spanEnd := firstValIdx
-	state := openWordScanState{}
+	state := openWordScanState{shellSingleQuote: shellCtx}
 	started := false
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
@@ -882,7 +903,7 @@ func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int,
 	return spanEnd
 }
 
-func extendContinuationTail(leaves []string, idx, end int, openHeader, openURL, openWord bool, state openWordScanState, stopMask map[int]bool) int {
+func extendContinuationTail(leaves []string, idx, end int, openHeader, openURL, openWord bool, state openWordScanState, stopMask, nonExactMask map[int]bool) int {
 	spanEnd := idx + 1
 	for spanEnd < end && !stopMask[spanEnd] {
 		if openWord {
@@ -901,9 +922,16 @@ func extendContinuationTail(leaves []string, idx, end int, openHeader, openURL, 
 			}
 			continue
 		}
-		if openHeader && hasHeaderDelimiter(leaves[spanEnd]) {
+		if openHeader {
+			if nonExactMask[spanEnd] && isIndependentNewlineHeaderStop(leaves, spanEnd) {
+				break
+			}
+			if hasHeaderDelimiter(leaves[spanEnd]) {
+				spanEnd++
+				break
+			}
 			spanEnd++
-			break
+			continue
 		}
 		if openURL && hasURLDelimiter(leaves[spanEnd]) {
 			spanEnd++
@@ -912,6 +940,19 @@ func extendContinuationTail(leaves []string, idx, end int, openHeader, openURL, 
 		spanEnd++
 	}
 	return spanEnd
+}
+
+func isIndependentNewlineHeaderStop(leaves []string, idx int) bool {
+	if idx >= len(leaves) {
+		return false
+	}
+	if hasNaturalLanguageLeadAtEnd(leaves[idx]) || hasSensitiveAssignmentHeadAtEnd(leaves[idx]) {
+		return true
+	}
+	if idx > 0 && (hasNaturalLanguageLeadAtEnd(leaves[idx-1]) || hasSensitiveAssignmentHeadAtEnd(leaves[idx-1])) {
+		return true
+	}
+	return false
 }
 
 func isCompleteNewlineWordMask(leaves []string, runStart, idx int, nonExactMask map[int]bool) bool {
@@ -939,7 +980,8 @@ func isCompleteNewlineWordMask(leaves []string, runStart, idx int, nonExactMask 
 		return false
 	}
 	prefix := strings.Join(leaves[runStart:idx+1], "")
-	return openQuoteInSensitiveAssignmentTail(prefix) == 0 && !hasTrailingOddBackslashes(cur)
+	openQ, _ := openQuoteInSensitiveAssignmentTail(prefix)
+	return openQ == 0 && !hasTrailingOddBackslashes(cur)
 }
 
 var naturalLanguageLeadAtEndRe = regexp.MustCompile(`(?i)\b(?:api\s+key|token|secret|password|credential)\s+is\s+$`)
@@ -950,9 +992,10 @@ func hasNaturalLanguageLeadAtEnd(s string) bool {
 
 func openWordStateForTail(prefix, lastLeaf string) openWordScanState {
 	state := openWordScanState{}
-	if quote := openQuoteInSensitiveAssignmentTail(prefix); quote != 0 {
+	if quote, shellCtx := openQuoteInSensitiveAssignmentTail(prefix); quote != 0 {
 		state.quote = quote
-		if quote != '\'' && hasTrailingOddBackslashes(lastLeaf) {
+		state.shellSingleQuote = shellCtx
+		if (quote != '\'' || !shellCtx) && hasTrailingOddBackslashes(lastLeaf) {
 			state.escape = openWordEscapeBackslash
 		}
 		return state
@@ -992,35 +1035,47 @@ func openSensitiveAssignmentTail(prefix string) (string, string, bool) {
 	return "", "", false
 }
 
-func openQuoteInSensitiveAssignmentTail(prefix string) byte {
+func hasOpenEnclosingValueInPrefix(prefix string) bool {
+	if quote, _ := openQuoteInSensitiveAssignmentTail(prefix); quote != 0 {
+		return true
+	}
+	_, rest, ok := openSensitiveAssignmentTail(prefix)
+	if !ok || (!strings.HasPrefix(rest, `\"`) && !strings.HasPrefix(rest, `\'`)) {
+		return false
+	}
+	endPos, closed := scanEscapedQuotedValue(rest)
+	return !closed && endPos == len(rest)
+}
+
+func openQuoteInSensitiveAssignmentTail(prefix string) (byte, bool) {
 	head, rest, ok := openSensitiveAssignmentTail(prefix)
 	if !ok || rest == "" {
-		return 0
+		return 0, false
 	}
 	quote := rest[0]
 	if quote != '"' && quote != '\'' && quote != '`' {
-		return 0
-	}
-	if quote == '`' {
-		if _, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head)); closed {
-			return 0
-		}
-		return quote
+		return 0, false
 	}
 	shellCtx := isShellAssignmentHead(head)
+	if quote == '`' {
+		if _, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head)); closed {
+			return 0, shellCtx
+		}
+		return quote, shellCtx
+	}
 	end := scanQuotedAssignmentValue(rest, 0, shellCtx, nil)
 	if end < len(rest) {
-		return 0
+		return 0, shellCtx
 	}
 	if end > 1 && rest[end-1] == quote {
 		if quote == '\'' && shellCtx {
-			return 0
+			return 0, shellCtx
 		}
 		if !hasTrailingOddBackslashes(rest[:end-1]) {
-			return 0
+			return 0, shellCtx
 		}
 	}
-	return quote
+	return quote, shellCtx
 }
 
 func extendOpenBacktickTemplateSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {
@@ -1130,8 +1185,8 @@ func extendAfterClosedBacktickLeaf(leaves []string, spanEnd, endInLeaf, end int,
 	if endInLeaf < len(leaf) {
 		tail := leaf[endInLeaf:]
 		if (shellCtx && hasAdjacentShellWordSuffix(leaf, 0, endInLeaf, nil)) || (!shellCtx && isUnquotedBacktickSuffixStart(tail[0])) {
-			if include, nextState, done := advanceOpenWordLeaf(tail, openWordScanState{}); !done && include {
-				return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, nextState, stopMask)
+			if include, nextState, done := advanceOpenWordLeaf(tail, openWordScanState{shellSingleQuote: shellCtx}); !done && include {
+				return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, nextState, stopMask, nil)
 			}
 		}
 		return spanEnd
@@ -1139,7 +1194,7 @@ func extendAfterClosedBacktickLeaf(leaves []string, spanEnd, endInLeaf, end int,
 	if spanEnd < end && !stopMask[spanEnd] && len(leaves[spanEnd]) > 0 {
 		next := leaves[spanEnd]
 		if (shellCtx && (isAdjacentShellWordChar(next[0]) || next[0] == '"' || next[0] == '\'' || next[0] == '`')) || (!shellCtx && isUnquotedBacktickSuffixStart(next[0])) {
-			return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, openWordScanState{}, stopMask)
+			return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, openWordScanState{shellSingleQuote: shellCtx}, stopMask, nil)
 		}
 	}
 	return spanEnd
@@ -1222,20 +1277,17 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
 	if !openHeader && !openURL && !openWord {
 		if quote, escape, ok := openAdjacentShellStateAtEnd(leaves[idx]); ok {
-			state := openWordScanState{quote: quote, escape: escape}
+			state := openWordScanState{quote: quote, escape: escape, shellSingleQuote: true}
 			if quote == 0 {
 				if !hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
 					return idx + 1
 				}
 			}
-			return extendContinuationTail(leaves, idx, end, false, false, true, state, pemMask)
+			return extendContinuationTail(leaves, idx, end, false, false, true, state, pemMask, nil)
 		}
 		return idx + 1
 	}
 	stopMask := pemMask
-	if openHeader {
-		stopMask = nonExactMask
-	}
 	if openWord {
 		if spanEnd, ok := extendOpenBacktickTemplateSpan(leaves, idx, idx, end, stopMask); ok {
 			return spanEnd
@@ -1248,7 +1300,7 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	if openWord {
 		state = openWordStateForTail(leaves[idx], leaves[idx])
 	}
-	return extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask)
+	return extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask, nonExactMask)
 }
 
 func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {
@@ -1309,7 +1361,7 @@ func openAdjacentShellStateAtEnd(leaf string) (byte, int, bool) {
 		return 0, openWordEscapeNone, false
 	}
 	rest = leaf[valStart:]
-	include, state, done := advanceOpenWordLeaf(rest, openWordScanState{})
+	include, state, done := advanceOpenWordLeaf(rest, openWordScanState{shellSingleQuote: true})
 	if done || !include || state.quote == 0 {
 		return 0, openWordEscapeNone, false
 	}
@@ -1367,8 +1419,9 @@ const (
 )
 
 type openWordScanState struct {
-	escape int
-	quote  byte
+	escape           int
+	quote            byte
+	shellSingleQuote bool
 }
 
 func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordScanState, bool) {
@@ -1382,7 +1435,7 @@ func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordSc
 	for i < len(leaf) {
 		c := leaf[i]
 		if state.quote != 0 {
-			if c == '\\' && state.quote != '\'' {
+			if c == '\\' && (state.quote != '\'' || !state.shellSingleQuote) {
 				if i+1 == len(leaf) {
 					state.escape = openWordEscapeBackslash
 					return true, state, false
@@ -1398,6 +1451,7 @@ func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordSc
 		}
 		if c == '\\' {
 			nextI, nextState, stop := advanceOpenWordBackslash(leaf, i)
+			nextState.shellSingleQuote = state.shellSingleQuote
 			if stop {
 				return true, nextState, nextState.escape == openWordEscapeNone
 			}
@@ -1410,7 +1464,7 @@ func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordSc
 			continue
 		}
 		if isOpenWordWhitespace(c) {
-			return true, openWordScanState{}, true
+			return true, openWordScanState{shellSingleQuote: state.shellSingleQuote}, true
 		}
 		i++
 	}
@@ -1418,6 +1472,7 @@ func advanceOpenWordLeaf(leaf string, state openWordScanState) (bool, openWordSc
 }
 
 func advanceOpenWordLeafStart(leaf string, state openWordScanState) (int, openWordScanState, bool, bool) {
+	shellSingleQuote := state.shellSingleQuote
 	if state.quote != 0 {
 		if state.escape == openWordEscapeBackslash {
 			state.escape = openWordEscapeNone
@@ -1428,26 +1483,26 @@ func advanceOpenWordLeafStart(leaf string, state openWordScanState) (int, openWo
 	switch state.escape {
 	case openWordEscapeBackslashCR:
 		if leaf[0] != '\n' {
-			return 0, openWordScanState{}, false, true
+			return 0, openWordScanState{shellSingleQuote: shellSingleQuote}, false, true
 		}
-		return 1, openWordScanState{}, true, false
+		return 1, openWordScanState{shellSingleQuote: shellSingleQuote}, true, false
 	case openWordEscapeBackslash:
 		if leaf[0] == '\f' {
-			return 0, openWordScanState{}, false, true
+			return 0, openWordScanState{shellSingleQuote: shellSingleQuote}, false, true
 		}
 		if leaf[0] == '\r' {
 			if len(leaf) == 1 {
-				return 1, openWordScanState{escape: openWordEscapeBackslashCR}, true, false
+				return 1, openWordScanState{escape: openWordEscapeBackslashCR, shellSingleQuote: shellSingleQuote}, true, false
 			}
 			if leaf[1] == '\n' {
-				return 2, openWordScanState{}, true, false
+				return 2, openWordScanState{shellSingleQuote: shellSingleQuote}, true, false
 			}
-			return 0, openWordScanState{}, false, true
+			return 0, openWordScanState{shellSingleQuote: shellSingleQuote}, false, true
 		}
-		return 1, openWordScanState{}, true, false
+		return 1, openWordScanState{shellSingleQuote: shellSingleQuote}, true, false
 	default:
 		if isOpenWordWhitespace(leaf[0]) {
-			return 0, openWordScanState{}, false, true
+			return 0, openWordScanState{shellSingleQuote: shellSingleQuote}, false, true
 		}
 		return 0, state, true, false
 	}
@@ -1499,7 +1554,7 @@ func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask ma
 
 func extendUnquotedAssignmentSpanFromLeaf(leaves []string, firstIdx, startOffset int, shellCtx bool, end int, stopMask map[int]bool) int {
 	spanEnd := firstIdx
-	state := openWordScanState{}
+	state := openWordScanState{shellSingleQuote: shellCtx}
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if spanEnd == firstIdx && startOffset > 0 {
@@ -1509,7 +1564,7 @@ func extendUnquotedAssignmentSpanFromLeaf(leaves []string, firstIdx, startOffset
 			spanEnd++
 			continue
 		}
-		if spanEnd == firstIdx && state == (openWordScanState{}) && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
+		if spanEnd == firstIdx && state.quote == 0 && state.escape == openWordEscapeNone && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
 			if !shellCtx || leaf[0] == '`' {
 				return firstIdx
 			}
