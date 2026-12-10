@@ -1206,3 +1206,23 @@ func (r *cancelAfterVerdictReader) Get(ctx context.Context, key client.ObjectKey
 	}
 	return nil
 }
+
+func TestRepairFinalizerRetiresItsValidationTasksFromOwnerReferences(t *testing.T) {
+	f := newRepairValidationFixture(t)
+	stripped := f.validation.DeepCopy()
+	stripped.Labels = map[string]string{}
+	stripped.Annotations = map[string]string{}
+	unrelated := f.validation.DeepCopy()
+	unrelated.Name, unrelated.UID, unrelated.OwnerReferences = "unrelated", "unrelated-uid", nil
+	reader := fake.NewClientBuilder().WithScheme(repositoryMonitorValidationRuntimeScheme(t)).WithObjects(f.repair, stripped, unrelated).Build()
+
+	uids, err := repositoryMonitorRepairChildTaskUIDs(context.Background(), reader, f.repair)
+	if err != nil || len(uids) != 1 || uids[0] != string(f.validation.UID) {
+		t.Fatalf("repair child identities = (%v, %v), want only the validation Task %s even without its markers", uids, err, f.validation.UID)
+	}
+	notRepair := f.repair.DeepCopy()
+	notRepair.OwnerReferences = nil
+	if uids, err := repositoryMonitorRepairChildTaskUIDs(context.Background(), reader, notRepair); err != nil || len(uids) != 0 {
+		t.Fatalf("non-repair child identities = (%v, %v), want none", uids, err)
+	}
+}
