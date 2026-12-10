@@ -19,7 +19,6 @@ var unservedFamilies = []string{
 	"ScanIngestionStore",
 	"SealedConnectorConsentStore",
 	"SealedConnectorCustodyStore",
-	"SecurityFindingStore",
 }
 
 // familyRevisions gives, for every contract family whose methods all have
@@ -61,6 +60,7 @@ var familyRevisions = map[string]int{
 	"GatewayTaskCleanupReceiptMaintenanceStore": 12,
 	"GatewaySessionCleanupCandidateStore":       12,
 	"SecurityScanStore":                         14,
+	"SecurityFindingStore":                      15,
 	"RepositoryMonitorStore":                    11,
 	"UsageStore":                                9,
 	"TaskUsageObservationReader":                9,
@@ -80,10 +80,6 @@ func (unserved) ArchiveMemoryProposal(context.Context, string, string) error {
 
 func (unserved) BeginMemoryConsolidationRun(context.Context, *storagev1.MemoryConsolidationRun) error {
 	return unservedFamily("MemoryConsolidationStore", "BeginMemoryConsolidationRun")
-}
-
-func (unserved) BindPatchProposalPublicationEvidence(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityFindingStore", "BindPatchProposalPublicationEvidence")
 }
 
 func (unserved) CommitMemoryProposalApplication(context.Context, storagev1.MemoryProposalApplication) (*storagev1.Memory, error) {
@@ -118,20 +114,12 @@ func (unserved) CreateAuthSession(context.Context, storagev1.AuthSession) error 
 	return unservedFamily("AuthSessionStore", "CreateAuthSession")
 }
 
-func (unserved) CreateDroppedFinding(context.Context, *storagev1.DroppedFinding) error {
-	return unservedFamily("SecurityFindingStore", "CreateDroppedFinding")
-}
-
 func (unserved) CreateMemory(context.Context, *storagev1.Memory) error {
 	return unservedFamily("MemoryStore", "CreateMemory")
 }
 
 func (unserved) CreateMemoryProposal(context.Context, *storagev1.MemoryProposal) error {
 	return unservedFamily("MemoryProposalStore", "CreateMemoryProposal")
-}
-
-func (unserved) CreatePatchProposal(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityFindingStore", "CreatePatchProposal")
 }
 
 func (unserved) CreateSealedConnectorCompletion(context.Context, storagev1.CreateSealedConnectorCompletionRequest) error {
@@ -202,14 +190,6 @@ func (unserved) GetAuthSessionByHash(context.Context, string) (storagev1.AuthSes
 	return storagev1.AuthSession{}, unservedFamily("AuthSessionStore", "GetAuthSessionByHash")
 }
 
-func (unserved) GetFinding(context.Context, string, string) (*storagev1.Finding, error) {
-	return nil, unservedFamily("SecurityFindingStore", "GetFinding")
-}
-
-func (unserved) GetFindingCounts(context.Context, string, string) (storagev1.FindingCounts, error) {
-	return storagev1.FindingCounts{}, unservedFamily("SecurityFindingStore", "GetFindingCounts")
-}
-
 func (unserved) GetMemory(context.Context, string, string) (*storagev1.Memory, error) {
 	return nil, unservedFamily("MemoryStore", "GetMemory")
 }
@@ -250,14 +230,6 @@ func (unserved) ListAHPTokens(context.Context, string) ([]storagev1.AHPToken, er
 	return nil, unservedFamily("AHPStore", "ListAHPTokens")
 }
 
-func (unserved) ListDroppedFindings(context.Context, storagev1.DroppedFindingFilter) ([]storagev1.DroppedFinding, string, error) {
-	return nil, "", unservedFamily("SecurityFindingStore", "ListDroppedFindings")
-}
-
-func (unserved) ListFindings(context.Context, storagev1.FindingFilter) ([]storagev1.Finding, string, error) {
-	return nil, "", unservedFamily("SecurityFindingStore", "ListFindings")
-}
-
 func (unserved) ListMemories(context.Context, storagev1.MemoryFilter) ([]storagev1.Memory, error) {
 	return nil, unservedFamily("MemoryStore", "ListMemories")
 }
@@ -268,10 +240,6 @@ func (unserved) ListMemoryConsolidationSessions(context.Context, string, time.Ti
 
 func (unserved) ListMemoryProposals(context.Context, storagev1.MemoryProposalFilter) ([]storagev1.MemoryProposal, error) {
 	return nil, unservedFamily("MemoryProposalStore", "ListMemoryProposals")
-}
-
-func (unserved) ListPatchProposals(context.Context, string, string) ([]storagev1.PatchProposal, error) {
-	return nil, unservedFamily("SecurityFindingStore", "ListPatchProposals")
 }
 
 func (unserved) ListSealedConnectorCompletions(context.Context, string, int) (*storagev1.SealedConnectorCompletionPage, error) {
@@ -288,10 +256,6 @@ func (unserved) ListSealedConnectorCredentials(context.Context, string, int) (*s
 
 func (unserved) ListSealedRetiredConnectorCredentials(context.Context, string, int) (*storagev1.SealedRetiredConnectorCredentialPage, error) {
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ListSealedRetiredConnectorCredentials")
-}
-
-func (unserved) MarkFindingDuplicate(context.Context, string, string, string) error {
-	return unservedFamily("SecurityFindingStore", "MarkFindingDuplicate")
 }
 
 func (unserved) PreviewScanTaskIngestion(context.Context, storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
@@ -338,10 +302,6 @@ func (unserved) ReplaceSealedConnectorCredential(context.Context, storagev1.Repl
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ReplaceSealedConnectorCredential")
 }
 
-func (unserved) ResolveFindingIfCurrent(context.Context, string, string, string, int) (bool, error) {
-	return false, unservedFamily("SecurityFindingStore", "ResolveFindingIfCurrent")
-}
-
 func (unserved) ResolveMemoryProposalApplication(context.Context, string, string) (storagev1.MemoryProposalApplyTarget, error) {
 	return storagev1.MemoryProposalApplyTarget{}, unservedFamily("MemoryProposalStore", "ResolveMemoryProposalApplication")
 }
@@ -374,22 +334,6 @@ func (unserved) TombstoneConnectorCustody(context.Context, string) error {
 	return unservedFamily("SealedConnectorCustodyStore", "TombstoneConnectorCustody")
 }
 
-func (unserved) UpdateFindingState(context.Context, string, string, string) error {
-	return unservedFamily("SecurityFindingStore", "UpdateFindingState")
-}
-
 func (unserved) UpdateMemory(context.Context, *storagev1.Memory) error {
 	return unservedFamily("MemoryStore", "UpdateMemory")
-}
-
-func (unserved) UpdatePatchProposal(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityFindingStore", "UpdatePatchProposal")
-}
-
-func (unserved) UpsertFinding(context.Context, *storagev1.Finding) error {
-	return unservedFamily("SecurityFindingStore", "UpsertFinding")
-}
-
-func (unserved) UpsertObservedFinding(context.Context, *storagev1.Finding) error {
-	return unservedFamily("SecurityFindingStore", "UpsertObservedFinding")
 }

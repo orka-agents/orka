@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -464,7 +465,10 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"CreateScanRun", "UpdateScanRun", "GetScanRun", "ListScanRuns", "ListActiveScanRuns",
 		"ListScanRunsPendingCancellation", "RequestScanRunCancellation", "CompleteScanRunCancellation",
 		"UpsertReviewSlice", "ListReviewSlices", "GetReviewSlice", "UpdateReviewSliceStatus", "GetLatestThreatModel",
-		"SaveThreatModel", "SaveThreatModelIfVersion"} {
+		"SaveThreatModel", "SaveThreatModelIfVersion", "UpsertFinding", "UpsertObservedFinding", "GetFinding",
+		"ListFindings", "GetFindingCounts", "UpdateFindingState", "ResolveFindingIfCurrent", "MarkFindingDuplicate",
+		"CreatePatchProposal", "UpdatePatchProposal", "BindPatchProposalPublicationEvidence", "ListPatchProposals",
+		"CreateDroppedFinding", "ListDroppedFindings"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -496,7 +500,9 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ImplementationJob", "ImplementationJobFilter", "GitHubMutationRecord", "GitHubMutationRecordFilter",
 		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter",
 		"ScanTaskIdentity", "ScanTaskIngestion", "ScanRun", "ThreatModel", "ChangedLineRange", "ReviewSliceFile",
-		"ReviewSliceTest", "ReviewSlice", "ReviewSliceFilter"} {
+		"ReviewSliceTest", "ReviewSlice", "ReviewSliceFilter", "Finding", "FindingEvidenceRef", "FindingFilter", "FindingCounts",
+		"DroppedFinding", "DroppedFindingFilter", "PatchProposal", "PatchPublicationEvidence", "PatchPullRequestEvidence",
+		"PullRequestIntent"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -650,42 +656,51 @@ func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
 	}
 }
 
-func TestGenerationStreamsSecurityScanListsAndWritesRecordsBack(t *testing.T) {
+func TestGenerationStreamsSecurityListsAndWritesRecordsBack(t *testing.T) {
 	m := realModel(t)
-	var scans *service
+	services := map[string]*service{}
 	for _, svc := range m.services {
-		if svc.name == "SecurityScans" {
-			scans = svc
-		}
+		services[svc.name] = svc
 	}
-	if scans == nil {
-		t.Fatal("no SecurityScans service")
-	}
-	streamed := map[string]bool{"ListScanRuns": true, "ListActiveScanRuns": true,
-		"ListScanRunsPendingCancellation": true, "ListReviewSlices": true}
-	writeBacks := 0
-	for _, method := range scans.methods {
-		if streamed[method.name] != (method.stream == streamList) {
-			t.Errorf("%s streams %v", method.name, method.stream)
+	for _, tc := range []struct {
+		service    string
+		streamed   []string
+		rpcs       int
+		writeBacks int
+	}{
+		{"SecurityScans", []string{"ListScanRuns", "ListActiveScanRuns", "ListScanRunsPendingCancellation", "ListReviewSlices"}, 17, 7},
+		{"SecurityFindings", []string{"ListFindings", "ListPatchProposals", "ListDroppedFindings"}, 14, 6},
+	} {
+		svc := services[tc.service]
+		if svc == nil {
+			t.Errorf("no %s service", tc.service)
+			continue
 		}
-		if streamed[method.name] {
-			if paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(paths) != 1 {
-				t.Errorf("%s streams %d lists; want one", method.name, len(paths))
+		writeBacks := 0
+		for _, method := range svc.methods {
+			if slices.Contains(tc.streamed, method.name) != (method.stream == streamList) {
+				t.Errorf("%s streams %v", method.name, method.stream)
+			}
+			if method.stream == streamList {
+				if paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(paths) != 1 {
+					t.Errorf("%s streams %d lists; want one", method.name, len(paths))
+				}
+			}
+			takesRecord := false
+			for _, param := range method.params {
+				takesRecord = takesRecord || param.conv.kind == convRecordPointer
+			}
+			if takesRecord != (len(method.writeBacks) == 1) {
+				t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
+			}
+			if takesRecord {
+				writeBacks++
 			}
 		}
-		takesRecord := false
-		for _, param := range method.params {
-			takesRecord = takesRecord || param.conv.kind == convRecordPointer
+		if len(svc.methods) != tc.rpcs || writeBacks != tc.writeBacks {
+			t.Errorf("%s has %d RPCs and %d write-backs; want %d and %d",
+				tc.service, len(svc.methods), writeBacks, tc.rpcs, tc.writeBacks)
 		}
-		if takesRecord != (len(method.writeBacks) == 1) {
-			t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
-		}
-		if takesRecord {
-			writeBacks++
-		}
-	}
-	if len(scans.methods) != 17 || writeBacks != 7 {
-		t.Fatalf("SecurityScans has %d RPCs and %d write-backs; want 17 and 7", len(scans.methods), writeBacks)
 	}
 }
 
