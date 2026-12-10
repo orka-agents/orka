@@ -10,12 +10,14 @@ import "orka/storage/v1/options.proto";
 option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
 
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls, lineage and turn records. A turn's finalization carries the
-// Session's sealed native state, whose ciphertext can be larger than one
-// message, so ReadSessionTurnFinalizationBasis downloads it and
-// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
-// LoadTranscript and LoadTranscriptThrough return lists the contract does not
-// bound by size, so they stream them.
+// writes, souls, lineage, turn records and sealed native session records. A
+// sealed native session's ciphertext can be larger than one message, so
+// GetSealedNativeSession and ReadSessionTurnFinalizationBasis download it,
+// SaveSealedNativeSession, StageSealedNativeSessionImport and
+// CommitSealedSessionTurnFinalization upload it as a blob, and
+// ListSealedNativeSessions streams each listed record's ciphertext with it.
+// GetSession, ListSessions, LoadTranscript and LoadTranscriptThrough return
+// lists the contract does not bound by size, so they stream them.
 service Sessions {
   option (go_interface) = "SessionStore";
   option (go_interface) = "SessionTypeReader";
@@ -26,6 +28,7 @@ service Sessions {
   option (go_interface) = "SessionSoulWriter";
   option (go_interface) = "SessionLineageStore";
   option (go_interface) = "SessionTurnRecordStore";
+  option (go_interface) = "SealedNativeSessionStore";
 
   rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse) {
     option (kind) = METHOD_KIND_WRITE;
@@ -146,6 +149,22 @@ service Sessions {
   rpc ActivateSessionTurnProjection(ActivateSessionTurnProjectionRequest) returns (ActivateSessionTurnProjectionResponse) {
     option (kind) = METHOD_KIND_WRITE;
     option (rpc_since) = 8;
+  }
+  rpc GetSealedNativeSession(GetSealedNativeSessionRequest) returns (stream GetSealedNativeSessionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc SaveSealedNativeSession(stream SaveSealedNativeSessionRequest) returns (SaveSealedNativeSessionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc StageSealedNativeSessionImport(stream StageSealedNativeSessionImportRequest) returns (StageSealedNativeSessionImportResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc ListSealedNativeSessions(ListSealedNativeSessionsRequest) returns (stream ListSealedNativeSessionsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
   }
 }
 
@@ -594,4 +613,58 @@ message ActivateSessionTurnProjectionRequest {
 
 message ActivateSessionTurnProjectionResponse {
   OutboxProjection projection = 1;
+}
+
+message GetSealedNativeSessionRequest {
+  string namespace = 1;
+  string session_name = 2;
+  string session_uid = 3;
+}
+
+message GetSealedNativeSessionResponse {
+  SealedNativeSession session = 1;
+}
+
+// SaveSealedNativeSessionRequest is both the contract record
+// SaveSealedNativeSession takes and the RPC's request message.
+message SaveSealedNativeSessionRequest {
+  SealedNativeSession record = 1;
+  string request_digest = 2;
+}
+
+message SaveSealedNativeSessionResponse {}
+
+message NativeSessionImportReceipt {
+  string namespace = 1;
+  string session_name = 2;
+  string operation_id = 3;
+  string request_digest = 4;
+  string data_digest = 5;
+  string provider_session_id = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+// StageSealedNativeSessionImportRequest is both the contract record
+// StageSealedNativeSessionImport takes and the RPC's request message.
+message StageSealedNativeSessionImportRequest {
+  SealedNativeSession record = 1;
+  NativeSessionImportReceipt receipt = 2;
+}
+
+message StageSealedNativeSessionImportResponse {
+  NativeSessionImportReceipt receipt = 1;
+}
+
+message SealedNativeSessionPage {
+  repeated SealedNativeSession sessions = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ListSealedNativeSessionsRequest {
+  string cursor = 1;
+  int64 limit = 2;
+}
+
+message ListSealedNativeSessionsResponse {
+  SealedNativeSessionPage page = 1;
 }

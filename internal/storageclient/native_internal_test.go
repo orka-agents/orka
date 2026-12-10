@@ -58,3 +58,13 @@ func TestNativeSessionsAtTheRuntimeCeilingSealWithinTheContractBound(t *testing.
 	require.LessOrEqual(t, len(sealed.Ciphertext), storagev1.MaxSealedNativeSessionBytes)
 	require.Greater(t, len(sealed.Ciphertext), 64<<20, "the sealed form outgrows the general 64 MiB blob limit")
 }
+
+func TestExecutionSnapshotsAtTheCanonicalCeilingSealWithinTheGeneralBlobLimit(t *testing.T) {
+	custody, err := newKeyCustody(make([]byte, SnapshotKeyBytes))
+	require.NoError(t, err)
+	body := bytes.Repeat([]byte{'x'}, harnessv2.MaxCanonicalJSONBytes)
+	_, ciphertext, err := custody.seal(snapshotAdditionalData("task", "sha256:digest", 1), body)
+	require.NoError(t, err)
+	require.Len(t, ciphertext, harnessv2.MaxCanonicalJSONBytes+custody.aead.Overhead())
+	require.Less(t, len(ciphertext), storagev1.MaxResultBytes)
+}

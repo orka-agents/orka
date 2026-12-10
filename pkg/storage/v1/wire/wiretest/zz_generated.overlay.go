@@ -54,6 +54,13 @@ var overlayMethods = []string{
 	"GetLatestExecutionEventSeqs",
 	"ListExecutionEvents",
 	"ListSessionExecutionEvents",
+	"CountAgentExecutionSnapshotReferences",
+	"CreateSealedAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshots",
+	"GetSealedAgentExecutionSnapshot",
+	"ListAgentExecutionSnapshotMetadataBefore",
+	"ListSealedAgentExecutionSnapshots",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
@@ -89,12 +96,14 @@ var overlayMethods = []string{
 	"CreateSessionTurnRecord",
 	"DeleteSession",
 	"EnsureSessionSoulWithLock",
+	"GetSealedNativeSession",
 	"GetSession",
 	"GetSessionCreatedAt",
 	"GetSessionLineage",
 	"GetSessionTurn",
 	"GetSessionType",
 	"IsLocked",
+	"ListSealedNativeSessions",
 	"ListSessions",
 	"ListSessionsPage",
 	"LoadTranscript",
@@ -105,7 +114,9 @@ var overlayMethods = []string{
 	"ReleaseChatTurn",
 	"ReleaseLock",
 	"ReleaseLockWithTokenUsage",
+	"SaveSealedNativeSession",
 	"SearchTranscript",
+	"StageSealedNativeSessionImport",
 	"UpdateTokenCounts",
 	"UpdateTokenCountsWithLock",
 	"LinkUsagePullRequest",
@@ -260,6 +271,34 @@ func (overlay stateOverlay) ListSessionExecutionEvents(ctx context.Context, filt
 	return overlay.client.ListSessionExecutionEvents(ctx, filter)
 }
 
+func (overlay stateOverlay) CountAgentExecutionSnapshotReferences(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (storagev1.AgentExecutionSnapshotReferenceCounts, error) {
+	return overlay.client.CountAgentExecutionSnapshotReferences(ctx, key)
+}
+
+func (overlay stateOverlay) CreateSealedAgentExecutionSnapshot(ctx context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
+	return overlay.client.CreateSealedAgentExecutionSnapshot(ctx, snapshot)
+}
+
+func (overlay stateOverlay) DeleteAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) error {
+	return overlay.client.DeleteAgentExecutionSnapshot(ctx, key)
+}
+
+func (overlay stateOverlay) DeleteAgentExecutionSnapshots(ctx context.Context, taskUID string) error {
+	return overlay.client.DeleteAgentExecutionSnapshots(ctx, taskUID)
+}
+
+func (overlay stateOverlay) GetSealedAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (*storagev1.SealedAgentExecutionSnapshot, error) {
+	return overlay.client.GetSealedAgentExecutionSnapshot(ctx, key)
+}
+
+func (overlay stateOverlay) ListAgentExecutionSnapshotMetadataBefore(ctx context.Context, cutoff time.Time) ([]storagev1.AgentExecutionSnapshotMetadata, error) {
+	return overlay.client.ListAgentExecutionSnapshotMetadataBefore(ctx, cutoff)
+}
+
+func (overlay stateOverlay) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	return overlay.client.ListSealedAgentExecutionSnapshots(ctx, cursor, limit)
+}
+
 func (overlay stateOverlay) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
 	return overlay.client.ConsumeMessages(ctx, request)
 }
@@ -400,6 +439,10 @@ func (overlay stateOverlay) EnsureSessionSoulWithLock(ctx context.Context, owner
 	return overlay.client.EnsureSessionSoulWithLock(ctx, owner, digest)
 }
 
+func (overlay stateOverlay) GetSealedNativeSession(ctx context.Context, namespace string, sessionName string, sessionUID string) (*storagev1.SealedNativeSession, error) {
+	return overlay.client.GetSealedNativeSession(ctx, namespace, sessionName, sessionUID)
+}
+
 func (overlay stateOverlay) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
 	return overlay.client.GetSession(ctx, namespace, name)
 }
@@ -422,6 +465,10 @@ func (overlay stateOverlay) GetSessionType(ctx context.Context, namespace string
 
 func (overlay stateOverlay) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
 	return overlay.client.IsLocked(ctx, namespace, name, currentTask, currentTaskUID, now)
+}
+
+func (overlay stateOverlay) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	return overlay.client.ListSealedNativeSessions(ctx, cursor, limit)
 }
 
 func (overlay stateOverlay) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
@@ -464,8 +511,16 @@ func (overlay stateOverlay) ReleaseLockWithTokenUsage(ctx context.Context, owner
 	return overlay.client.ReleaseLockWithTokenUsage(ctx, owner, inputTokens, outputTokens)
 }
 
+func (overlay stateOverlay) SaveSealedNativeSession(ctx context.Context, request storagev1.SaveSealedNativeSessionRequest) error {
+	return overlay.client.SaveSealedNativeSession(ctx, request)
+}
+
 func (overlay stateOverlay) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
 	return overlay.client.SearchTranscript(ctx, filter)
+}
+
+func (overlay stateOverlay) StageSealedNativeSessionImport(ctx context.Context, request storagev1.StageSealedNativeSessionImportRequest) (*storagev1.NativeSessionImportReceipt, error) {
+	return overlay.client.StageSealedNativeSessionImport(ctx, request)
 }
 
 func (overlay stateOverlay) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {

@@ -49,6 +49,10 @@ const (
 	Sessions_ReadSessionTurnFinalizationBasis_FullMethodName    = "/orka.storage.v1.Sessions/ReadSessionTurnFinalizationBasis"
 	Sessions_CommitSealedSessionTurnFinalization_FullMethodName = "/orka.storage.v1.Sessions/CommitSealedSessionTurnFinalization"
 	Sessions_ActivateSessionTurnProjection_FullMethodName       = "/orka.storage.v1.Sessions/ActivateSessionTurnProjection"
+	Sessions_GetSealedNativeSession_FullMethodName              = "/orka.storage.v1.Sessions/GetSealedNativeSession"
+	Sessions_SaveSealedNativeSession_FullMethodName             = "/orka.storage.v1.Sessions/SaveSealedNativeSession"
+	Sessions_StageSealedNativeSessionImport_FullMethodName      = "/orka.storage.v1.Sessions/StageSealedNativeSessionImport"
+	Sessions_ListSealedNativeSessions_FullMethodName            = "/orka.storage.v1.Sessions/ListSealedNativeSessions"
 )
 
 // SessionsClient is the client API for Sessions service.
@@ -56,12 +60,14 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls, lineage and turn records. A turn's finalization carries the
-// Session's sealed native state, whose ciphertext can be larger than one
-// message, so ReadSessionTurnFinalizationBasis downloads it and
-// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
-// LoadTranscript and LoadTranscriptThrough return lists the contract does not
-// bound by size, so they stream them.
+// writes, souls, lineage, turn records and sealed native session records. A
+// sealed native session's ciphertext can be larger than one message, so
+// GetSealedNativeSession and ReadSessionTurnFinalizationBasis download it,
+// SaveSealedNativeSession, StageSealedNativeSessionImport and
+// CommitSealedSessionTurnFinalization upload it as a blob, and
+// ListSealedNativeSessions streams each listed record's ciphertext with it.
+// GetSession, ListSessions, LoadTranscript and LoadTranscriptThrough return
+// lists the contract does not bound by size, so they stream them.
 type SessionsClient interface {
 	CreateSession(ctx context.Context, in *CreateSessionRequest, opts ...grpc.CallOption) (*CreateSessionResponse, error)
 	GetSession(ctx context.Context, in *GetSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetSessionResponse], error)
@@ -93,6 +99,10 @@ type SessionsClient interface {
 	ReadSessionTurnFinalizationBasis(ctx context.Context, in *ReadSessionTurnFinalizationBasisRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadSessionTurnFinalizationBasisResponse], error)
 	CommitSealedSessionTurnFinalization(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse], error)
 	ActivateSessionTurnProjection(ctx context.Context, in *ActivateSessionTurnProjectionRequest, opts ...grpc.CallOption) (*ActivateSessionTurnProjectionResponse, error)
+	GetSealedNativeSession(ctx context.Context, in *GetSealedNativeSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetSealedNativeSessionResponse], error)
+	SaveSealedNativeSession(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse], error)
+	StageSealedNativeSessionImport(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse], error)
+	ListSealedNativeSessions(ctx context.Context, in *ListSealedNativeSessionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListSealedNativeSessionsResponse], error)
 }
 
 type sessionsClient struct {
@@ -451,17 +461,83 @@ func (c *sessionsClient) ActivateSessionTurnProjection(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *sessionsClient) GetSealedNativeSession(ctx context.Context, in *GetSealedNativeSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[GetSealedNativeSessionResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[6], Sessions_GetSealedNativeSession_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GetSealedNativeSessionRequest, GetSealedNativeSessionResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_GetSealedNativeSessionClient = grpc.ServerStreamingClient[GetSealedNativeSessionResponse]
+
+func (c *sessionsClient) SaveSealedNativeSession(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[7], Sessions_SaveSealedNativeSession_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_SaveSealedNativeSessionClient = grpc.ClientStreamingClient[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]
+
+func (c *sessionsClient) StageSealedNativeSessionImport(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[8], Sessions_StageSealedNativeSessionImport_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_StageSealedNativeSessionImportClient = grpc.ClientStreamingClient[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]
+
+func (c *sessionsClient) ListSealedNativeSessions(ctx context.Context, in *ListSealedNativeSessionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListSealedNativeSessionsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[9], Sessions_ListSealedNativeSessions_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ListSealedNativeSessionsRequest, ListSealedNativeSessionsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_ListSealedNativeSessionsClient = grpc.ServerStreamingClient[ListSealedNativeSessionsResponse]
+
 // SessionsServer is the server API for Sessions service.
 // All implementations must embed UnimplementedSessionsServer
 // for forward compatibility.
 //
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls, lineage and turn records. A turn's finalization carries the
-// Session's sealed native state, whose ciphertext can be larger than one
-// message, so ReadSessionTurnFinalizationBasis downloads it and
-// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
-// LoadTranscript and LoadTranscriptThrough return lists the contract does not
-// bound by size, so they stream them.
+// writes, souls, lineage, turn records and sealed native session records. A
+// sealed native session's ciphertext can be larger than one message, so
+// GetSealedNativeSession and ReadSessionTurnFinalizationBasis download it,
+// SaveSealedNativeSession, StageSealedNativeSessionImport and
+// CommitSealedSessionTurnFinalization upload it as a blob, and
+// ListSealedNativeSessions streams each listed record's ciphertext with it.
+// GetSession, ListSessions, LoadTranscript and LoadTranscriptThrough return
+// lists the contract does not bound by size, so they stream them.
 type SessionsServer interface {
 	CreateSession(context.Context, *CreateSessionRequest) (*CreateSessionResponse, error)
 	GetSession(*GetSessionRequest, grpc.ServerStreamingServer[GetSessionResponse]) error
@@ -493,6 +569,10 @@ type SessionsServer interface {
 	ReadSessionTurnFinalizationBasis(*ReadSessionTurnFinalizationBasisRequest, grpc.ServerStreamingServer[ReadSessionTurnFinalizationBasisResponse]) error
 	CommitSealedSessionTurnFinalization(grpc.ClientStreamingServer[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]) error
 	ActivateSessionTurnProjection(context.Context, *ActivateSessionTurnProjectionRequest) (*ActivateSessionTurnProjectionResponse, error)
+	GetSealedNativeSession(*GetSealedNativeSessionRequest, grpc.ServerStreamingServer[GetSealedNativeSessionResponse]) error
+	SaveSealedNativeSession(grpc.ClientStreamingServer[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]) error
+	StageSealedNativeSessionImport(grpc.ClientStreamingServer[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]) error
+	ListSealedNativeSessions(*ListSealedNativeSessionsRequest, grpc.ServerStreamingServer[ListSealedNativeSessionsResponse]) error
 	mustEmbedUnimplementedSessionsServer()
 }
 
@@ -592,6 +672,18 @@ func (UnimplementedSessionsServer) CommitSealedSessionTurnFinalization(grpc.Clie
 }
 func (UnimplementedSessionsServer) ActivateSessionTurnProjection(context.Context, *ActivateSessionTurnProjectionRequest) (*ActivateSessionTurnProjectionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ActivateSessionTurnProjection not implemented")
+}
+func (UnimplementedSessionsServer) GetSealedNativeSession(*GetSealedNativeSessionRequest, grpc.ServerStreamingServer[GetSealedNativeSessionResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method GetSealedNativeSession not implemented")
+}
+func (UnimplementedSessionsServer) SaveSealedNativeSession(grpc.ClientStreamingServer[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method SaveSealedNativeSession not implemented")
+}
+func (UnimplementedSessionsServer) StageSealedNativeSessionImport(grpc.ClientStreamingServer[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method StageSealedNativeSessionImport not implemented")
+}
+func (UnimplementedSessionsServer) ListSealedNativeSessions(*ListSealedNativeSessionsRequest, grpc.ServerStreamingServer[ListSealedNativeSessionsResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method ListSealedNativeSessions not implemented")
 }
 func (UnimplementedSessionsServer) mustEmbedUnimplementedSessionsServer() {}
 func (UnimplementedSessionsServer) testEmbeddedByValue()                  {}
@@ -1108,6 +1200,42 @@ func _Sessions_ActivateSessionTurnProjection_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Sessions_GetSealedNativeSession_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetSealedNativeSessionRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SessionsServer).GetSealedNativeSession(m, &grpc.GenericServerStream[GetSealedNativeSessionRequest, GetSealedNativeSessionResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_GetSealedNativeSessionServer = grpc.ServerStreamingServer[GetSealedNativeSessionResponse]
+
+func _Sessions_SaveSealedNativeSession_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(SessionsServer).SaveSealedNativeSession(&grpc.GenericServerStream[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_SaveSealedNativeSessionServer = grpc.ClientStreamingServer[SaveSealedNativeSessionRequest, SaveSealedNativeSessionResponse]
+
+func _Sessions_StageSealedNativeSessionImport_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(SessionsServer).StageSealedNativeSessionImport(&grpc.GenericServerStream[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_StageSealedNativeSessionImportServer = grpc.ClientStreamingServer[StageSealedNativeSessionImportRequest, StageSealedNativeSessionImportResponse]
+
+func _Sessions_ListSealedNativeSessions_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ListSealedNativeSessionsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SessionsServer).ListSealedNativeSessions(m, &grpc.GenericServerStream[ListSealedNativeSessionsRequest, ListSealedNativeSessionsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_ListSealedNativeSessionsServer = grpc.ServerStreamingServer[ListSealedNativeSessionsResponse]
+
 // Sessions_ServiceDesc is the grpc.ServiceDesc for Sessions service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1242,6 +1370,26 @@ var Sessions_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "CommitSealedSessionTurnFinalization",
 			Handler:       _Sessions_CommitSealedSessionTurnFinalization_Handler,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "GetSealedNativeSession",
+			Handler:       _Sessions_GetSealedNativeSession_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "SaveSealedNativeSession",
+			Handler:       _Sessions_SaveSealedNativeSession_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "StageSealedNativeSessionImport",
+			Handler:       _Sessions_StageSealedNativeSessionImport_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "ListSealedNativeSessions",
+			Handler:       _Sessions_ListSealedNativeSessions_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "orka/storage/v1/sessions.proto",
