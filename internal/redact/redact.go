@@ -3,6 +3,8 @@ package redact
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -369,6 +371,8 @@ type templateScanFrame struct {
 	forAwait   bool
 	dotCount   int
 	inIdent    bool
+	afterBreak bool
+	labelBreak bool
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
@@ -378,220 +382,34 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 		}
 		return 0, false
 	}
-	stack := []templateScanFrame{{expr: false}}
-	backslashes := 0
-	unclosedQuote := false
-	for i := 1; i < len(rest); i++ {
-		c := rest[i]
-		top := &stack[len(stack)-1]
-		if !top.expr {
-			if c == '\\' {
-				backslashes++
-				continue
-			}
-			evenBS := backslashes%2 == 0
-			backslashes = 0
-			if c == '$' && i+1 < len(rest) && rest[i+1] == '{' && evenBS {
-				stack = append(stack, templateScanFrame{expr: true, braceDepth: 1, canRegex: true})
-				i++
-				continue
-			}
-			if c != '`' {
-				continue
-			}
-			if len(stack) == 1 {
-				if evenBS || isLiteralQuoteClose(rest, 0, i, '`', false, nil) {
-					return i + 1, !unclosedQuote
-				}
-			} else if evenBS {
-				stack = stack[:len(stack)-1]
-				if len(stack) > 0 && stack[len(stack)-1].expr {
-					stack[len(stack)-1].canRegex = false
-					stack[len(stack)-1].prevIdent = ""
-					stack[len(stack)-1].forAwait = false
-				}
-			}
-			continue
-		}
-		backslashes = 0
-		nextIdx, pushTemplate, popExpr, unclosed := stepTemplateExprChar(rest, i, top)
-		if unclosed {
-			unclosedQuote = true
-		}
-		if pushTemplate {
-			stack = append(stack, templateScanFrame{expr: false})
-		} else if popExpr {
-			stack = stack[:len(stack)-1]
-		}
-		i = nextIdx
+	var scanner backtickTemplateScanner
+	scanner.init(false)
+	scanner.allowLiteralQuoteClose = true
+	end, closed := scanner.feed(rest)
+	if !closed {
+		return 0, false
 	}
-	return 0, false
-}
-
-func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool, bool, bool) {
-	c := rest[i]
-	if isJSWhitespace(c) {
-		return i, false, false, false
-	}
-	switch c {
-	case '{':
-		top.braceDepth++
-		top.canRegex = true
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		return i, false, false, false
-	case '}':
-		top.braceDepth--
-		top.canRegex = true
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		return i, false, top.braceDepth == 0, false
-	case '(':
-		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
-		top.canRegex = true
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		return i, false, false, false
-	case ')':
-		isCtrl := false
-		if n := len(top.parenStack); n > 0 {
-			isCtrl = top.parenStack[n-1]
-			top.parenStack = top.parenStack[:n-1]
-		}
-		top.canRegex = isCtrl
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		return i, false, false, false
-	case '`':
-		top.canRegex = false
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		return i, true, false, false
-	case '"', '\'':
-		top.canRegex = false
-		top.prevIdent = ""
-		top.forAwait = false
-		top.dotCount = 0
-		end := skipQuotedInTemplateExpr(rest, i)
-		if end < 0 {
-			return i, false, false, true
-		}
-		return end, false, false, false
-	case '/':
-		top.dotCount = 0
-		return stepTemplateExprSlash(rest, i, top)
-	case '.':
-		top.prevIdent = ""
-		top.forAwait = false
-		if i+2 < len(rest) && rest[i+1] == '.' && rest[i+2] == '.' {
-			top.canRegex = true
-			top.dotCount = 0
-			return i + 2, false, false, false
-		}
-		top.canRegex = false
-		top.dotCount = 0
-		return i, false, false, false
-	}
-	if isJSIdentChar(c) {
-		end := i + 1
-		for end < len(rest) && isJSIdentChar(rest[end]) {
-			end++
-		}
-		ident := rest[i:end]
-		top.forAwait = top.prevIdent == jsKeywordFor && ident == jsKeywordAwait
-		top.prevIdent = ident
-		top.dotCount = 0
-		top.canRegex = isJSRegexPrefixKeyword(ident)
-		return end - 1, false, false, false
-	}
-	top.prevIdent = ""
-	top.forAwait = false
-	top.dotCount = 0
-	top.canRegex = isJSRegexPrefixPunct(c)
-	return i, false, false, false
-}
-
-func stepTemplateExprSlash(rest string, start int, top *templateScanFrame) (int, bool, bool, bool) {
-	if start+1 < len(rest) && rest[start+1] == '/' {
-		if nl := strings.IndexAny(rest[start+2:], "\r\n"); nl >= 0 {
-			return start + 2 + nl, false, false, false
-		}
-		return len(rest) - 1, false, false, false
-	}
-	if start+1 < len(rest) && rest[start+1] == '*' {
-		if end := strings.Index(rest[start+2:], "*/"); end >= 0 {
-			return start + 2 + end + 1, false, false, false
-		}
-		return start, false, false, true
-	}
-	if !top.canRegex {
-		top.canRegex = true
-		top.prevIdent = ""
-		top.forAwait = false
-		return start, false, false, false
-	}
-	end, matched := scanJSRegexLiteral(rest, start)
-	if !matched {
-		top.canRegex = true
-		top.prevIdent = ""
-		top.forAwait = false
-		return start, false, false, false
-	}
-	top.canRegex = false
-	top.prevIdent = ""
-	top.forAwait = false
-	if end < 0 {
-		return start, false, false, true
-	}
-	return end, false, false, false
-}
-
-func scanJSRegexLiteral(rest string, start int) (int, bool) {
-	inClass := false
-	for j := start + 1; j < len(rest); j++ {
-		c := rest[j]
-		if c == '\r' || c == '\n' {
-			return 0, false
-		}
-		if c == '\\' {
-			j++
-			continue
-		}
-		if c == '[' {
-			inClass = true
-			continue
-		}
-		if c == ']' && inClass {
-			inClass = false
-			continue
-		}
-		if c == '/' && !inClass {
-			return j, true
-		}
-	}
-	return -1, true
+	return end, !scanner.hasUnclosedExprToken()
 }
 
 type backtickTemplateScanner struct {
-	literalBackslash bool
-	started          bool
-	stack            []templateScanFrame
-	backslashes      int
-	pendingDollar    bool
-	quote            byte
-	quoteEscape      bool
-	inLineComment    bool
-	inBlockComment   bool
-	pendingSlash     bool
-	pendingBlockEnd  bool
-	inRegex          bool
-	regexClass       bool
-	regexEscape      bool
+	literalBackslash       bool
+	allowLiteralQuoteClose bool
+	started                bool
+	stack                  []templateScanFrame
+	backslashes            int
+	pendingDollar          bool
+	quote                  byte
+	quoteEscape            bool
+	inLineComment          bool
+	inBlockComment         bool
+	pendingSlash           bool
+	pendingBlockEnd        bool
+	inRegex                bool
+	regexClass             bool
+	regexEscape            bool
+	utf8Buf                [utf8.UTFMax]byte
+	utf8Len                int
 }
 
 func (s *backtickTemplateScanner) init(literalBackslash bool) {
@@ -642,15 +460,19 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 				continue
 			}
 			if len(s.stack) == 1 {
-				if evenBS {
+				if evenBS || (s.allowLiteralQuoteClose && isLiteralQuoteClose(chunk, 0, i, '`', false, nil)) {
 					return i + 1, true
 				}
 			} else if evenBS {
 				s.stack = s.stack[:len(s.stack)-1]
 				if len(s.stack) > 0 && s.stack[len(s.stack)-1].expr {
-					s.stack[len(s.stack)-1].canRegex = false
-					s.stack[len(s.stack)-1].prevIdent = ""
-					s.stack[len(s.stack)-1].forAwait = false
+					parent := &s.stack[len(s.stack)-1]
+					parent.canRegex = false
+					parent.prevIdent = ""
+					parent.forAwait = false
+					parent.dotCount = 0
+					parent.afterBreak = false
+					parent.labelBreak = false
 				}
 			}
 			continue
@@ -661,6 +483,10 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 }
 
 func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
+	if s.utf8Len > 0 || c >= utf8.RuneSelf {
+		s.stepExprUTF8Byte(c, top)
+		return
+	}
 	if s.stepExprCommentOrLiteral(c, top) {
 		return
 	}
@@ -673,6 +499,8 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 	if isJSIdentChar(c) {
 		if !top.inIdent {
 			top.forAwait = top.prevIdent == jsKeywordFor
+			top.labelBreak = top.afterBreak
+			top.afterBreak = false
 			top.prevIdent = string(c)
 			top.dotCount = 0
 			top.inIdent = true
@@ -682,15 +510,145 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
 		return
 	}
-	if top.inIdent {
-		top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
-		top.inIdent = false
-	}
+	s.finishExprIdent(top)
 	if isJSWhitespace(c) {
 		top.dotCount = 0
+		if (c == '\r' || c == '\n') && (top.afterBreak || top.labelBreak) {
+			top.canRegex = true
+			top.afterBreak = false
+			top.labelBreak = false
+		}
 		return
 	}
 	s.stepExprToken(c, top)
+}
+
+func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
+	if !top.inIdent {
+		return
+	}
+	top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
+	top.afterBreak = top.prevIdent == jsKeywordBreak || top.prevIdent == jsKeywordContinue
+	top.inIdent = false
+}
+
+func (s *backtickTemplateScanner) stepExprUTF8Byte(c byte, top *templateScanFrame) {
+	if s.utf8Len == 0 {
+		s.utf8Buf[0] = c
+		s.utf8Len = 1
+		if utf8.FullRune(s.utf8Buf[:s.utf8Len]) {
+			r, _ := utf8.DecodeRune(s.utf8Buf[:s.utf8Len])
+			s.utf8Len = 0
+			s.stepExprRune(r, top)
+		}
+		return
+	}
+	if c&0xc0 != 0x80 {
+		s.utf8Len = 0
+		s.stepExprRune(utf8.RuneError, top)
+		s.stepExprByte(c, top)
+		return
+	}
+	s.utf8Buf[s.utf8Len] = c
+	s.utf8Len++
+	if utf8.FullRune(s.utf8Buf[:s.utf8Len]) || s.utf8Len == utf8.UTFMax {
+		r, _ := utf8.DecodeRune(s.utf8Buf[:s.utf8Len])
+		s.utf8Len = 0
+		s.stepExprRune(r, top)
+	}
+}
+
+func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
+	isLineTerm := r == '\u2028' || r == '\u2029'
+	if s.inLineComment {
+		if isLineTerm {
+			s.inLineComment = false
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
+			}
+		}
+		return
+	}
+	if s.inBlockComment {
+		s.pendingBlockEnd = false
+		if isLineTerm && (top.afterBreak || top.labelBreak) {
+			top.canRegex = true
+			top.afterBreak = false
+			top.labelBreak = false
+		}
+		return
+	}
+	if s.inRegex {
+		if isLineTerm {
+			s.inRegex = false
+			s.regexClass = false
+			s.regexEscape = false
+		} else {
+			s.regexEscape = false
+		}
+		return
+	}
+	if s.quote != 0 {
+		s.quoteEscape = false
+		return
+	}
+	if s.pendingSlash {
+		s.pendingSlash = false
+		if top.canRegex && !isLineTerm {
+			s.inRegex = true
+			top.canRegex = false
+			top.prevIdent = ""
+			top.forAwait = false
+			top.inIdent = false
+			top.afterBreak = false
+			top.labelBreak = false
+			return
+		}
+		top.canRegex = true
+		top.prevIdent = ""
+		top.forAwait = false
+		top.inIdent = false
+		top.afterBreak = false
+		top.labelBreak = false
+	}
+	if isJSUnicodeWhitespace(r) {
+		s.finishExprIdent(top)
+		top.dotCount = 0
+		if isLineTerm && (top.afterBreak || top.labelBreak) {
+			top.canRegex = true
+			top.afterBreak = false
+			top.labelBreak = false
+		}
+		return
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$' {
+		if !top.inIdent {
+			top.forAwait = top.prevIdent == jsKeywordFor
+			top.labelBreak = top.afterBreak
+			top.afterBreak = false
+			top.prevIdent = ""
+			top.dotCount = 0
+			top.inIdent = true
+		}
+		top.canRegex = false
+		return
+	}
+	s.finishExprIdent(top)
+	top.prevIdent = ""
+	top.forAwait = false
+	top.dotCount = 0
+	top.afterBreak = false
+	top.labelBreak = false
+	top.canRegex = false
+}
+
+func isJSUnicodeWhitespace(r rune) bool {
+	if r == '\u00a0' || r == '\ufeff' || r == '\u2028' || r == '\u2029' {
+		return true
+	}
+	return unicode.Is(unicode.Zs, r)
 }
 
 func isJSWhitespace(c byte) bool {
@@ -701,6 +659,11 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 	if s.inLineComment {
 		if c == '\r' || c == '\n' {
 			s.inLineComment = false
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
+			}
 		}
 		return true
 	}
@@ -710,6 +673,13 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 			if c == '/' {
 				s.inBlockComment = false
 				return true
+			}
+		}
+		if c == '\r' || c == '\n' {
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
 			}
 		}
 		if c == '*' {
@@ -736,6 +706,10 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 		return true
 	}
 	return false
+}
+
+func (s *backtickTemplateScanner) hasUnclosedExprToken() bool {
+	return s.quote != 0 || s.inBlockComment || s.inRegex
 }
 
 func (s *backtickTemplateScanner) stepExprRegexByte(c byte, top *templateScanFrame) {
@@ -767,6 +741,8 @@ func (s *backtickTemplateScanner) stepExprRegexByte(c byte, top *templateScanFra
 		top.prevIdent = ""
 		top.forAwait = false
 		top.inIdent = false
+		top.afterBreak = false
+		top.labelBreak = false
 	}
 }
 
@@ -785,6 +761,8 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 		top.prevIdent = ""
 		top.forAwait = false
 		top.inIdent = false
+		top.afterBreak = false
+		top.labelBreak = false
 		s.stepExprRegexByte(c, top)
 		return true
 	}
@@ -792,6 +770,8 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	top.prevIdent = ""
 	top.forAwait = false
 	top.inIdent = false
+	top.afterBreak = false
+	top.labelBreak = false
 	return false
 }
 
@@ -799,6 +779,8 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	if c == '.' {
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 		top.dotCount++
 		if top.dotCount == 3 {
 			top.canRegex = true
@@ -815,11 +797,15 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 	case '}':
 		top.braceDepth--
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 		if top.braceDepth == 0 {
 			s.stack = s.stack[:len(s.stack)-1]
 		}
@@ -828,6 +814,8 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 	case ')':
 		isCtrl := false
 		if n := len(top.parenStack); n > 0 {
@@ -837,21 +825,29 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.canRegex = isCtrl
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 	case '`':
 		top.canRegex = false
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 		s.stack = append(s.stack, templateScanFrame{expr: false})
 	case '"', '\'':
 		top.canRegex = false
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 		s.quote = c
 	case '/':
 		s.pendingSlash = true
 	default:
 		top.prevIdent = ""
 		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
 		top.canRegex = isJSRegexPrefixPunct(c)
 	}
 }
@@ -866,8 +862,10 @@ func isJSRegexPrefixPunct(c byte) bool {
 }
 
 const (
-	jsKeywordAwait = "await"
-	jsKeywordFor   = "for"
+	jsKeywordAwait    = "await"
+	jsKeywordFor      = "for"
+	jsKeywordBreak    = "break"
+	jsKeywordContinue = "continue"
 )
 
 func isJSRegexPrefixKeyword(ident string) bool {
@@ -890,20 +888,6 @@ func isJSControlHeaderKeyword(ident string) bool {
 
 func isJSIdentChar(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
-}
-
-func skipQuotedInTemplateExpr(rest string, start int) int {
-	quote := rest[start]
-	for j := start + 1; j < len(rest); j++ {
-		if rest[j] == '\\' {
-			j++
-			continue
-		}
-		if rest[j] == quote {
-			return j
-		}
-	}
-	return -1
 }
 
 func countPrecedingBackslashes(s string, idx int) int {
