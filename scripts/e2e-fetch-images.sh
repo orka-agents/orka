@@ -9,41 +9,47 @@ wait_seconds="${E2E_IMAGE_WAIT_SECONDS:-1500}"
 poll_seconds="${E2E_IMAGE_POLL_SECONDS:-5}"
 expected="$(bash "${root}/scripts/e2e-build-images.sh" groups | wc -l)"
 
-start="${SECONDS}"
-while :; do
-  summary="$(gh api "repos/${repo}/actions/runs/${run_id}/jobs?per_page=100" --jq '
-    [.jobs[] | select(.name | startswith("Build images"))]
-    | "\(map(select(.status == "completed" and .conclusion == "success")) | length) \(map(select(.status == "completed" and .conclusion != "success")) | length)"
-  ' 2>/dev/null || true)"
-  if [[ "${summary}" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
-    ok="${BASH_REMATCH[1]}"
-    bad="${BASH_REMATCH[2]}"
-    if [[ "${bad}" -gt 0 ]]; then
-      echo "::error::${bad} image build job(s) did not succeed" >&2
-      exit 1
-    fi
-    if [[ "${ok}" -ge "${expected}" ]]; then
-      break
-    fi
-  fi
-  if (( SECONDS - start > wait_seconds )); then
-    echo "::error::the image build jobs did not finish within ${wait_seconds}s" >&2
-    exit 1
-  fi
-  sleep "${poll_seconds}"
-done
-echo "image builds finished after $((SECONDS - start))s"
+fetch_group() {
+  local group="$1"
+  gh run download "${run_id}" --repo "${repo}" --name "e2e-images-${group}" --dir "${dest}/${group}"
+  zstd -dc "${dest}/${group}/${group}.tar.zst" | docker load >/dev/null
+  echo "loaded the ${group} images"
+}
 
 mkdir -p "${dest}"
-gh run download "${run_id}" --repo "${repo}" --pattern 'e2e-images-*' --dir "${dest}"
-
+declare -A started=()
 pids=()
 status=0
-for archive in "${dest}"/*/*.tar.zst; do
-  (zstd -dc "${archive}" | docker load >/dev/null) &
-  pids+=($!)
+start="${SECONDS}"
+while [[ "${#started[@]}" -lt "${expected}" ]]; do
+  if lines="$(gh api "repos/${repo}/actions/runs/${run_id}/jobs?per_page=100" --jq '
+    .jobs[] | select(.name | startswith("Build images (")) | select(.status == "completed")
+    | "\(.conclusion) \(.name | sub("^Build images \\("; "") | sub("\\)$"; ""))"
+  ' 2>/dev/null)"; then
+    while read -r conclusion group; do
+      [[ -n "${group:-}" ]] || continue
+      if [[ "${conclusion}" != success ]]; then
+        echo "::error::the ${group} image build ended as ${conclusion}" >&2
+        status=1
+        break 2
+      fi
+      if [[ -z "${started[${group}]:-}" ]]; then
+        started["${group}"]=1
+        fetch_group "${group}" &
+        pids+=($!)
+      fi
+    done <<<"${lines}"
+  fi
+  if [[ "${#started[@]}" -lt "${expected}" ]]; then
+    if (( SECONDS - start > wait_seconds )); then
+      echo "::error::the image build jobs did not finish within ${wait_seconds}s" >&2
+      status=1
+      break
+    fi
+    sleep "${poll_seconds}"
+  fi
 done
-[[ "${#pids[@]}" -eq "${expected}" ]] || { echo "::error::found ${#pids[@]} image archives, want ${expected}" >&2; status=1; }
+
 for pid in "${pids[@]}"; do
   wait "${pid}" || status=1
 done

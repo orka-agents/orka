@@ -14,23 +14,19 @@ cat > "${fake_bin}/gh" <<'FAKE'
 set -Eeuo pipefail
 case "$1" in
   api)
-    line="$(head -n 1 "${FAKE_GH_SEQUENCE}")"
-    if [[ "$(wc -l < "${FAKE_GH_SEQUENCE}")" -gt 1 ]]; then
-      sed -i '1d' "${FAKE_GH_SEQUENCE}"
-    fi
-    echo "${line}"
+    cat "${FAKE_GH_JOBS}"
     ;;
   run)
-    dest=""
+    name="" dest=""
     while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --name ]]; then name="$2"; fi
       if [[ "$1" == --dir ]]; then dest="$2"; fi
       shift
     done
-    echo "download" >> "${FAKE_LOG}"
-    for group in ${FAKE_GROUPS}; do
-      mkdir -p "${dest}/e2e-images-${group}"
-      echo "${group}" > "${dest}/e2e-images-${group}/${group}.tar.zst"
-    done
+    group="${name#e2e-images-}"
+    echo "download ${group}" >> "${FAKE_LOG}"
+    mkdir -p "${dest}"
+    echo "${group}" > "${dest}/${group}.tar.zst"
     ;;
 esac
 FAKE
@@ -49,7 +45,7 @@ chmod +x "${fake_bin}"/*
 
 export PATH="${fake_bin}:${PATH}"
 export GITHUB_REPOSITORY=orka-agents/orka GITHUB_RUN_ID=1
-export FAKE_GROUPS="${groups[*]}" FAKE_LOG="${fixture_dir}/log" FAKE_GH_SEQUENCE="${fixture_dir}/sequence"
+export FAKE_LOG="${fixture_dir}/log" FAKE_GH_JOBS="${fixture_dir}/jobs"
 export E2E_IMAGE_POLL_SECONDS=0
 
 fail() {
@@ -63,21 +59,30 @@ run() {
   bash "${script}" "${fixture_dir}/dest" > "${fixture_dir}/out" 2>&1
 }
 
-all="${#groups[@]} 0"
+jobs_with() {
+  local conclusion="$1" group
+  shift
+  : > "${FAKE_GH_JOBS}"
+  for group in "$@"; do
+    echo "${conclusion} ${group}" >> "${FAKE_GH_JOBS}"
+  done
+}
 
-printf '0 0\n%s\n' "${all}" > "${FAKE_GH_SEQUENCE}"
-run || fail "a run whose builds finish after one poll must succeed: $(cat "${fixture_dir}/out")"
+jobs_with success "${groups[@]}"
+run || fail "finished builds must be fetched and loaded: $(cat "${fixture_dir}/out")"
 [[ "$(grep -c '^load ' "${FAKE_LOG}")" -eq "${#groups[@]}" ]] || fail "every archive must be loaded"
-[[ "$(grep -c '^download' "${FAKE_LOG}")" -eq 1 ]] || fail "the archives must be downloaded once"
+[[ "$(grep -c '^download ' "${FAKE_LOG}")" -eq "${#groups[@]}" ]] || fail "every archive must be downloaded once"
 
-printf '1 1\n' > "${FAKE_GH_SEQUENCE}"
+jobs_with success "${groups[@]:1}"
+echo "failure ${groups[0]}" >> "${FAKE_GH_JOBS}"
 if run; then fail "a failed build job must fail the fetch"; fi
-grep -q '^download' "${FAKE_LOG}" && fail "nothing may be downloaded after a build failure"
+grep -q "^download ${groups[0]}\$" "${FAKE_LOG}" && fail "a failed build must not be downloaded"
 
-printf '0 0\n' > "${FAKE_GH_SEQUENCE}"
+jobs_with success "${groups[0]}"
 if E2E_IMAGE_WAIT_SECONDS=1 E2E_IMAGE_POLL_SECONDS=1 run; then fail "builds that never finish must time out"; fi
+grep -q "^download ${groups[0]}\$" "${FAKE_LOG}" || fail "a finished build is fetched while others are pending"
 
-printf '%s\n' "${all}" > "${FAKE_GH_SEQUENCE}"
+jobs_with success "${groups[@]}"
 if FAKE_DOCKER_FAIL="${groups[0]}" run; then fail "a failed docker load must fail the fetch"; fi
 
 echo "ok"
