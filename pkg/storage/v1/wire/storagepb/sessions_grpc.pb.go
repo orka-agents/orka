@@ -19,31 +19,36 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Sessions_CreateSession_FullMethodName             = "/orka.storage.v1.Sessions/CreateSession"
-	Sessions_GetSession_FullMethodName                = "/orka.storage.v1.Sessions/GetSession"
-	Sessions_ListSessions_FullMethodName              = "/orka.storage.v1.Sessions/ListSessions"
-	Sessions_ListSessionsPage_FullMethodName          = "/orka.storage.v1.Sessions/ListSessionsPage"
-	Sessions_DeleteSession_FullMethodName             = "/orka.storage.v1.Sessions/DeleteSession"
-	Sessions_AcquireLock_FullMethodName               = "/orka.storage.v1.Sessions/AcquireLock"
-	Sessions_ReleaseLock_FullMethodName               = "/orka.storage.v1.Sessions/ReleaseLock"
-	Sessions_IsLocked_FullMethodName                  = "/orka.storage.v1.Sessions/IsLocked"
-	Sessions_AppendMessages_FullMethodName            = "/orka.storage.v1.Sessions/AppendMessages"
-	Sessions_LoadTranscript_FullMethodName            = "/orka.storage.v1.Sessions/LoadTranscript"
-	Sessions_LoadTranscriptThrough_FullMethodName     = "/orka.storage.v1.Sessions/LoadTranscriptThrough"
-	Sessions_SearchTranscript_FullMethodName          = "/orka.storage.v1.Sessions/SearchTranscript"
-	Sessions_UpdateTokenCounts_FullMethodName         = "/orka.storage.v1.Sessions/UpdateTokenCounts"
-	Sessions_GetSessionType_FullMethodName            = "/orka.storage.v1.Sessions/GetSessionType"
-	Sessions_AcquireChatTurn_FullMethodName           = "/orka.storage.v1.Sessions/AcquireChatTurn"
-	Sessions_ReleaseChatTurn_FullMethodName           = "/orka.storage.v1.Sessions/ReleaseChatTurn"
-	Sessions_CommitSessionTurn_FullMethodName         = "/orka.storage.v1.Sessions/CommitSessionTurn"
-	Sessions_AppendMessagesWithLock_FullMethodName    = "/orka.storage.v1.Sessions/AppendMessagesWithLock"
-	Sessions_UpdateTokenCountsWithLock_FullMethodName = "/orka.storage.v1.Sessions/UpdateTokenCountsWithLock"
-	Sessions_ReleaseLockWithTokenUsage_FullMethodName = "/orka.storage.v1.Sessions/ReleaseLockWithTokenUsage"
-	Sessions_ReadSessionSoul_FullMethodName           = "/orka.storage.v1.Sessions/ReadSessionSoul"
-	Sessions_EnsureSessionSoulWithLock_FullMethodName = "/orka.storage.v1.Sessions/EnsureSessionSoulWithLock"
-	Sessions_ProjectSessionLineage_FullMethodName     = "/orka.storage.v1.Sessions/ProjectSessionLineage"
-	Sessions_GetSessionLineage_FullMethodName         = "/orka.storage.v1.Sessions/GetSessionLineage"
-	Sessions_GetSessionCreatedAt_FullMethodName       = "/orka.storage.v1.Sessions/GetSessionCreatedAt"
+	Sessions_CreateSession_FullMethodName                       = "/orka.storage.v1.Sessions/CreateSession"
+	Sessions_GetSession_FullMethodName                          = "/orka.storage.v1.Sessions/GetSession"
+	Sessions_ListSessions_FullMethodName                        = "/orka.storage.v1.Sessions/ListSessions"
+	Sessions_ListSessionsPage_FullMethodName                    = "/orka.storage.v1.Sessions/ListSessionsPage"
+	Sessions_DeleteSession_FullMethodName                       = "/orka.storage.v1.Sessions/DeleteSession"
+	Sessions_AcquireLock_FullMethodName                         = "/orka.storage.v1.Sessions/AcquireLock"
+	Sessions_ReleaseLock_FullMethodName                         = "/orka.storage.v1.Sessions/ReleaseLock"
+	Sessions_IsLocked_FullMethodName                            = "/orka.storage.v1.Sessions/IsLocked"
+	Sessions_AppendMessages_FullMethodName                      = "/orka.storage.v1.Sessions/AppendMessages"
+	Sessions_LoadTranscript_FullMethodName                      = "/orka.storage.v1.Sessions/LoadTranscript"
+	Sessions_LoadTranscriptThrough_FullMethodName               = "/orka.storage.v1.Sessions/LoadTranscriptThrough"
+	Sessions_SearchTranscript_FullMethodName                    = "/orka.storage.v1.Sessions/SearchTranscript"
+	Sessions_UpdateTokenCounts_FullMethodName                   = "/orka.storage.v1.Sessions/UpdateTokenCounts"
+	Sessions_GetSessionType_FullMethodName                      = "/orka.storage.v1.Sessions/GetSessionType"
+	Sessions_AcquireChatTurn_FullMethodName                     = "/orka.storage.v1.Sessions/AcquireChatTurn"
+	Sessions_ReleaseChatTurn_FullMethodName                     = "/orka.storage.v1.Sessions/ReleaseChatTurn"
+	Sessions_CommitSessionTurn_FullMethodName                   = "/orka.storage.v1.Sessions/CommitSessionTurn"
+	Sessions_AppendMessagesWithLock_FullMethodName              = "/orka.storage.v1.Sessions/AppendMessagesWithLock"
+	Sessions_UpdateTokenCountsWithLock_FullMethodName           = "/orka.storage.v1.Sessions/UpdateTokenCountsWithLock"
+	Sessions_ReleaseLockWithTokenUsage_FullMethodName           = "/orka.storage.v1.Sessions/ReleaseLockWithTokenUsage"
+	Sessions_ReadSessionSoul_FullMethodName                     = "/orka.storage.v1.Sessions/ReadSessionSoul"
+	Sessions_EnsureSessionSoulWithLock_FullMethodName           = "/orka.storage.v1.Sessions/EnsureSessionSoulWithLock"
+	Sessions_ProjectSessionLineage_FullMethodName               = "/orka.storage.v1.Sessions/ProjectSessionLineage"
+	Sessions_GetSessionLineage_FullMethodName                   = "/orka.storage.v1.Sessions/GetSessionLineage"
+	Sessions_GetSessionCreatedAt_FullMethodName                 = "/orka.storage.v1.Sessions/GetSessionCreatedAt"
+	Sessions_CreateSessionTurnRecord_FullMethodName             = "/orka.storage.v1.Sessions/CreateSessionTurnRecord"
+	Sessions_GetSessionTurn_FullMethodName                      = "/orka.storage.v1.Sessions/GetSessionTurn"
+	Sessions_ReadSessionTurnFinalizationBasis_FullMethodName    = "/orka.storage.v1.Sessions/ReadSessionTurnFinalizationBasis"
+	Sessions_CommitSealedSessionTurnFinalization_FullMethodName = "/orka.storage.v1.Sessions/CommitSealedSessionTurnFinalization"
+	Sessions_ActivateSessionTurnProjection_FullMethodName       = "/orka.storage.v1.Sessions/ActivateSessionTurnProjection"
 )
 
 // SessionsClient is the client API for Sessions service.
@@ -51,7 +56,10 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls and lineage. GetSession, ListSessions,
+// writes, souls, lineage and turn records. A turn's finalization carries the
+// Session's sealed native state, whose ciphertext can be larger than one
+// message, so ReadSessionTurnFinalizationBasis downloads it and
+// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
 // LoadTranscript and LoadTranscriptThrough return lists the contract does not
 // bound by size, so they stream them.
 type SessionsClient interface {
@@ -80,6 +88,11 @@ type SessionsClient interface {
 	ProjectSessionLineage(ctx context.Context, in *ProjectSessionLineageRequest, opts ...grpc.CallOption) (*ProjectSessionLineageResponse, error)
 	GetSessionLineage(ctx context.Context, in *GetSessionLineageRequest, opts ...grpc.CallOption) (*GetSessionLineageResponse, error)
 	GetSessionCreatedAt(ctx context.Context, in *GetSessionCreatedAtRequest, opts ...grpc.CallOption) (*GetSessionCreatedAtResponse, error)
+	CreateSessionTurnRecord(ctx context.Context, in *CreateSessionTurnRecordRequest, opts ...grpc.CallOption) (*CreateSessionTurnRecordResponse, error)
+	GetSessionTurn(ctx context.Context, in *GetSessionTurnRequest, opts ...grpc.CallOption) (*GetSessionTurnResponse, error)
+	ReadSessionTurnFinalizationBasis(ctx context.Context, in *ReadSessionTurnFinalizationBasisRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadSessionTurnFinalizationBasisResponse], error)
+	CommitSealedSessionTurnFinalization(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse], error)
+	ActivateSessionTurnProjection(ctx context.Context, in *ActivateSessionTurnProjectionRequest, opts ...grpc.CallOption) (*ActivateSessionTurnProjectionResponse, error)
 }
 
 type sessionsClient struct {
@@ -376,12 +389,77 @@ func (c *sessionsClient) GetSessionCreatedAt(ctx context.Context, in *GetSession
 	return out, nil
 }
 
+func (c *sessionsClient) CreateSessionTurnRecord(ctx context.Context, in *CreateSessionTurnRecordRequest, opts ...grpc.CallOption) (*CreateSessionTurnRecordResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateSessionTurnRecordResponse)
+	err := c.cc.Invoke(ctx, Sessions_CreateSessionTurnRecord_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionsClient) GetSessionTurn(ctx context.Context, in *GetSessionTurnRequest, opts ...grpc.CallOption) (*GetSessionTurnResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSessionTurnResponse)
+	err := c.cc.Invoke(ctx, Sessions_GetSessionTurn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionsClient) ReadSessionTurnFinalizationBasis(ctx context.Context, in *ReadSessionTurnFinalizationBasisRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadSessionTurnFinalizationBasisResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[4], Sessions_ReadSessionTurnFinalizationBasis_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadSessionTurnFinalizationBasisRequest, ReadSessionTurnFinalizationBasisResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_ReadSessionTurnFinalizationBasisClient = grpc.ServerStreamingClient[ReadSessionTurnFinalizationBasisResponse]
+
+func (c *sessionsClient) CommitSealedSessionTurnFinalization(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Sessions_ServiceDesc.Streams[5], Sessions_CommitSealedSessionTurnFinalization_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_CommitSealedSessionTurnFinalizationClient = grpc.ClientStreamingClient[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]
+
+func (c *sessionsClient) ActivateSessionTurnProjection(ctx context.Context, in *ActivateSessionTurnProjectionRequest, opts ...grpc.CallOption) (*ActivateSessionTurnProjectionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ActivateSessionTurnProjectionResponse)
+	err := c.cc.Invoke(ctx, Sessions_ActivateSessionTurnProjection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SessionsServer is the server API for Sessions service.
 // All implementations must embed UnimplementedSessionsServer
 // for forward compatibility.
 //
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls and lineage. GetSession, ListSessions,
+// writes, souls, lineage and turn records. A turn's finalization carries the
+// Session's sealed native state, whose ciphertext can be larger than one
+// message, so ReadSessionTurnFinalizationBasis downloads it and
+// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
 // LoadTranscript and LoadTranscriptThrough return lists the contract does not
 // bound by size, so they stream them.
 type SessionsServer interface {
@@ -410,6 +488,11 @@ type SessionsServer interface {
 	ProjectSessionLineage(context.Context, *ProjectSessionLineageRequest) (*ProjectSessionLineageResponse, error)
 	GetSessionLineage(context.Context, *GetSessionLineageRequest) (*GetSessionLineageResponse, error)
 	GetSessionCreatedAt(context.Context, *GetSessionCreatedAtRequest) (*GetSessionCreatedAtResponse, error)
+	CreateSessionTurnRecord(context.Context, *CreateSessionTurnRecordRequest) (*CreateSessionTurnRecordResponse, error)
+	GetSessionTurn(context.Context, *GetSessionTurnRequest) (*GetSessionTurnResponse, error)
+	ReadSessionTurnFinalizationBasis(*ReadSessionTurnFinalizationBasisRequest, grpc.ServerStreamingServer[ReadSessionTurnFinalizationBasisResponse]) error
+	CommitSealedSessionTurnFinalization(grpc.ClientStreamingServer[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]) error
+	ActivateSessionTurnProjection(context.Context, *ActivateSessionTurnProjectionRequest) (*ActivateSessionTurnProjectionResponse, error)
 	mustEmbedUnimplementedSessionsServer()
 }
 
@@ -494,6 +577,21 @@ func (UnimplementedSessionsServer) GetSessionLineage(context.Context, *GetSessio
 }
 func (UnimplementedSessionsServer) GetSessionCreatedAt(context.Context, *GetSessionCreatedAtRequest) (*GetSessionCreatedAtResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetSessionCreatedAt not implemented")
+}
+func (UnimplementedSessionsServer) CreateSessionTurnRecord(context.Context, *CreateSessionTurnRecordRequest) (*CreateSessionTurnRecordResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateSessionTurnRecord not implemented")
+}
+func (UnimplementedSessionsServer) GetSessionTurn(context.Context, *GetSessionTurnRequest) (*GetSessionTurnResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetSessionTurn not implemented")
+}
+func (UnimplementedSessionsServer) ReadSessionTurnFinalizationBasis(*ReadSessionTurnFinalizationBasisRequest, grpc.ServerStreamingServer[ReadSessionTurnFinalizationBasisResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method ReadSessionTurnFinalizationBasis not implemented")
+}
+func (UnimplementedSessionsServer) CommitSealedSessionTurnFinalization(grpc.ClientStreamingServer[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method CommitSealedSessionTurnFinalization not implemented")
+}
+func (UnimplementedSessionsServer) ActivateSessionTurnProjection(context.Context, *ActivateSessionTurnProjectionRequest) (*ActivateSessionTurnProjectionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ActivateSessionTurnProjection not implemented")
 }
 func (UnimplementedSessionsServer) mustEmbedUnimplementedSessionsServer() {}
 func (UnimplementedSessionsServer) testEmbeddedByValue()                  {}
@@ -938,6 +1036,78 @@ func _Sessions_GetSessionCreatedAt_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Sessions_CreateSessionTurnRecord_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSessionTurnRecordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionsServer).CreateSessionTurnRecord(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Sessions_CreateSessionTurnRecord_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionsServer).CreateSessionTurnRecord(ctx, req.(*CreateSessionTurnRecordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Sessions_GetSessionTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSessionTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionsServer).GetSessionTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Sessions_GetSessionTurn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionsServer).GetSessionTurn(ctx, req.(*GetSessionTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Sessions_ReadSessionTurnFinalizationBasis_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadSessionTurnFinalizationBasisRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SessionsServer).ReadSessionTurnFinalizationBasis(m, &grpc.GenericServerStream[ReadSessionTurnFinalizationBasisRequest, ReadSessionTurnFinalizationBasisResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_ReadSessionTurnFinalizationBasisServer = grpc.ServerStreamingServer[ReadSessionTurnFinalizationBasisResponse]
+
+func _Sessions_CommitSealedSessionTurnFinalization_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(SessionsServer).CommitSealedSessionTurnFinalization(&grpc.GenericServerStream[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Sessions_CommitSealedSessionTurnFinalizationServer = grpc.ClientStreamingServer[CommitSealedSessionTurnFinalizationRequest, CommitSealedSessionTurnFinalizationResponse]
+
+func _Sessions_ActivateSessionTurnProjection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ActivateSessionTurnProjectionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionsServer).ActivateSessionTurnProjection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Sessions_ActivateSessionTurnProjection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionsServer).ActivateSessionTurnProjection(ctx, req.(*ActivateSessionTurnProjectionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Sessions_ServiceDesc is the grpc.ServiceDesc for Sessions service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1029,6 +1199,18 @@ var Sessions_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "GetSessionCreatedAt",
 			Handler:    _Sessions_GetSessionCreatedAt_Handler,
 		},
+		{
+			MethodName: "CreateSessionTurnRecord",
+			Handler:    _Sessions_CreateSessionTurnRecord_Handler,
+		},
+		{
+			MethodName: "GetSessionTurn",
+			Handler:    _Sessions_GetSessionTurn_Handler,
+		},
+		{
+			MethodName: "ActivateSessionTurnProjection",
+			Handler:    _Sessions_ActivateSessionTurnProjection_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1050,6 +1232,16 @@ var Sessions_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "LoadTranscriptThrough",
 			Handler:       _Sessions_LoadTranscriptThrough_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "ReadSessionTurnFinalizationBasis",
+			Handler:       _Sessions_ReadSessionTurnFinalizationBasis_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "CommitSealedSessionTurnFinalization",
+			Handler:       _Sessions_CommitSealedSessionTurnFinalization_Handler,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "orka/storage/v1/sessions.proto",

@@ -4,12 +4,16 @@ package orka.storage.v1;
 
 import "google/protobuf/timestamp.proto";
 import "orka/storage/v1/common.proto";
+import "orka/storage/v1/control.proto";
 import "orka/storage/v1/options.proto";
 
 option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
 
 // Sessions serves Session records, transcripts, locks, chat turns, fenced
-// writes, souls and lineage. GetSession, ListSessions,
+// writes, souls, lineage and turn records. A turn's finalization carries the
+// Session's sealed native state, whose ciphertext can be larger than one
+// message, so ReadSessionTurnFinalizationBasis downloads it and
+// CommitSealedSessionTurnFinalization uploads it as a blob. GetSession, ListSessions,
 // LoadTranscript and LoadTranscriptThrough return lists the contract does not
 // bound by size, so they stream them.
 service Sessions {
@@ -21,6 +25,7 @@ service Sessions {
   option (go_interface) = "SessionSoulReader";
   option (go_interface) = "SessionSoulWriter";
   option (go_interface) = "SessionLineageStore";
+  option (go_interface) = "SessionTurnRecordStore";
 
   rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse) {
     option (kind) = METHOD_KIND_WRITE;
@@ -121,6 +126,26 @@ service Sessions {
   rpc GetSessionCreatedAt(GetSessionCreatedAtRequest) returns (GetSessionCreatedAtResponse) {
     option (kind) = METHOD_KIND_READ;
     option (rpc_since) = 7;
+  }
+  rpc CreateSessionTurnRecord(CreateSessionTurnRecordRequest) returns (CreateSessionTurnRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
+  }
+  rpc GetSessionTurn(GetSessionTurnRequest) returns (GetSessionTurnResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 8;
+  }
+  rpc ReadSessionTurnFinalizationBasis(ReadSessionTurnFinalizationBasisRequest) returns (stream ReadSessionTurnFinalizationBasisResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 8;
+  }
+  rpc CommitSealedSessionTurnFinalization(stream CommitSealedSessionTurnFinalizationRequest) returns (CommitSealedSessionTurnFinalizationResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
+  }
+  rpc ActivateSessionTurnProjection(ActivateSessionTurnProjectionRequest) returns (ActivateSessionTurnProjectionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
   }
 }
 
@@ -457,4 +482,116 @@ message GetSessionCreatedAtRequest {
 
 message GetSessionCreatedAtResponse {
   google.protobuf.Timestamp created_at = 1;
+}
+
+// CreateSessionTurnRecordRequest is both the contract record
+// CreateSessionTurnRecord takes and the RPC's request message.
+message CreateSessionTurnRecordRequest {
+  SessionTurn turn = 1;
+  string namespace = 2;
+  string session_name = 3;
+  ControllerEpochFence fence = 4;
+}
+
+message CreateSessionTurnRecordResponse {
+  SessionTurn turn = 1;
+}
+
+message GetSessionTurnRequest {
+  string turn_id = 1 [(go_name) = "turnID"];
+}
+
+message GetSessionTurnResponse {
+  SessionTurn turn = 1;
+}
+
+// SealedNativeSession is a Session's native state as the storage client
+// sealed it. The provider stores the nonce and ciphertext as opaque bytes.
+message SealedNativeSession {
+  string namespace = 1;
+  string session_name = 2;
+  string session_uid = 3;
+  string record_digest = 4;
+  string data_digest = 5;
+  string source_operation_id = 6;
+  int64 runtime_session_generation = 7;
+  int64 message_count = 8;
+  string through_message_id = 9;
+  bytes nonce = 10;
+  bytes ciphertext = 11 [(blob) = true];
+}
+
+message SessionTurnFinalizationBasis {
+  SessionTurn turn = 1;
+  int64 message_count = 2;
+  string last_message_id = 3;
+  SealedNativeSession native_session = 4;
+}
+
+message ReadSessionTurnFinalizationBasisRequest {
+  string turn_id = 1 [(go_name) = "turnID"];
+  string namespace = 2;
+  string session_name = 3;
+}
+
+message ReadSessionTurnFinalizationBasisResponse {
+  SessionTurnFinalizationBasis basis = 1;
+}
+
+message SealedNativeSessionFinalization {
+  SealedNativeSession record = 1;
+  bool carried = 2;
+  string request_digest = 3;
+  int64 expected_message_count = 4;
+  string expected_last_message_id = 5;
+  string expected_record_digest = 6;
+}
+
+message SealedSessionTurnFinalization {
+  SessionTurnKey key = 1;
+  string namespace = 2;
+  string session_name = 3;
+  ControllerEpochFence fence = 4;
+  int64 expected_turn_version = 5;
+  string finalization_digest = 6;
+  string terminal_kind = 7;
+  string terminal_content = 8;
+  bool skip_transcript_append = 9;
+  bool skip_user_prompt_append = 10;
+  string publication_id = 11;
+  PublicationReceipt publication_receipt = 12;
+  OutboxProjection projection = 13;
+  google.protobuf.Timestamp finalized_at = 14;
+  string user_message_id = 15;
+  string terminal_message_id = 16;
+  string native_session_digest = 17;
+  SealedNativeSessionFinalization native_session = 18;
+  int64 input_tokens = 19;
+  int64 output_tokens = 20;
+}
+
+message CommitSealedSessionTurnFinalizationRequest {
+  SealedSessionTurnFinalization finalization = 1;
+}
+
+message CommitSealedSessionTurnFinalizationResponse {
+  SessionTurn turn = 1;
+}
+
+// ActivateSessionTurnProjectionRequest is both the contract record
+// ActivateSessionTurnProjection takes and the RPC's request message.
+message ActivateSessionTurnProjectionRequest {
+  string turn_id = 1;
+  string projection_id = 2;
+  ControllerEpochFence fence = 3;
+  string finalization_digest = 4;
+  string expected_aggregate_kind = 5;
+  string expected_projection_kind = 6;
+  string expected_payload_digest = 7;
+  google.protobuf.Timestamp available_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message ActivateSessionTurnProjectionResponse {
+  OutboxProjection projection = 1;
 }

@@ -22,6 +22,17 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ActivateSessionTurnProjectionRequest",
+		goType:  reflect.TypeFor[storagev1.ActivateSessionTurnProjectionRequest](),
+		newWire: func() proto.Message { return &storagepb.ActivateSessionTurnProjectionRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireActivateSessionTurnProjectionRequest(value.(storagev1.ActivateSessionTurnProjectionRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireActivateSessionTurnProjectionRequest(message.(*storagepb.ActivateSessionTurnProjectionRequest), exact)
+		},
+	},
+	{
 		name:    "AdvanceControllerEpochRequest",
 		goType:  reflect.TypeFor[storagev1.AdvanceControllerEpochRequest](),
 		newWire: func() proto.Message { return &storagepb.AdvanceControllerEpochRequest{} },
@@ -169,6 +180,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireControllerEpochMirrorState(message.(*storagepb.ControllerEpochMirrorState), exact)
+		},
+	},
+	{
+		name:    "CreateSessionTurnRecordRequest",
+		goType:  reflect.TypeFor[storagev1.CreateSessionTurnRecordRequest](),
+		newWire: func() proto.Message { return &storagepb.CreateSessionTurnRecordRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireCreateSessionTurnRecordRequest(value.(storagev1.CreateSessionTurnRecordRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCreateSessionTurnRecordRequest(message.(*storagepb.CreateSessionTurnRecordRequest), exact)
 		},
 	},
 	{
@@ -462,6 +484,39 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "SealedNativeSession",
+		goType:  reflect.TypeFor[storagev1.SealedNativeSession](),
+		newWire: func() proto.Message { return &storagepb.SealedNativeSession{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedNativeSession(value.(storagev1.SealedNativeSession))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedNativeSession(message.(*storagepb.SealedNativeSession), exact)
+		},
+	},
+	{
+		name:    "SealedNativeSessionFinalization",
+		goType:  reflect.TypeFor[storagev1.SealedNativeSessionFinalization](),
+		newWire: func() proto.Message { return &storagepb.SealedNativeSessionFinalization{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedNativeSessionFinalization(value.(storagev1.SealedNativeSessionFinalization))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedNativeSessionFinalization(message.(*storagepb.SealedNativeSessionFinalization), exact)
+		},
+	},
+	{
+		name:    "SealedSessionTurnFinalization",
+		goType:  reflect.TypeFor[storagev1.SealedSessionTurnFinalization](),
+		newWire: func() proto.Message { return &storagepb.SealedSessionTurnFinalization{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSealedSessionTurnFinalization(value.(storagev1.SealedSessionTurnFinalization))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSealedSessionTurnFinalization(message.(*storagepb.SealedSessionTurnFinalization), exact)
+		},
+	},
+	{
 		name:    "SessionCleanupBranchClaim",
 		goType:  reflect.TypeFor[storagev1.SessionCleanupBranchClaim](),
 		newWire: func() proto.Message { return &storagepb.SessionCleanupBranchClaim{} },
@@ -605,6 +660,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireSessionTurnCleanupReceipt(message.(*storagepb.SessionTurnCleanupReceipt), exact)
+		},
+	},
+	{
+		name:    "SessionTurnFinalizationBasis",
+		goType:  reflect.TypeFor[storagev1.SessionTurnFinalizationBasis](),
+		newWire: func() proto.Message { return &storagepb.SessionTurnFinalizationBasis{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionTurnFinalizationBasis(value.(storagev1.SessionTurnFinalizationBasis))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionTurnFinalizationBasis(message.(*storagepb.SessionTurnFinalizationBasis), exact)
 		},
 	},
 	{
