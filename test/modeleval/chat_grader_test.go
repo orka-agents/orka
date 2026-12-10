@@ -17,7 +17,11 @@ func TestCommandRunsEcho(t *testing.T) {
 	}{
 		{name: "sh -c echo hello", command: []string{"sh", "-c", "echo hello"}, want: true},
 		{name: "sh -c via args", command: []string{"/bin/sh"}, args: []string{"-c", "echo 'hello'"}, want: true},
+		{name: "sh -c double quoted", command: []string{"sh", "-c", `echo "hello"`}, want: true},
 		{name: "direct echo", command: []string{"echo", "hello"}, want: true},
+		{name: "rejects direct echo literal quotes", command: []string{"echo", "'hello'"}, want: false},
+		{name: "rejects unbalanced shell quote", command: []string{"sh", "-c", "echo 'hello"}, want: false},
+		{name: "rejects mismatched shell quotes", command: []string{"sh", "-c", `echo 'hello"`}, want: false},
 		{name: "rejects leading non-shell", command: []string{"false", "sh", "-c", "echo hello"}, want: false},
 		{name: "rejects comment injection", command: []string{"sh", "-c", "exit 1 # hello"}, want: false},
 		{name: "rejects chained shell", command: []string{"sh", "-c", "echo hello && rm -rf /"}, want: false},

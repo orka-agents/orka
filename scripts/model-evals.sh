@@ -93,16 +93,17 @@ if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! command -v ss >/dev/null 2>&1 && ! command -v lsof >/dev/null 2>&1; then
+  echo "Neither ss nor lsof is available to verify Vekil listener ownership" >&2
+  exit 1
+fi
+
 vekil_owns_port() {
   if command -v ss >/dev/null 2>&1; then
     ss -H -ltnp "sport = :${vekil_port}" 2>/dev/null | grep -Fq "pid=${vekil_pid},"
     return $?
   fi
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -a -p "${vekil_pid}" -iTCP:"${vekil_port}" -sTCP:LISTEN >/dev/null 2>&1
-    return $?
-  fi
-  kill -0 "${vekil_pid}" 2>/dev/null
+  lsof -nP -a -p "${vekil_pid}" -iTCP:"${vekil_port}" -sTCP:LISTEN >/dev/null 2>&1
 }
 
 AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS:-AzureCLICredential}" \

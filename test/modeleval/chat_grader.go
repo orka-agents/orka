@@ -101,7 +101,7 @@ func commandRunsEcho(command, args []string, want string) bool {
 	}
 	wantLower := strings.ToLower(strings.TrimSpace(want))
 	if isEchoExecutable(tokens[0]) {
-		return matchesEchoPayload(tokens[1:], wantLower)
+		return matchesEchoPayload(tokens[1:], wantLower, false)
 	}
 	if len(tokens) == 3 && isShellExecutable(tokens[0]) && tokens[1] == "-c" {
 		return shellSnippetRunsEcho(tokens[2], wantLower)
@@ -128,10 +128,10 @@ func shellSnippetRunsEcho(snippet, wantLower string) bool {
 	if len(fields) < 2 || !isEchoExecutable(fields[0]) {
 		return false
 	}
-	return matchesEchoPayload(fields[1:], wantLower)
+	return matchesEchoPayload(fields[1:], wantLower, true)
 }
 
-func matchesEchoPayload(args []string, wantLower string) bool {
+func matchesEchoPayload(args []string, wantLower string, allowShellQuotes bool) bool {
 	args = slices.Clone(args)
 	for len(args) > 0 && (args[0] == "-n" || args[0] == "-e" || args[0] == "--") {
 		args = args[1:]
@@ -139,7 +139,15 @@ func matchesEchoPayload(args []string, wantLower string) bool {
 	if len(args) != 1 {
 		return false
 	}
-	val := strings.Trim(args[0], `"'`)
+	val := args[0]
+	if allowShellQuotes {
+		if len(val) >= 2 && ((val[0] == '\'' && val[len(val)-1] == '\'') || (val[0] == '"' && val[len(val)-1] == '"')) {
+			val = val[1 : len(val)-1]
+		}
+		if strings.ContainsAny(val, `"'`) {
+			return false
+		}
+	}
 	return strings.EqualFold(val, wantLower)
 }
 
