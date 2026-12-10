@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Testing | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/testing"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Testing | Orka"><meta data-rh="true" name="description" content="The test suites Orka runs, what each one covers, and how to run them."><meta data-rh="true" property="og:description" content="The test suites Orka runs, what each one covers, and how to run them."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/testing"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/testing" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/testing" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Testing","item":"https://orka-agents.github.io/orka/docs/testing"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.6a49beb8.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.88abce9a.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -115,6 +115,20 @@ Markdown, <code>.agents/</code>, <code>.claude/</code>, <code>LICENSE</code>, <c
 workflow. A UI change is covered by <code>UI Lint</code>, <code>UI Tests</code>, and the <code>Website</code> workflow, whose dashboard build runs <code>tsc -b</code>;
 example and docs changes are covered by <code>Docs Check</code> and <code>Go Tests</code>. <code>Go Tests</code> and <code>Lint</code> still run on UI changes
 because they are also the release gates, and one Go test reads <code>ui/src/routes</code>.</p>
+<p><code>E2E Tests</code> builds each image once and runs the specs in parallel shards. Six <code>Build images</code> jobs each build a group
+of the 13 suite images (<code>scripts/e2e-build-images.sh</code>, whose plan a unit test compares with the suite&#x27;s own build list),
+save them with <code>docker save</code>, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
+Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
+<code>scripts/e2e-fetch-images.sh</code> waits for the build jobs, downloads the archives, and <code>docker load</code>s them. The suite runs with
+<code>E2E_PREBUILT_IMAGES=1</code>, which skips the image build and expects the suite&#x27;s images, built from the same checkout, in
+the local Docker daemon. A final <code>E2E Tests</code> job passes only when every build and spec job did, so the check name stays
+stable when shards change.</p>
+<p><code>scripts/e2e-shard.sh</code> is the single place that assigns spec files to shards. Each shard except the two <code>remaining</code>
+ones lists its spec files; a <code>remaining</code> shard runs everything in its lane that no other shard lists, so a new spec file
+runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
+using the per-file times in a recent run&#x27;s log. <code>bash scripts/tests/e2e-shard-test.sh</code> rejects a file claimed by two
+shards or a shard that matches no file, and the spec jobs set <code>E2E_GINKGO_FAIL_ON_EMPTY=1</code> so a shard that selects no spec fails at run time. <code>scripts/e2e-shard.sh env &lt;shard&gt;</code> prints the <code>E2E_GINKGO_LABEL_FILTER</code>,
+<code>E2E_GINKGO_FOCUS_FILE</code>, and <code>E2E_GINKGO_SKIP_FILE</code> values to pass to <code>make test-e2e</code> to reproduce one shard locally.</p>
 <p>A new push to a pull request cancels that pull request&#x27;s in-progress <code>Tests</code>, <code>Lint</code>, and <code>E2E Tests</code> runs. Pushes to
 <code>main</code> and release runs are never cancelled.</p>
 <p>The <strong>Gateway Live E2E</strong> GitHub Actions workflow deploys the TLS reference adapter, a deterministic external AgentRuntime, and a test-only native worker image in Kind. It preserves private-CA trust, readiness, ingress deduplication, and external-v2 final-only/no-Job coverage. Native coverage creates real gateway Tasks and controller Jobs/Pods, authenticates origin, and executes the production <code>ReplyInConversationTool</code> with the reusable native client. It verifies budget-backed admission/replay, observes a delivered interim receipt while the Task is still Running, and only then releases final completion. A rolled adapter with <code>--interim-delivery=false</code> must produce the tool&#x27;s typed unsupported rejection with no enqueue and still deliver final. Local start/release fences are driven through Kubernetes exec; no production authorization exception is added. CI requires all three specs, retaining the zero-spec guard. It does not run the conformance CLI and does not replace conformance testing against each adapter build before rollout.</p>
@@ -267,10 +281,10 @@ provenance webhook that <code>make deploy</code> installs, so coordination messa
 <code>cancel_task</code> run in the default lane.</p>
 </li>
 <li class="">
-<p>The <code>Agent runtime lifecycle</code> job in <code>test-e2e.yml</code> runs the <code>agent-runtime</code>
-label on its own Kind cluster, and the default job excludes it. Those specs
+<p>The <code>Agent runtime</code> jobs in <code>test-e2e.yml</code> run the <code>agent-runtime</code> label on
+their own Kind clusters, and the <code>General</code> jobs exclude it. Those specs
 restart the controller and park, replace, and scale RuntimePools, and they
-need the production idle pool TTL, so the job sets <code>E2E_ACP_IDLE_POOL_TTL=15m</code>
+need the production idle pool TTL, so the jobs set <code>E2E_ACP_IDLE_POOL_TTL=15m</code>
 (the default lane uses <code>5s</code>). Run them locally with
 <code>make test-e2e E2E_GINKGO_LABEL_FILTER=agent-runtime E2E_ACP_IDLE_POOL_TTL=15m</code>.</p>
 </li>

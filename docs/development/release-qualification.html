@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Release automation and qualification | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/development/release-qualification"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Release automation and qualification | Orka"><meta data-rh="true" name="description" content="Qualify a release candidate with chart installation, recovery, agent execution, and verified cleanup."><meta data-rh="true" property="og:description" content="Qualify a release candidate with chart installation, recovery, agent execution, and verified cleanup."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/development/release-qualification"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/development/release-qualification" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/development/release-qualification" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Release automation and qualification","item":"https://orka-agents.github.io/orka/docs/development/release-qualification"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.6a49beb8.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.88abce9a.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -129,7 +129,7 @@ report records <code>coverage.modelBackend</code>. Qualification checks the ship
 artifacts: each runtime image must start from the packaged chart and complete a
 workspace read. Runtime behavior (continuation, forks, concurrency,
 cancellation, timeout, restart, replacement, and scale to zero) runs on every PR
-in the <code>Agent runtime lifecycle</code> job of <code>test-e2e.yml</code>, and real-model drift is
+in the <code>Agent runtime (lifecycle)</code> job of <code>test-e2e.yml</code>, and real-model drift is
 not part of qualification. GitHub observations use the job&#x27;s temporary <code>GITHUB_TOKEN</code> with read-only
 access. Runtime Tasks clone the public candidate repository without a stored
 Git credential. Qualification creates no GitHub branch or PR.</p>
