@@ -106,6 +106,8 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		"quoted interpolation delimiter": {[]string{"const password = `prefix${fn(\"}`first ", "private-tail\")}suffix` done"}, "private-tail"},
 		"escaped assignment":             {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
 		"operator assignment":            {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
+		"split operator assignment":      {[]string{`secret :`, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
+		"split operator after space":     {[]string{`secret `, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
 		"bearer header":                  {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
 		"cookie line":                    {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
 		"assignment":                     {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},

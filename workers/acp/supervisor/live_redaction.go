@@ -167,6 +167,7 @@ const redactionWhitespace = " \t\n\f\r"
 var redactionProbes = []string{
 	"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy'`,
 	"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy`", `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\'`,
+	"=Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", ":Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy",
 }
 
 func patternSafeCut(text string, limit int) int {
@@ -190,7 +191,19 @@ func patternFinal(prefix, rest string) bool {
 			return false
 		}
 	}
-	return redacted+executionevents.RedactExecutionEventText(rest) == executionevents.RedactExecutionEventText(prefix+rest)
+	if redacted+executionevents.RedactExecutionEventText(rest) != executionevents.RedactExecutionEventText(prefix+rest) {
+		return false
+	}
+	if rest == "" {
+		return true
+	}
+	joined := prefix + rest
+	for _, probe := range redactionProbes {
+		if executionevents.RedactExecutionEventText(joined+probe) != redacted+executionevents.RedactExecutionEventText(rest+probe) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *redactionStream) flush() string {

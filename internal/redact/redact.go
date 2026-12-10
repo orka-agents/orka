@@ -738,11 +738,13 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 			top.forAwait = !top.isPropIdent && top.prevIdent == jsKeywordFor
 			top.labelBreak = !top.isPropIdent && top.afterBreak
 			top.afterBreak = false
-			top.prevIdent = ""
+			top.prevIdent = string(r)
 			top.prevToken = 0
 			top.prevArrow = false
 			top.dotCount = 0
 			top.inIdent = true
+		} else if !top.isPropIdent && len(top.prevIdent) < 16 {
+			top.prevIdent += string(r)
 		}
 		top.canRegex = false
 		return
