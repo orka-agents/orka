@@ -85,6 +85,9 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 	if err != nil {
 		return document, false
 	}
+	if containsAnyExactValue(redacted, exactValues) {
+		redacted = []byte(`"` + redactedValue + `"`)
+	}
 	start := strings.Index(document, trimmed)
 	return document[:start] + string(redacted) + document[start+len(trimmed):], true
 }

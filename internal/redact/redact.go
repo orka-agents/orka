@@ -443,6 +443,18 @@ const (
 	jsBraceExprBody
 )
 
+const (
+	jsForHeaderStart uint8 = iota
+	jsForHeaderAfterLHS
+	jsForHeaderRHS
+)
+
+type forHeaderFrame struct {
+	state        uint8
+	bracketDepth int
+	braceDepth   int
+}
+
 type templateScanFrame struct {
 	expr                  bool
 	braceDepth            int
@@ -458,6 +470,9 @@ type templateScanFrame struct {
 	isPropIdent           bool
 	pendingIncDec         byte
 	incDecWasPostfix      bool
+	sawLineTerm           bool
+	forHeader             forHeaderFrame
+	forHeaderStack        []forHeaderFrame
 	atStmtStart           bool
 	identAtStmtStart      bool
 	asyncAtStmtStart      bool
@@ -592,6 +607,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.isPropIdent = top.afterPropDot
 			top.afterPropDot = false
 			top.pendingIncDec = 0
+			top.sawLineTerm = false
 			top.nextBraceExprBody = false
 			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
 			top.atStmtStart = false
@@ -618,7 +634,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.prevIdent += string(c)
 		}
 		if !top.isPropIdent {
-			top.canRegex = isJSRegexPrefixKeyword(top.prevIdent, top.inForHeader())
+			top.canRegex = isJSRegexPrefixKeyword(top.prevIdent, top.inForHeaderTop() && top.forHeader.state == jsForHeaderAfterLHS)
 		}
 		return
 	}
@@ -626,11 +642,14 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 	if isJSWhitespace(c) {
 		top.dotCount = 0
 		top.pendingIncDec = 0
-		if (c == '\r' || c == '\n') && (top.afterBreak || top.labelBreak) {
-			top.canRegex = true
-			top.afterBreak = false
-			top.labelBreak = false
-			top.atStmtStart = top.inBlock()
+		if c == '\r' || c == '\n' {
+			top.sawLineTerm = true
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
+				top.atStmtStart = top.inBlock()
+			}
 		}
 		return
 	}
@@ -651,6 +670,16 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 		top.afterBreak = false
 		top.identAtStmtStart = false
 		return
+	}
+	if top.inForHeaderTop() {
+		switch top.forHeader.state {
+		case jsForHeaderStart:
+			if top.prevIdent != "var" && top.prevIdent != "let" && top.prevIdent != "const" {
+				top.forHeader.state = jsForHeaderAfterLHS
+			}
+		case jsForHeaderAfterLHS:
+			top.forHeader.state = jsForHeaderRHS
+		}
 	}
 	top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
 	top.afterBreak = top.prevIdent == jsKeywordBreak || top.prevIdent == jsKeywordContinue
@@ -703,6 +732,7 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	if s.inLineComment {
 		if isLineTerm {
 			s.inLineComment = false
+			top.sawLineTerm = true
 			if top.afterBreak || top.labelBreak {
 				top.canRegex = true
 				top.afterBreak = false
@@ -713,10 +743,13 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	}
 	if s.inBlockComment {
 		s.pendingBlockEnd = false
-		if isLineTerm && (top.afterBreak || top.labelBreak) {
-			top.canRegex = true
-			top.afterBreak = false
-			top.labelBreak = false
+		if isLineTerm {
+			top.sawLineTerm = true
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
+			}
 		}
 		return
 	}
@@ -765,11 +798,14 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		s.finishExprIdent(top)
 		top.dotCount = 0
 		top.pendingIncDec = 0
-		if isLineTerm && (top.afterBreak || top.labelBreak) {
-			top.canRegex = true
-			top.afterBreak = false
-			top.labelBreak = false
-			top.atStmtStart = top.inBlock()
+		if isLineTerm {
+			top.sawLineTerm = true
+			if top.afterBreak || top.labelBreak {
+				top.canRegex = true
+				top.afterBreak = false
+				top.labelBreak = false
+				top.atStmtStart = top.inBlock()
+			}
 		}
 		return
 	}
@@ -778,6 +814,7 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 			top.isPropIdent = top.afterPropDot
 			top.afterPropDot = false
 			top.pendingIncDec = 0
+			top.sawLineTerm = false
 			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
 			top.atStmtStart = false
 			top.prevLabelColon = false
@@ -792,7 +829,9 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		} else if !top.isPropIdent && len(top.prevIdent) < 16 {
 			top.prevIdent += string(r)
 		}
-		top.canRegex = false
+		if !top.isPropIdent {
+			top.canRegex = false
+		}
 		return
 	}
 	s.finishExprIdent(top)
@@ -841,6 +880,7 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 	if s.inLineComment {
 		if c == '\r' || c == '\n' {
 			s.inLineComment = false
+			top.sawLineTerm = true
 			if top.afterBreak || top.labelBreak {
 				top.canRegex = true
 				top.afterBreak = false
@@ -858,6 +898,7 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 			}
 		}
 		if c == '\r' || c == '\n' {
+			top.sawLineTerm = true
 			if top.afterBreak || top.labelBreak {
 				top.canRegex = true
 				top.afterBreak = false
@@ -962,6 +1003,7 @@ func (f *templateScanFrame) resetExprTail(canRegex bool) {
 	f.afterPropDot = false
 	f.isPropIdent = false
 	f.pendingIncDec = 0
+	f.sawLineTerm = false
 	f.identAtStmtStart = false
 	f.asyncAtStmtStart = false
 	f.prevLabelColon = false
@@ -977,6 +1019,10 @@ func (f *templateScanFrame) inBlock() bool {
 
 func (f *templateScanFrame) inForHeader() bool {
 	return len(f.parenStack) > 0 && f.parenStack[len(f.parenStack)-1] == jsParenFor
+}
+
+func (f *templateScanFrame) inForHeaderTop() bool {
+	return f.inForHeader() && f.forHeader.bracketDepth == 0 && f.braceDepth == f.forHeader.braceDepth
 }
 
 func (f *templateScanFrame) afterBlockHead() bool {
@@ -1014,6 +1060,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	top.dotCount = 0
 	if c == '/' {
 		top.pendingIncDec = 0
+		if top.inForHeaderTop() && top.forHeader.state == jsForHeaderAfterLHS {
+			top.forHeader.state = jsForHeaderRHS
+		}
 		s.pendingSlash = true
 		return
 	}
@@ -1032,6 +1081,7 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		return
 	}
 	prevCanRegex := top.canRegex
+	sawLineTerm := top.sawLineTerm
 	top.pendingIncDec = 0
 	switch c {
 	case '{':
@@ -1059,7 +1109,7 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.atStmtStart = isLabel
 		top.prevToken = ':'
 	default:
-		s.stepExprDefaultToken(c, prevCanRegex, top)
+		s.stepExprDefaultToken(c, prevCanRegex, sawLineTerm, top)
 	}
 }
 
@@ -1093,6 +1143,9 @@ func (s *backtickTemplateScanner) stepExprCloseBrace(top *templateScanFrame) {
 	}
 	top.braceDepth--
 	canRegex := kind == jsBraceBlock
+	if top.inForHeaderTop() && !canRegex && top.forHeader.state == jsForHeaderStart {
+		top.forHeader.state = jsForHeaderAfterLHS
+	}
 	top.resetExprTail(canRegex)
 	top.prevToken = '}'
 	top.atStmtStart = canRegex && top.inBlock()
@@ -1108,6 +1161,8 @@ func (s *backtickTemplateScanner) stepExprOpenParen(top *templateScanFrame) {
 		kind = jsParenFuncExpr
 	case top.prevIdent == jsKeywordFor || top.forAwait:
 		kind = jsParenFor
+		top.forHeaderStack = append(top.forHeaderStack, top.forHeader)
+		top.forHeader = forHeaderFrame{state: jsForHeaderStart, braceDepth: top.braceDepth}
 	case isJSControlHeaderKeyword(top.prevIdent):
 		kind = jsParenControl
 	}
@@ -1123,28 +1178,59 @@ func (s *backtickTemplateScanner) stepExprCloseParen(top *templateScanFrame) {
 		kind = top.parenStack[n-1]
 		top.parenStack = top.parenStack[:n-1]
 	}
+	if kind == jsParenFor {
+		if n := len(top.forHeaderStack); n > 0 {
+			top.forHeader = top.forHeaderStack[n-1]
+			top.forHeaderStack = top.forHeaderStack[:n-1]
+		} else {
+			top.forHeader = forHeaderFrame{}
+		}
+	}
 	for n := len(top.pendingClassExprStack); n > 0 && top.pendingClassExprStack[n-1] > len(top.parenStack)+1; n = len(top.pendingClassExprStack) {
 		top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
 	}
 	isCtrl := kind == jsParenControl || kind == jsParenFor
+	if top.inForHeaderTop() && !isCtrl && top.forHeader.state == jsForHeaderStart {
+		top.forHeader.state = jsForHeaderAfterLHS
+	}
 	top.resetExprTail(isCtrl)
 	top.prevToken = ')'
 	top.nextBraceExprBody = kind == jsParenFuncExpr
 	top.atStmtStart = isCtrl && top.inBlock()
 }
 
-func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex bool, top *templateScanFrame) {
+func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex, sawLineTerm bool, top *templateScanFrame) {
 	keepFuncExpr := c == '*' && top.pendingFuncExpr
 	prevArrow := c == '>' && top.prevToken == '='
 	if c == ';' {
+		if top.inForHeaderTop() {
+			top.forHeader.state = jsForHeaderRHS
+		}
 		for n := len(top.pendingClassExprStack); n > 0 && top.pendingClassExprStack[n-1] == len(top.parenStack)+1; n = len(top.pendingClassExprStack) {
 			top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
+		}
+	}
+	if top.inForHeader() && top.braceDepth == top.forHeader.braceDepth {
+		switch c {
+		case '[':
+			top.forHeader.bracketDepth++
+		case ']':
+			if top.forHeader.bracketDepth > 0 {
+				top.forHeader.bracketDepth--
+			}
+			if top.forHeader.bracketDepth == 0 && top.forHeader.state == jsForHeaderStart {
+				top.forHeader.state = jsForHeaderAfterLHS
+			}
+		default:
+			if top.forHeader.bracketDepth == 0 && c != '.' && top.forHeader.state == jsForHeaderAfterLHS {
+				top.forHeader.state = jsForHeaderRHS
+			}
 		}
 	}
 	top.resetExprTail(isJSRegexPrefixPunct(c))
 	if c == '+' || c == '-' {
 		top.pendingIncDec = c
-		top.incDecWasPostfix = !prevCanRegex
+		top.incDecWasPostfix = !prevCanRegex && !sawLineTerm
 	}
 	top.pendingFuncExpr = keepFuncExpr
 	top.prevArrow = prevArrow
