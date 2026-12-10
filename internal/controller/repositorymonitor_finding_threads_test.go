@@ -554,6 +554,11 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 			wantSkip:    false,
 		},
 		{
+			name:        "newest bot-authored review wins over an older blocking verdict on the same head",
+			reviewsJSON: `[{"id":705,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-705","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** needs_changes  \n\n` + marker + `"},{"id":706,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-706","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** passed  \n\n` + marker + `"}]`,
+			wantSkip:    false,
+		},
+		{
 			name:        "bot-authored passed review NEVER suppresses new review so readiness cannot pass from readback",
 			reviewsJSON: `[{"id":704,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-704","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** passed  \n\n` + marker + `"}]`,
 			wantSkip:    false,

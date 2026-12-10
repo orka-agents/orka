@@ -501,7 +501,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	}
 	markerPrefix := repositoryMonitorReviewMarkerPrefix(monitor, pr.Number, pr.HeadSHA)
 	var matched *repositoryMonitorPullRequestReviewResponse
-	for i := range reviews {
+	for i := len(reviews) - 1; i >= 0; i-- {
 		review := reviews[i]
 		if !repositoryMonitorReviewAuthoredByBot(review) {
 			continue
