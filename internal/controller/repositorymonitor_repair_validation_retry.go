@@ -214,6 +214,9 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 		}
 		if err := validateRepositoryMonitorRecoveredRepairRetry(monitor, retry, &existing); err != nil {
 			logf.FromContext(ctx).Error(err, "refusing to adopt a mismatched repair retry", "namespace", existing.Namespace, "task", existing.Name)
+			if !metav1.IsControlledBy(&existing, monitor) {
+				return false, nil
+			}
 			return false, r.cancelUnadoptedRepairRetry(ctx, &existing)
 		}
 		retry = &existing

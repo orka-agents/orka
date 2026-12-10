@@ -238,8 +238,10 @@ next ingestion adopts the existing retry before it applies the current
 budget, if its owner, its spec apart from the rendered prompt, and the labels
 and annotations the monitor set all match; metadata added later, such as the
 ACP queue timestamp, does not block adoption. A retry that does not match is
-never adopted: the controller requests its cancellation and settles the job
-on the failed attempt, so one bad Task cannot stall ingestion for the rest of
-the monitor. Both lookups read the API server directly rather than the
+never adopted: the controller settles the job on the failed attempt, so one
+bad Task cannot stall ingestion for the rest of the monitor, and it requests
+cancellation of the mismatched Task only when the monitor controls it. A Task
+the monitor does not own that happens to hold the retry name is left alone.
+Both lookups read the API server directly rather than the
 informer cache, so a retry the cache has not seen yet is not mistaken for a
 lost Task.

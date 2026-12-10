@@ -605,6 +605,27 @@ func TestRepositoryMonitorRepairValidationRefusesAMismatchedRetryWithoutBlocking
 	}
 }
 
+func TestRepositoryMonitorRepairValidationLeavesAForeignTaskOnTheRetryNameAlone(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-collision", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	foreign := h.task(first).DeepCopy()
+	foreign.Name = repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	foreign.UID, foreign.ResourceVersion = "", ""
+	foreign.OwnerReferences = nil
+	foreign.Status = corev1alpha1.TaskStatus{}
+	if err := h.client.Create(h.ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	if job := h.job(); job.TaskName != first || job.Phase == repositoryMonitorRepairPhaseQueued {
+		t.Fatalf("job with a foreign Task on the retry name = %+v, want it settled on %s", job, first)
+	}
+	if _, requested := h.task(foreign.Name).Annotations[labels.AnnotationCancelRequested]; requested {
+		t.Fatal("the controller requested cancellation of a Task the monitor does not own")
+	}
+}
+
 func TestRepositoryMonitorRepairValidationResumeIgnoresABindingOutsideTheLineage(t *testing.T) {
 	h := newRepairValidationRetryHarness(t, "repair-validation-foreign", repairValidationTestCommand, nil)
 	first := h.job().TaskName
