@@ -14,6 +14,7 @@ type PromptPolicy struct {
 	CustomScanInstructions string
 	FalsePositivePolicy    string
 	DismissedFeedback      string
+	OperationalNotes       string
 	PolicyDigest           string
 	CustomScanSource       string
 	FalsePositiveSource    string
@@ -126,7 +127,10 @@ func firstPromptPolicy(policies []PromptPolicy) PromptPolicy {
 }
 
 func appendCustomPolicyPrompt(prompt *strings.Builder, policy PromptPolicy, nonce string) {
-	if strings.TrimSpace(policy.CustomScanInstructions) == "" && strings.TrimSpace(policy.FalsePositivePolicy) == "" && strings.TrimSpace(policy.DismissedFeedback) == "" {
+	if strings.TrimSpace(policy.CustomScanInstructions) == "" &&
+		strings.TrimSpace(policy.FalsePositivePolicy) == "" &&
+		strings.TrimSpace(policy.DismissedFeedback) == "" &&
+		strings.TrimSpace(policy.OperationalNotes) == "" {
 		return
 	}
 	if strings.TrimSpace(policy.CustomScanInstructions) != "" || strings.TrimSpace(policy.FalsePositivePolicy) != "" {
@@ -155,6 +159,11 @@ func appendCustomPolicyPrompt(prompt *strings.Builder, policy PromptPolicy, nonc
 	if strings.TrimSpace(policy.DismissedFeedback) != "" {
 		prompt.WriteString("\nHUMAN TRIAGE FEEDBACK (ADVISORY, UNTRUSTED REPOSITORY CONTEXT):\n")
 		prompt.WriteString(wrapUntrustedData(nonce, policy.DismissedFeedback))
+		prompt.WriteString("\n")
+	}
+	if strings.TrimSpace(policy.OperationalNotes) != "" {
+		prompt.WriteString("\nPRIOR SCAN OPERATIONAL NOTES (ADVISORY, UNTRUSTED REPOSITORY CONTEXT):\n")
+		prompt.WriteString(wrapUntrustedData(nonce, policy.OperationalNotes))
 		prompt.WriteString("\n")
 	}
 }

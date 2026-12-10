@@ -68,10 +68,6 @@ federated identity credential works the same way.
 
 ```bash
 RG=<resource group>
-ISSUER=<cluster OIDC issuer URL>
-# The controller ServiceAccount, whose name the chart derives from the release
-ORKA_SA=system:serviceaccount:team-a:$(kubectl -n team-a get deploy \
-  -l app.kubernetes.io/component=controller -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}')
 MODELS=$(az cognitiveservices account show -g "$RG" -n <resource> --query id -o tsv)
 
 az identity create -g "$RG" -n orka-models
@@ -79,14 +75,13 @@ CLIENT_ID=$(az identity show -g "$RG" -n orka-models --query clientId -o tsv)
 TENANT_ID=$(az identity show -g "$RG" -n orka-models --query tenantId -o tsv)
 PRINCIPAL_ID=$(az identity show -g "$RG" -n orka-models --query principalId -o tsv)
 
-az identity federated-credential create -g "$RG" --identity-name orka-models \
-  --name orka-controller --issuer "$ISSUER" --subject "$ORKA_SA" \
-  --audiences api://AzureADTokenExchange
-
 az role assignment create --assignee-object-id "$PRINCIPAL_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Cognitive Services OpenAI User" --scope "$MODELS"
 ```
+
+The identity trusts no ServiceAccount yet. Federate it only after the chart
+protects the ServiceAccount, as described below.
 
 Role assignments can take a few minutes to apply.
 
@@ -123,6 +118,50 @@ match it:
   same value in `tokenAudience` and the federated credential.
 
 See [`--provider-identities`](../reference/configuration.md) for every field.
+
+### Federate the controller
+
+Apply the values to the release, then federate the identity with the
+controller's ServiceAccount. `protected_service_account` reads the
+ServiceAccount from the release's own Deployment and refuses unless exactly
+one Deployment matches, an admission policy of the release protects that
+ServiceAccount in `team-a`, and a binding without `matchResources` enforces
+that policy with `Deny` on every request. The helper confirms that this
+release's own admission policy and binding are installed; it does not compare
+their rules with the chart. Anyone who can edit cluster admission policies can
+already weaken that protection, so they are inside the trust boundary of this
+setup:
+
+```bash
+ISSUER=<cluster OIDC issuer URL>
+RELEASE=<release name>
+
+protected_service_account() {
+  deploy=$(kubectl -n team-a get deploy -o name \
+    -l app.kubernetes.io/instance="$RELEASE",app.kubernetes.io/component="$1") || return 1
+  [ "$(printf '%s\n' "$deploy" | grep -c .)" = 1 ] ||
+    { echo "expected exactly one $1 Deployment for $RELEASE" >&2; return 1; }
+  sa=$(kubectl -n team-a get "$deploy" -o jsonpath='{.spec.template.spec.serviceAccountName}') || return 1
+  [ -n "$sa" ] || { echo "$deploy names no ServiceAccount" >&2; return 1; }
+  policy=$(kubectl get validatingadmissionpolicy -l app.kubernetes.io/instance="$RELEASE" -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.variables[?(@.name=="controllerServiceAccount")].expression}{"\t"}{.spec.matchConditions[?(@.name=="controller-namespace")].expression}{"\n"}{end}' |
+    awk -F'\t' -v sa="'$sa'" -v ns="request.namespace == 'team-a'" '$2 == sa && $3 == ns {print $1}')
+  [ "$(printf '%s\n' "$policy" | grep -c .)" = 1 ] ||
+    { echo "no admission policy of $RELEASE protects $sa in team-a" >&2; return 1; }
+  kubectl get validatingadmissionpolicybinding -o jsonpath='{range .items[*]}{.spec.policyName}{"\t"}{.spec.validationActions}{"\t"}{.spec.matchResources}{"\n"}{end}' |
+    awk -F'\t' -v p="$policy" '$1 == p && $2 ~ /"Deny"/ && $3 == "" {ok = 1} END {exit !ok}' ||
+    { echo "admission policy $policy has no binding that enforces it with Deny on every request" >&2; return 1; }
+  echo "system:serviceaccount:team-a:$sa"
+}
+```
+
+Then federate the controller:
+
+```bash
+ORKA_SA=$(protected_service_account controller) &&
+  az identity federated-credential create -g "$RG" --identity-name orka-models \
+    --name orka-controller --issuer "$ISSUER" --subject "$ORKA_SA" \
+    --audiences api://AzureADTokenExchange
+```
 
 ## Create the Provider
 
@@ -180,6 +219,121 @@ Read-only AI Tasks have no ServiceAccount token, so they cannot authenticate to
 the controller, and other Task types run code that the controller cannot
 restrict to model calls. Both fail with a message that names `spec.auth`; use a
 key-based Provider for them.
+
+## Agent Tasks through the provider auth proxy
+
+Built-in ACP runtimes (Codex, Claude, Copilot, OpenCode) never use a Task's
+Provider: every model call goes through the deployment's
+`orka-provider-auth-proxy`, which forwards it to one `upstreamBaseURL`. The
+proxy can authenticate that upstream keylessly. It exchanges a projected token
+of its own ServiceAccount for an Entra token of one identity, and sends that
+token only to the upstream's origin. Runtime and supervisor Pods never hold it.
+
+```yaml
+providerProxy:
+  enabled: true
+  # The resource's /openai base. Runtimes add /v1/... to it.
+  upstreamBaseURL: https://<resource>.openai.azure.com/openai
+  egress:
+    - to:
+        - ipBlock: {cidr: 192.0.2.0/24}
+        - ipBlock: {cidr: 198.51.100.0/24}
+      ports: [{protocol: TCP, port: 443}]
+  entra:
+    identity: models
+    identities:
+      - name: models
+        tenantID: <tenant-id>
+        clientID: <client-id>
+        allowedEndpoints: [https://<resource>.openai.azure.com]
+```
+
+Set `upstreamBaseURL` to the resource's `/openai` base, not `/openai/v1`. The
+proxy appends each runtime's request path, such as `/v1/responses`, to it, so a
+`/openai/v1` base would send requests to `/openai/v1/v1/responses`. In Entra
+mode the proxy refuses to start with a base that ends in `/v1`.
+
+Set `providerProxy.egress` explicitly for an external upstream. Replace the
+example CIDRs with the networks the proxy uses to reach the Entra authority
+(`login.microsoftonline.com` by default) and the Azure resource, respectively.
+Use the destinations appropriate for your cluster's egress setup. The chart
+adds DNS access separately.
+
+### Proxy federation preflight
+
+Before creating the federated credential:
+
+1. Install the release in Entra mode and verify that the proxy's
+   ValidatingAdmissionPolicyBinding enforces `Deny` in the release namespace.
+2. Check for existing Pods, workload templates (including scaled-to-zero
+   workloads), and `kubernetes.io/service-account-token` Secrets that reference
+   the proxy ServiceAccount. Only the proxy Deployment, its ReplicaSets, and
+   their Pods should use the account. Delete unauthorized Pods and token
+   Secrets, and remove the reference from any other workload. Admission does
+   not remove existing workloads or invalidate tokens already issued. If you
+   cannot rule out prior use, use a fresh, protected account, for example by
+   installing a separate release with a distinct proxy name.
+3. On every node that can host the proxy, prevent privileged and `hostPath`
+   workloads from accessing its projected token, even if they use a different
+   ServiceAccount. Enforce at least the `baseline` Pod Security profile (or
+   equivalent admission controls) for workloads in every namespace that can
+   schedule Pods onto those nodes, and remove any existing noncompliant
+   workloads that can run there. Protecting only the controller's nodes or only
+   the release namespace is not sufficient if the proxy can share nodes with
+   other workloads outside that protection.
+4. Restrict write access to the named proxy Deployment to trusted operators
+   and their release automation. The admission policy trusts the Deployment by
+   name, so anyone who can change its Pod template can run code with access to
+   the projected token.
+
+Give the identity the `Cognitive Services OpenAI User` role on the resource.
+Install the release with these values, then federate the identity with the
+proxy's ServiceAccount. Define `ISSUER`, `RELEASE` and
+`protected_service_account` with the first block of
+[Federate the controller](#federate-the-controller); the function refuses unless the
+release's admission policy and its `Deny` binding protect it. In Entra
+mode the proxy forwards only the Responses, chat completions and model list
+operations the runtimes use, and answers `403` to any other method or path.
+If the identity issuer cannot issue a token, the proxy answers `503` and
+forwards nothing.
+
+```bash
+PROXY_SA=$(protected_service_account provider-auth-proxy) &&
+  az identity federated-credential create -g "$RG" --identity-name orka-models \
+    --name orka-provider-auth-proxy --issuer "$ISSUER" --subject "$PROXY_SA" \
+    --audiences api://AzureADTokenExchange
+```
+
+The chart names that ServiceAccount after its fullname cut to 43 characters,
+plus `-provider-auth-proxy`, and `fullnameOverride` or `nameOverride` change
+the fullname, so read the name from the release's own Deployment instead of
+deriving it. Selecting by release keeps another release's proxy in the same
+namespace from being federated by mistake.
+
+The model each runtime sends reaches the upstream unchanged, so Agents can use
+different deployments behind the same origin. Agent Tasks never name a
+Provider: an Agent with a runtime cannot also set `providerRef`, so the proxy
+alone decides where their model calls go.
+
+Azure OpenAI's `/openai` base serves the OpenAI APIs that the Codex, Copilot
+and OpenCode runtimes call, but not the Anthropic Messages API that Claude
+calls. With the proxy in Entra mode, the chart passes
+`--acp-provider-proxy-entra-identity` to the controller, which then fails
+built-in `claude` agent Tasks with a message that names the Messages API
+instead of starting a runtime whose first model call would fail. That includes
+`claude` Tasks bound, queued, or reserved before Entra mode was turned on that
+have not yet been admitted to run.
+
+Because the proxy's ServiceAccount is federated with the identity, the chart
+also protects it with the admission policy that protects the controller's
+ServiceAccount. Admission permits only the proxy Deployment's Pods to run as
+it, permits only the kubelet to request tokens, and denies creation of token
+Secrets for it. In the release namespace it denies `pods/exec` and
+`pods/attach` by name alone: any Pod whose name starts with the proxy Deployment
+name plus `-` (truncated to 58 characters) is denied, even an unrelated Pod
+that uses another ServiceAccount. The cluster must support
+ValidatingAdmissionPolicy. Revoke the federated credential before disabling
+or removing this protection.
 
 ## Limits
 

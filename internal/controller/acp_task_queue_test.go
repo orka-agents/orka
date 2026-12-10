@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
@@ -291,6 +292,9 @@ func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExis
 	}
 	if !strings.Contains(failed.Status.Message, "freeze ACP credential bindings") || !strings.Contains(failed.Status.Message, "does-not-exist") {
 		t.Fatalf("missing credential message = %q", failed.Status.Message)
+	}
+	if reason, _ := repairbudget.ClassifyPreStartFailure(failed.Status); failed.Status.AgentExecutionBinding == nil || reason != repairbudget.PreStartFailureReason {
+		t.Fatalf("bound Task with missing read credential: pre-start failure reason = %q", reason)
 	}
 	attemptID, err := (store.PromptAttemptKey{
 		Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: "prompt-" + string(task.UID) + "-1",

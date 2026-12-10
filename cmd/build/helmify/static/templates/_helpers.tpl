@@ -420,8 +420,20 @@ a contract on SQLite.
 {{- fail "storage must be a map with bindings and adapters" -}}
 {{- end -}}
 {{- range $key, $_ := $storage -}}
-{{- if not (has $key (list "bindings" "adapters")) -}}
-{{- fail (printf "storage.%s is not a storage setting; use storage.bindings and storage.adapters" $key) -}}
+{{- if not (has $key (list "bindings" "adapters" "experimental")) -}}
+{{- fail (printf "storage.%s is not a storage setting; use storage.bindings, storage.adapters and storage.experimental" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $experimental := $storage.experimental -}}
+{{- if not (or (kindIs "invalid" $experimental) (kindIs "map" $experimental)) -}}
+{{- fail "storage.experimental must be a map" -}}
+{{- end -}}
+{{- range $key, $value := ($experimental | default dict) -}}
+{{- if ne $key "allowPartialWire" -}}
+{{- fail (printf "storage.experimental.%s is not a storage setting; use storage.experimental.allowPartialWire" $key) -}}
+{{- end -}}
+{{- if not (kindIs "bool" $value) -}}
+{{- fail "storage.experimental.allowPartialWire must be true or false" -}}
 {{- end -}}
 {{- end -}}
 {{- $adapters := $storage.adapters -}}
@@ -500,18 +512,129 @@ field again when it loads the file.
 {{- fail (printf "storage.adapters.%s is not bound to any contract in storage.bindings" $name) -}}
 {{- end -}}
 {{- end -}}
+{{- $_ := include "orka.storageServiceAccountTokens" . -}}
+{{- end }}
+
+{{/*
+The client authentication of one storage adapter, given as a dict with name
+and adapter. It fails unless the adapter sets exactly one of
+clientAuth.bearerTokenSecretRef and clientAuth.serviceAccountToken. For a
+ServiceAccount token it returns JSON with the resolved audience (default
+orka.ai/storage/<name>), expirationSeconds (default 3600) and tokenPath, the
+file the controller Deployment projects the token to; otherwise nothing. An
+adapter that is not a map is left to the controller to reject.
+*/}}
+{{- define "orka.storageAdapterServiceAccountToken" -}}
+{{- $name := .name -}}
+{{- $adapter := .adapter -}}
+{{- $prefix := printf "storage.adapters.%s.clientAuth" $name -}}
+{{- if kindIs "map" $adapter -}}
+{{- $clientAuth := $adapter.clientAuth -}}
+{{- if kindIs "invalid" $clientAuth -}}
+{{- $clientAuth = dict -}}
+{{- end -}}
+{{- if not (kindIs "map" $clientAuth) -}}
+{{- fail (printf "%s must be a map with bearerTokenSecretRef or serviceAccountToken" $prefix) -}}
+{{- end -}}
+{{- $hasBearer := not (kindIs "invalid" $clientAuth.bearerTokenSecretRef) -}}
+{{- $token := $clientAuth.serviceAccountToken -}}
+{{- $hasToken := not (kindIs "invalid" $token) -}}
+{{- if and $hasBearer $hasToken -}}
+{{- fail (printf "%s sets both bearerTokenSecretRef and serviceAccountToken; set exactly one" $prefix) -}}
+{{- end -}}
+{{- if not (or $hasBearer $hasToken) -}}
+{{- fail (printf "%s must set serviceAccountToken for an adapter in the cluster (serviceRef) or bearerTokenSecretRef" $prefix) -}}
+{{- end -}}
+{{- if $hasToken -}}
+{{- if not (kindIs "map" $token) -}}
+{{- fail (printf "%s.serviceAccountToken must be a map with optional audience and expirationSeconds; use {} for the defaults" $prefix) -}}
+{{- end -}}
+{{- range $key, $_ := $token -}}
+{{- if eq $key "tokenPath" -}}
+{{- fail (printf "%s.serviceAccountToken.tokenPath is set by the chart, which projects the token to /var/run/secrets/orka.ai/storage/%s/token" $prefix $name) -}}
+{{- end -}}
+{{- if not (has $key (list "audience" "expirationSeconds")) -}}
+{{- fail (printf "%s.serviceAccountToken.%s is not a setting; use audience and expirationSeconds" $prefix $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if kindIs "invalid" $adapter.serviceRef -}}
+{{- fail (printf "%s.serviceAccountToken requires serviceRef: a cluster ServiceAccount token is never sent to a url; use bearerTokenSecretRef for an adapter outside the cluster" $prefix) -}}
+{{- end -}}
+{{- /* The name becomes a path in the projected volume. */ -}}
+{{- if or (gt (len $name) 63) (not (regexMatch `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` $name)) -}}
+{{- fail (printf "storage.adapters.%s must be a lowercase DNS label of at most 63 characters to use serviceAccountToken" $name) -}}
+{{- end -}}
+{{- $audience := printf "orka.ai/storage/%s" $name -}}
+{{- if kindIs "string" $token.audience -}}
+{{- if ne $token.audience "" -}}
+{{- $audience = $token.audience -}}
+{{- end -}}
+{{- else if not (kindIs "invalid" $token.audience) -}}
+{{- fail (printf "%s.serviceAccountToken.audience must be a string" $prefix) -}}
+{{- end -}}
+{{- if or (gt (len $audience) 253) (not (regexMatch `^[A-Za-z0-9][A-Za-z0-9._~:/@+=-]*$` $audience)) -}}
+{{- fail (printf "%s.serviceAccountToken.audience must be at most 253 characters, start with a letter or digit and contain only letters, digits and . _ ~ : / @ + = -" $prefix) -}}
+{{- end -}}
+{{- $seconds := 3600 -}}
+{{- $value := $token.expirationSeconds -}}
+{{- if not (kindIs "invalid" $value) -}}
+{{- if not (or (kindIs "int" $value) (kindIs "int64" $value) (kindIs "float64" $value)) -}}
+{{- fail (printf "%s.serviceAccountToken.expirationSeconds must be an integer from 600 to 4294967296" $prefix) -}}
+{{- end -}}
+{{- /* Zero selects the default, as it does in the controller. */ -}}
+{{- if ne (float64 $value) 0.0 -}}
+{{- if or (ne (float64 $value) (floor $value)) (lt (float64 $value) 600.0) (gt (float64 $value) 4294967296.0) -}}
+{{- fail (printf "%s.serviceAccountToken.expirationSeconds must be an integer from 600 to 4294967296" $prefix) -}}
+{{- end -}}
+{{- $seconds = int64 $value -}}
+{{- end -}}
+{{- end -}}
+{{- dict "audience" $audience "expirationSeconds" $seconds "tokenPath" (printf "/var/run/secrets/orka.ai/storage/%s/token" $name) | toJson -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The ServiceAccount tokens of all storage adapters that use one, as a JSON
+map from adapter name to the settings orka.storageAdapterServiceAccountToken
+resolves. Each adapter needs its own audience, so one adapter cannot replay
+the controller's token to another.
+*/}}
+{{- define "orka.storageServiceAccountTokens" -}}
+{{- $storage := .Values.storage | default dict -}}
+{{- $adapters := $storage.adapters | default dict -}}
+{{- $tokens := dict -}}
+{{- $audiences := dict -}}
+{{- range $name := keys $adapters | sortAlpha -}}
+{{- $resolved := include "orka.storageAdapterServiceAccountToken" (dict "name" $name "adapter" (get $adapters $name)) -}}
+{{- if $resolved -}}
+{{- $token := $resolved | fromJson -}}
+{{- if hasKey $audiences $token.audience -}}
+{{- fail (printf "storage.adapters.%s.clientAuth.serviceAccountToken.audience %q is also the audience of storage.adapters.%s; each adapter needs its own" $name $token.audience (get $audiences $token.audience)) -}}
+{{- end -}}
+{{- $_ := set $audiences $token.audience $name -}}
+{{- $_ := set $tokens $name $token -}}
+{{- end -}}
+{{- end -}}
+{{- $tokens | toJson -}}
 {{- end }}
 
 {{/*
 The storage configuration file the controller reads with --storage-config.
-It holds bindings and Secret references, never Secret values.
+It holds bindings, Secret references and token file paths, never Secret or
+token values.
 */}}
 {{- define "orka.storageConfig" -}}
+{{- include "orka.validateStorage" . -}}
 {{- $bindings := include "orka.storageBindings" . | fromJson -}}
 {{- $storage := .Values.storage | default dict -}}
 {{- $config := dict "bindings" $bindings -}}
 {{- with $storage.adapters -}}
-{{- $_ := set $config "adapters" . -}}
+{{- $adapters := deepCopy . -}}
+{{- range $name, $token := include "orka.storageServiceAccountTokens" $ | fromJson -}}
+{{- $_ := set (get $adapters $name).clientAuth "serviceAccountToken" $token -}}
+{{- end -}}
+{{- $_ := set $config "adapters" $adapters -}}
 {{- end -}}
 {{- toYaml $config -}}
 {{- end }}

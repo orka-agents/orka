@@ -1434,14 +1434,7 @@ func taskScopedRuntimeSessionCleanupDigest(
 	runtimeSessionUID string,
 	runtimeSessionGeneration int64,
 ) (string, error) {
-	if taskUID == "" || attempt < 1 || strings.TrimSpace(runtimeInstanceID) == "" ||
-		strings.TrimSpace(runtimeSessionUID) == "" || runtimeSessionGeneration < 1 {
-		return "", fmt.Errorf("%w: task-scoped RuntimeSession cleanup identity is incomplete", store.ErrConflict)
-	}
-	return acpDomainDigest("task-runtime-session-cleanup", map[string]any{
-		taskUIDField: string(taskUID), attemptField: attempt, "runtimeInstanceID": runtimeInstanceID,
-		"runtimeSessionUID": runtimeSessionUID, "runtimeSessionGeneration": runtimeSessionGeneration,
-	})
+	return taskterminal.RuntimeSessionCleanupDigest(string(taskUID), int64(attempt), runtimeInstanceID, runtimeSessionUID, runtimeSessionGeneration)
 }
 
 func taskScopedRuntimeSessionCleanupComplete(task *corev1alpha1.Task) bool {

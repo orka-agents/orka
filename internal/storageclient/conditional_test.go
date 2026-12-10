@@ -57,6 +57,20 @@ func acceptedProposal(t *testing.T, client *storageclient.Client, id, descriptio
 	return proposal
 }
 
+func TestApplyMemoryProposalFoldsTagsInASCIIOnly(t *testing.T) {
+	client := newEmbeddedClient(t)
+	ctx := t.Context()
+	proposal := acceptedProposal(t, client, "unicode", "Tags: ÄRGER, Ops, ärger, ops")
+	memory, err := client.ApplyMemoryProposal(ctx, store.MemoryProposalApply{Namespace: "tenant", ID: proposal.ID, AppliedBy: "applier"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Ärger", "ops", "ärger"}, memory.Tags)
+
+	found, err := client.ListMemories(ctx, store.MemoryFilter{Namespace: "tenant", Tags: []string{"ÄRGER"}})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Equal(t, memory.ID, found[0].ID)
+}
+
 func TestApplyMemoryProposalAuthorizesTheMemoryAConcurrentApplyCreated(t *testing.T) {
 	client, backend := newProtocolClient(t)
 	ctx := t.Context()

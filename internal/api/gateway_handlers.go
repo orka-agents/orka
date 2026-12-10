@@ -63,8 +63,8 @@ func (h *Handlers) HandleGatewayEvent(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrOutcomeUnknown) {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "gateway admission outcome is unknown; retry the same event")
 		}
-		if temporary := temporaryStorageHTTPError(err); temporary != nil {
-			return temporary
+		if mapped := storageHTTPError(err); mapped != nil {
+			return mapped
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, "failed to accept gateway event")
 	}
@@ -642,8 +642,8 @@ func gatewayStoreHTTPError(err error, operation string) error {
 	if httpErr, ok := errors.AsType[*gatewayruntime.HTTPError](err); ok {
 		return fiber.NewError(httpErr.Code, httpErr.Message)
 	}
-	if temporary := temporaryStorageHTTPError(err); temporary != nil {
-		return temporary
+	if mapped := storageHTTPError(err); mapped != nil {
+		return mapped
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):

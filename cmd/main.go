@@ -91,6 +91,7 @@ import (
 	storekube "github.com/orka-agents/orka/internal/store/kube"
 
 	"github.com/orka-agents/orka/internal/storageclient"
+	"github.com/orka-agents/orka/internal/storageclient/remote"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/taskwebhook"
 	"github.com/orka-agents/orka/internal/tokenexchange"
@@ -366,6 +367,7 @@ func main() {
 	var acpWorkspaceDefaultSuspendAfterDetach time.Duration
 	var acpProviderProxyNamespace string
 	var acpProviderProxyBaseURL string
+	var acpProviderProxyEntraIdentity string
 	var acpRuntimePoolMaxRunningPrompts, acpRuntimePoolMaxResidentSessions, acpDispatchMaxConcurrentTasks int
 	var acpProviderProxyPodLabels string
 	var acpProviderProxyTokenFile string
@@ -731,6 +733,8 @@ func main() {
 		"Comma-separated exact Pod labels selected by RuntimePool provider-proxy egress policy.")
 	flag.StringVar(&acpProviderProxyTokenFile, "acp-provider-proxy-token-file", os.Getenv("ORKA_ACP_PROVIDER_PROXY_TOKEN_FILE"),
 		"Mounted file containing the authenticated provider proxy bearer token.")
+	flag.StringVar(&acpProviderProxyEntraIdentity, "acp-provider-proxy-entra-identity", os.Getenv("ORKA_ACP_PROVIDER_PROXY_ENTRA_IDENTITY"),
+		"Entra identity the provider auth proxy authenticates its Azure OpenAI upstream with. While set, built-in claude agent Tasks are refused, because that upstream does not serve the Anthropic Messages API.")
 	flag.StringVar(&acpE2EPromptWriteAmbiguityMarker, "acp-e2e-prompt-write-ambiguity-marker", os.Getenv("ORKA_ACP_E2E_PROMPT_WRITE_AMBIGUITY_MARKER"),
 		"Test-only exact prompt marker that aborts a fully validated ACP prompt request before acceptance is recorded.")
 	flag.BoolVar(&acpToolboxesEnabled, "acp-toolboxes-enabled", strings.EqualFold(os.Getenv("ORKA_ACP_TOOLBOXES_ENABLED"), "true"),
@@ -1592,34 +1596,79 @@ func main() {
 		"state", storageConfig.Bindings[storagev1.StateContract].Backend,
 		"artifacts", storageConfig.Bindings[storagev1.ArtifactsContract].Backend)
 	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), storageConfigResolveTimeout)
-	_, err = storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
+	resolvedStorage, err := storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
 	cancelResolve()
 	if err != nil {
 		storageLog.Error(err, "unable to resolve the storage configuration")
 		os.Exit(1)
 	}
-	storePath, err := storageConfig.RequireEmbeddedSQLite()
+	storagePlan, err := storageConfig.Plan()
 	if err != nil {
 		storageLog.Error(err, "unsupported storage configuration")
 		os.Exit(1)
 	}
 	storageLog.Info("storage configuration loaded")
 
-	sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
-	if err != nil {
-		setupLog.Error(err, "invalid --store-sqlite-synchronous")
-		os.Exit(1)
-	}
-	sqliteStore, appStorage, snapshotKey, err := openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
-		if agentExecutionSnapshotSecretOpts.enabled() {
-			return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
-				currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+	var appStorage *storageclient.Client
+	var snapshotKey []byte
+	if storagePlan.Adapter == nil {
+		storePath := storagePlan.SQLitePath
+		sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
+		if err != nil {
+			setupLog.Error(err, "invalid --store-sqlite-synchronous")
+			os.Exit(1)
 		}
-		return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
-	}, sqlite.WithSynchronous(sqliteSynchronous))
-	if err != nil {
-		setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
-		os.Exit(1)
+		var sqliteStore *sqlite.Store
+		sqliteStore, appStorage, snapshotKey, err = openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
+			if agentExecutionSnapshotSecretOpts.enabled() {
+				return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+					currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+			}
+			return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+		}, sqlite.WithSynchronous(sqliteSynchronous))
+		if err != nil {
+			setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
+			os.Exit(1)
+		}
+		if err := mgr.Add(sqliteStore); err != nil {
+			setupLog.Error(err, "unable to add SQLite store as runnable")
+			os.Exit(1)
+		}
+	} else {
+		adapter := storagePlan.Adapter
+		storageLog = storageLog.WithValues("adapter", adapter.Name)
+		if storageConfig.AllowPartialWire {
+			storageLog.Info("WARNING: --storage-allow-partial-wire is set; contract families the storage wire does not " +
+				"carry yet fail as incompatible. This is experimental and must never be enabled in production")
+		}
+		adapterOptions, err := remote.NewOptions(storageConfig, adapter, resolvedStorage.Credentials[adapter.Name], currentPodNamespace())
+		if err != nil {
+			storageLog.Error(err, "invalid storage adapter configuration")
+			os.Exit(1)
+		}
+		connection, client, key, err := openControllerAdapterStore(context.Background(), adapterOptions,
+			partialWireFeatures(ahpAPIEnabled, githubSignInEnabled, connectorsEnabled, gatewayEnabled),
+			func(info storagev1.ProviderInfo) ([]byte, error) {
+				if agentExecutionSnapshotSecretOpts.enabled() {
+					return ensureDatasetSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+						currentPodNamespace(), agentExecutionSnapshotSecretOpts, canBootstrapRemoteSnapshotKey(info),
+						fmt.Sprintf("dataset of storage adapter %q", adapter.Name))
+				}
+				return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+			})
+		if err != nil {
+			storageLog.Error(err, "unable to connect to the storage adapter and activate the snapshot key")
+			os.Exit(1)
+		}
+		appStorage, snapshotKey = client, key
+		server := connection.Server()
+		storageLog.Info("storage adapter connected", "dataset", connection.Info().DatasetID,
+			"adapterName", server.AdapterName, "adapterVersion", server.AdapterVersion,
+			"protocolRevision", server.ProtocolRevision, "unservedFamilies", connection.UnservedFamilies())
+		if err := mgr.Add(connection); err != nil {
+			setupLog.Error(err, "unable to add the storage adapter connection as runnable")
+			os.Exit(1)
+		}
 	}
 	if err := appStorage.SetNativeSessionMaxBytes(nativeSessionMaxBytes); err != nil {
 		setupLog.Error(err, "unable to configure native session store limit")
@@ -1635,10 +1684,6 @@ func main() {
 		outboundAccessResolver.DelegationLive = controller.DelegationLiveness{
 			Reader: mgr.GetAPIReader(), Sessions: appStorage,
 		}.Check
-	}
-	if err := mgr.Add(sqliteStore); err != nil {
-		setupLog.Error(err, "unable to add SQLite store as runnable")
-		os.Exit(1)
 	}
 	if err := mgr.Add(&storageclient.ClockMonitor{Client: appStorage}); err != nil {
 		setupLog.Error(err, "unable to add the storage clock monitor")
@@ -2098,12 +2143,13 @@ func main() {
 		OutboundAccessResolver:      outboundAccessResolver,
 		BrokeredTransactionExchange: brokeredTransactionExchange,
 
-		EnforceNamespaceIsolation:    enforceNamespaceIsolation,
-		ProviderUseAuthorization:     providerUseAuthorizationEnabled,
-		MaxTasksPerNamespace:         maxTasksPerNamespaceValue,
-		WorkspaceProviderAPIEnabled:  workspaceProviderAPIEnabled,
-		WorkspaceSettlementProtected: taskProvenanceProtected,
-		ACPWorkspaceDispatchEnabled:  acpWorkspaceDispatchEnabled,
+		EnforceNamespaceIsolation:     enforceNamespaceIsolation,
+		ProviderUseAuthorization:      providerUseAuthorizationEnabled,
+		ACPProviderProxyEntraIdentity: strings.TrimSpace(acpProviderProxyEntraIdentity),
+		MaxTasksPerNamespace:          maxTasksPerNamespaceValue,
+		WorkspaceProviderAPIEnabled:   workspaceProviderAPIEnabled,
+		WorkspaceSettlementProtected:  taskProvenanceProtected,
+		ACPWorkspaceDispatchEnabled:   acpWorkspaceDispatchEnabled,
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
 
@@ -2141,6 +2187,8 @@ func main() {
 		os.Exit(1)
 	}
 	acpDispatcher := &controller.ACPDispatcher{
+		ACPProviderProxyEntraIdentity: strings.TrimSpace(acpProviderProxyEntraIdentity),
+
 		Identity:        agentIdentityConfig,
 		SubstrateRouter: runtimePoolSubstrateRouter,
 		Client:          mgr.GetClient(), APIReader: mgr.GetAPIReader(), Store: kubeControlStore, ResultStore: appStorage,

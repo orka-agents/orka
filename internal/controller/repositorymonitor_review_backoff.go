@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -22,6 +24,8 @@ const (
 	repositoryMonitorDefaultMaxFailedAttemptBackoff = time.Hour
 	repositoryMonitorFailedAttemptBackoffLimit      = 168 * time.Hour
 	repositoryMonitorFailedAttemptJitterDivisor     = 4
+	repositoryMonitorReviewResetEventPageSize       = 50
+	repositoryMonitorReviewResetEventPages          = 4
 	repositoryMonitorReviewResetCommandLookup       = 10
 )
 
@@ -131,14 +135,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 	if len(records) == 0 || strings.TrimSpace(records[0].Verdict) != repositoryMonitorReviewVerdictFailed {
 		return repositoryMonitorReviewFailureState{MaxAttempts: maxAttempts}, nil
 	}
-	resetAt, err := r.repositoryMonitorReviewFailureResetAt(ctx, monitor, number)
+	resetAt, err := r.repositoryMonitorReviewFailureResetAt(ctx, monitor, number, headSHA)
 	if err != nil {
 		return repositoryMonitorReviewFailureState{}, err
 	}
 	return repositoryMonitorReviewFailureStateFromRecords(monitor.Spec, records, resetAt), nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (time.Time, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (time.Time, error) {
 	var resetAt time.Time
 	for _, status := range []string{repositoryMonitorCommandAccepted, repositoryMonitorCommandProcessed, repositoryMonitorCommandCompleted} {
 		commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
@@ -162,7 +166,45 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx 
 			}
 		}
 	}
+	requestReset, found, err := r.repositoryMonitorRequestedReviewResetAt(ctx, monitor, number, headSHA)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if found && requestReset.After(resetAt) {
+		resetAt = requestReset
+	}
 	return resetAt, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedReviewResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (time.Time, bool, error) {
+	if r.Store == nil || strings.TrimSpace(headSHA) == "" {
+		return time.Time{}, false, nil
+	}
+	cursor := ""
+	for range repositoryMonitorReviewResetEventPages {
+		events, next, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+			Namespace:   monitor.Namespace,
+			MonitorName: monitor.Name,
+			ItemKind:    repositoryMonitorPullRequestKind,
+			ItemNumber:  number,
+			EventType:   repositoryMonitorEventReviewFailuresReset,
+			Limit:       repositoryMonitorReviewResetEventPageSize,
+			Cursor:      cursor,
+		})
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		for i := range events {
+			if events[i].ItemSHA == headSHA {
+				return events[i].CreatedAt, true, nil
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return time.Time{}, false, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string, lastFailureAt time.Time) (bool, error) {
@@ -212,4 +254,119 @@ func repositoryMonitorReviewFailureReadiness(state repositoryMonitorReviewFailur
 	default:
 		return "", "", false
 	}
+}
+
+type repositoryMonitorRepairFailureState struct {
+	ConsecutiveFailures int
+	MaxAttempts         int
+	LastFailureAt       time.Time
+	NextAttemptAt       time.Time
+}
+
+func (s repositoryMonitorRepairFailureState) parked() bool {
+	return s.ConsecutiveFailures > 0 && s.ConsecutiveFailures >= s.MaxAttempts
+}
+
+func (s repositoryMonitorRepairFailureState) backingOff(now time.Time) bool {
+	return s.ConsecutiveFailures > 0 && !s.parked() && now.Before(s.NextAttemptAt)
+}
+
+func repositoryMonitorRepairMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
+	return repositoryMonitorRepairDefaultMaxRetryableFailures
+}
+
+func repositoryMonitorRepairFailedAttemptDelay(spec corev1alpha1.RepositoryMonitorSpec, failures int, seed string) time.Duration {
+	if failures < 1 {
+		return 0
+	}
+	base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+	if base <= 0 {
+		base = repositoryMonitorRepairDefaultBaseBackoff
+	}
+	if ceiling < base {
+		ceiling = repositoryMonitorRepairDefaultMaxBackoff
+	}
+	delay := base
+	for i := 1; i < failures && delay < ceiling; i++ {
+		if delay > ceiling/2 {
+			delay = ceiling
+			break
+		}
+		delay *= 2
+	}
+	delay = min(delay, ceiling)
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(seed))
+	jitter := time.Duration(hash.Sum64() % uint64(delay/repositoryMonitorFailedAttemptJitterDivisor+1))
+	if jitter > ceiling-delay {
+		return ceiling - jitter
+	}
+	return delay + jitter
+}
+
+func repositoryMonitorRepairFailureStateFromJobs(
+	spec corev1alpha1.RepositoryMonitorSpec,
+	jobs []store.RepairJob,
+	currentHeadSHA string,
+	currentJobID string,
+	resetAt time.Time,
+) repositoryMonitorRepairFailureState {
+	state := repositoryMonitorRepairFailureState{
+		MaxAttempts: repositoryMonitorRepairMaxFailedAttempts(spec),
+	}
+	currentHeadSHA = strings.TrimSpace(currentHeadSHA)
+	jobs = slices.Clone(jobs)
+	slices.SortStableFunc(jobs, func(a, b store.RepairJob) int {
+		return repositoryMonitorRepairJobSettledAt(&b).Compare(repositoryMonitorRepairJobSettledAt(&a))
+	})
+	seed := ""
+	for i := range jobs {
+		job := &jobs[i]
+		if strings.TrimSpace(currentJobID) != "" && job.ID == currentJobID {
+			continue
+		}
+		if currentHeadSHA != "" && strings.TrimSpace(job.HeadSHA) != currentHeadSHA {
+			continue
+		}
+		ts := repositoryMonitorRepairJobSettledAt(job)
+		if !resetAt.IsZero() && !ts.After(resetAt) {
+			break
+		}
+		switch strings.TrimSpace(job.Phase) {
+		case repositoryMonitorRepairPhaseSucceeded:
+			return finalizeRepositoryMonitorRepairFailureState(spec, state, seed)
+		case repositoryMonitorRepairPhaseFailed:
+		default:
+			continue
+		}
+		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand || job.LastError == repairbudget.PreStartFailureReason {
+			continue
+		}
+		if state.ConsecutiveFailures == 0 {
+			state.LastFailureAt = ts
+			seed = job.ID
+		}
+		state.ConsecutiveFailures++
+		if state.ConsecutiveFailures >= state.MaxAttempts {
+			break
+		}
+	}
+	return finalizeRepositoryMonitorRepairFailureState(spec, state, seed)
+}
+
+func repositoryMonitorRepairJobSettledAt(job *store.RepairJob) time.Time {
+	if job.CompletedAt != nil && !job.CompletedAt.IsZero() {
+		return *job.CompletedAt
+	}
+	if !job.UpdatedAt.IsZero() {
+		return job.UpdatedAt
+	}
+	return job.CreatedAt
+}
+
+func finalizeRepositoryMonitorRepairFailureState(spec corev1alpha1.RepositoryMonitorSpec, state repositoryMonitorRepairFailureState, seed string) repositoryMonitorRepairFailureState {
+	if state.ConsecutiveFailures > 0 && !state.LastFailureAt.IsZero() {
+		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorRepairFailedAttemptDelay(spec, state.ConsecutiveFailures, seed))
+	}
+	return state
 }

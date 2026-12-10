@@ -87,14 +87,20 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if reason := r.frozenWorkspaceDispatchDisabledReason(bound.plan.Workspace); reason != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("WorkspaceUnsupported"), reason)
 	}
+	hasDurableControl := r.DurableControlStore != nil && r.ControllerEpochManager != nil
+	if hasDurableControl {
+		if handled, result, err := r.reconcileDurableACPPlanningFailure(ctx, task); handled || err != nil {
+			return result, err
+		}
+	}
+	if err := checkBoundRuntimeServedByProviderProxy(r.ACPProviderProxyEntraIdentity, bound.binding); err != nil {
+		return r.failACPPlanningTask(ctx, task, acpInvalidRuntimeProfileReason, err.Error())
+	}
 	if err := r.ACPAdmissionGate.Check(); err != nil {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
-	if r.DurableControlStore == nil || r.ControllerEpochManager == nil {
+	if !hasDurableControl {
 		return r.failTask(ctx, task, "durable ACP control store and controller epoch manager are required")
-	}
-	if handled, result, err := r.reconcileDurableACPPlanningFailure(ctx, task); handled || err != nil {
-		return result, err
 	}
 	attempt, err := r.queuedACPPromptAttempt(ctx, task)
 	if err != nil {
@@ -975,11 +981,11 @@ func (r *TaskReconciler) reconcileDurableACPPlanningFailure(
 	if err != nil {
 		return false, ctrl.Result{}, err
 	}
-	if attempt.ExecutionState != store.PromptExecutionFailed {
+	if attempt.ExecutionState != store.PromptExecutionFailed || promptAttemptHasRuntimeOrSessionBinding(attempt) {
 		return false, ctrl.Result{}, nil
 	}
 	reason := corev1alpha1.TaskExecutionReason(attempt.TerminalReason)
-	if reason != corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile") &&
+	if reason != acpInvalidRuntimeProfileReason &&
 		reason != corev1alpha1.TaskExecutionReason("InvalidWorkspace") {
 		return false, ctrl.Result{}, nil
 	}
@@ -1217,6 +1223,9 @@ func (r *TaskReconciler) settleACPPlanningFailureAttempt(
 			return nil, fmt.Errorf("%w: durable PromptAttempt does not match the Task planning-failure projection", store.ErrConflict)
 		}
 		if attempt.ExecutionState == store.PromptExecutionFailed && attempt.TerminalReason == string(reason) {
+			if promptAttemptHasRuntimeOrSessionBinding(attempt) {
+				return nil, fmt.Errorf("%w: the dispatcher settles a runtime- or session-bound ACP planning failure", store.ErrNotReady)
+			}
 			return attempt, nil
 		}
 		if attempt.ExecutionState != store.PromptExecutionQueued && attempt.ExecutionState != store.PromptExecutionReserved {

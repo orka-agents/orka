@@ -103,9 +103,11 @@ type repositoryMonitorPullRequestFileResponse struct {
 }
 
 type repositoryMonitorGitHubAPIError struct {
-	Operation  string
-	StatusCode int
-	Body       string
+	Operation   string
+	StatusCode  int
+	Body        string
+	RateLimited bool
+	RetryAfter  time.Duration
 }
 
 func (e *repositoryMonitorGitHubAPIError) Error() string {
