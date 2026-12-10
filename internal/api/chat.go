@@ -1652,10 +1652,12 @@ var (
 			`\bwait\s+until\s+(?:it|they|the\s+(?:task|job|build|run))\s+(?:finishes|completes|succeeds|is\s+done)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output)\b`,
 	)
-	noWaitCompletionNegationPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
-			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
-			`\bfire[\s-]+and[\s-]+forget\b|` +
+	noWaitNegationPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
+	)
+	noWaitBackgroundPattern = regexp.MustCompile(
+		`(?i)\bfire[\s-]+and[\s-]+forget\b|` +
 			`\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|background\s+(?:task|job|build|run)|asynchronously)\b`,
 	)
 )
@@ -1665,10 +1667,10 @@ func userRequestedNoWait(turnMessages []llm.Message) bool {
 		return false
 	}
 	content := turnMessages[0].Content
-	if !noWaitCompletionNegationPattern.MatchString(content) {
+	if !noWaitNegationPattern.MatchString(content) && !noWaitBackgroundPattern.MatchString(content) {
 		return false
 	}
-	cleaned := noWaitCompletionNegationPattern.ReplaceAllString(content, " ")
+	cleaned := noWaitNegationPattern.ReplaceAllString(content, " ")
 	return !noWaitExplicitWaitPattern.MatchString(cleaned)
 }
 
