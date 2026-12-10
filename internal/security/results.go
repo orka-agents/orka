@@ -202,6 +202,82 @@ type FindingsResultEnvelope struct {
 	Findings       FindingsV2Artifact `json:"findings"`
 }
 
+func (e *FindingsResultEnvelope) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		SchemaVersion  int                   `json:"schemaVersion"`
+		Kind           string                `json:"kind"`
+		RepositoryScan string                `json:"repositoryScan"`
+		ScanID         string                `json:"scanId"`
+		SliceID        string                `json:"sliceId"`
+		PolicyDigest   string                `json:"policyDigest"`
+		ContextDigest  string                `json:"contextDigest"`
+		Repository     *FindingsV2Repository `json:"repository"`
+		Scan           *FindingsV2Scan       `json:"scan"`
+		Findings       json.RawMessage       `json:"findings"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	var artifact FindingsV2Artifact
+	trimmedFindings := bytes.TrimSpace(raw.Findings)
+	switch {
+	case len(trimmedFindings) > 0 && trimmedFindings[0] == '[':
+		var list []FindingsV2Finding
+		if err := json.Unmarshal(trimmedFindings, &list); err != nil {
+			return err
+		}
+		artifact.SchemaVersion = SchemaVersionFindingsV2
+		artifact.Findings = list
+	case len(trimmedFindings) > 0 && !bytes.Equal(trimmedFindings, []byte("null")):
+		if err := json.Unmarshal(trimmedFindings, &artifact); err != nil {
+			return err
+		}
+	}
+	if raw.Repository != nil {
+		if artifact.Repository != (FindingsV2Repository{}) && artifact.Repository != *raw.Repository {
+			return fmt.Errorf("conflicting top-level and nested repository values")
+		}
+		artifact.Repository = *raw.Repository
+	}
+	if raw.Scan != nil {
+		if artifact.Scan.Mode == "" {
+			artifact.Scan.Mode = raw.Scan.Mode
+		} else if raw.Scan.Mode != "" && artifact.Scan.Mode != raw.Scan.Mode {
+			return fmt.Errorf("conflicting top-level and nested scan.mode values")
+		}
+		if artifact.Scan.SliceID == "" {
+			artifact.Scan.SliceID = raw.Scan.SliceID
+		} else if raw.Scan.SliceID != "" && artifact.Scan.SliceID != raw.Scan.SliceID {
+			return fmt.Errorf("conflicting top-level and nested scan.sliceId values")
+		}
+		if artifact.Scan.Summary == "" {
+			artifact.Scan.Summary = raw.Scan.Summary
+		}
+		if len(artifact.Scan.ReviewedFiles) == 0 {
+			artifact.Scan.ReviewedFiles = raw.Scan.ReviewedFiles
+		}
+		if len(artifact.Scan.ResolvedQuestions) == 0 {
+			artifact.Scan.ResolvedQuestions = raw.Scan.ResolvedQuestions
+		}
+		if len(artifact.Scan.Limitations) == 0 {
+			artifact.Scan.Limitations = raw.Scan.Limitations
+		}
+	}
+	*e = FindingsResultEnvelope{
+		SchemaVersion:  raw.SchemaVersion,
+		Kind:           raw.Kind,
+		RepositoryScan: raw.RepositoryScan,
+		ScanID:         raw.ScanID,
+		SliceID:        raw.SliceID,
+		PolicyDigest:   raw.PolicyDigest,
+		ContextDigest:  raw.ContextDigest,
+		Findings:       artifact,
+	}
+	return nil
+}
+
 type ValidationResultEnvelope struct {
 	SchemaVersion  int                `json:"schemaVersion"`
 	Kind           string             `json:"kind"`

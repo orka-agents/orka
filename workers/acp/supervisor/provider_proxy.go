@@ -1220,17 +1220,19 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	flusher, _ := w.(http.Flusher)
 	relayed := &countingWriter{w: w}
 	var destination io.Writer = relayed
+	var openCodeFilter *openCodeFinalUsageFilterWriter
 	if suppressOpenCodeFinalUsage {
-		destination = &openCodeFinalUsageFilterWriter{
+		openCodeFilter = &openCodeFinalUsageFilterWriter{
 			w:       &deliveredSSEWriter{w: relayed, scanner: streamScanner},
 			flusher: flusher,
 		}
+		destination = openCodeFilter
 	} else if streamScanner != nil {
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
-	if filter, ok := destination.(*openCodeFinalUsageFilterWriter); ok && err == nil {
-		err = filter.flush()
+	if openCodeFilter != nil && err == nil {
+		err = openCodeFilter.flush()
 	}
 	streamFailed := func() bool {
 		if streamScanner == nil {
@@ -1276,6 +1278,10 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		}
 		if streamScanner != nil && !streamScanner.completed {
 			recordIncompleteStream()
+			return
+		}
+		if openCodeFilter != nil && openCodeFilter.truncatedWithoutText() {
+			session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream hit output token limit without emitting assistant text")
 			return
 		}
 		session.recordInferenceOutcome(promptID, requestClass, seq, response.StatusCode, "")
@@ -1453,11 +1459,12 @@ func (c *sseTerminalErrorScanner) resetLine() {
 }
 
 type openCodeFinalUsageFilterWriter struct {
-	w            io.Writer
-	flusher      http.Flusher
-	buf          []byte
-	finishReason string
-	sawToolCalls bool
+	w               io.Writer
+	flusher         http.Flusher
+	buf             []byte
+	finishReason    string
+	sawToolCalls    bool
+	sawContentDelta bool
 }
 
 func (f *openCodeFinalUsageFilterWriter) Write(p []byte) (int, error) {
@@ -1537,6 +1544,7 @@ func (f *openCodeFinalUsageFilterWriter) observeChoices(raw json.RawMessage) {
 	var choices []struct {
 		FinishReason *string `json:"finish_reason"`
 		Delta        *struct {
+			Content   *string         `json:"content"`
 			ToolCalls json.RawMessage `json:"tool_calls"`
 		} `json:"delta"`
 	}
@@ -1544,13 +1552,22 @@ func (f *openCodeFinalUsageFilterWriter) observeChoices(raw json.RawMessage) {
 		return
 	}
 	for _, choice := range choices {
-		if choice.Delta != nil && len(bytes.TrimSpace(choice.Delta.ToolCalls)) > 0 && string(bytes.TrimSpace(choice.Delta.ToolCalls)) != "null" {
-			f.sawToolCalls = true
+		if choice.Delta != nil {
+			if choice.Delta.Content != nil && strings.TrimSpace(*choice.Delta.Content) != "" {
+				f.sawContentDelta = true
+			}
+			if len(bytes.TrimSpace(choice.Delta.ToolCalls)) > 0 && string(bytes.TrimSpace(choice.Delta.ToolCalls)) != "null" {
+				f.sawToolCalls = true
+			}
 		}
 		if choice.FinishReason != nil && strings.TrimSpace(*choice.FinishReason) != "" {
 			f.finishReason = strings.TrimSpace(*choice.FinishReason)
 		}
 	}
+}
+
+func (f *openCodeFinalUsageFilterWriter) truncatedWithoutText() bool {
+	return f.finishReason == "length" && !f.sawContentDelta
 }
 
 func (f *openCodeFinalUsageFilterWriter) shouldSuppressUsage() bool {

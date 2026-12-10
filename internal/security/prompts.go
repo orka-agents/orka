@@ -21,11 +21,11 @@ type PromptPolicy struct {
 }
 
 func ScannerFindingQualityPolicy() string {
-	return scannerFindingQualityPolicy("If no finding satisfies this policy, write security-findings.v2.json with an empty findings array.")
+	return scannerFindingQualityPolicy("If no finding satisfies this policy, return an empty findings array in the JSON result.")
 }
 
 func ScannerValidationQualityPolicy() string {
-	return scannerFindingQualityPolicy("If the finding does not satisfy this policy, set security-validation.json status to failed and explain the false-positive reason in summary and attack_path_analysis.")
+	return scannerFindingQualityPolicy("If the finding does not satisfy this policy, set validation.status to failed and explain the false-positive reason in summary and attack_path_analysis.")
 }
 
 func scannerFindingQualityPolicy(finalInstruction string) string {

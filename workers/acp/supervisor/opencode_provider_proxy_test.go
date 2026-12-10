@@ -364,3 +364,89 @@ func TestProviderProxySuppressesOpenCodeFinalAnswerUsageToPreventPostAnswerCompa
 		})
 	}
 }
+
+func TestProviderProxyFlagsOpenCodeLengthTruncationWithoutAssistantText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		sse        string
+		wantFailed bool
+	}{
+		{
+			name: "length finish without content fails inference",
+			sse: strings.Join([]string{
+				`data: {"id":"c1","choices":[{"delta":{"reasoning_content":"looping..."},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c1","choices":[{"delta":{},"finish_reason":"length"}]}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantFailed: true,
+		},
+		{
+			name: "length finish with truncated tool call and no content fails inference",
+			sse: strings.Join([]string{
+				`data: {"id":"c2","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a"}}]},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c2","choices":[{"delta":{},"finish_reason":"length"}]}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantFailed: true,
+		},
+		{
+			name: "length finish with assistant content stays succeeded",
+			sse: strings.Join([]string{
+				`data: {"id":"c3","choices":[{"delta":{"content":"partial answer"},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c3","choices":[{"delta":{},"finish_reason":"length"}]}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantFailed: false,
+		},
+		{
+			name: "stop finish without content stays succeeded",
+			sse: strings.Join([]string{
+				`data: {"id":"c4","choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantFailed: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, test.sse)
+			}))
+			defer upstream.Close()
+			_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
+				UpstreamBaseURL: upstream.URL, UpstreamBearerToken: "placeholder",
+				ProviderKind: providerKindOpencode, Model: "dynamo/" + testOpenCodeProxyModel, ModelOutputLimit: 4096,
+			})
+			defer session.close()
+			response := doProviderProxyRequest(
+				t, http.MethodPost, binding.BaseURL+"/v1/chat/completions", binding.Credential,
+				[]byte(`{"model":"dynamo/test-model","stream":true,"messages":[{"role":"user","content":"hi"}]}`), nil,
+			)
+			defer func() { _ = response.Body.Close() }()
+			if _, err := io.ReadAll(response.Body); err != nil {
+				t.Fatal(err)
+			}
+			failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+			if failed != test.wantFailed {
+				t.Fatalf("upstreamFailureUnrecovered() = (%v, %d, %q), want failed=%v", failed, status, detail, test.wantFailed)
+			}
+			if test.wantFailed && !strings.Contains(detail, "output token limit") {
+				t.Fatalf("failure detail = %q, want output token limit explanation", detail)
+			}
+		})
+	}
+}

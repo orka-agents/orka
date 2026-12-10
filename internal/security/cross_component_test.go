@@ -231,6 +231,75 @@ func TestParseFindingsResultToleratesDescriptiveShapeDrift(t *testing.T) {
 	}
 }
 
+func TestParseFindingsResultNormalizesKnownStructuralNestingDrift(t *testing.T) {
+	binding := testResultBinding()
+	repository := FindingsV2Repository{RepoURL: "https://github.com/example/project", Branch: "main"}
+	expectation := FindingsResultExpectation{Binding: binding, SliceID: "slice_inv", Mode: "initial", Repository: repository}
+
+	tests := []struct {
+		name              string
+		payload           string
+		wantFindings      int
+		wantReviewedFiles int
+		wantQuestions     int
+		wantLimitations   int
+	}{
+		{
+			name: "coverage keys lifted onto findings artifact",
+			payload: `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+				`"findings":{"schemaVersion":2,"repository":{"repoURL":"https://github.com/example/project","branch":"main","subPath":"","baseSHA":"","headSHA":""},` +
+				`"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files."},"findings":[],"reviewedFiles":["a.go"],"resolvedQuestions":[{"question":"Checked?","resolution":"Yes."}],"limitations":["No runtime."]}}`,
+			wantReviewedFiles: 1,
+			wantQuestions:     1,
+			wantLimitations:   1,
+		},
+		{
+			name: "repository lifted to envelope root",
+			payload: `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+				`"repository":{"repoURL":"https://github.com/example/project","branch":"main","subPath":"","baseSHA":"","headSHA":""},` +
+				`"findings":{"schemaVersion":2,"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files.","reviewedFiles":["a.go"]},"findings":[]}}`,
+			wantReviewedFiles: 1,
+		},
+		{
+			name: "repository and scan lifted with flat findings array",
+			payload: `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+				`"repository":{"repoURL":"https://github.com/example/project","branch":"main","subPath":"","baseSHA":"","headSHA":""},` +
+				`"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files.","reviewedFiles":["a.go"]},` +
+				`"findings":[{"title":"Bug","category":"authz","severity":"medium","confidence":"high","triage":"needs-review","evidence":[{"path":"a.go","startLine":1,"endLine":2}],"summary":"s","rootCause":"r","reproduction":"p","remediation":"f","suggestedAction":"a","whyTestsDoNotAlreadyCoverThis":"w","suggestedRegressionTest":"t","minimumFixScope":"m"}]}`,
+			wantFindings:      1,
+			wantReviewedFiles: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			artifact, err := ParseFindingsResult([]byte(tc.payload), expectation)
+			if err != nil {
+				t.Fatalf("ParseFindingsResult() error = %v", err)
+			}
+			if len(artifact.Findings) != tc.wantFindings ||
+				len(artifact.Scan.ReviewedFiles) != tc.wantReviewedFiles ||
+				len(artifact.Scan.ResolvedQuestions) != tc.wantQuestions ||
+				len(artifact.Scan.Limitations) != tc.wantLimitations {
+				t.Fatalf("artifact = %#v", artifact)
+			}
+		})
+	}
+
+	conflictingRepo := `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+		`"repository":{"repoURL":"https://github.com/example/other","branch":"main"},` +
+		`"findings":{"schemaVersion":2,"repository":{"repoURL":"https://github.com/example/project","branch":"main"},"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed."},"findings":[]}}`
+	if _, err := ParseFindingsResult([]byte(conflictingRepo), expectation); err == nil {
+		t.Fatal("ParseFindingsResult() accepted conflicting top-level and nested repository values")
+	}
+
+	unknownNestedKey := `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+		`"findings":{"schemaVersion":2,"extra":"bad","repository":{"repoURL":"https://github.com/example/project","branch":"main"},"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed."},"findings":[]}}`
+	if _, err := ParseFindingsResult([]byte(unknownNestedKey), expectation); err == nil {
+		t.Fatal("ParseFindingsResult() accepted unknown nested artifact key")
+	}
+}
+
 func TestParseValidationResultAcceptsCalibratedRatings(t *testing.T) {
 	finding := &store.Finding{ID: "fnd_1", ScanRunID: "scan_123"}
 	expected := ValidationResultExpectation{

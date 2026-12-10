@@ -123,6 +123,39 @@ type FindingsV2Artifact struct {
 	Findings      []FindingsV2Finding  `json:"findings"`
 }
 
+func (a *FindingsV2Artifact) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		SchemaVersion     int                  `json:"schemaVersion"`
+		Repository        FindingsV2Repository `json:"repository"`
+		Scan              FindingsV2Scan       `json:"scan"`
+		Findings          []FindingsV2Finding  `json:"findings"`
+		ReviewedFiles     json.RawMessage      `json:"reviewedFiles"`
+		ResolvedQuestions json.RawMessage      `json:"resolvedQuestions"`
+		Limitations       json.RawMessage      `json:"limitations"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	*a = FindingsV2Artifact{
+		SchemaVersion: raw.SchemaVersion,
+		Repository:    raw.Repository,
+		Scan:          raw.Scan,
+		Findings:      raw.Findings,
+	}
+	if len(a.Scan.ReviewedFiles) == 0 && len(raw.ReviewedFiles) > 0 {
+		a.Scan.ReviewedFiles = lenientStringList(raw.ReviewedFiles)
+	}
+	if len(a.Scan.ResolvedQuestions) == 0 && len(raw.ResolvedQuestions) > 0 {
+		a.Scan.ResolvedQuestions = decodeResolvedQuestions(raw.ResolvedQuestions)
+	}
+	if len(a.Scan.Limitations) == 0 && len(raw.Limitations) > 0 {
+		a.Scan.Limitations = lenientStringList(raw.Limitations)
+	}
+	return nil
+}
+
 type FindingsV2Repository struct {
 	RepoURL string `json:"repoURL"`
 	Branch  string `json:"branch"`
@@ -155,10 +188,19 @@ func (s *FindingsV2Scan) UnmarshalJSON(data []byte) error {
 	*s = FindingsV2Scan{Mode: raw.Mode, SliceID: raw.SliceID, Summary: string(raw.Summary)}
 	s.ReviewedFiles = lenientStringList(raw.ReviewedFiles)
 	s.Limitations = lenientStringList(raw.Limitations)
+	s.ResolvedQuestions = decodeResolvedQuestions(raw.ResolvedQuestions)
+	return nil
+}
+
+func decodeResolvedQuestions(raw json.RawMessage) []FindingsV2ResolvedQuestion {
 	var questions []json.RawMessage
-	if len(raw.ResolvedQuestions) > 0 && json.Unmarshal(raw.ResolvedQuestions, &questions) != nil {
-		questions = []json.RawMessage{raw.ResolvedQuestions}
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
 	}
+	if json.Unmarshal(raw, &questions) != nil {
+		questions = []json.RawMessage{raw}
+	}
+	out := make([]FindingsV2ResolvedQuestion, 0, len(questions))
 	for _, item := range questions {
 		var question struct {
 			Question   FlexibleText `json:"question"`
@@ -169,7 +211,7 @@ func (s *FindingsV2Scan) UnmarshalJSON(data []byte) error {
 		if json.Unmarshal(item, &question) != nil {
 			var text string
 			if json.Unmarshal(item, &text) == nil {
-				s.ResolvedQuestions = append(s.ResolvedQuestions, FindingsV2ResolvedQuestion{Question: text})
+				out = append(out, FindingsV2ResolvedQuestion{Question: text})
 			}
 			continue
 		}
@@ -180,11 +222,11 @@ func (s *FindingsV2Scan) UnmarshalJSON(data []byte) error {
 		if evidence := strings.TrimSpace(string(question.Evidence)); evidence != "" {
 			resolution = strings.TrimSpace(resolution + "\nEvidence: " + evidence)
 		}
-		s.ResolvedQuestions = append(s.ResolvedQuestions, FindingsV2ResolvedQuestion{
+		out = append(out, FindingsV2ResolvedQuestion{
 			Question: string(question.Question), Resolution: resolution,
 		})
 	}
-	return nil
+	return out
 }
 
 func lenientStringList(data json.RawMessage) []string {

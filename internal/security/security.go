@@ -888,7 +888,7 @@ func BuildReviewResultPrompt(
 	prompt.WriteString("Every finding must cite repo-relative file evidence with startLine and endLine, either from the included excerpts or from the reference files listed below. Cite every location the attack path needs: where attacker input enters, the control that fails, and the sensitive operation.\n")
 	prompt.WriteString("Give each evidence entry a role when it applies: entrypoint, source, propagation, root_control, sink, or context.\n")
 	prompt.WriteString("Quote fields are optional; use them only when you can copy the cited file text exactly.\n")
-	prompt.WriteString("Record coverage in the result: set scan.reviewedFiles to the repository files you actually read, and scan.resolvedQuestions to the security questions you checked and ruled out, each as {\"question\":\"...\",\"resolution\":\"...\"} with the evidence that resolved it in the resolution. Optionally set scan.limitations to what you could not check.\n")
+	prompt.WriteString("Record coverage in the result: set findings.scan.reviewedFiles to the repository files you actually read, and findings.scan.resolvedQuestions to the security questions you checked and ruled out, each as {\"question\":\"...\",\"resolution\":\"...\"} with the evidence that resolved it in the resolution. Optionally set findings.scan.limitations to what you could not check.\n")
 	appendSliceScopePrompt(&prompt, slice)
 	prompt.WriteString("\n")
 	prompt.WriteString(ScannerFindingQualityPolicy())
@@ -912,14 +912,21 @@ func BuildReviewResultPrompt(
 		Findings: FindingsV2Artifact{
 			SchemaVersion: SchemaVersionFindingsV2,
 			Repository:    repository,
-			Scan:          FindingsV2Scan{Mode: mode, SliceID: slice.ID, Summary: truncationSuffix},
-			Findings:      []FindingsV2Finding{},
+			Scan: FindingsV2Scan{
+				Mode:              mode,
+				SliceID:           slice.ID,
+				Summary:           truncationSuffix,
+				ReviewedFiles:     []string{"path/to/file"},
+				ResolvedQuestions: []FindingsV2ResolvedQuestion{{Question: "...", Resolution: "..."}},
+				Limitations:       []string{"..."},
+			},
+			Findings: []FindingsV2Finding{},
 		},
 	}
 	resultJSON, _ := json.Marshal(result)
 	prompt.WriteString("\nTERMINAL RESULT CONTRACT:\n")
 	prompt.WriteString("Do not write artifacts or edit the workspace. Return exactly one JSON object and no markdown fence, commentary, or tool transcript.\n")
-	prompt.WriteString("Use this exact envelope, repository identity, and binding values. Populate findings.findings; keep it an empty array when no supported finding exists:\n")
+	prompt.WriteString("Use this exact envelope, repository identity, and binding values. Keep repository, scan (including reviewedFiles, resolvedQuestions, and limitations), and findings nested inside the findings object (do not lift them to the top level). Populate findings.findings; keep it an empty array when no supported finding exists:\n")
 	prompt.Write(resultJSON)
 	prompt.WriteString("\n")
 	prompt.WriteString("\nMAPPER-OWNED REVIEW CONTEXT:\n")
@@ -931,7 +938,7 @@ func BuildReviewResultPrompt(
 	appendReferenceFilesPrompt(&prompt, manifest.ReferenceFiles)
 	prompt.WriteString("Each finding object must use these keys: title, category, severity, confidence, triage, evidence, summary, rootCause, reproduction, remediation, suggestedAction, whyTestsDoNotAlreadyCoverThis, suggestedRegressionTest, minimumFixScope, and optional threat-model fields attacker, trustBoundary, brokenControl (omit or populate with concrete non-placeholder values).\n")
 	prompt.WriteString("Use severity exactly one of: critical, high, medium, low. Use confidence exactly one of: high, medium, low.\n")
-	prompt.WriteString("Set scan.sliceId exactly to the slice ID above. Even when this slice has zero findings, write valid JSON with an empty findings array.\n")
+	prompt.WriteString("Set findings.scan.sliceId exactly to the slice ID above. Even when this slice has zero findings, return valid JSON with an empty findings.findings array.\n")
 
 	prompt.WriteString("\nReview slice metadata:\n")
 	prompt.Write(sliceJSON)
