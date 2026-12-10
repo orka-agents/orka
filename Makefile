@@ -209,6 +209,18 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
 	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
 
+GO_TEST_SHARD ?= 1
+GO_TEST_SHARDS ?= 6
+GO_TEST_COVERPROFILE ?= cover.out
+
+.PHONY: test-shard
+test-shard: ensure-ui-embed setup-envtest ## Run one shard (GO_TEST_SHARD of GO_TEST_SHARDS) of the non-E2E Go tests that make test runs.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" bash scripts/go-test-shard.sh "$(GO_TEST_SHARD)" "$(GO_TEST_SHARDS)" -timeout $(GO_TEST_TIMEOUT) -coverprofile "$(GO_TEST_COVERPROFILE)"
+
+.PHONY: test-storage
+test-storage: ## Run the storage contract module's tests, as make test does.
+	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+
 # The default e2e setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 KIND_CLUSTER ?= orka-test-e2e
 E2E_GO_TEST_TIMEOUT ?= 50m

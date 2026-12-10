@@ -107,6 +107,7 @@ type repositoryMonitorGitHubAPIError struct {
 	StatusCode  int
 	Body        string
 	RateLimited bool
+	RetryAfter  time.Duration
 }
 
 func (e *repositoryMonitorGitHubAPIError) Error() string {

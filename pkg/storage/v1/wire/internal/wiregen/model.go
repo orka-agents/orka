@@ -19,6 +19,19 @@ type model struct {
 	revision int
 	services []*service
 	records  []*record
+	families []*family
+	unserved []*unservedMethod
+}
+
+type family struct {
+	name  string
+	since int
+}
+
+type unservedMethod struct {
+	name   string
+	family string
+	sig    *types.Signature
 }
 
 const (
@@ -53,11 +66,13 @@ type rpcMethod struct {
 	class      storagev1.CallClass
 	since      int
 	stream     streamShape
+	itemBlobs  bool
 	params     []*binding
 	request    *record
 	results    []*binding
 	writeBacks []*writeBack
 	library    []protoreflect.FieldDescriptor
+	family     string
 }
 
 type writeBack struct {
@@ -165,6 +180,7 @@ func buildModel(contract *types.Package, catalog lookupMethod, files []protorefl
 		}
 		b.record(string(message.Name()), message.FullName())
 	}
+	b.buildFamilies(m)
 	if len(b.problems) > 0 {
 		sort.Strings(b.problems)
 		return nil, errors.New("the Go contract and the wire do not match:\n  " + strings.Join(b.problems, "\n  "))
@@ -210,14 +226,56 @@ func listField(field protoreflect.FieldDescriptor) bool {
 	return value
 }
 
-func listFields(message protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+func topLevelLists(paths []listPath) []protoreflect.FieldDescriptor {
 	var found []protoreflect.FieldDescriptor
-	for index := range message.Fields().Len() {
-		if field := message.Fields().Get(index); listField(field) {
-			found = append(found, field)
+	for _, path := range paths {
+		if len(path.fields) == 1 {
+			found = append(found, path.fields[0])
 		}
 	}
 	return found
+}
+
+type listPath struct {
+	fields  []protoreflect.FieldDescriptor
+	problem string
+}
+
+func listPaths(message protoreflect.MessageDescriptor, prefix []protoreflect.FieldDescriptor,
+	visiting map[protoreflect.FullName]bool) []listPath {
+	if visiting[message.FullName()] {
+		return nil
+	}
+	visiting[message.FullName()] = true
+	defer delete(visiting, message.FullName())
+	var paths []listPath
+	for index := range message.Fields().Len() {
+		field := message.Fields().Get(index)
+		path := append(append([]protoreflect.FieldDescriptor(nil), prefix...), field)
+		if listField(field) {
+			found := listPath{fields: path}
+			if !field.IsList() || field.Kind() != protoreflect.MessageKind {
+				found.problem = fmt.Sprintf("list field %s must be a repeated message field", field.FullName())
+			}
+			paths = append(paths, found)
+			continue
+		}
+		nested := field.Message()
+		if field.IsMap() {
+			nested = field.MapValue().Message()
+		}
+		if nested == nil {
+			continue
+		}
+		for _, inner := range listPaths(nested, path, visiting) {
+			if inner.problem == "" && (field.IsList() || field.IsMap() || field.ContainingOneof() != nil) {
+				inner.problem = fmt.Sprintf("list field %s is inside list, map or oneof field %s",
+					inner.fields[len(inner.fields)-1].FullName(), field.FullName())
+			}
+			paths = append(paths, inner)
+		}
+	}
+	return paths
 }
 
 func fieldGoName(field protoreflect.FieldDescriptor) string {
@@ -294,6 +352,90 @@ func (b *builder) buildService(desc protoreflect.ServiceDescriptor, mapped map[s
 	return svc
 }
 
+func (b *builder) buildFamilies(m *model) {
+	rpcs := map[string]*rpcMethod{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			rpcs[method.name] = method
+		}
+	}
+	seen := map[string]*family{}
+	owner := map[string]string{}
+	for _, provider := range []string{"StateProvider", "ArtifactProvider"} {
+		object, ok := b.contract.Scope().Lookup(provider).(*types.TypeName)
+		if !ok {
+			b.problemf("the contract declares no %s", provider)
+			continue
+		}
+		iface, ok := object.Type().Underlying().(*types.Interface)
+		if !ok {
+			b.problemf("%s is not an interface", provider)
+			continue
+		}
+		if iface.NumExplicitMethods() > 0 {
+			b.problemf("%s declares methods of its own; every method belongs to an embedded family", provider)
+		}
+		for embedded := range iface.EmbeddedTypes() {
+			named, ok := embedded.(*types.Named)
+			if !ok {
+				b.problemf("%s embeds %s, which is not a named interface", provider, embedded)
+				continue
+			}
+			name := named.Obj().Name()
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			fam := &family{name: name}
+			seen[name] = fam
+			m.families = append(m.families, fam)
+			complete := true
+			for goMethod := range named.Underlying().(*types.Interface).Methods() {
+				if _, ok := owner[goMethod.Name()]; !ok {
+					owner[goMethod.Name()] = name
+				}
+				rpc, ok := rpcs[goMethod.Name()]
+				if !ok {
+					complete = false
+					continue
+				}
+				fam.since = max(fam.since, rpc.since)
+				for _, param := range rpc.params {
+					fam.since = max(fam.since, param.since)
+				}
+			}
+			if !complete {
+				fam.since = 0
+			}
+		}
+	}
+	for name, familyName := range owner {
+		if rpc, ok := rpcs[name]; ok {
+			rpc.family = familyName
+			continue
+		}
+		object, _, _ := types.LookupFieldOrMethod(b.contract.Scope().Lookup(familyName).Type(), false, b.contract, name)
+		goMethod, ok := object.(*types.Func)
+		if !ok {
+			b.problemf("family %s has no method %s", familyName, name)
+			continue
+		}
+		sig := goMethod.Type().(*types.Signature)
+		if results := sig.Results(); results.Len() == 0 || !types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
+			b.problemf("method %s of family %s does not return an error last", name, familyName)
+			continue
+		}
+		m.unserved = append(m.unserved, &unservedMethod{name: name, family: familyName, sig: sig})
+	}
+	sort.Slice(m.unserved, func(i, j int) bool { return m.unserved[i].name < m.unserved[j].name })
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if method.family == "" {
+				b.problemf("method %s has an RPC but belongs to no contract part", method.name)
+			}
+		}
+	}
+}
+
 func (b *builder) providerImplements(provider string, iface *types.Interface) bool {
 	object, ok := b.contract.Scope().Lookup(provider).(*types.TypeName)
 	if !ok {
@@ -313,7 +455,7 @@ func (b *builder) buildMethod(svc *service, rpc protoreflect.MethodDescriptor, g
 		return nil
 	case rpc.IsStreamingClient():
 		method.stream = streamUpload
-	case rpc.IsStreamingServer() && len(listFields(rpc.Output())) > 0:
+	case rpc.IsStreamingServer() && len(listPaths(rpc.Output(), nil, map[protoreflect.FullName]bool{})) > 0:
 		method.stream = streamList
 	case rpc.IsStreamingServer():
 		method.stream = streamDownload
@@ -378,6 +520,9 @@ func (b *builder) checkBlobs(method *rpcMethod) {
 	where := string(method.desc.FullName())
 	request := blobPaths(method.desc.Input(), nil, map[protoreflect.FullName]bool{})
 	response := blobPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
+	if method.stream == streamList {
+		response = b.checkItemBlobs(method, response)
+	}
 	for _, path := range append(append([]blobPath(nil), request...), response...) {
 		if path.problem != "" {
 			b.problemf("%s: %s", where, path.problem)
@@ -385,30 +530,77 @@ func (b *builder) checkBlobs(method *rpcMethod) {
 	}
 	want := map[streamShape][2]int{streamNone: {0, 0}, streamUpload: {1, 0}, streamDownload: {0, 1}, streamList: {0, 0}}[method.stream]
 	if len(request) != want[0] || len(response) != want[1] {
-		b.problemf("%s has %d blob fields in its request and %d in its response; a unary RPC and a list stream "+
-			"have none, and a blob stream exactly one, in the direction it streams", where, len(request), len(response))
+		b.problemf("%s has %d blob fields in its request and %d in its response; a unary RPC has none, a list "+
+			"stream none outside its lists' items, and a blob stream exactly one, in the direction it streams",
+			where, len(request), len(response))
 	}
 	b.checkLists(method)
 }
 
+func (b *builder) checkItemBlobs(method *rpcMethod, paths []blobPath) []blobPath {
+	where := string(method.desc.FullName())
+	others := paths
+	for _, list := range listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{}) {
+		if list.problem != "" {
+			continue
+		}
+		var outside []blobPath
+		for _, path := range others {
+			if !hasFieldPrefix(path.fields, list.fields) {
+				outside = append(outside, path)
+			}
+		}
+		if len(outside) == len(others) {
+			continue
+		}
+		others = outside
+		field := list.fields[len(list.fields)-1]
+		found := blobPaths(field.Message(), nil, map[protoreflect.FullName]bool{})
+		for _, path := range found {
+			if path.problem != "" {
+				b.problemf("%s: %s", where, path.problem)
+			}
+		}
+		if len(found) != 1 {
+			b.problemf("%s: the items of %s carry %d blob fields; an item carries at most one", where, field.FullName(), len(found))
+		}
+		method.itemBlobs = true
+	}
+	if method.itemBlobs && method.class != storagev1.CallBulk {
+		b.problemf("%s streams blobs in its lists' items, but the method catalog gives class %s rather than bulk",
+			where, method.class)
+	}
+	return others
+}
+
+func hasFieldPrefix(path, prefix []protoreflect.FieldDescriptor) bool {
+	if len(path) <= len(prefix) {
+		return false
+	}
+	for index, field := range prefix {
+		if path[index].FullName() != field.FullName() {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *builder) checkLists(method *rpcMethod) {
 	where := string(method.desc.FullName())
-	if found := listFields(method.desc.Input()); len(found) > 0 {
+	if found := topLevelLists(listPaths(method.desc.Input(), nil, map[protoreflect.FullName]bool{})); len(found) > 0 {
 		b.problemf("%s marks request field %s as a list, which only a response streams", where, found[0].FullName())
 	}
-	lists := listFields(method.desc.Output())
+	lists := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
 	if method.stream != streamList {
-		if len(lists) > 0 {
-			b.problemf("%s marks %s as a list, but only a server-streaming read streams a list", where, lists[0].FullName())
+		if found := topLevelLists(lists); len(found) > 0 {
+			b.problemf("%s marks %s as a list, but only a server-streaming read streams a list", where, found[0].FullName())
 		}
 		return
 	}
-	if len(lists) != 1 {
-		b.problemf("%s marks %d list fields; a list stream has exactly one", where, len(lists))
-		return
-	}
-	if field := lists[0]; !field.IsList() || field.Kind() != protoreflect.MessageKind {
-		b.problemf("list field %s must be a repeated message field", field.FullName())
+	for _, list := range lists {
+		if list.problem != "" {
+			b.problemf("%s: %s", where, list.problem)
+		}
 	}
 }
 

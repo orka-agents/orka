@@ -233,3 +233,22 @@ func (s *snapshotRetentionLifecycleStore) DeleteAgentExecutionSnapshot(
 	s.deleted = append(s.deleted, key)
 	return nil
 }
+
+func TestAgentExecutionSnapshotRetentionRefusesNegativeReferenceCounts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	item := snapshotRetentionMetadata("task-uid", "negative", now.Add(-3*time.Hour))
+	lifecycle := newSnapshotRetentionLifecycleStore(item)
+	lifecycle.references[item.Key.ID()] = store.AgentExecutionSnapshotReferenceCounts{PromptAttempts: 1, SessionTurns: -1}
+	manager := &AgentExecutionSnapshotRetentionManager{
+		APIReader: emptySnapshotRetentionClient(t),
+		Store:     lifecycle, Namespace: "default", Retention: time.Hour, Now: func() time.Time { return now },
+	}
+
+	for range 3 {
+		require.Error(t, manager.collectOnce(ctx))
+		now = now.Add(time.Hour)
+	}
+	require.Empty(t, lifecycle.deleted, "counts that sum to zero through a negative value never delete a snapshot")
+}

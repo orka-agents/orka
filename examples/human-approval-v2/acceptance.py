@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -223,6 +224,7 @@ class Acceptance:
         self.prefix = args.task_prefix or f"approval-{args.backend}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
         require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,42}", self.prefix), "task prefix must be at most 43 DNS-safe characters")
         self.owned_tasks = {}
+        self._lock = threading.RLock()
         self.report = {"backend": args.backend, "namespace": args.namespace, "tasks": [], "checks": [], "passed": False}
         self.runtime = self.kube_json("get", "agentruntime", args.runtime, "-o", "json")
         self.agent = self.kube_json("get", "agent", args.agent, "-o", "json")
@@ -272,6 +274,13 @@ class Acceptance:
             require(value["metadata"]["uid"] == self.owned_tasks[name], "Task identity changed during acceptance")
         return value
 
+    def _state_lock(self):
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
+        return lock
+
     def create(self, suffix, inventory_only=False):
         name = self.prefix + "-" + suffix
         self.counts(name, 0, 0)
@@ -280,12 +289,15 @@ class Acceptance:
         spec["prompt"] = spec["prompt"].replace("__RUN_ID__", name)
         if inventory_only:
             spec["prompt"] = f"Call read-inventory exactly once with runID {name} and asset pump-1. Report its availability. Do not call any other tool."
-        self.report["tasks"].append({"name": name})
-        self.save()
+        entry = {"name": name}
+        with self._state_lock():
+            self.report["tasks"].append(entry)
+            self.save()
         _, created = self.api("tasks", "POST", {"name": name, "namespace": self.args.namespace, "spec": spec}, (201,))
-        self.owned_tasks[name] = created["metadata"]["uid"]
-        self.report["tasks"][-1]["uid"] = created["metadata"]["uid"]
-        self.save()
+        with self._state_lock():
+            self.owned_tasks[name] = created["metadata"]["uid"]
+            entry["uid"] = created["metadata"]["uid"]
+            self.save()
         bound = self.wait("the immutable Task binding", lambda: self.task(name).get("status", {}).get("agentExecutionBinding"))
         require(bound.get("contractVersion") == "orka.harness.v2" and bound.get("backend") == "external-endpoint" and
                 bound.get("task", {}).get("uid") == created["metadata"]["uid"] and
@@ -432,8 +444,9 @@ class Acceptance:
 
         task = self.settled(name)
         if scenario == "cancel":
-            self.report.setdefault("cancellationDiagnostics", []).append(cancellation_diagnostics(task))
-            self.save()
+            with self._state_lock():
+                self.report.setdefault("cancellationDiagnostics", []).append(cancellation_diagnostics(task))
+                self.save()
             status, _ = self.decision(name, original, "approve", (404, 409, 410))
             after = self.kube_json("get", "externaleffect", cancelled_effect["metadata"]["name"], "-o", "json")
             cancellation_evidence = {"lateDecisionHTTPStatus": status,
@@ -463,23 +476,25 @@ class Acceptance:
                         "cancelled review lost its unexecuted denial")
                 if result_status == 200:
                     validate_cancellation(task, final_approval, result)
-        self.report["checks"].append({
-            "scenario": scenario, "task": name, "approvalID": original["id"],
-            "reviewObservedSeconds": round(observed_wait, 1) if observed_wait is not None else None,
-            "approvalStatus": final_approval["status"] if final_approval else None,
-            "executionOutcome": "not_started" if scenario == "cancel" else final_approval.get("executionOutcome"),
-            "taskOutcome": task["status"]["execution"]["outcome"], "taskPhase": task["status"]["phase"],
-            "deliveryOutcome": task["status"].get("delivery", {}).get("outcome"), "counts": counts,
-            **cancellation_evidence,
-        })
-        self.save()
+        with self._state_lock():
+            self.report["checks"].append({
+                "scenario": scenario, "task": name, "approvalID": original["id"],
+                "reviewObservedSeconds": round(observed_wait, 1) if observed_wait is not None else None,
+                "approvalStatus": final_approval["status"] if final_approval else None,
+                "executionOutcome": "not_started" if scenario == "cancel" else final_approval.get("executionOutcome"),
+                "taskOutcome": task["status"]["execution"]["outcome"], "taskPhase": task["status"]["phase"],
+                "deliveryOutcome": task["status"].get("delivery", {}).get("outcome"), "counts": counts,
+                **cancellation_evidence,
+            })
+            self.save()
         if scenario == "cancel":
             self.observe(name, False)
         print(f"Passed {scenario}: {counts['inventoryReads']} lookup, {counts['workOrderExecutions']} work-order executions.", flush=True)
 
     def save(self):
-        self.args.report.parent.mkdir(parents=True, exist_ok=True)
-        self.args.report.write_text(json.dumps(self.report, indent=2) + "\n")
+        with self._state_lock():
+            self.args.report.parent.mkdir(parents=True, exist_ok=True)
+            self.args.report.write_text(json.dumps(self.report, indent=2) + "\n")
 
 
 def main():

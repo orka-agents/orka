@@ -6,6 +6,7 @@ import (
 	"context"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire"
+	"time"
 )
 
 // stateOverlay serves the state families that have wire RPCs through the
@@ -18,6 +19,30 @@ type stateOverlay struct {
 // overlayMethods names the contract methods stateOverlay sends through the
 // client.
 var overlayMethods = []string{
+	"BindSessionCleanupIdentity",
+	"CheckTaskDataFence",
+	"CheckTaskJobAuthority",
+	"ClaimOutboxProjectionRecords",
+	"CompleteOutboxProjectionRecord",
+	"CompleteSessionCleanup",
+	"CountUnsettledOutboxProjections",
+	"DeleteTaskJobRevocations",
+	"EnqueueOutboxProjectionRecord",
+	"GetOutboxProjection",
+	"GetSessionCleanupCompletion",
+	"GetSessionCleanupIdentity",
+	"GetSessionCleanupIntent",
+	"GetSessionTurnCleanupReceipt",
+	"HasSessionCleanupFenceForUID",
+	"HasSessionCleanupIntent",
+	"ListSessionCleanupIntents",
+	"ListSessionCleanupTurns",
+	"PrepareSessionCleanup",
+	"RegisterTaskDataFence",
+	"ReleaseTaskDataFence",
+	"ResolveTaskDataFence",
+	"RevokeTaskJob",
+	"SyncControllerEpochMirror",
 	"Describe",
 	"HealthCheck",
 	"AppendExecutionEvent",
@@ -29,11 +54,97 @@ var overlayMethods = []string{
 	"GetLatestExecutionEventSeqs",
 	"ListExecutionEvents",
 	"ListSessionExecutionEvents",
+	"CountAgentExecutionSnapshotReferences",
+	"CreateSealedAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshot",
+	"DeleteAgentExecutionSnapshots",
+	"GetSealedAgentExecutionSnapshot",
+	"ListAgentExecutionSnapshotMetadataBefore",
+	"ListSealedAgentExecutionSnapshots",
+	"AdmitGatewayEvent",
+	"ClaimNextGatewayDelivery",
+	"ClaimNextGatewayEvent",
+	"CreateGatewayDelivery",
+	"DeferGatewayEventProjection",
+	"DeleteGatewayTaskCleanupReceipt",
+	"EnqueueGatewayMessage",
+	"ExpireGatewayEvent",
+	"ExpireGatewayEventWithDelivery",
+	"FreezeGatewayEventTaskRuntimeAllowedTools",
+	"GetGatewayDelivery",
+	"GetGatewayEvent",
+	"GetGatewayEventDuplicate",
+	"GetGatewayEventForTask",
+	"GetGatewayMessageBudget",
+	"GetGatewayQueueStats",
+	"GetGatewayTaskCleanupReceipt",
+	"HasGatewayTaskTombstone",
+	"ListGatewayDeliveries",
+	"ListGatewayEvents",
+	"ListGatewayEventsForTasks",
+	"ListGatewaySessionCleanupCandidates",
+	"ListGatewayTaskCleanupReceipts",
+	"MaintainGatewayRecords",
+	"MarkExpiredGatewayEventDeadLettered",
+	"MarkGatewayDeliveryDelivered",
+	"MarkGatewayDeliveryTerminal",
+	"MarkGatewayEventTaskCreated",
+	"ProjectGatewayTerminal",
+	"RenewGatewayEventClaim",
+	"RetryGatewayDelivery",
+	"RetryGatewayEvent",
+	"ScheduleGatewayDeliveryRetry",
 	"ConsumeMessages",
 	"DeleteParentMessages",
 	"DeleteTaskMessages",
 	"ListUnreadMessages",
 	"SendMessage",
+	"CancelWorkActions",
+	"CountImplementationJobs",
+	"CreateActionRecord",
+	"CreateCommandEvent",
+	"CreateGitHubMutationRecord",
+	"CreateImplementationJob",
+	"CreateMonitorEvent",
+	"CreateMonitorRun",
+	"CreateRepairJob",
+	"CreateReviewPublishRecord",
+	"CreateReviewRecord",
+	"CreateWorkAction",
+	"DeleteRepositoryMonitor",
+	"GetActionRecord",
+	"GetCommandEvent",
+	"GetGitHubMutationRecord",
+	"GetImplementationJob",
+	"GetMonitorItem",
+	"GetMonitorRun",
+	"GetRepairJob",
+	"GetRepositoryMonitor",
+	"GetReviewPublishRecord",
+	"GetReviewRecord",
+	"GetWorkAction",
+	"ListActionRecords",
+	"ListCommandEvents",
+	"ListGitHubMutationRecords",
+	"ListImplementationJobs",
+	"ListMonitorEvents",
+	"ListMonitorItems",
+	"ListMonitorRuns",
+	"ListRepairJobs",
+	"ListReviewPublishRecords",
+	"ListReviewRecords",
+	"ListWorkActions",
+	"MarkWorkActionRetryPending",
+	"UpdateActionRecord",
+	"UpdateCommandEvent",
+	"UpdateGitHubMutationRecord",
+	"UpdateImplementationJob",
+	"UpdateMonitorRun",
+	"UpdateRepairJob",
+	"UpdateReviewPublishRecord",
+	"UpdateWorkAction",
+	"UpsertMonitorItem",
+	"UpsertRepositoryMonitor",
 	"AdvanceControllerEpoch",
 	"AdvanceWriteWatermark",
 	"BindDataset",
@@ -53,6 +164,146 @@ var overlayMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"AcquireChatTurn",
+	"AcquireLock",
+	"ActivateSessionTurnProjection",
+	"AppendMessages",
+	"AppendMessagesWithLock",
+	"CommitSealedSessionTurnFinalization",
+	"CommitSessionTurn",
+	"CreateSession",
+	"CreateSessionTurnRecord",
+	"DeleteSession",
+	"EnsureSessionSoulWithLock",
+	"GetSealedNativeSession",
+	"GetSession",
+	"GetSessionCreatedAt",
+	"GetSessionLineage",
+	"GetSessionTurn",
+	"GetSessionType",
+	"IsLocked",
+	"ListSealedNativeSessions",
+	"ListSessions",
+	"ListSessionsPage",
+	"LoadTranscript",
+	"LoadTranscriptThrough",
+	"ProjectSessionLineage",
+	"ReadSessionSoul",
+	"ReadSessionTurnFinalizationBasis",
+	"ReleaseChatTurn",
+	"ReleaseLock",
+	"ReleaseLockWithTokenUsage",
+	"SaveSealedNativeSession",
+	"SearchTranscript",
+	"StageSealedNativeSessionImport",
+	"UpdateTokenCounts",
+	"UpdateTokenCountsWithLock",
+	"LinkUsagePullRequest",
+	"ListTaskCounterObservations",
+	"ListUsagePullRequestLinks",
+	"ListUsageTasksInSessions",
+	"LoadUsage",
+	"PruneUsage",
+	"RecordUsage",
+	"RecordUsagePullRequest",
+	"RegisterUsageTask",
+	"RegisterUsageWork",
+}
+
+func (overlay stateOverlay) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
+	return overlay.client.BindSessionCleanupIdentity(ctx, namespace, sessionName, sessionUID)
+}
+
+func (overlay stateOverlay) CheckTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	return overlay.client.CheckTaskDataFence(ctx, fence)
+}
+
+func (overlay stateOverlay) CheckTaskJobAuthority(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	return overlay.client.CheckTaskJobAuthority(ctx, identity)
+}
+
+func (overlay stateOverlay) ClaimOutboxProjectionRecords(ctx context.Context, request storagev1.ClaimOutboxProjectionsRequest) ([]storagev1.OutboxProjection, error) {
+	return overlay.client.ClaimOutboxProjectionRecords(ctx, request)
+}
+
+func (overlay stateOverlay) CompleteOutboxProjectionRecord(ctx context.Context, request storagev1.CompleteOutboxProjectionRequest) (*storagev1.OutboxProjection, error) {
+	return overlay.client.CompleteOutboxProjectionRecord(ctx, request)
+}
+
+func (overlay stateOverlay) CompleteSessionCleanup(ctx context.Context, request storagev1.CompleteSessionCleanupRequest) error {
+	return overlay.client.CompleteSessionCleanup(ctx, request)
+}
+
+func (overlay stateOverlay) CountUnsettledOutboxProjections(ctx context.Context) (int64, error) {
+	return overlay.client.CountUnsettledOutboxProjections(ctx)
+}
+
+func (overlay stateOverlay) DeleteTaskJobRevocations(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	return overlay.client.DeleteTaskJobRevocations(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) EnqueueOutboxProjectionRecord(ctx context.Context, projection *storagev1.OutboxProjection, fence storagev1.ControllerEpochFence) (*storagev1.OutboxProjection, error) {
+	return overlay.client.EnqueueOutboxProjectionRecord(ctx, projection, fence)
+}
+
+func (overlay stateOverlay) GetOutboxProjection(ctx context.Context, id string) (*storagev1.OutboxProjection, error) {
+	return overlay.client.GetOutboxProjection(ctx, id)
+}
+
+func (overlay stateOverlay) GetSessionCleanupCompletion(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupCompletion, error) {
+	return overlay.client.GetSessionCleanupCompletion(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string) (string, error) {
+	return overlay.client.GetSessionCleanupIdentity(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupIntent, error) {
+	return overlay.client.GetSessionCleanupIntent(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionTurnCleanupReceipt(ctx context.Context, namespace string, sessionName string, promptAttemptID string) (*storagev1.SessionTurnCleanupReceipt, error) {
+	return overlay.client.GetSessionTurnCleanupReceipt(ctx, namespace, sessionName, promptAttemptID)
+}
+
+func (overlay stateOverlay) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID string) (bool, error) {
+	return overlay.client.HasSessionCleanupFenceForUID(ctx, sessionUID)
+}
+
+func (overlay stateOverlay) HasSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (bool, error) {
+	return overlay.client.HasSessionCleanupIntent(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) ListSessionCleanupIntents(ctx context.Context) ([]storagev1.SessionCleanupIntent, error) {
+	return overlay.client.ListSessionCleanupIntents(ctx)
+}
+
+func (overlay stateOverlay) ListSessionCleanupTurns(ctx context.Context, intent storagev1.SessionCleanupIntent) ([]storagev1.SessionTurn, error) {
+	return overlay.client.ListSessionCleanupTurns(ctx, intent)
+}
+
+func (overlay stateOverlay) PrepareSessionCleanup(ctx context.Context, intent storagev1.SessionCleanupIntent) (*storagev1.SessionCleanupIntent, error) {
+	return overlay.client.PrepareSessionCleanup(ctx, intent)
+}
+
+func (overlay stateOverlay) RegisterTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	return overlay.client.RegisterTaskDataFence(ctx, namespace, taskName)
+}
+
+func (overlay stateOverlay) ReleaseTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	return overlay.client.ReleaseTaskDataFence(ctx, fence)
+}
+
+func (overlay stateOverlay) ResolveTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	return overlay.client.ResolveTaskDataFence(ctx, namespace, taskName)
+}
+
+func (overlay stateOverlay) RevokeTaskJob(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	return overlay.client.RevokeTaskJob(ctx, identity)
+}
+
+func (overlay stateOverlay) SyncControllerEpochMirror(ctx context.Context, epoch storagev1.ControllerEpoch) error {
+	return overlay.client.SyncControllerEpochMirror(ctx, epoch)
 }
 
 func (overlay stateOverlay) Describe(ctx context.Context) (storagev1.ProviderInfo, error) {
@@ -99,6 +350,166 @@ func (overlay stateOverlay) ListSessionExecutionEvents(ctx context.Context, filt
 	return overlay.client.ListSessionExecutionEvents(ctx, filter)
 }
 
+func (overlay stateOverlay) CountAgentExecutionSnapshotReferences(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (storagev1.AgentExecutionSnapshotReferenceCounts, error) {
+	return overlay.client.CountAgentExecutionSnapshotReferences(ctx, key)
+}
+
+func (overlay stateOverlay) CreateSealedAgentExecutionSnapshot(ctx context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
+	return overlay.client.CreateSealedAgentExecutionSnapshot(ctx, snapshot)
+}
+
+func (overlay stateOverlay) DeleteAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) error {
+	return overlay.client.DeleteAgentExecutionSnapshot(ctx, key)
+}
+
+func (overlay stateOverlay) DeleteAgentExecutionSnapshots(ctx context.Context, taskUID string) error {
+	return overlay.client.DeleteAgentExecutionSnapshots(ctx, taskUID)
+}
+
+func (overlay stateOverlay) GetSealedAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (*storagev1.SealedAgentExecutionSnapshot, error) {
+	return overlay.client.GetSealedAgentExecutionSnapshot(ctx, key)
+}
+
+func (overlay stateOverlay) ListAgentExecutionSnapshotMetadataBefore(ctx context.Context, cutoff time.Time) ([]storagev1.AgentExecutionSnapshotMetadata, error) {
+	return overlay.client.ListAgentExecutionSnapshotMetadataBefore(ctx, cutoff)
+}
+
+func (overlay stateOverlay) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	return overlay.client.ListSealedAgentExecutionSnapshots(ctx, cursor, limit)
+}
+
+func (overlay stateOverlay) AdmitGatewayEvent(ctx context.Context, admission storagev1.GatewayEventAdmission) (*storagev1.GatewayEvent, bool, error) {
+	return overlay.client.AdmitGatewayEvent(ctx, admission)
+}
+
+func (overlay stateOverlay) ClaimNextGatewayDelivery(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.ClaimNextGatewayDelivery(ctx, namespace, owner, now, lease)
+}
+
+func (overlay stateOverlay) ClaimNextGatewayEvent(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	return overlay.client.ClaimNextGatewayEvent(ctx, namespace, owner, now, lease)
+}
+
+func (overlay stateOverlay) CreateGatewayDelivery(ctx context.Context, delivery *storagev1.GatewayDelivery) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.CreateGatewayDelivery(ctx, delivery)
+}
+
+func (overlay stateOverlay) DeferGatewayEventProjection(ctx context.Context, namespace string, id string, nextAttemptAt time.Time) error {
+	return overlay.client.DeferGatewayEventProjection(ctx, namespace, id, nextAttemptAt)
+}
+
+func (overlay stateOverlay) DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	return overlay.client.DeleteGatewayTaskCleanupReceipt(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) EnqueueGatewayMessage(ctx context.Context, request storagev1.GatewayMessageEnqueue) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.EnqueueGatewayMessage(ctx, request)
+}
+
+func (overlay stateOverlay) ExpireGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, now time.Time) error {
+	return overlay.client.ExpireGatewayEvent(ctx, namespace, id, owner, reason, now)
+}
+
+func (overlay stateOverlay) ExpireGatewayEventWithDelivery(ctx context.Context, projection storagev1.GatewayExpiryProjection) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.ExpireGatewayEventWithDelivery(ctx, projection)
+}
+
+func (overlay stateOverlay) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, namespace string, id string, owner string, allowedTools []string, now time.Time) (*storagev1.GatewayEvent, error) {
+	return overlay.client.FreezeGatewayEventTaskRuntimeAllowedTools(ctx, namespace, id, owner, allowedTools, now)
+}
+
+func (overlay stateOverlay) GetGatewayDelivery(ctx context.Context, namespace string, id string) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.GetGatewayDelivery(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGatewayEvent(ctx context.Context, namespace string, id string) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEvent(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGatewayEventDuplicate(ctx context.Context, candidate *storagev1.GatewayEvent, now time.Time) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEventDuplicate(ctx, candidate, now)
+}
+
+func (overlay stateOverlay) GetGatewayEventForTask(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayEvent, error) {
+	return overlay.client.GetGatewayEventForTask(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) GetGatewayMessageBudget(ctx context.Context, query storagev1.GatewayMessageBudgetQuery) (*storagev1.GatewayMessageBudget, error) {
+	return overlay.client.GetGatewayMessageBudget(ctx, query)
+}
+
+func (overlay stateOverlay) GetGatewayQueueStats(ctx context.Context, namespace string) (storagev1.GatewayQueueStats, error) {
+	return overlay.client.GetGatewayQueueStats(ctx, namespace)
+}
+
+func (overlay stateOverlay) GetGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayTaskCleanupReceipt, error) {
+	return overlay.client.GetGatewayTaskCleanupReceipt(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) HasGatewayTaskTombstone(ctx context.Context, namespace string, taskName string, taskUID string) (bool, error) {
+	return overlay.client.HasGatewayTaskTombstone(ctx, namespace, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ListGatewayDeliveries(ctx context.Context, filter storagev1.GatewayDeliveryFilter) ([]storagev1.GatewayDelivery, error) {
+	return overlay.client.ListGatewayDeliveries(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
+	return overlay.client.ListGatewayEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	return overlay.client.ListGatewayEventsForTasks(ctx, keys)
+}
+
+func (overlay stateOverlay) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
+	return overlay.client.ListGatewaySessionCleanupCandidates(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGatewayTaskCleanupReceipts(ctx context.Context, filter storagev1.GatewayTaskCleanupReceiptFilter) ([]storagev1.GatewayTaskCleanupReceipt, error) {
+	return overlay.client.ListGatewayTaskCleanupReceipts(ctx, filter)
+}
+
+func (overlay stateOverlay) MaintainGatewayRecords(ctx context.Context, namespace string, now time.Time, terminalCutoff time.Time) (storagev1.GatewayMaintenanceResult, error) {
+	return overlay.client.MaintainGatewayRecords(ctx, namespace, now, terminalCutoff)
+}
+
+func (overlay stateOverlay) MarkExpiredGatewayEventDeadLettered(ctx context.Context, namespace string, id string, reason string, now time.Time) error {
+	return overlay.client.MarkExpiredGatewayEventDeadLettered(ctx, namespace, id, reason, now)
+}
+
+func (overlay stateOverlay) MarkGatewayDeliveryDelivered(ctx context.Context, namespace string, id string, owner string, providerMessageID string, now time.Time) error {
+	return overlay.client.MarkGatewayDeliveryDelivered(ctx, namespace, id, owner, providerMessageID, now)
+}
+
+func (overlay stateOverlay) MarkGatewayDeliveryTerminal(ctx context.Context, namespace string, id string, owner string, state storagev1.GatewayDeliveryState, reason string, now time.Time) error {
+	return overlay.client.MarkGatewayDeliveryTerminal(ctx, namespace, id, owner, state, reason, now)
+}
+
+func (overlay stateOverlay) MarkGatewayEventTaskCreated(ctx context.Context, namespace string, id string, taskName string, taskUID string, owner string, now time.Time) error {
+	return overlay.client.MarkGatewayEventTaskCreated(ctx, namespace, id, taskName, taskUID, owner, now)
+}
+
+func (overlay stateOverlay) ProjectGatewayTerminal(ctx context.Context, projection storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
+	return overlay.client.ProjectGatewayTerminal(ctx, projection)
+}
+
+func (overlay stateOverlay) RenewGatewayEventClaim(ctx context.Context, namespace string, id string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	return overlay.client.RenewGatewayEventClaim(ctx, namespace, id, owner, now, lease)
+}
+
+func (overlay stateOverlay) RetryGatewayDelivery(ctx context.Context, namespace string, id string, now time.Time, expiresAt time.Time) (*storagev1.GatewayDelivery, error) {
+	return overlay.client.RetryGatewayDelivery(ctx, namespace, id, now, expiresAt)
+}
+
+func (overlay stateOverlay) RetryGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	return overlay.client.RetryGatewayEvent(ctx, namespace, id, owner, reason, nextAttemptAt)
+}
+
+func (overlay stateOverlay) ScheduleGatewayDeliveryRetry(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	return overlay.client.ScheduleGatewayDeliveryRetry(ctx, namespace, id, owner, reason, nextAttemptAt)
+}
+
 func (overlay stateOverlay) ConsumeMessages(ctx context.Context, request storagev1.ConsumeMessagesRequest) ([]storagev1.Message, error) {
 	return overlay.client.ConsumeMessages(ctx, request)
 }
@@ -117,6 +528,190 @@ func (overlay stateOverlay) ListUnreadMessages(ctx context.Context, namespace st
 
 func (overlay stateOverlay) SendMessage(ctx context.Context, msg *storagev1.Message) error {
 	return overlay.client.SendMessage(ctx, msg)
+}
+
+func (overlay stateOverlay) CancelWorkActions(ctx context.Context, namespace string, monitorName string, targetKind string, targetNumber int64, reason string, exceptActionID string) (int, error) {
+	return overlay.client.CancelWorkActions(ctx, namespace, monitorName, targetKind, targetNumber, reason, exceptActionID)
+}
+
+func (overlay stateOverlay) CountImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) (int, error) {
+	return overlay.client.CountImplementationJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) CreateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	return overlay.client.CreateActionRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	return overlay.client.CreateCommandEvent(ctx, event)
+}
+
+func (overlay stateOverlay) CreateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	return overlay.client.CreateGitHubMutationRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	return overlay.client.CreateImplementationJob(ctx, job)
+}
+
+func (overlay stateOverlay) CreateMonitorEvent(ctx context.Context, event *storagev1.MonitorEvent) error {
+	return overlay.client.CreateMonitorEvent(ctx, event)
+}
+
+func (overlay stateOverlay) CreateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	return overlay.client.CreateMonitorRun(ctx, run)
+}
+
+func (overlay stateOverlay) CreateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	return overlay.client.CreateRepairJob(ctx, job)
+}
+
+func (overlay stateOverlay) CreateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	return overlay.client.CreateReviewPublishRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateReviewRecord(ctx context.Context, record *storagev1.ReviewRecord) error {
+	return overlay.client.CreateReviewRecord(ctx, record)
+}
+
+func (overlay stateOverlay) CreateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	return overlay.client.CreateWorkAction(ctx, action)
+}
+
+func (overlay stateOverlay) DeleteRepositoryMonitor(ctx context.Context, namespace string, name string) error {
+	return overlay.client.DeleteRepositoryMonitor(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetActionRecord(ctx context.Context, namespace string, id string) (*storagev1.ActionRecord, error) {
+	return overlay.client.GetActionRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetCommandEvent(ctx context.Context, namespace string, id string) (*storagev1.CommandEvent, error) {
+	return overlay.client.GetCommandEvent(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetGitHubMutationRecord(ctx context.Context, namespace string, id string) (*storagev1.GitHubMutationRecord, error) {
+	return overlay.client.GetGitHubMutationRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetImplementationJob(ctx context.Context, namespace string, id string) (*storagev1.ImplementationJob, error) {
+	return overlay.client.GetImplementationJob(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetMonitorItem(ctx context.Context, namespace string, monitorName string, kind string, itemKey string) (*storagev1.MonitorItem, error) {
+	return overlay.client.GetMonitorItem(ctx, namespace, monitorName, kind, itemKey)
+}
+
+func (overlay stateOverlay) GetMonitorRun(ctx context.Context, namespace string, id string) (*storagev1.MonitorRun, error) {
+	return overlay.client.GetMonitorRun(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetRepairJob(ctx context.Context, namespace string, id string) (*storagev1.RepairJob, error) {
+	return overlay.client.GetRepairJob(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetRepositoryMonitor(ctx context.Context, namespace string, name string) (*storagev1.RepositoryMonitorRecord, error) {
+	return overlay.client.GetRepositoryMonitor(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetReviewPublishRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewPublishRecord, error) {
+	return overlay.client.GetReviewPublishRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetReviewRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewRecord, error) {
+	return overlay.client.GetReviewRecord(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) GetWorkAction(ctx context.Context, namespace string, id string) (*storagev1.WorkAction, error) {
+	return overlay.client.GetWorkAction(ctx, namespace, id)
+}
+
+func (overlay stateOverlay) ListActionRecords(ctx context.Context, filter storagev1.ActionRecordFilter) ([]storagev1.ActionRecord, string, error) {
+	return overlay.client.ListActionRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListCommandEvents(ctx context.Context, filter storagev1.CommandEventFilter) ([]storagev1.CommandEvent, string, error) {
+	return overlay.client.ListCommandEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListGitHubMutationRecords(ctx context.Context, filter storagev1.GitHubMutationRecordFilter) ([]storagev1.GitHubMutationRecord, string, error) {
+	return overlay.client.ListGitHubMutationRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) ([]storagev1.ImplementationJob, string, error) {
+	return overlay.client.ListImplementationJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorEvents(ctx context.Context, filter storagev1.MonitorEventFilter) ([]storagev1.MonitorEvent, string, error) {
+	return overlay.client.ListMonitorEvents(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorItems(ctx context.Context, filter storagev1.MonitorItemFilter) ([]storagev1.MonitorItem, string, error) {
+	return overlay.client.ListMonitorItems(ctx, filter)
+}
+
+func (overlay stateOverlay) ListMonitorRuns(ctx context.Context, filter storagev1.MonitorRunFilter) ([]storagev1.MonitorRun, string, error) {
+	return overlay.client.ListMonitorRuns(ctx, filter)
+}
+
+func (overlay stateOverlay) ListRepairJobs(ctx context.Context, filter storagev1.RepairJobFilter) ([]storagev1.RepairJob, string, error) {
+	return overlay.client.ListRepairJobs(ctx, filter)
+}
+
+func (overlay stateOverlay) ListReviewPublishRecords(ctx context.Context, filter storagev1.ReviewPublishRecordFilter) ([]storagev1.ReviewPublishRecord, string, error) {
+	return overlay.client.ListReviewPublishRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListReviewRecords(ctx context.Context, filter storagev1.ReviewRecordFilter) ([]storagev1.ReviewRecord, string, error) {
+	return overlay.client.ListReviewRecords(ctx, filter)
+}
+
+func (overlay stateOverlay) ListWorkActions(ctx context.Context, filter storagev1.WorkActionFilter) ([]storagev1.WorkAction, string, error) {
+	return overlay.client.ListWorkActions(ctx, filter)
+}
+
+func (overlay stateOverlay) MarkWorkActionRetryPending(ctx context.Context, request storagev1.MarkWorkActionRetryPendingRequest) (bool, error) {
+	return overlay.client.MarkWorkActionRetryPending(ctx, request)
+}
+
+func (overlay stateOverlay) UpdateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	return overlay.client.UpdateActionRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	return overlay.client.UpdateCommandEvent(ctx, event)
+}
+
+func (overlay stateOverlay) UpdateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	return overlay.client.UpdateGitHubMutationRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	return overlay.client.UpdateImplementationJob(ctx, job)
+}
+
+func (overlay stateOverlay) UpdateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	return overlay.client.UpdateMonitorRun(ctx, run)
+}
+
+func (overlay stateOverlay) UpdateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	return overlay.client.UpdateRepairJob(ctx, job)
+}
+
+func (overlay stateOverlay) UpdateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	return overlay.client.UpdateReviewPublishRecord(ctx, record)
+}
+
+func (overlay stateOverlay) UpdateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	return overlay.client.UpdateWorkAction(ctx, action)
+}
+
+func (overlay stateOverlay) UpsertMonitorItem(ctx context.Context, item *storagev1.MonitorItem) error {
+	return overlay.client.UpsertMonitorItem(ctx, item)
+}
+
+func (overlay stateOverlay) UpsertRepositoryMonitor(ctx context.Context, monitor *storagev1.RepositoryMonitorRecord) error {
+	return overlay.client.UpsertRepositoryMonitor(ctx, monitor)
 }
 
 func (overlay stateOverlay) AdvanceControllerEpoch(ctx context.Context, request storagev1.AdvanceControllerEpochRequest) (storagev1.ControllerEpochMirrorState, error) {
@@ -193,6 +788,182 @@ func (overlay stateOverlay) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (overlay stateOverlay) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	return overlay.client.SaveResult(ctx, namespace, taskName, data)
+}
+
+func (overlay stateOverlay) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
+	return overlay.client.AcquireChatTurn(ctx, request)
+}
+
+func (overlay stateOverlay) AcquireLock(ctx context.Context, namespace string, name string, taskName string, taskUID string, now time.Time) error {
+	return overlay.client.AcquireLock(ctx, namespace, name, taskName, taskUID, now)
+}
+
+func (overlay stateOverlay) ActivateSessionTurnProjection(ctx context.Context, request storagev1.ActivateSessionTurnProjectionRequest) (*storagev1.OutboxProjection, error) {
+	return overlay.client.ActivateSessionTurnProjection(ctx, request)
+}
+
+func (overlay stateOverlay) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
+	return overlay.client.AppendMessages(ctx, namespace, name, messages)
+}
+
+func (overlay stateOverlay) AppendMessagesWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, messages []storagev1.SessionMessage) error {
+	return overlay.client.AppendMessagesWithLock(ctx, owner, messages)
+}
+
+func (overlay stateOverlay) CommitSealedSessionTurnFinalization(ctx context.Context, finalization storagev1.SealedSessionTurnFinalization) (*storagev1.SessionTurn, error) {
+	return overlay.client.CommitSealedSessionTurnFinalization(ctx, finalization)
+}
+
+func (overlay stateOverlay) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
+	return overlay.client.CommitSessionTurn(ctx, request)
+}
+
+func (overlay stateOverlay) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
+	return overlay.client.CreateSession(ctx, session)
+}
+
+func (overlay stateOverlay) CreateSessionTurnRecord(ctx context.Context, request storagev1.CreateSessionTurnRecordRequest) (*storagev1.SessionTurn, error) {
+	return overlay.client.CreateSessionTurnRecord(ctx, request)
+}
+
+func (overlay stateOverlay) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
+	return overlay.client.DeleteSession(ctx, namespace, name, now)
+}
+
+func (overlay stateOverlay) EnsureSessionSoulWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, digest string) error {
+	return overlay.client.EnsureSessionSoulWithLock(ctx, owner, digest)
+}
+
+func (overlay stateOverlay) GetSealedNativeSession(ctx context.Context, namespace string, sessionName string, sessionUID string) (*storagev1.SealedNativeSession, error) {
+	return overlay.client.GetSealedNativeSession(ctx, namespace, sessionName, sessionUID)
+}
+
+func (overlay stateOverlay) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
+	return overlay.client.GetSession(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetSessionCreatedAt(ctx context.Context, namespace string, name string) (time.Time, error) {
+	return overlay.client.GetSessionCreatedAt(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
+	return overlay.client.GetSessionLineage(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionTurn(ctx context.Context, turnID string) (*storagev1.SessionTurn, error) {
+	return overlay.client.GetSessionTurn(ctx, turnID)
+}
+
+func (overlay stateOverlay) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
+	return overlay.client.GetSessionType(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
+	return overlay.client.IsLocked(ctx, namespace, name, currentTask, currentTaskUID, now)
+}
+
+func (overlay stateOverlay) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	return overlay.client.ListSealedNativeSessions(ctx, cursor, limit)
+}
+
+func (overlay stateOverlay) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
+	return overlay.client.ListSessions(ctx, namespace)
+}
+
+func (overlay stateOverlay) ListSessionsPage(ctx context.Context, namespace string, after *storagev1.SessionPageCursor, limit int, excludeType string) ([]storagev1.SessionMetadata, bool, error) {
+	return overlay.client.ListSessionsPage(ctx, namespace, after, limit, excludeType)
+}
+
+func (overlay stateOverlay) LoadTranscript(ctx context.Context, namespace string, name string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	return overlay.client.LoadTranscript(ctx, namespace, name, maxMessages)
+}
+
+func (overlay stateOverlay) LoadTranscriptThrough(ctx context.Context, namespace string, name string, throughMessageID string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	return overlay.client.LoadTranscriptThrough(ctx, namespace, name, throughMessageID, maxMessages)
+}
+
+func (overlay stateOverlay) ProjectSessionLineage(ctx context.Context, lineage storagev1.SessionLineage) (*storagev1.SessionLineage, error) {
+	return overlay.client.ProjectSessionLineage(ctx, lineage)
+}
+
+func (overlay stateOverlay) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
+	return overlay.client.ReadSessionSoul(ctx, namespace, name, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ReadSessionTurnFinalizationBasis(ctx context.Context, turnID string, namespace string, sessionName string) (*storagev1.SessionTurnFinalizationBasis, error) {
+	return overlay.client.ReadSessionTurnFinalizationBasis(ctx, turnID, namespace, sessionName)
+}
+
+func (overlay stateOverlay) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
+	return overlay.client.ReleaseChatTurn(ctx, namespace, name, turnID, deleteEmptyCreatedSession)
+}
+
+func (overlay stateOverlay) ReleaseLock(ctx context.Context, namespace string, name string, taskName string, taskUID string) error {
+	return overlay.client.ReleaseLock(ctx, namespace, name, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ReleaseLockWithTokenUsage(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	return overlay.client.ReleaseLockWithTokenUsage(ctx, owner, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) SaveSealedNativeSession(ctx context.Context, request storagev1.SaveSealedNativeSessionRequest) error {
+	return overlay.client.SaveSealedNativeSession(ctx, request)
+}
+
+func (overlay stateOverlay) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
+	return overlay.client.SearchTranscript(ctx, filter)
+}
+
+func (overlay stateOverlay) StageSealedNativeSessionImport(ctx context.Context, request storagev1.StageSealedNativeSessionImportRequest) (*storagev1.NativeSessionImportReceipt, error) {
+	return overlay.client.StageSealedNativeSessionImport(ctx, request)
+}
+
+func (overlay stateOverlay) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {
+	return overlay.client.UpdateTokenCounts(ctx, namespace, name, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	return overlay.client.UpdateTokenCountsWithLock(ctx, owner, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) LinkUsagePullRequest(ctx context.Context, link storagev1.UsagePRLink) error {
+	return overlay.client.LinkUsagePullRequest(ctx, link)
+}
+
+func (overlay stateOverlay) ListTaskCounterObservations(ctx context.Context, namespace string, taskUID string) ([]storagev1.UsageObservation, error) {
+	return overlay.client.ListTaskCounterObservations(ctx, namespace, taskUID)
+}
+
+func (overlay stateOverlay) ListUsagePullRequestLinks(ctx context.Context, namespace string, monitorUID string, before time.Time, limit int) ([]storagev1.UsagePRLink, error) {
+	return overlay.client.ListUsagePullRequestLinks(ctx, namespace, monitorUID, before, limit)
+}
+
+func (overlay stateOverlay) ListUsageTasksInSessions(ctx context.Context, namespace string, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]storagev1.UsageTask, error) {
+	return overlay.client.ListUsageTasksInSessions(ctx, namespace, namespaceUID, sessions, startedBy, limit)
+}
+
+func (overlay stateOverlay) LoadUsage(ctx context.Context, filter storagev1.UsageFilter) (storagev1.UsageData, error) {
+	return overlay.client.LoadUsage(ctx, filter)
+}
+
+func (overlay stateOverlay) PruneUsage(ctx context.Context, before time.Time) error {
+	return overlay.client.PruneUsage(ctx, before)
+}
+
+func (overlay stateOverlay) RecordUsage(ctx context.Context, observation storagev1.UsageObservation) error {
+	return overlay.client.RecordUsage(ctx, observation)
+}
+
+func (overlay stateOverlay) RecordUsagePullRequest(ctx context.Context, pullRequest storagev1.UsagePullRequest) error {
+	return overlay.client.RecordUsagePullRequest(ctx, pullRequest)
+}
+
+func (overlay stateOverlay) RegisterUsageTask(ctx context.Context, task storagev1.UsageTask) error {
+	return overlay.client.RegisterUsageTask(ctx, task)
+}
+
+func (overlay stateOverlay) RegisterUsageWork(ctx context.Context, work storagev1.UsageWorkRequest) error {
+	return overlay.client.RegisterUsageWork(ctx, work)
 }
 
 // artifactsOverlay serves the artifacts families that have wire RPCs through the

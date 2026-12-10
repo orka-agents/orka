@@ -66,7 +66,7 @@ func authorizeTaskTranscriptSearch(ctx context.Context, sessions store.SessionSt
 			return fiber.NewError(fiber.StatusForbidden, "gateway session transcript search is unavailable")
 		case errors.Is(err, store.ErrNotFound):
 		default:
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to load gateway transcript ownership")
+			return storageFailure(err, "failed to load gateway transcript ownership")
 		}
 	}
 	if sessionName == "" {
@@ -80,7 +80,7 @@ func authorizeTaskTranscriptSearch(ctx context.Context, sessions store.SessionSt
 	case errors.Is(err, store.ErrNotFound), sessionType == store.SessionTypeGateway:
 		return fiber.NewError(fiber.StatusForbidden, "caller is not authorized for this session")
 	case err != nil:
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to load session transcript policy")
+		return storageFailure(err, "failed to load session transcript policy")
 	default:
 		return nil
 	}

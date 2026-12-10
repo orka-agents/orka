@@ -14,8 +14,19 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
+func replaceNUL(value string) string {
+	if strings.IndexByte(value, 0) < 0 {
+		return value
+	}
+	return strings.ReplaceAll(value, "\x00", "\uFFFD")
+}
+
+func redactText(value string) string {
+	return redact.SensitiveText(replaceNUL(value))
+}
+
 func protectText(ctx context.Context, method, field, value string) (string, error) {
-	redacted := redact.SensitiveText(value)
+	redacted := redactText(value)
 	if redacted != value && callerOwnsEnvelope(ctx) {
 		return "", unprotected(method, field)
 	}
@@ -150,6 +161,8 @@ func (c *Client) prepareExecutionEvent(ctx context.Context, method string, event
 	prepared.Type = strings.TrimSpace(prepared.Type)
 	prepared.TaskName = strings.TrimSpace(prepared.TaskName)
 	prepared.SessionName = strings.TrimSpace(prepared.SessionName)
+	prepared.Summary = replaceNUL(prepared.Summary)
+	prepared.ContentText = replaceNUL(prepared.ContentText)
 	if prepared.CreatedAt.IsZero() {
 		prepared.CreatedAt = time.Now().UTC()
 	} else {
@@ -333,7 +346,7 @@ func saveThreatModelIfVersion(ctx context.Context, writer threatModelWriter, mod
 }
 
 func protectThreatModel(ctx context.Context, method string, model *store.ThreatModel) error {
-	sanitized := security.SanitizeThreatModel(model.Content)
+	sanitized := security.SanitizeThreatModel(replaceNUL(model.Content))
 	if sanitized != model.Content && callerOwnsEnvelope(ctx) {
 		return unprotected(method, "the threat model's content")
 	}
@@ -353,8 +366,8 @@ func (c *Client) RecordUsage(ctx context.Context, observation store.UsageObserva
 }
 
 func protectUsageObservation(observation store.UsageObservation) store.UsageObservation {
-	observation.Provider, _, _ = events.RedactAndTruncateExecutionEventText(observation.Provider, maxUsageNameChars)
-	observation.Model, _, _ = events.RedactAndTruncateExecutionEventText(observation.Model, maxUsageNameChars)
+	observation.Provider, _, _ = events.RedactAndTruncateExecutionEventText(replaceNUL(observation.Provider), maxUsageNameChars)
+	observation.Model, _, _ = events.RedactAndTruncateExecutionEventText(replaceNUL(observation.Model), maxUsageNameChars)
 	return observation
 }
 

@@ -82,7 +82,7 @@ func TestServerFollowsTheProvidersDataset(t *testing.T) {
 
 	require.NoError(t, client.SavePlan(t.Context(), "n", "t", &storagev1.PlanState{}))
 	require.Equal(t, testDataset, server.DatasetID())
-	require.Len(t, provider.callsTo("Describe"), 2, "the server described the state and artifacts providers")
+	require.Len(t, provider.callsTo("Describe"), 1, "the server described the provider serving both contracts once")
 
 	moved := describeDefault()
 	moved.DatasetID = "replacement-dataset"
@@ -118,15 +118,20 @@ func TestServerRefusesCallsWhenTheDatasetIsUnknown(t *testing.T) {
 type separateProvider struct {
 	*recordingProvider
 	dataset *atomic.Pointer[string]
+	failure *atomic.Pointer[error]
 }
 
 func newSeparateProvider(dataset string) separateProvider {
-	provider := separateProvider{recordingProvider: newRecordingProvider(), dataset: &atomic.Pointer[string]{}}
+	provider := separateProvider{recordingProvider: newRecordingProvider(), dataset: &atomic.Pointer[string]{},
+		failure: &atomic.Pointer[error]{}}
 	provider.dataset.Store(&dataset)
 	return provider
 }
 
 func (p separateProvider) Describe(context.Context) (storagev1.ProviderInfo, error) {
+	if failure := p.failure.Load(); failure != nil {
+		return storagev1.ProviderInfo{}, *failure
+	}
 	info := describeDefault()
 	info.DatasetID = *p.dataset.Load()
 	return info, nil
@@ -241,6 +246,62 @@ func TestServerRefusesReadsWhoseDescriptionWasSuperseded(t *testing.T) {
 	err = <-read
 	require.ErrorIs(t, err, storagev1.ErrUnavailable, "the superseded description admits nothing")
 	require.Empty(t, state.callsTo("GetPlan"))
+}
+
+func TestServerRefusesAReadWhoseDescriptionAFailedRefreshSuperseded(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		supersede func(t *testing.T, server *wire.Server, state *recordingProvider, artifacts gatedProvider)
+	}{
+		{name: "a describe that fails", supersede: func(t *testing.T, server *wire.Server, state *recordingProvider, _ gatedProvider) {
+			state.set("Describe", nil, errors.New("the dataset is not open"))
+			require.Error(t, server.Refresh(t.Context()))
+			require.Equal(t, testDataset, server.DatasetID(), "a failed refresh leaves the dataset ID as it was")
+			state.set("Describe", []any{describeDefault()}, nil)
+		}},
+		{name: "providers that disagree until the next refresh", supersede: func(t *testing.T, server *wire.Server, _ *recordingProvider, artifacts gatedProvider) {
+			artifacts.dataset.Store(new("replacement-artifacts"))
+			require.Error(t, server.Refresh(t.Context()))
+			artifacts.dataset.Store(new(testDataset))
+			require.NoError(t, server.Refresh(t.Context()))
+			require.Equal(t, testDataset, server.DatasetID())
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := newRecordingProvider()
+			artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
+				gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
+			server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+			require.NoError(t, err)
+			client := wire.NewClient(serveInsecure(t, server), boundConfig)
+			require.NoError(t, server.Refresh(t.Context()))
+
+			gate := make(chan struct{})
+			artifacts.gate.Store(&gate)
+			read := make(chan error, 1)
+			go func() {
+				_, err := client.GetPlan(t.Context(), "n", "t")
+				read <- err
+			}()
+			select {
+			case <-artifacts.entered:
+			case err := <-read:
+				t.Fatalf("the read ended before its description: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the read never described the providers")
+			}
+			artifacts.gate.Store(nil)
+			tt.supersede(t, server, state, artifacts)
+
+			close(gate)
+			err = <-read
+			require.ErrorIs(t, err, storagev1.ErrUnavailable, "a description that a failed refresh superseded admits nothing")
+			require.Empty(t, state.callsTo("GetPlan"))
+
+			_, err = client.GetPlan(t.Context(), "n", "t")
+			require.NoError(t, err, "a read that describes after the failure is admitted")
+		})
+	}
 }
 
 func TestServerFailsClosedForMethodsOutsideTheProtocol(t *testing.T) {
@@ -428,4 +489,114 @@ func TestOwnershipIsRefusedWhenTheProvidersDisagree(t *testing.T) {
 		require.Empty(t, artifacts.callsTo(method), method)
 	}
 	require.Len(t, state.callsTo("GetWriteWatermark"), 1, "only the call made while the providers agreed ran")
+}
+
+func TestServerAdmitsAReadWhenANewerDescriptionIsCancelled(t *testing.T) {
+	state := newRecordingProvider()
+	artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
+		gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+	require.NoError(t, err)
+	client := wire.NewClient(serveInsecure(t, server), boundConfig)
+	require.NoError(t, server.Refresh(t.Context()))
+
+	gate := make(chan struct{})
+	artifacts.gate.Store(&gate)
+	read := make(chan error, 1)
+	go func() {
+		_, err := client.GetPlan(t.Context(), "n", "t")
+		read <- err
+	}()
+	select {
+	case <-artifacts.entered:
+	case err := <-read:
+		t.Fatalf("the read ended before its description: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read never described the providers")
+	}
+	artifacts.gate.Store(nil)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	state.set("Describe", nil, context.Canceled)
+	require.ErrorIs(t, server.Refresh(cancelled), context.Canceled)
+	state.set("Describe", []any{describeDefault()}, nil)
+
+	close(gate)
+	require.NoError(t, <-read, "a description the caller abandoned is no provider failure")
+	require.Len(t, state.callsTo("GetPlan"), 1)
+}
+
+func TestServerRecordsAProviderFailureEvenWhenItsCallerEnded(t *testing.T) {
+	state := newRecordingProvider()
+	artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
+		gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+	require.NoError(t, err)
+	client := wire.NewClient(serveInsecure(t, server), boundConfig)
+	require.NoError(t, server.Refresh(t.Context()))
+
+	gate := make(chan struct{})
+	artifacts.gate.Store(&gate)
+	read := make(chan error, 1)
+	go func() {
+		_, err := client.GetPlan(t.Context(), "n", "t")
+		read <- err
+	}()
+	select {
+	case <-artifacts.entered:
+	case err := <-read:
+		t.Fatalf("the read ended before its description: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read never described the providers")
+	}
+	artifacts.gate.Store(nil)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	state.set("Describe", nil, storagev1.ErrNotReady)
+	require.ErrorIs(t, server.Refresh(cancelled), storagev1.ErrNotReady)
+	state.set("Describe", []any{describeDefault()}, nil)
+
+	close(gate)
+	require.ErrorIs(t, <-read, storagev1.ErrUnavailable, "a provider failure supersedes the read although its own caller ended")
+	require.Empty(t, state.callsTo("GetPlan"))
+}
+
+func TestServerRecordsADatasetSwitchWhenTheArtifactsCallerEnded(t *testing.T) {
+	state := newRecordingProvider()
+	artifacts := gatedProvider{separateProvider: newSeparateProvider(testDataset),
+		gate: &atomic.Pointer[chan struct{}]{}, entered: make(chan struct{}, 1)}
+	server, err := wire.NewServer(wire.ServerConfig{State: state, Artifacts: artifacts})
+	require.NoError(t, err)
+	client := wire.NewClient(serveInsecure(t, server), boundConfig)
+	require.NoError(t, server.Refresh(t.Context()))
+
+	gate := make(chan struct{})
+	artifacts.gate.Store(&gate)
+	read := make(chan error, 1)
+	go func() {
+		_, err := client.GetPlan(t.Context(), "n", "t")
+		read <- err
+	}()
+	select {
+	case <-artifacts.entered:
+	case err := <-read:
+		t.Fatalf("the read ended before its description: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read never described the providers")
+	}
+	artifacts.gate.Store(nil)
+	switched := describeDefault()
+	switched.DatasetID = "replacement-state"
+	state.set("Describe", []any{switched}, nil)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	failure := context.Canceled
+	artifacts.failure.Store(&failure)
+	require.ErrorIs(t, server.Refresh(cancelled), context.Canceled)
+	artifacts.failure.Store(nil)
+	state.set("Describe", []any{describeDefault()}, nil)
+
+	close(gate)
+	require.ErrorIs(t, <-read, storagev1.ErrUnavailable, "a state switch the server saw supersedes the read although the artifacts caller ended")
+	require.Empty(t, state.callsTo("GetPlan"))
 }
