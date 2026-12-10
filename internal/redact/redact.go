@@ -465,7 +465,7 @@ func skipSlashConstructInTemplateExpr(rest string, start int) (int, bool) {
 }
 
 func canStartJSRegex(before string) bool {
-	trimmed := strings.TrimRight(before, " \t\r\n")
+	trimmed := trimRightJSWhitespaceAndComments(before)
 	if trimmed == "" {
 		return true
 	}
@@ -511,7 +511,7 @@ func isControlStatementHeaderParen(trimmed string) bool {
 	if openIdx <= 0 {
 		return false
 	}
-	prefix := strings.TrimRight(trimmed[:openIdx], " \t\r\n")
+	prefix := trimRightJSWhitespaceAndComments(trimmed[:openIdx])
 	if prefix == "" || !isJSIdentChar(prefix[len(prefix)-1]) {
 		return false
 	}
@@ -525,6 +525,66 @@ func isControlStatementHeaderParen(trimmed string) bool {
 	default:
 		return false
 	}
+}
+
+func trimRightJSWhitespaceAndComments(s string) string {
+	for {
+		s = strings.TrimRight(s, " \t\r\n")
+		if strings.HasSuffix(s, "*/") {
+			open := strings.LastIndex(s[:len(s)-2], "/*")
+			if open < 0 {
+				return s
+			}
+			s = s[:open]
+			continue
+		}
+		if cut, ok := stripTrailingJSLineComment(s); ok {
+			s = cut
+			continue
+		}
+		return s
+	}
+}
+
+func stripTrailingJSLineComment(s string) (string, bool) {
+	lineStart := strings.LastIndexAny(s, "\r\n") + 1
+	line := s[lineStart:]
+	if lineStart == 0 {
+		if idx := strings.Index(line, "${"); idx >= 0 {
+			lineStart = idx + 2
+			line = s[lineStart:]
+		}
+	}
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return s[:lineStart+i], true
+			}
+			if i+1 < len(line) && line[i+1] == '*' {
+				end := strings.Index(line[i+2:], "*/")
+				if end < 0 {
+					return "", false
+				}
+				i = i + 2 + end + 1
+			}
+		}
+	}
+	return "", false
 }
 
 func isJSIdentChar(c byte) bool {
