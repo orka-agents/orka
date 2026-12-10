@@ -104,7 +104,7 @@ check() {
       status=1
     fi
   done
-  unclaimed=0
+  local unclaimed_general=0 unclaimed_agent=0
   for file in "${files[@]}"; do
     matches=0
     for shard in "${shards[@]}"; do
@@ -113,12 +113,20 @@ check() {
         matches=$((matches + 1))
       fi
     done
-    if [[ "${matches}" -eq 0 ]]; then
-      unclaimed=$((unclaimed + 1))
+    if [[ "${matches}" -eq 0 ]] && grep -Eq '^var _ = (Describe|DescribeTable)\(' "${spec_dir}${file}"; then
+      if grep -Eq 'Label\(.*"agent-runtime"' "${spec_dir}${file}"; then
+        unclaimed_agent=$((unclaimed_agent + 1))
+      else
+        unclaimed_general=$((unclaimed_general + 1))
+      fi
     fi
   done
-  if [[ "${unclaimed}" -eq 0 ]]; then
-    echo "no spec file is left for the remainder shards" >&2
+  if [[ "${unclaimed_general}" -eq 0 ]]; then
+    echo "no unlisted spec file is left for the general-rest shard" >&2
+    status=1
+  fi
+  if [[ "${unclaimed_agent}" -eq 0 ]]; then
+    echo "no unlisted spec file is left for the agent-rest shard" >&2
     status=1
   fi
   for shard in "${shards[@]}"; do

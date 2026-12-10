@@ -104,6 +104,9 @@ if run; then fail "a cancelled build job must fail the fetch"; fi
 jobs_with in_progress "${groups[0]}"
 if E2E_IMAGE_WAIT_SECONDS=1 E2E_IMAGE_POLL_SECONDS=1 run; then fail "builds that never finish must time out"; fi
 
+jobs_with queued "${groups[0]}"
+if E2E_IMAGE_WAIT_SECONDS=1 E2E_IMAGE_QUEUE_GRACE_SECONDS=1 E2E_IMAGE_POLL_SECONDS=1 run; then fail "builds that stay queued must hit the hard deadline"; fi
+
 jobs_with success "${groups[@]}"
 printf '1\n1\n' > "${fixture_dir}/api-fails"
 FAKE_GH_API_FAILS="${fixture_dir}/api-fails" run || fail "transient API failures must be retried: $(cat "${fixture_dir}/out")"

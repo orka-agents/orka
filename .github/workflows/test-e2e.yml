@@ -182,8 +182,6 @@ jobs:
         run: kind version
 
       - name: Running Test e2e
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
           go mod tidy
@@ -196,7 +194,7 @@ jobs:
           compile_pid=$!
           make controller-gen kustomize >/dev/null &
           tools_pid=$!
-          bash scripts/e2e-fetch-images.sh "${RUNNER_TEMP}/e2e-images" || status=1
+          GH_TOKEN="${{ github.token }}" bash scripts/e2e-fetch-images.sh "${RUNNER_TEMP}/e2e-images" || status=1
           for pid in "${kind_pid}" "${compile_pid}" "${tools_pid}"; do
             wait "${pid}" || status=1
           done

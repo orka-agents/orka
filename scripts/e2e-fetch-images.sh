@@ -8,6 +8,7 @@ run_id="${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 wait_seconds="${E2E_IMAGE_WAIT_SECONDS:-1320}"
 poll_seconds="${E2E_IMAGE_POLL_SECONDS:-10}"
 retry_seconds="${E2E_IMAGE_RETRY_SECONDS:-5}"
+queue_grace_seconds="${E2E_IMAGE_QUEUE_GRACE_SECONDS:-600}"
 all_groups="$(bash "${root}/scripts/e2e-build-images.sh" groups)"
 expected="$(wc -l <<<"${all_groups}")"
 
@@ -32,7 +33,8 @@ declare -A started=()
 pids=()
 status=0
 failures=0
-start="${SECONDS}"
+begin="${SECONDS}"
+start="${begin}"
 while [[ "${#started[@]}" -lt "${expected}" ]]; do
   if lines="$(gh api "repos/${repo}/actions/runs/${run_id}/jobs?per_page=100" --jq '
     .jobs[] | select(.name | startswith("Build images ("))
@@ -69,7 +71,7 @@ while [[ "${#started[@]}" -lt "${expected}" ]]; do
     fi
   fi
   if [[ "${#started[@]}" -lt "${expected}" ]]; then
-    if (( SECONDS - start > wait_seconds )); then
+    if (( SECONDS - start > wait_seconds || SECONDS - begin > wait_seconds + queue_grace_seconds )); then
       echo "::error::the image build jobs did not finish within ${wait_seconds}s" >&2
       status=1
       break

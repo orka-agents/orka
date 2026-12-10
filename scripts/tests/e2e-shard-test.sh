@@ -39,15 +39,24 @@ for name in scheduled_task fake_forge coordination_advanced agent_runtime_matrix
   : > "${fixture_dir}/${name}_test.go"
 done
 if E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check 2>/dev/null; then
-  fail "remainder shards with no unclaimed spec file must fail the check"
+  fail "remainder shards with no unlisted spec file must fail the check"
 fi
 
-: > "${fixture_dir}/brand_new_test.go"
-E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check || fail "an unlisted spec file must fall to the remainder shard"
-rest_skip="$(bash "${script}" env general-rest | sed -n 's/^E2E_GINKGO_SKIP_FILE=//p')"
-if [[ "/brand_new_test.go" =~ ${rest_skip} ]]; then
-  fail "the remainder shard must run an unlisted spec file"
+printf 'var _ = Describe("unit", func() {})\n' > "${fixture_dir}/brand_new_test.go"
+if E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check 2>/dev/null; then
+  fail "an empty agent-rest shard must fail the check"
 fi
+
+printf 'var _ = Describe("agent", Label("agent-runtime"), func() {})\n' > "${fixture_dir}/brand_new_agent_test.go"
+E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check || fail "unlisted spec files must fall to the remainder shards"
+for remainder in general-rest agent-rest; do
+  rest_skip="$(bash "${script}" env "${remainder}" | sed -n 's/^E2E_GINKGO_SKIP_FILE=//p')"
+  for file in /brand_new_test.go /brand_new_agent_test.go; do
+    if [[ "${file}" =~ ${rest_skip} ]]; then
+      fail "the ${remainder} shard must run the unlisted file ${file}"
+    fi
+  done
+done
 
 printf 'var _ = AfterEach(func() {})\n' > "${fixture_dir}/webhook_test.go"
 if E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check 2>/dev/null; then
