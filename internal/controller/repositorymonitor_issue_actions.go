@@ -2675,7 +2675,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
+	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record)
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
@@ -2876,38 +2876,34 @@ func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComm
 	return true, nil
 }
 
-func renderRepositoryMonitorIssueStatusComment(item *store.MonitorItem, record *store.ActionRecord) string {
-	state := strings.TrimSpace(item.WorkflowPhase)
-	if state == "" {
-		state = "discovered"
-	}
+func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord) string {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(record.PayloadJSON), &payload)
-	planSummary := sanitizeRepositoryMonitorPublicCommentText(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary))
-	if planSummary == "" {
-		planSummary = "No summary provided."
+	summary := sanitizeRepositoryMonitorPublicCommentText(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary))
+	if summary == "" {
+		summary = "No summary provided."
 	}
-	lines := []string{
-		repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number),
-		"",
-		"## Orka Issue Status",
-		"",
-		fmt.Sprintf("**State:** %s", state),
-		"",
-		"### Latest update",
-		"",
-		planSummary,
-	}
-	if reason := strings.TrimSpace(item.SkipReason); reason != "" {
-		lines = append(lines, "", fmt.Sprintf("**Blocked reason:** %s", sanitizeRepositoryMonitorPublicCommentText(reason)))
-		if reason == "implementation_plan_requires_decomposition" {
-			lines = append(lines, "", "Use the monitor decompose API/CLI operation to split this issue.")
+	headline, track := repositoryMonitorIssueStage(item, record.ActionKind)
+	sections := []string{repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number), "## " + headline}
+	if len(track) > 0 {
+		cells := make([]string, len(track))
+		for i, name := range track {
+			cells[i] = art.badge(name)
 		}
+		sections = append(sections, "| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
+	}
+	if note := repositoryMonitorIssueBlockNote(item); note != "" {
+		sections = append(sections, note)
+	}
+	sections = append(sections, summary)
+	if record.ActionKind == repositoryMonitorIssueActionPlan {
+		sections = append(sections, repositoryMonitorIssuePlanDetails(payload)...)
 	}
 	if item.LinkedPRNumber > 0 {
-		lines = append(lines, "", fmt.Sprintf("Linked PR: #%d", item.LinkedPRNumber))
+		sections = append(sections, fmt.Sprintf("Pull request: #%d", item.LinkedPRNumber))
 	}
-	return strings.Join(lines, "\n")
+	sections = append(sections, "<sub>Orka keeps this comment up to date as the work moves.</sub>")
+	return strings.Join(sections, "\n\n")
 }
 
 func sanitizeRepositoryMonitorPublicCommentText(text string) string {

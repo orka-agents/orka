@@ -250,7 +250,7 @@ func TestRepositoryMonitorAskIssueRunsReadOnlyTaskAndRepliesOnce(t *testing.T) {
 		t.Fatalf("replies = %d, want exactly one", len(replies))
 	}
 	reply := replies[0]
-	if !strings.HasPrefix(reply, repositoryMonitorAskReplyMarkerPrefix+"cmd-ask-issue -->\n**Repository monitor answer** to "+askTestCommentURL+"\n\n````text\n") {
+	if !strings.HasPrefix(reply, repositoryMonitorAskReplyMarkerPrefix+"cmd-ask-issue -->\n**Orka's answer** to "+askTestCommentURL+"\n\n````text\n") {
 		t.Fatalf("reply header = %q", reply)
 	}
 	if strings.Contains(reply, "evil.example") || !strings.Contains(reply, "@octocat") {

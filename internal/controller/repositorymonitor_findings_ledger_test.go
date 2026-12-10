@@ -356,8 +356,8 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	}
 	task := repositoryMonitorReviewIngestTestTask("review-task", monitor.Name, 1, "new1234567")
 	item := &store.MonitorItem{Number: 1}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", findings)
-	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### Fixed in this commit\n\n- P1: **Fixed bug**", "### Outside the new changes (not blocking)", "Old nit"} {
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", findings)
+	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "### Fixed in this commit (1)\n\n- `P1` **Fixed bug**", "### Outside the new changes, not blocking (1)", "Old nit"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
 		}
@@ -369,7 +369,7 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	if len(inline) != 1 || inline[0].ID != "f-new" {
 		t.Fatalf("inline findings = %+v, want only the new one inside the changes", inline)
 	}
-	comment := renderRepositoryMonitorInlineFinding(record, inline[0])
+	comment := renderRepositoryMonitorInlineFinding(repositoryMonitorCommentArt{}, record, inline[0])
 	if !strings.Contains(comment, "finding=f-new -->") {
 		t.Fatalf("inline comment lacks its finding marker: %q", comment)
 	}
@@ -636,7 +636,7 @@ func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
 		t.Fatalf("publish records = %+v err=%v, want a security-sensitive skip", publishes, err)
 	}
 
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, &store.ReviewRecord{ID: "later", HeadSHA: "h6", Verdict: repositoryMonitorReviewVerdictPassed},
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, &store.ReviewRecord{ID: "later", HeadSHA: "h6", Verdict: repositoryMonitorReviewVerdictPassed},
 		"publish-2", []repositoryMonitorReviewFinding{{ID: "f-s", Priority: "P1", Title: "Token logged", Status: repositoryMonitorFindingStatusFixed, ResolvedHead: "h6", SecuritySensitive: true}})
 	if strings.Contains(body, "Token logged") {
 		t.Fatalf("published body names a security-sensitive finding:\n%s", body)
@@ -724,7 +724,7 @@ func TestRepositoryMonitorSensitiveReviewRestrictsFindingsItFixes(t *testing.T) 
 	}
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "default"}}
 	same := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Ledger: loaded}, &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictPassed}, "new", "review-same", nil)
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, &corev1alpha1.Task{}, &store.ReviewRecord{ID: "review-same", HeadSHA: "new", Verdict: repositoryMonitorReviewVerdictPassed}, "publish-1", same)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, &corev1alpha1.Task{}, &store.ReviewRecord{ID: "review-same", HeadSHA: "new", Verdict: repositoryMonitorReviewVerdictPassed}, "publish-1", same)
 	if strings.Contains(body, "Leaky log line") {
 		t.Fatalf("published body names a finding a security-sensitive review fixed:\n%s", body)
 	}
@@ -891,12 +891,14 @@ func TestRepositoryMonitorReviewBodyFitsManyFindings(t *testing.T) {
 		finding.Recommendation = strings.Repeat("r", repositoryMonitorReviewFindingMaxRunes)
 		findings = append(findings, finding)
 	}
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", findings)
-	if len(body) > repositoryMonitorReviewBodyMaxBytes {
-		t.Fatalf("body is %d bytes, over the %d-byte limit", len(body), repositoryMonitorReviewBodyMaxBytes)
-	}
-	if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "Recommendation: r") {
-		t.Fatalf("body does not shorten findings past the budget:\n%s", body[len(body)-2000:])
+	for _, art := range []repositoryMonitorCommentArt{{}, newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")} {
+		body := renderRepositoryMonitorReviewBody(art, monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", findings)
+		if len(body) > repositoryMonitorReviewBodyMaxBytes {
+			t.Fatalf("body is %d bytes, over the %d-byte limit", len(body), repositoryMonitorReviewBodyMaxBytes)
+		}
+		if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "**Suggested fix:** r") {
+			t.Fatalf("body does not shorten findings past the budget:\n%s", body[len(body)-2000:])
+		}
 	}
 }
 

@@ -719,7 +719,7 @@ func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, reposit
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
 	b.WriteString(repositoryMonitorAskReplyMarkerPrefix + command.ID + " -->\n")
-	b.WriteString("**Repository monitor answer**")
+	b.WriteString("**Orka's answer**")
 	if commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository); commentURL != "" {
 		b.WriteString(" to " + commentURL)
 	}

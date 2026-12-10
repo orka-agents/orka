@@ -591,7 +591,7 @@ func (h *repositoryMonitorExternalThreadHandler) handle(ctx context.Context, ent
 	var errs []error
 	replyDone := true
 	if h.replyOnFix {
-		body := formatRepositoryMonitorExternalReplyBody(status, h.shortPushed, note, h.marker)
+		body := formatRepositoryMonitorExternalReplyBody(h.reconciler.commentArt(), status, h.shortPushed, note, h.marker)
 		if err := h.reconciler.postRepositoryMonitorExternalThreadReply(ctx, h.monitor, h.job, threadID, body, h.token); err != nil {
 			errs = append(errs, err)
 			replyDone = false
@@ -663,15 +663,15 @@ func repositoryMonitorExternalReplyMarker(monitor *corev1alpha1.RepositoryMonito
 	return fmt.Sprintf("<!-- orka:repo-monitor-reply head=%s namespace=%s monitor=%s -->", strings.ToLower(strings.TrimSpace(job.HeadSHA)), monitor.Namespace, monitor.Name)
 }
 
-func formatRepositoryMonitorExternalReplyBody(status, shortPushedSHA, note, marker string) string {
+func formatRepositoryMonitorExternalReplyBody(art repositoryMonitorCommentArt, status, shortPushedSHA, note, marker string) string {
 	var prefix string
 	switch status {
 	case repositoryMonitorExternalThreadStatusWont:
-		prefix = fmt.Sprintf("Reviewed in `%s` (no code change required).", shortPushedSHA)
+		prefix = fmt.Sprintf("%s · reviewed at `%s`; no code change was needed.", art.badge(repositoryMonitorBadgeNoChange), shortPushedSHA)
 	case repositoryMonitorExternalThreadStatusHuman:
-		prefix = fmt.Sprintf("Needs human follow-up after `%s`.", shortPushedSHA)
+		prefix = fmt.Sprintf("%s · a person needs to follow up; Orka left this thread alone at `%s`.", art.badge(repositoryMonitorBadgeNeedsYou), shortPushedSHA)
 	default:
-		prefix = fmt.Sprintf("Addressed in `%s`.", shortPushedSHA)
+		prefix = fmt.Sprintf("%s in `%s`.", art.badge(repositoryMonitorBadgeFixed), shortPushedSHA)
 	}
 	if note != "" {
 		return prefix + "\n\n" + note + "\n\n" + marker

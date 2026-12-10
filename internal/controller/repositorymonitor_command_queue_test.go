@@ -241,10 +241,10 @@ func TestRepositoryMonitorCommandQueueUnderMaxActiveDrainsFIFOAndAcrossRestart(t
 	comments102 := append([]string(nil), h.comments["/repos/orka-agents/orka/issues/102/comments"]...)
 	comments103 := append([]string(nil), h.comments["/repos/orka-agents/orka/issues/103/comments"]...)
 	h.mu.Unlock()
-	if len(comments102) == 0 || !strings.Contains(comments102[0], "**State:** queued") || !strings.Contains(comments102[0], "position 1") {
+	if len(comments102) == 0 || !strings.Contains(comments102[0], "## Implementation queued") || !strings.Contains(comments102[0], "position 1") {
 		t.Fatalf("issue 102 queued status comment = %v, want queued at position 1", comments102)
 	}
-	if len(comments103) == 0 || !strings.Contains(comments103[0], "**State:** queued") || !strings.Contains(comments103[0], "position 2") {
+	if len(comments103) == 0 || !strings.Contains(comments103[0], "## Implementation queued") || !strings.Contains(comments103[0], "position 2") {
 		t.Fatalf("issue 103 queued status comment = %v, want queued at position 2", comments103)
 	}
 

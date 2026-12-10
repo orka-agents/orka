@@ -2506,6 +2506,7 @@ func main() {
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
+		CommentAssetBaseURL:       envutil.String("ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL", ""),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)

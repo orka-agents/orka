@@ -1,0 +1,262 @@
+package controller
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/orka-agents/orka/internal/store"
+)
+
+const (
+	repositoryMonitorBadgeWorking   = "working"
+	repositoryMonitorBadgeInReview  = "in-review"
+	repositoryMonitorBadgeDone      = "done"
+	repositoryMonitorBadgeFixed     = "fixed"
+	repositoryMonitorBadgeNeedsYou  = "needs-you"
+	repositoryMonitorBadgeFailed    = "failed"
+	repositoryMonitorBadgeNext      = "next"
+	repositoryMonitorBadgeQueued    = "queued"
+	repositoryMonitorBadgePaused    = "paused"
+	repositoryMonitorBadgeNoChange  = "no-change"
+	repositoryMonitorBadgePassed    = "passed"
+	repositoryMonitorBadgeChanges   = "changes-requested"
+	repositoryMonitorBadgeSecurity  = "security-sensitive"
+	repositoryMonitorSkipNeedsHuman = "needs_human"
+	repositoryMonitorSkipDecompose  = "implementation_plan_requires_decomposition"
+)
+
+var repositoryMonitorVerdictBadges = map[string]string{
+	repositoryMonitorReviewVerdictPassed:            repositoryMonitorBadgePassed,
+	repositoryMonitorReviewVerdictNeedsChanges:      repositoryMonitorBadgeChanges,
+	repositoryMonitorReviewVerdictNeedsHuman:        repositoryMonitorBadgeNeedsYou,
+	repositoryMonitorReviewVerdictSecuritySensitive: repositoryMonitorBadgeSecurity,
+}
+
+var (
+	repositoryMonitorPriorityBadge = regexp.MustCompile(`^P[0-3]$`)
+	repositoryMonitorVerdictToken  = regexp.MustCompile(`^[a-z_]{1,40}$`)
+	repositoryMonitorReasonCode    = regexp.MustCompile(`^[a-z0-9_.:-]{1,80}$`)
+	repositoryMonitorDetailsTag    = regexp.MustCompile(`(?i)<(/?(?:details|summary)\b)`)
+)
+
+type repositoryMonitorCommentArt struct {
+	baseURL string
+}
+
+func newRepositoryMonitorCommentArt(raw string) repositoryMonitorCommentArt {
+	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	if raw == "" || len(raw) > 200 || strings.ContainsAny(raw, "\"'<>`\\?# \t\r\n") {
+		return repositoryMonitorCommentArt{}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != urlSchemeHTTPS || parsed.Host == "" || parsed.User != nil {
+		return repositoryMonitorCommentArt{}
+	}
+	return repositoryMonitorCommentArt{baseURL: raw}
+}
+
+func (r *RepositoryMonitorReconciler) commentArt() repositoryMonitorCommentArt {
+	return newRepositoryMonitorCommentArt(r.CommentAssetBaseURL)
+}
+
+func (a repositoryMonitorCommentArt) image(name, label string) string {
+	if a.baseURL == "" {
+		return "**" + label + "**"
+	}
+	return fmt.Sprintf(`<img alt="%s" height="20" src="%s/badge-%s.svg">`, label, a.baseURL, name)
+}
+
+func (a repositoryMonitorCommentArt) badge(name string) string {
+	return a.image(name, repositoryMonitorHumanize(name))
+}
+
+func (a repositoryMonitorCommentArt) priority(priority string) string {
+	priority = strings.ToUpper(repositoryMonitorOneLine(priority))
+	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
+		return a.image(strings.ToLower(priority), priority)
+	}
+	return "`" + strings.ReplaceAll(sanitizeRepositoryMonitorReviewText(firstNonEmptyString(priority, "P?"), 16), "`", "") + "`"
+}
+
+func (a repositoryMonitorCommentArt) inlineTitle(priority, title string) string {
+	priority = strings.ToUpper(repositoryMonitorOneLine(priority))
+	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
+		return a.priority(priority) + " **" + title + "**"
+	}
+	return "**" + sanitizeRepositoryMonitorReviewText(firstNonEmptyString(priority, "P?"), 16) + ": " + title + "**"
+}
+
+func (a repositoryMonitorCommentArt) verdict(verdict string) string {
+	if name, ok := repositoryMonitorVerdictBadges[strings.TrimSpace(verdict)]; ok {
+		return a.badge(name)
+	}
+	return "**" + firstNonEmptyString(repositoryMonitorHumanize(sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(verdict), 80)), "No verdict") + "**"
+}
+
+func repositoryMonitorOneLine(value string) string {
+	return strings.Join(strings.Fields(value), " ")
+}
+
+func repositoryMonitorHumanize(value string) string {
+	value = strings.TrimSpace(strings.NewReplacer("_", " ", "-", " ").Replace(value))
+	first, size := utf8.DecodeRuneInString(value)
+	if size == 0 {
+		return ""
+	}
+	return string(unicode.ToUpper(first)) + value[size:]
+}
+
+func repositoryMonitorFindingLocation(finding repositoryMonitorReviewFinding) string {
+	file := strings.ReplaceAll(sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(finding.File), 300), "`", "")
+	switch {
+	case file == "":
+		return ""
+	case finding.Line > 0:
+		return fmt.Sprintf("`%s:%d`", file, finding.Line)
+	default:
+		return fmt.Sprintf("`%s`", file)
+	}
+}
+
+func repositoryMonitorValidationHeadline(status string) string {
+	if status == repositoryMonitorValidationStatusNotRun {
+		return "Validation was not run"
+	}
+	return "Validation " + strings.ToLower(repositoryMonitorHumanize(status))
+}
+
+func repositoryMonitorIssueTrack(done int, current string) []string {
+	track := make([]string, 4)
+	for i := range track {
+		switch {
+		case i < done:
+			track[i] = repositoryMonitorBadgeDone
+		case i == done && current != "":
+			track[i] = current
+		default:
+			track[i] = repositoryMonitorBadgeNext
+		}
+	}
+	return track
+}
+
+func repositoryMonitorIssueStage(item *store.MonitorItem, actionKind string) (string, []string) {
+	stage := 0
+	switch actionKind {
+	case repositoryMonitorIssueActionImplementation:
+		stage = 1
+	case repositoryMonitorIssueActionMutateToPR:
+		stage = 2
+	}
+	switch phase := firstNonEmptyString(strings.TrimSpace(item.WorkflowPhase), repositoryMonitorIssuePhaseDiscovered); phase {
+	case repositoryMonitorIssuePhasePlanQueued:
+		return "Plan queued", repositoryMonitorIssueTrack(0, repositoryMonitorBadgeQueued)
+	case repositoryMonitorIssuePhasePlanning:
+		return "Orka is planning this issue", repositoryMonitorIssueTrack(0, repositoryMonitorBadgeWorking)
+	case repositoryMonitorIssuePhasePlanReady, repositoryMonitorIssuePhasePlanned:
+		return "Plan ready", repositoryMonitorIssueTrack(1, "")
+	case repositoryMonitorWorkActionStatusQueued, repositoryMonitorIssuePhaseImplementationQueued:
+		return "Implementation queued", repositoryMonitorIssueTrack(1, repositoryMonitorBadgeQueued)
+	case repositoryMonitorIssuePhaseImplementing:
+		return "Orka is implementing this issue", repositoryMonitorIssueTrack(1, repositoryMonitorBadgeWorking)
+	case repositoryMonitorIssuePhasePatchReady, repositoryMonitorIssuePhaseMutationQueued, repositoryMonitorIssuePhaseMutatingToPR:
+		return "Orka is opening a pull request", repositoryMonitorIssueTrack(2, repositoryMonitorBadgeWorking)
+	case repositoryMonitorIssuePhasePROpened:
+		return "Pull request opened", repositoryMonitorIssueTrack(2, repositoryMonitorBadgeInReview)
+	case repositoryMonitorIssuePhaseComplete:
+		return "Done", repositoryMonitorIssueTrack(4, "")
+	case repositoryMonitorIssuePhasePaused:
+		return "Paused", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgePaused)
+	case repositoryMonitorIssuePhaseBlocked:
+		switch strings.TrimSpace(item.SkipReason) {
+		case repositoryMonitorReviewVerdictFailed:
+			return "This run failed", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeFailed)
+		case repositoryMonitorIssueSkipStoppedByCommand:
+			return "Stopped by a maintainer", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgePaused)
+		case repositoryMonitorSkipDecompose:
+			return "Needs you: this plan is too big for one change", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeNeedsYou)
+		}
+		return "Needs you", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeNeedsYou)
+	case repositoryMonitorIssuePhaseTriaging, repositoryMonitorIssuePhaseResearching:
+		return "Orka is " + phase + " this issue", nil
+	default:
+		return repositoryMonitorHumanize(sanitizeRepositoryMonitorPublicCommentText(repositoryMonitorOneLine(phase))), nil
+	}
+}
+
+func repositoryMonitorIssueBlockNote(item *store.MonitorItem) string {
+	reason := strings.TrimSpace(item.SkipReason)
+	switch reason {
+	case "":
+		return ""
+	case repositoryMonitorSkipDecompose:
+		command := "orka "
+		if item.MonitorNamespace != "" {
+			command += "-n " + item.MonitorNamespace + " "
+		}
+		command = sanitizeRepositoryMonitorPublicCommentText(fmt.Sprintf("%smonitor issue decompose %s %d", command, item.MonitorName, item.Number))
+		return "> [!WARNING]\n> **Split this issue to continue.** Use the monitor decompose API or CLI operation: `" + command + "`."
+	case repositoryMonitorReviewVerdictFailed:
+		return "> [!CAUTION]\n> **This run failed.** The update below says what happened."
+	case repositoryMonitorSkipNeedsHuman:
+		return "> [!WARNING]\n> **Orka needs a person to decide.** The update below says what is needed."
+	case repositoryMonitorIssueSkipStoppedByCommand:
+		return "> [!NOTE]\n> **A maintainer stopped Orka on this issue.**"
+	}
+	note := "> [!WARNING]\n> **Blocked:** " + strings.ToLower(repositoryMonitorHumanize(sanitizeRepositoryMonitorPublicCommentText(repositoryMonitorOneLine(reason))))
+	if repositoryMonitorReasonCode.MatchString(reason) {
+		note += " (`" + reason + "`)"
+	}
+	return note + "."
+}
+
+func repositoryMonitorIssuePlanDetails(payload map[string]any) []string {
+	var sections []string
+	if steps := repositoryMonitorIssuePayloadList(payload, "steps", 30); len(steps) > 0 {
+		noun := "steps"
+		if len(steps) == 1 {
+			noun = "step"
+		}
+		sections = append(sections, repositoryMonitorIssueDetails(fmt.Sprintf("Plan (%d %s)", len(steps), noun), steps, true))
+	}
+	if criteria := repositoryMonitorIssuePayloadList(payload, "acceptanceCriteria", 30); len(criteria) > 0 {
+		sections = append(sections, repositoryMonitorIssueDetails(fmt.Sprintf("Acceptance criteria (%d)", len(criteria)), criteria, false))
+	}
+	if commands := repositoryMonitorIssuePayloadList(payload, "validationCommands", 20); len(commands) > 0 {
+		sections = append(sections, repositoryMonitorIssueDetails("How it will be checked", commands, false))
+	}
+	return sections
+}
+
+func repositoryMonitorIssuePayloadList(payload map[string]any, key string, limit int) []string {
+	raw, _ := payload[key].([]any)
+	items := make([]string, 0, min(len(raw), limit))
+	for _, entry := range raw {
+		text, _ := entry.(string)
+		if text = sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(text), 500); text != "" {
+			items = append(items, text)
+		}
+		if len(items) == limit {
+			break
+		}
+	}
+	return items
+}
+
+func repositoryMonitorIssueDetails(summary string, items []string, ordered bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<details><summary>%s</summary>\n\n", summary)
+	for i, entry := range items {
+		if ordered {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, entry)
+		} else {
+			fmt.Fprintf(&b, "- %s\n", entry)
+		}
+	}
+	b.WriteString("\n</details>")
+	return b.String()
+}
