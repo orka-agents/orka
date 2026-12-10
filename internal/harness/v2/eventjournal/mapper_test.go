@@ -318,6 +318,51 @@ func TestMapTerminalToolRedactsCredentialSplitAcrossMetadataAndOutput(t *testing
 	}
 }
 
+func TestMapToolUpdateWithSaturatedHistory(t *testing.T) {
+	t.Parallel()
+	redacted := executionevents.ExecutionEventRedactedValue
+	for _, test := range []struct {
+		name        string
+		kind        string
+		journalKind string
+		want        string
+	}{
+		{name: "canonical", kind: "execute", want: "execute"},
+		{name: "unknown", kind: mapperTestToolKindShell, want: redacted},
+		{name: "decorated", kind: "execute:custom", want: redacted},
+		{name: "padded", kind: " execute ", want: redacted},
+		{name: "stream closure", kind: "execute", journalKind: mappedToolStreamClosureKind, want: redacted},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			output := "fixture output"
+			event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+				Kind: harnessv2.UpdateToolCallUpdate,
+				ToolCall: &harnessv2.ToolCallUpdate{
+					ToolCallID: "call-saturated", Title: "fixture title", Kind: test.kind, Status: harnessv2.ToolCallStatusFailed,
+				},
+			})
+			mapped, fields, err := mapToolUpdateWithHistory(event, testMapContext(), &output, false, false, test.journalKind, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var content struct {
+				Title    string `json:"title"`
+				ToolKind string `json:"toolKind"`
+			}
+			if err := json.Unmarshal(mapped.Content, &content); err != nil {
+				t.Fatal(err)
+			}
+			if content.ToolKind != test.want || mapped.ToolName != test.want {
+				t.Fatalf("toolKind = %q, toolName = %q, want both %q", content.ToolKind, mapped.ToolName, test.want)
+			}
+			if content.Title != redacted || mapped.Summary != redacted || mapped.ContentText != redacted || len(fields) != 0 {
+				t.Fatal("saturated tool mapping must redact text and leave history unchanged")
+			}
+		})
+	}
+}
+
 func TestMapToolUpdatePreservesBenignOutputAfterPWDHistory(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
