@@ -163,7 +163,11 @@ func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueueWithS
 				*slotChecked = true
 				*slotAvailable = avail
 			}
-			if *slotAvailable {
+			stopPending, err := r.repositoryMonitorIssueStopPending(ctx, monitor, command.Number)
+			if err != nil {
+				return false, false, err
+			}
+			if *slotAvailable && !stopPending {
 				now := time.Now()
 				run.Phase = repositoryMonitorRunPhaseQueued
 				run.StartedAt = now

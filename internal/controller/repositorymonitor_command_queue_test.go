@@ -682,3 +682,29 @@ func TestRepositoryMonitorCommandQueueDrainedCommandRoutedElsewhereDoesNotWedgeQ
 		t.Fatal("drained command 402 was re-queued again after it left the implementation path")
 	}
 }
+
+func TestRepositoryMonitorCommandQueueStopBeatsDrainWhenSlotFrees(t *testing.T) {
+	t.Parallel()
+	h := newCommandQueueTestHarness(t, "cmd-queue-stop-race", nil, map[string]map[string]any{
+		"501": sampleOpenIssue(501, "Issue 501"),
+		"502": sampleOpenIssue(502, "Issue 502"),
+	})
+	baseTime := time.Now().Add(-time.Minute)
+	h.enqueueImplement("cmd-race-501", 501, baseTime)
+	h.enqueueImplement("cmd-race-502", 502, baseTime.Add(time.Second))
+	h.reconcileN(4)
+	h.assertQueued("cmd-race-502")
+
+	h.failIssueTask("501")
+	if err := h.store.CreateCommandEvent(h.ctx, &store.CommandEvent{
+		ID: "cmd-race-stop-502", CommentID: "cmd-race-stop-502", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name,
+		Repo: "orka-agents/orka", Kind: repositoryMonitorIssueKind, Number: 502, Intent: repositoryMonitorCommandIntentStop,
+		Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.reconcileN(6)
+	if h.findTaskForIssue("502") != nil {
+		t.Fatal("issue 502 started even though it was stopped before its turn")
+	}
+}

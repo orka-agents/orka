@@ -40,7 +40,7 @@ func (r *RepositoryMonitorReconciler) enqueueRepositoryMonitorImplementationForA
 		CommandEventID: command.ID,
 		ActionKind:     repositoryMonitorIssueActionImplementation,
 		SnapshotDigest: item.SnapshotDigest,
-		Summary:        fmt.Sprintf("Implementation queued at position %d waiting for an active implementation slot.", position),
+		Summary:        fmt.Sprintf("Implementation queued at position %d when it arrived, waiting for an active implementation slot. It starts automatically when a slot frees.", position),
 	}
 	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, &statusItem, statusRecord); err != nil {
 		return err
@@ -185,6 +185,22 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorOlderImplementationAwaiti
 		}
 	}
 	return false, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStopPending(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (bool, error) {
+	commands, _, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{
+		Namespace:   monitor.Namespace,
+		MonitorName: monitor.Name,
+		Kind:        repositoryMonitorIssueKind,
+		Number:      number,
+		Intent:      repositoryMonitorCommandIntentStop,
+		Status:      repositoryMonitorCommandAccepted,
+		Limit:       1,
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(commands) > 0, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorImplementationSlotAvailable(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
