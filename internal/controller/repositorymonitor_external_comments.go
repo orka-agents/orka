@@ -480,23 +480,27 @@ func parseRepositoryMonitorRepairExternalResult(raw []byte) repositoryMonitorRep
 	return repositoryMonitorRepairExternalResult{}
 }
 
+func repositoryMonitorExternalReplyPromptThreads(monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task) []repositoryMonitorExternalReviewThread {
+	if !repositoryMonitorExternalCommentsEnabled(monitor) || job == nil || task == nil {
+		return nil
+	}
+	if job.Intent != repositoryMonitorCommandIntentFix || job.Phase != repositoryMonitorRepairPhaseSucceeded || strings.TrimSpace(job.PushedSHA) == "" {
+		return nil
+	}
+	spec := monitor.Spec.Repair.ExternalComments
+	if !repositoryMonitorExternalCommentsReplyOnFix(spec) && !spec.ResolveBots && !spec.ResolveOnFix {
+		return nil
+	}
+	return repositoryMonitorExternalThreadsFromPrompt(task.Spec.Prompt)
+}
+
 func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepairBestEffort(
 	ctx context.Context,
 	monitor *corev1alpha1.RepositoryMonitor,
 	job *store.RepairJob,
 	task *corev1alpha1.Task,
 ) {
-	if !repositoryMonitorExternalCommentsEnabled(monitor) || job == nil || task == nil {
-		return
-	}
-	if job.Intent != repositoryMonitorCommandIntentFix || job.Phase != repositoryMonitorRepairPhaseSucceeded || strings.TrimSpace(job.PushedSHA) == "" {
-		return
-	}
-	spec := monitor.Spec.Repair.ExternalComments
-	if !repositoryMonitorExternalCommentsReplyOnFix(spec) && !spec.ResolveBots && !spec.ResolveOnFix {
-		return
-	}
-	promptThreads := repositoryMonitorExternalThreadsFromPrompt(task.Spec.Prompt)
+	promptThreads := repositoryMonitorExternalReplyPromptThreads(monitor, job, task)
 	if len(promptThreads) == 0 {
 		return
 	}
@@ -516,9 +520,9 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 	if len(allowedThreads) == 0 {
 		return nil
 	}
-	addressed := r.repositoryMonitorAddressedExternalThreads(ctx, task)
-	if len(addressed) == 0 {
-		return nil
+	addressed, err := r.repositoryMonitorAddressedExternalThreads(ctx, task)
+	if err != nil || len(addressed) == 0 {
+		return err
 	}
 
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
@@ -624,15 +628,18 @@ func repositoryMonitorAllowedExternalThreads(promptThreads []repositoryMonitorEx
 	return allowed
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorAddressedExternalThreads(ctx context.Context, task *corev1alpha1.Task) []repositoryMonitorAddressedThread {
+func (r *RepositoryMonitorReconciler) repositoryMonitorAddressedExternalThreads(ctx context.Context, task *corev1alpha1.Task) ([]repositoryMonitorAddressedThread, error) {
 	if r.ResultStore == nil {
-		return nil
+		return nil, nil
 	}
 	raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
-	if err != nil {
-		return nil
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
 	}
-	return parseRepositoryMonitorRepairExternalResult(raw).AddressedThreads
+	if err != nil {
+		return nil, err
+	}
+	return parseRepositoryMonitorRepairExternalResult(raw).AddressedThreads, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorHeadStillMatchesPushed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, token string) bool {

@@ -2671,18 +2671,8 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	}
 	deletedCommentID, recreating := ctx.Value(repositoryMonitorRecreateStatusCommentKey{}).(string)
 	if strings.TrimSpace(item.StatusCommentID) == "" && !recreating {
-		unsettled, recovered, err := r.repositoryMonitorIssueStatusCreateHistory(ctx, monitor, item.Number)
-		if err != nil {
+		if err := r.recoverRepositoryMonitorIssueStatusCommentID(ctx, monitor, item, token, owner, repository); err != nil {
 			return err
-		}
-		if len(unsettled) > 0 {
-			if err := r.adoptOwnedRepositoryMonitorIssueStatusComment(ctx, monitor, item, unsettled, token, owner, repository); err != nil {
-				return err
-			}
-		}
-		if strings.TrimSpace(item.StatusCommentID) == "" && recovered != nil {
-			item.StatusCommentID = recovered.ExternalID
-			item.StatusCommentURL = recovered.GitHubURL
 		}
 	}
 	body := renderRepositoryMonitorIssueStatusComment(item, record)
@@ -2692,11 +2682,11 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
 	method := http.MethodPost
-	operation := "create_comment"
+	operation := repositoryMonitorIssueStatusCreateOperation
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", baseURL, url.PathEscape(owner), url.PathEscape(repository), item.Number)
 	if strings.TrimSpace(item.StatusCommentID) != "" {
 		method = http.MethodPatch
-		operation = "update_comment"
+		operation = repositoryMonitorIssueStatusUpdateOperation
 		endpoint = fmt.Sprintf("%s/repos/%s/%s/issues/comments/%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(item.StatusCommentID))
 	}
 	mutationKey := record.ID + "|" + operation
@@ -2780,23 +2770,45 @@ func repositoryMonitorIssueStatusMarker(monitorNamespace, monitorName string, is
 	return fmt.Sprintf("<!-- orka:issue-status namespace=%s monitor=%s issue=%d -->", monitorNamespace, monitorName, issueNumber)
 }
 
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorIssueStatusCommentID(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, token, owner, repository string) error {
+	unsettled, recovered, err := r.repositoryMonitorIssueStatusCreateHistory(ctx, monitor, item.Number)
+	if err != nil {
+		return err
+	}
+	if len(unsettled) > 0 {
+		adopted, err := r.adoptOwnedRepositoryMonitorIssueStatusComment(ctx, item, token, owner, repository)
+		if err != nil || adopted {
+			return err
+		}
+		if recovered == nil && repositoryMonitorAnyMutationInFlight(r, unsettled, time.Now()) {
+			return errors.Join(store.ConflictErrorf("a status comment create for issue #%d has not settled", item.Number), errRepositoryMonitorMutationInFlight)
+		}
+	}
+	if recovered != nil {
+		item.StatusCommentID = recovered.ExternalID
+		item.StatusCommentURL = recovered.GitHubURL
+	}
+	return nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusCreateHistory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64) ([]store.GitHubMutationRecord, *store.GitHubMutationRecord, error) {
 	var unsettled []store.GitHubMutationRecord
-	var recovered *store.GitHubMutationRecord
-	cursor := ""
+	filter := store.GitHubMutationRecordFilter{
+		Namespace:    monitor.Namespace,
+		MonitorName:  monitor.Name,
+		Operation:    repositoryMonitorIssueStatusCreateOperation,
+		TargetKind:   repositoryMonitorIssueKind,
+		TargetNumber: issueNumber,
+		Limit:        repositoryMonitorMutationHistoryLimit,
+	}
 	for page := 0; ; page++ {
 		if page >= repositoryMonitorMutationHistoryMaxPages {
-			return nil, nil, errRepositoryMonitorMutationHistoryTruncated
+			if err := r.repositoryMonitorIssueStatusHistoryEndsAt(ctx, filter); err != nil {
+				return nil, nil, err
+			}
+			return unsettled, nil, nil
 		}
-		records, next, err := r.Store.ListGitHubMutationRecords(ctx, store.GitHubMutationRecordFilter{
-			Namespace:    monitor.Namespace,
-			MonitorName:  monitor.Name,
-			Operation:    repositoryMonitorIssueStatusCreateOperation,
-			TargetKind:   repositoryMonitorIssueKind,
-			TargetNumber: issueNumber,
-			Limit:        repositoryMonitorMutationHistoryLimit,
-			Cursor:       cursor,
-		})
+		records, next, err := r.Store.ListGitHubMutationRecords(ctx, filter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2804,18 +2816,32 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusCreateHistory(
 			if records[i].Reason != repositoryMonitorIssueStatusCommentReason {
 				continue
 			}
-			switch {
-			case records[i].Status != repositoryMonitorRunPhaseSucceeded:
+			switch records[i].Status {
+			case repositoryMonitorRunPhaseSucceeded:
+				if repositoryMonitorUsableCommentID(records[i].ExternalID) {
+					return unsettled, &records[i], nil
+				}
+			case repositoryMonitorAutomergeStateStarted, repositoryMonitorRunPhaseFailed:
 				unsettled = append(unsettled, records[i])
-			case recovered == nil && repositoryMonitorUsableCommentID(records[i].ExternalID):
-				recovered = &records[i]
 			}
 		}
 		if next == "" {
-			return unsettled, recovered, nil
+			return unsettled, nil, nil
 		}
-		cursor = next
+		filter.Cursor = next
 	}
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusHistoryEndsAt(ctx context.Context, filter store.GitHubMutationRecordFilter) error {
+	filter.Limit = 1
+	more, _, err := r.Store.ListGitHubMutationRecords(ctx, filter)
+	if err != nil {
+		return err
+	}
+	if len(more) > 0 {
+		return errRepositoryMonitorMutationHistoryTruncated
+	}
+	return nil
 }
 
 func repositoryMonitorUsableCommentID(id string) bool {
@@ -2823,31 +2849,31 @@ func repositoryMonitorUsableCommentID(id string) bool {
 	return err == nil && parsed > 0
 }
 
-func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, unsettled []store.GitHubMutationRecord, token, owner, repository string) error {
+func repositoryMonitorAnyMutationInFlight(r *RepositoryMonitorReconciler, records []store.GitHubMutationRecord, now time.Time) bool {
+	for i := range records {
+		if records[i].Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, &records[i], now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComment(ctx context.Context, item *store.MonitorItem, token, owner, repository string) (bool, error) {
 	comment, err := r.findOwnedIssueComment(ctx, token, owner, repository, item.Number, repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number))
 	if err != nil || comment == nil {
-		return err
+		return false, err
 	}
 	commentID, parseErr := strconv.ParseInt(comment.FullDatabaseID, 10, 64)
 	if parseErr != nil || commentID <= 0 {
-		return errors.New("GitHub returned no usable ID for the existing status comment")
+		return false, errors.New("GitHub returned no usable ID for the existing status comment")
 	}
 	item.StatusCommentID = strconv.FormatInt(commentID, 10)
 	item.StatusCommentURL = comment.URL
-	now := time.Now()
-	for i := range unsettled {
-		record := unsettled[i]
-		if record.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, &record, now) {
-			continue
-		}
-		record.Status, record.Error = repositoryMonitorRunPhaseSucceeded, ""
-		record.ExternalID, record.GitHubURL = item.StatusCommentID, item.StatusCommentURL
-		if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, &record); err != nil {
-			item.StatusCommentID, item.StatusCommentURL = "", ""
-			return err
-		}
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		item.StatusCommentID, item.StatusCommentURL = "", ""
+		return false, err
 	}
-	return r.Store.UpsertMonitorItem(ctx, item)
+	return true, nil
 }
 
 func renderRepositoryMonitorIssueStatusComment(item *store.MonitorItem, record *store.ActionRecord) string {

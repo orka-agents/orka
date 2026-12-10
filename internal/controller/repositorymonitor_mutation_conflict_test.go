@@ -157,8 +157,12 @@ func TestRepositoryMonitorIssueStatusCommentDefersStartedMutation(t *testing.T) 
 		Store:      &mutationCreateErrorStore{RepositoryMonitorStore: db, err: store.ErrConflict, existing: existing},
 		HTTPClient: &http.Client{Transport: transport},
 	}
-	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("create conflict with started mutation returned %v, want conflict", err)
+	err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record)
+	if !errors.Is(err, store.ErrConflict) || !errors.Is(err, errRepositoryMonitorMutationInFlight) {
+		t.Fatalf("create conflict with started mutation returned %v, want an in-flight conflict", err)
+	}
+	if got := repositoryMonitorRunFailureState(err); got != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("run failure state for a create that raced a fresh attempt = %q, want %q", got, repositoryMonitorRunRetryScheduled)
 	}
 	reconciler.Store = db
 	if err := reconciler.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record); !errors.Is(err, store.ErrConflict) {

@@ -524,6 +524,7 @@ spec:
 - Human review-thread authors must hold at least `requireAuthorPermission` (`write`, `maintain`, or `admin`, default `write`) on the repository. Unaffiliated accounts are ignored before any comment enters a repair prompt.
 - Bot accounts are admitted only when explicitly listed in `allowedBots`.
 - After the repair commit is verified (`VerifiedExact`), Orka posts an idempotent reply referencing the pushed commit SHA on each addressed thread, and resolves threads only when allowed (`resolveBots` for allowlisted bots, `resolveOnFix` for human reviewers).
+- A reply or resolution that fails, or that Orka cannot confirm because the controller stopped mid-write, is retried by later reconciles with a growing backoff for up to 24 hours. Before replying again, Orka looks on the thread for a reply it already wrote, so a retry never posts a second one.
 - For immediate pickup without waiting for the polling interval, also subscribe your GitHub webhook to `Pull request reviews` (`pull_request_review`) and `Pull request review comments` (`pull_request_review_comment`) events.
 
 ### Let a head settle before repair

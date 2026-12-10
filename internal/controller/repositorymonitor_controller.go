@@ -102,6 +102,10 @@ type RepositoryMonitorReconciler struct {
 
 	pollStateOnce sync.Once
 	pollState     *repositoryMonitorPollState
+
+	mutationRetryMu      sync.Mutex
+	mutationRetryAt      map[string]time.Time
+	mutationRetryGroupAt map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -511,6 +515,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to ingest completed repository monitor issue task")
 		return ctrl.Result{}, err
 	}
+	r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor review task")
@@ -1013,7 +1018,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	}
 	if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
 		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && (ghErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body))) {
-			return "github_rate_limited"
+			return repositoryMonitorRunFailureGitHubRateLimited
 		}
 		if ghErr.StatusCode == http.StatusRequestTimeout {
 			return repositoryMonitorRunRetryScheduled
@@ -1170,13 +1175,15 @@ func errorsIsStoreNotFound(err error) bool {
 }
 
 func logRepositoryMonitorRunFailure(ctx context.Context, monitorName, runID, failureState string, processErr error) {
-	fields := []any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}
-	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
-		fields = append(fields, "githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode)
-	} else {
-		fields = append(fields, "errorCategory", repositoryMonitorRunErrorCategory(processErr))
-	}
+	fields := append([]any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}, repositoryMonitorSafeErrorFields(processErr)...)
 	log.FromContext(ctx).WithName("repositorymonitor").Error(nil, "repository monitor run failed", fields...)
+}
+
+func repositoryMonitorSafeErrorFields(err error) []any {
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
+		return []any{"githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode}
+	}
+	return []any{"errorCategory", repositoryMonitorRunErrorCategory(err)}
 }
 
 func repositoryMonitorRunErrorCategory(err error) string {

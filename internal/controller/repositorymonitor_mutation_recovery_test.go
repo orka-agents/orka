@@ -43,6 +43,9 @@ type mutationRecoveryGitHub struct {
 	lookups      int
 	postBody     string
 	postStatus   int
+	postedBodies []string
+	keepWrites   bool
+	headSHA      string
 }
 
 func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
@@ -54,7 +57,8 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 		switch {
 		case req.URL.Path == "/graphql":
 			var body struct {
-				Query string `json:"query"`
+				Query     string         `json:"query"`
+				Variables map[string]any `json:"variables"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -62,11 +66,15 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 			}
 			if strings.Contains(body.Query, "resolveReviewThread") {
 				g.resolves++
-				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{"thread": map[string]any{"id": "PRRT_1"}}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{"thread": map[string]any{"id": "PRRT_1", "isResolved": true}}}})
 				return
 			}
 			if strings.Contains(body.Query, "addPullRequestReviewThreadReply") {
 				g.replies++
+				if g.keepWrites {
+					replyBody, _ := body.Variables[repositoryMonitorGraphQLBodyVariable].(string)
+					g.comments = append(g.comments, ownedMarkerComment(0, replyBody, true))
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"addPullRequestReviewThreadReply": map[string]any{"comment": map[string]any{"id": "PRRC_new"}}}})
 				return
 			}
@@ -87,11 +95,22 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 				data = map[string]any{"repository": map[string]any{"issue": comments}}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/pulls/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 12, "state": "open", "head": map[string]any{"sha": g.headSHA, "ref": "feature"}, "base": map[string]any{"ref": "main"}})
 		case req.Method == http.MethodPost:
 			g.posts++
 			status := g.postStatus
 			if status == 0 {
 				status = http.StatusCreated
+			}
+			postBody, _ := io.ReadAll(req.Body)
+			g.postedBodies = append(g.postedBodies, string(postBody))
+			if g.keepWrites && status < http.StatusMultipleChoices {
+				var posted struct {
+					Body string `json:"body"`
+				}
+				_ = json.Unmarshal(postBody, &posted)
+				g.comments = append(g.comments, ownedMarkerComment(7001, posted.Body, true))
 			}
 			w.WriteHeader(status)
 			if g.postBody != "" {
@@ -118,10 +137,11 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 }
 
 type mutationRecoveryFixture struct {
-	reconciler *RepositoryMonitorReconciler
-	monitor    *corev1alpha1.RepositoryMonitor
-	db         store.RepositoryMonitorStore
-	github     *mutationRecoveryGitHub
+	reconciler  *RepositoryMonitorReconciler
+	monitor     *corev1alpha1.RepositoryMonitor
+	forgeSecret *corev1.Secret
+	db          store.RepositoryMonitorStore
+	github      *mutationRecoveryGitHub
 }
 
 func newMutationRecoveryFixture(t *testing.T, name string) *mutationRecoveryFixture {
@@ -141,9 +161,10 @@ func newMutationRecoveryFixture(t *testing.T, name string) *mutationRecoveryFixt
 			Store:            db,
 			GitHubAPIBaseURL: server.URL,
 		},
-		monitor: monitor,
-		db:      db,
-		github:  github,
+		monitor:     monitor,
+		forgeSecret: forgeSecret,
+		db:          db,
+		github:      github,
 	}
 }
 
@@ -185,7 +206,9 @@ func (f *mutationRecoveryFixture) statusMarker() string {
 
 func (f *mutationRecoveryFixture) seedUnsettledCreate(t *testing.T, item *store.MonitorItem) {
 	t.Helper()
-	f.seedMutation(t, abandonedMutation("ghmut-prior-attempt", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseFailed, item))
+	prior := abandonedMutation("ghmut-prior-attempt", repositoryMonitorIssueStatusCreateOperation, repositoryMonitorRunPhaseFailed, item)
+	prior.Error = "rejected"
+	f.seedMutation(t, prior)
 }
 
 func issueStatusRecoveryInputs(f *mutationRecoveryFixture, operation string) (*store.MonitorItem, *store.ActionRecord, string) {
@@ -246,8 +269,8 @@ func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t
 			if !strings.HasSuffix(f.github.patchPaths[0], "/issues/comments/5005") {
 				t.Fatalf("patched %q, want the adopted comment", f.github.patchPaths[0])
 			}
-			if got := f.mutation(t, mutationID); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" || got.GitHubURL == "" {
-				t.Fatalf("original create row = (%q, %q, %q), want succeeded with the adopted ID and URL", got.Status, got.ExternalID, got.GitHubURL)
+			if got := f.mutation(t, mutationID); got.Status != status || got.ExternalID != "" {
+				t.Fatalf("original create row = (%q, %q), want it left %s without an attributed comment", got.Status, got.ExternalID, status)
 			}
 			current, err := f.db.GetMonitorItem(t.Context(), f.monitor.Namespace, f.monitor.Name, item.Kind, item.ItemKey)
 			if err != nil {
@@ -501,16 +524,13 @@ func TestRepositoryMonitorStatusCommentRecoversAdoptedCommentWhenItemWriteFails(
 	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, item, record); err == nil {
 		t.Fatal("upsert succeeded despite a failed item write")
 	}
-	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" {
-		t.Fatalf("earlier create row = (%q, %q), want settled with the adopted ID before the item write", got.Status, got.ExternalID)
-	}
 	f.reconciler.Store = f.db
 	retryItem := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "44", Number: 44, State: "open"}
 	if err := f.reconciler.upsertRepositoryMonitorIssueStatusComment(t.Context(), f.monitor, retryItem, record); err != nil {
 		t.Fatalf("retry upsert error = %v", err)
 	}
-	if f.github.posts != 0 || retryItem.StatusCommentID != "5005" {
-		t.Fatalf("posts = %d, comment ID = %q, want the adopted comment reused", f.github.posts, retryItem.StatusCommentID)
+	if f.github.posts != 0 || f.github.lookups != 2 || retryItem.StatusCommentID != "5005" {
+		t.Fatalf("posts = %d, lookups = %d, comment ID = %q, want the comment found again and reused", f.github.posts, f.github.lookups, retryItem.StatusCommentID)
 	}
 }
 
@@ -566,12 +586,17 @@ func TestRepositoryMonitorStatusCommentIgnoresAskReplyMutations(t *testing.T) {
 
 type endlessHistoryStore struct {
 	store.RepositoryMonitorStore
-	calls int
+	calls     int
+	firstPage *store.GitHubMutationRecord
 }
 
-func (s *endlessHistoryStore) ListGitHubMutationRecords(_ context.Context, _ store.GitHubMutationRecordFilter) ([]store.GitHubMutationRecord, string, error) {
+func (s *endlessHistoryStore) ListGitHubMutationRecords(_ context.Context, filter store.GitHubMutationRecordFilter) ([]store.GitHubMutationRecord, string, error) {
 	s.calls++
-	return nil, "more", nil
+	ask := store.GitHubMutationRecord{ID: "ghmut-ask-" + strconv.Itoa(s.calls), Operation: repositoryMonitorIssueStatusCreateOperation, Reason: repositoryMonitorAskReplyReason, Status: repositoryMonitorRunPhaseSucceeded, ExternalID: "777"}
+	if s.calls == 1 && s.firstPage != nil {
+		return []store.GitHubMutationRecord{*s.firstPage, ask}, "more", nil
+	}
+	return []store.GitHubMutationRecord{ask}, "more", nil
 }
 
 func TestRepositoryMonitorStatusCommentFindsCreateBehindAFullPageOfAskReplies(t *testing.T) {
@@ -607,8 +632,8 @@ func TestRepositoryMonitorStatusCommentFailsClosedWhenHistoryIsTooLong(t *testin
 	if !errors.Is(err, errRepositoryMonitorMutationHistoryTruncated) {
 		t.Fatalf("upsert error = %v, want a truncated history error", err)
 	}
-	if f.github.posts != 0 || endless.calls != repositoryMonitorMutationHistoryMaxPages {
-		t.Fatalf("posts = %d, history pages read = %d, want 0 and %d", f.github.posts, endless.calls, repositoryMonitorMutationHistoryMaxPages)
+	if f.github.posts != 0 || endless.calls != repositoryMonitorMutationHistoryMaxPages+1 {
+		t.Fatalf("posts = %d, history reads = %d, want 0 and %d", f.github.posts, endless.calls, repositoryMonitorMutationHistoryMaxPages+1)
 	}
 }
 
@@ -780,8 +805,8 @@ func TestRepositoryMonitorLaterActionRecordAdoptsCommentFromInterruptedCreate(t 
 	if f.github.posts != 0 {
 		t.Fatalf("posted %d status comments for a later action record, want the existing comment patched", f.github.posts)
 	}
-	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseSucceeded || got.ExternalID != "5005" || got.GitHubURL == "" {
-		t.Fatalf("original create row = (%q, %q, %q), want succeeded with the adopted ID and URL", got.Status, got.ExternalID, got.GitHubURL)
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseFailed || got.ExternalID != "" {
+		t.Fatalf("original create row = (%q, %q), want it left failed without an attributed comment", got.Status, got.ExternalID)
 	}
 }
 
@@ -806,7 +831,7 @@ func TestRepositoryMonitorStatusCommentRecreatesAgainWhenRecreatedCommentIsAlsoD
 	}
 }
 
-func TestRepositoryMonitorStatusCommentAdoptionLeavesInFlightCreateAlone(t *testing.T) {
+func TestRepositoryMonitorStatusCommentAdoptionLeavesUnattributedCreatesUnsettled(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "adopt-in-flight-sibling")
 	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 	f.seedUnsettledCreate(t, item)
@@ -822,8 +847,11 @@ func TestRepositoryMonitorStatusCommentAdoptionLeavesInFlightCreateAlone(t *test
 	if got := f.mutation(t, "ghmut-live-attempt"); got.Status != repositoryMonitorAutomergeStateStarted {
 		t.Fatalf("in-flight create row status = %q, want it left started", got.Status)
 	}
-	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseSucceeded {
-		t.Fatalf("abandoned create row status = %q, want succeeded", got.Status)
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.Status != repositoryMonitorRunPhaseFailed || got.Error != "rejected" {
+		t.Fatalf("earlier create row = (%q, %q), want it left failed with its error", got.Status, got.Error)
+	}
+	if item.StatusCommentID != "5005" || f.github.posts != 0 {
+		t.Fatalf("comment ID = %q, posts = %d, want the owned comment adopted and nothing posted", item.StatusCommentID, f.github.posts)
 	}
 }
 
@@ -864,8 +892,8 @@ func TestRepositoryMonitorStatusCommentAdoptedCommentGoneStopsAfterOneRecreate(t
 	if item.StatusCommentID != "7001" {
 		t.Fatalf("status comment ID = %q, want the recreated comment 7001 and not the adopted deleted one", item.StatusCommentID)
 	}
-	if got := f.mutation(t, "ghmut-prior-attempt"); got.ExternalID != "5005" || got.Status != repositoryMonitorRunPhaseSucceeded {
-		t.Fatalf("original create row = (%q, %q), want settled with the adopted ID", got.Status, got.ExternalID)
+	if got := f.mutation(t, "ghmut-prior-attempt"); got.ExternalID != "" || got.Status != repositoryMonitorRunPhaseFailed {
+		t.Fatalf("earlier create row = (%q, %q), want it left failed without an attributed comment", got.Status, got.ExternalID)
 	}
 }
 

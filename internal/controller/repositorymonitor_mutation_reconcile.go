@@ -20,6 +20,7 @@ const (
 	repositoryMonitorMarkerLookupMaxPages       = 5
 	repositoryMonitorMutationGraceMargin        = 30 * time.Second
 	repositoryMonitorIssueStatusCreateOperation = "create_comment"
+	repositoryMonitorIssueStatusUpdateOperation = "update_comment"
 	repositoryMonitorIssueStatusCommentReason   = "issue_status_comment"
 	repositoryMonitorMutationHistoryLimit       = 100
 	repositoryMonitorMutationHistoryMaxPages    = 10

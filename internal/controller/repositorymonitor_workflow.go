@@ -228,6 +228,9 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 			return err
 		}
 		if record.Status == repositoryMonitorAutomergeStateStarted && existing.Status != repositoryMonitorRunPhaseSucceeded {
+			if existing.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, existing, time.Now()) {
+				return errors.Join(err, errRepositoryMonitorMutationInFlight)
+			}
 			return err
 		}
 		*record = *existing
