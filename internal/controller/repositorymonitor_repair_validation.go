@@ -9,7 +9,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,44 +24,96 @@ import (
 	"github.com/orka-agents/orka/internal/tools"
 )
 
-// Repair validation (ADR 0038) gates a repository monitor repair's patch
-// before the clean-room publisher pushes it.
 const (
-	// repositoryMonitorRepairValidationFailedDeliveryReason is the repair
-	// Task's status.delivery.reason when its patch ran the operator's
-	// repairCommand and the command failed. Nothing was pushed. The
-	// status.delivery.message carries bounded, redacted evidence only.
-	repositoryMonitorRepairValidationFailedDeliveryReason = "RepairValidationFailed"
-	// repositoryMonitorRepairValidationUnavailableDeliveryReason is the repair
-	// Task's status.delivery.reason when the gate could not run the command
-	// (for example an image pull failure or a rejected patch). Nothing was
-	// pushed; the gate failed closed.
+	repositoryMonitorRepairValidationFailedDeliveryReason      = "RepairValidationFailed"
 	repositoryMonitorRepairValidationUnavailableDeliveryReason = "RepairValidationUnavailable"
 
-	// repositoryMonitorRepairValidationPatchContainer applies the repair patch
-	// inside the validation Pod, after the checkout and before the network
-	// gate.
-	repositoryMonitorRepairValidationPatchContainer  = "apply-repair-patch"
-	repositoryMonitorRepairValidationPatchVolume     = "repair-patch-capability"
-	repositoryMonitorRepairValidationPatchMount      = "/var/run/orka/repair-patch"
-	repositoryMonitorRepairValidationPatchWorkerMode = "--apply-repository-repair-patch"
+	repairValidationDeltaOperationPrefix = "repair-validation-patch-"
+	repairValidationDeltaBindTimeout     = artifactcap.MaxCapabilityTTL
 )
 
-// isRepositoryMonitorRepairValidationTask reports whether task is a
-// controller-shaped repair validation Task. Callers that grant execution must
-// still verify its durable binding.
+var repairValidationDeltaAnnotationKeys = []string{
+	labels.AnnotationValidationDeltaDigest,
+	labels.AnnotationValidationDeltaSize,
+	labels.AnnotationValidationDeltaRelativeRoot,
+	labels.AnnotationValidationDeltaRequestDigest,
+	labels.AnnotationValidationDeltaCapabilitySecret,
+}
+
 func isRepositoryMonitorRepairValidationTask(task *corev1alpha1.Task) bool {
 	return isRepositoryMonitorValidationTask(task) &&
 		task.Annotations[labels.AnnotationRepositoryValidationKind] == tools.RepositoryValidationKindRepair &&
 		strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationPatchDigest]) != ""
 }
 
-// retireRepositoryMonitorRepairValidationIdentity retires a deleted repair
-// validation Task's own patch-download identity. The repair's finalizer also
-// retires the identities of its live validation Tasks, but one deleted before
-// the repair settles is no longer listed there, and its download record would
-// otherwise keep the patch live indefinitely. Retirement only blocks that
-// Task's own capabilities and is idempotent, so retiring it twice is harmless.
+func repairValidationDeltaRequest(validationTask *corev1alpha1.Task, sizeBytes int64) artifactcap.OperationRequest {
+	return artifactcap.OperationRequest{
+		Operation:     artifactcap.OperationDownload,
+		ObjectDigest:  strings.TrimSpace(validationTask.Annotations[labels.AnnotationRepositoryValidationPatchDigest]),
+		Identity:      artifactcap.Identity{Namespace: validationTask.Namespace, TaskID: string(validationTask.UID)},
+		ContentLength: sizeBytes,
+		MediaType:     artifactcap.MediaTypeWorkspaceDelta,
+		OperationID:   repairValidationDeltaOperationPrefix + string(validationTask.UID),
+	}
+}
+
+func repairValidationDeltaAnnotations(validationTask *corev1alpha1.Task, sizeBytes int64) (map[string]string, error) {
+	if validationTask == nil || validationTask.UID == "" || validationTask.Spec.Workspace == nil || sizeBytes <= 0 {
+		return nil, fmt.Errorf("repair validation delta binding is incomplete")
+	}
+	requestDigest, err := artifactcap.RequestDigest(repairValidationDeltaRequest(validationTask, sizeBytes))
+	if err != nil {
+		return nil, fmt.Errorf("repair validation delta request is invalid: %w", err)
+	}
+	return map[string]string{
+		labels.AnnotationValidationDeltaDigest:           strings.TrimSpace(validationTask.Annotations[labels.AnnotationRepositoryValidationPatchDigest]),
+		labels.AnnotationValidationDeltaSize:             strconv.FormatInt(sizeBytes, 10),
+		labels.AnnotationValidationDeltaRelativeRoot:     strings.TrimSpace(validationTask.Spec.Workspace.SubPath),
+		labels.AnnotationValidationDeltaRequestDigest:    requestDigest,
+		labels.AnnotationValidationDeltaCapabilitySecret: tools.RepositoryRepairValidationCapabilitySecretName(validationTask.Name),
+	}, nil
+}
+
+func repairValidationDeltaBound(task *corev1alpha1.Task) (bool, error) {
+	if !isRepositoryMonitorRepairValidationTask(task) {
+		return true, nil
+	}
+	present := 0
+	for _, key := range repairValidationDeltaAnnotationKeys {
+		if task.Annotations[key] != "" {
+			present++
+		}
+	}
+	if present == 0 {
+		return false, nil
+	}
+	sizeBytes, err := strconv.ParseInt(task.Annotations[labels.AnnotationValidationDeltaSize], 10, 64)
+	if err != nil || sizeBytes <= 0 {
+		return false, repositoryMonitorValidationConfinementErrorf("repair validation delta size is invalid")
+	}
+	expected, err := repairValidationDeltaAnnotations(task, sizeBytes)
+	if err != nil {
+		return false, repositoryMonitorValidationConfinementErrorf("%v", err)
+	}
+	for _, key := range repairValidationDeltaAnnotationKeys {
+		if task.Annotations[key] != expected[key] {
+			return false, repositoryMonitorValidationConfinementErrorf("repair validation delta binding does not match the validation Task")
+		}
+	}
+	return true, nil
+}
+
+func repairValidationDeltaReadyForJob(task *corev1alpha1.Task, now time.Time) (bool, error) {
+	bound, err := repairValidationDeltaBound(task)
+	if err != nil || bound {
+		return bound, err
+	}
+	if !task.CreationTimestamp.IsZero() && now.Sub(task.CreationTimestamp.Time) > repairValidationDeltaBindTimeout {
+		return false, repositoryMonitorValidationConfinementErrorf("repair validation delta was not bound within %s", repairValidationDeltaBindTimeout)
+	}
+	return false, nil
+}
+
 func (r *TaskReconciler) retireRepositoryMonitorRepairValidationIdentity(ctx context.Context, task *corev1alpha1.Task) error {
 	if r.ACPArtifactRetirer == nil || task == nil || task.UID == "" || !isRepositoryMonitorRepairValidationTask(task) {
 		return nil
@@ -70,11 +124,6 @@ func (r *TaskReconciler) retireRepositoryMonitorRepairValidationIdentity(ctx con
 	return nil
 }
 
-// verifyRepositoryMonitorRepairValidationTask proves a repair validation Task
-// still matches the binding persisted before the controller created it: the
-// exact repair Task incarnation, RepositoryMonitor, image, head, command, and
-// patch digest. The live monitor must still require the bound image and
-// command, so a changed check is never released under the old one.
 func (r *TaskReconciler) verifyRepositoryMonitorRepairValidationTask(ctx context.Context, task *corev1alpha1.Task, binding *tools.RepositoryValidationCommandBinding) error {
 	if binding == nil || binding.Kind != tools.RepositoryValidationKindRepair || !isRepositoryMonitorRepairValidationTask(task) {
 		return repositoryMonitorValidationConfinementErrorf("repair validation provenance kind does not match the Task")
@@ -123,6 +172,9 @@ func (r *TaskReconciler) verifyRepositoryMonitorRepairValidationTask(ctx context
 	}
 	if !tools.RepositoryRepairValidationTaskMatches(task, input) {
 		return repositoryMonitorValidationConfinementErrorf("repair validation Task no longer matches immutable provenance")
+	}
+	if _, err := repairValidationDeltaBound(task); err != nil {
+		return err
 	}
 	return nil
 }

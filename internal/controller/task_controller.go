@@ -1801,6 +1801,17 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 	if !gateReady {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
+	deltaReady, err := repairValidationDeltaReadyForJob(latest, time.Now())
+	if err != nil {
+		log.Error(err, "failed to verify repair validation delta binding")
+		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			return r.failTask(ctx, task, err.Error())
+		}
+		return ctrl.Result{}, err
+	}
+	if !deltaReady {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
 	jobTask := task
 	if validationTask || latest.Spec.Type == corev1alpha1.TaskTypeAI {
 		jobTask = latest

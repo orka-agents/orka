@@ -118,11 +118,10 @@ const (
 const AnnotationRepositoryValidationCommandDigest = "orka.ai/repository-validation-command-digest"
 
 const (
-	AnnotationRepositoryValidationKind             = "orka.ai/repository-validation-kind"
-	AnnotationRepositoryValidationPatchDigest      = "orka.ai/repository-validation-patch-digest"
-	AnnotationRepositoryValidationDenyControlPaths = "orka.ai/repository-validation-deny-control-paths"
-	AnnotationRepairValidationAttempt              = "orka.ai/repair-validation-attempt"
-	AnnotationRepairValidationOriginalTask         = "orka.ai/repair-validation-original-task"
+	AnnotationRepositoryValidationKind        = "orka.ai/repository-validation-kind"
+	AnnotationRepositoryValidationPatchDigest = "orka.ai/repository-validation-patch-digest"
+	AnnotationRepairValidationAttempt         = "orka.ai/repair-validation-attempt"
+	AnnotationRepairValidationOriginalTask    = "orka.ai/repair-validation-original-task"
 )
 
 const (

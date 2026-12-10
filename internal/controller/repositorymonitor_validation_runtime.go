@@ -704,7 +704,7 @@ func repositoryMonitorValidationMetadataContains(actual, expected map[string]str
 	return true
 }
 
-func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandMaterializer, repairPatch bool) (bool, error) {
+func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandMaterializer, requireDelta bool) (bool, error) {
 	if pod == nil {
 		return false, nil
 	}
@@ -712,7 +712,6 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 	foundCommand := false
 	foundDelta := false
 	foundProbe := false
-	foundPatch := false
 	for i := range pod.Spec.InitContainers {
 		switch pod.Spec.InitContainers[i].Name {
 		case workspacePreparationInitContainerName:
@@ -723,15 +722,13 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 			foundDelta = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			foundProbe = true
-		case repositoryMonitorRepairValidationPatchContainer:
-			foundPatch = true
 		}
 	}
-	if repairPatch != foundPatch {
-		if repairPatch {
-			return false, repositoryMonitorValidationConfinementErrorf("repair validation Pod is missing the patch init container")
-		}
-		return false, repositoryMonitorValidationConfinementErrorf("review validation Pod has an unexpected patch init container")
+	if requireDelta && !foundDelta {
+		return false, repositoryMonitorValidationConfinementErrorf("repair validation Pod is missing the workspace delta init container")
+	}
+	if requireCommandMaterializer && !requireDelta && foundDelta {
+		return false, repositoryMonitorValidationConfinementErrorf("review validation Pod has an unexpected workspace delta init container")
 	}
 	if !foundWorkspace {
 		return false, repositoryMonitorValidationConfinementErrorf("validation Pod is missing the workspace preparation init container")
@@ -747,7 +744,6 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 	commandMaterialized := !requireCommandMaterializer
 	deltaApplied := !foundDelta
 	networkBaselineEstablished := false
-	patchApplied := !repairPatch
 	for i := range pod.Status.InitContainerStatuses {
 		status := &pod.Status.InitContainerStatuses[i]
 		if status.State.Terminated == nil || status.State.Terminated.ExitCode != 0 {
@@ -762,9 +758,7 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 			deltaApplied = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			networkBaselineEstablished = true
-		case repositoryMonitorRepairValidationPatchContainer:
-			patchApplied = true
 		}
 	}
-	return workspacePrepared && commandMaterialized && deltaApplied && networkBaselineEstablished && patchApplied, nil
+	return workspacePrepared && commandMaterialized && deltaApplied && networkBaselineEstablished, nil
 }

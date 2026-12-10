@@ -8,7 +8,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -39,6 +38,8 @@ const (
 )
 
 var repairValidationTestDigest = "sha256:" + strings.Repeat("b", 64)
+
+const repairValidationTestDeltaSize int64 = 512
 
 func repairValidationTestMonitor() *corev1alpha1.RepositoryMonitor {
 	monitor := repositoryMonitorReviewIngestTestMonitor("repair-gate")
@@ -137,7 +138,6 @@ func TestRepairValidationTaskIsAnExactReadOnlyCheckoutOfTheRepairHead(t *testing
 		t.Fatalf("validation workspace = %#v, want read-only exact head with only the read credential", workspace)
 	}
 	if task.Annotations[labels.AnnotationRepositoryValidationPatchDigest] != repairValidationTestDigest ||
-		task.Annotations[labels.AnnotationRepositoryValidationDenyControlPaths] != booleanTrueValue ||
 		task.Annotations[labels.AnnotationRepositoryValidationCommandDigest] != tools.RepositoryValidationCommandDigest(repairGateTestCommand) {
 		t.Fatalf("validation annotations = %#v", task.Annotations)
 	}
@@ -151,58 +151,93 @@ func TestRepairValidationTaskIsAnExactReadOnlyCheckoutOfTheRepairHead(t *testing
 	}
 }
 
-func TestRepairValidationJobAppliesPatchAfterCheckoutAndBeforeNetworkGate(t *testing.T) {
+func bindRepairValidationTestDelta(t *testing.T, task *corev1alpha1.Task) {
+	t.Helper()
+	annotations, err := repairValidationDeltaAnnotations(task, repairValidationTestDeltaSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range annotations {
+		task.Annotations[key] = value
+	}
+}
+
+func repairValidationTestContainerEnv(container *corev1.Container, name string) string {
+	for _, env := range container.Env {
+		if env.Name == name {
+			return env.Value
+		}
+	}
+	return ""
+}
+
+func TestRepairValidationJobAppliesDeltaThroughTheSharedInitContainer(t *testing.T) {
 	f := newRepairValidationFixture(t)
 	builder := setupJobBuilder()
 	builder.ControllerURL = "http://orka-api.orka-system.svc:8080"
+	if _, err := builder.BuildWithOptions(context.Background(), f.validation, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true}); err == nil {
+		t.Fatal("repair validation Job without its bound workspace delta must fail")
+	}
+	bindRepairValidationTestDelta(t, f.validation)
 	job, err := builder.BuildWithOptions(context.Background(), f.validation, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true})
 	if err != nil {
 		t.Fatalf("BuildWithOptions() error = %v", err)
 	}
 	names := make([]string, 0, len(job.Spec.Template.Spec.InitContainers))
-	var patch *corev1.Container
+	var delta *corev1.Container
 	for i := range job.Spec.Template.Spec.InitContainers {
 		container := &job.Spec.Template.Spec.InitContainers[i]
 		names = append(names, container.Name)
-		if container.Name == repositoryMonitorRepairValidationPatchContainer {
-			patch = container
+		if container.Name == repositoryMonitorValidationDeltaApplyContainer {
+			delta = container
 		}
 	}
 	want := []string{
-		workspacePreparationInitContainerName, repositoryMonitorRepairValidationPatchContainer,
-		repositoryMonitorValidationCommandContainer, repositoryMonitorValidationNetworkProbeContainer,
+		workspacePreparationInitContainerName, repositoryMonitorValidationCommandContainer,
+		repositoryMonitorValidationDeltaApplyContainer, repositoryMonitorValidationNetworkProbeContainer,
 		repositoryMonitorValidationNetworkGateContainer,
 	}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("init containers = %v, want %v", names, want)
 	}
-	wantArgs := []string{
-		repositoryMonitorRepairValidationPatchWorkerMode, builder.ControllerURL,
-		repositoryMonitorRepairValidationPatchMount + "/" + tools.RepositoryRepairValidationCapabilitySecretKey,
-		workspaceRootPath, repairValidationTestDigest, ".", booleanTrueValue,
+	expectedRequestDigest, err := artifactcap.RequestDigest(repairValidationDeltaRequest(f.validation, repairValidationTestDeltaSize))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Join(patch.Args, " ") != strings.Join(wantArgs, " ") {
-		t.Fatalf("patch args = %v, want %v", patch.Args, wantArgs)
+	for name, value := range map[string]string{
+		"ORKA_DELTA_ARTIFACT_API_URL": builder.ControllerURL,
+		"ORKA_DELTA_OBJECT_DIGEST":    repairValidationTestDigest,
+		"ORKA_DELTA_CONTENT_LENGTH":   "512",
+		"ORKA_DELTA_REQUEST_DIGEST":   expectedRequestDigest,
+		"ORKA_DELTA_RELATIVE_ROOT":    "",
+		"ORKA_DELTA_CAPABILITY_FILE":  repositoryMonitorValidationDeltaCapabilityMount + "/" + repositoryMonitorValidationDeltaCapabilityKey,
+	} {
+		if got := repairValidationTestContainerEnv(delta, name); got != value {
+			t.Fatalf("delta container %s = %q, want %q", name, got, value)
+		}
 	}
-	if len(patch.Env) != 0 {
-		t.Fatalf("patch container env = %#v, want none (no credentials)", patch.Env)
+	for _, volume := range job.Spec.Template.Spec.Volumes {
+		if volume.Name == repositoryMonitorValidationDeltaCapabilityVolume &&
+			(volume.Secret == nil || volume.Secret.SecretName != tools.RepositoryRepairValidationCapabilitySecretName(f.validation.Name)) {
+			t.Fatalf("delta capability volume = %#v, want the validation Task's capability Secret", volume)
+		}
 	}
-	for _, mount := range patch.VolumeMounts {
+	for _, mount := range delta.VolumeMounts {
 		if mount.Name == "git-read-credentials" {
-			t.Fatal("patch container must not mount the repository read credential")
+			t.Fatal("delta container must not mount the repository read credential")
 		}
 	}
 	for _, mount := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
-		if mount.Name == repositoryMonitorRepairValidationPatchVolume {
+		if mount.Name == repositoryMonitorValidationDeltaCapabilityVolume {
 			t.Fatal("validation command container must not see the patch capability")
 		}
 		if mount.Name == taskWorkspaceVolume && !mount.ReadOnly {
 			t.Fatal("validation command must see the patched checkout read-only")
 		}
 	}
-	if patch.SecurityContext == nil || patch.SecurityContext.RunAsUser == nil ||
-		*patch.SecurityContext.RunAsUser != *job.Spec.Template.Spec.SecurityContext.RunAsUser {
-		t.Fatal("patch container must run as the validation Task's isolated UID")
+	if delta.SecurityContext == nil || delta.SecurityContext.RunAsUser == nil ||
+		*delta.SecurityContext.RunAsUser != *job.Spec.Template.Spec.SecurityContext.RunAsUser {
+		t.Fatal("delta container must run as the validation Task's isolated UID")
 	}
 
 	builder.ControllerURL = ""
@@ -211,8 +246,45 @@ func TestRepairValidationJobAppliesPatchAfterCheckoutAndBeforeNetworkGate(t *tes
 	}
 }
 
+func TestRepairValidationDeltaBindingGatesTheJob(t *testing.T) {
+	f := newRepairValidationFixture(t)
+	created := time.Now()
+	f.validation.CreationTimestamp = metav1.NewTime(created)
+	if ready, err := repairValidationDeltaReadyForJob(f.validation, created.Add(time.Second)); ready || err != nil {
+		t.Fatalf("unbound repair validation = (%v, %v), want wait", ready, err)
+	}
+	if _, err := repairValidationDeltaReadyForJob(f.validation, created.Add(repairValidationDeltaBindTimeout+time.Second)); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		t.Fatalf("repair validation never bound = %v, want confinement failure", err)
+	}
+	bindRepairValidationTestDelta(t, f.validation)
+	if ready, err := repairValidationDeltaReadyForJob(f.validation, created.Add(time.Hour)); !ready || err != nil {
+		t.Fatalf("bound repair validation = (%v, %v), want ready", ready, err)
+	}
+	for _, key := range repairValidationDeltaAnnotationKeys {
+		tampered := f.validation.DeepCopy()
+		tampered.Annotations[key] += "x"
+		if _, err := repairValidationDeltaReadyForJob(tampered, created); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			t.Fatalf("tampered %s = %v, want confinement failure", key, err)
+		}
+	}
+	replaced := f.validation.DeepCopy()
+	replaced.UID = "replacement-validation-uid"
+	if _, err := repairValidationDeltaReadyForJob(replaced, created); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		t.Fatalf("binding carried to a replacement Task = %v, want confinement failure", err)
+	}
+	review := f.validation.DeepCopy()
+	delete(review.Annotations, labels.AnnotationRepositoryValidationKind)
+	for _, key := range repairValidationDeltaAnnotationKeys {
+		delete(review.Annotations, key)
+	}
+	if ready, err := repairValidationDeltaReadyForJob(review, created.Add(time.Hour)); !ready || err != nil {
+		t.Fatalf("review validation = (%v, %v), want unaffected", ready, err)
+	}
+}
+
 func TestRepairValidationJobSurvivesAPIDefaultingComparison(t *testing.T) {
 	f := newRepairValidationFixture(t)
+	bindRepairValidationTestDelta(t, f.validation)
 	scheme := repositoryMonitorValidationRuntimeScheme(t)
 	builder := setupJobBuilder()
 	builder.ControllerURL = "http://orka-api.orka-system.svc:8080"
@@ -237,8 +309,14 @@ func TestRepairValidationJobSurvivesAPIDefaultingComparison(t *testing.T) {
 	}
 	mutated := actual.DeepCopy()
 	for i := range mutated.Spec.Template.Spec.InitContainers {
-		if mutated.Spec.Template.Spec.InitContainers[i].Name == repositoryMonitorRepairValidationPatchContainer {
-			mutated.Spec.Template.Spec.InitContainers[i].Args[4] = "sha256:" + strings.Repeat("d", 64)
+		container := &mutated.Spec.Template.Spec.InitContainers[i]
+		if container.Name != repositoryMonitorValidationDeltaApplyContainer {
+			continue
+		}
+		for j := range container.Env {
+			if container.Env[j].Name == "ORKA_DELTA_OBJECT_DIGEST" {
+				container.Env[j].Value = "sha256:" + strings.Repeat("d", 64)
+			}
 		}
 	}
 	if err := validateRepositoryMonitorValidationJobAgainstExpected(f.validation, mutated, expected); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
@@ -249,6 +327,7 @@ func TestRepairValidationJobSurvivesAPIDefaultingComparison(t *testing.T) {
 func TestRepairValidationConfinementRequiresAppliedPatchBeforeNetworkPolicy(t *testing.T) {
 	ctx := context.Background()
 	f := newRepairValidationFixture(t)
+	bindRepairValidationTestDelta(t, f.validation)
 	bindingStore := setupControllerSQLiteStore(t)
 	binding, err := tools.RepositoryRepairValidationBindingEvent(f.input, f.validation)
 	if err != nil {
@@ -292,7 +371,7 @@ func TestRepairValidationConfinementRequiresAppliedPatchBeforeNetworkPolicy(t *t
 	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(f.validation), policy); !apierrors.IsNotFound(err) {
 		t.Fatalf("NetworkPolicy before the patch was applied: err = %v, want not found", err)
 	}
-	pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{Name: repositoryMonitorRepairValidationPatchContainer, State: done})
+	pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, corev1.ContainerStatus{Name: repositoryMonitorValidationDeltaApplyContainer, State: done})
 	if err := k8sClient.Status().Update(ctx, pod); err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +398,13 @@ func TestRepairValidationProvenanceFailsClosed(t *testing.T) {
 		},
 		"command secret tampered": func(f *repairValidationFixture) {
 			f.command.Data[tools.RepositoryValidationCommandSecretKey] = []byte("true")
+		},
+		"delta binding tampered": func(f *repairValidationFixture) {
+			annotations, _ := repairValidationDeltaAnnotations(f.validation, repairValidationTestDeltaSize)
+			for key, value := range annotations {
+				f.validation.Annotations[key] = value
+			}
+			f.validation.Annotations[labels.AnnotationValidationDeltaRequestDigest] = "sha256:" + strings.Repeat("0", 64)
 		},
 		"workspace widened": func(f *repairValidationFixture) {
 			f.validation.Spec.Workspace.PublicationCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: "write-token"}
@@ -433,7 +519,8 @@ func (h *repairValidationGateHarness) completeValidation(t *testing.T, phase cor
 			task := &corev1alpha1.Task{}
 			if err := h.client.Get(context.Background(), key, task); err == nil {
 				secret := &corev1.Secret{}
-				if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: key.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(key.Name)}, secret); err != nil {
+				if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: key.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(key.Name)}, secret); err != nil ||
+					task.Annotations[labels.AnnotationValidationDeltaRequestDigest] == "" {
 					time.Sleep(5 * time.Millisecond)
 					continue
 				}
@@ -442,8 +529,9 @@ func (h *repairValidationGateHarness) completeValidation(t *testing.T, phase cor
 				if commandRan {
 					task.Status.ExecutionOutcome = &corev1alpha1.TaskWorkloadExecutionOutcome{Phase: corev1alpha1.TaskPhaseFailed}
 				}
-				_ = h.client.Status().Update(context.Background(), task)
-				return
+				if err := h.client.Status().Update(context.Background(), task); err == nil {
+					return
+				}
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -478,18 +566,23 @@ func TestRepairValidationGatePublishesOnlyARecordedPassForTheExactPatch(t *testi
 	if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: h.f.validation.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(h.f.validation.Name)}, secret); err != nil {
 		t.Fatal(err)
 	}
-	var document tools.RepositoryRepairValidationCapability
-	if err := json.Unmarshal(secret.Data[tools.RepositoryRepairValidationCapabilitySecretKey], &document); err != nil {
-		t.Fatal(err)
-	}
+	capability := string(secret.Data[repositoryMonitorValidationDeltaCapabilityKey])
 	validation := &corev1alpha1.Task{}
 	if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: h.f.validation.Namespace, Name: h.f.validation.Name}, validation); err != nil {
 		t.Fatal(err)
 	}
-	if document.Request.Operation != string(artifactcap.OperationDownload) || document.Request.ObjectDigest != repairValidationTestDigest ||
-		document.Request.TaskID != string(validation.UID) || len(h.reserved) == 0 {
-		t.Fatalf("capability request = %#v, reserved = %d; want a reserved download bound to the digest and validation Task UID", document.Request, len(h.reserved))
+	if len(secret.Data) != 1 || capability == "" || !metav1.IsControlledBy(secret, validation) {
+		t.Fatalf("capability Secret = %#v, want one capability owned by the validation Task", secret)
 	}
+	if bound, err := repairValidationDeltaBound(validation); !bound || err != nil {
+		t.Fatalf("validation Task delta binding = (%v, %v), want bound", bound, err)
+	}
+	requestDigest := validation.Annotations[labels.AnnotationValidationDeltaRequestDigest]
+	if len(h.reserved) == 0 || h.reserved[0] != repairValidationDeltaRequest(validation, repairValidationTestDeltaSize) ||
+		h.reserved[0].Identity.TaskID != string(validation.UID) {
+		t.Fatalf("reserved = %#v; want a download bound to the digest and validation Task UID", h.reserved)
+	}
+	document := struct{ Capability, RequestDigest string }{capability, requestDigest}
 	claims, err := artifactcap.Verify(h.dispatcher.ArtifactCapabilitySecret, document.Capability, artifactcap.PresentedRequest{
 		Method: "GET", Path: mustArtifactObjectPath(t, repairValidationTestDigest), ObjectDigest: repairValidationTestDigest,
 		ContentLength: 512, MediaType: artifactcap.MediaTypeWorkspaceDelta, RequestDigest: document.RequestDigest,

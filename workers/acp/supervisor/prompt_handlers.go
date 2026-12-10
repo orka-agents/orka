@@ -1649,7 +1649,10 @@ func workspaceDeltaRepositoryControlPathForWorkspace(workspaceRelativeRoot, chan
 }
 
 func workspaceDeltaRepositoryControlPath(changedPath string) bool {
-	return workspacedelta.RepositoryControlPath(changedPath)
+	lower := strings.ToLower(strings.TrimPrefix(changedPath, "./"))
+	return strings.HasPrefix(lower, ".github/workflows/") ||
+		strings.HasPrefix(lower, "config/rbac/") ||
+		(strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret"))
 }
 
 func buildWorkspaceDeltaContext(

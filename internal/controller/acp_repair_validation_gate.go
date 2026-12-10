@@ -8,7 +8,7 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -45,6 +45,8 @@ const (
 // repairValidationCancelled marks a gate interrupted by Task cancellation;
 // it is never recorded as a validation result.
 const repairValidationCancelled tools.RepositoryRepairValidationStatus = "cancelled"
+
+var errRepairValidationDeltaConflict = errors.New("repair validation delta binding conflict")
 
 // repairValidationGateOutcome is the pre-publication verdict for one patch.
 type repairValidationGateOutcome struct {
@@ -270,6 +272,7 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 	}
 
 	var lastIssued time.Time
+	bound := false
 	capabilityDone := false
 	for {
 		current := &corev1alpha1.Task{}
@@ -284,14 +287,24 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 			if current.Status.Phase.IsTerminal() {
 				return record(current, classifyRepairValidationTask(current, command), binding, input)
 			}
-			if !capabilityDone {
-				capabilityDone = d.repairValidationPatchDownloadStarted(runCtx, current)
-			}
-			if !capabilityDone && (lastIssued.IsZero() || time.Since(lastIssued) >= repairValidationCapabilityRefresh) {
-				if err := d.issueRepairValidationCapability(runCtx, current, delta.Artifact); err != nil {
-					logf.FromContext(ctx).Error(err, "issue repair validation patch capability", "namespace", current.Namespace, "task", current.Name)
+			if !bound {
+				if err := d.bindRepairValidationDelta(runCtx, current, delta.Artifact); err != nil {
+					if errors.Is(err, errRepairValidationDeltaConflict) {
+						return record(current, repairValidationUnavailable("The repair validation Task is bound to a different patch."), binding, input)
+					}
+					logf.FromContext(ctx).Error(err, "bind repair validation patch", "namespace", current.Namespace, "task", current.Name)
 				} else {
+					bound = true
 					lastIssued = time.Now()
+				}
+			} else if !capabilityDone {
+				capabilityDone = d.repairValidationPatchDownloadStarted(runCtx, current)
+				if !capabilityDone && time.Since(lastIssued) >= repairValidationCapabilityRefresh {
+					if err := d.refreshRepairValidationCapability(runCtx, current, delta.Artifact); err != nil {
+						logf.FromContext(ctx).Error(err, "refresh repair validation patch capability", "namespace", current.Namespace, "task", current.Name)
+					} else {
+						lastIssued = time.Now()
+					}
 				}
 			}
 		}
@@ -310,9 +323,6 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 	}
 }
 
-// repairValidationPatchDownloadStarted reports whether the validation Pod's
-// patch container has already started or finished, after which no further
-// capability needs to be issued.
 func (d *ACPDispatcher) repairValidationPatchDownloadStarted(ctx context.Context, validationTask *corev1alpha1.Task) bool {
 	var pods corev1.PodList
 	if err := uncachedReader(d.APIReader, d.Client).List(ctx, &pods, client.InNamespace(validationTask.Namespace),
@@ -321,7 +331,7 @@ func (d *ACPDispatcher) repairValidationPatchDownloadStarted(ctx context.Context
 	}
 	for i := range pods.Items {
 		for _, status := range pods.Items[i].Status.InitContainerStatuses {
-			if status.Name == repositoryMonitorRepairValidationPatchContainer && status.State.Terminated != nil {
+			if status.Name == repositoryMonitorValidationDeltaApplyContainer && status.State.Terminated != nil {
 				return true
 			}
 		}
@@ -329,19 +339,44 @@ func (d *ACPDispatcher) repairValidationPatchDownloadStarted(ctx context.Context
 	return false
 }
 
-// issueRepairValidationCapability stores a fresh capability for the one bound
-// patch download. The request (digest, Task UID, operation ID) never changes,
-// so the artifact ledger still admits a single download however many tokens
-// are issued.
-func (d *ACPDispatcher) issueRepairValidationCapability(ctx context.Context, validationTask *corev1alpha1.Task, artifact *harnessv2.ArtifactReference) error {
-	request := artifactcap.OperationRequest{
-		Operation:     artifactcap.OperationDownload,
-		ObjectDigest:  artifact.Digest,
-		Identity:      artifactcap.Identity{Namespace: validationTask.Namespace, TaskID: string(validationTask.UID)},
-		ContentLength: artifact.SizeBytes,
-		MediaType:     artifact.MediaType,
-		OperationID:   "repair-validation-patch-" + string(validationTask.UID),
+func (d *ACPDispatcher) bindRepairValidationDelta(ctx context.Context, validationTask *corev1alpha1.Task, artifact *harnessv2.ArtifactReference) error {
+	if artifact == nil || artifact.Digest != validationTask.Annotations[labels.AnnotationRepositoryValidationPatchDigest] {
+		return errRepairValidationDeltaConflict
 	}
+	expected, err := repairValidationDeltaAnnotations(validationTask, artifact.SizeBytes)
+	if err != nil {
+		return err
+	}
+	if err := d.refreshRepairValidationCapability(ctx, validationTask, artifact); err != nil {
+		return err
+	}
+	present := false
+	for _, key := range repairValidationDeltaAnnotationKeys {
+		if value, ok := validationTask.Annotations[key]; ok {
+			present = true
+			if value != expected[key] {
+				return errRepairValidationDeltaConflict
+			}
+		}
+	}
+	if present {
+		if bound, err := repairValidationDeltaBound(validationTask); err != nil || !bound {
+			return errRepairValidationDeltaConflict
+		}
+		return nil
+	}
+	patched := validationTask.DeepCopy()
+	for key, value := range expected {
+		patched.Annotations[key] = value
+	}
+	if err := d.Client.Patch(ctx, patched, client.MergeFromWithOptions(validationTask, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("bind repair validation patch annotations: %w", err)
+	}
+	return nil
+}
+
+func (d *ACPDispatcher) refreshRepairValidationCapability(ctx context.Context, validationTask *corev1alpha1.Task, artifact *harnessv2.ArtifactReference) error {
+	request := repairValidationDeltaRequest(validationTask, artifact.SizeBytes)
 	issuedAt := time.Now().UTC()
 	authorization, err := artifactcap.Issue(d.ArtifactCapabilitySecret, request, issuedAt, artifactcap.MaxCapabilityTTL)
 	if err != nil {
@@ -350,18 +385,42 @@ func (d *ACPDispatcher) issueRepairValidationCapability(ctx context.Context, val
 	if err := d.ArtifactReservations.Reserve(ctx, request, issuedAt.Add(artifactcap.MaxCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
 		return fmt.Errorf("reserve repair patch download: %w", err)
 	}
-	document, err := json.Marshal(tools.RepositoryRepairValidationCapability{
-		Capability: authorization.Capability, RequestDigest: authorization.RequestDigest,
-		Request: tools.RepositoryRepairPatchRequest{
-			Operation: string(request.Operation), ObjectDigest: request.ObjectDigest,
-			Namespace: request.Identity.Namespace, TaskID: request.Identity.TaskID,
-			ContentLength: request.ContentLength, MediaType: request.MediaType, OperationID: request.OperationID,
+	return d.ensureRepairValidationCapabilitySecret(ctx, validationTask, authorization.Capability)
+}
+
+func repairValidationCapabilitySecret(validationTask *corev1alpha1.Task, capability string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            tools.RepositoryRepairValidationCapabilitySecretName(validationTask.Name),
+			Namespace:       validationTask.Namespace,
+			Labels:          repositoryMonitorValidationResourceLabels(validationTask),
+			OwnerReferences: []metav1.OwnerReference{repositoryMonitorValidationOwnerReference(validationTask)},
 		},
-	})
-	if err != nil {
-		return err
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{repositoryMonitorValidationDeltaCapabilityKey: []byte(capability)},
 	}
-	return tools.EnsureRepositoryRepairValidationCapabilitySecret(ctx, d.Client, validationTask, document)
+}
+
+func (d *ACPDispatcher) ensureRepairValidationCapabilitySecret(ctx context.Context, validationTask *corev1alpha1.Task, capability string) error {
+	expected := repairValidationCapabilitySecret(validationTask, capability)
+	if err := d.Client.Create(ctx, expected); err == nil {
+		return nil
+	} else if !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create repair validation capability Secret: %w", err)
+	}
+	existing := &corev1.Secret{}
+	if err := d.Client.Get(ctx, client.ObjectKeyFromObject(expected), existing); err != nil {
+		return fmt.Errorf("load repair validation capability Secret: %w", err)
+	}
+	if !metav1.IsControlledBy(existing, validationTask) || existing.Type != corev1.SecretTypeOpaque ||
+		!repositoryMonitorValidationMetadataContains(existing.Labels, expected.Labels) {
+		return errRepairValidationDeltaConflict
+	}
+	existing.Data = expected.Data
+	if err := d.Client.Update(ctx, existing); err != nil {
+		return fmt.Errorf("refresh repair validation capability Secret: %w", err)
+	}
+	return nil
 }
 
 // classifyRepairValidationTask maps a terminal validation Task to a verdict

@@ -62,9 +62,6 @@ func run() (err error) {
 	if len(os.Args) > 1 && os.Args[1] == "--prepare-workspace-only" {
 		return prepareWorkspace(ctx)
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--apply-repository-repair-patch" {
-		return applyRepositoryRepairPatch(ctx, os.Args[2:])
-	}
 	if len(os.Args) > 1 && os.Args[1] == "--apply-workspace-delta" {
 		return applyWorkspaceDeltaInit(ctx, os.Args[2:])
 	}

@@ -12,15 +12,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -36,16 +33,19 @@ const (
 	// validation bindings carry no kind.
 	RepositoryValidationKindRepair = "repair"
 
-	// RepositoryRepairValidationCapabilitySecretKey is the only data key in the
-	// controller-owned Secret that carries the single-use patch download
-	// capability to the validation Pod.
-	RepositoryRepairValidationCapabilitySecretKey = "capability.json"
-
 	repositoryRepairValidationCapabilitySecretSuffix = "-patch"
 	repositoryValidationShell                        = "/bin/sh"
 	repositoryRepairValidationResultEventType        = "repair_validation_result"
 	repositoryRepairValidationResultSummary          = "Repository repair validation result"
 )
+
+var repositoryRepairValidationDeltaAnnotationKeys = []string{
+	labels.AnnotationValidationDeltaDigest,
+	labels.AnnotationValidationDeltaSize,
+	labels.AnnotationValidationDeltaRelativeRoot,
+	labels.AnnotationValidationDeltaRequestDigest,
+	labels.AnnotationValidationDeltaCapabilitySecret,
+}
 
 // RepositoryRepairValidationStatus is the recorded outcome for one exact
 // repair patch digest.
@@ -173,9 +173,6 @@ func BuildRepositoryRepairValidationTask(in RepositoryRepairValidationInput) (*c
 		labels.AnnotationRepositoryValidationPatchDigest:   in.DeltaDigest,
 		labels.AnnotationWorkspaceInitContainer:            trueStr,
 	}
-	if source.DenyRepositoryControlPaths {
-		annotations[labels.AnnotationRepositoryValidationDenyControlPaths] = trueStr
-	}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      RepositoryRepairValidationTaskName(repair, in.DeltaDigest),
@@ -222,7 +219,11 @@ func RepositoryRepairValidationTaskMatches(existing *corev1alpha1.Task, in Repos
 	if err != nil || existing == nil {
 		return false
 	}
-	return repositoryValidationTaskMatches(existing, expected)
+	unbound := existing.DeepCopy()
+	for _, key := range repositoryRepairValidationDeltaAnnotationKeys {
+		delete(unbound.Annotations, key)
+	}
+	return repositoryValidationTaskMatches(unbound, expected)
 }
 
 // BuildRepositoryRepairValidationCommandSecret renders the immutable command
@@ -307,52 +308,6 @@ func (b *RepositoryValidationCommandBinding) MatchesRepair(repairTask *corev1alp
 		b.ItemKind == strings.TrimSpace(repairTask.Annotations[labels.AnnotationMonitorItemKind]) &&
 		b.ItemNumber == itemNumber && b.Image == strings.TrimSpace(image) &&
 		b.HeadSHA == strings.TrimSpace(repairTask.Spec.Workspace.ExpectedRemoteSHA)
-}
-
-// RepositoryRepairValidationCapability is the document stored in the patch
-// capability Secret. It carries no repository data and no credentials beyond
-// one single-use, download-only artifact capability.
-type RepositoryRepairValidationCapability struct {
-	Capability    string                       `json:"capability"`
-	RequestDigest string                       `json:"requestDigest"`
-	Request       RepositoryRepairPatchRequest `json:"request"`
-}
-
-// RepositoryRepairPatchRequest mirrors the bound artifact download request.
-type RepositoryRepairPatchRequest struct {
-	Operation     string `json:"operation"`
-	ObjectDigest  string `json:"objectDigest"`
-	Namespace     string `json:"namespace"`
-	TaskID        string `json:"taskID"`
-	ContentLength int64  `json:"contentLength"`
-	MediaType     string `json:"mediaType"`
-	OperationID   string `json:"operationID"`
-}
-
-// BuildRepositoryRepairValidationCapabilitySecret renders the mutable Secret
-// that carries the current capability to the validation Pod. The controller
-// re-issues the same bound request while the download has not started, so
-// the ledger still permits only one download.
-func BuildRepositoryRepairValidationCapabilitySecret(validationTask *corev1.ObjectReference, document []byte) *corev1.Secret {
-	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      RepositoryRepairValidationCapabilitySecretName(validationTask.Name),
-			Namespace: validationTask.Namespace,
-			Labels: map[string]string{
-				labels.LabelManaged:   trueStr,
-				labels.LabelCreatedBy: repositoryValidationCreatedBy,
-				labels.LabelPurpose:   repositoryValidationPurpose,
-				labels.LabelTask:      labels.SelectorValue(validationTask.Name),
-			},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: corev1alpha1.GroupVersion.String(), Kind: taskKindString,
-				Name: validationTask.Name, UID: validationTask.UID,
-				Controller: new(true), BlockOwnerDeletion: new(true),
-			}},
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{RepositoryRepairValidationCapabilitySecretKey: document},
-	}
 }
 
 // RepositoryRepairValidationResult is the durable result recorded against
@@ -452,55 +407,4 @@ func FindRepositoryRepairValidationResult(ctx context.Context, bindingStore Repo
 		}
 		filter.Cursor = cursor
 	}
-}
-
-// ValidateRepositoryRepairValidationCapabilitySecret verifies the patch
-// capability Secret belongs to the exact validation Task.
-func ValidateRepositoryRepairValidationCapabilitySecret(validationTask *corev1alpha1.Task, secret *corev1.Secret) error {
-	if validationTask == nil || secret == nil {
-		return errRepositoryValidationBindingConflict
-	}
-	owner := metav1.GetControllerOf(secret)
-	if secret.Namespace != validationTask.Namespace ||
-		secret.Name != RepositoryRepairValidationCapabilitySecretName(validationTask.Name) ||
-		secret.Type != corev1.SecretTypeOpaque || owner == nil ||
-		owner.APIVersion != corev1alpha1.GroupVersion.String() || owner.Kind != taskKindString ||
-		owner.Name != validationTask.Name || owner.UID != validationTask.UID ||
-		len(secret.Data) != 1 || len(secret.Data[RepositoryRepairValidationCapabilitySecretKey]) == 0 ||
-		secret.Labels[labels.LabelPurpose] != repositoryValidationPurpose ||
-		secret.Labels[labels.LabelTask] != labels.SelectorValue(validationTask.Name) {
-		return errRepositoryValidationBindingConflict
-	}
-	return nil
-}
-
-// EnsureRepositoryRepairValidationCapabilitySecret creates the capability
-// Secret or replaces its document after verifying ownership.
-func EnsureRepositoryRepairValidationCapabilitySecret(ctx context.Context, k8sClient client.Client, validationTask *corev1alpha1.Task, document []byte) error {
-	if k8sClient == nil || validationTask == nil || validationTask.UID == "" {
-		return fmt.Errorf("repair validation capability client is unavailable")
-	}
-	expected := BuildRepositoryRepairValidationCapabilitySecret(&corev1.ObjectReference{
-		Namespace: validationTask.Namespace, Name: validationTask.Name, UID: validationTask.UID,
-	}, document)
-	if err := k8sClient.Create(ctx, expected); err == nil {
-		return nil
-	} else if !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create repair validation capability Secret: %w", err)
-	}
-	existing := &corev1.Secret{}
-	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: expected.Namespace, Name: expected.Name}, existing); err != nil {
-		return fmt.Errorf("load repair validation capability Secret: %w", err)
-	}
-	if err := ValidateRepositoryRepairValidationCapabilitySecret(validationTask, existing); err != nil {
-		return err
-	}
-	if reflect.DeepEqual(existing.Data, expected.Data) {
-		return nil
-	}
-	existing.Data = expected.Data
-	if err := k8sClient.Update(ctx, existing); err != nil {
-		return fmt.Errorf("refresh repair validation capability Secret: %w", err)
-	}
-	return nil
 }
