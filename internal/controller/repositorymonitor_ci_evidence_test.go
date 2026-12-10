@@ -649,31 +649,39 @@ func TestRepositoryMonitorEvidenceWithholdsPEMBlocks(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
-	t.Parallel()
-	shapes := func(size int) map[string]string {
-		return map[string]string{
-			"tiny lines":       strings.Repeat("a\n", size/2),
-			"long lines":       strings.Repeat(strings.Repeat("abc ", min(size/8, 1000))+"x\n", max(size/min(size/2, 4002), 1)),
-			"header lines":     strings.Repeat("Authorization: Bearer token is password: api_key = x\n", size/53),
-			"pem marker lines": strings.Repeat("-----"+"BEGIN KEY x\n-----"+"END KEY x\n", size/22),
-		}
+	const smallSize = 64 << 10
+	measure := func(input string) time.Duration {
+		start := time.Now()
+		_, _ = repositoryMonitorEvidenceSanitizedLines(input, len(input))
+		return time.Since(start)
 	}
 	for _, tc := range []struct {
-		size  int
-		limit time.Duration
+		name  string
+		block string
 	}{
-		{size: repositoryMonitorEvidenceRawLimit(repositoryMonitorCIEvidenceSummaryBytes), limit: time.Second},
-		{size: 256 << 10, limit: 10 * time.Second},
+		{name: "tiny lines", block: "a\n"},
+		{name: "long lines", block: strings.Repeat("abc ", 1000) + "x\n"},
+		{name: "header lines", block: "Authorization: Bearer token is password: api_key = x\n"},
+		{name: "pem marker lines", block: "-----" + "BEGIN KEY x\n-----" + "END KEY x\n"},
 	} {
-		for name, input := range shapes(tc.size) {
-			t.Run(fmt.Sprintf("%s %d bytes", name, tc.size), func(t *testing.T) {
-				start := time.Now()
-				_, _ = repositoryMonitorEvidenceSanitizedLines(input, len(input))
-				if elapsed := time.Since(start); elapsed > tc.limit {
-					t.Fatalf("sanitizing %d bytes took %s, over %s", len(input), elapsed, tc.limit)
+		t.Run(tc.name, func(t *testing.T) {
+			repeats := smallSize / len(tc.block)
+			small := strings.Repeat(tc.block, repeats)
+			large := strings.Repeat(tc.block, 4*repeats)
+			var smallMin, largeMin time.Duration
+			for pair := range 3 {
+				smallElapsed, largeElapsed := measure(small), measure(large)
+				if pair == 0 || smallElapsed < smallMin {
+					smallMin = smallElapsed
 				}
-			})
-		}
+				if pair == 0 || largeElapsed < largeMin {
+					largeMin = largeElapsed
+				}
+			}
+			if largeMin > 8*smallMin {
+				t.Fatalf("%s: sanitizing %d bytes took %s, more than 8x the %s for %d bytes", tc.name, len(large), largeMin, smallMin, len(small))
+			}
+		})
 	}
 }
 
