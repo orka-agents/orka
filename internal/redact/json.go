@@ -333,6 +333,9 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	if isJSONSensitiveHeaderKey(decodedKey) {
 		return !isJSONEmptyOrNull(value)
 	}
+	if isJSONURLOrHeaderKey(decodedKey) {
+		return false
+	}
 	if !isJSONContextualKeyCandidate(decodedKey) {
 		return false
 	}
@@ -358,6 +361,10 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
 }
 
+func isJSONURLOrHeaderKey(key string) bool {
+	return strings.Contains(key, "://") || openHeaderLineRe.MatchString(key)
+}
+
 func isJSONSensitiveHeaderKey(key string) bool {
 	switch strings.ToLower(strings.TrimSpace(key)) {
 	case "cookie", "set-cookie":
@@ -378,7 +385,14 @@ var (
 )
 
 func isJSONSensitiveFieldName(key string) bool {
-	return jsonSensitiveFieldNameRe.MatchString(key)
+	if isJSONURLOrHeaderKey(key) {
+		return false
+	}
+	fields := strings.Fields(key)
+	if len(fields) == 0 {
+		return false
+	}
+	return jsonSensitiveFieldNameRe.MatchString(fields[len(fields)-1])
 }
 
 func isJSONContextualKeyCandidate(key string) bool {
@@ -660,11 +674,13 @@ func extendBoundaryContinuationSpan(leaves, redactedLeaves []string, runStart, i
 }
 
 func extendRedactedBoundarySpan(leaves, redactedLeaves []string, runStart, idx, end int, redactText func(string) string, pemMask, nonExactMask map[int]bool) (int, int) {
+	if runStart < idx {
+		if spanStart, spanEnd := extendPrefixContinuationSpan(leaves, redactedLeaves, runStart, idx, end, redactText, pemMask, nonExactMask); spanEnd-spanStart >= 2 {
+			return spanStart, spanEnd
+		}
+	}
 	if spanEnd := extendOpenTailSpan(leaves, redactedLeaves, idx, end, pemMask, nonExactMask); spanEnd-idx >= 2 {
 		return idx, spanEnd
-	}
-	if runStart < idx {
-		return extendPrefixContinuationSpan(leaves, redactedLeaves, runStart, idx, end, redactText, pemMask, nonExactMask)
 	}
 	return idx, idx + 1
 }
@@ -700,6 +716,9 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 	}
 	if openWord {
 		if spanEnd, ok := extendOpenBacktickTemplateSpan(leaves, runStart, idx, end, stopMask); ok {
+			return runStart, spanEnd
+		}
+		if spanEnd, ok := extendOpenEscapedQuoteSpan(leaves, runStart, idx, end, stopMask); ok {
 			return runStart, spanEnd
 		}
 	}
@@ -1075,12 +1094,53 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 		if spanEnd, ok := extendOpenBacktickTemplateSpan(leaves, idx, idx, end, stopMask); ok {
 			return spanEnd
 		}
+		if spanEnd, ok := extendOpenEscapedQuoteSpan(leaves, idx, idx, end, stopMask); ok {
+			return spanEnd
+		}
 	}
 	state := openWordScanState{}
 	if openWord {
 		state = openWordStateForTail(leaves[idx], leaves[idx])
 	}
 	return extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask)
+}
+
+func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {
+	prefix := strings.Join(leaves[runStart:idx+1], "")
+	_, rest, ok := openSensitiveAssignmentTail(prefix)
+	if !ok || (!strings.HasPrefix(rest, `\"`) && !strings.HasPrefix(rest, `\'`)) {
+		return 0, false
+	}
+	if endPos, closed := scanEscapedQuotedValue(rest); closed || endPos < len(rest) {
+		return 0, false
+	}
+	quote := rest[1]
+	trailingBackslashes := 0
+	for i := len(rest) - 1; i >= 2 && rest[i] == '\\'; i-- {
+		trailingBackslashes++
+	}
+	spanEnd := idx + 1
+	for spanEnd < end && !stopMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		closed := false
+		for i := range len(leaf) {
+			if leaf[i] == '\\' {
+				trailingBackslashes++
+				continue
+			}
+			bs := trailingBackslashes
+			trailingBackslashes = 0
+			if leaf[i] == quote && (bs%2 == 0 || (bs/2)%2 == 0) {
+				closed = true
+				break
+			}
+		}
+		spanEnd++
+		if closed {
+			break
+		}
+	}
+	return spanEnd, true
 }
 
 func openAdjacentShellQuoteAtEnd(leaf string) (byte, bool) {
