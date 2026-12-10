@@ -515,7 +515,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to ingest completed repository monitor issue task")
 		return ctrl.Result{}, err
 	}
-	r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
+	mutationRetryAfter := r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor review task")
@@ -569,6 +569,9 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	requeueAfter := time.Duration(0)
 	if pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = repositoryMonitorValidationRetry
+	}
+	if mutationRetryAfter > 0 && (requeueAfter == 0 || mutationRetryAfter < requeueAfter) {
+		requeueAfter = mutationRetryAfter
 	}
 	if state.suspended {
 		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseSuspended, "Suspended", "Repository monitor scheduled runs are suspended")

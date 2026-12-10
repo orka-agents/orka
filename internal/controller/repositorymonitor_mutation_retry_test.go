@@ -337,13 +337,20 @@ func externalRetryRepair(t *testing.T, f *mutationRecoveryFixture) (*store.Repai
 	if err := f.db.CreateRepairJob(t.Context(), job); err != nil {
 		t.Fatal(err)
 	}
-	input, _ := json.Marshal(map[string]any{"externalReviewThreads": []repositoryMonitorExternalReviewThread{{ThreadID: "PRRT_1", Author: "coderabbitai[bot]", IsBot: true, Revision: "rev-1"}}})
-	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: f.monitor.Namespace, Name: job.TaskName}, Spec: corev1alpha1.TaskSpec{Prompt: "Repair" + repositoryMonitorRepairPromptInputMarker + string(input)}}
+	input, _ := json.Marshal(map[string]any{"externalReviewThreads": []repositoryMonitorExternalReviewThread{
+		{ThreadID: "PRRT_1", Author: "coderabbitai[bot]", IsBot: true, Revision: "rev-1"},
+		{ThreadID: "PRRT_2", Author: "coderabbitai[bot]", IsBot: true, Revision: "rev-2"},
+	}})
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: f.monitor.Namespace, Name: job.TaskName, UID: types.UID("uid-" + job.TaskName)}, Spec: corev1alpha1.TaskSpec{Prompt: "Repair" + repositoryMonitorRepairPromptInputMarker + string(input)}}
+	f.seedMutation(t, &store.GitHubMutationRecord{ID: repositoryMonitorRepairPushMutationID(job.ID), Operation: pushBranchAction, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, RequestDigest: repositoryMonitorRepairTaskDigest(task), Status: repositoryMonitorRunPhaseSucceeded, CreatedAt: time.Now()})
 	results, ok := f.db.(store.ResultStore)
 	if !ok {
 		t.Fatal("test store does not keep task results")
 	}
-	result, _ := json.Marshal(repositoryMonitorRepairExternalResult{AddressedThreads: []repositoryMonitorAddressedThread{{ThreadID: "PRRT_1", Status: repositoryMonitorExternalThreadStatusFixed, Note: "Added a nil check."}}})
+	result, _ := json.Marshal(repositoryMonitorRepairExternalResult{AddressedThreads: []repositoryMonitorAddressedThread{
+		{ThreadID: "PRRT_1", Status: repositoryMonitorExternalThreadStatusFixed, Note: "Added a nil check."},
+		{ThreadID: "PRRT_2", Status: repositoryMonitorExternalThreadStatusFixed, Note: "Renamed the helper."},
+	}})
 	if err := results.SaveResult(t.Context(), task.Namespace, task.Name, result); err != nil {
 		t.Fatal(err)
 	}
@@ -373,25 +380,110 @@ func TestRepositoryMonitorRetryAdoptsExternalReplyInterruptedAfterGitHubAccepted
 
 	f.reconciler.replyExternalReviewThreadsAfterRepairBestEffort(t.Context(), f.monitor, job, task)
 	replyID := repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
-	if f.github.replies != 1 || f.github.resolves != 0 || f.mutation(t, replyID).Status != repositoryMonitorAutomergeStateStarted {
-		t.Fatalf("replies = %d, resolves = %d, want one accepted reply that was never recorded and no resolution", f.github.replies, f.github.resolves)
+	if f.github.replies != 2 || f.github.resolves != 1 || f.mutation(t, replyID).Status != repositoryMonitorAutomergeStateStarted {
+		t.Fatalf("replies = %d, resolves = %d, want the first reply accepted but never recorded and only the second thread resolved", f.github.replies, f.github.resolves)
 	}
 	f.ageMutation(t, replyID)
 
-	f.freshReconciler().retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
+	fresh := f.freshReconciler()
+	if next := fresh.retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor); next != 0 {
+		t.Fatalf("next retry = %s, want none once the reply settled", next)
+	}
 
-	if f.github.replies != 1 || f.github.lookups != 1 || f.github.resolves != 1 {
-		t.Fatalf("replies = %d, lookups = %d, resolves = %d, want the accepted reply adopted and the thread resolved", f.github.replies, f.github.lookups, f.github.resolves)
+	if f.github.replies != 2 || f.github.lookups != 1 || f.github.resolves != 1 {
+		t.Fatalf("replies = %d, lookups = %d, resolves = %d, want the accepted reply adopted and no resolution from a delayed retry", f.github.replies, f.github.lookups, f.github.resolves)
 	}
 	if got := f.mutation(t, replyID); got.Status != repositoryMonitorRunPhaseSucceeded {
 		t.Fatalf("reply row status = %q, want succeeded", got.Status)
 	}
-	resolveID := repositoryMonitorExternalResolveMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
-	if got := f.mutation(t, resolveID); got.Status != repositoryMonitorRunPhaseSucceeded {
-		t.Fatalf("resolve row status = %q, want succeeded", got.Status)
+	if _, err := f.db.GetGitHubMutationRecord(t.Context(), f.monitor.Namespace, repositoryMonitorExternalResolveMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("resolve row lookup error = %v, want no resolution attempted on retry", err)
 	}
 	if _, err := f.db.GetGitHubMutationRecord(t.Context(), f.monitor.Namespace, repositoryMonitorExternalAckMutationID(f.monitor, job.PRNumber, "PRRT_1", "rev-1")); err != nil {
 		t.Fatalf("thread revision acknowledgement: %v", err)
+	}
+}
+
+func TestRepositoryMonitorRetrySupersedesAFailedResolutionWithoutResolving(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "retry-resolution")
+	job, task := externalRetryRepair(t, f)
+	externalRetryClient(t, f, task)
+	for _, thread := range []string{"PRRT_1", "PRRT_2"} {
+		f.seedMutation(t, &store.GitHubMutationRecord{ID: repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, thread, job.HeadSHA), Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, ExternalID: job.PushedSHA, Reason: thread, Status: repositoryMonitorRunPhaseSucceeded, CreatedAt: time.Now()})
+	}
+	resolveID := repositoryMonitorExternalResolveMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
+	longAgo := time.Now().Add(-time.Hour)
+	f.seedMutation(t, &store.GitHubMutationRecord{ID: resolveID, Operation: repositoryMonitorExternalResolveOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, ExternalID: job.PushedSHA, Reason: "PRRT_1", Status: repositoryMonitorRunPhaseFailed, PendingAt: &longAgo, CreatedAt: longAgo})
+
+	f.freshReconciler().retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
+
+	if f.github.resolves+f.github.replies != 0 {
+		t.Fatalf("resolves = %d, replies = %d, want a delayed retry to neither resolve nor reply again", f.github.resolves, f.github.replies)
+	}
+	if got := f.mutation(t, resolveID); got.Status != repositoryMonitorMutationStatusSuperseded {
+		t.Fatalf("resolve row status = %q, want superseded", got.Status)
+	}
+}
+
+func TestRepositoryMonitorRetrySupersedesRowsOfAReplacementRepairTask(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "retry-replacement-task")
+	job, task := externalRetryRepair(t, f)
+	replacement := task.DeepCopy()
+	replacement.UID = types.UID("uid-replacement")
+	externalRetryClient(t, f, replacement)
+	replyID := repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, "PRRT_1", job.HeadSHA)
+	longAgo := time.Now().Add(-time.Hour)
+	f.seedMutation(t, &store.GitHubMutationRecord{ID: replyID, Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, ExternalID: job.PushedSHA, Reason: "PRRT_1", Status: repositoryMonitorRunPhaseFailed, PendingAt: &longAgo, CreatedAt: longAgo})
+
+	f.freshReconciler().retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
+
+	if got := f.mutation(t, replyID); got.Status != repositoryMonitorMutationStatusSuperseded {
+		t.Fatalf("reply row status = %q, want superseded when the Task under the repair's name is not the original", got.Status)
+	}
+	if f.github.replies+f.github.lookups+f.github.resolves != 0 {
+		t.Fatal("retry replayed a write from a replacement Task")
+	}
+}
+
+func TestRepositoryMonitorExternalReplyRetryStopsWhenGitHubIsUnavailable(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "replies-outage")
+	job, task := externalRetryRepair(t, f)
+	externalRetryClient(t, f, task)
+	longAgo := time.Now().Add(-time.Hour)
+	for _, thread := range []string{"PRRT_1", "PRRT_2"} {
+		f.seedMutation(t, &store.GitHubMutationRecord{ID: repositoryMonitorExternalReplyMutationID(f.monitor, job.PRNumber, thread, job.HeadSHA), Operation: repositoryMonitorExternalReplyOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA, ExternalID: job.PushedSHA, Reason: thread, Status: repositoryMonitorRunPhaseFailed, PendingAt: &longAgo, CreatedAt: longAgo})
+	}
+	f.github.replyStatus, f.github.replyFails = http.StatusBadGateway, 2
+
+	f.freshReconciler().retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
+
+	if f.github.replies != 1 {
+		t.Fatalf("replies = %d, want the retry to skip the second thread after GitHub answered 502", f.github.replies)
+	}
+}
+
+func TestRepositoryMonitorExternalRepliesAfterRepairContinuePastAFailedThread(t *testing.T) {
+	f := newMutationRecoveryFixture(t, "replies-best-effort")
+	job, task := externalRetryRepair(t, f)
+	externalRetryClient(t, f, task)
+	f.github.replyStatus, f.github.replyFails = http.StatusBadGateway, 1
+
+	f.reconciler.replyExternalReviewThreadsAfterRepairBestEffort(t.Context(), f.monitor, job, task)
+
+	if f.github.replies != 2 || f.github.resolves != 1 {
+		t.Fatalf("replies = %d, resolves = %d, want the second thread replied to and resolved after the first reply failed", f.github.replies, f.github.resolves)
+	}
+}
+
+func TestRepositoryMonitorGraphQLRateLimitStopsTheRetryPass(t *testing.T) {
+	if !repositoryMonitorGitHubUnavailable(&repositoryMonitorGraphQLError{Type: "RATE_LIMITED", Message: "API rate limit exceeded"}) {
+		t.Fatal("a rate-limited GraphQL write did not stop the retry pass")
+	}
+	if repositoryMonitorGitHubUnavailable(&repositoryMonitorGraphQLError{Type: "NOT_FOUND", Message: "Could not resolve to a node"}) {
+		t.Fatal("a GraphQL NOT_FOUND stopped the retry pass")
+	}
+	if repositoryMonitorGitHubUnavailable(errors.Join(store.ErrConflict, errRepositoryMonitorMutationInFlight)) {
+		t.Fatal("an in-flight conflict stopped the retry pass")
 	}
 }
 
@@ -426,7 +518,9 @@ func TestRepositoryMonitorRetryBacksOffAfterAFailureBeforeAnyMutation(t *testing
 		t.Fatalf("lookups = %d, want 1 on the first pass", f.github.lookups)
 	}
 	delete(fresh.mutationRetryAt, repositoryMonitorMutationRetryKey(f.monitor))
-	fresh.retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor)
+	if next := fresh.retryRepositoryMonitorAbandonedMutations(t.Context(), f.monitor); next < repositoryMonitorMutationGraceWindow(fresh) {
+		t.Fatalf("next retry = %s, want the reconcile requeued no sooner than the grace window", next)
+	}
 
 	if f.github.lookups != 1 || f.github.posts != 0 {
 		t.Fatalf("lookups = %d, posts = %d, want the failed issue left to back off on the next pass", f.github.lookups, f.github.posts)

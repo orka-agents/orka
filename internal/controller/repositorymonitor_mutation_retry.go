@@ -34,15 +34,16 @@ type repositoryMonitorMutationRetryPass struct {
 	retried    int
 	stopped    bool
 	errs       []error
+	nextRetry  time.Duration
 }
 
-func (r *RepositoryMonitorReconciler) retryRepositoryMonitorAbandonedMutations(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) {
+func (r *RepositoryMonitorReconciler) retryRepositoryMonitorAbandonedMutations(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) time.Duration {
 	if r == nil || r.Store == nil || monitor == nil {
-		return
+		return 0
 	}
 	now := time.Now()
 	if !r.claimRepositoryMonitorMutationRetry(monitor, now) {
-		return
+		return 0
 	}
 	pass := &repositoryMonitorMutationRetryPass{reconciler: r, monitor: monitor, now: now}
 	if err := r.retryRepositoryMonitorIssueStatusComments(ctx, pass); err != nil {
@@ -56,6 +57,7 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorAbandonedMutations(c
 		fields := append([]any{"repositoryMonitor", monitor.Name, "state", repositoryMonitorRunFailureState(err)}, repositoryMonitorSafeErrorFields(err)...)
 		log.FromContext(ctx).WithName("repositorymonitor").Info("could not retry unsettled GitHub mutations", fields...)
 	}
+	return pass.nextRetry
 }
 
 func repositoryMonitorMutationRetryKey(monitor *corev1alpha1.RepositoryMonitor) string {
@@ -107,12 +109,15 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorMutationGroupAttemp
 }
 
 func (p *repositoryMonitorMutationRetryPass) retryGroups(ctx context.Context, kind string, groups [][]store.GitHubMutationRecord, key func(*store.GitHubMutationRecord) string, retry func(context.Context, []store.GitHubMutationRecord) error) {
+	grace := repositoryMonitorMutationGraceWindow(p.reconciler)
 	for _, group := range groups {
 		if p.stopped || p.retried >= repositoryMonitorMutationRetryGroupLimit || time.Since(p.now) >= repositoryMonitorMutationRetryBudget {
+			p.retryAfter(grace)
 			return
 		}
 		groupKey := strings.Join([]string{repositoryMonitorMutationRetryKey(p.monitor), kind, key(&group[0])}, "|")
-		if !repositoryMonitorMutationRetryDue(p.reconciler, group, p.reconciler.repositoryMonitorMutationGroupAttempt(groupKey), p.now) {
+		if wait := repositoryMonitorMutationRetryWait(p.reconciler, group, p.reconciler.repositoryMonitorMutationGroupAttempt(groupKey), p.now); wait > 0 {
+			p.retryAfter(wait)
 			continue
 		}
 		p.retried++
@@ -122,6 +127,7 @@ func (p *repositoryMonitorMutationRetryPass) retryGroups(ctx context.Context, ki
 		if err == nil {
 			continue
 		}
+		p.retryAfter(grace)
 		p.errs = append(p.errs, fmt.Errorf("%s %s: %w", kind, key(&group[0]), err))
 		if repositoryMonitorGitHubUnavailable(err) {
 			p.stopped = true
@@ -129,9 +135,19 @@ func (p *repositoryMonitorMutationRetryPass) retryGroups(ctx context.Context, ki
 	}
 }
 
+func (p *repositoryMonitorMutationRetryPass) retryAfter(wait time.Duration) {
+	wait = max(wait, repositoryMonitorMutationGraceWindow(p.reconciler))
+	if p.nextRetry == 0 || wait < p.nextRetry {
+		p.nextRetry = wait
+	}
+}
+
 func repositoryMonitorGitHubUnavailable(err error) bool {
 	if errors.Is(err, errRepositoryMonitorMutationInFlight) {
 		return false
+	}
+	if gqlErr, ok := errors.AsType[*repositoryMonitorGraphQLError](err); ok && gqlErr.rateLimited() {
+		return true
 	}
 	switch repositoryMonitorRunFailureState(err) {
 	case repositoryMonitorRunRetryScheduled, repositoryMonitorRunFailureGitHubRateLimited:
@@ -201,7 +217,7 @@ func repositoryMonitorGroupMutations(rows []store.GitHubMutationRecord, key func
 	return groups
 }
 
-func repositoryMonitorMutationRetryDue(r *RepositoryMonitorReconciler, rows []store.GitHubMutationRecord, lastRetry, now time.Time) bool {
+func repositoryMonitorMutationRetryWait(r *RepositoryMonitorReconciler, rows []store.GitHubMutationRecord, lastRetry, now time.Time) time.Duration {
 	var first time.Time
 	last := lastRetry
 	for i := range rows {
@@ -217,7 +233,7 @@ func repositoryMonitorMutationRetryDue(r *RepositoryMonitorReconciler, rows []st
 		}
 	}
 	backoff := min(max(repositoryMonitorMutationGraceWindow(r), last.Sub(first)), repositoryMonitorMutationRetryMaxBackoff)
-	return now.Sub(last) >= backoff
+	return max(backoff-now.Sub(last), 0)
 }
 
 func (r *RepositoryMonitorReconciler) supersedeRepositoryMonitorMutations(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, rows []store.GitHubMutationRecord) error {
@@ -345,19 +361,40 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorExternalThreadGroup(
 	if job == nil {
 		return r.supersedeRepositoryMonitorMutations(ctx, monitor, rows)
 	}
-	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: job.TaskName}, &task); err != nil {
-		if apierrors.IsNotFound(err) {
-			return r.supersedeRepositoryMonitorMutations(ctx, monitor, rows)
-		}
+	task, err := r.repositoryMonitorOriginalRepairTask(ctx, monitor, job)
+	if err != nil {
 		return err
 	}
-	if promptThreads := repositoryMonitorExternalReplyPromptThreads(monitor, job, &task); len(promptThreads) > 0 {
-		if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, &task, promptThreads); err != nil {
+	if task == nil {
+		return r.supersedeRepositoryMonitorMutations(ctx, monitor, rows)
+	}
+	if promptThreads := repositoryMonitorExternalReplyPromptThreads(monitor, job, task); len(promptThreads) > 0 {
+		if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, task, promptThreads, false); err != nil {
 			return err
 		}
 	}
 	return r.supersedeRepositoryMonitorMutations(ctx, monitor, rows)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorOriginalRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob) (*corev1alpha1.Task, error) {
+	var task corev1alpha1.Task
+	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: job.TaskName}, &task); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	push, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorRepairPushMutationID(job.ID))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !repositoryMonitorRepairTaskIsOriginal(push, &task) {
+		return nil, nil
+	}
+	return &task, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobForExternalMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, row *store.GitHubMutationRecord) (*store.RepairJob, error) {

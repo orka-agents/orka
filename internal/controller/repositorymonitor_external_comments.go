@@ -504,7 +504,7 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepairBestE
 	if len(promptThreads) == 0 {
 		return
 	}
-	if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, task, promptThreads); err != nil {
+	if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, task, promptThreads, true); err != nil {
 		log.FromContext(ctx).Info("could not reply to external review threads after repair", "pr", job.PRNumber, "task", task.Name, "error", err.Error())
 	}
 }
@@ -515,6 +515,7 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 	job *store.RepairJob,
 	task *corev1alpha1.Task,
 	promptThreads []repositoryMonitorExternalReviewThread,
+	resolve bool,
 ) error {
 	allowedThreads := repositoryMonitorAllowedExternalThreads(promptThreads)
 	if len(allowedThreads) == 0 {
@@ -543,14 +544,18 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 		replyOnFix:   repositoryMonitorExternalCommentsReplyOnFix(spec),
 		shortPushed:  shortRepositoryMonitorHead(job.PushedSHA),
 		marker:       repositoryMonitorExternalReplyMarker(monitor, job),
-		headMatches:  (spec.ResolveBots || spec.ResolveOnFix) && r.repositoryMonitorHeadStillMatchesPushed(ctx, monitor, job, token),
+		headMatches:  resolve && (spec.ResolveBots || spec.ResolveOnFix) && r.repositoryMonitorHeadStillMatchesPushed(ctx, monitor, job, token),
 		allowed:      allowedThreads,
 		seenThreadID: map[string]bool{},
 	}
 
 	var errs []error
 	for _, entry := range addressed {
-		errs = append(errs, handler.handle(ctx, entry)...)
+		entryErrs := handler.handle(ctx, entry)
+		errs = append(errs, entryErrs...)
+		if !resolve && slices.ContainsFunc(entryErrs, repositoryMonitorGitHubUnavailable) {
+			break
+		}
 	}
 	return errors.Join(errs...)
 }

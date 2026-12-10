@@ -46,6 +46,8 @@ type mutationRecoveryGitHub struct {
 	postedBodies []string
 	keepWrites   bool
 	headSHA      string
+	replyStatus  int
+	replyFails   int
 }
 
 func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
@@ -71,6 +73,11 @@ func (g *mutationRecoveryGitHub) handler(t *testing.T) http.Handler {
 			}
 			if strings.Contains(body.Query, "addPullRequestReviewThreadReply") {
 				g.replies++
+				if g.replyFails > 0 {
+					g.replyFails--
+					w.WriteHeader(g.replyStatus)
+					return
+				}
 				if g.keepWrites {
 					replyBody, _ := body.Variables[repositoryMonitorGraphQLBodyVariable].(string)
 					g.comments = append(g.comments, ownedMarkerComment(0, replyBody, true))
