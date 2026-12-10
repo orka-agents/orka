@@ -542,3 +542,28 @@ func TestFindingEvidenceAcceptsFileKeyAndAnchorsOnSource(t *testing.T) {
 		t.Fatalf("primary location = %s:%d, evidence = %#v", stored.FilePath, stored.Line, stored.Evidence)
 	}
 }
+
+func TestParseFindingsResultUnwrapsDoubleNestedFindingsArtifact(t *testing.T) {
+	payload := `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"repo","scanId":"scan1","sliceId":"slice_app","policyDigest":"sha256:pol","contextDigest":"sha256:ctx","findings":{"schemaVersion":2,"findings":{"repository":{"repoURL":"https://github.com/example/project","branch":"main","headSHA":"deadbeef"},"scan":{"mode":"manual","sliceId":"slice_app","summary":"ok"},"findings":[]}}}`
+	artifact, err := ParseFindingsResult([]byte(payload), FindingsResultExpectation{
+		Binding: AgentResultBinding{
+			RepositoryScan: "repo",
+			ScanID:         "scan1",
+			PolicyDigest:   "sha256:pol",
+			ContextDigest:  "sha256:ctx",
+		},
+		SliceID: "slice_app",
+		Mode:    "manual",
+		Repository: FindingsV2Repository{
+			RepoURL: "https://github.com/example/project",
+			Branch:  "main",
+			HeadSHA: "deadbeef",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ParseFindingsResult() error = %v", err)
+	}
+	if artifact.SchemaVersion != SchemaVersionFindingsV2 || artifact.Scan.SliceID != "slice_app" || len(artifact.Findings) != 0 {
+		t.Fatalf("artifact = %#v", artifact)
+	}
+}

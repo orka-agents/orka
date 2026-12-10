@@ -231,7 +231,7 @@ func (e *FindingsResultEnvelope) UnmarshalJSON(data []byte) error {
 		artifact.SchemaVersion = SchemaVersionFindingsV2
 		artifact.Findings = list
 	case len(trimmedFindings) > 0 && !bytes.Equal(trimmedFindings, []byte("null")):
-		if err := json.Unmarshal(trimmedFindings, &artifact); err != nil {
+		if err := unmarshalFindingsArtifact(trimmedFindings, &artifact); err != nil {
 			return err
 		}
 		if artifact.SchemaVersion == 0 && raw.SchemaVersion == AgentResultSchemaVersion && raw.Kind == AgentResultKindFindings {
@@ -279,6 +279,31 @@ func (e *FindingsResultEnvelope) UnmarshalJSON(data []byte) error {
 		Findings:       artifact,
 	}
 	return nil
+}
+
+func unmarshalFindingsArtifact(data []byte, artifact *FindingsV2Artifact) error {
+	if err := json.Unmarshal(data, artifact); err == nil {
+		return nil
+	} else {
+		var nested struct {
+			SchemaVersion int             `json:"schemaVersion"`
+			Findings      json.RawMessage `json:"findings"`
+		}
+		if json.Unmarshal(data, &nested) == nil {
+			inner := bytes.TrimSpace(nested.Findings)
+			if len(inner) > 0 && inner[0] == '{' {
+				var unwrapped FindingsV2Artifact
+				if innerErr := json.Unmarshal(inner, &unwrapped); innerErr == nil {
+					if unwrapped.SchemaVersion == 0 && nested.SchemaVersion != 0 {
+						unwrapped.SchemaVersion = nested.SchemaVersion
+					}
+					*artifact = unwrapped
+					return nil
+				}
+			}
+		}
+		return err
+	}
 }
 
 type ValidationResultEnvelope struct {
