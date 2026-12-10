@@ -11,6 +11,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -898,6 +899,8 @@ func TestDeletedRepairValidationTaskRetiresItsPatchIdentity(t *testing.T) {
 func TestRepairValidationGateRefreshesTheCapabilityUntilTheDeltaIsApplied(t *testing.T) {
 	h := newRepairValidationGateHarness(t, nil)
 	h.dispatcher.RepairValidationCapabilityRefresh = 20 * time.Millisecond
+	applied := &deltaAppliedSignalReader{Reader: h.client, seen: make(chan struct{})}
+	h.dispatcher.APIReader = applied
 	ctx := context.Background()
 	taskKey := types.NamespacedName{Namespace: h.f.validation.Namespace, Name: h.f.validation.Name}
 	secretKey := types.NamespacedName{Namespace: taskKey.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(taskKey.Name)}
@@ -927,9 +930,12 @@ func TestRepairValidationGateRefreshesTheCapabilityUntilTheDeltaIsApplied(t *tes
 			}}},
 		}
 		_ = h.client.Create(ctx, pod)
-		time.Sleep(60 * time.Millisecond)
+		select {
+		case <-applied.seen:
+		case <-time.After(5 * time.Second):
+		}
 		settled := capability()
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(10 * h.dispatcher.RepairValidationCapabilityRefresh)
 		result := observation{refreshes: len(seen), afterApply: capability() != settled}
 		for range 400 {
 			task := &corev1alpha1.Task{}
@@ -983,4 +989,18 @@ func TestRepairValidationGateFailsClosedOnAMismatchedDeltaBinding(t *testing.T) 
 	if after.Annotations[labels.AnnotationValidationDeltaRequestDigest] != "sha256:"+strings.Repeat("0", 64) {
 		t.Fatal("the gate rewrote a mismatched delta binding instead of failing closed")
 	}
+}
+
+type deltaAppliedSignalReader struct {
+	client.Reader
+	seen chan struct{}
+	once sync.Once
+}
+
+func (r *deltaAppliedSignalReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	err := r.Reader.List(ctx, list, opts...)
+	if pods, ok := list.(*corev1.PodList); ok && err == nil && len(pods.Items) > 0 {
+		r.once.Do(func() { close(r.seen) })
+	}
+	return err
 }

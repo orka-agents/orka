@@ -170,11 +170,11 @@ terminated, the controller re-issues it every minute and rewrites the Secret,
 so with default kubelet settings (a one-minute sync period) Secret propagation
 delivers an unexpired token even when an earlier init container is slow. A
 controller outage longer than the capability lifetime can still let the token
-expire; the download then fails and the repair fails closed as unavailable. Every re-issue binds the same
-request, so the artifact ledger still admits a single download. The validation
-Task's download identity is retired when the Task is deleted and again when
-the repair is finalized, so a deleted validation Task does not keep the patch
-live.
+expire; the download then fails and the repair fails closed as unavailable.
+Every re-issue binds the same request, so the artifact ledger still admits a
+single download. The validation Task's download identity is retired when the
+Task is deleted and again when the repair is finalized, so a deleted
+validation Task does not keep the patch live.
 
 Repository control paths are checked when the runtime supervisor captures the
 repair's delta and again by the publisher, so the validation applier does not

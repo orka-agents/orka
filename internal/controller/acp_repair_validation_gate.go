@@ -169,7 +169,7 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 	if d.RepositoryValidationBindings == nil || d.Client == nil || len(d.ArtifactCapabilitySecret) < artifactcap.MinSecretBytes || d.ArtifactReservations == nil {
 		return repairValidationUnavailable("Repair validation is not configured on this controller.")
 	}
-	if delta.Artifact == nil || delta.Artifact.MediaType != artifactcap.MediaTypeWorkspaceDelta {
+	if delta.Artifact == nil || delta.Artifact.MediaType != artifactcap.MediaTypeWorkspaceDelta || delta.Artifact.SizeBytes <= 0 {
 		return repairValidationUnavailable("The repair patch artifact is unavailable.")
 	}
 	interval := d.RepairValidationPollInterval
@@ -257,6 +257,9 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 			}
 			if !capabilityDone && (lastIssued.IsZero() || time.Since(lastIssued) >= refresh) {
 				if err := d.refreshRepairValidationCapability(runCtx, current, delta.Artifact); err != nil {
+					if errors.Is(err, errRepairValidationDeltaConflict) {
+						return record(current, repairValidationUnavailable("The repair validation capability Secret belongs to another Task."), binding, input)
+					}
 					logf.FromContext(ctx).Error(err, "refresh repair validation patch capability", "namespace", current.Namespace, "task", current.Name)
 				} else {
 					lastIssued = time.Now()
