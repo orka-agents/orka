@@ -16,12 +16,31 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/storagetest"
+	"github.com/stretchr/testify/require"
 )
 
 const (
 	testScanRunID2 = "scan-2"
 	testStateOpen  = "open"
 )
+
+func TestFindingAliasCorruptionConformance(t *testing.T) {
+	t.Parallel()
+	storagetest.RunFindingAliasCorruption(t, func(t *testing.T, namespace, repositoryScan string, links map[string]string) storagev1.StateProvider {
+		t.Helper()
+		backend := setupTestStore(t)
+		for id, target := range links {
+			finding := &store.Finding{ID: id, Namespace: namespace, RepositoryScan: repositoryScan, Fingerprint: id, State: testStateOpen}
+			require.NoError(t, backend.UpsertFinding(t.Context(), finding))
+			_, err := backend.db.ExecContext(t.Context(), `UPDATE security_findings SET duplicate_of = ? WHERE namespace = ? AND id = ?`,
+				target, namespace, id)
+			require.NoError(t, err)
+		}
+		return backend
+	})
+}
 
 func testPatchProposalPublication(suffix string) (*store.PatchProposal, *store.PatchProposal) {
 	proposal := &store.PatchProposal{

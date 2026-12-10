@@ -727,6 +727,57 @@ func (s *Store) upsertObservedFindingWrite(ctx context.Context, finding *store.F
 }
 
 func (s *Store) upsertFinding(ctx context.Context, finding *store.Finding, observed bool) error {
+	if finding.DuplicateOf == "" {
+		return s.persistFinding(ctx, finding, observed)
+	}
+	return s.withSecurityTransaction(ctx, func(tx *Store) error {
+		if err := tx.validateFindingDuplicate(ctx, finding); err != nil {
+			return err
+		}
+		return tx.persistFinding(ctx, finding, observed)
+	})
+}
+
+func (s *Store) validateFindingDuplicate(ctx context.Context, finding *store.Finding) error {
+	id := finding.ID
+	if id == "" {
+		id = finding.Fingerprint
+	}
+	var storedID, storedDuplicate string
+	err := s.securityDB().QueryRowContext(ctx,
+		`SELECT id, duplicate_of FROM security_findings WHERE namespace = ? AND repository_scan = ? AND fingerprint = ?`,
+		finding.Namespace, finding.RepositoryScan, finding.Fingerprint,
+	).Scan(&storedID, &storedDuplicate)
+	switch {
+	case err == nil:
+		if finding.DuplicateOf == storedDuplicate {
+			return nil
+		}
+		id = storedID
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if finding.DuplicateOf == id {
+		return store.ValidationErrorf("duplicate finding must have a distinct canonical ID")
+	}
+	var canonicalRepo, canonicalDuplicate string
+	err = s.securityDB().QueryRowContext(ctx,
+		`SELECT repository_scan, duplicate_of FROM security_findings WHERE namespace = ? AND id = ?`,
+		finding.Namespace, finding.DuplicateOf,
+	).Scan(&canonicalRepo, &canonicalDuplicate)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if canonicalRepo != finding.RepositoryScan || canonicalDuplicate != "" {
+		return store.ValidationErrorf("canonical finding must belong to the same RepositoryScan and must not be an alias")
+	}
+	return nil
+}
+
+func (s *Store) persistFinding(ctx context.Context, finding *store.Finding, observed bool) error {
 	if finding.ID == "" {
 		finding.ID = finding.Fingerprint
 	}
@@ -1118,7 +1169,9 @@ func (s *Store) GetFindingCounts(ctx context.Context, namespace, repositoryScan 
 
 func (s *Store) UpdateFindingState(ctx context.Context, namespace, id, state string) error {
 	return writeOperationErr(ctx, s, "UpdateFindingState", func(ctx context.Context) error {
-		return s.securityWriteStore(ctx).updateFindingStateWrite(ctx, namespace, id, state)
+		return s.securityWriteStore(ctx).withSecurityTransaction(ctx, func(tx *Store) error {
+			return tx.updateFindingStateWrite(ctx, namespace, id, state)
+		})
 	})
 }
 
@@ -1127,7 +1180,7 @@ func (s *Store) updateFindingStateWrite(ctx context.Context, namespace, id, stat
 	res, err := s.securityDB().ExecContext(ctx,
 		`WITH RECURSIVE canonical(id, duplicate_of) AS (
 			SELECT id, duplicate_of FROM security_findings WHERE namespace = ? AND id = ?
-			UNION ALL
+			UNION
 			SELECT finding.id, finding.duplicate_of
 			  FROM security_findings finding
 			  JOIN canonical parent ON finding.id = parent.duplicate_of
@@ -1147,10 +1200,20 @@ func (s *Store) updateFindingStateWrite(ctx context.Context, namespace, id, stat
 	if err != nil {
 		return err
 	}
-	if affected == 0 {
+	if affected != 0 {
+		return nil
+	}
+	var exists int
+	err = s.securityDB().QueryRowContext(ctx,
+		`SELECT 1 FROM security_findings WHERE namespace = ? AND id = ?`, namespace, id,
+	).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: finding alias chain has no canonical finding", store.ErrConflict)
 }
 
 func (s *Store) ResolveFindingIfCurrent(ctx context.Context, namespace, id, scanRunID string, prNumber int) (bool, error) {
