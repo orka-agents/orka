@@ -73,6 +73,39 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ClaimOutboxProjectionsRequest",
+		goType:  reflect.TypeFor[storagev1.ClaimOutboxProjectionsRequest](),
+		newWire: func() proto.Message { return &storagepb.ClaimOutboxProjectionsRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireClaimOutboxProjectionsRequest(value.(storagev1.ClaimOutboxProjectionsRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireClaimOutboxProjectionsRequest(message.(*storagepb.ClaimOutboxProjectionsRequest), exact)
+		},
+	},
+	{
+		name:    "CompleteOutboxProjectionRequest",
+		goType:  reflect.TypeFor[storagev1.CompleteOutboxProjectionRequest](),
+		newWire: func() proto.Message { return &storagepb.CompleteOutboxProjectionRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireCompleteOutboxProjectionRequest(value.(storagev1.CompleteOutboxProjectionRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCompleteOutboxProjectionRequest(message.(*storagepb.CompleteOutboxProjectionRequest), exact)
+		},
+	},
+	{
+		name:    "CompleteSessionCleanupRequest",
+		goType:  reflect.TypeFor[storagev1.CompleteSessionCleanupRequest](),
+		newWire: func() proto.Message { return &storagepb.CompleteSessionCleanupRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireCompleteSessionCleanupRequest(value.(storagev1.CompleteSessionCleanupRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCompleteSessionCleanupRequest(message.(*storagepb.CompleteSessionCleanupRequest), exact)
+		},
+	},
+	{
 		name:    "ConsumeMessagesRequest",
 		goType:  reflect.TypeFor[storagev1.ConsumeMessagesRequest](),
 		newWire: func() proto.Message { return &storagepb.ConsumeMessagesRequest{} },
@@ -230,6 +263,17 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "GatewaySessionCleanupProof",
+		goType:  reflect.TypeFor[storagev1.GatewaySessionCleanupProof](),
+		newWire: func() proto.Message { return &storagepb.GatewaySessionCleanupProof{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewaySessionCleanupProof(value.(storagev1.GatewaySessionCleanupProof))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewaySessionCleanupProof(message.(*storagepb.GatewaySessionCleanupProof), exact)
+		},
+	},
+	{
 		name:    "Message",
 		goType:  reflect.TypeFor[storagev1.Message](),
 		newWire: func() proto.Message { return &storagepb.Message{} },
@@ -258,6 +302,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireOperationOutcome(message.(*storagepb.OperationOutcome), exact)
+		},
+	},
+	{
+		name:    "OutboxProjection",
+		goType:  reflect.TypeFor[storagev1.OutboxProjection](),
+		newWire: func() proto.Message { return &storagepb.OutboxProjection{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireOutboxProjection(value.(storagev1.OutboxProjection))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireOutboxProjection(message.(*storagepb.OutboxProjection), exact)
 		},
 	},
 	{
@@ -385,6 +440,39 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "SessionCleanupBranchClaim",
+		goType:  reflect.TypeFor[storagev1.SessionCleanupBranchClaim](),
+		newWire: func() proto.Message { return &storagepb.SessionCleanupBranchClaim{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionCleanupBranchClaim(value.(storagev1.SessionCleanupBranchClaim))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionCleanupBranchClaim(message.(*storagepb.SessionCleanupBranchClaim), exact)
+		},
+	},
+	{
+		name:    "SessionCleanupCompletion",
+		goType:  reflect.TypeFor[storagev1.SessionCleanupCompletion](),
+		newWire: func() proto.Message { return &storagepb.SessionCleanupCompletion{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionCleanupCompletion(value.(storagev1.SessionCleanupCompletion))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionCleanupCompletion(message.(*storagepb.SessionCleanupCompletion), exact)
+		},
+	},
+	{
+		name:    "SessionCleanupIntent",
+		goType:  reflect.TypeFor[storagev1.SessionCleanupIntent](),
+		newWire: func() proto.Message { return &storagepb.SessionCleanupIntent{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireSessionCleanupIntent(value.(storagev1.SessionCleanupIntent))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionCleanupIntent(message.(*storagepb.SessionCleanupIntent), exact)
+		},
+	},
+	{
 		name:    "SessionExecutionEvent",
 		goType:  reflect.TypeFor[storagev1.SessionExecutionEvent](),
 		newWire: func() proto.Message { return &storagepb.SessionExecutionEvent{} },
@@ -404,6 +492,15 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireSessionExecutionEventFilter(message.(*storagepb.SessionExecutionEventFilter), exact)
+		},
+	},
+	{
+		name:    "SessionTurn",
+		goType:  reflect.TypeFor[storagev1.SessionTurn](),
+		newWire: func() proto.Message { return &storagepb.SessionTurn{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireSessionTurn(value.(storagev1.SessionTurn)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireSessionTurn(message.(*storagepb.SessionTurn), exact)
 		},
 	},
 	{
@@ -466,6 +563,17 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireUsageObservation(message.(*storagepb.UsageObservation), exact)
+		},
+	},
+	{
+		name:    "VerifiedBranchBaseline",
+		goType:  reflect.TypeFor[storagev1.VerifiedBranchBaseline](),
+		newWire: func() proto.Message { return &storagepb.VerifiedBranchBaseline{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireVerifiedBranchBaseline(value.(storagev1.VerifiedBranchBaseline))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireVerifiedBranchBaseline(message.(*storagepb.VerifiedBranchBaseline), exact)
 		},
 	},
 	{

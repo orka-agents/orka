@@ -360,6 +360,13 @@ the observable parts.
   content passes `MaxMessageBatchBytes`, and the limit is reported in
   `ProviderLimits.MaxMessageContentBytes` (see "Messages, counters and chat
   turns").
+  Revision 17 bounds outbox claims so a claim always fits one response:
+  `EnqueueOutboxProjectionRecord` refuses a payload over
+  `MaxOutboxPayloadBytes` (4 MiB) with `ErrTooLarge`, and
+  `ClaimOutboxProjectionRecords` leases at most `MaxOutboxClaim` (500)
+  records, refuses a limit outside 0 to 500 with `ErrValidation` (zero
+  selects 500), and stops before the record that would take the claim past
+  `MaxOutboxClaimBytes` (12 MiB, see "P3. Outbox projection delivery").
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1156,6 +1163,18 @@ around each store step.
 | 3 | K | Apply the projection's terminal phase, execution and delivery status to the Task | None; applying it again writes the same terminal status |
 | 4 | S | `CompleteOutboxProjectionRecord(id, expected version, lease owner, operation ID and digest, new state)` | Operation ID and digest |
 
+A claim is bounded so its leased records always come back in one response. A
+record counts its payload, last error and every identifier, digest and state
+it carries (`OutboxProjectionClaimBytes`) as the claim returns it. Enqueue
+bounds the payload by `MaxOutboxPayloadBytes`, identifiers by
+`MaxControlIdentifierBytes` and completion bounds the last error by
+`MaxControlReasonBytes`, so a record counts at most about 4.03 MiB and always
+fits a claim of its own. A claim stops before the record that would take it
+past `MaxOutboxClaimBytes` and leases nothing beyond it, and it always leases
+at least one due record when one exists. The remaining fields of a record are
+fixed-size, so a full claim of 500 records stays under the wire's 16 MiB
+message limit.
+
 - A lost claim response is retried with the same operation and returns the
   same claim. A claim whose outcome stays unknown only delays its records
   until the lease expires; a new claim before then finds nothing due.
@@ -1634,7 +1653,8 @@ CI regenerates the code and fails on a difference.
 The wire currently serves `Describe` and `HealthCheck`, inter-agent messages,
 plan state, Task results, prompt result receipts, execution events (with their
 deduplicated, grouped and plan-carrying appends), the `Ownership` service,
-Session turn cleanup receipts, the controller epoch mirror, Task Job authority
+Session cleanup (intents, completions, identities and turn receipts), the
+controller epoch mirror, Task Job authority, Task data fences, the outbox
 and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
@@ -1734,7 +1754,8 @@ artifact-fence cases run only in process.
   (`UNSUPPORTED_FIELD`), so an older server
   never ignores a newer precondition. The protocol revision starts at 1, is 2
   since the result, receipt and artifact RPCs, 3 since the execution event
-  RPCs, 4 since the `Ownership` RPCs and 5 since the first `Control` RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
+  since the Session cleanup, Task data fence and outbox RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

@@ -30,6 +30,7 @@ var stateFamilies = []stateFamily{
 	{"session-cleanup-persistence", runSessionCleanupPersistence},
 	{"controller-epoch-mirror", runControllerEpochMirror},
 	{"outbox-persistence", runOutboxPersistence},
+	{"outbox-claim-bounds", runOutboxClaimBounds},
 	{"task-job-authority", runTaskJobAuthority},
 	{"execution-events", runExecutionEvents},
 	{"gateway-events", runGatewayEvents},

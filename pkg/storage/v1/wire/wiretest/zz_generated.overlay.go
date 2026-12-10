@@ -18,9 +18,28 @@ type stateOverlay struct {
 // overlayMethods names the contract methods stateOverlay sends through the
 // client.
 var overlayMethods = []string{
+	"BindSessionCleanupIdentity",
+	"CheckTaskDataFence",
 	"CheckTaskJobAuthority",
+	"ClaimOutboxProjectionRecords",
+	"CompleteOutboxProjectionRecord",
+	"CompleteSessionCleanup",
+	"CountUnsettledOutboxProjections",
 	"DeleteTaskJobRevocations",
+	"EnqueueOutboxProjectionRecord",
+	"GetOutboxProjection",
+	"GetSessionCleanupCompletion",
+	"GetSessionCleanupIdentity",
+	"GetSessionCleanupIntent",
 	"GetSessionTurnCleanupReceipt",
+	"HasSessionCleanupFenceForUID",
+	"HasSessionCleanupIntent",
+	"ListSessionCleanupIntents",
+	"ListSessionCleanupTurns",
+	"PrepareSessionCleanup",
+	"RegisterTaskDataFence",
+	"ReleaseTaskDataFence",
+	"ResolveTaskDataFence",
 	"RevokeTaskJob",
 	"SyncControllerEpochMirror",
 	"Describe",
@@ -60,16 +79,92 @@ var overlayMethods = []string{
 	"SaveResult",
 }
 
+func (overlay stateOverlay) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
+	return overlay.client.BindSessionCleanupIdentity(ctx, namespace, sessionName, sessionUID)
+}
+
+func (overlay stateOverlay) CheckTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	return overlay.client.CheckTaskDataFence(ctx, fence)
+}
+
 func (overlay stateOverlay) CheckTaskJobAuthority(ctx context.Context, identity storagev1.TaskJobIdentity) error {
 	return overlay.client.CheckTaskJobAuthority(ctx, identity)
+}
+
+func (overlay stateOverlay) ClaimOutboxProjectionRecords(ctx context.Context, request storagev1.ClaimOutboxProjectionsRequest) ([]storagev1.OutboxProjection, error) {
+	return overlay.client.ClaimOutboxProjectionRecords(ctx, request)
+}
+
+func (overlay stateOverlay) CompleteOutboxProjectionRecord(ctx context.Context, request storagev1.CompleteOutboxProjectionRequest) (*storagev1.OutboxProjection, error) {
+	return overlay.client.CompleteOutboxProjectionRecord(ctx, request)
+}
+
+func (overlay stateOverlay) CompleteSessionCleanup(ctx context.Context, request storagev1.CompleteSessionCleanupRequest) error {
+	return overlay.client.CompleteSessionCleanup(ctx, request)
+}
+
+func (overlay stateOverlay) CountUnsettledOutboxProjections(ctx context.Context) (int64, error) {
+	return overlay.client.CountUnsettledOutboxProjections(ctx)
 }
 
 func (overlay stateOverlay) DeleteTaskJobRevocations(ctx context.Context, namespace string, taskName string, taskUID string) error {
 	return overlay.client.DeleteTaskJobRevocations(ctx, namespace, taskName, taskUID)
 }
 
+func (overlay stateOverlay) EnqueueOutboxProjectionRecord(ctx context.Context, projection *storagev1.OutboxProjection, fence storagev1.ControllerEpochFence) (*storagev1.OutboxProjection, error) {
+	return overlay.client.EnqueueOutboxProjectionRecord(ctx, projection, fence)
+}
+
+func (overlay stateOverlay) GetOutboxProjection(ctx context.Context, id string) (*storagev1.OutboxProjection, error) {
+	return overlay.client.GetOutboxProjection(ctx, id)
+}
+
+func (overlay stateOverlay) GetSessionCleanupCompletion(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupCompletion, error) {
+	return overlay.client.GetSessionCleanupCompletion(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string) (string, error) {
+	return overlay.client.GetSessionCleanupIdentity(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupIntent, error) {
+	return overlay.client.GetSessionCleanupIntent(ctx, namespace, sessionName)
+}
+
 func (overlay stateOverlay) GetSessionTurnCleanupReceipt(ctx context.Context, namespace string, sessionName string, promptAttemptID string) (*storagev1.SessionTurnCleanupReceipt, error) {
 	return overlay.client.GetSessionTurnCleanupReceipt(ctx, namespace, sessionName, promptAttemptID)
+}
+
+func (overlay stateOverlay) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID string) (bool, error) {
+	return overlay.client.HasSessionCleanupFenceForUID(ctx, sessionUID)
+}
+
+func (overlay stateOverlay) HasSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (bool, error) {
+	return overlay.client.HasSessionCleanupIntent(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) ListSessionCleanupIntents(ctx context.Context) ([]storagev1.SessionCleanupIntent, error) {
+	return overlay.client.ListSessionCleanupIntents(ctx)
+}
+
+func (overlay stateOverlay) ListSessionCleanupTurns(ctx context.Context, intent storagev1.SessionCleanupIntent) ([]storagev1.SessionTurn, error) {
+	return overlay.client.ListSessionCleanupTurns(ctx, intent)
+}
+
+func (overlay stateOverlay) PrepareSessionCleanup(ctx context.Context, intent storagev1.SessionCleanupIntent) (*storagev1.SessionCleanupIntent, error) {
+	return overlay.client.PrepareSessionCleanup(ctx, intent)
+}
+
+func (overlay stateOverlay) RegisterTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	return overlay.client.RegisterTaskDataFence(ctx, namespace, taskName)
+}
+
+func (overlay stateOverlay) ReleaseTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	return overlay.client.ReleaseTaskDataFence(ctx, fence)
+}
+
+func (overlay stateOverlay) ResolveTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	return overlay.client.ResolveTaskDataFence(ctx, namespace, taskName)
 }
 
 func (overlay stateOverlay) RevokeTaskJob(ctx context.Context, identity storagev1.TaskJobIdentity) error {
