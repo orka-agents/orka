@@ -725,7 +725,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 }
 
 func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
-	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
+	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(repositoryMonitorOneLine(finding.Title), repositoryMonitorFindingDedupeMaxTitleRunes))
 	for _, cand := range candidates {
 		if finding.ID != "" && finding.ID == cand.findingID && finding.Line == cand.line {
 			return cand, repositoryMonitorFindingDedupeReasonID, true

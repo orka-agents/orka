@@ -669,7 +669,7 @@ func formatRepositoryMonitorExternalReplyBody(art repositoryMonitorCommentArt, s
 	case repositoryMonitorExternalThreadStatusWont:
 		prefix = fmt.Sprintf("%s · reviewed at `%s`; no code change was needed.", art.badge(repositoryMonitorBadgeNoChange), shortPushedSHA)
 	case repositoryMonitorExternalThreadStatusHuman:
-		prefix = fmt.Sprintf("%s · a person needs to follow up; Orka left this thread alone at `%s`.", art.badge(repositoryMonitorBadgeNeedsYou), shortPushedSHA)
+		prefix = fmt.Sprintf("%s · a person needs to follow up after `%s`.", art.badge(repositoryMonitorBadgeNeedsYou), shortPushedSHA)
 	default:
 		prefix = fmt.Sprintf("%s in `%s`.", art.badge(repositoryMonitorBadgeFixed), shortPushedSHA)
 	}

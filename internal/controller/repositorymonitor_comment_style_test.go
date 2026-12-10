@@ -21,6 +21,7 @@ func TestRepositoryMonitorCommentArtAcceptsOnlyPlainHTTPSBases(t *testing.T) {
 		"https://orka.example.orka.ai/bot#top":             "",
 		"https://me:pw@orka.example.orka.ai/bot":           "",
 		"https://user@orka.example.orka.ai/bot":            "",
+		"https://[::1]/bot":                                "",
 		"https://orka.example.orka.ai/\"><script>":         "",
 		"https://" + strings.Repeat("a", 200) + ".orka.ai": "",
 	} {
@@ -45,7 +46,7 @@ func TestRepositoryMonitorIssueStatusCommentLayout(t *testing.T) {
 		"<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n## Plan ready\n\n| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| **Done** | **Next** | **Next** | **Next** |\n\nAdd a health endpoint.",
 		"<details><summary>Plan (1 step)</summary>\n\n1. Add the handler\n\n</details>",
 		"<details><summary>Acceptance criteria (1)</summary>\n\n- GET /healthz returns 200\n\n</details>",
-		"<details><summary>How it will be checked</summary>\n\n- go test ./internal/api\n\n</details>\n\n<sub>Orka keeps this comment up to date as the work moves.</sub>",
+		"<details><summary>How it will be checked</summary>\n\n```sh\ngo test ./internal/api\n```\n\n</details>\n\n<sub>Orka keeps this comment up to date as the work moves.</sub>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
@@ -73,6 +74,7 @@ func TestRepositoryMonitorIssueStatusCommentStates(t *testing.T) {
 		{"stopped", repositoryMonitorIssuePhaseBlocked, repositoryMonitorIssueSkipStoppedByCommand, repositoryMonitorIssueActionPlan, []string{"## Stopped by a maintainer", "| **Paused** |"}},
 		{"other block", repositoryMonitorIssuePhaseBlocked, "no_editable_target", repositoryMonitorIssueActionPlan, []string{"**Blocked:** no editable target (`no_editable_target`)."}},
 		{"free-text block", repositoryMonitorIssuePhaseBlocked, "Odd `reason`\n## Done", repositoryMonitorIssueActionPlan, []string{"**Blocked:** odd `reason` ## done."}},
+		{"secret-shaped block", repositoryMonitorIssuePhaseBlocked, "ghp_" + strings.Repeat("a", 36), repositoryMonitorIssueActionPlan, []string{"**Blocked:** [redacted]."}},
 		{"researching", repositoryMonitorIssuePhaseResearching, "", repositoryMonitorIssueActionResearch, []string{"## Orka is researching this issue\n\nWhat happened."}},
 		{"done", repositoryMonitorIssuePhaseComplete, "", repositoryMonitorIssueActionMutateToPR, []string{"## Done", "| **Done** | **Done** | **Done** | **Done** |"}},
 	} {
@@ -173,11 +175,36 @@ func TestRepositoryMonitorExternalReplyBodies(t *testing.T) {
 	t.Parallel()
 	for status, want := range map[string]string{
 		repositoryMonitorExternalThreadStatusWont:  "**No change** · reviewed at `abc`; no code change was needed.\n\nnote\n\n<!-- m -->",
-		repositoryMonitorExternalThreadStatusHuman: "**Needs you** · a person needs to follow up; Orka left this thread alone at `abc`.\n\nnote\n\n<!-- m -->",
+		repositoryMonitorExternalThreadStatusHuman: "**Needs you** · a person needs to follow up after `abc`.\n\nnote\n\n<!-- m -->",
 		repositoryMonitorExternalThreadStatusFixed: "**Fixed** in `abc`.\n\nnote\n\n<!-- m -->",
 	} {
 		if got := formatRepositoryMonitorExternalReplyBody(repositoryMonitorCommentArt{}, status, "abc", "note", "<!-- m -->"); got != want {
 			t.Errorf("reply for %q = %q, want %q", status, got, want)
 		}
+	}
+}
+
+func TestRepositoryMonitorIssueStatusKeepsValidationCommandsVerbatim(t *testing.T) {
+	t.Parallel()
+	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"S","validationCommands":["grep -F 'a  b' file","for f in *.go; do\n  gofmt -l \"$f\"\ndone","echo ` + "```" + `"]}`}
+	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, &store.MonitorItem{Number: 1, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}, record)
+	want := "<details><summary>How it will be checked</summary>\n\n````sh\ngrep -F 'a  b' file\n\nfor f in *.go; do\n  gofmt -l \"$f\"\ndone\n\necho ```\n````\n\n</details>"
+	if !strings.Contains(body, want) {
+		t.Fatalf("body missing %q:\n%s", want, body)
+	}
+}
+
+func TestRepositoryMonitorDeduplicateInlineFindingsLongSpacedTitle(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "rev-1", HeadSHA: "head"}
+	title := "a" + strings.Repeat(" ", 240) + "z"
+	previous := repositoryMonitorReviewFinding{ID: "f-1a2b3c", Priority: "P1", File: "a.go", Line: 10, Title: title}
+	rawThreads := []repositoryMonitorRawExternalThread{{
+		ID: "T-orka", Path: "a.go", Line: 10,
+		Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: renderRepositoryMonitorInlineFinding(repositoryMonitorCommentArt{}, record, previous)}},
+	}}
+	kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{{ID: "f-4d5e6f", Priority: "P1", File: "a.go", Line: 10, Title: title}}, rawThreads)
+	if len(dups) != 1 || len(kept) != 0 {
+		t.Fatalf("kept=%+v dups=%+v, want the same long title suppressed", kept, dups)
 	}
 }
