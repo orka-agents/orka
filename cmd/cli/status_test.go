@@ -1,197 +1,130 @@
-/* Copyright (c) 2026. MIT License - see LICENSE file for details. */
-
 package main
 
 import (
-	"encoding/json"
-	"fmt"
+	"bytes"
+	"errors"
+	"io"
 	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/orka-agents/orka/internal/cli/client"
 )
 
-const (
-	statusError  = "error"
-	tasksAPIPath = "/api/v1/tasks"
-)
+type statusRoundTripper func(*http.Request) (*http.Response, error)
 
-func TestNewStatusCmd_Structure(t *testing.T) {
-	cmd := newStatusCmd()
-
-	if cmd.Use != "status" {
-		t.Errorf("Use = %q, want %q", cmd.Use, "status")
-	}
-	if cmd.Short == "" {
-		t.Error("Short description should not be empty")
-	}
+func (transport statusRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
 }
 
-func statusServer(healthy, ready bool, tasks []client.TaskSummary, agents []client.AgentSummary) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/healthz":
-			status := "ok"
-			if !healthy {
-				status = statusError
-			}
-			json.NewEncoder(w).Encode(map[string]any{"status": status}) //nolint:errcheck
-		case "/readyz":
-			status := "ok"
-			if !ready {
-				status = statusError
-			}
-			json.NewEncoder(w).Encode(map[string]any{"status": status}) //nolint:errcheck
-		case tasksAPIPath:
-			items := make([]map[string]any, len(tasks))
-			for i, t := range tasks {
-				items[i] = map[string]any{
-					"metadata": map[string]any{"name": t.Name, "namespace": t.Namespace},
-					"spec":     map[string]any{"type": t.Type},
-					"status":   map[string]any{"phase": t.Phase},
-				}
-			}
-			json.NewEncoder(w).Encode(map[string]any{"items": items}) //nolint:errcheck
-		case "/api/v1/agents":
-			items := make([]map[string]any, len(agents))
-			for i, a := range agents {
-				items[i] = map[string]any{
-					"metadata": map[string]any{"name": a.Name},
-				}
-			}
-			json.NewEncoder(w).Encode(map[string]any{"items": items}) //nolint:errcheck
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-}
-
-func TestNewStatusCmd_HealthyServer(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := statusServer(true, true,
-		[]client.TaskSummary{
-			{Name: "t1", Phase: "Running"},
-			{Name: "t2", Phase: "Succeeded"},
+func TestRunStatus(t *testing.T) {
+	const identityPath = "/api/v1/auth/whoami"
+	const identityMarker = "private-identity-fixture"
+	identityOnly := []string{identityPath}
+	allRequests := []string{identityPath, "/api/v1/tasks", "/api/v1/agents", "/healthz", "/readyz"}
+	for _, test := range []struct {
+		name         string
+		identityCode int
+		identityBody string
+		healthCode   int
+		readyCode    int
+		tasksFail    bool
+		wantRequests []string
+		wantStdout   []string
+		wantStderr   string
+	}{
+		{
+			name: "hidden probes", identityCode: http.StatusOK,
+			healthCode: http.StatusNotFound, readyCode: http.StatusNotFound,
+			wantRequests: allRequests,
+			wantStdout:   []string{"✓ Reachable", "Running:    1", "Agents:    1", "Health:  not exposed", "Ready:   not exposed"},
 		},
-		[]client.AgentSummary{{Name: "a1"}},
-	)
-	defer srv.Close()
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewStatusCmd_UnhealthyServer(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := statusServer(false, false, nil, nil)
-	defer srv.Close()
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewStatusCmd_UnreachableServer(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", "http://127.0.0.1:1"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewStatusCmd_TaskErrors(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/healthz":
-			json.NewEncoder(w).Encode(map[string]any{"status": "ok"}) //nolint:errcheck
-		case "/readyz":
-			json.NewEncoder(w).Encode(map[string]any{"status": "ok"}) //nolint:errcheck
-		case tasksAPIPath:
-			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprint(w, "task error") //nolint:errcheck
-		case "/api/v1/agents":
-			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Fprint(w, "agent error") //nolint:errcheck
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewStatusCmd_AutonomousTasks(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	tasks := []client.TaskSummary{
-		{Name: "auto-1", Phase: "Running", Iteration: 3},
-		{Name: "normal", Phase: "Succeeded", Iteration: 0},
-	}
-
-	srv := statusServer(true, true, tasks, nil)
-	defer srv.Close()
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
-	}
-}
-
-func TestNewStatusCmd_ScheduledTasks(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-
-	tasks := []client.TaskSummary{
-		{Name: "sched-1", Phase: "Scheduled"},
-	}
-
-	srv := statusServer(true, true, tasks, nil)
-	defer srv.Close()
-
-	cmd := newStatusCmd()
-	root := newRootCmd()
-	root.AddCommand(cmd)
-	root.SetArgs([]string{"status", "--server", srv.URL})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("Execute() error: %v", err)
+		{
+			name: "exposed probes", identityCode: http.StatusOK,
+			healthCode: http.StatusOK, readyCode: http.StatusOK,
+			wantRequests: allRequests,
+			wantStdout:   []string{"Running:    1", "Agents:    1", "Health:  ✓ Healthy", "Ready:   ✓ Ready"},
+		},
+		{
+			name: "health probe failure", identityCode: http.StatusOK,
+			healthCode: http.StatusServiceUnavailable, readyCode: http.StatusOK,
+			wantRequests: allRequests,
+			wantStdout:   []string{"Running:    1", "Agents:    1", "Health:  ✗ Probe failed (HTTP 503)", "Ready:   ✓ Ready"},
+		},
+		{
+			name: "task failure does not skip agents", identityCode: http.StatusOK, tasksFail: true,
+			healthCode: http.StatusOK, readyCode: http.StatusOK,
+			wantRequests: allRequests,
+			wantStdout:   []string{"Agents:    1", "Health:  ✓ Healthy", "Ready:   ✓ Ready"},
+			wantStderr:   "Tasks:   ✗ Error (API error (HTTP 500): task list failed)",
+		},
+		{
+			name: "unauthenticated", identityCode: http.StatusUnauthorized,
+			wantRequests: identityOnly, wantStderr: "Authentication failed (HTTP 401)",
+		},
+		{
+			name: "forbidden", identityCode: http.StatusForbidden,
+			wantRequests: identityOnly, wantStderr: "Authorization failed (HTTP 403)",
+		},
+		{
+			name: "identity transport failure",
+			wantRequests: identityOnly, wantStderr: "Could not complete the API identity check",
+		},
+		{
+			name: "identity decode failure", identityCode: http.StatusOK, identityBody: identityMarker,
+			wantRequests: identityOnly, wantStderr: "Could not complete the API identity check",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tasksCode, tasksBody := http.StatusOK, `{"items":[{"status":{"phase":"Running"}}]}`
+			if test.tasksFail {
+				tasksCode, tasksBody = http.StatusInternalServerError, "task list failed"
+			}
+			identityBody := test.identityBody
+			if identityBody == "" {
+				identityBody = `{"subject":"` + identityMarker + `"}`
+			}
+			responses := map[string]struct {
+				code int
+				body string
+			}{
+				identityPath:     {test.identityCode, identityBody},
+				"/api/v1/tasks":  {tasksCode, tasksBody},
+				"/api/v1/agents": {http.StatusOK, `{"items":[{"metadata":{"name":"test-agent"}}]}`},
+				"/healthz":       {test.healthCode, `{"status":"ok"}`},
+				"/readyz":        {test.readyCode, `{"status":"ok"}`},
+			}
+			requests := make([]string, 0, len(allRequests))
+			apiClient := &client.Client{
+				BaseURL: "https://orka.example.test",
+				HTTPClient: &http.Client{Transport: statusRoundTripper(func(req *http.Request) (*http.Response, error) {
+					path := req.URL.Path
+					requests = append(requests, path)
+					response, exists := responses[path]
+					if !exists || response.code == 0 {
+						return nil, errors.New("no response available")
+					}
+					return &http.Response{StatusCode: response.code, Body: io.NopCloser(strings.NewReader(response.body))}, nil
+				})},
+			}
+			var stdout, stderr bytes.Buffer
+			runStatus(t.Context(), apiClient, &stdout, &stderr)
+			require.Equal(t, test.wantRequests, requests)
+			for _, want := range test.wantStdout {
+				require.Contains(t, stdout.String(), want)
+			}
+			if test.wantStderr == "" {
+				require.Empty(t, stderr.String())
+			} else {
+				require.Contains(t, stderr.String(), test.wantStderr)
+			}
+			if len(test.wantRequests) == 1 {
+				require.Contains(t, stderr.String(), "Skipping task and agent queries")
+			}
+			require.NotContains(t, stdout.String()+stderr.String(), identityMarker)
+			require.NotContains(t, stdout.String()+stderr.String(), "Unreachable")
+		})
 	}
 }

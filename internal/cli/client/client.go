@@ -31,6 +31,18 @@ type Client struct {
 	NativeSessionMaxBytes int
 }
 
+type HTTPResponseError struct {
+	StatusCode int
+	body       string
+}
+
+func (err *HTTPResponseError) Error() string {
+	if err.StatusCode == http.StatusUnauthorized {
+		return fmt.Sprintf("API error (HTTP 401): %s (run 'orka auth login' to refresh OIDC credentials, or 'orka login' for GitHub sign-in)", strings.TrimSpace(err.body))
+	}
+	return fmt.Sprintf("API error (HTTP %d): %s", err.StatusCode, err.body)
+}
+
 func NewWithNamespace(baseURL, token, namespace string) *Client {
 	return &Client{
 		BaseURL:    baseURL,
@@ -215,11 +227,8 @@ func (c *Client) doRaw(ctx context.Context, method, reqURL string, body []byte) 
 		return nil, nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, resp.Header, fmt.Errorf("API error (HTTP 401): %s (run 'orka auth login' to refresh OIDC credentials, or 'orka login' for GitHub sign-in)", strings.TrimSpace(string(respBody)))
-	}
-	if resp.StatusCode >= 400 {
-		return nil, resp.Header, fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(respBody))
+	if resp.StatusCode >= http.StatusBadRequest {
+		return nil, resp.Header, &HTTPResponseError{StatusCode: resp.StatusCode, body: string(respBody)}
 	}
 	return respBody, resp.Header, nil
 }
