@@ -1750,6 +1750,9 @@ func TestUserRequestedNoWait(t *testing.T) {
 		want bool
 	}{
 		{name: "do not wait", msg: "Start a task. Do not wait for it to finish.", want: true},
+		{name: "do not wait for scan", msg: "Start a scan. Do not wait for the scan to finish.", want: true},
+		{name: "without waiting for audit", msg: "Run the audit without waiting for the audit to complete.", want: true},
+		{name: "do not wait for deployment", msg: "Trigger a deployment and don't wait for the deployment to finish.", want: true},
 		{name: "don't wait", msg: "Run this job, don't wait for completion.", want: true},
 		{name: "don't wait for results without article", msg: "Start the job; don't wait for results.", want: true},
 		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},

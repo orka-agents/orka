@@ -1646,19 +1646,21 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 	return w.Flush()
 }
 
+const noWaitTaskNouns = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
+
 var (
 	noWaitExplicitWaitPattern = regexp.MustCompile(
-		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?|review|audit|it|them|completion|results?|output|findings?)\b|` +
-			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?|review|audit))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
+		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:` + noWaitTaskNouns + `|it|them|completion|results?|output|findings?)\b|` +
+			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
-			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
 	noWaitBackgroundPattern = regexp.MustCompile(
 		`(?i)\bfire[\s-]+and[\s-]+forget\b|` +
-			`\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|background\s+(?:task|job|build|run)|asynchronously)\b`,
+			`\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|background\s+(?:` + noWaitTaskNouns + `)|asynchronously)\b`,
 	)
 )
 
