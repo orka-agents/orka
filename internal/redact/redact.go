@@ -759,7 +759,7 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		}
 		return
 	}
-	if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$' {
+	if isJSUnicodeIdentPart(r) {
 		if !top.inIdent {
 			top.isPropIdent = top.afterPropDot
 			top.afterPropDot = false
@@ -795,6 +795,21 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	top.afterBreak = false
 	top.labelBreak = false
 	top.canRegex = false
+}
+
+var jsUnicodeIdentTables = []*unicode.RangeTable{
+	unicode.Letter,
+	unicode.Nl,
+	unicode.Mn,
+	unicode.Mc,
+	unicode.Nd,
+	unicode.Pc,
+	unicode.Other_ID_Start,
+	unicode.Other_ID_Continue,
+}
+
+func isJSUnicodeIdentPart(r rune) bool {
+	return r == '_' || r == '$' || r == '\u200c' || r == '\u200d' || unicode.IsOneOf(jsUnicodeIdentTables, r)
 }
 
 func isJSUnicodeWhitespace(r rune) bool {

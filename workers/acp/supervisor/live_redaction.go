@@ -167,6 +167,9 @@ const redactionWhitespace = " \t\n\f\r"
 var redactionProbes = []string{
 	"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy'`,
 	"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy`", `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\"`, `Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy\'`,
+}
+
+var redactionOperatorProbes = []string{
 	"=Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", ":Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy",
 }
 
@@ -174,32 +177,44 @@ func patternSafeCut(text string, limit int) int {
 	space := strings.LastIndexAny(text[:limit], redactionWhitespace) + 1
 	line := strings.LastIndexByte(text[:limit], '\n') + 1
 	for _, cut := range []int{space, line} {
-		if cut > 0 && patternFinal(text[:cut], text[cut:]) {
+		if cut > 0 && patternFinal(text[:cut], text[cut:], true) {
 			return cut
 		}
 	}
 	return 0
 }
 
-func patternFinal(prefix, rest string) bool {
+func patternFinal(prefix, rest string, checkOperators bool) bool {
 	if redact.HasOpenSensitiveAssignment(prefix) {
 		return false
 	}
 	redacted := executionevents.RedactExecutionEventText(prefix)
-	for _, probe := range redactionProbes {
-		if executionevents.RedactExecutionEventText(prefix+probe) != redacted+probe {
-			return false
-		}
+	if !probesClean(prefix, redacted, redactionProbes) {
+		return false
+	}
+	if checkOperators && !probesClean(prefix, redacted, redactionOperatorProbes) {
+		return false
 	}
 	if redacted+executionevents.RedactExecutionEventText(rest) != executionevents.RedactExecutionEventText(prefix+rest) {
 		return false
 	}
-	if rest == "" {
+	if !checkOperators || rest == "" {
 		return true
 	}
 	joined := prefix + rest
-	for _, probe := range redactionProbes {
-		if executionevents.RedactExecutionEventText(joined+probe) != redacted+executionevents.RedactExecutionEventText(rest+probe) {
+	for _, probes := range [][]string{redactionProbes, redactionOperatorProbes} {
+		for _, probe := range probes {
+			if executionevents.RedactExecutionEventText(joined+probe) != redacted+executionevents.RedactExecutionEventText(rest+probe) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func probesClean(prefix, redacted string, probes []string) bool {
+	for _, probe := range probes {
+		if executionevents.RedactExecutionEventText(prefix+probe) != redacted+probe {
 			return false
 		}
 	}
@@ -232,7 +247,7 @@ func (s *redactionStream) release() string {
 	if s.redactor != nil && s.redactor.heldPrefixLength(s.held) > 0 {
 		return ""
 	}
-	if !releasablePlainText.MatchString(s.held) || heldCredentialShape.MatchString(s.held) || !patternFinal(s.held, "") {
+	if !releasablePlainText.MatchString(s.held) || heldCredentialShape.MatchString(s.held) || !patternFinal(s.held, "", false) {
 		return ""
 	}
 	redacted := executionevents.RedactExecutionEventText(s.held)
