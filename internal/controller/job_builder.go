@@ -279,6 +279,25 @@ var repositoryMonitorValidationShellWrapper = fmt.Sprintf(
 	workerenv.RepositoryValidationUnavailableExitCode,
 )
 
+var repositoryMonitorValidationOutputTailShellWrapper = fmt.Sprintf(
+	`/bin/sh "$0" 2>&1; status=$?; if [ "$status" -eq %d ]; then exit 1; fi; exit "$status"`,
+	workerenv.RepositoryValidationUnavailableExitCode,
+)
+
+const repositoryMonitorValidationShell = "/bin/sh"
+
+func repositoryMonitorValidationContainerArgs(outputTailBytes int32) []string {
+	commandPath := path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile)
+	if outputTailBytes <= 0 {
+		return []string{repositoryMonitorValidationSandboxWorkerMode, repositoryMonitorValidationShell, "-c", repositoryMonitorValidationShellWrapper, commandPath}
+	}
+	return []string{
+		repositoryMonitorValidationSandboxWorkerMode,
+		fmt.Sprintf("%s=%d", workerenv.RepositoryValidationOutputTailFlag, outputTailBytes),
+		repositoryMonitorValidationShell, "-c", repositoryMonitorValidationOutputTailShellWrapper, commandPath,
+	}
+}
+
 func repositoryMonitorValidationRunAsUser(task *corev1alpha1.Task) (int64, error) {
 	if task == nil || strings.TrimSpace(string(task.UID)) == "" {
 		return 0, fmt.Errorf("repository validation task UID is required for process isolation")
@@ -442,6 +461,7 @@ type JobBuildOptions struct {
 	GatewayReplyEligible        bool
 	ResolvedApprovalsJSON       string
 	RepositoryMonitorValidation bool
+	ValidationOutputTailBytes   int32
 	ConnectionBindings          []corev1alpha1.ConnectionBinding
 	Reader                      client.Reader
 	ConnectionBindingsFrozen    bool
@@ -725,13 +745,10 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			}
 			if opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task) {
 				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
-				container.Args = []string{
-					repositoryMonitorValidationSandboxWorkerMode,
-					"/bin/sh",
-					"-c",
-					repositoryMonitorValidationShellWrapper,
-					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
+				if opts.ValidationOutputTailBytes < 0 || opts.ValidationOutputTailBytes > workerenv.RepositoryValidationMaxOutputTailBytes {
+					return corev1.Container{}, fmt.Errorf("repository validation output tail must be between 0 and %d bytes", workerenv.RepositoryValidationMaxOutputTailBytes)
 				}
+				container.Args = repositoryMonitorValidationContainerArgs(opts.ValidationOutputTailBytes)
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {

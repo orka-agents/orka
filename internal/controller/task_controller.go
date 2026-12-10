@@ -1893,10 +1893,18 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 
 	connectionBindings := taskConnectionBindings(frozenConnections)
 
+	var validationOutputTailBytes int32
+	if validationTask {
+		if validationOutputTailBytes, err = r.repositoryMonitorValidationOutputTailBytes(ctx, task); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	job, err := r.JobBuilder.BuildWithOptions(ctx, jobTask, agent, provider, JobBuildOptions{
 		ResolvedApprovalsJSON:       resolvedApprovalsJSON,
 		AISoul:                      aiSoul,
 		RepositoryMonitorValidation: validationTask,
+		ValidationOutputTailBytes:   validationOutputTailBytes,
 		ConnectionBindings:          connectionBindings,
 		ConnectionBindingsFrozen:    true,
 		ConnectorToolDigests:        nativeConnectorToolDigests(frozenClassification),
@@ -3586,7 +3594,7 @@ func (r *TaskReconciler) collectResult(ctx context.Context, task *corev1alpha1.T
 		return err
 	}
 	if validationTask {
-		return nil
+		return r.collectRepositoryMonitorValidationOutputTail(ctx, task)
 	}
 
 	_, err = r.ResultStore.GetResult(ctx, task.Namespace, task.Name)

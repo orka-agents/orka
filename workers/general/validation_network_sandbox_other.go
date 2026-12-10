@@ -13,6 +13,12 @@ import (
 	"runtime"
 )
 
+var validationWaitCommand = validationWaitCommandDirect
+
+func protectValidationOutputTailSupervisor() error {
+	return fmt.Errorf("validation output capture requires Linux, current OS is %s", runtime.GOOS)
+}
+
 func installValidationProcessLimit() error {
 	return fmt.Errorf("validation process limit requires Linux, current OS is %s", runtime.GOOS)
 }

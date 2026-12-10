@@ -148,6 +148,7 @@ How monitors review and repair pull requests.
 | --- | --- | --- |
 | [0038](0038-repository-monitor-repair-validation.md) | Validate repository monitor repairs before publishing them | Accepted, not implemented |
 | [0071](0071-repository-monitor-review-requesters.md) | Gate repository monitor review requests on code owners or named teams | Accepted |
+| [0073](0073-opt-in-validation-output-tail.md) | Keep repository monitor validation output only on opt-in | Proposed |
 
 ### Repository security scans
 

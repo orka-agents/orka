@@ -243,6 +243,7 @@ type repositoryValidationCommandBinding struct {
 	Image              string `json:"image"`
 	HeadSHA            string `json:"headSHA"`
 	CommandDigest      string `json:"commandDigest"`
+	OutputTailBytes    int32  `json:"outputTailBytes,omitempty"`
 }
 
 type RepositoryValidationCommandBinding struct {
@@ -258,6 +259,7 @@ type RepositoryValidationCommandBinding struct {
 	Image              string
 	HeadSHA            string
 	CommandDigest      string
+	OutputTailBytes    int32
 }
 
 func FindRepositoryValidationCommandBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, namespace, validationTaskName string) (*RepositoryValidationCommandBinding, error) {
@@ -304,11 +306,13 @@ func FindRepositoryValidationCommandBinding(ctx context.Context, bindingStore Re
 				Image:              binding.Image,
 				HeadSHA:            binding.HeadSHA,
 				CommandDigest:      binding.CommandDigest,
+				OutputTailBytes:    binding.OutputTailBytes,
 			}
 			if event.Actor != repositoryValidationBindingActor || event.Summary != repositoryValidationBindingSummary ||
 				candidate.MonitorNamespace != namespace || candidate.MonitorName == "" || candidate.MonitorUID == "" ||
 				candidate.ReviewTaskName == "" || candidate.ReviewTaskUID == "" || candidate.Image == "" ||
-				candidate.HeadSHA == "" || candidate.CommandDigest == "" || event.ItemSHA != candidate.HeadSHA {
+				candidate.HeadSHA == "" || candidate.CommandDigest == "" || event.ItemSHA != candidate.HeadSHA ||
+				!validRepositoryValidationOutputTailBytes(candidate.OutputTailBytes) {
 				return nil, errRepositoryValidationBindingConflict
 			}
 			if found != nil && *found != *candidate {
@@ -437,6 +441,7 @@ func RepositoryValidationCommandBindingEvent(parent *corev1alpha1.Task, monitor 
 		Image:              image,
 		HeadSHA:            headSHA,
 		CommandDigest:      commandDigest,
+		OutputTailBytes:    RepositoryValidationOutputTailBytes(monitor),
 	}
 	metadata, err := json.Marshal(binding)
 	if err != nil {
@@ -487,10 +492,23 @@ func RepositoryValidationCommandBindingMatches(existing, expected *store.Monitor
 		return false
 	}
 	var existingBinding, expectedBinding repositoryValidationCommandBinding
-	if json.Unmarshal([]byte(existing.MetadataJSON), &existingBinding) != nil || json.Unmarshal([]byte(expected.MetadataJSON), &expectedBinding) != nil {
+	if json.Unmarshal([]byte(existing.MetadataJSON), &existingBinding) != nil || json.Unmarshal([]byte(expected.MetadataJSON), &expectedBinding) != nil ||
+		!validRepositoryValidationOutputTailBytes(existingBinding.OutputTailBytes) {
 		return false
 	}
+	existingBinding.OutputTailBytes = expectedBinding.OutputTailBytes
 	return existingBinding == expectedBinding
+}
+
+func RepositoryValidationOutputTailBytes(monitor *corev1alpha1.RepositoryMonitor) int32 {
+	if monitor == nil || monitor.Spec.Validation.OutputTailBytes == nil {
+		return 0
+	}
+	return min(max(*monitor.Spec.Validation.OutputTailBytes, 0), workerenv.RepositoryValidationMaxOutputTailBytes)
+}
+
+func validRepositoryValidationOutputTailBytes(value int32) bool {
+	return value >= 0 && value <= workerenv.RepositoryValidationMaxOutputTailBytes
 }
 
 func RepositoryValidationCommandDigest(command string) string {

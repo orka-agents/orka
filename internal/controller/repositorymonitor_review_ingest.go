@@ -491,7 +491,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 		return result, true, nil
 	}
 
-	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask)
+	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask, binding.OutputTailBytes)
 	if validationTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		result.Status = repositoryMonitorValidationStatusPassed
 		return result, false, nil
@@ -773,14 +773,14 @@ func validateRepositoryMonitorValidationWorkspace(reviewTask, validationTask *co
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx context.Context, task *corev1alpha1.Task) string {
+func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx context.Context, task *corev1alpha1.Task, outputTailBytes int32) string {
 	parts := make([]string, 0, 2)
 	if message := strings.TrimSpace(task.Status.Message); message != "" {
 		parts = append(parts, message)
 	}
-	if r.ResultStore != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
+	if outputTailBytes > 0 && r.ResultStore != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
 		if raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name); err == nil {
-			if output := strings.TrimSpace(string(raw)); output != "" {
+			if output := repositoryMonitorValidationOutputTailFromResult(raw, outputTailBytes); output != "" {
 				parts = append(parts, output)
 			}
 		}
