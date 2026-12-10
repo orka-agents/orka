@@ -198,7 +198,7 @@ func (c *Client) upload(ctx context.Context, m *method, request, response proto.
 	open func(context.Context, ...grpc.CallOption) (grpc.ClientStream, error)) error {
 	path := blobPathOf(request.ProtoReflect().Descriptor())
 	data := takeBlob(request.ProtoReflect(), path)
-	what, limit := m.name+" blob", c.maxBlobBytes
+	what, limit := m.name+" blob", blobBound(path, c.maxBlobBytes)
 	if m.contract == storagev1.ArtifactsContract && c.limits.MaxArtifactBytes > 0 && c.limits.MaxArtifactBytes < limit {
 		what, limit = "artifact", c.limits.MaxArtifactBytes
 	}
@@ -273,8 +273,9 @@ func (c *Client) download(ctx context.Context, m *method, request, response prot
 		return decodeError(ctx, m, err, evidence)
 	}
 	declared, headerErr := parseBlobHeader(header)
-	if headerErr == nil && declared.size > c.maxBlobBytes {
-		return storagev1.TooLargeError{What: m.name + " response blob", Size: declared.size, Limit: c.maxBlobBytes}
+	limit := blobBound(blobPathOf(response.ProtoReflect().Descriptor()), c.maxBlobBytes)
+	if headerErr == nil && declared.size > limit {
+		return storagev1.TooLargeError{What: m.name + " response blob", Size: declared.size, Limit: limit}
 	}
 	if err := stream.RecvMsg(response); err != nil {
 		if errors.Is(err, io.EOF) {
