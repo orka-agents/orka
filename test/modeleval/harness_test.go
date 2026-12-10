@@ -10,6 +10,7 @@ package modeleval
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -109,8 +110,10 @@ func loadEvalConfig() (evalConfig, error) {
 	maxTokens := 4096
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_MAX_TOKENS")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 {
-			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_MAX_TOKENS=%q: must be a positive integer", raw)
+		if err != nil || parsed <= 0 || parsed > math.MaxInt32 {
+			return evalConfig{}, fmt.Errorf(
+				"invalid ORKA_EVAL_MAX_TOKENS=%q: must be an integer in [1, %d]", raw, math.MaxInt32,
+			)
 		}
 		maxTokens = parsed
 	}

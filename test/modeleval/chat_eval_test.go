@@ -193,6 +193,10 @@ func runChatEvalTrial(t *testing.T, tc chatEvalCase, trial int) TrialResult {
 	if req.Model == "" {
 		req.Model = evalCfg.Model
 	}
+	if req.MaxTokens == nil && evalCfg.MaxOutputTokens > 0 {
+		maxTokens := int32(evalCfg.MaxOutputTokens)
+		req.MaxTokens = &maxTokens
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return TrialResult{Trial: trial, InfraError: err.Error(), DurationMS: time.Since(start).Milliseconds()}
