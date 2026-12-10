@@ -291,11 +291,12 @@ issued without an expiry or a refresh token, since a host takes only one that ex
 Then it links the account, and the host starts. The invited person needs only a browser and the
 Copilot app. They cannot manage the host themselves, so keep idle suspension off for them, or
 wake their hosts. If they later run `orka login`, they reach the same link and host. An invite
-is single-use, lasts as long as its code (15 minutes), and does not survive a controller
-restart. The API server that creates an invite holds it in memory, so invites work only with
-one controller replica (`controller.replicas: 1`, the default): with more, a later request
-for the invite can reach a replica that does not have it. Running the command again starts
-another invite with a new code. Invites need
+is single-use and lasts as long as its code (15 minutes). Orka keeps each invite's state in
+its store, never its device code or any token, and the chart runs exactly one controller
+replica, which polls GitHub for its open invites. If the controller restarts while an
+invite is pending, nothing polls its code any more: approving it then links no one, and
+`orka host invite` reports it expired, asking you to run the command again. Running the
+command again starts another invite with a new code. Invites need
 `controller.githubSignIn.createHosts` on, since they exist to give someone a host.
 
 - The provider needs no tools. A dedicated GitHub App with only the permissions the host

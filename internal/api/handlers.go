@@ -218,7 +218,7 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		connectors:                cfg.Connectors,
 		githubSignIn:              cfg.GitHubSignIn,
 		signInLimiter:             newGitHubSignInLimiter(),
-		invites:                   &githubInvites{},
+		invites:                   newGitHubInvites(cfg.GitHubSignIn.Invites),
 		oidcEnabled:               cfg.OIDCEnabled,
 		oidcIssuer:                cfg.OIDCIssuer,
 		oidcAudience:              cfg.OIDCAudience,
