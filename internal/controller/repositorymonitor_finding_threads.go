@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -501,8 +502,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	}
 	markerPrefix := repositoryMonitorReviewMarkerPrefix(monitor, pr.Number, pr.HeadSHA)
 	var matched *repositoryMonitorPullRequestReviewResponse
-	for i := len(reviews) - 1; i >= 0; i-- {
-		review := reviews[i]
+	for _, review := range slices.Backward(reviews) {
 		if !repositoryMonitorReviewAuthoredByBot(review) {
 			continue
 		}
