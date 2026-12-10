@@ -1329,6 +1329,9 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 				i += end
 				continue
 			}
+			if strings.Contains(rest[i:], "${") || strings.Contains(rest[i:], "\\`") {
+				return len(rest)
+			}
 		}
 		if c == '\\' {
 			if i+1 >= len(rest) {

@@ -820,4 +820,8 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	if !okShortBackticks || strings.Contains(gotShortBackticks, "value") {
 		t.Fatalf("JSONDocument(manyShortBackticks) failed to redact repeated short backtick splits linearly")
 	}
+	nestedUnquoted := "PASSWORD=prefix" + strings.Repeat("`${", 2000) + "`secret-tail"
+	if got := SensitiveText(nestedUnquoted); got != "PASSWORD=[REDACTED]" {
+		t.Fatalf("SensitiveText(nestedUnquoted) = %q, want %q", got, "PASSWORD=[REDACTED]")
+	}
 }
