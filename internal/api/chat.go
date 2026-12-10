@@ -1665,14 +1665,20 @@ var (
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
+	noWaitAnyNegatedWaitPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|never)\s+wait\s+(?:for|until)\b|\bwithout\s+waiting\s+(?:for|until)\b`,
+	)
 	noWaitNegatedReportPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)|tell(?:ing)?\s+me\s+(?:the\s+results?|the\s+output|whether|if))\b`,
 	)
-	noWaitBackgroundLaunchPattern = regexp.MustCompile(
-		`(?i)\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
+	noWaitLaunchVerbPattern = regexp.MustCompile(
+		`(?i)\b(?:start|launch|kick\s+off|run|create)\b`,
 	)
-	noWaitNegatedLaunchPrefixPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+(?:start|launch|kick\s+off|run|create)\b`,
+	noWaitBackgroundMarkerPattern = regexp.MustCompile(
+		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
+	)
+	noWaitNegationTailPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
 	)
 )
 
@@ -1687,6 +1693,7 @@ func userRequestedNoWait(turnMessages []llm.Message) bool {
 		return false
 	}
 	cleaned := noWaitNegationPattern.ReplaceAllString(forWait, " ")
+	cleaned = noWaitAnyNegatedWaitPattern.ReplaceAllString(cleaned, " ")
 	cleaned = noWaitNegatedReportPattern.ReplaceAllString(cleaned, " ")
 	return !noWaitExplicitWaitPattern.MatchString(cleaned)
 }
@@ -1799,13 +1806,19 @@ func isNoWaitWordByte(c byte) bool {
 }
 
 func hasAffirmativeBackgroundLaunch(text string) bool {
-	for _, loc := range noWaitBackgroundLaunchPattern.FindAllStringIndex(text, -1) {
-		clauseStart := 0
-		if idx := strings.LastIndexAny(text[:loc[0]], ".!?;"); idx >= 0 {
-			clauseStart = idx + 1
+	for _, marker := range noWaitBackgroundMarkerPattern.FindAllStringIndex(text, -1) {
+		sentenceStart := 0
+		if idx := strings.LastIndexAny(text[:marker[0]], ".!?;"); idx >= 0 {
+			sentenceStart = idx + 1
 		}
-		prefix := text[clauseStart:loc[1]]
-		if noWaitNegatedLaunchPrefixPattern.MatchString(prefix) {
+		segment := text[sentenceStart:marker[0]]
+		verbs := noWaitLaunchVerbPattern.FindAllStringIndex(segment, -1)
+		if len(verbs) == 0 {
+			continue
+		}
+		lastVerb := verbs[len(verbs)-1]
+		beforeVerb := segment[:lastVerb[0]]
+		if noWaitNegationTailPattern.MatchString(beforeVerb) {
 			continue
 		}
 		return true
