@@ -1759,6 +1759,7 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
 		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
 		{name: "mixed async and explicit wait", msg: "Start lint asynchronously, wait for the build to finish, then return the lint task ID", want: false},
+		{name: "mixed background and wait until tests finish", msg: "Run the build in the background, but wait until the tests finish", want: false},
 		{name: "mixed explicit wait before background clause", msg: "Start lint, wait for the build to finish, and run deploy in the background.", want: false},
 		{name: "background but still asks for result", msg: "Start the build in the background and wait for it to finish and report the result.", want: false},
 		{name: "do not wait for approval but wait for build", msg: "do not wait for my approval; wait for the build to finish and report the result", want: false},

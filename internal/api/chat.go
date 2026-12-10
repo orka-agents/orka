@@ -1648,13 +1648,13 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 
 var (
 	noWaitExplicitWaitPattern = regexp.MustCompile(
-		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|it|them|completion|results?|output)\b|` +
-			`\bwait\s+until\s+(?:it|they|the\s+(?:task|job|build|run))\s+(?:finishes|completes|succeeds|is\s+done)\b|` +
-			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output)\b`,
+		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?|review|audit|it|them|completion|results?|output|findings?)\b|` +
+			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?|review|audit))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
+			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
-			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:tasks?|jobs?|builds?|runs?|tests?|checks?|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
 	noWaitBackgroundPattern = regexp.MustCompile(
 		`(?i)\bfire[\s-]+and[\s-]+forget\b|` +
