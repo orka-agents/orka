@@ -201,7 +201,7 @@ func hasClosingQuote(s string, valStart int, quote byte, shellCtx bool, parity *
 			return true
 		}
 		if i < len(rest)-1 {
-			if quote == '"' && isLiteralDoubleQuoteClose(s, valStart, i, parity) {
+			if quote == '"' && isLiteralDoubleQuoteClose(s, valStart, i, shellCtx, parity) {
 				return true
 			}
 			if quote == '\'' && isLiteralQuoteClose(s, valStart, i, quote, shellCtx, parity) {
@@ -367,7 +367,10 @@ type templateScanFrame struct {
 	braceDepth int
 	canRegex   bool
 	parenStack []bool
+	braceStack []bool
 	prevIdent  string
+	prevToken  byte
+	prevArrow  bool
 	forAwait   bool
 	dotCount   int
 	inIdent    bool
@@ -502,6 +505,8 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.labelBreak = top.afterBreak
 			top.afterBreak = false
 			top.prevIdent = string(c)
+			top.prevToken = 0
+			top.prevArrow = false
 			top.dotCount = 0
 			top.inIdent = true
 		} else if len(top.prevIdent) < 16 {
@@ -759,6 +764,8 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 		s.inRegex = true
 		top.canRegex = false
 		top.prevIdent = ""
+		top.prevToken = 0
+		top.prevArrow = false
 		top.forAwait = false
 		top.inIdent = false
 		top.afterBreak = false
@@ -768,6 +775,8 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	}
 	top.canRegex = true
 	top.prevIdent = ""
+	top.prevToken = '/'
+	top.prevArrow = false
 	top.forAwait = false
 	top.inIdent = false
 	top.afterBreak = false
@@ -775,9 +784,26 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	return false
 }
 
+func (f *templateScanFrame) afterBlockHead() bool {
+	if f.prevArrow {
+		return true
+	}
+	if f.prevToken == ')' || f.prevToken == ';' {
+		return true
+	}
+	switch f.prevIdent {
+	case "else", "do", "try", "finally", "catch", "switch":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
 	if c == '.' {
 		top.prevIdent = ""
+		top.prevToken = '.'
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -793,16 +819,27 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	top.dotCount = 0
 	switch c {
 	case '{':
+		isObjExpr := top.canRegex && top.braceDepth > 0 && !top.afterBlockHead()
+		top.braceStack = append(top.braceStack, isObjExpr)
 		top.braceDepth++
 		top.canRegex = true
 		top.prevIdent = ""
+		top.prevToken = '{'
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
 	case '}':
+		isObjExpr := false
+		if n := len(top.braceStack); n > 0 {
+			isObjExpr = top.braceStack[n-1]
+			top.braceStack = top.braceStack[:n-1]
+		}
 		top.braceDepth--
-		top.canRegex = true
+		top.canRegex = !isObjExpr
 		top.prevIdent = ""
+		top.prevToken = '}'
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -813,6 +850,8 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
 		top.canRegex = true
 		top.prevIdent = ""
+		top.prevToken = '('
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -824,12 +863,16 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		}
 		top.canRegex = isCtrl
 		top.prevIdent = ""
+		top.prevToken = ')'
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
 	case '`':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.prevToken = '`'
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -837,6 +880,8 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	case '"', '\'':
 		top.canRegex = false
 		top.prevIdent = ""
+		top.prevToken = c
+		top.prevArrow = false
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -844,7 +889,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	case '/':
 		s.pendingSlash = true
 	default:
+		top.prevArrow = c == '>' && top.prevToken == '='
 		top.prevIdent = ""
+		top.prevToken = c
 		top.forAwait = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -905,7 +952,7 @@ func scanQuotedAssignmentValue(s string, valStart int, shellCtx bool, parity *li
 		return scanLiteralQuotedValue(s, valStart, '\'', shellCtx, parity)
 	}
 	for i := 1; i < len(rest); i++ {
-		if rest[i] == quote && isLiteralDoubleQuoteClose(s, valStart, i, parity) {
+		if rest[i] == quote && isLiteralDoubleQuoteClose(s, valStart, i, shellCtx, parity) {
 			return i + 1
 		}
 	}
@@ -922,8 +969,8 @@ func scanLiteralQuotedValue(s string, valStart int, quote byte, shellCtx bool, p
 	return len(rest)
 }
 
-func isLiteralDoubleQuoteClose(s string, valStart, idx int, parity *lineQuoteParity) bool {
-	return isLiteralQuoteClose(s, valStart, idx, '"', false, parity)
+func isLiteralDoubleQuoteClose(s string, valStart, idx int, shellCtx bool, parity *lineQuoteParity) bool {
+	return isLiteralQuoteClose(s, valStart, idx, '"', shellCtx, parity)
 }
 
 func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
@@ -933,6 +980,9 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 	}
 	if countPrecedingBackslashes(rest, idx)%2 == 0 {
 		return true
+	}
+	if shellCtx && quote == '"' && !looksLikeWindowsPathBeforeQuote(rest[:idx]) {
+		return false
 	}
 	afterOffset := valStart + idx + 1
 	after := s[afterOffset:]
@@ -953,6 +1003,17 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, shellCtx, parity)
 	}
 	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, shellCtx, parity)
+}
+
+func looksLikeWindowsPathBeforeQuote(quotedPrefix string) bool {
+	if len(quotedPrefix) < 4 {
+		return false
+	}
+	content := quotedPrefix[1:]
+	if len(content) >= 3 && ((content[0] >= 'A' && content[0] <= 'Z') || (content[0] >= 'a' && content[0] <= 'z')) && content[1] == ':' && content[2] == '\\' {
+		return true
+	}
+	return strings.HasPrefix(content, `\\`)
 }
 
 func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
@@ -1121,9 +1182,10 @@ type lineQuoteParity struct {
 	ready           bool
 	cursor          int
 	lineEnd         int
-	remDouble       int
-	remSingle       int
 	seenDouble      int
+	seenSingle      int
+	doublePos       []int
+	singlePos       []int
 	btReady         bool
 	btLineStart     int
 	btLineEnd       int
@@ -1316,51 +1378,51 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 			}
 			switch s[p.cursor] {
 			case '"':
-				p.remDouble--
 				p.seenDouble++
 			case '\'':
-				p.remSingle--
+				p.seenSingle++
 			}
 			p.cursor++
 		}
 		return
 	}
 	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
-	seenDouble := 0
+	end := len(s)
+	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 {
+		end = pos + idx
+	}
+	seenDouble, seenSingle := 0, 0
 	for i := lineStart; i < pos; i++ {
 		if s[i] == '\\' && i+1 < pos && (s[i+1] == '\\' || s[i+1] == '"') {
 			i++
 			continue
 		}
-		if s[i] == '"' {
+		switch s[i] {
+		case '"':
 			seenDouble++
+		case '\'':
+			seenSingle++
 		}
 	}
-	end := pos
-	remDouble, remSingle := 0, 0
-	for end < len(s) {
-		c := s[end]
-		if c == '\r' || c == '\n' {
-			break
-		}
-		if c == '\\' && end+1 < len(s) && (s[end+1] == '\\' || s[end+1] == '"') {
-			end += 2
+	p.doublePos = p.doublePos[:0]
+	p.singlePos = p.singlePos[:0]
+	for i := lineStart; i < end; i++ {
+		if s[i] == '\\' && i+1 < end && (s[i+1] == '\\' || s[i+1] == '"') {
+			i++
 			continue
 		}
-		switch c {
+		switch s[i] {
 		case '"':
-			remDouble++
+			p.doublePos = append(p.doublePos, i)
 		case '\'':
-			remSingle++
+			p.singlePos = append(p.singlePos, i)
 		}
-		end++
 	}
 	p.ready = true
 	p.cursor = pos
 	p.lineEnd = end
-	p.remDouble = remDouble
-	p.remSingle = remSingle
 	p.seenDouble = seenDouble
+	p.seenSingle = seenSingle
 }
 
 func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) bool {
@@ -1369,15 +1431,28 @@ func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) b
 	}
 	p.advanceTo(s, pos)
 	if quote == '"' {
-		if p.remDouble < 2 || p.remDouble%2 != 0 {
-			return false
-		}
 		if p.seenDouble%2 == 1 && looksLikeOuterClosingDelimiter(s[pos+1:]) {
 			return false
 		}
-		return true
+		return hasMatchingQuoteOnLine(p.doublePos, pos)
 	}
-	return p.remSingle >= 2 && p.remSingle%2 == 0
+	if p.seenSingle%2 == 1 && looksLikeOuterClosingDelimiter(s[pos+1:]) {
+		return false
+	}
+	return hasMatchingQuoteOnLine(p.singlePos, pos)
+}
+
+func hasMatchingQuoteOnLine(positions []int, pos int) bool {
+	lo, hi := 0, len(positions)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if positions[mid] <= pos {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo < len(positions)
 }
 
 func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity) bool {
