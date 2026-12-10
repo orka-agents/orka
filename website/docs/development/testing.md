@@ -232,11 +232,14 @@ workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` wor
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
 
-`E2E Tests` builds each image once and runs the specs in parallel shards. Five `Build images` jobs each build a group
-of the 13 suite images (`e2eImageGroups` in `test/e2e/e2e_image_groups_test.go`), save them with `docker save`, and
-upload them as run artifacts. Seven spec jobs, each on its own Kind cluster, download every archive, `docker load` them,
-and run the suite with `E2E_PREBUILT_IMAGES=1`, which skips the image build and expects the suite's images, built from the same checkout, in the local Docker daemon. A final `E2E Tests` job passes only when
-every build and spec job did, so the check name stays stable when shards change.
+`E2E Tests` builds each image once and runs the specs in parallel shards. Six `Build images` jobs each build a group
+of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),
+save them with `docker save`, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
+Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
+`scripts/e2e-fetch-images.sh` waits for the build jobs, downloads the archives, and `docker load`s them. The suite runs with
+`E2E_PREBUILT_IMAGES=1`, which skips the image build and expects the suite's images, built from the same checkout, in
+the local Docker daemon. A final `E2E Tests` job passes only when every build and spec job did, so the check name stays
+stable when shards change.
 
 `scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
 ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file

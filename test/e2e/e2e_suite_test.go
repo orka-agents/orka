@@ -702,20 +702,11 @@ func buildE2EImages(builds []e2eImageBuild) {
 		}
 		return
 	}
-	logf := func(format string, args ...any) { _, _ = fmt.Fprintf(GinkgoWriter, format, args...) }
-	ExpectWithOffset(1, runE2EImageBuilds(builds, logf)).NotTo(HaveOccurred(), "Failed to build Docker images")
-}
-
-func runE2EImageBuilds(builds []e2eImageBuild, logf func(string, ...any)) error {
 	jobs := 3
 	if value := strings.TrimSpace(os.Getenv("E2E_IMAGE_BUILD_JOBS")); value != "" {
 		parsed, err := strconv.Atoi(value)
-		if err != nil {
-			return fmt.Errorf("E2E_IMAGE_BUILD_JOBS must be an integer: %w", err)
-		}
-		if parsed < 1 {
-			return fmt.Errorf("E2E_IMAGE_BUILD_JOBS must be at least 1, got %d", parsed)
-		}
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "E2E_IMAGE_BUILD_JOBS must be an integer")
+		ExpectWithOffset(1, parsed).To(BeNumerically(">=", 1), "E2E_IMAGE_BUILD_JOBS must be at least 1")
 		jobs = parsed
 	}
 	cacheSrc := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_SRC"))
@@ -737,12 +728,13 @@ func runE2EImageBuilds(builds []e2eImageBuild, logf func(string, ...any)) error 
 				errs[i] = fmt.Errorf("build %s: %w", build.image, err)
 				return
 			}
-			logf("built %s in %s\n", build.image, time.Since(began).Round(time.Second))
+			_, _ = fmt.Fprintf(GinkgoWriter, "built %s in %s\n", build.image, time.Since(began).Round(time.Second))
 		})
 	}
 	wg.Wait()
-	logf("built %d images in %s with %d jobs\n", len(builds), time.Since(start).Round(time.Second), jobs)
-	return errors.Join(errs...)
+	_, _ = fmt.Fprintf(GinkgoWriter, "built %d images in %s with %d jobs\n",
+		len(builds), time.Since(start).Round(time.Second), jobs)
+	ExpectWithOffset(1, errors.Join(errs...)).NotTo(HaveOccurred(), "Failed to build Docker images")
 }
 
 func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []string {
