@@ -1795,6 +1795,7 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "negated background marker", msg: "Run the build, but not in the background.", want: false},
 		{name: "negated async marker", msg: "Run the build, not asynchronously.", want: false},
 		{name: "fire-and-forget as review subject", msg: "Review fire-and-forget cancellation handling", want: false},
+		{name: "tests for background tasks subject", msg: "Run the tests for background tasks", want: false},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
 		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
