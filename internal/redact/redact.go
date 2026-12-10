@@ -44,6 +44,26 @@ func SensitiveText(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return s
 	}
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) >= 2 {
+		switch trimmed[0] {
+		case '{', '[':
+			if doc, ok := JSONDocument(s, sensitiveTextPlain); ok {
+				return doc
+			}
+		case '"':
+			if scalar, ok := JSONStringScalar(s, sensitiveTextPlain); ok {
+				return scalar
+			}
+		}
+	}
+	return sensitiveTextPlain(s)
+}
+
+func sensitiveTextPlain(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return s
+	}
 	s = pemPrivateKeyRe.ReplaceAllString(s, redactedValue)
 	s = pemPrivateHeadRe.ReplaceAllString(s, redactedValue)
 	s = authorizationQuotedHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
@@ -51,7 +71,7 @@ func SensitiveText(s string) string {
 	s = txnTokenHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = cookieHeaderRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = redactSensitiveAssignments(s)
-	s = naturalLanguageSecretRe.ReplaceAllString(s, `${1}`+redactedValue)
+	s = redactNaturalLanguageSecrets(s)
 	s = urlCredentialRe.ReplaceAllString(s, `${1}`+redactedValue+`@`)
 	s = signedURLQueryRe.ReplaceAllString(s, `${1}`+redactedValue)
 	s = webhookURLPathRe.ReplaceAllString(s, `${1}${2}${3}`+redactedValue)
@@ -59,6 +79,127 @@ func SensitiveText(s string) string {
 	s = wellKnownTokenRe.ReplaceAllString(s, redactedValue)
 	s = jwtRe.ReplaceAllString(s, redactedValue)
 	return s
+}
+
+func redactNaturalLanguageSecrets(s string) string {
+	var out strings.Builder
+	var parity lineQuoteParity
+	pos := 0
+	for pos < len(s) {
+		loc := naturalLanguageSecretRe.FindStringSubmatchIndex(s[pos:])
+		if loc == nil {
+			out.WriteString(s[pos:])
+			break
+		}
+		matchStart := pos + loc[0]
+		label := strings.ToLower(strings.TrimSpace(s[matchStart : pos+loc[3]]))
+		valStart := pos + loc[4]
+		firstTokenEnd := pos + loc[5]
+		valEnd := scanNaturalLanguageSecretValue(s, matchStart, valStart, firstTokenEnd, label, &parity)
+		if valEnd <= valStart {
+			out.WriteString(s[pos:valStart])
+			pos = valStart
+			continue
+		}
+		out.WriteString(s[pos:valStart])
+		out.WriteString(redactedAssignmentValue(s[valStart:valEnd]))
+		pos = valEnd
+	}
+	return out.String()
+}
+
+func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEnd int, label string, parity *lineQuoteParity) int {
+	rest := s[valStart:]
+	if len(rest) == 0 {
+		return valStart
+	}
+	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
+		end, _ := scanEscapedQuotedValue(rest)
+		if end > 0 {
+			return valStart + end
+		}
+	}
+	switch rest[0] {
+	case '`':
+		end, closed := scanBacktickTemplate(rest, false)
+		if end > 0 && closed {
+			return valStart + end
+		}
+		return valStart + scanUnterminatedBacktickValue(s, valStart)
+	case '"', '\'':
+		return valStart + scanQuotedAssignmentValue(s, valStart, false, parity)
+	}
+	openQuote, openIdx := proseOuterQuoteBefore(s, matchStart)
+	openOuterDouble := openQuote == '"'
+	openOuterSingle := openQuote == '\''
+	allowProseClose := openOuterDouble || openOuterSingle
+	trimmedFirstEnd := trimOuterQuoteEnd(s, matchStart, openIdx, valStart, firstTokenEnd, openOuterDouble, openOuterSingle, allowProseClose, parity)
+	if !shouldConsumeNaturalLanguageRemainder(s, valStart, trimmedFirstEnd, label) {
+		return trimmedFirstEnd
+	}
+	lineEnd := len(s)
+	if idx := strings.IndexAny(rest, "\r\n"); idx >= 0 {
+		lineEnd = valStart + idx
+	}
+	end := trimOuterQuoteEnd(s, matchStart, openIdx, valStart, lineEnd, openOuterDouble, openOuterSingle, allowProseClose, parity)
+	for end > valStart && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	if end < trimmedFirstEnd {
+		return trimmedFirstEnd
+	}
+	return end
+}
+
+func trimOuterQuoteEnd(s string, matchStart, openIdx, valStart, limit int, openOuterDouble, openOuterSingle, allowProseClose bool, parity *lineQuoteParity) int {
+	for i := valStart; i < limit; i++ {
+		c := s[i]
+		if c == '\\' && i+1 < limit {
+			i++
+			continue
+		}
+		if c == '`' && isEnclosedInInlineCodeInScope(s, matchStart, openIdx, i, openOuterDouble || openOuterSingle, parity) {
+			return i
+		}
+		if c == '"' && openOuterDouble && (looksLikeOuterClosingDelimiter(s[i+1:]) || (allowProseClose && looksLikeProseClosingQuote(s[i+1:]))) {
+			return i
+		}
+		if c == '\'' && openOuterSingle && (looksLikeOuterClosingDelimiter(s[i+1:]) || (allowProseClose && looksLikeProseClosingQuote(s[i+1:]))) {
+			return i
+		}
+	}
+	return limit
+}
+
+func isEnclosedInInlineCodeInScope(s string, matchStart, openIdx, backtickPos int, hasOuterQuote bool, parity *lineQuoteParity) bool {
+	if !hasOuterQuote {
+		return isEnclosedInInlineCode(s, matchStart, backtickPos, parity)
+	}
+	start := min(openIdx+1, matchStart)
+	return strings.Count(s[start:matchStart], "`")%2 == 1
+}
+
+func shouldConsumeNaturalLanguageRemainder(s string, valStart, firstTokenEnd int, label string) bool {
+	if strings.HasPrefix(label, "token") {
+		return false
+	}
+	if firstTokenEnd >= len(s) || (s[firstTokenEnd] != ' ' && s[firstTokenEnd] != '\t') {
+		return false
+	}
+	first := s[valStart:firstTokenEnd]
+	if first == redactedValue || strings.HasPrefix(first, redactedValue) || hasSentenceTerminator(first) {
+		return false
+	}
+	wsEnd := firstTokenEnd
+	for wsEnd < len(s) && (s[wsEnd] == ' ' || s[wsEnd] == '\t') {
+		wsEnd++
+	}
+	return wsEnd < len(s) && s[wsEnd] != '\r' && s[wsEnd] != '\n'
+}
+
+func hasSentenceTerminator(token string) bool {
+	last := token[len(token)-1]
+	return last == '.' || last == ',' || last == ';' || last == '!' || last == '?' || last == ')' || last == ']' || last == '}'
 }
 
 func redactSensitiveAssignments(s string) string {
@@ -255,20 +396,20 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 			closed = end > 0
 		}
 		if end > 0 && closed {
-			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
-				return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
+			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
+				return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 			}
 			return end
 		}
-		return scanUnterminatedBacktickValue(s, valStart, parity)
+		return scanUnterminatedBacktickValue(s, valStart)
 	case '"', '\'':
 		end := scanQuotedAssignmentValue(s, valStart, shellCtx, parity)
-		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart+end, parity)) {
-			return end + scanUnquotedAssignmentValue(s, valStart+end, parity)
+		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) {
+			return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 		}
 		return end
 	default:
-		return scanUnquotedAssignmentValue(s, valStart, parity)
+		return scanUnquotedAssignmentValue(s, matchStart, valStart, valStart, parity)
 	}
 }
 
@@ -318,12 +459,8 @@ func scanEscapedQuotedValue(rest string) (int, bool) {
 	return len(rest), false
 }
 
-func scanUnterminatedBacktickValue(s string, valStart int, parity *lineQuoteParity) int {
-	rest := s[valStart:]
-	if strings.ContainsAny(rest, "\r\n") || strings.Contains(rest, "${") || strings.Contains(rest, "\\`") {
-		return len(rest)
-	}
-	return scanUnquotedAssignmentValue(s, valStart, parity)
+func scanUnterminatedBacktickValue(s string, valStart int) int {
+	return len(s) - valStart
 }
 
 func scanRawBacktickValue(rest string) int {
@@ -455,6 +592,12 @@ type forHeaderFrame struct {
 	braceDepth   int
 }
 
+type caseExprFrame struct {
+	braceDepth   int
+	parenDepth   int
+	ternaryDepth int
+}
+
 type templateScanFrame struct {
 	expr                  bool
 	braceDepth            int
@@ -473,10 +616,7 @@ type templateScanFrame struct {
 	sawLineTerm           bool
 	forHeader             forHeaderFrame
 	forHeaderStack        []forHeaderFrame
-	inCaseExpr            bool
-	caseExprBraceDepth    int
-	caseExprParenDepth    int
-	ternaryDepth          int
+	caseExprStack         []caseExprFrame
 	atStmtStart           bool
 	identAtStmtStart      bool
 	asyncAtStmtStart      bool
@@ -647,13 +787,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		top.dotCount = 0
 		top.pendingIncDec = 0
 		if c == '\r' || c == '\n' {
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-				top.atStmtStart = top.inBlock()
-			}
+			top.noteLineTerm()
 		}
 		return
 	}
@@ -705,10 +839,10 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 	case jsKeywordCase:
 		top.pendingFuncExpr = false
 		if top.inBlock() {
-			top.inCaseExpr = true
-			top.caseExprBraceDepth = top.braceDepth
-			top.caseExprParenDepth = len(top.parenStack)
-			top.ternaryDepth = 0
+			top.caseExprStack = append(top.caseExprStack, caseExprFrame{
+				braceDepth: top.braceDepth,
+				parenDepth: len(top.parenStack),
+			})
 		}
 	}
 }
@@ -739,29 +873,31 @@ func (s *backtickTemplateScanner) stepExprUTF8Byte(c byte, top *templateScanFram
 	}
 }
 
+func (f *templateScanFrame) noteLineTerm() {
+	f.sawLineTerm = true
+	if f.afterBreak || f.labelBreak {
+		f.canRegex = true
+		f.afterBreak = false
+		f.labelBreak = false
+		f.atStmtStart = f.inBlock()
+	} else if !f.canRegex && f.inBlock() && !f.inForHeader() && !f.inCaseExprTop() {
+		f.atStmtStart = true
+	}
+}
+
 func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	isLineTerm := r == '\u2028' || r == '\u2029'
 	if s.inLineComment {
 		if isLineTerm {
 			s.inLineComment = false
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-			}
+			top.noteLineTerm()
 		}
 		return
 	}
 	if s.inBlockComment {
 		s.pendingBlockEnd = false
 		if isLineTerm {
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-			}
+			top.noteLineTerm()
 		}
 		return
 	}
@@ -787,79 +923,55 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		top.atStmtStart = false
 		if top.canRegex && !isLineTerm {
 			s.inRegex = true
-			top.canRegex = false
-			top.prevIdent = ""
-			top.prevToken = 0
-			top.prevArrow = false
-			top.forAwait = false
+			top.resetExprTail(false)
 			top.inIdent = false
-			top.afterBreak = false
-			top.labelBreak = false
 			return
 		}
-		top.canRegex = true
-		top.prevIdent = ""
+		top.resetExprTail(true)
 		top.prevToken = '/'
-		top.prevArrow = false
-		top.forAwait = false
 		top.inIdent = false
-		top.afterBreak = false
-		top.labelBreak = false
 	}
 	if isJSUnicodeWhitespace(r) {
 		s.finishExprIdent(top)
 		top.dotCount = 0
 		top.pendingIncDec = 0
 		if isLineTerm {
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-				top.atStmtStart = top.inBlock()
-			}
+			top.noteLineTerm()
 		}
 		return
 	}
 	if isJSUnicodeIdentPart(r) {
-		if !top.inIdent {
-			top.isPropIdent = top.afterPropDot
-			top.afterPropDot = false
-			top.pendingIncDec = 0
-			top.sawLineTerm = false
-			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
-			top.atStmtStart = false
-			top.prevLabelColon = false
-			top.forAwait = !top.isPropIdent && top.prevIdent == jsKeywordFor
-			top.labelBreak = !top.isPropIdent && top.afterBreak
-			top.afterBreak = false
-			top.prevIdent = string(r)
-			top.prevToken = 0
-			top.prevArrow = false
-			top.dotCount = 0
-			top.inIdent = true
-		} else if !top.isPropIdent && len(top.prevIdent) < 16 {
-			top.prevIdent += string(r)
-		}
-		if !top.isPropIdent {
-			top.canRegex = false
-		}
+		s.stepExprUnicodeIdent(r, top)
 		return
 	}
 	s.finishExprIdent(top)
-	top.prevIdent = ""
-	top.prevToken = 0
-	top.prevArrow = false
-	top.forAwait = false
-	top.dotCount = 0
-	top.afterPropDot = false
-	top.pendingIncDec = 0
+	top.resetExprTail(false)
 	top.atStmtStart = false
-	top.identAtStmtStart = false
-	top.prevLabelColon = false
-	top.afterBreak = false
-	top.labelBreak = false
-	top.canRegex = false
+}
+
+func (s *backtickTemplateScanner) stepExprUnicodeIdent(r rune, top *templateScanFrame) {
+	if !top.inIdent {
+		top.isPropIdent = top.afterPropDot
+		top.afterPropDot = false
+		top.pendingIncDec = 0
+		top.sawLineTerm = false
+		top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
+		top.atStmtStart = false
+		top.prevLabelColon = false
+		top.forAwait = !top.isPropIdent && top.prevIdent == jsKeywordFor
+		top.labelBreak = !top.isPropIdent && top.afterBreak
+		top.afterBreak = false
+		top.prevIdent = string(r)
+		top.prevToken = 0
+		top.prevArrow = false
+		top.dotCount = 0
+		top.inIdent = true
+	} else if !top.isPropIdent && len(top.prevIdent) < 16 {
+		top.prevIdent += string(r)
+	}
+	if !top.isPropIdent {
+		top.canRegex = false
+	}
 }
 
 var jsUnicodeIdentTables = []*unicode.RangeTable{
@@ -892,12 +1004,7 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 	if s.inLineComment {
 		if c == '\r' || c == '\n' {
 			s.inLineComment = false
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-			}
+			top.noteLineTerm()
 		}
 		return true
 	}
@@ -910,12 +1017,7 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 			}
 		}
 		if c == '\r' || c == '\n' {
-			top.sawLineTerm = true
-			if top.afterBreak || top.labelBreak {
-				top.canRegex = true
-				top.afterBreak = false
-				top.labelBreak = false
-			}
+			top.noteLineTerm()
 		}
 		if c == '*' {
 			s.pendingBlockEnd = true
@@ -1038,7 +1140,11 @@ func (f *templateScanFrame) inForHeaderTop() bool {
 }
 
 func (f *templateScanFrame) inCaseExprTop() bool {
-	return f.inCaseExpr && f.braceDepth == f.caseExprBraceDepth && len(f.parenStack) == f.caseExprParenDepth
+	if len(f.caseExprStack) == 0 {
+		return false
+	}
+	cur := f.caseExprStack[len(f.caseExprStack)-1]
+	return f.braceDepth == cur.braceDepth && len(f.parenStack) == cur.parenDepth
 }
 
 func (f *templateScanFrame) afterBlockHead() bool {
@@ -1061,8 +1167,11 @@ func (f *templateScanFrame) afterBlockHead() bool {
 
 func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
 	if c == '.' {
-		if top.inCaseExprTop() && top.prevToken == '?' && top.ternaryDepth > 0 {
-			top.ternaryDepth--
+		if top.inCaseExprTop() && top.prevToken == '?' {
+			cur := &top.caseExprStack[len(top.caseExprStack)-1]
+			if cur.ternaryDepth > 0 {
+				cur.ternaryDepth--
+			}
 		}
 		dotCount := top.dotCount + 1
 		top.resetExprTail(dotCount == 3)
@@ -1129,11 +1238,15 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 }
 
 func (s *backtickTemplateScanner) stepExprColon(top *templateScanFrame) {
-	isCaseColon := top.inCaseExprTop() && top.ternaryDepth == 0
-	if isCaseColon {
-		top.inCaseExpr = false
-	} else if top.inCaseExprTop() && top.ternaryDepth > 0 {
-		top.ternaryDepth--
+	isCaseColon := false
+	if top.inCaseExprTop() {
+		cur := &top.caseExprStack[len(top.caseExprStack)-1]
+		if cur.ternaryDepth == 0 {
+			isCaseColon = true
+			top.caseExprStack = top.caseExprStack[:len(top.caseExprStack)-1]
+		} else {
+			cur.ternaryDepth--
+		}
 	}
 	isLabel := isCaseColon || (top.inBlock() && top.identAtStmtStart)
 	top.resetExprTail(true)
@@ -1151,6 +1264,8 @@ func (s *backtickTemplateScanner) stepExprOpenBrace(top *templateScanFrame) {
 		if hasPendingClass {
 			top.pendingClassExprStack = top.pendingClassExprStack[:len(top.pendingClassExprStack)-1]
 		}
+	} else if top.inForHeaderTop() && top.forHeader.state == jsForHeaderStart {
+		kind = jsBraceObject
 	} else if top.canRegex && top.braceDepth > 0 && !top.afterBlockHead() {
 		kind = jsBraceObject
 	}
@@ -1171,9 +1286,8 @@ func (s *backtickTemplateScanner) stepExprCloseBrace(top *templateScanFrame) {
 		top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
 	}
 	top.braceDepth--
-	if top.inCaseExpr && top.braceDepth < top.caseExprBraceDepth {
-		top.inCaseExpr = false
-		top.ternaryDepth = 0
+	for n := len(top.caseExprStack); n > 0 && top.braceDepth < top.caseExprStack[n-1].braceDepth; n = len(top.caseExprStack) {
+		top.caseExprStack = top.caseExprStack[:n-1]
 	}
 	canRegex := kind == jsBraceBlock
 	if top.inForHeaderTop() && !canRegex && top.forHeader.state == jsForHeaderStart {
@@ -1261,12 +1375,13 @@ func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex, saw
 		}
 	}
 	if top.inCaseExprTop() && c == '?' {
+		cur := &top.caseExprStack[len(top.caseExprStack)-1]
 		if top.prevToken == '?' {
-			if top.ternaryDepth > 0 {
-				top.ternaryDepth--
+			if cur.ternaryDepth > 0 {
+				cur.ternaryDepth--
 			}
 		} else {
-			top.ternaryDepth++
+			cur.ternaryDepth++
 		}
 	}
 	top.resetExprTail(isJSRegexPrefixPunct(c))
@@ -1543,7 +1658,7 @@ func isStatementSepAfterQuote(c byte) bool {
 	return c == ';' || c == ',' || c == ' ' || c == '\t' || c == '&' || c == '|'
 }
 
-func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) int {
+func scanUnquotedAssignmentValue(s string, matchStart, valStart, start int, parity *lineQuoteParity) int {
 	rest := s[start:]
 	i := 0
 	for i < len(rest) {
@@ -1552,7 +1667,7 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 			break
 		}
 		if c == '"' || c == '\'' {
-			if !parity.canStartAdjacentQuote(s, start+i, c) {
+			if !parity.canStartAdjacentQuote(s, valStart, start+i, c) {
 				break
 			}
 			segLen := scanQuotedAssignmentValue(s, start+i, true, parity)
@@ -1563,6 +1678,9 @@ func scanUnquotedAssignmentValue(s string, start int, parity *lineQuoteParity) i
 			continue
 		}
 		if c == '`' {
+			if isEnclosedInInlineCode(s, matchStart, start+i, parity) {
+				break
+			}
 			if end, _ := scanBacktickTemplate(rest[i:], false); end > 0 {
 				i += end
 				continue
@@ -1852,21 +1970,147 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 	p.seenSingle = seenSingle
 }
 
-func (p *lineQuoteParity) canStartAdjacentQuote(s string, pos int, quote byte) bool {
+func openOuterQuoteAt(s string, pos int) (byte, int) {
+	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	var inQuote byte
+	openIdx := -1
+	for i := lineStart; i < pos; i++ {
+		c := s[i]
+		if inQuote != 0 {
+			if c == '\\' && i+1 < pos && (inQuote == '"' || s[i+1] == '\\' || s[i+1] == '\'') {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+				openIdx = -1
+			}
+			continue
+		}
+		if c == '\\' && i+1 < pos {
+			i++
+			continue
+		}
+		if c == '/' && i+1 < pos && s[i+1] == '*' {
+			if end := strings.Index(s[i+2:pos], "*/"); end >= 0 {
+				i += end + 3
+				continue
+			}
+			return 0, -1
+		}
+		if c == '`' {
+			end, closed := scanBacktickTemplate(s[i:pos], false)
+			if end > 0 && closed {
+				i += end - 1
+				continue
+			}
+			return '`', i
+		}
+		if (c == '"' || c == '\'') && (i == lineStart || isOuterQuoteLeadChar(s[i-1])) {
+			inQuote = c
+			openIdx = i
+		}
+	}
+	return inQuote, openIdx
+}
+
+func isOuterQuoteLeadChar(c byte) bool {
+	switch c {
+	case ' ', '\t', '(', '[', '{', ',', ':', '=', '-':
+		return true
+	default:
+		return false
+	}
+}
+
+func hasShellMetachar(s string) bool {
+	return strings.ContainsAny(s, "$`;|&()\"'\\")
+}
+
+func isProseQuoteLeadChar(c byte) bool {
+	switch c {
+	case ' ', '\t', '(', '[', '{', ',', ':', '-':
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *lineQuoteParity) canStartAdjacentQuote(s string, matchStart, pos int, quote byte) bool {
 	if pos+1 >= len(s) {
 		return false
 	}
 	p.advanceTo(s, pos)
 	if quote == '"' {
-		if p.seenDouble%2 == 1 && looksLikeOuterClosingDelimiter(s[pos+1:]) {
+		if p.seenDouble%2 == 1 {
+			if looksLikeOuterClosingDelimiter(s[pos+1:]) || (isProseOuterQuoteBefore(s, matchStart, '"') && looksLikeProseClosingQuote(s[pos+1:])) {
+				return false
+			}
+			return hasMatchingQuoteOnLine(p.doublePos, pos)
+		}
+		return true
+	}
+	if p.seenSingle%2 == 1 {
+		if looksLikeOuterClosingDelimiter(s[pos+1:]) || (isProseOuterQuoteBefore(s, matchStart, '\'') && looksLikeProseClosingQuote(s[pos+1:])) {
 			return false
 		}
-		return hasMatchingQuoteOnLine(p.doublePos, pos)
+		return hasMatchingQuoteOnLine(p.singlePos, pos)
 	}
-	if p.seenSingle%2 == 1 && looksLikeOuterClosingDelimiter(s[pos+1:]) {
+	return true
+}
+
+func isProseOuterQuoteBefore(s string, matchStart int, quote byte) bool {
+	openQuote, _ := proseOuterQuoteBefore(s, matchStart)
+	return openQuote == quote
+}
+
+func proseOuterQuoteBefore(s string, matchStart int) (byte, int) {
+	if hasShellExpansionBeforeOnLine(s, matchStart) {
+		return 0, -1
+	}
+	openQuote, openIdx := openOuterQuoteAt(s, matchStart)
+	if (openQuote != '"' && openQuote != '\'') || openIdx < 0 {
+		return 0, -1
+	}
+	lineStart := strings.LastIndexAny(s[:matchStart], "\r\n") + 1
+	if openIdx > lineStart && !isProseQuoteLeadChar(s[openIdx-1]) {
+		return 0, -1
+	}
+	if strings.ContainsAny(s[lineStart:openIdx], "/;") {
+		return 0, -1
+	}
+	if hasShellMetachar(s[min(openIdx+1, matchStart):matchStart]) {
+		return 0, -1
+	}
+	return openQuote, openIdx
+}
+
+func hasShellExpansionBeforeOnLine(s string, pos int) bool {
+	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
+	prefix := s[lineStart:pos]
+	return strings.Contains(prefix, "$(") || strings.Contains(prefix, "${") || strings.Contains(prefix, "`")
+}
+
+func looksLikeProseClosingQuote(after string) bool {
+	if after == "" {
+		return true
+	}
+	switch after[0] {
+	case ' ', '\t', '\r', '\n', ')', ';':
+		return true
+	case '.', ',', '!', '?', ':':
+		if len(after) == 1 {
+			return true
+		}
+		switch after[1] {
+		case ' ', '\t', '\r', '\n', ')', ';':
+			return true
+		default:
+			return false
+		}
+	default:
 		return false
 	}
-	return hasMatchingQuoteOnLine(p.singlePos, pos)
 }
 
 func hasMatchingQuoteOnLine(positions []int, pos int) bool {
@@ -1882,11 +2126,11 @@ func hasMatchingQuoteOnLine(positions []int, pos int) bool {
 	return lo < len(positions)
 }
 
-func startsAdjacentShellQuotedSegment(s string, pos int, parity *lineQuoteParity) bool {
+func startsAdjacentShellQuotedSegment(s string, matchStart, pos int, parity *lineQuoteParity) bool {
 	if pos+1 >= len(s) || (s[pos] != '"' && s[pos] != '\'') {
 		return false
 	}
-	return parity.canStartAdjacentQuote(s, pos, s[pos])
+	return parity.canStartAdjacentQuote(s, matchStart, pos, s[pos])
 }
 
 func looksLikeOuterClosingDelimiter(after string) bool {

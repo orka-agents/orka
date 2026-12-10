@@ -456,6 +456,9 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 		probe = probe[:jsonContainerProbeBytes]
 	}
 	prefix := string(canonicalKey) + ":"
+	if value[0] == '[' || value[0] == '{' {
+		return sensitiveTextPlain(prefix+probe) != sensitiveTextPlain(prefix)+sensitiveTextPlain(probe)
+	}
 	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
 }
 
