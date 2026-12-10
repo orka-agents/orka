@@ -342,9 +342,28 @@ func TestBuildReviewPromptIncludesOrkaSpecificThreatCategories(t *testing.T) {
 func TestBuildReviewResultPromptPreservesFindingsV2Contract(t *testing.T) {
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/project", Branch: "main"}}
 	slice := store.ReviewSlice{ID: "slice_api", Title: "API", Kind: "package", RepositoryScan: "repo", Source: "mapper"}
-	got := BuildReviewResultPrompt(scan, "initial", "", "", "", slice, testResultBinding(), testReviewContextManifest(slice.ID), FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
+	binding := testResultBinding()
+	repo := FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"}
+	got := BuildReviewResultPrompt(scan, "initial", "", "", "", slice, binding, testReviewContextManifest(slice.ID), repo)
 	if (!strings.Contains(got, `"findings":[]`) && !strings.Contains(got, `"findings": []`)) || !strings.Contains(got, "empty array when no supported finding exists") {
 		t.Fatalf("BuildReviewResultPrompt() missing v2 findings contract:\n%s", got)
+	}
+	if !strings.Contains(got, `"reviewedFiles": []`) {
+		t.Fatalf("BuildReviewResultPrompt() missing reviewedFiles in scan example:\n%s", got)
+	}
+	start := strings.Index(got, "{\n  \"schemaVersion\": 1,")
+	end := strings.Index(got, "\n\nMAPPER-OWNED REVIEW CONTEXT:")
+	if start < 0 || end <= start {
+		t.Fatalf("BuildReviewResultPrompt() missing parseable JSON example envelope:\n%s", got)
+	}
+	exampleJSON := strings.Replace(got[start:end], `"summary": "..."`, `"summary": "reviewed"`, 1)
+	if _, err := ParseFindingsResult([]byte(exampleJSON), FindingsResultExpectation{
+		Binding:    binding,
+		SliceID:    slice.ID,
+		Mode:       "initial",
+		Repository: repo,
+	}); err != nil {
+		t.Fatalf("ParseFindingsResult(prompt example) error = %v\n%s", err, exampleJSON)
 	}
 }
 
