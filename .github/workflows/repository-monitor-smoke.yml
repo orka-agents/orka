@@ -2,6 +2,8 @@ name: Repository Monitor Smoke
 
 on:
   push:
+    branches:
+      - main
     paths:
       - ".github/workflows/repository-monitor-smoke.yml"
       - "api/**"

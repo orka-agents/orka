@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -136,6 +137,16 @@ type Tool struct {
 	Description string          `json:"description"`
 	Parameters  json.RawMessage `json:"parameters"`
 	Strict      *bool           `json:"strict,omitempty"`
+}
+
+func CanonicalizeTools(tools []Tool) []Tool {
+	byName := func(a, b Tool) int { return strings.Compare(a.Name, b.Name) }
+	if slices.IsSortedFunc(tools, byName) {
+		return tools
+	}
+	out := slices.Clone(tools)
+	slices.SortStableFunc(out, byName)
+	return out
 }
 
 type ToolCall struct {

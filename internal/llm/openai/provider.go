@@ -473,7 +473,7 @@ func appendResponsesInputText(items responses.ResponseInputParam, content string
 
 func convertResponsesTools(tools []llm.Tool) []responses.ToolUnionParam {
 	rTools := make([]responses.ToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		params := rawToolParameters(tool.Parameters)
 
 		strict := false
@@ -1191,7 +1191,7 @@ func convertMessages(messages []llm.Message, systemPrompt string) []openai.ChatC
 
 func convertChatTools(tools []llm.Tool) []openai.ChatCompletionToolUnionParam {
 	cTools := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		params := rawToolParameters(tool.Parameters)
 		strict := false
 		if tool.Strict != nil {

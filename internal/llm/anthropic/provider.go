@@ -16,6 +16,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/anthropics/anthropic-sdk-go/shared"
 
 	"github.com/orka-agents/orka/internal/llm"
@@ -246,18 +247,11 @@ func buildMessages(msgs []llm.Message) []anthropic.MessageParam {
 
 func buildToolParams(tools []llm.Tool) []anthropic.ToolUnionParam {
 	params := make([]anthropic.ToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
-		var schema map[string]json.RawMessage
-		_ = json.Unmarshal(tool.Parameters, &schema)
-		fields := make(map[string]any, len(schema))
-		for name, value := range schema {
-			fields[name] = value
-		}
-
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		toolParam := anthropic.ToolParam{
 			Name:        tool.Name,
 			Description: anthropic.String(tool.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{ExtraFields: fields},
+			InputSchema: canonicalToolInputSchema(tool.Parameters),
 		}
 		if tool.Strict != nil {
 			toolParam.Strict = anthropic.Bool(*tool.Strict)
@@ -265,6 +259,25 @@ func buildToolParams(tools []llm.Tool) []anthropic.ToolUnionParam {
 		params = append(params, anthropic.ToolUnionParam{OfTool: &toolParam})
 	}
 	return params
+}
+
+func canonicalToolInputSchema(raw json.RawMessage) anthropic.ToolInputSchemaParam {
+	var schema map[string]json.RawMessage
+	if json.Unmarshal(raw, &schema) != nil || schema == nil {
+		schema = map[string]json.RawMessage{}
+	}
+	if _, hasType := schema["type"]; !hasType {
+		schema["type"] = json.RawMessage(`"object"`)
+	}
+	canonical, _ := json.Marshal(schema)
+	return param.Override[anthropic.ToolInputSchemaParam](json.RawMessage(canonical))
+}
+
+func appendSystemText(blocks []anthropic.TextBlockParam, text string) []anthropic.TextBlockParam {
+	if strings.TrimSpace(text) == "" {
+		return blocks
+	}
+	return append(blocks, anthropic.TextBlockParam{Text: text})
 }
 
 func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
@@ -278,25 +291,18 @@ func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
 		MaxTokens: maxTokens,
 	}
 
-	if req.SystemPrompt != "" {
-		params.System = []anthropic.TextBlockParam{
-			{Text: req.SystemPrompt},
-		}
-		if stable := req.SystemPromptStable; stable > 0 && stable < len(req.SystemPrompt) {
-			params.System = []anthropic.TextBlockParam{
-				{Text: req.SystemPrompt[:stable]},
-				{Text: req.SystemPrompt[stable:]},
-			}
-		}
+	if stable := req.SystemPromptStable; stable > 0 && stable < len(req.SystemPrompt) {
+		params.System = appendSystemText(params.System, req.SystemPrompt[:stable])
+		params.System = appendSystemText(params.System, req.SystemPrompt[stable:])
+	} else {
+		params.System = appendSystemText(params.System, req.SystemPrompt)
 	}
 	messages := req.Messages
 	if req.ResponsesInput {
 		messages = make([]llm.Message, 0, len(req.Messages))
 		for _, message := range req.Messages {
 			if message.Role == "system" {
-				if message.Content != "" {
-					params.System = append(params.System, anthropic.TextBlockParam{Text: message.Content})
-				}
+				params.System = appendSystemText(params.System, message.Content)
 				continue
 			}
 			messages = append(messages, message)
