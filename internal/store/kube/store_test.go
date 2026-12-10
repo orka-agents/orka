@@ -3654,3 +3654,41 @@ func TestControlRecordsDoNotInstallUnmanagedFinalizers(t *testing.T) {
 		t.Fatalf("ControllerEpoch finalizers = %#v", epochs.Items)
 	}
 }
+
+func TestCreatePromptAttemptUsesDirectTaskGetWhenTaskNameProvided(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, rawClient, fence := newTestStoreWithEpoch(t)
+	key := controlstore.PromptAttemptKey{Namespace: "tenant-a", TaskUID: "task-direct-uid", Attempt: 1, PromptID: "prompt-direct"}
+	ensureActiveAgentTask(t, ctx, rawClient, key.Namespace, "task-direct-name", key.TaskUID)
+
+	withWatch, ok := rawClient.(client.WithWatch)
+	if !ok {
+		t.Fatal("fake client does not implement client.WithWatch")
+	}
+	taskLists := 0
+	reader := interceptor.NewClient(withWatch, interceptor.Funcs{
+		List: func(ctx context.Context, delegate client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+			if _, isTaskList := list.(*corev1alpha1.TaskList); isTaskList {
+				taskLists++
+			}
+			return delegate.List(ctx, list, options...)
+		},
+	})
+	storeWithReader, err := New(rawClient, testControlNamespace, WithAPIReader(reader))
+	if err != nil {
+		t.Fatalf("construct store with API reader: %v", err)
+	}
+
+	attempt := boundPromptAttemptForKubeTest(&controlstore.PromptAttempt{
+		Key:           key,
+		TaskName:      "task-direct-name",
+		RequestDigest: testDigest("direct-get"),
+	})
+	if _, err := storeWithReader.CreatePromptAttempt(ctx, attempt, fence); err != nil {
+		t.Fatalf("create prompt attempt with TaskName: %v", err)
+	}
+	if taskLists != 0 {
+		t.Fatalf("TaskList calls = %d, want 0 when TaskName matches TaskUID", taskLists)
+	}
+}

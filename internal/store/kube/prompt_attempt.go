@@ -35,7 +35,8 @@ func (s *Store) CreatePromptAttempt(ctx context.Context, attempt *store.PromptAt
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
-	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, normalized.Key.TaskUID); err != nil {
+	ownerTaskName, err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, normalized.TaskName, normalized.Key.TaskUID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -44,7 +45,7 @@ func (s *Store) CreatePromptAttempt(ctx context.Context, attempt *store.PromptAt
 	object := &corev1alpha1.PromptAttempt{}
 	err = s.readClient().Get(ctx, key, object)
 	if err == nil {
-		return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, false)
+		return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, ownerTaskName, normalizedFence, snapshot, false)
 	}
 	if !apierrors.IsNotFound(err) {
 		return nil, mapKubernetesError("get prompt attempt", err)
@@ -66,17 +67,18 @@ func (s *Store) CreatePromptAttempt(ctx context.Context, attempt *store.PromptAt
 			if getErr := s.readClient().Get(ctx, key, object); getErr != nil {
 				return nil, mapKubernetesError("get concurrently created prompt attempt", getErr)
 			}
-			return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, false)
+			return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, ownerTaskName, normalizedFence, snapshot, false)
 		}
 		return nil, mapKubernetesError("create prompt attempt", err)
 	}
-	return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, true)
+	return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, ownerTaskName, normalizedFence, snapshot, true)
 }
 
 func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	ctx context.Context,
 	object *corev1alpha1.PromptAttempt,
 	normalized store.PromptAttempt,
+	ownerTaskName string,
 	fence store.ControllerEpochFence,
 	snapshot epochSnapshot,
 	created bool,
@@ -85,7 +87,7 @@ func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, normalized.Key.TaskUID); err != nil {
+	if _, err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, ownerTaskName, normalized.Key.TaskUID); err != nil {
 		if created {
 			uid, resourceVersion := object.UID, object.ResourceVersion
 			deleteErr := s.client.Delete(ctx, object, &client.DeleteOptions{Preconditions: &metav1.Preconditions{
@@ -100,40 +102,50 @@ func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	return result, nil
 }
 
-func (s *Store) rejectPromptAttemptCreationAfterReclamation(ctx context.Context, namespace, taskUID string) error {
-	task, err := s.findPromptAttemptOwnerTask(ctx, namespace, taskUID)
+func (s *Store) rejectPromptAttemptCreationAfterReclamation(ctx context.Context, namespace, taskName, taskUID string) (string, error) {
+	task, err := s.findPromptAttemptOwnerTask(ctx, namespace, taskName, taskUID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if task.Spec.Type != corev1alpha1.TaskTypeAgent {
-		return store.ConflictErrorf("Task %s/%s is not an agent Task", task.Namespace, task.Name)
+		return "", store.ConflictErrorf("Task %s/%s is not an agent Task", task.Namespace, task.Name)
 	}
 	if !task.DeletionTimestamp.IsZero() {
-		return store.ConflictErrorf("Task %s/%s is being deleted", task.Namespace, task.Name)
+		return "", store.ConflictErrorf("Task %s/%s is being deleted", task.Namespace, task.Name)
 	}
 	if condition := meta.FindStatusCondition(task.Status.Conditions, promptAttemptReclamationCompleteCondition); condition != nil {
-		return store.ConflictErrorf("Task %q has already completed PromptAttempt reclamation", taskUID)
+		return "", store.ConflictErrorf("Task %q has already completed PromptAttempt reclamation", taskUID)
 	}
 
 	marker := &corev1.ConfigMap{}
 	key := client.ObjectKey{Namespace: s.controlNamespace, Name: promptAttemptReclamationMarkerName(taskUID)}
 	if err := s.readClient().Get(ctx, key, marker); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil
+			return task.Name, nil
 		}
-		return mapKubernetesError("get prompt attempt reclamation marker before create", err)
+		return "", mapKubernetesError("get prompt attempt reclamation marker before create", err)
 	}
 	prepared, err := promptAttemptReclamationMarkerFromConfigMap(marker)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if prepared.Namespace != namespace || prepared.TaskUID != taskUID {
-		return store.ConflictErrorf("PromptAttempt reclamation marker does not match Task %q", taskUID)
+		return "", store.ConflictErrorf("PromptAttempt reclamation marker does not match Task %q", taskUID)
 	}
-	return store.ConflictErrorf("Task %q has already prepared PromptAttempt reclamation", taskUID)
+	return "", store.ConflictErrorf("Task %q has already prepared PromptAttempt reclamation", taskUID)
 }
 
-func (s *Store) findPromptAttemptOwnerTask(ctx context.Context, namespace, taskUID string) (*corev1alpha1.Task, error) {
+func (s *Store) findPromptAttemptOwnerTask(ctx context.Context, namespace, taskName, taskUID string) (*corev1alpha1.Task, error) {
+	if trimmedName := strings.TrimSpace(taskName); trimmedName != "" {
+		task := &corev1alpha1.Task{}
+		err := s.readClient().Get(ctx, client.ObjectKey{Namespace: namespace, Name: trimmedName}, task)
+		switch {
+		case err == nil && string(task.UID) == taskUID:
+			return task, nil
+		case err != nil && !apierrors.IsNotFound(err):
+			return nil, mapKubernetesError("get Task for PromptAttempt owner", err)
+		}
+	}
 	tasks := &corev1alpha1.TaskList{}
 	if err := s.readClient().List(ctx, tasks, client.InNamespace(namespace)); err != nil {
 		return nil, mapKubernetesError("list Tasks for PromptAttempt owner", err)

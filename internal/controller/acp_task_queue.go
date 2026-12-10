@@ -202,7 +202,7 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
 	}
 	attempt, err = r.DurableControlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
-		ID: attemptID, Key: key, RequestDigest: requestDigest,
+		ID: attemptID, Key: key, TaskName: task.Name, RequestDigest: requestDigest,
 		BindingDigest: bound.binding.BindingDigest, SnapshotDigest: bound.snapshot.Digest,
 		CredentialBindings: credentialBindings,
 		ExecutionState:     store.PromptExecutionQueued, DeliveryState: store.PromptDeliveryNotRequested, CreatedAt: queuedAt,

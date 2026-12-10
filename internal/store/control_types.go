@@ -257,6 +257,7 @@ func (b PromptCredentialBinding) Validate() error {
 type PromptAttempt struct {
 	ID                     string                    `json:"id"`
 	Key                    PromptAttemptKey          `json:"key"`
+	TaskName               string                    `json:"taskName,omitempty"`
 	SessionUID             string                    `json:"sessionUid,omitempty"`
 	SessionLeaseGeneration int64                     `json:"sessionLeaseGeneration,omitempty"`
 	RuntimeInstanceID      string                    `json:"runtimeInstanceId,omitempty"`

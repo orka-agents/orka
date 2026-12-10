@@ -4628,6 +4628,14 @@ func (r *RepositoryScanReconciler) ingestReviewTask(ctx context.Context, scan *c
 		return err
 	}
 	if validationProblem != "" {
+		log.FromContext(ctx).Info("Security review slice terminal result failed validation",
+			"scan", scan.Name,
+			"scanRunId", run.ID,
+			"slice", sliceID,
+			"task", task.Name,
+			"retryable", retryableResult,
+			"reason", validationProblem,
+		)
 		if retryableResult {
 			retried, retryErr := r.retryReviewSlice(ctx, scan, task, run, reviewSlice, sliceID, "an invalid terminal result")
 			if retryErr != nil || retried {
