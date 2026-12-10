@@ -198,6 +198,11 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 		seenKeys = make(map[string]string)
 		emittedByOriginal = make(map[string]string)
 		nextSuffix = make(map[string]int)
+		if !s.keyClean || len(s.exactValues) > 0 || len(s.splitKeyMask) > 0 {
+			if err := reserveUnchangedObjectKeys(raw, depth, s.keyIndex, s.redactText, s.exactValues, s.splitKeyMask, s.keyClean, seenKeys); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var out bytes.Buffer
 	out.Grow(len(raw))
@@ -324,6 +329,96 @@ func redactJSONObjectKey(raw []byte, redactText func(string) string, exactValues
 		return nil, "", false, err
 	}
 	return encoded, value, keyChanged, nil
+}
+
+func reserveUnchangedObjectKeys(raw []byte, depth, startKeyIdx int, redactText func(string) string, exactValues []string, splitKeyMask map[int]bool, keyClean bool, seen map[string]string) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	keyIdx := startKeyIdx
+	for decoder.More() {
+		previous := int(decoder.InputOffset())
+		tok, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		end := int(decoder.InputOffset())
+		value, ok := tok.(string)
+		if !ok {
+			return errors.New("JSON object key is not a string")
+		}
+		offset := bytes.IndexByte(raw[previous:end], '"')
+		if offset < 0 {
+			return errors.New("JSON object key has no opening quote")
+		}
+		keyRaw := raw[previous+offset : end]
+		forceRedact := splitKeyMask[keyIdx]
+		keyIdx++
+		if !forceRedact && isUnchangedObjectKey(keyRaw, value, redactText, exactValues, keyClean) {
+			seen[value] = value
+		}
+		var skipped json.RawMessage
+		if err := decoder.Decode(&skipped); err != nil {
+			return err
+		}
+		if len(splitKeyMask) > 0 {
+			nestedKeys, err := countObjectKeysInRaw(skipped, depth)
+			if err != nil {
+				return err
+			}
+			keyIdx += nestedKeys
+		}
+	}
+	return nil
+}
+
+func countObjectKeysInRaw(raw []byte, depth int) (int, error) {
+	if len(raw) == 0 || (raw[0] != '{' && raw[0] != '[') || depth >= maxJSONDocumentDepth {
+		return 0, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if _, err := decoder.Token(); err != nil {
+		return 0, err
+	}
+	object := raw[0] == '{'
+	count := 0
+	for decoder.More() {
+		if object {
+			if _, err := decoder.Token(); err != nil {
+				return 0, err
+			}
+			count++
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return 0, err
+		}
+		nested, err := countObjectKeysInRaw(value, depth+1)
+		if err != nil {
+			return 0, err
+		}
+		count += nested
+	}
+	return count, nil
+}
+
+func isUnchangedObjectKey(raw []byte, value string, redactText func(string) string, exactValues []string, keyClean bool) bool {
+	if !keyClean && redactText(value) != value {
+		return false
+	}
+	if len(exactValues) == 0 {
+		return true
+	}
+	if containsAnyExactValue(raw, exactValues) {
+		return false
+	}
+	if encoded, err := encodeJSONString(value); err == nil && containsAnyExactValue(encoded, exactValues) {
+		return false
+	}
+	return true
 }
 
 func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redactText func(string) string) bool {
