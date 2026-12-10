@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -61,7 +62,13 @@ func newRepairValidationRetryHarness(t *testing.T, name string, repairCommand st
 	}
 	configureRepositoryMonitorTestWriteCredentials(monitor)
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).
-		WithObjects(monitor, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: monitor.Namespace, UID: "namespace-uid"}}).Build()
+		WithObjects(monitor, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: monitor.Namespace, UID: "namespace-uid"}}).
+		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if obj.GetUID() == "" {
+				obj.SetUID(types.UID("uid-" + obj.GetName()))
+			}
+			return c.Create(ctx, obj, opts...)
+		}}).Build()
 	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
 	command := &store.CommandEvent{ID: "cmd-" + name, Intent: repositoryMonitorCommandIntentFix, Source: "api"}
 	pr := repositoryMonitorPullRequest{Number: 41, HeadSHA: "head41", BaseSHA: "base41", HeadBranch: "feature-fix", HeadRepo: "orka-agents/orka", BaseBranch: "main"}
@@ -348,5 +355,39 @@ func TestRepositoryMonitorRepairValidationRetryDropsRuntimeMetadata(t *testing.T
 	}
 	if !maps.Equal(retry.Annotations, wantAnnotations) {
 		t.Fatalf("retry annotations = %v, want %v", retry.Annotations, wantAnnotations)
+	}
+}
+
+func TestRepositoryMonitorRepairValidationRetryResumesAfterAnInterruptedSwitch(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-resume", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	firstTask := h.task(first)
+	if firstTask.UID == "" || h.pushMutation().RequestDigest != repositoryMonitorRepairTaskDigest(firstTask) {
+		t.Fatalf("push mutation is not bound to the first repair Task UID %q", firstTask.UID)
+	}
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	retry := h.task(retryName)
+	if retry.UID == "" || retry.UID == firstTask.UID || h.pushMutation().RequestDigest != repositoryMonitorRepairTaskDigest(retry) {
+		t.Fatalf("push mutation was not re-bound to the retry Task UID %q", retry.UID)
+	}
+
+	h.monitor.Spec.Validation.RepairCommand = "make check"
+	h.monitor.Spec.Repair.MaxValidationRetries = new(int32(0))
+	interrupted := h.job()
+	interrupted.TaskName = before.TaskName
+	interrupted.Phase = before.Phase
+	interrupted.ValidationAttempts = before.ValidationAttempts
+	interrupted.LastError = before.LastError
+	interrupted.CompletedAt = before.CompletedAt
+	if err := h.store.UpdateRepairJob(h.ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+	h.ingest()
+	job := h.job()
+	if job.TaskName != retryName || job.Phase != repositoryMonitorRepairPhaseQueued || job.LastError != "" || job.ValidationAttempts != 1 {
+		t.Fatalf("job after an interrupted retry switch = %+v, want the queued retry %s", job, retryName)
 	}
 }

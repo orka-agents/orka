@@ -250,7 +250,7 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 				return repairValidationUnavailable("The repair validation Task was replaced while it ran.")
 			}
 			if current.Status.Phase.IsTerminal() {
-				return record(current, classifyRepairValidationTask(current, command), binding, input)
+				return record(current, classifyRepairValidationTask(monitor, current, command), binding, input)
 			}
 			if !capabilityDone && bound {
 				capabilityDone = d.repairValidationPatchDownloadStarted(runCtx, current)
@@ -386,11 +386,18 @@ func (d *ACPDispatcher) ensureRepairValidationCapabilitySecret(ctx context.Conte
 	return nil
 }
 
-func classifyRepairValidationTask(task *corev1alpha1.Task, command string) repairValidationGateOutcome {
+func classifyRepairValidationTask(monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, command string) repairValidationGateOutcome {
 	message := strings.TrimSpace(task.Status.Message)
+	environmentFailure := ""
+	if task.Status.Phase == corev1alpha1.TaskPhaseFailed {
+		environmentFailure = repositoryMonitorValidationEnvironmentFailure(monitor, task.Status.ExecutionOutcome)
+	}
 	switch {
 	case task.Status.Phase == corev1alpha1.TaskPhaseSucceeded:
 		return repairValidationGateOutcome{required: true, status: tools.RepositoryRepairValidationPassed}
+	case environmentFailure != "":
+		evidence := fmt.Sprintf("%s The repair validation Task %s could not check the patch. Nothing was pushed.", environmentFailure, task.Name)
+		return repairValidationGateOutcome{required: true, status: tools.RepositoryRepairValidationUnavailable, evidence: boundRepositoryMonitorValidationEvidence(evidence)}
 	case task.Status.Phase == corev1alpha1.TaskPhaseFailed && task.Status.ExecutionOutcome != nil &&
 		task.Status.ExecutionOutcome.Phase == corev1alpha1.TaskPhaseFailed:
 		evidence := fmt.Sprintf("The repair patch did not pass spec.validation.repairCommand %q in validation Task %s. Nothing was pushed.", command, task.Name)

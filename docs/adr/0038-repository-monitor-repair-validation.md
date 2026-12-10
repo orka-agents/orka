@@ -182,15 +182,18 @@ repeat that check.
 
 ### The verdict
 
-Only a command that ran and failed, or that started and ran past the
-validation timeout, is a failure; any other unsuccessful end is
-`unavailable`. The verdict is appended against the exact patch digest and read
-back, and publication follows only a durable pass for that digest. A
+Only a command that ran and failed, or that started and ran past the validation
+timeout, is a failure; any other unsuccessful end is `unavailable`. Environment
+failures as review validation defines them, an exit code listed in
+`spec.validation.unavailableExitCodes` or an OOMKilled validation container,
+are also `unavailable`, so they neither consume a retry nor reach the repairer
+as a failing patch. The verdict is appended against the exact patch digest and
+read back, and publication follows only a durable pass for that digest. A
 conflicting earlier result fails closed. A pass counts only while the live
 monitor still requires the image and command digest it was produced with, so a
-check the operator changed or removed mid-validation fails closed. The
-evidence copied into `status.delivery.message` is cut to 960 characters to stay
-inside that field's 1024-character schema bound. A gate interrupted by Task
+check the operator changed or removed mid-validation fails closed. The evidence
+copied into `status.delivery.message` is cut to 960 characters to stay inside
+that field's 1024-character schema bound. A gate interrupted by Task
 cancellation records nothing and settles the delivery as cancelled before
 publish.
 
@@ -216,4 +219,11 @@ retry is named from the first Task and continues the same session with a
 prompt that repeats the whole command, because the command's output is hidden
 and the command is all the repairer has to work out what failed. A retry keeps
 the labels and annotations the monitor set at creation and drops the runtime
-metadata the failed attempt picked up.
+metadata the failed attempt picked up. The repair job's push record names the
+exact Task UID allowed to publish for the job, so the controller moves that
+binding from the failed attempt to the retry before it switches the job to
+the retry. If it stops between the two steps, the next ingestion finds the
+failed attempt, sees the binding already on its deterministic successor, and
+finishes the switch without re-rendering the retry or re-checking the retry
+budget, which were settled when the retry was created, instead of reporting
+the repair Task as lost.

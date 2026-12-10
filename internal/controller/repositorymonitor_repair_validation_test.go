@@ -717,7 +717,7 @@ func TestClassifyRepairValidationTaskTimeouts(t *testing.T) {
 			if tc.executed {
 				task.Status.ExecutionOutcome = &corev1alpha1.TaskWorkloadExecutionOutcome{Phase: corev1alpha1.TaskPhaseFailed, Message: tc.message}
 			}
-			got := classifyRepairValidationTask(task, "make test")
+			got := classifyRepairValidationTask(repairValidationTestMonitor(), task, "make test")
 			if got.status != tc.want || !strings.Contains(got.evidence, tc.message) {
 				t.Fatalf("classifyRepairValidationTask() = %#v, want status %s with the controller message", got, tc.want)
 			}
@@ -1115,5 +1115,30 @@ func TestRepairValidationGateFailsClosedOnABadSizeOrForeignCapabilitySecret(t *t
 	}
 	if validation.Annotations[labels.AnnotationValidationDeltaRequestDigest] != "" {
 		t.Fatal("the gate bound the delta although its capability Secret belongs to another owner")
+	}
+}
+
+func TestClassifyRepairValidationTaskTreatsEnvironmentFailuresAsUnavailable(t *testing.T) {
+	monitor := repairValidationTestMonitor()
+	monitor.Spec.Validation.UnavailableExitCodes = []int32{42}
+	exit := func(code int32) *int32 { return &code }
+	for name, tc := range map[string]struct {
+		outcome *corev1alpha1.TaskWorkloadExecutionOutcome
+		want    tools.RepositoryRepairValidationStatus
+	}{
+		"declared exit code": {&corev1alpha1.TaskWorkloadExecutionOutcome{Phase: corev1alpha1.TaskPhaseFailed, ExitCode: exit(42)}, tools.RepositoryRepairValidationUnavailable},
+		"OOMKilled": {&corev1alpha1.TaskWorkloadExecutionOutcome{
+			Phase: corev1alpha1.TaskPhaseFailed, ExitCode: exit(137), TerminationReason: repositoryMonitorValidationOOMKilledReason,
+		}, tools.RepositoryRepairValidationUnavailable},
+		"undeclared exit code": {&corev1alpha1.TaskWorkloadExecutionOutcome{Phase: corev1alpha1.TaskPhaseFailed, ExitCode: exit(2)}, tools.RepositoryRepairValidationFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "validation"}}
+			task.Status.Phase = corev1alpha1.TaskPhaseFailed
+			task.Status.ExecutionOutcome = tc.outcome
+			if got := classifyRepairValidationTask(monitor, task, "make test"); got.status != tc.want {
+				t.Fatalf("classifyRepairValidationTask() = %#v, want %s", got, tc.want)
+			}
+		})
 	}
 }

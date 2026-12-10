@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -201,9 +202,20 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 		}
 		retry = &existing
 	}
+	if err := r.bindRepositoryMonitorRepairRetryMutation(ctx, job, previous, retry); err != nil {
+		return false, err
+	}
+	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous, retry, failures, maxRetries, evidence, usageWorkID)
+}
+
+func (r *RepositoryMonitorReconciler) switchRepositoryMonitorRepairJobToRetry(
+	ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, previous, retry *corev1alpha1.Task,
+	failures, maxRetries int, evidence, usageWorkID string,
+) (bool, error) {
 	if err := r.retainMonitorUsageTask(ctx, retry, usageWorkID, "repair", job.PRNumber); err != nil {
 		return false, err
 	}
+	job.ValidationAttempts = failures
 	job.TaskName = retry.Name
 	job.Phase = repositoryMonitorRepairPhaseQueued
 	job.LastError = ""
@@ -276,4 +288,59 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationReadiness
 	default:
 		return "", nil
 	}
+}
+
+func (r *RepositoryMonitorReconciler) bindRepositoryMonitorRepairRetryMutation(ctx context.Context, job *store.RepairJob, previous, retry *corev1alpha1.Task) error {
+	mutation, err := r.Store.GetGitHubMutationRecord(ctx, retry.Namespace, repositoryMonitorRepairPushMutationID(job.ID))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if retry.UID == "" || mutation.RequestDigest == "" || repositoryMonitorRepairTaskIsOriginal(mutation, retry) {
+		return nil
+	}
+	if !repositoryMonitorRepairTaskIsOriginal(mutation, previous) {
+		return fmt.Errorf("%w: repair job %s is not bound to Task %s", store.ErrConflict, job.ID, previous.Name)
+	}
+	mutation.RequestDigest = repositoryMonitorRepairTaskDigest(retry)
+	return r.Store.UpdateGitHubMutationRecord(ctx, mutation)
+}
+
+func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorRepairValidationRetry(
+	ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, previous *corev1alpha1.Task, mutation *store.GitHubMutationRecord,
+) (bool, error) {
+	if repositoryMonitorRepairValidationDeliveryReason(previous) != repositoryMonitorRepairValidationFailedDeliveryReason ||
+		mutation == nil || mutation.RequestDigest == "" {
+		return false, nil
+	}
+	original := strings.TrimSpace(previous.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation])
+	if original == "" {
+		original = previous.Name
+	}
+	successor := &corev1alpha1.Task{}
+	failures := repositoryMonitorRepairTaskPriorValidationFailures(previous) + 1
+	name := repositoryMonitorRepairValidationRetryTaskName(original, failures)
+	if err := r.Get(ctx, types.NamespacedName{Namespace: previous.Namespace, Name: name}, successor); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !metav1.IsControlledBy(successor, monitor) || !repositoryMonitorRepairTaskIsOriginal(mutation, successor) ||
+		repositoryMonitorRepairTaskPriorValidationFailures(successor) != failures ||
+		strings.TrimSpace(successor.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation]) != original {
+		return false, nil
+	}
+	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, job.Repo, repositoryMonitorPullRequestKind, job.PRNumber)
+	if err != nil {
+		return false, err
+	}
+	evidence := ""
+	if previous.Status.Delivery != nil {
+		evidence = previous.Status.Delivery.Message
+	}
+	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous, successor, failures,
+		repositoryMonitorMaxValidationRetries(monitor), evidence, usageWorkID)
 }

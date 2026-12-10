@@ -1781,6 +1781,16 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if err != nil {
 			return ingested, err
 		}
+		if found && task.Status.Phase.IsTerminal() && !repositoryMonitorRepairTaskIsOriginal(pushMutation, &task) {
+			resumed, err := r.resumeRepositoryMonitorRepairValidationRetry(ctx, monitor, &job, &task, pushMutation)
+			if err != nil {
+				return ingested, err
+			}
+			if resumed {
+				ingested = true
+				continue
+			}
+		}
 		lost := false
 		switch {
 		case !found:
