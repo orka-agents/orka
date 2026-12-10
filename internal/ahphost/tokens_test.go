@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestMintBoundsAPersonsTokens(t *testing.T) {
 	ctx := context.Background()
 	alice := MintRequest{Issuer: "https://issuer.example", Subject: "alice", Namespace: "team", TTL: time.Hour}
 	var first MintedToken
-	for i := range MaxActiveTokensPerUser {
+	for i := range storagev1.MaxAHPActiveTokensPerUser {
 		minted, err := tokens.Mint(ctx, alice)
 		require.NoError(t, err)
 		if i == 0 {
@@ -73,27 +74,48 @@ func TestMintBoundsAPersonsTokens(t *testing.T) {
 	require.NoError(t, err, "a revoked token makes room")
 
 	now = now.Add(2 * time.Hour)
-	for range MaxActiveTokensPerUser {
+	for range storagev1.MaxAHPActiveTokensPerUser {
 		_, err := tokens.Mint(ctx, alice)
 		require.NoError(t, err)
 	}
 	listed, err := tokens.Store.ListAHPTokens(ctx, UserKey(alice.Issuer, alice.Subject))
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(listed), MaxActiveTokensPerUser+storagev1.MaxAHPEndedTokensPerUser)
+	require.LessOrEqual(t, len(listed), storagev1.MaxAHPActiveTokensPerUser+storagev1.MaxAHPEndedTokensPerUser)
 }
 
 func TestConcurrentMintsKeepTheCap(t *testing.T) {
 	tokens := newTokenService(t)
 	ctx := context.Background()
 	alice := MintRequest{Issuer: "https://issuer.example", Subject: "alice", Namespace: "team", TTL: time.Hour}
-	var wg sync.WaitGroup
-	for range MaxActiveTokensPerUser + 20 {
-		wg.Go(func() { _, _ = tokens.Mint(ctx, alice) })
+	const existing, concurrent = storagev1.MaxAHPActiveTokensPerUser - 10, 30
+	for range existing {
+		_, err := tokens.Mint(ctx, alice)
+		require.NoError(t, err)
 	}
+	var minted, refused atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range concurrent {
+		wg.Go(func() {
+			<-start
+			_, err := tokens.Mint(ctx, alice)
+			switch {
+			case err == nil:
+				minted.Add(1)
+			case errors.Is(err, ErrTooManyTokens):
+				refused.Add(1)
+			default:
+				t.Errorf("unexpected mint error: %v", err)
+			}
+		})
+	}
+	close(start)
 	wg.Wait()
+	require.Equal(t, int32(storagev1.MaxAHPActiveTokensPerUser-existing), minted.Load(), "only the remaining slots are minted")
+	require.Equal(t, int32(concurrent-(storagev1.MaxAHPActiveTokensPerUser-existing)), refused.Load())
 	listed, err := tokens.Store.ListAHPTokens(ctx, UserKey(alice.Issuer, alice.Subject))
 	require.NoError(t, err)
-	require.Equal(t, MaxActiveTokensPerUser, len(listed), "the tokens stored")
+	require.Len(t, listed, storagev1.MaxAHPActiveTokensPerUser, "the tokens stored")
 }
 
 func TestMintRejectsBadRequests(t *testing.T) {
