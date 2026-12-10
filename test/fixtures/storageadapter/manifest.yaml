@@ -1,0 +1,107 @@
+# The storage adapter fixture as scripts/storage-adapter-e2e.sh deploys it.
+# The script replaces each @NAME@-style placeholder. An out-of-tree adapter
+# can pass its own manifest with ADAPTER_MANIFEST; see the script's header for
+# what that manifest must provide.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: @NAME@
+  namespace: @NAMESPACE@
+---
+# The adapter verifies the controller's ServiceAccount token with a
+# TokenReview.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: @NAMESPACE@-@NAME@-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: @NAME@
+    namespace: @NAMESPACE@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: @NAME@-data
+  namespace: @NAMESPACE@
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: @NAME@
+  namespace: @NAMESPACE@
+spec:
+  replicas: 1
+  # One process holds the database lock at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: @NAME@
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: @NAME@
+    spec:
+      serviceAccountName: @NAME@
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: adapter
+          image: @IMAGE@
+          imagePullPolicy: IfNotPresent
+          args:
+            - --database=/data/@DATABASE@
+            - --tls-cert=/etc/storage-adapter/tls/tls.crt
+            - --tls-key=/etc/storage-adapter/tls/tls.key
+            - --audience=@AUDIENCE@
+            - --allowed-service-account=@CONTROLLER_SERVICE_ACCOUNT@
+          ports:
+            - {name: storage, containerPort: 8443}
+            - {name: probe, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /readyz, port: probe}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: probe}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: tls, mountPath: /etc/storage-adapter/tls, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: tls
+          secret:
+            secretName: @NAME@-tls
+        - name: data
+          persistentVolumeClaim:
+            claimName: @NAME@-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: @NAME@
+  namespace: @NAMESPACE@
+spec:
+  selector:
+    app.kubernetes.io/name: @NAME@
+  ports:
+    - {name: storage, port: 8443, targetPort: storage}
