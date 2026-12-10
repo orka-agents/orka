@@ -185,7 +185,9 @@ func TestApplyWorkspaceDeltaInitRejectsSymlinkChainEscape(t *testing.T) {
 	if err := os.Symlink("x/y/a/../secret.txt", filepath.Join(src, "b")); err != nil {
 		t.Fatal(err)
 	}
-	built, err := workspacedelta.BuildWithLimitsContext(ctx, before, src, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	built, err := workspacedelta.BuildWithLimitsContext(
+		ctx, before, src, workspacedelta.IntentWrite, workspacedelta.BuildLimits{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -102,34 +102,35 @@ const (
 )
 
 type ACPDispatcher struct {
-	Identity                     agentidentity.Config
-	Client                       client.Client
-	APIReader                    client.Reader
-	Store                        store.DurableControlStore
-	ResultStore                  store.ResultStore
-	EventStore                   store.ExecutionEventStore
-	Snapshots                    store.AgentExecutionSnapshotStore
-	Epochs                       *ControllerEpochManager
-	Sessions                     *ACPSessionContinuity
-	Publisher                    *publisherservice.Client
-	ArtifactCapabilitySecret     []byte
-	ArtifactReservations         artifactcap.CapabilityReservationRecorder
-	RepositoryValidationBindings tools.RepositoryValidationBindingStore
-	RepairValidationPollInterval time.Duration
-	RepairValidationWaitTimeout  time.Duration
-	MCPRegistry                  *tools.Registry
-	PromptLeases                 *ACPMCPPromptLeaseRegistry
-	Interval                     time.Duration
-	MaxConcurrent                int
-	IdlePoolTTL                  time.Duration
-	ReservationTTL               time.Duration
-	RateLimitRetryInterval       time.Duration
-	AdmissionGate                *ACPAdmissionGate
-	ACPRuntimeImages             ACPRuntimeImages
-	LiveEvents                   *liveevents.Broker
-	SubstrateRouter              *RuntimePoolSubstrateRouter
-	Informers                    cache.Informers
-	runtimeContextFactory        func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
+	Identity                          agentidentity.Config
+	Client                            client.Client
+	APIReader                         client.Reader
+	Store                             store.DurableControlStore
+	ResultStore                       store.ResultStore
+	EventStore                        store.ExecutionEventStore
+	Snapshots                         store.AgentExecutionSnapshotStore
+	Epochs                            *ControllerEpochManager
+	Sessions                          *ACPSessionContinuity
+	Publisher                         *publisherservice.Client
+	ArtifactCapabilitySecret          []byte
+	ArtifactReservations              artifactcap.CapabilityReservationRecorder
+	RepositoryValidationBindings      tools.RepositoryValidationBindingStore
+	RepairValidationPollInterval      time.Duration
+	RepairValidationWaitTimeout       time.Duration
+	RepairValidationCapabilityRefresh time.Duration
+	MCPRegistry                       *tools.Registry
+	PromptLeases                      *ACPMCPPromptLeaseRegistry
+	Interval                          time.Duration
+	MaxConcurrent                     int
+	IdlePoolTTL                       time.Duration
+	ReservationTTL                    time.Duration
+	RateLimitRetryInterval            time.Duration
+	AdmissionGate                     *ACPAdmissionGate
+	ACPRuntimeImages                  ACPRuntimeImages
+	LiveEvents                        *liveevents.Broker
+	SubstrateRouter                   *RuntimePoolSubstrateRouter
+	Informers                         cache.Informers
+	runtimeContextFactory             func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
 	ACPProviderProxyEntraIdentity string
 

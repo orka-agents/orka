@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -29,10 +30,10 @@ import (
 )
 
 const (
-	defaultRepairValidationPollInterval = 3 * time.Second
-	repairValidationWaitSlack           = 15 * time.Minute
-	repairValidationCapabilityRefresh   = 2 * time.Minute
-	repairValidationCallTimeout         = 30 * time.Second
+	defaultRepairValidationPollInterval      = 3 * time.Second
+	repairValidationWaitSlack                = 15 * time.Minute
+	defaultRepairValidationCapabilityRefresh = time.Minute
+	repairValidationCallTimeout              = 30 * time.Second
 )
 
 const repairValidationCancelled tools.RepositoryRepairValidationStatus = "cancelled"
@@ -175,6 +176,10 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 	if interval <= 0 {
 		interval = defaultRepairValidationPollInterval
 	}
+	refresh := d.RepairValidationCapabilityRefresh
+	if refresh <= 0 {
+		refresh = defaultRepairValidationCapabilityRefresh
+	}
 	wait := d.RepairValidationWaitTimeout
 	if wait <= 0 {
 		wait = tools.RepositoryValidationTimeout + repairValidationWaitSlack
@@ -247,7 +252,17 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 			if current.Status.Phase.IsTerminal() {
 				return record(current, classifyRepairValidationTask(current, command), binding, input)
 			}
-			if !bound {
+			if !capabilityDone && bound {
+				capabilityDone = d.repairValidationPatchDownloadStarted(runCtx, current)
+			}
+			if !capabilityDone && (lastIssued.IsZero() || time.Since(lastIssued) >= refresh) {
+				if err := d.refreshRepairValidationCapability(runCtx, current, delta.Artifact); err != nil {
+					logf.FromContext(ctx).Error(err, "refresh repair validation patch capability", "namespace", current.Namespace, "task", current.Name)
+				} else {
+					lastIssued = time.Now()
+				}
+			}
+			if !bound && !lastIssued.IsZero() {
 				if err := d.bindRepairValidationDelta(runCtx, current, delta.Artifact); err != nil {
 					if errors.Is(err, errRepairValidationDeltaConflict) {
 						return record(current, repairValidationUnavailable("The repair validation Task is bound to a different patch."), binding, input)
@@ -255,16 +270,6 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 					logf.FromContext(ctx).Error(err, "bind repair validation patch", "namespace", current.Namespace, "task", current.Name)
 				} else {
 					bound = true
-					lastIssued = time.Now()
-				}
-			} else if !capabilityDone {
-				capabilityDone = d.repairValidationPatchDownloadStarted(runCtx, current)
-				if !capabilityDone && time.Since(lastIssued) >= repairValidationCapabilityRefresh {
-					if err := d.refreshRepairValidationCapability(runCtx, current, delta.Artifact); err != nil {
-						logf.FromContext(ctx).Error(err, "refresh repair validation patch capability", "namespace", current.Namespace, "task", current.Name)
-					} else {
-						lastIssued = time.Now()
-					}
 				}
 			}
 		}
@@ -305,10 +310,7 @@ func (d *ACPDispatcher) bindRepairValidationDelta(ctx context.Context, validatio
 	}
 	expected, err := repairValidationDeltaAnnotations(validationTask, artifact.SizeBytes)
 	if err != nil {
-		return err
-	}
-	if err := d.refreshRepairValidationCapability(ctx, validationTask, artifact); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errRepairValidationDeltaConflict, err)
 	}
 	present := false
 	for _, key := range repairValidationDeltaAnnotationKeys {
@@ -326,9 +328,7 @@ func (d *ACPDispatcher) bindRepairValidationDelta(ctx context.Context, validatio
 		return nil
 	}
 	patched := validationTask.DeepCopy()
-	for key, value := range expected {
-		patched.Annotations[key] = value
-	}
+	maps.Copy(patched.Annotations, expected)
 	if err := d.Client.Patch(ctx, patched, client.MergeFromWithOptions(validationTask, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("bind repair validation patch annotations: %w", err)
 	}

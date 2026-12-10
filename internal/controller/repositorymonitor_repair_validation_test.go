@@ -9,6 +9,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -157,9 +158,7 @@ func bindRepairValidationTestDelta(t *testing.T, task *corev1alpha1.Task) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range annotations {
-		task.Annotations[key] = value
-	}
+	maps.Copy(task.Annotations, annotations)
 }
 
 func repairValidationTestContainerEnv(container *corev1.Container, name string) string {
@@ -399,9 +398,7 @@ func TestRepairValidationProvenanceFailsClosed(t *testing.T) {
 		},
 		"delta binding tampered": func(f *repairValidationFixture) {
 			annotations, _ := repairValidationDeltaAnnotations(f.validation, repairValidationTestDeltaSize)
-			for key, value := range annotations {
-				f.validation.Annotations[key] = value
-			}
+			maps.Copy(f.validation.Annotations, annotations)
 			f.validation.Annotations[labels.AnnotationValidationDeltaRequestDigest] = "sha256:" + strings.Repeat("0", 64)
 		},
 		"workspace widened": func(f *repairValidationFixture) {
@@ -896,4 +893,94 @@ func TestDeletedRepairValidationTaskRetiresItsPatchIdentity(t *testing.T) {
 			t.Fatalf("retired identities = %#v, want none", retirer.calls)
 		}
 	})
+}
+
+func TestRepairValidationGateRefreshesTheCapabilityUntilTheDeltaIsApplied(t *testing.T) {
+	h := newRepairValidationGateHarness(t, nil)
+	h.dispatcher.RepairValidationCapabilityRefresh = 20 * time.Millisecond
+	ctx := context.Background()
+	taskKey := types.NamespacedName{Namespace: h.f.validation.Namespace, Name: h.f.validation.Name}
+	secretKey := types.NamespacedName{Namespace: taskKey.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(taskKey.Name)}
+	capability := func() string {
+		secret := &corev1.Secret{}
+		if err := h.client.Get(ctx, secretKey, secret); err != nil {
+			return ""
+		}
+		return string(secret.Data[repositoryMonitorValidationDeltaCapabilityKey])
+	}
+	type observation struct {
+		refreshes  int
+		afterApply bool
+	}
+	observed := make(chan observation, 1)
+	go func() {
+		seen := map[string]bool{}
+		for deadline := time.Now().Add(5 * time.Second); len(seen) < 3 && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+			if value := capability(); value != "" {
+				seen[value] = true
+			}
+		}
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: taskKey.Namespace, Name: taskKey.Name + "-pod", Labels: map[string]string{labels.LabelTask: labels.SelectorValue(taskKey.Name)}},
+			Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{
+				Name: repositoryMonitorValidationDeltaApplyContainer, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}},
+			}}},
+		}
+		_ = h.client.Create(ctx, pod)
+		time.Sleep(60 * time.Millisecond)
+		settled := capability()
+		time.Sleep(200 * time.Millisecond)
+		result := observation{refreshes: len(seen), afterApply: capability() != settled}
+		for range 400 {
+			task := &corev1alpha1.Task{}
+			if err := h.client.Get(ctx, taskKey, task); err == nil {
+				task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+				if h.client.Status().Update(ctx, task) == nil {
+					break
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		observed <- result
+	}()
+	if outcome := h.run(t); outcome.status != tools.RepositoryRepairValidationPassed {
+		t.Fatalf("outcome = %#v, want passed", outcome)
+	}
+	got := <-observed
+	if got.refreshes < 3 {
+		t.Fatalf("distinct capabilities before the delta was applied = %d, want the Secret refreshed repeatedly", got.refreshes)
+	}
+	if got.afterApply {
+		t.Fatal("the capability was still refreshed after the delta init container terminated")
+	}
+	for _, request := range h.reserved {
+		if request != h.reserved[0] {
+			t.Fatalf("refreshes reserved different requests %#v and %#v; want one bound download", h.reserved[0], request)
+		}
+	}
+}
+
+func TestRepairValidationGateFailsClosedOnAMismatchedDeltaBinding(t *testing.T) {
+	h := newRepairValidationGateHarness(t, nil)
+	existing := h.f.validation.DeepCopy()
+	existing.UID = ""
+	existing.ResourceVersion = ""
+	existing.Annotations[labels.AnnotationValidationDeltaDigest] = repairValidationTestDigest
+	existing.Annotations[labels.AnnotationValidationDeltaSize] = "512"
+	existing.Annotations[labels.AnnotationValidationDeltaRelativeRoot] = ""
+	existing.Annotations[labels.AnnotationValidationDeltaRequestDigest] = "sha256:" + strings.Repeat("0", 64)
+	existing.Annotations[labels.AnnotationValidationDeltaCapabilitySecret] = tools.RepositoryRepairValidationCapabilitySecretName(existing.Name)
+	if err := h.client.Create(context.Background(), existing); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := h.run(t); outcome.status != tools.RepositoryRepairValidationUnavailable {
+		t.Fatalf("outcome = %#v, want unavailable for a Task bound to a different request", outcome)
+	}
+	after := &corev1alpha1.Task{}
+	if err := h.client.Get(context.Background(), client.ObjectKeyFromObject(existing), after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Annotations[labels.AnnotationValidationDeltaRequestDigest] != "sha256:"+strings.Repeat("0", 64) {
+		t.Fatal("the gate rewrote a mismatched delta binding instead of failing closed")
+	}
 }
