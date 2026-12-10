@@ -567,7 +567,18 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	}
 	runStart := start
 	for i := start; i < end; i++ {
-		if leaves[i] == redactedValue || isCompletedRedactedLeaf(leaves[i]) {
+		if leaves[i] == redactedValue {
+			flushRun(runStart, i)
+			runStart = i + 1
+			continue
+		}
+		if isCompletedRedactedLeaf(leaves[i]) {
+			if spanStart, spanEnd := extendAdjacentShellContinuationAfterRedacted(leaves, runStart, i, end, pemMask); spanEnd-spanStart >= 2 {
+				flushRun(runStart, spanStart)
+				mask = markArrayGroupSplitMatches(leaves, redactedLeaves, spanStart, spanEnd, "", redactText, mask, "", "")
+				i, runStart = advanceConcatAfterSpan(leaves, redactedLeaves, spanEnd, end, pemMask)
+				continue
+			}
 			flushRun(runStart, i)
 			runStart = i + 1
 			continue
@@ -631,6 +642,24 @@ func isCompletedRedactedLeaf(leaf string) bool {
 	return redactSensitiveAssignments(leaf) == leaf
 }
 
+func extendAdjacentShellContinuationAfterRedacted(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, int) {
+	if quote, ok := openAdjacentShellQuoteAtEnd(leaves[idx]); ok {
+		if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
+			return idx, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote}, stopMask)
+		}
+		return idx, idx + 1
+	}
+	if runStart < idx {
+		prefix := strings.Join(leaves[runStart:idx+1], "")
+		if quote, ok := openAdjacentShellQuoteAtEnd(prefix); ok {
+			if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
+				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote}, stopMask)
+			}
+		}
+	}
+	return idx, idx + 1
+}
+
 func advanceConcatAfterSpan(leaves, redactedLeaves []string, spanEnd, end int, pemMask map[int]bool) (int, int) {
 	lastIdx := spanEnd - 1
 	if spanEnd < end && hasTrailingOpenTail(leaves[lastIdx], redactedLeaves[lastIdx]) {
@@ -643,12 +672,34 @@ func advanceConcatAfterSpan(leaves, redactedLeaves []string, spanEnd, end int, p
 }
 
 func hasTrailingFragmentAfterDelimiter(leaf string) bool {
-	idx := strings.LastIndexAny(leaf, "\r\n")
-	if idx < 0 || idx+1 >= len(leaf) {
-		return false
+	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 && idx+1 < len(leaf) {
+		if strings.TrimSpace(leaf[idx+1:]) != "" {
+			return true
+		}
 	}
-	tail := leaf[idx+1:]
-	return strings.TrimSpace(tail) != ""
+	if idx := strings.LastIndexAny(leaf, ";,"); idx >= 0 && idx+1 < len(leaf) {
+		tail := strings.TrimSpace(leaf[idx+1:])
+		if tail != "" && isIdentifierTailFragment(tail) {
+			return true
+		}
+	}
+	return false
+}
+
+func isIdentifierTailFragment(tail string) bool {
+	for i := range len(tail) {
+		c := tail[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '_', '-', '.', '"', '\'', ':':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func hasPendingAssignmentPrefix(leaf string) bool {
