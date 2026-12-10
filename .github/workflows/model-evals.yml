@@ -1,0 +1,99 @@
+name: Model Evals
+
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Eval suite(s) to run: all, pr-review, chat, security (or comma-separated)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - pr-review
+          - chat
+          - security
+      model:
+        description: "Model deployment name (empty uses evals environment EVAL_MODEL)"
+        required: false
+        default: ""
+        type: string
+      trials:
+        description: "Number of trials per case (k)"
+        required: false
+        default: "3"
+        type: string
+      min_pass_rate:
+        description: "Minimum pass@1 gate (0.0 disables quality gate for baseline observation)"
+        required: false
+        default: "0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-evals-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  model-evals:
+    name: Nightly model evals
+    runs-on: ubuntu-latest
+    environment: evals
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Validate trusted ref
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "Model evals run only from ${DEFAULT_BRANCH}." >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: true
+
+      - name: Azure keyless login (OIDC)
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Run model evals via Vekil
+        env:
+          AZURE_FOUNDRY_BASE_URL: ${{ vars.AZURE_FOUNDRY_BASE_URL }}
+          ORKA_EVAL_MODEL: ${{ inputs.model != '' && inputs.model || vars.EVAL_MODEL }}
+          ORKA_EVAL_SUITE: ${{ inputs.suite || 'all' }}
+          ORKA_EVAL_TRIALS: ${{ inputs.trials || '3' }}
+          ORKA_EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate || '0' }}
+          ORKA_EVAL_OUTPUT_DIR: ${{ runner.temp }}/orka-model-evals
+        run: bash scripts/model-evals.sh
+
+      - name: Upload eval scorecard artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: model-eval-scorecard-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/orka-model-evals/scorecard.json
+            ${{ runner.temp }}/orka-model-evals/summary.md
+          if-no-files-found: warn
+          retention-days: 30
