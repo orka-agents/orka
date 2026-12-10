@@ -149,10 +149,32 @@ func normalizeArrowAssignment(s string, matchStart, valStart int) (int, bool) {
 	if hasSpaceBefore && hasSpaceAfter {
 		return valStart, true
 	}
+	if !hasSpaceBefore && hasSpaceAfter && isCompactArrowFunctionParam(s, matchStart, keyPart) {
+		return valStart, true
+	}
 	if !hasSpaceAfter && valStart < len(s) && !isOpenWordWhitespace(s[valStart]) {
 		return matchStart + len(beforeArrow) + 1, false
 	}
 	return valStart, false
+}
+
+func isCompactArrowFunctionParam(s string, matchStart int, keyPart string) bool {
+	if strings.ContainsAny(keyPart, ".-") || keyPart == strings.ToUpper(keyPart) {
+		return false
+	}
+	i := matchStart - 1
+	for i >= 0 && (s[i] == ' ' || s[i] == '\t') {
+		i--
+	}
+	if i < 0 {
+		return false
+	}
+	switch s[i] {
+	case '=', '(', ',', '[', ':', '?', '&', '|', ';', '{':
+		return true
+	default:
+		return false
+	}
 }
 
 func isStandaloneSymbolColon(s string, colonIdx int) bool {

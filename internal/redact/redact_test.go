@@ -210,6 +210,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`:api_key => "` + value + `"`:                                                                             `:api_key => "[REDACTED]"`,
 		`password => "is required"`:                                                                               `password => "is required"`,
 		`const validate = password => "is required"`:                                                              `const validate = password => "is required"`,
+		`const validate = password=> "is required"`:                                                               `const validate = password=> "is required"`,
 		`{validate:password => "is required"}`:                                                                    `{validate:password => "is required"}`,
 		`{validate :password => "is required"}`:                                                                   `{validate :password => "is required"}`,
 		`const note = 'password => "is required"'`:                                                                `const note = 'password => "is required"'`,
