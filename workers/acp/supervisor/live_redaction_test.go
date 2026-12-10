@@ -851,4 +851,12 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 	if strings.Contains(dupKeyGot, escapedSecret) || !json.Valid([]byte(dupKeyGot)) {
 		t.Fatalf("duplicate escaped key terminal result = %s, want valid redacted JSON", dupKeyGot)
 	}
+
+	stream := newCredentialRedactor().stream()
+	out := executionevents.RedactExecutionEventText(stream.write("const password = `${(() => { switch (1) { case 1: {} /[}}}`]"))
+	out += executionevents.RedactExecutionEventText(stream.write("/.test('x'); } })()}SYNTHETIC_CASE_CANARY`;"))
+	out += executionevents.RedactExecutionEventText(stream.flush())
+	if strings.Contains(out, "SYNTHETIC_CASE_CANARY") {
+		t.Fatalf("stream leaked switch-case suffix: %q", out)
+	}
 }

@@ -473,6 +473,10 @@ type templateScanFrame struct {
 	sawLineTerm           bool
 	forHeader             forHeaderFrame
 	forHeaderStack        []forHeaderFrame
+	inCaseExpr            bool
+	caseExprBraceDepth    int
+	caseExprParenDepth    int
+	ternaryDepth          int
 	atStmtStart           bool
 	identAtStmtStart      bool
 	asyncAtStmtStart      bool
@@ -697,6 +701,14 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 		top.pendingFuncExpr = false
 		if top.inBlock() {
 			top.atStmtStart = true
+		}
+	case jsKeywordCase:
+		top.pendingFuncExpr = false
+		if top.inBlock() {
+			top.inCaseExpr = true
+			top.caseExprBraceDepth = top.braceDepth
+			top.caseExprParenDepth = len(top.parenStack)
+			top.ternaryDepth = 0
 		}
 	}
 }
@@ -1025,6 +1037,10 @@ func (f *templateScanFrame) inForHeaderTop() bool {
 	return f.inForHeader() && f.forHeader.bracketDepth == 0 && f.braceDepth == f.forHeader.braceDepth
 }
 
+func (f *templateScanFrame) inCaseExprTop() bool {
+	return f.inCaseExpr && f.braceDepth == f.caseExprBraceDepth && len(f.parenStack) == f.caseExprParenDepth
+}
+
 func (f *templateScanFrame) afterBlockHead() bool {
 	if f.prevArrow || f.prevLabelColon {
 		return true
@@ -1045,6 +1061,9 @@ func (f *templateScanFrame) afterBlockHead() bool {
 
 func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
 	if c == '.' {
+		if top.inCaseExprTop() && top.prevToken == '?' && top.ternaryDepth > 0 {
+			top.ternaryDepth--
+		}
 		dotCount := top.dotCount + 1
 		top.resetExprTail(dotCount == 3)
 		top.prevToken = '.'
@@ -1103,14 +1122,24 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.atStmtStart = false
 		s.quote = c
 	case ':':
-		isLabel := top.inBlock() && top.identAtStmtStart
-		top.resetExprTail(true)
-		top.prevLabelColon = isLabel
-		top.atStmtStart = isLabel
-		top.prevToken = ':'
+		s.stepExprColon(top)
 	default:
 		s.stepExprDefaultToken(c, prevCanRegex, sawLineTerm, top)
 	}
+}
+
+func (s *backtickTemplateScanner) stepExprColon(top *templateScanFrame) {
+	isCaseColon := top.inCaseExprTop() && top.ternaryDepth == 0
+	if isCaseColon {
+		top.inCaseExpr = false
+	} else if top.inCaseExprTop() && top.ternaryDepth > 0 {
+		top.ternaryDepth--
+	}
+	isLabel := isCaseColon || (top.inBlock() && top.identAtStmtStart)
+	top.resetExprTail(true)
+	top.prevLabelColon = isLabel
+	top.atStmtStart = isLabel
+	top.prevToken = ':'
 }
 
 func (s *backtickTemplateScanner) stepExprOpenBrace(top *templateScanFrame) {
@@ -1142,6 +1171,10 @@ func (s *backtickTemplateScanner) stepExprCloseBrace(top *templateScanFrame) {
 		top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
 	}
 	top.braceDepth--
+	if top.inCaseExpr && top.braceDepth < top.caseExprBraceDepth {
+		top.inCaseExpr = false
+		top.ternaryDepth = 0
+	}
 	canRegex := kind == jsBraceBlock
 	if top.inForHeaderTop() && !canRegex && top.forHeader.state == jsForHeaderStart {
 		top.forHeader.state = jsForHeaderAfterLHS
@@ -1227,6 +1260,15 @@ func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex, saw
 			}
 		}
 	}
+	if top.inCaseExprTop() && c == '?' {
+		if top.prevToken == '?' {
+			if top.ternaryDepth > 0 {
+				top.ternaryDepth--
+			}
+		} else {
+			top.ternaryDepth++
+		}
+	}
 	top.resetExprTail(isJSRegexPrefixPunct(c))
 	if c == '+' || c == '-' {
 		top.pendingIncDec = c
@@ -1257,11 +1299,12 @@ const (
 	jsKeywordDo       = "do"
 	jsKeywordFunction = "function"
 	jsKeywordClass    = "class"
+	jsKeywordCase     = "case"
 )
 
 func isJSRegexPrefixKeyword(ident string, inForHeader bool) bool {
 	switch ident {
-	case "return", "case", "throw", "in", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, jsKeywordElse, jsKeywordDo, "debugger":
+	case "return", jsKeywordCase, "throw", "in", "instanceof", "typeof", "void", "delete", "new", "yield", "extends", jsKeywordAwait, jsKeywordElse, jsKeywordDo, "debugger":
 		return true
 	case "of":
 		return inForHeader
