@@ -136,7 +136,7 @@ func (b *ahpBackend) startTurn(ctx context.Context, principal ahphost.Principal,
 	fail := func(message string) {
 		failed = true
 		release()
-		b.emitTurnError(ctx, emit, record, action.TurnId, started, "TurnNotStarted", message)
+		b.emitTurnError(ctx, emit, record, action.TurnId, started, message)
 	}
 	var current ahpSession
 	if err := b.getRecord(ctx, principal.UserKey, ahpRecordSession, record.Session, &current); errors.Is(err, store.ErrNotFound) {
@@ -327,10 +327,10 @@ func ahpErrorMessage(err error) string {
 	return "the turn could not start"
 }
 
-func (b *ahpBackend) emitTurnError(ctx context.Context, emit ahphost.Emitter, record ahpSession, turnID string, started time.Time, kind, message string) {
+func (b *ahpBackend) emitTurnError(ctx context.Context, emit ahphost.Emitter, record ahpSession, turnID string, started time.Time, message string) {
 	_ = emit.Emit(ctx, record.Chat, ahptypes.StateAction{Value: &ahptypes.ChatErrorAction{
 		Type: ahptypes.ActionTypeChatError, TurnId: turnID, Duration: b.now().Sub(started).Milliseconds(),
-		Part: ahptypes.ErrorResponsePart{Kind: ahptypes.ResponsePartKindError, Error: ahptypes.ErrorInfo{ErrorType: kind, Message: message}},
+		Part: ahptypes.ErrorResponsePart{Kind: ahptypes.ResponsePartKindError, Error: ahptypes.ErrorInfo{ErrorType: "TurnNotStarted", Message: message}},
 	}})
 	now := ahpNow(b)
 	_ = emit.Emit(ctx, record.Session, ahpSessionIdle(record.Chat, now)...)
@@ -1041,6 +1041,16 @@ func (t *ahpTurn) askForConfirmation(id, title string, input json.RawMessage, de
 	t.chat(ahptypes.StateAction{Value: ready})
 }
 
+func (t *ahpTurn) askAgain(toolCallID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	call := t.tools[toolCallID]
+	if call == nil || call.completed || call.approval == "" {
+		return
+	}
+	t.askForConfirmation(toolCallID, call.title, call.input, call.denyOnly)
+}
+
 const ahpDenyOnlyNote = "(Orka cannot show this call's input after missing its live update, so it can only be denied; the agent can ask again.)"
 
 func ahpOptionAllows(approval *liveevents.Approval) bool {
@@ -1446,7 +1456,7 @@ func (b *ahpBackend) endUnstartedTurn(ctx context.Context, principal ahphost.Pri
 	if err != nil {
 		started = b.now()
 	}
-	b.emitTurnError(ctx, b.emitterFor(principal), record, turn.Id, started, "TurnNotStarted",
+	b.emitTurnError(ctx, b.emitterFor(principal), record, turn.Id, started,
 		"the turn did not start before Orka restarted; send it again")
 	return true
 }
@@ -1635,7 +1645,7 @@ func (b *ahpBackend) drainPending(ctx context.Context, userKey, session string, 
 			b.startTurn(ctx, sender, record, action, emit)
 			return false
 		}
-		b.emitTurnError(ctx, emit, record, action.TurnId, b.now().UTC(), "TurnNotStarted", reason)
+		b.emitTurnError(ctx, emit, record, action.TurnId, b.now().UTC(), reason)
 		b.releaseTurn(userKey, session)
 	}
 }
