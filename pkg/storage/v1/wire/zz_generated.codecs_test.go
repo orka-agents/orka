@@ -380,6 +380,158 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "GatewayDelivery",
+		goType:  reflect.TypeFor[storagev1.GatewayDelivery](),
+		newWire: func() proto.Message { return &storagepb.GatewayDelivery{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayDelivery(value.(storagev1.GatewayDelivery))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayDelivery(message.(*storagepb.GatewayDelivery), exact)
+		},
+	},
+	{
+		name:    "GatewayDeliveryFilter",
+		goType:  reflect.TypeFor[storagev1.GatewayDeliveryFilter](),
+		newWire: func() proto.Message { return &storagepb.GatewayDeliveryFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayDeliveryFilter(value.(storagev1.GatewayDeliveryFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayDeliveryFilter(message.(*storagepb.GatewayDeliveryFilter), exact)
+		},
+	},
+	{
+		name:    "GatewayEvent",
+		goType:  reflect.TypeFor[storagev1.GatewayEvent](),
+		newWire: func() proto.Message { return &storagepb.GatewayEvent{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireGatewayEvent(value.(storagev1.GatewayEvent)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayEvent(message.(*storagepb.GatewayEvent), exact)
+		},
+	},
+	{
+		name:    "GatewayEventAdmission",
+		goType:  reflect.TypeFor[storagev1.GatewayEventAdmission](),
+		newWire: func() proto.Message { return &storagepb.GatewayEventAdmission{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayEventAdmission(value.(storagev1.GatewayEventAdmission))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayEventAdmission(message.(*storagepb.GatewayEventAdmission), exact)
+		},
+	},
+	{
+		name:    "GatewayEventFilter",
+		goType:  reflect.TypeFor[storagev1.GatewayEventFilter](),
+		newWire: func() proto.Message { return &storagepb.GatewayEventFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayEventFilter(value.(storagev1.GatewayEventFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayEventFilter(message.(*storagepb.GatewayEventFilter), exact)
+		},
+	},
+	{
+		name:    "GatewayExpiryProjection",
+		goType:  reflect.TypeFor[storagev1.GatewayExpiryProjection](),
+		newWire: func() proto.Message { return &storagepb.GatewayExpiryProjection{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayExpiryProjection(value.(storagev1.GatewayExpiryProjection))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayExpiryProjection(message.(*storagepb.GatewayExpiryProjection), exact)
+		},
+	},
+	{
+		name:    "GatewayMaintenanceResult",
+		goType:  reflect.TypeFor[storagev1.GatewayMaintenanceResult](),
+		newWire: func() proto.Message { return &storagepb.GatewayMaintenanceResult{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayMaintenanceResult(value.(storagev1.GatewayMaintenanceResult))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayMaintenanceResult(message.(*storagepb.GatewayMaintenanceResult), exact)
+		},
+	},
+	{
+		name:    "GatewayMessageBudget",
+		goType:  reflect.TypeFor[storagev1.GatewayMessageBudget](),
+		newWire: func() proto.Message { return &storagepb.GatewayMessageBudget{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayMessageBudget(value.(storagev1.GatewayMessageBudget))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayMessageBudget(message.(*storagepb.GatewayMessageBudget), exact)
+		},
+	},
+	{
+		name:    "GatewayMessageBudgetQuery",
+		goType:  reflect.TypeFor[storagev1.GatewayMessageBudgetQuery](),
+		newWire: func() proto.Message { return &storagepb.GatewayMessageBudgetQuery{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayMessageBudgetQuery(value.(storagev1.GatewayMessageBudgetQuery))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayMessageBudgetQuery(message.(*storagepb.GatewayMessageBudgetQuery), exact)
+		},
+	},
+	{
+		name:    "GatewayMessageEnqueue",
+		goType:  reflect.TypeFor[storagev1.GatewayMessageEnqueue](),
+		newWire: func() proto.Message { return &storagepb.GatewayMessageEnqueue{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayMessageEnqueue(value.(storagev1.GatewayMessageEnqueue))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayMessageEnqueue(message.(*storagepb.GatewayMessageEnqueue), exact)
+		},
+	},
+	{
+		name:    "GatewayQueueStats",
+		goType:  reflect.TypeFor[storagev1.GatewayQueueStats](),
+		newWire: func() proto.Message { return &storagepb.GatewayQueueStats{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayQueueStats(value.(storagev1.GatewayQueueStats))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayQueueStats(message.(*storagepb.GatewayQueueStats), exact)
+		},
+	},
+	{
+		name:    "GatewaySessionCleanupCandidate",
+		goType:  reflect.TypeFor[storagev1.GatewaySessionCleanupCandidate](),
+		newWire: func() proto.Message { return &storagepb.GatewaySessionCleanupCandidate{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewaySessionCleanupCandidate(value.(storagev1.GatewaySessionCleanupCandidate))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewaySessionCleanupCandidate(message.(*storagepb.GatewaySessionCleanupCandidate), exact)
+		},
+	},
+	{
+		name:    "GatewaySessionCleanupFilter",
+		goType:  reflect.TypeFor[storagev1.GatewaySessionCleanupFilter](),
+		newWire: func() proto.Message { return &storagepb.GatewaySessionCleanupFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewaySessionCleanupFilter(value.(storagev1.GatewaySessionCleanupFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewaySessionCleanupFilter(message.(*storagepb.GatewaySessionCleanupFilter), exact)
+		},
+	},
+	{
+		name:    "GatewaySessionCleanupPage",
+		goType:  reflect.TypeFor[storagev1.GatewaySessionCleanupPage](),
+		newWire: func() proto.Message { return &storagepb.GatewaySessionCleanupPage{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewaySessionCleanupPage(value.(storagev1.GatewaySessionCleanupPage))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewaySessionCleanupPage(message.(*storagepb.GatewaySessionCleanupPage), exact)
+		},
+	},
+	{
 		name:    "GatewaySessionCleanupProof",
 		goType:  reflect.TypeFor[storagev1.GatewaySessionCleanupProof](),
 		newWire: func() proto.Message { return &storagepb.GatewaySessionCleanupProof{} },
@@ -388,6 +540,39 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireGatewaySessionCleanupProof(message.(*storagepb.GatewaySessionCleanupProof), exact)
+		},
+	},
+	{
+		name:    "GatewayTaskCleanupReceipt",
+		goType:  reflect.TypeFor[storagev1.GatewayTaskCleanupReceipt](),
+		newWire: func() proto.Message { return &storagepb.GatewayTaskCleanupReceipt{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayTaskCleanupReceipt(value.(storagev1.GatewayTaskCleanupReceipt))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayTaskCleanupReceipt(message.(*storagepb.GatewayTaskCleanupReceipt), exact)
+		},
+	},
+	{
+		name:    "GatewayTaskCleanupReceiptFilter",
+		goType:  reflect.TypeFor[storagev1.GatewayTaskCleanupReceiptFilter](),
+		newWire: func() proto.Message { return &storagepb.GatewayTaskCleanupReceiptFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayTaskCleanupReceiptFilter(value.(storagev1.GatewayTaskCleanupReceiptFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayTaskCleanupReceiptFilter(message.(*storagepb.GatewayTaskCleanupReceiptFilter), exact)
+		},
+	},
+	{
+		name:    "GatewayTerminalProjection",
+		goType:  reflect.TypeFor[storagev1.GatewayTerminalProjection](),
+		newWire: func() proto.Message { return &storagepb.GatewayTerminalProjection{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGatewayTerminalProjection(value.(storagev1.GatewayTerminalProjection))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGatewayTerminalProjection(message.(*storagepb.GatewayTerminalProjection), exact)
 		},
 	},
 	{

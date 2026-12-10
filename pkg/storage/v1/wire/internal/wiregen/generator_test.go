@@ -450,7 +450,16 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"GetCommandEvent", "ListCommandEvents", "CreateImplementationJob", "UpdateImplementationJob",
 		"GetImplementationJob", "ListImplementationJobs", "CountImplementationJobs", "CreateGitHubMutationRecord",
 		"UpdateGitHubMutationRecord", "GetGitHubMutationRecord", "ListGitHubMutationRecords", "CreateRepairJob",
-		"UpdateRepairJob", "GetRepairJob", "ListRepairJobs", "CreateMonitorEvent", "ListMonitorEvents"} {
+		"UpdateRepairJob", "GetRepairJob", "ListRepairJobs", "CreateMonitorEvent", "ListMonitorEvents",
+		"AdmitGatewayEvent", "GetGatewayEvent", "GetGatewayEventDuplicate", "GetGatewayEventForTask",
+		"HasGatewayTaskTombstone", "ListGatewayEvents", "ClaimNextGatewayEvent", "RenewGatewayEventClaim",
+		"FreezeGatewayEventTaskRuntimeAllowedTools", "MarkGatewayEventTaskCreated", "RetryGatewayEvent",
+		"DeferGatewayEventProjection", "ExpireGatewayEvent", "ExpireGatewayEventWithDelivery",
+		"MarkExpiredGatewayEventDeadLettered", "ProjectGatewayTerminal", "GetGatewayQueueStats", "GetGatewayMessageBudget",
+		"EnqueueGatewayMessage", "CreateGatewayDelivery", "GetGatewayDelivery", "ListGatewayDeliveries",
+		"ClaimNextGatewayDelivery", "MarkGatewayDeliveryDelivered", "ScheduleGatewayDeliveryRetry",
+		"MarkGatewayDeliveryTerminal", "RetryGatewayDelivery", "MaintainGatewayRecords", "GetGatewayTaskCleanupReceipt",
+		"ListGatewayTaskCleanupReceipts", "DeleteGatewayTaskCleanupReceipt", "ListGatewaySessionCleanupCandidates"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}

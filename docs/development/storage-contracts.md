@@ -1673,10 +1673,12 @@ results to response fields by position. A method whose only parameter is the
 record named after its request message, such as `ConsumeMessagesRequest`,
 sends that record as the whole request. A response field marked `write_back`
 carries back the record a pointer parameter of the same name points to, so
-the ID `SendMessage` assigns reaches the caller's `Message`, and the key
-`UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do in
-process. The server refuses a request that omits that record with
-`ErrValidation` before it calls the provider. Each RPC declares its kind (`READ`, `WRITE` or `ADMIN`), which must
+the ID `SendMessage` assigns reaches the caller's `Message`, the defaults
+`CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, and the
+key `UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do
+in process. The server refuses a request that omits that record with
+`ErrValidation` before it calls the provider. Each RPC declares its kind
+(`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
 class, an upload a write and a download or list stream a read. Generation fails when a method of a Go interface a service names
@@ -1697,7 +1699,9 @@ deduplicated, grouped and plan-carrying appends), the `Ownership` service,
 Session cleanup (intents, completions, identities and turn receipts), the
 controller epoch mirror, Task Job authority, Task data fences, the outbox,
 Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
-lineage and turn records), usage accounting (monitor work, Task rows, counter
+lineage and turn records), the `Gateway` service (ingress events, deliveries,
+message budgets, retention maintenance, Task cleanup receipts and Session
+cleanup candidates), usage accounting (monitor work, Task rows, counter
 observations, pull request links and observations, the as-of report and
 retention), sealed execution snapshots with their retention view, sealed
 native session records, repository monitors (monitors, runs, items, work
@@ -1796,9 +1800,11 @@ artifact-fence cases run only in process.
   as it would in process.
 - **List streaming.** `ListArtifacts`, `ListExecutionEvents`, the Session
   cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough`,
-  `ListAgentExecutionSnapshotMetadataBefore`, `GetSession` and
-  `ListTaskCounterObservations` return
-  lists the contract does not bound in length, `LoadUsage` and
+  `ListAgentExecutionSnapshotMetadataBefore`, `GetSession`,
+  `ListTaskCounterObservations`, `ListGatewayEvents`, `ListGatewayDeliveries`,
+  `ListGatewayTaskCleanupReceipts` and `ListGatewaySessionCleanupCandidates`
+  return lists the contract does not bound in length (or, for the gateway
+  cleanup pages of at most 100 records, in size), `LoadUsage` and
   `ListUsageTasksInSessions` lists bounded only by a caller's record limit
   (none for a zero `MaxRecords`) whose records, such as a usage Task's
   phase history, it does not bound in size, and the repository monitor
@@ -1806,9 +1812,10 @@ artifact-fence cases run only in process.
   as an item's body, so each is a server-streaming
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
-  in the response or, like `GetSession`'s Session messages, in a message the
-  response holds through singular fields. A response may mark several lists,
-  such as the five of `LoadUsage`'s report,
+  in the response or, like `GetSession`'s Session messages and a gateway
+  cleanup page's candidates, in a message the response holds through singular
+  fields. A response may mark several lists, such as the five of `LoadUsage`'s
+  report,
   which cross one after another in field order, so a part may end one list
   and start the next. The header
   `orka-storage-list-count` declares the number of items of all its lists in
@@ -1859,7 +1866,8 @@ artifact-fence cases run only in process.
   since the Session cleanup, Task data fence and outbox RPCs, 7 since
   the Session RPCs, 8 since the Session turn record RPCs, 9 since the
   usage RPCs, 10 since the sealed execution snapshot and native session
-  RPCs and 11 since the repository monitor RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 11 since the repository monitor RPCs and 12 since the `Gateway`
+  RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it
