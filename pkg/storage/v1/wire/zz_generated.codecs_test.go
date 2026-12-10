@@ -22,6 +22,26 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ActionRecord",
+		goType:  reflect.TypeFor[storagev1.ActionRecord](),
+		newWire: func() proto.Message { return &storagepb.ActionRecord{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireActionRecord(value.(storagev1.ActionRecord)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireActionRecord(message.(*storagepb.ActionRecord), exact)
+		},
+	},
+	{
+		name:    "ActionRecordFilter",
+		goType:  reflect.TypeFor[storagev1.ActionRecordFilter](),
+		newWire: func() proto.Message { return &storagepb.ActionRecordFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireActionRecordFilter(value.(storagev1.ActionRecordFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireActionRecordFilter(message.(*storagepb.ActionRecordFilter), exact)
+		},
+	},
+	{
 		name:    "ActivateSessionTurnProjectionRequest",
 		goType:  reflect.TypeFor[storagev1.ActivateSessionTurnProjectionRequest](),
 		newWire: func() proto.Message { return &storagepb.ActivateSessionTurnProjectionRequest{} },
@@ -136,6 +156,26 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireClaimOutboxProjectionsRequest(message.(*storagepb.ClaimOutboxProjectionsRequest), exact)
+		},
+	},
+	{
+		name:    "CommandEvent",
+		goType:  reflect.TypeFor[storagev1.CommandEvent](),
+		newWire: func() proto.Message { return &storagepb.CommandEvent{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireCommandEvent(value.(storagev1.CommandEvent)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCommandEvent(message.(*storagepb.CommandEvent), exact)
+		},
+	},
+	{
+		name:    "CommandEventFilter",
+		goType:  reflect.TypeFor[storagev1.CommandEventFilter](),
+		newWire: func() proto.Message { return &storagepb.CommandEventFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireCommandEventFilter(value.(storagev1.CommandEventFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireCommandEventFilter(message.(*storagepb.CommandEventFilter), exact)
 		},
 	},
 	{
@@ -351,6 +391,61 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "GitHubMutationRecord",
+		goType:  reflect.TypeFor[storagev1.GitHubMutationRecord](),
+		newWire: func() proto.Message { return &storagepb.GitHubMutationRecord{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGitHubMutationRecord(value.(storagev1.GitHubMutationRecord))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGitHubMutationRecord(message.(*storagepb.GitHubMutationRecord), exact)
+		},
+	},
+	{
+		name:    "GitHubMutationRecordFilter",
+		goType:  reflect.TypeFor[storagev1.GitHubMutationRecordFilter](),
+		newWire: func() proto.Message { return &storagepb.GitHubMutationRecordFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireGitHubMutationRecordFilter(value.(storagev1.GitHubMutationRecordFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireGitHubMutationRecordFilter(message.(*storagepb.GitHubMutationRecordFilter), exact)
+		},
+	},
+	{
+		name:    "ImplementationJob",
+		goType:  reflect.TypeFor[storagev1.ImplementationJob](),
+		newWire: func() proto.Message { return &storagepb.ImplementationJob{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireImplementationJob(value.(storagev1.ImplementationJob))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireImplementationJob(message.(*storagepb.ImplementationJob), exact)
+		},
+	},
+	{
+		name:    "ImplementationJobFilter",
+		goType:  reflect.TypeFor[storagev1.ImplementationJobFilter](),
+		newWire: func() proto.Message { return &storagepb.ImplementationJobFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireImplementationJobFilter(value.(storagev1.ImplementationJobFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireImplementationJobFilter(message.(*storagepb.ImplementationJobFilter), exact)
+		},
+	},
+	{
+		name:    "MarkWorkActionRetryPendingRequest",
+		goType:  reflect.TypeFor[storagev1.MarkWorkActionRetryPendingRequest](),
+		newWire: func() proto.Message { return &storagepb.MarkWorkActionRetryPendingRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireMarkWorkActionRetryPendingRequest(value.(storagev1.MarkWorkActionRetryPendingRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMarkWorkActionRetryPendingRequest(message.(*storagepb.MarkWorkActionRetryPendingRequest), exact)
+		},
+	},
+	{
 		name:    "Message",
 		goType:  reflect.TypeFor[storagev1.Message](),
 		newWire: func() proto.Message { return &storagepb.Message{} },
@@ -368,6 +463,66 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireMigrationMarker(message.(*storagepb.MigrationMarker), exact)
+		},
+	},
+	{
+		name:    "MonitorEvent",
+		goType:  reflect.TypeFor[storagev1.MonitorEvent](),
+		newWire: func() proto.Message { return &storagepb.MonitorEvent{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireMonitorEvent(value.(storagev1.MonitorEvent)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorEvent(message.(*storagepb.MonitorEvent), exact)
+		},
+	},
+	{
+		name:    "MonitorEventFilter",
+		goType:  reflect.TypeFor[storagev1.MonitorEventFilter](),
+		newWire: func() proto.Message { return &storagepb.MonitorEventFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireMonitorEventFilter(value.(storagev1.MonitorEventFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorEventFilter(message.(*storagepb.MonitorEventFilter), exact)
+		},
+	},
+	{
+		name:    "MonitorItem",
+		goType:  reflect.TypeFor[storagev1.MonitorItem](),
+		newWire: func() proto.Message { return &storagepb.MonitorItem{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireMonitorItem(value.(storagev1.MonitorItem)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorItem(message.(*storagepb.MonitorItem), exact)
+		},
+	},
+	{
+		name:    "MonitorItemFilter",
+		goType:  reflect.TypeFor[storagev1.MonitorItemFilter](),
+		newWire: func() proto.Message { return &storagepb.MonitorItemFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireMonitorItemFilter(value.(storagev1.MonitorItemFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorItemFilter(message.(*storagepb.MonitorItemFilter), exact)
+		},
+	},
+	{
+		name:    "MonitorRun",
+		goType:  reflect.TypeFor[storagev1.MonitorRun](),
+		newWire: func() proto.Message { return &storagepb.MonitorRun{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireMonitorRun(value.(storagev1.MonitorRun)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorRun(message.(*storagepb.MonitorRun), exact)
+		},
+	},
+	{
+		name:    "MonitorRunFilter",
+		goType:  reflect.TypeFor[storagev1.MonitorRunFilter](),
+		newWire: func() proto.Message { return &storagepb.MonitorRunFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireMonitorRunFilter(value.(storagev1.MonitorRunFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireMonitorRunFilter(message.(*storagepb.MonitorRunFilter), exact)
 		},
 	},
 	{
@@ -506,6 +661,37 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "RepairJob",
+		goType:  reflect.TypeFor[storagev1.RepairJob](),
+		newWire: func() proto.Message { return &storagepb.RepairJob{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireRepairJob(value.(storagev1.RepairJob)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireRepairJob(message.(*storagepb.RepairJob), exact)
+		},
+	},
+	{
+		name:    "RepairJobFilter",
+		goType:  reflect.TypeFor[storagev1.RepairJobFilter](),
+		newWire: func() proto.Message { return &storagepb.RepairJobFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireRepairJobFilter(value.(storagev1.RepairJobFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireRepairJobFilter(message.(*storagepb.RepairJobFilter), exact)
+		},
+	},
+	{
+		name:    "RepositoryMonitorRecord",
+		goType:  reflect.TypeFor[storagev1.RepositoryMonitorRecord](),
+		newWire: func() proto.Message { return &storagepb.RepositoryMonitorRecord{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireRepositoryMonitorRecord(value.(storagev1.RepositoryMonitorRecord))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireRepositoryMonitorRecord(message.(*storagepb.RepositoryMonitorRecord), exact)
+		},
+	},
+	{
 		name:    "ResolveOperationRequest",
 		goType:  reflect.TypeFor[storagev1.ResolveOperationRequest](),
 		newWire: func() proto.Message { return &storagepb.ResolveOperationRequest{} },
@@ -514,6 +700,48 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireResolveOperationRequest(message.(*storagepb.ResolveOperationRequest), exact)
+		},
+	},
+	{
+		name:    "ReviewPublishRecord",
+		goType:  reflect.TypeFor[storagev1.ReviewPublishRecord](),
+		newWire: func() proto.Message { return &storagepb.ReviewPublishRecord{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewPublishRecord(value.(storagev1.ReviewPublishRecord))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewPublishRecord(message.(*storagepb.ReviewPublishRecord), exact)
+		},
+	},
+	{
+		name:    "ReviewPublishRecordFilter",
+		goType:  reflect.TypeFor[storagev1.ReviewPublishRecordFilter](),
+		newWire: func() proto.Message { return &storagepb.ReviewPublishRecordFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewPublishRecordFilter(value.(storagev1.ReviewPublishRecordFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewPublishRecordFilter(message.(*storagepb.ReviewPublishRecordFilter), exact)
+		},
+	},
+	{
+		name:    "ReviewRecord",
+		goType:  reflect.TypeFor[storagev1.ReviewRecord](),
+		newWire: func() proto.Message { return &storagepb.ReviewRecord{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireReviewRecord(value.(storagev1.ReviewRecord)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewRecord(message.(*storagepb.ReviewRecord), exact)
+		},
+	},
+	{
+		name:    "ReviewRecordFilter",
+		goType:  reflect.TypeFor[storagev1.ReviewRecordFilter](),
+		newWire: func() proto.Message { return &storagepb.ReviewRecordFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewRecordFilter(value.(storagev1.ReviewRecordFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewRecordFilter(message.(*storagepb.ReviewRecordFilter), exact)
 		},
 	},
 	{
@@ -952,6 +1180,26 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireVerifiedBranchBaseline(message.(*storagepb.VerifiedBranchBaseline), exact)
+		},
+	},
+	{
+		name:    "WorkAction",
+		goType:  reflect.TypeFor[storagev1.WorkAction](),
+		newWire: func() proto.Message { return &storagepb.WorkAction{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireWorkAction(value.(storagev1.WorkAction)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireWorkAction(message.(*storagepb.WorkAction), exact)
+		},
+	},
+	{
+		name:    "WorkActionFilter",
+		goType:  reflect.TypeFor[storagev1.WorkActionFilter](),
+		newWire: func() proto.Message { return &storagepb.WorkActionFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireWorkActionFilter(value.(storagev1.WorkActionFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireWorkActionFilter(message.(*storagepb.WorkActionFilter), exact)
 		},
 	},
 	{

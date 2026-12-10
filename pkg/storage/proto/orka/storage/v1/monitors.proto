@@ -1,0 +1,1043 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/common.proto";
+import "orka/storage/v1/options.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// Monitors serves repository monitor state: monitors and their runs, items
+// and events, work actions and action records, reviews and their
+// publications, command events, implementation and repair jobs, and the
+// GitHub mutation audit. A write that takes a record carries the record back
+// as the provider wrote it, such as the key UpsertMonitorItem derives or the
+// times a create fills in, so the caller's record changes as it does in
+// process. A List RPC returns a page the contract bounds neither in length
+// nor in record size, such as an item's body or a review's findings, so it
+// streams the page and sends the next cursor with its first part.
+service Monitors {
+  option (go_interface) = "RepositoryMonitorStore";
+
+  rpc UpsertRepositoryMonitor(UpsertRepositoryMonitorRequest) returns (UpsertRepositoryMonitorResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetRepositoryMonitor(GetRepositoryMonitorRequest) returns (GetRepositoryMonitorResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc DeleteRepositoryMonitor(DeleteRepositoryMonitorRequest) returns (DeleteRepositoryMonitorResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc CreateMonitorRun(CreateMonitorRunRequest) returns (CreateMonitorRunResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateMonitorRun(UpdateMonitorRunRequest) returns (UpdateMonitorRunResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetMonitorRun(GetMonitorRunRequest) returns (GetMonitorRunResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListMonitorRuns(ListMonitorRunsRequest) returns (stream ListMonitorRunsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc UpsertMonitorItem(UpsertMonitorItemRequest) returns (UpsertMonitorItemResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetMonitorItem(GetMonitorItemRequest) returns (GetMonitorItemResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListMonitorItems(ListMonitorItemsRequest) returns (stream ListMonitorItemsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateWorkAction(CreateWorkActionRequest) returns (CreateWorkActionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateWorkAction(UpdateWorkActionRequest) returns (UpdateWorkActionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetWorkAction(GetWorkActionRequest) returns (GetWorkActionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListWorkActions(ListWorkActionsRequest) returns (stream ListWorkActionsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CancelWorkActions(CancelWorkActionsRequest) returns (CancelWorkActionsResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc MarkWorkActionRetryPending(MarkWorkActionRetryPendingRequest) returns (MarkWorkActionRetryPendingResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc CreateActionRecord(CreateActionRecordRequest) returns (CreateActionRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateActionRecord(UpdateActionRecordRequest) returns (UpdateActionRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetActionRecord(GetActionRecordRequest) returns (GetActionRecordResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListActionRecords(ListActionRecordsRequest) returns (stream ListActionRecordsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateReviewRecord(CreateReviewRecordRequest) returns (CreateReviewRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetReviewRecord(GetReviewRecordRequest) returns (GetReviewRecordResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListReviewRecords(ListReviewRecordsRequest) returns (stream ListReviewRecordsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateReviewPublishRecord(CreateReviewPublishRecordRequest) returns (CreateReviewPublishRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateReviewPublishRecord(UpdateReviewPublishRecordRequest) returns (UpdateReviewPublishRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetReviewPublishRecord(GetReviewPublishRecordRequest) returns (GetReviewPublishRecordResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListReviewPublishRecords(ListReviewPublishRecordsRequest) returns (stream ListReviewPublishRecordsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateCommandEvent(CreateCommandEventRequest) returns (CreateCommandEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateCommandEvent(UpdateCommandEventRequest) returns (UpdateCommandEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetCommandEvent(GetCommandEventRequest) returns (GetCommandEventResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListCommandEvents(ListCommandEventsRequest) returns (stream ListCommandEventsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateImplementationJob(CreateImplementationJobRequest) returns (CreateImplementationJobResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateImplementationJob(UpdateImplementationJobRequest) returns (UpdateImplementationJobResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetImplementationJob(GetImplementationJobRequest) returns (GetImplementationJobResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListImplementationJobs(ListImplementationJobsRequest) returns (stream ListImplementationJobsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CountImplementationJobs(CountImplementationJobsRequest) returns (CountImplementationJobsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateGitHubMutationRecord(CreateGitHubMutationRecordRequest) returns (CreateGitHubMutationRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateGitHubMutationRecord(UpdateGitHubMutationRecordRequest) returns (UpdateGitHubMutationRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetGitHubMutationRecord(GetGitHubMutationRecordRequest) returns (GetGitHubMutationRecordResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListGitHubMutationRecords(ListGitHubMutationRecordsRequest) returns (stream ListGitHubMutationRecordsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateRepairJob(CreateRepairJobRequest) returns (CreateRepairJobResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc UpdateRepairJob(UpdateRepairJobRequest) returns (UpdateRepairJobResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc GetRepairJob(GetRepairJobRequest) returns (GetRepairJobResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc ListRepairJobs(ListRepairJobsRequest) returns (stream ListRepairJobsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+  rpc CreateMonitorEvent(CreateMonitorEventRequest) returns (CreateMonitorEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 11;
+  }
+  rpc ListMonitorEvents(ListMonitorEventsRequest) returns (stream ListMonitorEventsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 11;
+  }
+}
+
+message RepositoryMonitorRecord {
+  string namespace = 1;
+  string name = 2;
+  string uid = 3;
+  string repo_url = 4;
+  string owner = 5;
+  string repository = 6;
+  string branch = 7;
+  int64 generation = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+message UpsertRepositoryMonitorRequest {
+  RepositoryMonitorRecord monitor = 1;
+}
+
+message UpsertRepositoryMonitorResponse {
+  RepositoryMonitorRecord monitor = 1 [(write_back) = true];
+}
+
+message GetRepositoryMonitorRequest {
+  string namespace = 1;
+  string name = 2;
+}
+
+message GetRepositoryMonitorResponse {
+  RepositoryMonitorRecord monitor = 1;
+}
+
+message DeleteRepositoryMonitorRequest {
+  string namespace = 1;
+  string name = 2;
+}
+
+message DeleteRepositoryMonitorResponse {}
+
+message MonitorRun {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string trigger = 4;
+  string target_kind = 5;
+  int64 target_number = 6;
+  string target_sha = 7;
+  string command_event_id = 8;
+  string phase = 9;
+  google.protobuf.Timestamp started_at = 10;
+  NullableTime completed_at = 11;
+  int64 selected_count = 12;
+  int64 created_task_count = 13;
+  int64 skipped_count = 14;
+  string error = 15;
+}
+
+message MonitorRunFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string trigger = 3;
+  string target_kind = 4;
+  int64 target_number = 5;
+  string target_sha = 6;
+  string phase = 7;
+  bool oldest_first = 8;
+  int64 limit = 9;
+  string cursor = 10;
+}
+
+message CreateMonitorRunRequest {
+  MonitorRun run = 1;
+}
+
+message CreateMonitorRunResponse {
+  MonitorRun run = 1 [(write_back) = true];
+}
+
+message UpdateMonitorRunRequest {
+  MonitorRun run = 1;
+}
+
+message UpdateMonitorRunResponse {
+  MonitorRun run = 1 [(write_back) = true];
+}
+
+message GetMonitorRunRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetMonitorRunResponse {
+  MonitorRun run = 1;
+}
+
+message ListMonitorRunsRequest {
+  MonitorRunFilter filter = 1;
+}
+
+message ListMonitorRunsResponse {
+  repeated MonitorRun runs = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message MonitorItem {
+  string monitor_namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  string item_key = 4;
+  int64 number = 5;
+  string sha = 6;
+  string title = 7;
+  string body = 8;
+  string html_url = 9 [(go_name) = "HTMLURL"];
+  string author = 10;
+  string state = 11;
+  string labels_json = 12;
+  string snapshot_digest = 13;
+  google.protobuf.Timestamp github_updated_at = 14 [(go_name) = "GitHubUpdatedAt"];
+  string workflow_phase = 15;
+  int64 linked_pr_number = 16;
+  string last_command_id = 17;
+  string last_command_intent = 18;
+  string last_action_id = 19;
+  string last_action_kind = 20;
+  string last_action_task_name = 21;
+  string base_branch = 22;
+  string head_branch = 23;
+  string head_sha = 24;
+  string base_sha = 25;
+  bool draft = 26;
+  string mergeable_state = 27;
+  string ci_state = 28;
+  string skip_reason = 29;
+  string last_review_id = 30;
+  string last_reviewed_head_sha = 31;
+  string last_verdict = 32;
+  string repair_state = 33;
+  string automerge_state = 34;
+  string status_comment_id = 35;
+  string status_comment_url = 36;
+  string last_publish_id = 37;
+  string last_publish_phase = 38;
+  string last_publish_reason = 39;
+  string last_publish_url = 40;
+  google.protobuf.Timestamp updated_at = 41;
+  google.protobuf.Timestamp last_seen_at = 42;
+}
+
+message MonitorItemFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  int64 number = 4;
+  string state = 5;
+  string review_verdict = 6;
+  string repair_state = 7;
+  string automerge_state = 8;
+  int64 limit = 9;
+  string cursor = 10;
+}
+
+message UpsertMonitorItemRequest {
+  MonitorItem item = 1;
+}
+
+message UpsertMonitorItemResponse {
+  MonitorItem item = 1 [(write_back) = true];
+}
+
+message GetMonitorItemRequest {
+  string namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  string item_key = 4;
+}
+
+message GetMonitorItemResponse {
+  MonitorItem item = 1;
+}
+
+message ListMonitorItemsRequest {
+  MonitorItemFilter filter = 1;
+}
+
+message ListMonitorItemsResponse {
+  repeated MonitorItem items = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message WorkAction {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string run_id = 4;
+  string command_event_id = 5;
+  int64 monitor_generation = 6;
+  string target_kind = 7;
+  int64 target_number = 8;
+  string target_sha = 9;
+  string target_snapshot_digest = 10;
+  string intent = 11;
+  string desired_action = 12;
+  string depends_on_action_id = 13;
+  string dedupe_key = 14;
+  string idempotency_key = 15;
+  string status = 16;
+  string phase = 17;
+  int64 attempt = 18;
+  string lease_owner = 19;
+  NullableTime lease_expires_at = 20;
+  string task_name = 21;
+  string blocked_reason = 22;
+  string error = 23;
+  string artifact_ids = 24 [(go_name) = "ArtifactIDs"];
+  string payload_digest = 25;
+  string metadata_json = 26;
+  google.protobuf.Timestamp created_at = 27;
+  google.protobuf.Timestamp updated_at = 28;
+  NullableTime completed_at = 29;
+}
+
+message WorkActionFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string target_kind = 3;
+  int64 target_number = 4;
+  string target_sha = 5;
+  string intent = 6;
+  string desired_action = 7;
+  string status = 8;
+  string run_id = 9;
+  string command_event_id = 10;
+  string task_name = 11;
+  string dedupe_key = 12;
+  int64 limit = 13;
+  string cursor = 14;
+}
+
+message CreateWorkActionRequest {
+  WorkAction action = 1;
+}
+
+message CreateWorkActionResponse {
+  WorkAction action = 1 [(write_back) = true];
+}
+
+message UpdateWorkActionRequest {
+  WorkAction action = 1;
+}
+
+message UpdateWorkActionResponse {
+  WorkAction action = 1 [(write_back) = true];
+}
+
+message GetWorkActionRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetWorkActionResponse {
+  WorkAction action = 1;
+}
+
+message ListWorkActionsRequest {
+  WorkActionFilter filter = 1;
+}
+
+message ListWorkActionsResponse {
+  repeated WorkAction actions = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message CancelWorkActionsRequest {
+  string namespace = 1;
+  string monitor_name = 2;
+  string target_kind = 3;
+  int64 target_number = 4;
+  string reason = 5;
+  string except_action_id = 6;
+}
+
+message CancelWorkActionsResponse {
+  int64 cancelled = 1;
+}
+
+message MarkWorkActionRetryPendingRequest {
+  string namespace = 1;
+  string id = 2;
+  string run_id = 3;
+  string blocked_reason = 4;
+  string error = 5;
+}
+
+message MarkWorkActionRetryPendingResponse {
+  bool parked = 1;
+}
+
+message ActionRecord {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string kind = 4;
+  int64 number = 5;
+  string action_kind = 6;
+  string snapshot_digest = 7;
+  string head_sha = 8;
+  string task_name = 9;
+  string command_event_id = 10;
+  string work_action_id = 11;
+  int64 monitor_generation = 12;
+  string verdict = 13;
+  string confidence = 14;
+  string summary = 15;
+  string payload_json = 16;
+  string payload_digest = 17;
+  google.protobuf.Timestamp created_at = 18;
+}
+
+message ActionRecordFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  int64 number = 4;
+  string action_kind = 5;
+  string task_name = 6;
+  int64 limit = 7;
+  string cursor = 8;
+}
+
+message CreateActionRecordRequest {
+  ActionRecord record = 1;
+}
+
+message CreateActionRecordResponse {
+  ActionRecord record = 1 [(write_back) = true];
+}
+
+message UpdateActionRecordRequest {
+  ActionRecord record = 1;
+}
+
+message UpdateActionRecordResponse {
+  ActionRecord record = 1 [(write_back) = true];
+}
+
+message GetActionRecordRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetActionRecordResponse {
+  ActionRecord record = 1;
+}
+
+message ListActionRecordsRequest {
+  ActionRecordFilter filter = 1;
+}
+
+message ListActionRecordsResponse {
+  repeated ActionRecord records = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ReviewRecord {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string kind = 4;
+  int64 number = 5;
+  string head_sha = 6;
+  string task_name = 7;
+  string task_namespace = 8;
+  string verdict = 9;
+  string confidence = 10;
+  bool repairable = 11;
+  string security_status = 12;
+  string findings_json = 13;
+  string summary = 14;
+  string suggested_comment = 15;
+  string validation_task = 16;
+  string validation_image = 17;
+  string validation_command_digest = 18;
+  string validation_status = 19;
+  string validation_evidence = 20;
+  string rendered_comment = 21;
+  string marker = 22;
+  string github_review_id = 23 [(go_name) = "GitHubReviewID"];
+  string github_comment_id = 24 [(go_name) = "GitHubCommentID"];
+  string github_comment_url = 25 [(go_name) = "GitHubCommentURL"];
+  google.protobuf.Timestamp created_at = 26;
+}
+
+message ReviewRecordFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  int64 number = 4;
+  string head_sha = 5;
+  string verdict = 6;
+  int64 limit = 7;
+  string cursor = 8;
+}
+
+message CreateReviewRecordRequest {
+  ReviewRecord record = 1;
+}
+
+message CreateReviewRecordResponse {
+  ReviewRecord record = 1 [(write_back) = true];
+}
+
+message GetReviewRecordRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetReviewRecordResponse {
+  ReviewRecord record = 1;
+}
+
+message ListReviewRecordsRequest {
+  ReviewRecordFilter filter = 1;
+}
+
+message ListReviewRecordsResponse {
+  repeated ReviewRecord records = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ReviewPublishRecord {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string item_kind = 4;
+  int64 item_number = 5;
+  string head_sha = 6;
+  string run_id = 7;
+  string review_task_name = 8;
+  string review_record_id = 9;
+  string phase = 10;
+  string event = 11;
+  string github_review_id = 12 [(go_name) = "GitHubReviewID"];
+  string github_review_url = 13 [(go_name) = "GitHubReviewURL"];
+  string body_digest = 14;
+  int64 inline_comment_count = 15;
+  string skip_reason = 16;
+  string error = 17;
+  google.protobuf.Timestamp created_at = 18;
+  google.protobuf.Timestamp updated_at = 19;
+}
+
+message ReviewPublishRecordFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string item_kind = 3;
+  int64 item_number = 4;
+  string head_sha = 5;
+  string review_record_id = 6;
+  string phase = 7;
+  int64 limit = 8;
+  string cursor = 9;
+}
+
+message CreateReviewPublishRecordRequest {
+  ReviewPublishRecord record = 1;
+}
+
+message CreateReviewPublishRecordResponse {
+  ReviewPublishRecord record = 1 [(write_back) = true];
+}
+
+message UpdateReviewPublishRecordRequest {
+  ReviewPublishRecord record = 1;
+}
+
+message UpdateReviewPublishRecordResponse {
+  ReviewPublishRecord record = 1 [(write_back) = true];
+}
+
+message GetReviewPublishRecordRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetReviewPublishRecordResponse {
+  ReviewPublishRecord record = 1;
+}
+
+message ListReviewPublishRecordsRequest {
+  ReviewPublishRecordFilter filter = 1;
+}
+
+message ListReviewPublishRecordsResponse {
+  repeated ReviewPublishRecord records = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message CommandEvent {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string repo = 4;
+  string kind = 5;
+  int64 number = 6;
+  string source = 7;
+  string delivery_id = 8;
+  string label = 9;
+  int64 monitor_generation = 10;
+  string dedupe_key = 11;
+  string idempotency_key = 12;
+  string comment_id = 13;
+  string comment_url = 14;
+  string author = 15;
+  string author_association = 16;
+  string permission = 17;
+  string command = 18;
+  string intent = 19;
+  string head_sha = 20;
+  string issue_snapshot_digest = 21;
+  string status = 22;
+  string status_comment_id = 23;
+  string created_repair_job_id = 24;
+  google.protobuf.Timestamp created_at = 25;
+  NullableTime processed_at = 26;
+  string error = 27;
+}
+
+message CommandEventFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string kind = 3;
+  int64 number = 4;
+  string intent = 5;
+  string status = 6;
+  int64 limit = 7;
+  string cursor = 8;
+}
+
+message CreateCommandEventRequest {
+  CommandEvent event = 1;
+}
+
+message CreateCommandEventResponse {
+  CommandEvent event = 1 [(write_back) = true];
+}
+
+message UpdateCommandEventRequest {
+  CommandEvent event = 1;
+}
+
+message UpdateCommandEventResponse {
+  CommandEvent event = 1 [(write_back) = true];
+}
+
+message GetCommandEventRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetCommandEventResponse {
+  CommandEvent event = 1;
+}
+
+message ListCommandEventsRequest {
+  CommandEventFilter filter = 1;
+}
+
+message ListCommandEventsResponse {
+  repeated CommandEvent events = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ImplementationJob {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string repo = 4;
+  int64 issue_number = 5;
+  string plan_id = 6;
+  string snapshot_digest = 7;
+  string phase = 8;
+  int64 attempt = 9;
+  string branch = 10;
+  string patch_artifact_id = 11;
+  int64 pr_number = 12;
+  string validation_state = 13;
+  string task_name = 14;
+  string mutation_task_name = 15;
+  string command_event_id = 16;
+  string work_action_id = 17;
+  int64 monitor_generation = 18;
+  string error = 19;
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+  NullableTime completed_at = 22;
+}
+
+message ImplementationJobFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string repo = 3;
+  int64 issue_number = 4;
+  string phase = 5;
+  repeated string phases = 6;
+  string task_name = 7;
+  repeated string exclude_work_action_statuses = 8;
+  int64 limit = 9;
+  string cursor = 10;
+}
+
+message CreateImplementationJobRequest {
+  ImplementationJob job = 1;
+}
+
+message CreateImplementationJobResponse {
+  ImplementationJob job = 1 [(write_back) = true];
+}
+
+message UpdateImplementationJobRequest {
+  ImplementationJob job = 1;
+}
+
+message UpdateImplementationJobResponse {
+  ImplementationJob job = 1 [(write_back) = true];
+}
+
+message GetImplementationJobRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetImplementationJobResponse {
+  ImplementationJob job = 1;
+}
+
+message ListImplementationJobsRequest {
+  ImplementationJobFilter filter = 1;
+}
+
+message ListImplementationJobsResponse {
+  repeated ImplementationJob jobs = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message CountImplementationJobsRequest {
+  ImplementationJobFilter filter = 1;
+}
+
+message CountImplementationJobsResponse {
+  int64 count = 1;
+}
+
+message GitHubMutationRecord {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string run_id = 4;
+  string command_event_id = 5;
+  string work_action_id = 6;
+  int64 monitor_generation = 7;
+  string operation = 8;
+  string target_kind = 9;
+  int64 target_number = 10;
+  string target_sha = 11;
+  string actor = 12;
+  string reason = 13;
+  string request_digest = 14;
+  string github_url = 15 [(go_name) = "GitHubURL"];
+  string github_request_id = 16 [(go_name) = "GitHubRequestID"];
+  string external_id = 17;
+  string status = 18;
+  string error = 19;
+  NullableTime pending_at = 20;
+  google.protobuf.Timestamp created_at = 21;
+}
+
+message GitHubMutationRecordFilter {
+  string namespace = 1;
+  bool all_namespaces = 2;
+  string monitor_name = 3;
+  string operation = 4;
+  string target_kind = 5;
+  int64 target_number = 6;
+  string target_sha = 7;
+  string status = 8;
+  int64 limit = 9;
+  string cursor = 10;
+}
+
+message CreateGitHubMutationRecordRequest {
+  GitHubMutationRecord record = 1;
+}
+
+message CreateGitHubMutationRecordResponse {
+  GitHubMutationRecord record = 1 [(write_back) = true];
+}
+
+message UpdateGitHubMutationRecordRequest {
+  GitHubMutationRecord record = 1;
+}
+
+message UpdateGitHubMutationRecordResponse {
+  GitHubMutationRecord record = 1 [(write_back) = true];
+}
+
+message GetGitHubMutationRecordRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetGitHubMutationRecordResponse {
+  GitHubMutationRecord record = 1;
+}
+
+message ListGitHubMutationRecordsRequest {
+  GitHubMutationRecordFilter filter = 1;
+}
+
+message ListGitHubMutationRecordsResponse {
+  repeated GitHubMutationRecord records = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message RepairJob {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string repo = 4;
+  int64 pr_number = 5;
+  string intent = 6;
+  string source = 7;
+  string head_sha = 8;
+  string base_sha = 9;
+  string base_branch = 10;
+  string phase = 11;
+  int64 repair_count_pr = 12;
+  int64 repair_count_head = 13;
+  int64 validation_attempts = 14;
+  int64 review_fix_attempts = 15;
+  string task_name = 16;
+  string branch = 17;
+  string pushed_sha = 18;
+  string last_error = 19;
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+  NullableTime completed_at = 22;
+}
+
+message RepairJobFilter {
+  string namespace = 1;
+  string monitor_name = 2;
+  string repo = 3;
+  int64 pr_number = 4;
+  string intent = 5;
+  string phase = 6;
+  int64 limit = 7;
+  string cursor = 8;
+}
+
+message CreateRepairJobRequest {
+  RepairJob job = 1;
+}
+
+message CreateRepairJobResponse {
+  RepairJob job = 1 [(write_back) = true];
+}
+
+message UpdateRepairJobRequest {
+  RepairJob job = 1;
+}
+
+message UpdateRepairJobResponse {
+  RepairJob job = 1 [(write_back) = true];
+}
+
+message GetRepairJobRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetRepairJobResponse {
+  RepairJob job = 1;
+}
+
+message ListRepairJobsRequest {
+  RepairJobFilter filter = 1;
+}
+
+message ListRepairJobsResponse {
+  repeated RepairJob jobs = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message MonitorEvent {
+  string id = 1;
+  string monitor_namespace = 2;
+  string monitor_name = 3;
+  string run_id = 4;
+  string item_kind = 5;
+  int64 item_number = 6;
+  string item_sha = 7;
+  string event_type = 8;
+  string actor = 9;
+  string summary = 10;
+  string metadata_json = 11;
+  google.protobuf.Timestamp created_at = 12;
+}
+
+message MonitorEventFilter {
+  string namespace = 1;
+  string id = 2;
+  string monitor_name = 3;
+  string run_id = 4;
+  string item_kind = 5;
+  int64 item_number = 6;
+  string event_type = 7;
+  int64 limit = 8;
+  string cursor = 9;
+}
+
+message CreateMonitorEventRequest {
+  MonitorEvent event = 1;
+}
+
+message CreateMonitorEventResponse {
+  MonitorEvent event = 1 [(write_back) = true];
+}
+
+message ListMonitorEventsRequest {
+  MonitorEventFilter filter = 1;
+}
+
+message ListMonitorEventsResponse {
+  repeated MonitorEvent events = 1 [(list) = true];
+  string next_cursor = 2;
+}

@@ -440,7 +440,17 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations", "CreateSealedAgentExecutionSnapshot",
 		"GetSealedAgentExecutionSnapshot", "ListSealedAgentExecutionSnapshots", "DeleteAgentExecutionSnapshots",
 		"ListAgentExecutionSnapshotMetadataBefore", "CountAgentExecutionSnapshotReferences", "DeleteAgentExecutionSnapshot",
-		"GetSealedNativeSession", "SaveSealedNativeSession", "StageSealedNativeSessionImport", "ListSealedNativeSessions"} {
+		"GetSealedNativeSession", "SaveSealedNativeSession", "StageSealedNativeSessionImport", "ListSealedNativeSessions", "UpsertRepositoryMonitor",
+		"GetRepositoryMonitor", "DeleteRepositoryMonitor", "CreateMonitorRun", "UpdateMonitorRun", "GetMonitorRun",
+		"ListMonitorRuns", "UpsertMonitorItem", "GetMonitorItem", "ListMonitorItems", "CreateWorkAction",
+		"UpdateWorkAction", "GetWorkAction", "ListWorkActions", "CancelWorkActions", "MarkWorkActionRetryPending",
+		"CreateActionRecord", "UpdateActionRecord", "GetActionRecord", "ListActionRecords", "CreateReviewRecord",
+		"GetReviewRecord", "ListReviewRecords", "CreateReviewPublishRecord", "UpdateReviewPublishRecord",
+		"GetReviewPublishRecord", "ListReviewPublishRecords", "CreateCommandEvent", "UpdateCommandEvent",
+		"GetCommandEvent", "ListCommandEvents", "CreateImplementationJob", "UpdateImplementationJob",
+		"GetImplementationJob", "ListImplementationJobs", "CountImplementationJobs", "CreateGitHubMutationRecord",
+		"UpdateGitHubMutationRecord", "GetGitHubMutationRecord", "ListGitHubMutationRecords", "CreateRepairJob",
+		"UpdateRepairJob", "GetRepairJob", "ListRepairJobs", "CreateMonitorEvent", "ListMonitorEvents"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -465,7 +475,12 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"UsagePullRequest", "UsageFilter", "UsageData",
 		"AgentExecutionSnapshotKey", "SealedAgentExecutionSnapshot", "SealedAgentExecutionSnapshotPage",
 		"AgentExecutionSnapshotMetadata", "AgentExecutionSnapshotReferenceCounts", "SaveSealedNativeSessionRequest",
-		"NativeSessionImportReceipt", "StageSealedNativeSessionImportRequest", "SealedNativeSessionPage"} {
+		"NativeSessionImportReceipt", "StageSealedNativeSessionImportRequest", "SealedNativeSessionPage",
+		"RepositoryMonitorRecord", "MonitorRun", "MonitorRunFilter", "MonitorItem", "MonitorItemFilter", "WorkAction",
+		"MarkWorkActionRetryPendingRequest", "WorkActionFilter", "ActionRecord", "ActionRecordFilter", "ReviewRecord",
+		"ReviewRecordFilter", "ReviewPublishRecord", "ReviewPublishRecordFilter", "CommandEvent", "CommandEventFilter",
+		"ImplementationJob", "ImplementationJobFilter", "GitHubMutationRecord", "GitHubMutationRecordFilter",
+		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -574,6 +589,48 @@ func TestGenerationStreamsANestedList(t *testing.T) {
 	if shapes["GetSession"] != streamList || shapes["CreateSession"] != streamNone {
 		t.Fatalf("GetSession streams %v and CreateSession %v; want a list stream and a unary call",
 			shapes["GetSession"], shapes["CreateSession"])
+	}
+}
+
+func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
+	m := realModel(t)
+	var monitors *service
+	for _, svc := range m.services {
+		if svc.name == "Monitors" {
+			monitors = svc
+		}
+	}
+	if monitors == nil {
+		t.Fatal("no Monitors service")
+	}
+	lists, writeBacks := 0, 0
+	for _, method := range monitors.methods {
+		isList := strings.HasPrefix(method.name, "List")
+		if isList != (method.stream == streamList) {
+			t.Errorf("%s streams %v", method.name, method.stream)
+		}
+		if isList {
+			lists++
+			paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
+			if len(paths) != 1 || len(method.results) != 2 || method.results[1].field.Kind() != protoreflect.StringKind {
+				t.Errorf("%s streams %d lists and returns %d values; want one page and its next cursor",
+					method.name, len(paths), len(method.results))
+			}
+		}
+		takesRecord := false
+		for _, param := range method.params {
+			takesRecord = takesRecord || param.conv.kind == convRecordPointer
+		}
+		if takesRecord != (len(method.writeBacks) == 1) {
+			t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
+		}
+		if takesRecord {
+			writeBacks++
+		}
+	}
+	if len(monitors.methods) != 46 || lists != 11 || writeBacks != 20 {
+		t.Fatalf("Monitors has %d RPCs, %d list streams and %d write-backs; want 46, 11 and 20",
+			len(monitors.methods), lists, writeBacks)
 	}
 }
 

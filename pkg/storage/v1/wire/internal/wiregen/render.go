@@ -596,6 +596,10 @@ func renderServer(f *goFile, svc *service) {
 			fromWire(f, name, source, param.conv, method.name+"."+param.goName, "true", fmt.Sprintf(fail, "requestStatus(err)"))
 			args = append(args, name)
 		}
+		for _, back := range method.writeBacks {
+			f.printf("if %s == nil {\n%s\n}\n", argNames[back.param],
+				fmt.Sprintf(fail, fmt.Sprintf("validationStatus(%q)", "the request field "+string(back.param.field.FullName())+" is required")))
+		}
 		if method.kind == storagev1.MethodWrite {
 			f.printf("if err := service.server.checkDigest(%s); err != nil {\n%s\n}\n",
 				strings.Join(append([]string{"ctx", "&method" + method.name}, args[1:]...), ", "), fmt.Sprintf(fail, "err"))
