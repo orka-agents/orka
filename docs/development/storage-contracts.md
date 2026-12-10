@@ -1855,7 +1855,12 @@ artifact-fence cases run only in process.
   a second status detail. A server over a class's concurrency limit
   answers `OVERLOADED`, which the client returns as `ErrUnavailable`. A failed authentication is `ErrUnauthenticated`, as
   is any call to a server with an `Authenticator` that reached it through a
-  transport that runs no gRPC tap, such as `grpc.Server.ServeHTTP`, and a
+  transport that runs no gRPC tap, such as `grpc.Server.ServeHTTP`. An
+  `Authenticator` that cannot decide, because the service that verifies
+  credentials is unavailable, returns an error that wraps `ErrUnavailable`, and
+  the server refuses the call as `UNAVAILABLE`, which the client returns as
+  `ErrUnavailable`; either refusal comes before the provider runs, so a
+  refused write committed nothing. A
   call the server refuses for its contract headers or an unknown field, or an
   RPC it does not serve, is `ErrIncompatible`. Any other provider error, and a
   provider panic, is reported without its text as `PROVIDER_ERROR` with a
@@ -1886,10 +1891,79 @@ adapter. `adapterkit.Serve` requires TLS 1.3 with a serving certificate and
 key from files, reloaded when they change, and at least one client
 authentication method: bearer tokens from a mounted directory (every file named
 `token*` is accepted, so a token rotates by adding a second key, moving clients
-to it and removing the first), an mTLS client CA bundle with the client URI or
-DNS names it allows, or both, in which case a call must pass both. Every call
+to it and removing the first), Kubernetes ServiceAccount tokens, an mTLS client
+CA bundle with the client URI or DNS names it allows, or a client CA together
+with either kind of token, in which case a call must pass both. The two kinds
+of token both read the `authorization` header, so they cannot be combined. Every call
 verifies the client certificate again against the current CA bundle and clock,
-so removing a CA or a certificate expiring stops a connection already open. It applies
+so removing a CA or a certificate expiring stops a connection already open.
+`Config.Validate` runs the configuration checks `Serve` runs first, without
+reading any file or opening any connection, so an adapter can refuse a bad
+TLS, client authentication or ServiceAccount token setting at startup before
+other work such as migrating its database; `Serve` still fails at startup on a
+credential file that is missing or invalid.
+
+With `ServiceAccountTokens`, an in-cluster adapter needs no shared secret: a
+client presents a projected ServiceAccount token issued for one of the
+adapter's `Audiences`, and the adapter creates a `TokenReview`
+(`authentication.k8s.io/v1`) for it with the in-cluster configuration (the
+`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` address, and the CA
+bundle and token mounted in `/var/run/secrets/kubernetes.io/serviceaccount`,
+reading its own token again for every review so the kubelet's rotation takes
+effect). It accepts the call only when the review authenticates the token,
+reports one of the requested audiences and names a user in
+`AllowedServiceAccounts` (`system:serviceaccount:<namespace>:<name>`);
+anything else is `UNAUTHENTICATED`, without detail. A review that reaches no
+decision (the API server is unreachable, times out after five seconds,
+answers with an error status or an unreadable response) refuses the call as
+`UNAVAILABLE`, before the provider runs. The adapter's ServiceAccount must be
+allowed to create `tokenreviews`, for example by a ClusterRoleBinding to the
+built-in `system:auth-delegator` ClusterRole, or a ClusterRole of its own:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: storage-adapter-token-review
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: storage-adapter-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: storage-adapter-token-review
+subjects:
+  - kind: ServiceAccount
+    name: <adapter-service-account>
+    namespace: <adapter-namespace>
+```
+
+Accepted tokens are cached by their SHA-256, never by value, for `CacheTTL` (60
+seconds by default, at most 10 minutes) or until the token expires, whichever
+is sooner, so a revoked token stays accepted for up to `CacheTTL`. Refusals are
+not cached, concurrent calls with one token share one review, and the cache
+holds at most 1024 tokens. Only a cached token is accepted while the API server
+is unavailable: with a cold cache, such as after a restart or a token rotation,
+every call fails as `UNAVAILABLE` until the API server answers again. The gRPC
+transport's tap accepts a cached token and refuses a missing or malformed one
+without waiting; a token that needs a review is checked in the server's
+interceptors instead, so a review never holds up the other calls on its
+connection. Any `Authenticator` can split its work the same way by also
+implementing `wire.TapAuthenticator`: the tap settles what
+`AuthenticateWithoutWaiting` decides, and the interceptors run `Authenticate`
+for the rest. The metrics count
+reviews (`orka_storage_server_token_reviews_total`), cache hits
+(`orka_storage_server_token_review_cache_hits_total`) and refusals by reason
+(`orka_storage_server_token_refusals_total`: `unauthenticated`, `audience`,
+`subject` or `unavailable`).
+
+`adapterkit.Serve` also applies
 per-class concurrency and duration limits, serves `/healthz`, `/readyz` (the
 providers describe a dataset and pass their health checks) and `/metrics` on a
 separate plain HTTP port that carries no stored data, and on shutdown reports
