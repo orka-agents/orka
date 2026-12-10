@@ -492,22 +492,7 @@ func canStartJSRegex(before string) bool {
 }
 
 func isControlStatementHeaderParen(trimmed string) bool {
-	depth := 0
-	openIdx := -1
-	for i := len(trimmed) - 1; i >= 0; i-- {
-		switch trimmed[i] {
-		case ')':
-			depth++
-		case '(':
-			depth--
-			if depth == 0 {
-				openIdx = i
-			}
-		}
-		if openIdx >= 0 {
-			break
-		}
-	}
+	openIdx := findMatchingOpenParenJS(trimmed)
 	if openIdx <= 0 {
 		return false
 	}
@@ -525,6 +510,51 @@ func isControlStatementHeaderParen(trimmed string) bool {
 	default:
 		return false
 	}
+}
+
+func findMatchingOpenParenJS(s string) int {
+	var stack []int
+	start := 0
+	if idx := strings.Index(s, "${"); idx >= 0 {
+		start = idx + 2
+	}
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '"', '\'', '`':
+			end := skipQuotedInTemplateExpr(s, i)
+			if end < 0 {
+				return -1
+			}
+			i = end
+		case '/':
+			if i+1 < len(s) && s[i+1] == '/' {
+				if nl := strings.IndexAny(s[i+2:], "\r\n"); nl >= 0 {
+					i = i + 2 + nl
+					continue
+				}
+				return -1
+			}
+			if i+1 < len(s) && s[i+1] == '*' {
+				end := strings.Index(s[i+2:], "*/")
+				if end < 0 {
+					return -1
+				}
+				i = i + 2 + end + 1
+			}
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if len(stack) == 0 {
+				return -1
+			}
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if i == len(s)-1 {
+				return open
+			}
+		}
+	}
+	return -1
 }
 
 func trimRightJSWhitespaceAndComments(s string) string {
