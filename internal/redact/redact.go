@@ -363,19 +363,26 @@ func isAdjacentShellWordChar(c byte) bool {
 }
 
 type templateScanFrame struct {
-	expr       bool
-	braceDepth int
-	canRegex   bool
-	parenStack []bool
-	braceStack []bool
-	prevIdent  string
-	prevToken  byte
-	prevArrow  bool
-	forAwait   bool
-	dotCount   int
-	inIdent    bool
-	afterBreak bool
-	labelBreak bool
+	expr             bool
+	braceDepth       int
+	canRegex         bool
+	parenStack       []bool
+	braceStack       []bool
+	prevIdent        string
+	prevToken        byte
+	prevArrow        bool
+	forAwait         bool
+	dotCount         int
+	afterPropDot     bool
+	isPropIdent      bool
+	pendingIncDec    byte
+	incDecWasPostfix bool
+	atStmtStart      bool
+	identAtStmtStart bool
+	prevLabelColon   bool
+	inIdent          bool
+	afterBreak       bool
+	labelBreak       bool
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
@@ -472,8 +479,16 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 					parent := &s.stack[len(s.stack)-1]
 					parent.canRegex = false
 					parent.prevIdent = ""
+					parent.prevToken = 0
+					parent.prevArrow = false
 					parent.forAwait = false
 					parent.dotCount = 0
+					parent.afterPropDot = false
+					parent.isPropIdent = false
+					parent.pendingIncDec = 0
+					parent.atStmtStart = false
+					parent.identAtStmtStart = false
+					parent.prevLabelColon = false
 					parent.afterBreak = false
 					parent.labelBreak = false
 				}
@@ -501,27 +516,45 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 	}
 	if isJSIdentChar(c) {
 		if !top.inIdent {
-			top.forAwait = top.prevIdent == jsKeywordFor
-			top.labelBreak = top.afterBreak
-			top.afterBreak = false
-			top.prevIdent = string(c)
+			top.isPropIdent = top.afterPropDot
+			top.afterPropDot = false
+			top.pendingIncDec = 0
+			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
+			top.atStmtStart = false
+			top.prevLabelColon = false
 			top.prevToken = 0
 			top.prevArrow = false
 			top.dotCount = 0
 			top.inIdent = true
-		} else if len(top.prevIdent) < 16 {
+			if top.isPropIdent {
+				top.forAwait = false
+				top.labelBreak = false
+				top.afterBreak = false
+				top.prevIdent = ""
+				top.canRegex = false
+				return
+			}
+			top.forAwait = top.prevIdent == jsKeywordFor
+			top.labelBreak = top.afterBreak
+			top.afterBreak = false
+			top.prevIdent = string(c)
+		} else if !top.isPropIdent && len(top.prevIdent) < 16 {
 			top.prevIdent += string(c)
 		}
-		top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
+		if !top.isPropIdent {
+			top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
+		}
 		return
 	}
 	s.finishExprIdent(top)
 	if isJSWhitespace(c) {
 		top.dotCount = 0
+		top.pendingIncDec = 0
 		if (c == '\r' || c == '\n') && (top.afterBreak || top.labelBreak) {
 			top.canRegex = true
 			top.afterBreak = false
 			top.labelBreak = false
+			top.atStmtStart = top.inBlock()
 		}
 		return
 	}
@@ -532,9 +565,20 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 	if !top.inIdent {
 		return
 	}
+	top.inIdent = false
+	if top.isPropIdent {
+		top.isPropIdent = false
+		top.prevIdent = ""
+		top.forAwait = false
+		top.afterBreak = false
+		top.identAtStmtStart = false
+		return
+	}
 	top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
 	top.afterBreak = top.prevIdent == jsKeywordBreak || top.prevIdent == jsKeywordContinue
-	top.inIdent = false
+	if top.inBlock() && (top.prevIdent == jsKeywordElse || top.prevIdent == jsKeywordDo) {
+		top.atStmtStart = true
+	}
 }
 
 func (s *backtickTemplateScanner) stepExprUTF8Byte(c byte, top *templateScanFrame) {
@@ -601,10 +645,16 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	}
 	if s.pendingSlash {
 		s.pendingSlash = false
+		top.afterPropDot = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
+		top.atStmtStart = false
 		if top.canRegex && !isLineTerm {
 			s.inRegex = true
 			top.canRegex = false
 			top.prevIdent = ""
+			top.prevToken = 0
+			top.prevArrow = false
 			top.forAwait = false
 			top.inIdent = false
 			top.afterBreak = false
@@ -613,6 +663,8 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		}
 		top.canRegex = true
 		top.prevIdent = ""
+		top.prevToken = '/'
+		top.prevArrow = false
 		top.forAwait = false
 		top.inIdent = false
 		top.afterBreak = false
@@ -621,19 +673,29 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	if isJSUnicodeWhitespace(r) {
 		s.finishExprIdent(top)
 		top.dotCount = 0
+		top.pendingIncDec = 0
 		if isLineTerm && (top.afterBreak || top.labelBreak) {
 			top.canRegex = true
 			top.afterBreak = false
 			top.labelBreak = false
+			top.atStmtStart = top.inBlock()
 		}
 		return
 	}
 	if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$' {
 		if !top.inIdent {
-			top.forAwait = top.prevIdent == jsKeywordFor
-			top.labelBreak = top.afterBreak
+			top.isPropIdent = top.afterPropDot
+			top.afterPropDot = false
+			top.pendingIncDec = 0
+			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
+			top.atStmtStart = false
+			top.prevLabelColon = false
+			top.forAwait = !top.isPropIdent && top.prevIdent == jsKeywordFor
+			top.labelBreak = !top.isPropIdent && top.afterBreak
 			top.afterBreak = false
 			top.prevIdent = ""
+			top.prevToken = 0
+			top.prevArrow = false
 			top.dotCount = 0
 			top.inIdent = true
 		}
@@ -642,8 +704,15 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 	}
 	s.finishExprIdent(top)
 	top.prevIdent = ""
+	top.prevToken = 0
+	top.prevArrow = false
 	top.forAwait = false
 	top.dotCount = 0
+	top.afterPropDot = false
+	top.pendingIncDec = 0
+	top.atStmtStart = false
+	top.identAtStmtStart = false
+	top.prevLabelColon = false
 	top.afterBreak = false
 	top.labelBreak = false
 	top.canRegex = false
@@ -767,6 +836,10 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 		top.prevToken = 0
 		top.prevArrow = false
 		top.forAwait = false
+		top.afterPropDot = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
+		top.atStmtStart = false
 		top.inIdent = false
 		top.afterBreak = false
 		top.labelBreak = false
@@ -778,21 +851,32 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	top.prevToken = '/'
 	top.prevArrow = false
 	top.forAwait = false
+	top.afterPropDot = false
+	top.identAtStmtStart = false
+	top.prevLabelColon = false
+	top.atStmtStart = false
 	top.inIdent = false
 	top.afterBreak = false
 	top.labelBreak = false
 	return false
 }
 
+func (f *templateScanFrame) inBlock() bool {
+	return len(f.braceStack) > 0 && !f.braceStack[len(f.braceStack)-1]
+}
+
 func (f *templateScanFrame) afterBlockHead() bool {
-	if f.prevArrow {
+	if f.prevArrow || f.prevLabelColon {
 		return true
 	}
 	if f.prevToken == ')' || f.prevToken == ';' {
 		return true
 	}
+	if f.inBlock() && f.atStmtStart {
+		return true
+	}
 	switch f.prevIdent {
-	case "else", "do", "try", "finally", "catch", "switch":
+	case jsKeywordElse, jsKeywordDo, "try", "finally", "catch", "switch":
 		return true
 	default:
 		return false
@@ -805,18 +889,46 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = '.'
 		top.prevArrow = false
 		top.forAwait = false
+		top.pendingIncDec = 0
+		top.atStmtStart = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 		top.dotCount++
 		if top.dotCount == 3 {
 			top.canRegex = true
 			top.dotCount = 0
+			top.afterPropDot = false
 		} else {
 			top.canRegex = false
+			top.afterPropDot = top.dotCount == 1
 		}
 		return
 	}
 	top.dotCount = 0
+	if c == '/' {
+		top.pendingIncDec = 0
+		s.pendingSlash = true
+		return
+	}
+	top.afterPropDot = false
+	if (c == '+' || c == '-') && top.pendingIncDec == c {
+		top.pendingIncDec = 0
+		top.canRegex = !top.incDecWasPostfix
+		top.prevIdent = ""
+		top.prevToken = 0
+		top.prevArrow = false
+		top.forAwait = false
+		top.atStmtStart = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
+		top.afterBreak = false
+		top.labelBreak = false
+		return
+	}
+	prevCanRegex := top.canRegex
+	top.pendingIncDec = 0
 	switch c {
 	case '{':
 		isObjExpr := top.canRegex && top.braceDepth > 0 && !top.afterBlockHead()
@@ -827,6 +939,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = '{'
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = !isObjExpr
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 	case '}':
@@ -841,6 +956,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = '}'
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = !isObjExpr && top.inBlock()
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 		if top.braceDepth == 0 {
@@ -853,6 +971,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = '('
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 	case ')':
@@ -866,6 +987,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = ')'
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = isCtrl && top.inBlock()
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 	case '`':
@@ -874,6 +998,9 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = '`'
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 		s.stack = append(s.stack, templateScanFrame{expr: false})
@@ -883,16 +1010,36 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		top.prevToken = c
 		top.prevArrow = false
 		top.forAwait = false
+		top.atStmtStart = false
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 		s.quote = c
-	case '/':
-		s.pendingSlash = true
+	case ':':
+		isLabel := top.inBlock() && top.identAtStmtStart
+		top.prevLabelColon = isLabel
+		top.atStmtStart = isLabel
+		top.identAtStmtStart = false
+		top.prevIdent = ""
+		top.prevToken = ':'
+		top.prevArrow = false
+		top.forAwait = false
+		top.afterBreak = false
+		top.labelBreak = false
+		top.canRegex = true
 	default:
+		if c == '+' || c == '-' {
+			top.pendingIncDec = c
+			top.incDecWasPostfix = !prevCanRegex
+		}
 		top.prevArrow = c == '>' && top.prevToken == '='
 		top.prevIdent = ""
 		top.prevToken = c
 		top.forAwait = false
+		top.atStmtStart = c == ';' && top.inBlock()
+		top.identAtStmtStart = false
+		top.prevLabelColon = false
 		top.afterBreak = false
 		top.labelBreak = false
 		top.canRegex = isJSRegexPrefixPunct(c)
@@ -913,11 +1060,13 @@ const (
 	jsKeywordFor      = "for"
 	jsKeywordBreak    = "break"
 	jsKeywordContinue = "continue"
+	jsKeywordElse     = "else"
+	jsKeywordDo       = "do"
 )
 
 func isJSRegexPrefixKeyword(ident string) bool {
 	switch ident {
-	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, "else", "do", "debugger":
+	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, jsKeywordElse, jsKeywordDo, "debugger":
 		return true
 	default:
 		return false
