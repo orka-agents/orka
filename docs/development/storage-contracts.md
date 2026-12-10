@@ -379,6 +379,17 @@ the observable parts.
   It also makes a nil tool policy passed to
   `FreezeGatewayEventTaskRuntimeAllowedTools` the same policy as an empty
   one, which allows no tools.
+  Revision 20 adds `ListGatewayEventsForTasks`, which returns, in one call,
+  the gateway event `GetGatewayEventForTask` returns for each of up to
+  `MaxGatewayTaskKeys` (500) Task keys: one event for each distinct key that
+  has one, in the order of the keys, leaving out keys without one. It refuses
+  more keys, or a key without a namespace, Task name or Task UID, with
+  `ErrValidation` (`ValidateGatewayTaskKeys`), and checks a Task data fence
+  as `GetGatewayEventForTask` does. The API reads the gateway ownership of a
+  page of Tasks with it, for `GET /tasks` and the attention scan, instead of
+  one lookup per Task; when the batch fails, it looks each Task up on its
+  own as before, so a Task whose ownership cannot be read is refused as
+  before.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -1813,9 +1824,10 @@ artifact-fence cases run only in process.
   cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough`,
   `ListAgentExecutionSnapshotMetadataBefore`, `GetSession`,
   `ListTaskCounterObservations`, `ListGatewayEvents`, `ListGatewayDeliveries`,
-  `ListGatewayTaskCleanupReceipts` and `ListGatewaySessionCleanupCandidates`
-  return lists the contract does not bound in length (or, for the gateway
-  cleanup pages of at most 100 records, in size), `LoadUsage` and
+  `ListGatewayEventsForTasks`, `ListGatewayTaskCleanupReceipts` and
+  `ListGatewaySessionCleanupCandidates` return lists the contract does not
+  bound in length (or, for the gateway Task lookups of at most 500 events
+  and the gateway cleanup pages of at most 100 records, in size), `LoadUsage` and
   `ListUsageTasksInSessions` lists bounded only by a caller's record limit
   (none for a zero `MaxRecords`) whose records, such as a usage Task's
   phase history, it does not bound in size, and the repository monitor
@@ -1877,8 +1889,8 @@ artifact-fence cases run only in process.
   since the Session cleanup, Task data fence and outbox RPCs, 7 since
   the Session RPCs, 8 since the Session turn record RPCs, 9 since the
   usage RPCs, 10 since the sealed execution snapshot and native session
-  RPCs, 11 since the repository monitor RPCs and 12 since the `Gateway`
-  RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
+  RPCs and 13 since `ListGatewayEventsForTasks`; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

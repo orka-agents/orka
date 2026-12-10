@@ -186,6 +186,7 @@ type GatewayEventStore interface {
 	GetGatewayEvent(ctx context.Context, namespace, id string) (*GatewayEvent, error)
 	GetGatewayEventDuplicate(ctx context.Context, candidate *GatewayEvent, now time.Time) (*GatewayEvent, error)
 	GetGatewayEventForTask(ctx context.Context, namespace, taskName, taskUID string) (*GatewayEvent, error)
+	ListGatewayEventsForTasks(ctx context.Context, keys []GatewayTaskKey) ([]GatewayEvent, error)
 	HasGatewayTaskTombstone(ctx context.Context, namespace, taskName, taskUID string) (bool, error)
 	ListGatewayEvents(ctx context.Context, filter GatewayEventFilter) ([]GatewayEvent, error)
 	ClaimNextGatewayEvent(ctx context.Context, namespace, owner string, now time.Time, lease time.Duration) (*GatewayEvent, error)

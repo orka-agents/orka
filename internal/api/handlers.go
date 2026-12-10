@@ -708,7 +708,7 @@ func (h *Handlers) ListTasks(c fiber.Ctx) error {
 			return nil, "", err
 		}
 		remainingItemCount = taskList.RemainingItemCount
-		filtered := taskList.Items[:0]
+		var candidates []*corev1alpha1.Task
 		for i := range taskList.Items {
 			task := &taskList.Items[i]
 			allowed := true
@@ -718,13 +718,17 @@ func (h *Handlers) ListTasks(c fiber.Ctx) error {
 					return nil, "", err
 				}
 			}
-			if allowed {
-				allowed, err = h.taskAccess().gatewayTaskReadableCached(c, "listTasks", task, gatewayAuthorizations)
-				if err != nil {
-					return nil, "", err
-				}
+			if allowed && !ahpTaskHidden(GetUserInfo(c), task) {
+				candidates = append(candidates, task)
 			}
-			allowed = allowed && !ahpTaskHidden(GetUserInfo(c), task)
+		}
+		h.prefetchGatewayTaskEvents(c, candidates)
+		filtered := make([]corev1alpha1.Task, 0, len(candidates))
+		for _, task := range candidates {
+			allowed, err := h.taskAccess().gatewayTaskReadableCached(c, "listTasks", task, gatewayAuthorizations)
+			if err != nil {
+				return nil, "", err
+			}
 			if allowed {
 				task.ManagedFields = nil
 				filtered = append(filtered, *task)

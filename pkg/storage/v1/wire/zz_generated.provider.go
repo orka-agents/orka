@@ -54,7 +54,7 @@ var familyRevisions = map[string]int{
 	"TaskDataFenceStore":                        6,
 	"AtomicExecutionEventPlanStore":             3,
 	"GroupedExecutionEventStore":                3,
-	"GatewayEventStore":                         12,
+	"GatewayEventStore":                         13,
 	"GatewayDeliveryStore":                      12,
 	"GatewayTaskCleanupReceiptStore":            12,
 	"GatewayTaskCleanupReceiptMaintenanceStore": 12,

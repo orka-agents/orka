@@ -879,6 +879,155 @@ func (x *GetGatewayEventForTaskResponse) GetEvent() *GatewayEvent {
 	return nil
 }
 
+// GatewayTaskKey names a Task by namespace, name and UID.
+type GatewayTaskKey struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	TaskName      string                 `protobuf:"bytes,2,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
+	TaskUid       string                 `protobuf:"bytes,3,opt,name=task_uid,json=taskUid,proto3" json:"task_uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GatewayTaskKey) Reset() {
+	*x = GatewayTaskKey{}
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayTaskKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayTaskKey) ProtoMessage() {}
+
+func (x *GatewayTaskKey) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayTaskKey.ProtoReflect.Descriptor instead.
+func (*GatewayTaskKey) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GatewayTaskKey) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *GatewayTaskKey) GetTaskName() string {
+	if x != nil {
+		return x.TaskName
+	}
+	return ""
+}
+
+func (x *GatewayTaskKey) GetTaskUid() string {
+	if x != nil {
+		return x.TaskUid
+	}
+	return ""
+}
+
+type ListGatewayEventsForTasksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          []*GatewayTaskKey      `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGatewayEventsForTasksRequest) Reset() {
+	*x = ListGatewayEventsForTasksRequest{}
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGatewayEventsForTasksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGatewayEventsForTasksRequest) ProtoMessage() {}
+
+func (x *ListGatewayEventsForTasksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGatewayEventsForTasksRequest.ProtoReflect.Descriptor instead.
+func (*ListGatewayEventsForTasksRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListGatewayEventsForTasksRequest) GetKeys() []*GatewayTaskKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type ListGatewayEventsForTasksResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*GatewayEvent        `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListGatewayEventsForTasksResponse) Reset() {
+	*x = ListGatewayEventsForTasksResponse{}
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListGatewayEventsForTasksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListGatewayEventsForTasksResponse) ProtoMessage() {}
+
+func (x *ListGatewayEventsForTasksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListGatewayEventsForTasksResponse.ProtoReflect.Descriptor instead.
+func (*ListGatewayEventsForTasksResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListGatewayEventsForTasksResponse) GetEvents() []*GatewayEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
 type HasGatewayTaskTombstoneRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
@@ -890,7 +1039,7 @@ type HasGatewayTaskTombstoneRequest struct {
 
 func (x *HasGatewayTaskTombstoneRequest) Reset() {
 	*x = HasGatewayTaskTombstoneRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[10]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -902,7 +1051,7 @@ func (x *HasGatewayTaskTombstoneRequest) String() string {
 func (*HasGatewayTaskTombstoneRequest) ProtoMessage() {}
 
 func (x *HasGatewayTaskTombstoneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[10]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -915,7 +1064,7 @@ func (x *HasGatewayTaskTombstoneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HasGatewayTaskTombstoneRequest.ProtoReflect.Descriptor instead.
 func (*HasGatewayTaskTombstoneRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{10}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HasGatewayTaskTombstoneRequest) GetNamespace() string {
@@ -948,7 +1097,7 @@ type HasGatewayTaskTombstoneResponse struct {
 
 func (x *HasGatewayTaskTombstoneResponse) Reset() {
 	*x = HasGatewayTaskTombstoneResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[11]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -960,7 +1109,7 @@ func (x *HasGatewayTaskTombstoneResponse) String() string {
 func (*HasGatewayTaskTombstoneResponse) ProtoMessage() {}
 
 func (x *HasGatewayTaskTombstoneResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[11]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -973,7 +1122,7 @@ func (x *HasGatewayTaskTombstoneResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HasGatewayTaskTombstoneResponse.ProtoReflect.Descriptor instead.
 func (*HasGatewayTaskTombstoneResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{11}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *HasGatewayTaskTombstoneResponse) GetTombstoned() bool {
@@ -1010,7 +1159,7 @@ type GatewayEventFilter struct {
 
 func (x *GatewayEventFilter) Reset() {
 	*x = GatewayEventFilter{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[12]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1022,7 +1171,7 @@ func (x *GatewayEventFilter) String() string {
 func (*GatewayEventFilter) ProtoMessage() {}
 
 func (x *GatewayEventFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[12]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1035,7 +1184,7 @@ func (x *GatewayEventFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayEventFilter.ProtoReflect.Descriptor instead.
 func (*GatewayEventFilter) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{12}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GatewayEventFilter) GetNamespace() string {
@@ -1180,7 +1329,7 @@ type ListGatewayEventsRequest struct {
 
 func (x *ListGatewayEventsRequest) Reset() {
 	*x = ListGatewayEventsRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[13]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1341,7 @@ func (x *ListGatewayEventsRequest) String() string {
 func (*ListGatewayEventsRequest) ProtoMessage() {}
 
 func (x *ListGatewayEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[13]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1354,7 @@ func (x *ListGatewayEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGatewayEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListGatewayEventsRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{13}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListGatewayEventsRequest) GetFilter() *GatewayEventFilter {
@@ -1224,7 +1373,7 @@ type ListGatewayEventsResponse struct {
 
 func (x *ListGatewayEventsResponse) Reset() {
 	*x = ListGatewayEventsResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[14]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1236,7 +1385,7 @@ func (x *ListGatewayEventsResponse) String() string {
 func (*ListGatewayEventsResponse) ProtoMessage() {}
 
 func (x *ListGatewayEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[14]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1249,7 +1398,7 @@ func (x *ListGatewayEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGatewayEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListGatewayEventsResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{14}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListGatewayEventsResponse) GetEvents() []*GatewayEvent {
@@ -1271,7 +1420,7 @@ type ClaimNextGatewayEventRequest struct {
 
 func (x *ClaimNextGatewayEventRequest) Reset() {
 	*x = ClaimNextGatewayEventRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[15]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1283,7 +1432,7 @@ func (x *ClaimNextGatewayEventRequest) String() string {
 func (*ClaimNextGatewayEventRequest) ProtoMessage() {}
 
 func (x *ClaimNextGatewayEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[15]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1296,7 +1445,7 @@ func (x *ClaimNextGatewayEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimNextGatewayEventRequest.ProtoReflect.Descriptor instead.
 func (*ClaimNextGatewayEventRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{15}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ClaimNextGatewayEventRequest) GetNamespace() string {
@@ -1336,7 +1485,7 @@ type ClaimNextGatewayEventResponse struct {
 
 func (x *ClaimNextGatewayEventResponse) Reset() {
 	*x = ClaimNextGatewayEventResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[16]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1348,7 +1497,7 @@ func (x *ClaimNextGatewayEventResponse) String() string {
 func (*ClaimNextGatewayEventResponse) ProtoMessage() {}
 
 func (x *ClaimNextGatewayEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[16]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1361,7 +1510,7 @@ func (x *ClaimNextGatewayEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimNextGatewayEventResponse.ProtoReflect.Descriptor instead.
 func (*ClaimNextGatewayEventResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{16}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ClaimNextGatewayEventResponse) GetEvent() *GatewayEvent {
@@ -1384,7 +1533,7 @@ type RenewGatewayEventClaimRequest struct {
 
 func (x *RenewGatewayEventClaimRequest) Reset() {
 	*x = RenewGatewayEventClaimRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[17]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +1545,7 @@ func (x *RenewGatewayEventClaimRequest) String() string {
 func (*RenewGatewayEventClaimRequest) ProtoMessage() {}
 
 func (x *RenewGatewayEventClaimRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[17]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +1558,7 @@ func (x *RenewGatewayEventClaimRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewGatewayEventClaimRequest.ProtoReflect.Descriptor instead.
 func (*RenewGatewayEventClaimRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{17}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RenewGatewayEventClaimRequest) GetNamespace() string {
@@ -1456,7 +1605,7 @@ type RenewGatewayEventClaimResponse struct {
 
 func (x *RenewGatewayEventClaimResponse) Reset() {
 	*x = RenewGatewayEventClaimResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[18]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1468,7 +1617,7 @@ func (x *RenewGatewayEventClaimResponse) String() string {
 func (*RenewGatewayEventClaimResponse) ProtoMessage() {}
 
 func (x *RenewGatewayEventClaimResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[18]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1481,7 +1630,7 @@ func (x *RenewGatewayEventClaimResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewGatewayEventClaimResponse.ProtoReflect.Descriptor instead.
 func (*RenewGatewayEventClaimResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{18}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RenewGatewayEventClaimResponse) GetEvent() *GatewayEvent {
@@ -1504,7 +1653,7 @@ type FreezeGatewayEventTaskRuntimeAllowedToolsRequest struct {
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsRequest) Reset() {
 	*x = FreezeGatewayEventTaskRuntimeAllowedToolsRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[19]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1665,7 @@ func (x *FreezeGatewayEventTaskRuntimeAllowedToolsRequest) String() string {
 func (*FreezeGatewayEventTaskRuntimeAllowedToolsRequest) ProtoMessage() {}
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[19]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1678,7 @@ func (x *FreezeGatewayEventTaskRuntimeAllowedToolsRequest) ProtoReflect() protor
 
 // Deprecated: Use FreezeGatewayEventTaskRuntimeAllowedToolsRequest.ProtoReflect.Descriptor instead.
 func (*FreezeGatewayEventTaskRuntimeAllowedToolsRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{19}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsRequest) GetNamespace() string {
@@ -1576,7 +1725,7 @@ type FreezeGatewayEventTaskRuntimeAllowedToolsResponse struct {
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsResponse) Reset() {
 	*x = FreezeGatewayEventTaskRuntimeAllowedToolsResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[20]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1588,7 +1737,7 @@ func (x *FreezeGatewayEventTaskRuntimeAllowedToolsResponse) String() string {
 func (*FreezeGatewayEventTaskRuntimeAllowedToolsResponse) ProtoMessage() {}
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[20]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1601,7 +1750,7 @@ func (x *FreezeGatewayEventTaskRuntimeAllowedToolsResponse) ProtoReflect() proto
 
 // Deprecated: Use FreezeGatewayEventTaskRuntimeAllowedToolsResponse.ProtoReflect.Descriptor instead.
 func (*FreezeGatewayEventTaskRuntimeAllowedToolsResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{20}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *FreezeGatewayEventTaskRuntimeAllowedToolsResponse) GetEvent() *GatewayEvent {
@@ -1625,7 +1774,7 @@ type MarkGatewayEventTaskCreatedRequest struct {
 
 func (x *MarkGatewayEventTaskCreatedRequest) Reset() {
 	*x = MarkGatewayEventTaskCreatedRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[21]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1637,7 +1786,7 @@ func (x *MarkGatewayEventTaskCreatedRequest) String() string {
 func (*MarkGatewayEventTaskCreatedRequest) ProtoMessage() {}
 
 func (x *MarkGatewayEventTaskCreatedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[21]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1650,7 +1799,7 @@ func (x *MarkGatewayEventTaskCreatedRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use MarkGatewayEventTaskCreatedRequest.ProtoReflect.Descriptor instead.
 func (*MarkGatewayEventTaskCreatedRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{21}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *MarkGatewayEventTaskCreatedRequest) GetNamespace() string {
@@ -1703,7 +1852,7 @@ type MarkGatewayEventTaskCreatedResponse struct {
 
 func (x *MarkGatewayEventTaskCreatedResponse) Reset() {
 	*x = MarkGatewayEventTaskCreatedResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[22]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1715,7 +1864,7 @@ func (x *MarkGatewayEventTaskCreatedResponse) String() string {
 func (*MarkGatewayEventTaskCreatedResponse) ProtoMessage() {}
 
 func (x *MarkGatewayEventTaskCreatedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[22]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1728,7 +1877,7 @@ func (x *MarkGatewayEventTaskCreatedResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use MarkGatewayEventTaskCreatedResponse.ProtoReflect.Descriptor instead.
 func (*MarkGatewayEventTaskCreatedResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{22}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{25}
 }
 
 type RetryGatewayEventRequest struct {
@@ -1744,7 +1893,7 @@ type RetryGatewayEventRequest struct {
 
 func (x *RetryGatewayEventRequest) Reset() {
 	*x = RetryGatewayEventRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[23]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1905,7 @@ func (x *RetryGatewayEventRequest) String() string {
 func (*RetryGatewayEventRequest) ProtoMessage() {}
 
 func (x *RetryGatewayEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[23]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1918,7 @@ func (x *RetryGatewayEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryGatewayEventRequest.ProtoReflect.Descriptor instead.
 func (*RetryGatewayEventRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{23}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RetryGatewayEventRequest) GetNamespace() string {
@@ -1815,7 +1964,7 @@ type RetryGatewayEventResponse struct {
 
 func (x *RetryGatewayEventResponse) Reset() {
 	*x = RetryGatewayEventResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[24]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1827,7 +1976,7 @@ func (x *RetryGatewayEventResponse) String() string {
 func (*RetryGatewayEventResponse) ProtoMessage() {}
 
 func (x *RetryGatewayEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[24]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1840,7 +1989,7 @@ func (x *RetryGatewayEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryGatewayEventResponse.ProtoReflect.Descriptor instead.
 func (*RetryGatewayEventResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{24}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{27}
 }
 
 type DeferGatewayEventProjectionRequest struct {
@@ -1854,7 +2003,7 @@ type DeferGatewayEventProjectionRequest struct {
 
 func (x *DeferGatewayEventProjectionRequest) Reset() {
 	*x = DeferGatewayEventProjectionRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[25]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1866,7 +2015,7 @@ func (x *DeferGatewayEventProjectionRequest) String() string {
 func (*DeferGatewayEventProjectionRequest) ProtoMessage() {}
 
 func (x *DeferGatewayEventProjectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[25]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1879,7 +2028,7 @@ func (x *DeferGatewayEventProjectionRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DeferGatewayEventProjectionRequest.ProtoReflect.Descriptor instead.
 func (*DeferGatewayEventProjectionRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{25}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DeferGatewayEventProjectionRequest) GetNamespace() string {
@@ -1911,7 +2060,7 @@ type DeferGatewayEventProjectionResponse struct {
 
 func (x *DeferGatewayEventProjectionResponse) Reset() {
 	*x = DeferGatewayEventProjectionResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[26]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1923,7 +2072,7 @@ func (x *DeferGatewayEventProjectionResponse) String() string {
 func (*DeferGatewayEventProjectionResponse) ProtoMessage() {}
 
 func (x *DeferGatewayEventProjectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[26]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1936,7 +2085,7 @@ func (x *DeferGatewayEventProjectionResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use DeferGatewayEventProjectionResponse.ProtoReflect.Descriptor instead.
 func (*DeferGatewayEventProjectionResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{26}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{29}
 }
 
 type ExpireGatewayEventRequest struct {
@@ -1952,7 +2101,7 @@ type ExpireGatewayEventRequest struct {
 
 func (x *ExpireGatewayEventRequest) Reset() {
 	*x = ExpireGatewayEventRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[27]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1964,7 +2113,7 @@ func (x *ExpireGatewayEventRequest) String() string {
 func (*ExpireGatewayEventRequest) ProtoMessage() {}
 
 func (x *ExpireGatewayEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[27]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1977,7 +2126,7 @@ func (x *ExpireGatewayEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpireGatewayEventRequest.ProtoReflect.Descriptor instead.
 func (*ExpireGatewayEventRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{27}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ExpireGatewayEventRequest) GetNamespace() string {
@@ -2023,7 +2172,7 @@ type ExpireGatewayEventResponse struct {
 
 func (x *ExpireGatewayEventResponse) Reset() {
 	*x = ExpireGatewayEventResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[28]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2035,7 +2184,7 @@ func (x *ExpireGatewayEventResponse) String() string {
 func (*ExpireGatewayEventResponse) ProtoMessage() {}
 
 func (x *ExpireGatewayEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[28]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2048,7 +2197,7 @@ func (x *ExpireGatewayEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpireGatewayEventResponse.ProtoReflect.Descriptor instead.
 func (*ExpireGatewayEventResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{28}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{31}
 }
 
 type GatewayDelivery struct {
@@ -2092,7 +2241,7 @@ type GatewayDelivery struct {
 
 func (x *GatewayDelivery) Reset() {
 	*x = GatewayDelivery{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[29]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2104,7 +2253,7 @@ func (x *GatewayDelivery) String() string {
 func (*GatewayDelivery) ProtoMessage() {}
 
 func (x *GatewayDelivery) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[29]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2117,7 +2266,7 @@ func (x *GatewayDelivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayDelivery.ProtoReflect.Descriptor instead.
 func (*GatewayDelivery) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{29}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GatewayDelivery) GetId() string {
@@ -2364,7 +2513,7 @@ type GatewayExpiryProjection struct {
 
 func (x *GatewayExpiryProjection) Reset() {
 	*x = GatewayExpiryProjection{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[30]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2376,7 +2525,7 @@ func (x *GatewayExpiryProjection) String() string {
 func (*GatewayExpiryProjection) ProtoMessage() {}
 
 func (x *GatewayExpiryProjection) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[30]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2389,7 +2538,7 @@ func (x *GatewayExpiryProjection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayExpiryProjection.ProtoReflect.Descriptor instead.
 func (*GatewayExpiryProjection) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{30}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GatewayExpiryProjection) GetEventId() string {
@@ -2436,7 +2585,7 @@ type ExpireGatewayEventWithDeliveryRequest struct {
 
 func (x *ExpireGatewayEventWithDeliveryRequest) Reset() {
 	*x = ExpireGatewayEventWithDeliveryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[31]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2448,7 +2597,7 @@ func (x *ExpireGatewayEventWithDeliveryRequest) String() string {
 func (*ExpireGatewayEventWithDeliveryRequest) ProtoMessage() {}
 
 func (x *ExpireGatewayEventWithDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[31]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2461,7 +2610,7 @@ func (x *ExpireGatewayEventWithDeliveryRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ExpireGatewayEventWithDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*ExpireGatewayEventWithDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{31}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ExpireGatewayEventWithDeliveryRequest) GetProjection() *GatewayExpiryProjection {
@@ -2481,7 +2630,7 @@ type ExpireGatewayEventWithDeliveryResponse struct {
 
 func (x *ExpireGatewayEventWithDeliveryResponse) Reset() {
 	*x = ExpireGatewayEventWithDeliveryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[32]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2493,7 +2642,7 @@ func (x *ExpireGatewayEventWithDeliveryResponse) String() string {
 func (*ExpireGatewayEventWithDeliveryResponse) ProtoMessage() {}
 
 func (x *ExpireGatewayEventWithDeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[32]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2506,7 +2655,7 @@ func (x *ExpireGatewayEventWithDeliveryResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use ExpireGatewayEventWithDeliveryResponse.ProtoReflect.Descriptor instead.
 func (*ExpireGatewayEventWithDeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{32}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ExpireGatewayEventWithDeliveryResponse) GetDelivery() *GatewayDelivery {
@@ -2535,7 +2684,7 @@ type MarkExpiredGatewayEventDeadLetteredRequest struct {
 
 func (x *MarkExpiredGatewayEventDeadLetteredRequest) Reset() {
 	*x = MarkExpiredGatewayEventDeadLetteredRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[33]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2547,7 +2696,7 @@ func (x *MarkExpiredGatewayEventDeadLetteredRequest) String() string {
 func (*MarkExpiredGatewayEventDeadLetteredRequest) ProtoMessage() {}
 
 func (x *MarkExpiredGatewayEventDeadLetteredRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[33]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2560,7 +2709,7 @@ func (x *MarkExpiredGatewayEventDeadLetteredRequest) ProtoReflect() protoreflect
 
 // Deprecated: Use MarkExpiredGatewayEventDeadLetteredRequest.ProtoReflect.Descriptor instead.
 func (*MarkExpiredGatewayEventDeadLetteredRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{33}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MarkExpiredGatewayEventDeadLetteredRequest) GetNamespace() string {
@@ -2599,7 +2748,7 @@ type MarkExpiredGatewayEventDeadLetteredResponse struct {
 
 func (x *MarkExpiredGatewayEventDeadLetteredResponse) Reset() {
 	*x = MarkExpiredGatewayEventDeadLetteredResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[34]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2611,7 +2760,7 @@ func (x *MarkExpiredGatewayEventDeadLetteredResponse) String() string {
 func (*MarkExpiredGatewayEventDeadLetteredResponse) ProtoMessage() {}
 
 func (x *MarkExpiredGatewayEventDeadLetteredResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[34]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2624,7 +2773,7 @@ func (x *MarkExpiredGatewayEventDeadLetteredResponse) ProtoReflect() protoreflec
 
 // Deprecated: Use MarkExpiredGatewayEventDeadLetteredResponse.ProtoReflect.Descriptor instead.
 func (*MarkExpiredGatewayEventDeadLetteredResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{34}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{37}
 }
 
 type GatewayTerminalProjection struct {
@@ -2639,7 +2788,7 @@ type GatewayTerminalProjection struct {
 
 func (x *GatewayTerminalProjection) Reset() {
 	*x = GatewayTerminalProjection{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[35]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2800,7 @@ func (x *GatewayTerminalProjection) String() string {
 func (*GatewayTerminalProjection) ProtoMessage() {}
 
 func (x *GatewayTerminalProjection) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[35]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2813,7 @@ func (x *GatewayTerminalProjection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTerminalProjection.ProtoReflect.Descriptor instead.
 func (*GatewayTerminalProjection) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{35}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GatewayTerminalProjection) GetEventId() string {
@@ -2704,7 +2853,7 @@ type ProjectGatewayTerminalRequest struct {
 
 func (x *ProjectGatewayTerminalRequest) Reset() {
 	*x = ProjectGatewayTerminalRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[36]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2716,7 +2865,7 @@ func (x *ProjectGatewayTerminalRequest) String() string {
 func (*ProjectGatewayTerminalRequest) ProtoMessage() {}
 
 func (x *ProjectGatewayTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[36]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2729,7 +2878,7 @@ func (x *ProjectGatewayTerminalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectGatewayTerminalRequest.ProtoReflect.Descriptor instead.
 func (*ProjectGatewayTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{36}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ProjectGatewayTerminalRequest) GetProjection() *GatewayTerminalProjection {
@@ -2749,7 +2898,7 @@ type ProjectGatewayTerminalResponse struct {
 
 func (x *ProjectGatewayTerminalResponse) Reset() {
 	*x = ProjectGatewayTerminalResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[37]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2761,7 +2910,7 @@ func (x *ProjectGatewayTerminalResponse) String() string {
 func (*ProjectGatewayTerminalResponse) ProtoMessage() {}
 
 func (x *ProjectGatewayTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[37]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2774,7 +2923,7 @@ func (x *ProjectGatewayTerminalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectGatewayTerminalResponse.ProtoReflect.Descriptor instead.
 func (*ProjectGatewayTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{37}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ProjectGatewayTerminalResponse) GetDelivery() *GatewayDelivery {
@@ -2800,7 +2949,7 @@ type GetGatewayQueueStatsRequest struct {
 
 func (x *GetGatewayQueueStatsRequest) Reset() {
 	*x = GetGatewayQueueStatsRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[38]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2812,7 +2961,7 @@ func (x *GetGatewayQueueStatsRequest) String() string {
 func (*GetGatewayQueueStatsRequest) ProtoMessage() {}
 
 func (x *GetGatewayQueueStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[38]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2825,7 +2974,7 @@ func (x *GetGatewayQueueStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayQueueStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetGatewayQueueStatsRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{38}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetGatewayQueueStatsRequest) GetNamespace() string {
@@ -2847,7 +2996,7 @@ type GatewayQueueStats struct {
 
 func (x *GatewayQueueStats) Reset() {
 	*x = GatewayQueueStats{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[39]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2859,7 +3008,7 @@ func (x *GatewayQueueStats) String() string {
 func (*GatewayQueueStats) ProtoMessage() {}
 
 func (x *GatewayQueueStats) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[39]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2872,7 +3021,7 @@ func (x *GatewayQueueStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayQueueStats.ProtoReflect.Descriptor instead.
 func (*GatewayQueueStats) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{39}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GatewayQueueStats) GetPendingEvents() int64 {
@@ -2912,7 +3061,7 @@ type GetGatewayQueueStatsResponse struct {
 
 func (x *GetGatewayQueueStatsResponse) Reset() {
 	*x = GetGatewayQueueStatsResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[40]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2924,7 +3073,7 @@ func (x *GetGatewayQueueStatsResponse) String() string {
 func (*GetGatewayQueueStatsResponse) ProtoMessage() {}
 
 func (x *GetGatewayQueueStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[40]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2937,7 +3086,7 @@ func (x *GetGatewayQueueStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayQueueStatsResponse.ProtoReflect.Descriptor instead.
 func (*GetGatewayQueueStatsResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{40}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetGatewayQueueStatsResponse) GetStats() *GatewayQueueStats {
@@ -2961,7 +3110,7 @@ type GatewayMessageBudgetQuery struct {
 
 func (x *GatewayMessageBudgetQuery) Reset() {
 	*x = GatewayMessageBudgetQuery{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[41]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2973,7 +3122,7 @@ func (x *GatewayMessageBudgetQuery) String() string {
 func (*GatewayMessageBudgetQuery) ProtoMessage() {}
 
 func (x *GatewayMessageBudgetQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[41]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2986,7 +3135,7 @@ func (x *GatewayMessageBudgetQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMessageBudgetQuery.ProtoReflect.Descriptor instead.
 func (*GatewayMessageBudgetQuery) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{41}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GatewayMessageBudgetQuery) GetNamespace() string {
@@ -3041,7 +3190,7 @@ type GatewayMessageBudget struct {
 
 func (x *GatewayMessageBudget) Reset() {
 	*x = GatewayMessageBudget{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[42]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3053,7 +3202,7 @@ func (x *GatewayMessageBudget) String() string {
 func (*GatewayMessageBudget) ProtoMessage() {}
 
 func (x *GatewayMessageBudget) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[42]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3066,7 +3215,7 @@ func (x *GatewayMessageBudget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMessageBudget.ProtoReflect.Descriptor instead.
 func (*GatewayMessageBudget) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{42}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GatewayMessageBudget) GetAccepted() int64 {
@@ -3092,7 +3241,7 @@ type GetGatewayMessageBudgetRequest struct {
 
 func (x *GetGatewayMessageBudgetRequest) Reset() {
 	*x = GetGatewayMessageBudgetRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[43]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3104,7 +3253,7 @@ func (x *GetGatewayMessageBudgetRequest) String() string {
 func (*GetGatewayMessageBudgetRequest) ProtoMessage() {}
 
 func (x *GetGatewayMessageBudgetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[43]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3117,7 +3266,7 @@ func (x *GetGatewayMessageBudgetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayMessageBudgetRequest.ProtoReflect.Descriptor instead.
 func (*GetGatewayMessageBudgetRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{43}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GetGatewayMessageBudgetRequest) GetQuery() *GatewayMessageBudgetQuery {
@@ -3136,7 +3285,7 @@ type GetGatewayMessageBudgetResponse struct {
 
 func (x *GetGatewayMessageBudgetResponse) Reset() {
 	*x = GetGatewayMessageBudgetResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[44]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3148,7 +3297,7 @@ func (x *GetGatewayMessageBudgetResponse) String() string {
 func (*GetGatewayMessageBudgetResponse) ProtoMessage() {}
 
 func (x *GetGatewayMessageBudgetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[44]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3161,7 +3310,7 @@ func (x *GetGatewayMessageBudgetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayMessageBudgetResponse.ProtoReflect.Descriptor instead.
 func (*GetGatewayMessageBudgetResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{44}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *GetGatewayMessageBudgetResponse) GetBudget() *GatewayMessageBudget {
@@ -3191,7 +3340,7 @@ type GatewayMessageEnqueue struct {
 
 func (x *GatewayMessageEnqueue) Reset() {
 	*x = GatewayMessageEnqueue{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[45]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3203,7 +3352,7 @@ func (x *GatewayMessageEnqueue) String() string {
 func (*GatewayMessageEnqueue) ProtoMessage() {}
 
 func (x *GatewayMessageEnqueue) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[45]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3216,7 +3365,7 @@ func (x *GatewayMessageEnqueue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMessageEnqueue.ProtoReflect.Descriptor instead.
 func (*GatewayMessageEnqueue) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{45}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GatewayMessageEnqueue) GetNamespace() string {
@@ -3312,7 +3461,7 @@ type EnqueueGatewayMessageRequest struct {
 
 func (x *EnqueueGatewayMessageRequest) Reset() {
 	*x = EnqueueGatewayMessageRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[46]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3324,7 +3473,7 @@ func (x *EnqueueGatewayMessageRequest) String() string {
 func (*EnqueueGatewayMessageRequest) ProtoMessage() {}
 
 func (x *EnqueueGatewayMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[46]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3337,7 +3486,7 @@ func (x *EnqueueGatewayMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnqueueGatewayMessageRequest.ProtoReflect.Descriptor instead.
 func (*EnqueueGatewayMessageRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{46}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *EnqueueGatewayMessageRequest) GetRequest() *GatewayMessageEnqueue {
@@ -3357,7 +3506,7 @@ type EnqueueGatewayMessageResponse struct {
 
 func (x *EnqueueGatewayMessageResponse) Reset() {
 	*x = EnqueueGatewayMessageResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[47]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3369,7 +3518,7 @@ func (x *EnqueueGatewayMessageResponse) String() string {
 func (*EnqueueGatewayMessageResponse) ProtoMessage() {}
 
 func (x *EnqueueGatewayMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[47]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3382,7 +3531,7 @@ func (x *EnqueueGatewayMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnqueueGatewayMessageResponse.ProtoReflect.Descriptor instead.
 func (*EnqueueGatewayMessageResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{47}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *EnqueueGatewayMessageResponse) GetDelivery() *GatewayDelivery {
@@ -3408,7 +3557,7 @@ type CreateGatewayDeliveryRequest struct {
 
 func (x *CreateGatewayDeliveryRequest) Reset() {
 	*x = CreateGatewayDeliveryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[48]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3420,7 +3569,7 @@ func (x *CreateGatewayDeliveryRequest) String() string {
 func (*CreateGatewayDeliveryRequest) ProtoMessage() {}
 
 func (x *CreateGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[48]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3433,7 +3582,7 @@ func (x *CreateGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateGatewayDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*CreateGatewayDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{48}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *CreateGatewayDeliveryRequest) GetDelivery() *GatewayDelivery {
@@ -3456,7 +3605,7 @@ type CreateGatewayDeliveryResponse struct {
 
 func (x *CreateGatewayDeliveryResponse) Reset() {
 	*x = CreateGatewayDeliveryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[49]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3468,7 +3617,7 @@ func (x *CreateGatewayDeliveryResponse) String() string {
 func (*CreateGatewayDeliveryResponse) ProtoMessage() {}
 
 func (x *CreateGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[49]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3481,7 +3630,7 @@ func (x *CreateGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateGatewayDeliveryResponse.ProtoReflect.Descriptor instead.
 func (*CreateGatewayDeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{49}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CreateGatewayDeliveryResponse) GetStored() *GatewayDelivery {
@@ -3515,7 +3664,7 @@ type GetGatewayDeliveryRequest struct {
 
 func (x *GetGatewayDeliveryRequest) Reset() {
 	*x = GetGatewayDeliveryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[50]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3527,7 +3676,7 @@ func (x *GetGatewayDeliveryRequest) String() string {
 func (*GetGatewayDeliveryRequest) ProtoMessage() {}
 
 func (x *GetGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[50]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3540,7 +3689,7 @@ func (x *GetGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*GetGatewayDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{50}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GetGatewayDeliveryRequest) GetNamespace() string {
@@ -3566,7 +3715,7 @@ type GetGatewayDeliveryResponse struct {
 
 func (x *GetGatewayDeliveryResponse) Reset() {
 	*x = GetGatewayDeliveryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[51]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3578,7 +3727,7 @@ func (x *GetGatewayDeliveryResponse) String() string {
 func (*GetGatewayDeliveryResponse) ProtoMessage() {}
 
 func (x *GetGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[51]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3591,7 +3740,7 @@ func (x *GetGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGatewayDeliveryResponse.ProtoReflect.Descriptor instead.
 func (*GetGatewayDeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{51}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetGatewayDeliveryResponse) GetDelivery() *GatewayDelivery {
@@ -3623,7 +3772,7 @@ type GatewayDeliveryFilter struct {
 
 func (x *GatewayDeliveryFilter) Reset() {
 	*x = GatewayDeliveryFilter{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[52]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3635,7 +3784,7 @@ func (x *GatewayDeliveryFilter) String() string {
 func (*GatewayDeliveryFilter) ProtoMessage() {}
 
 func (x *GatewayDeliveryFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[52]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3648,7 +3797,7 @@ func (x *GatewayDeliveryFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayDeliveryFilter.ProtoReflect.Descriptor instead.
 func (*GatewayDeliveryFilter) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{52}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GatewayDeliveryFilter) GetNamespace() string {
@@ -3758,7 +3907,7 @@ type ListGatewayDeliveriesRequest struct {
 
 func (x *ListGatewayDeliveriesRequest) Reset() {
 	*x = ListGatewayDeliveriesRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[53]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3770,7 +3919,7 @@ func (x *ListGatewayDeliveriesRequest) String() string {
 func (*ListGatewayDeliveriesRequest) ProtoMessage() {}
 
 func (x *ListGatewayDeliveriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[53]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3783,7 +3932,7 @@ func (x *ListGatewayDeliveriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGatewayDeliveriesRequest.ProtoReflect.Descriptor instead.
 func (*ListGatewayDeliveriesRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{53}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ListGatewayDeliveriesRequest) GetFilter() *GatewayDeliveryFilter {
@@ -3802,7 +3951,7 @@ type ListGatewayDeliveriesResponse struct {
 
 func (x *ListGatewayDeliveriesResponse) Reset() {
 	*x = ListGatewayDeliveriesResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[54]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3814,7 +3963,7 @@ func (x *ListGatewayDeliveriesResponse) String() string {
 func (*ListGatewayDeliveriesResponse) ProtoMessage() {}
 
 func (x *ListGatewayDeliveriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[54]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3827,7 +3976,7 @@ func (x *ListGatewayDeliveriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListGatewayDeliveriesResponse.ProtoReflect.Descriptor instead.
 func (*ListGatewayDeliveriesResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{54}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ListGatewayDeliveriesResponse) GetDeliveries() []*GatewayDelivery {
@@ -3849,7 +3998,7 @@ type ClaimNextGatewayDeliveryRequest struct {
 
 func (x *ClaimNextGatewayDeliveryRequest) Reset() {
 	*x = ClaimNextGatewayDeliveryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[55]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3861,7 +4010,7 @@ func (x *ClaimNextGatewayDeliveryRequest) String() string {
 func (*ClaimNextGatewayDeliveryRequest) ProtoMessage() {}
 
 func (x *ClaimNextGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[55]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3874,7 +4023,7 @@ func (x *ClaimNextGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimNextGatewayDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*ClaimNextGatewayDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{55}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ClaimNextGatewayDeliveryRequest) GetNamespace() string {
@@ -3914,7 +4063,7 @@ type ClaimNextGatewayDeliveryResponse struct {
 
 func (x *ClaimNextGatewayDeliveryResponse) Reset() {
 	*x = ClaimNextGatewayDeliveryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[56]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3926,7 +4075,7 @@ func (x *ClaimNextGatewayDeliveryResponse) String() string {
 func (*ClaimNextGatewayDeliveryResponse) ProtoMessage() {}
 
 func (x *ClaimNextGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[56]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3939,7 +4088,7 @@ func (x *ClaimNextGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimNextGatewayDeliveryResponse.ProtoReflect.Descriptor instead.
 func (*ClaimNextGatewayDeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{56}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ClaimNextGatewayDeliveryResponse) GetDelivery() *GatewayDelivery {
@@ -3962,7 +4111,7 @@ type MarkGatewayDeliveryDeliveredRequest struct {
 
 func (x *MarkGatewayDeliveryDeliveredRequest) Reset() {
 	*x = MarkGatewayDeliveryDeliveredRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[57]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3974,7 +4123,7 @@ func (x *MarkGatewayDeliveryDeliveredRequest) String() string {
 func (*MarkGatewayDeliveryDeliveredRequest) ProtoMessage() {}
 
 func (x *MarkGatewayDeliveryDeliveredRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[57]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3987,7 +4136,7 @@ func (x *MarkGatewayDeliveryDeliveredRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use MarkGatewayDeliveryDeliveredRequest.ProtoReflect.Descriptor instead.
 func (*MarkGatewayDeliveryDeliveredRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{57}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *MarkGatewayDeliveryDeliveredRequest) GetNamespace() string {
@@ -4033,7 +4182,7 @@ type MarkGatewayDeliveryDeliveredResponse struct {
 
 func (x *MarkGatewayDeliveryDeliveredResponse) Reset() {
 	*x = MarkGatewayDeliveryDeliveredResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[58]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4045,7 +4194,7 @@ func (x *MarkGatewayDeliveryDeliveredResponse) String() string {
 func (*MarkGatewayDeliveryDeliveredResponse) ProtoMessage() {}
 
 func (x *MarkGatewayDeliveryDeliveredResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[58]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4058,7 +4207,7 @@ func (x *MarkGatewayDeliveryDeliveredResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use MarkGatewayDeliveryDeliveredResponse.ProtoReflect.Descriptor instead.
 func (*MarkGatewayDeliveryDeliveredResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{58}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{61}
 }
 
 type ScheduleGatewayDeliveryRetryRequest struct {
@@ -4074,7 +4223,7 @@ type ScheduleGatewayDeliveryRetryRequest struct {
 
 func (x *ScheduleGatewayDeliveryRetryRequest) Reset() {
 	*x = ScheduleGatewayDeliveryRetryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[59]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4086,7 +4235,7 @@ func (x *ScheduleGatewayDeliveryRetryRequest) String() string {
 func (*ScheduleGatewayDeliveryRetryRequest) ProtoMessage() {}
 
 func (x *ScheduleGatewayDeliveryRetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[59]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4099,7 +4248,7 @@ func (x *ScheduleGatewayDeliveryRetryRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ScheduleGatewayDeliveryRetryRequest.ProtoReflect.Descriptor instead.
 func (*ScheduleGatewayDeliveryRetryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{59}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ScheduleGatewayDeliveryRetryRequest) GetNamespace() string {
@@ -4145,7 +4294,7 @@ type ScheduleGatewayDeliveryRetryResponse struct {
 
 func (x *ScheduleGatewayDeliveryRetryResponse) Reset() {
 	*x = ScheduleGatewayDeliveryRetryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[60]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4157,7 +4306,7 @@ func (x *ScheduleGatewayDeliveryRetryResponse) String() string {
 func (*ScheduleGatewayDeliveryRetryResponse) ProtoMessage() {}
 
 func (x *ScheduleGatewayDeliveryRetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[60]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4170,7 +4319,7 @@ func (x *ScheduleGatewayDeliveryRetryResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ScheduleGatewayDeliveryRetryResponse.ProtoReflect.Descriptor instead.
 func (*ScheduleGatewayDeliveryRetryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{60}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{63}
 }
 
 type MarkGatewayDeliveryTerminalRequest struct {
@@ -4187,7 +4336,7 @@ type MarkGatewayDeliveryTerminalRequest struct {
 
 func (x *MarkGatewayDeliveryTerminalRequest) Reset() {
 	*x = MarkGatewayDeliveryTerminalRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[61]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4199,7 +4348,7 @@ func (x *MarkGatewayDeliveryTerminalRequest) String() string {
 func (*MarkGatewayDeliveryTerminalRequest) ProtoMessage() {}
 
 func (x *MarkGatewayDeliveryTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[61]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4212,7 +4361,7 @@ func (x *MarkGatewayDeliveryTerminalRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use MarkGatewayDeliveryTerminalRequest.ProtoReflect.Descriptor instead.
 func (*MarkGatewayDeliveryTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{61}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *MarkGatewayDeliveryTerminalRequest) GetNamespace() string {
@@ -4265,7 +4414,7 @@ type MarkGatewayDeliveryTerminalResponse struct {
 
 func (x *MarkGatewayDeliveryTerminalResponse) Reset() {
 	*x = MarkGatewayDeliveryTerminalResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[62]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4277,7 +4426,7 @@ func (x *MarkGatewayDeliveryTerminalResponse) String() string {
 func (*MarkGatewayDeliveryTerminalResponse) ProtoMessage() {}
 
 func (x *MarkGatewayDeliveryTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[62]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4290,7 +4439,7 @@ func (x *MarkGatewayDeliveryTerminalResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use MarkGatewayDeliveryTerminalResponse.ProtoReflect.Descriptor instead.
 func (*MarkGatewayDeliveryTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{62}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{65}
 }
 
 type RetryGatewayDeliveryRequest struct {
@@ -4305,7 +4454,7 @@ type RetryGatewayDeliveryRequest struct {
 
 func (x *RetryGatewayDeliveryRequest) Reset() {
 	*x = RetryGatewayDeliveryRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[63]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4317,7 +4466,7 @@ func (x *RetryGatewayDeliveryRequest) String() string {
 func (*RetryGatewayDeliveryRequest) ProtoMessage() {}
 
 func (x *RetryGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[63]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4330,7 +4479,7 @@ func (x *RetryGatewayDeliveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryGatewayDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*RetryGatewayDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{63}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *RetryGatewayDeliveryRequest) GetNamespace() string {
@@ -4370,7 +4519,7 @@ type RetryGatewayDeliveryResponse struct {
 
 func (x *RetryGatewayDeliveryResponse) Reset() {
 	*x = RetryGatewayDeliveryResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[64]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4382,7 +4531,7 @@ func (x *RetryGatewayDeliveryResponse) String() string {
 func (*RetryGatewayDeliveryResponse) ProtoMessage() {}
 
 func (x *RetryGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[64]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4395,7 +4544,7 @@ func (x *RetryGatewayDeliveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryGatewayDeliveryResponse.ProtoReflect.Descriptor instead.
 func (*RetryGatewayDeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{64}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RetryGatewayDeliveryResponse) GetDelivery() *GatewayDelivery {
@@ -4416,7 +4565,7 @@ type MaintainGatewayRecordsRequest struct {
 
 func (x *MaintainGatewayRecordsRequest) Reset() {
 	*x = MaintainGatewayRecordsRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[65]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4428,7 +4577,7 @@ func (x *MaintainGatewayRecordsRequest) String() string {
 func (*MaintainGatewayRecordsRequest) ProtoMessage() {}
 
 func (x *MaintainGatewayRecordsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[65]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4441,7 +4590,7 @@ func (x *MaintainGatewayRecordsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintainGatewayRecordsRequest.ProtoReflect.Descriptor instead.
 func (*MaintainGatewayRecordsRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{65}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *MaintainGatewayRecordsRequest) GetNamespace() string {
@@ -4481,7 +4630,7 @@ type GatewayMaintenanceResult struct {
 
 func (x *GatewayMaintenanceResult) Reset() {
 	*x = GatewayMaintenanceResult{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[66]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4493,7 +4642,7 @@ func (x *GatewayMaintenanceResult) String() string {
 func (*GatewayMaintenanceResult) ProtoMessage() {}
 
 func (x *GatewayMaintenanceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[66]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4506,7 +4655,7 @@ func (x *GatewayMaintenanceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMaintenanceResult.ProtoReflect.Descriptor instead.
 func (*GatewayMaintenanceResult) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{66}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GatewayMaintenanceResult) GetExpiredEvents() int64 {
@@ -4574,7 +4723,7 @@ type MaintainGatewayRecordsResponse struct {
 
 func (x *MaintainGatewayRecordsResponse) Reset() {
 	*x = MaintainGatewayRecordsResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[67]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4586,7 +4735,7 @@ func (x *MaintainGatewayRecordsResponse) String() string {
 func (*MaintainGatewayRecordsResponse) ProtoMessage() {}
 
 func (x *MaintainGatewayRecordsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[67]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4599,7 +4748,7 @@ func (x *MaintainGatewayRecordsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintainGatewayRecordsResponse.ProtoReflect.Descriptor instead.
 func (*MaintainGatewayRecordsResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{67}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *MaintainGatewayRecordsResponse) GetResult() *GatewayMaintenanceResult {
@@ -4628,7 +4777,7 @@ type GatewayTaskCleanupReceipt struct {
 
 func (x *GatewayTaskCleanupReceipt) Reset() {
 	*x = GatewayTaskCleanupReceipt{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[68]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4640,7 +4789,7 @@ func (x *GatewayTaskCleanupReceipt) String() string {
 func (*GatewayTaskCleanupReceipt) ProtoMessage() {}
 
 func (x *GatewayTaskCleanupReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[68]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4653,7 +4802,7 @@ func (x *GatewayTaskCleanupReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTaskCleanupReceipt.ProtoReflect.Descriptor instead.
 func (*GatewayTaskCleanupReceipt) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{68}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *GatewayTaskCleanupReceipt) GetNamespace() string {
@@ -4744,7 +4893,7 @@ type GetGatewayTaskCleanupReceiptRequest struct {
 
 func (x *GetGatewayTaskCleanupReceiptRequest) Reset() {
 	*x = GetGatewayTaskCleanupReceiptRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[69]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4756,7 +4905,7 @@ func (x *GetGatewayTaskCleanupReceiptRequest) String() string {
 func (*GetGatewayTaskCleanupReceiptRequest) ProtoMessage() {}
 
 func (x *GetGatewayTaskCleanupReceiptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[69]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4769,7 +4918,7 @@ func (x *GetGatewayTaskCleanupReceiptRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetGatewayTaskCleanupReceiptRequest.ProtoReflect.Descriptor instead.
 func (*GetGatewayTaskCleanupReceiptRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{69}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *GetGatewayTaskCleanupReceiptRequest) GetNamespace() string {
@@ -4802,7 +4951,7 @@ type GetGatewayTaskCleanupReceiptResponse struct {
 
 func (x *GetGatewayTaskCleanupReceiptResponse) Reset() {
 	*x = GetGatewayTaskCleanupReceiptResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[70]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4814,7 +4963,7 @@ func (x *GetGatewayTaskCleanupReceiptResponse) String() string {
 func (*GetGatewayTaskCleanupReceiptResponse) ProtoMessage() {}
 
 func (x *GetGatewayTaskCleanupReceiptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[70]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4827,7 +4976,7 @@ func (x *GetGatewayTaskCleanupReceiptResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use GetGatewayTaskCleanupReceiptResponse.ProtoReflect.Descriptor instead.
 func (*GetGatewayTaskCleanupReceiptResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{70}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *GetGatewayTaskCleanupReceiptResponse) GetReceipt() *GatewayTaskCleanupReceipt {
@@ -4849,7 +4998,7 @@ type GatewayTaskCleanupReceiptFilter struct {
 
 func (x *GatewayTaskCleanupReceiptFilter) Reset() {
 	*x = GatewayTaskCleanupReceiptFilter{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[71]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4861,7 +5010,7 @@ func (x *GatewayTaskCleanupReceiptFilter) String() string {
 func (*GatewayTaskCleanupReceiptFilter) ProtoMessage() {}
 
 func (x *GatewayTaskCleanupReceiptFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[71]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4874,7 +5023,7 @@ func (x *GatewayTaskCleanupReceiptFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTaskCleanupReceiptFilter.ProtoReflect.Descriptor instead.
 func (*GatewayTaskCleanupReceiptFilter) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{71}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *GatewayTaskCleanupReceiptFilter) GetNamespace() string {
@@ -4914,7 +5063,7 @@ type ListGatewayTaskCleanupReceiptsRequest struct {
 
 func (x *ListGatewayTaskCleanupReceiptsRequest) Reset() {
 	*x = ListGatewayTaskCleanupReceiptsRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[72]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4926,7 +5075,7 @@ func (x *ListGatewayTaskCleanupReceiptsRequest) String() string {
 func (*ListGatewayTaskCleanupReceiptsRequest) ProtoMessage() {}
 
 func (x *ListGatewayTaskCleanupReceiptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[72]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4939,7 +5088,7 @@ func (x *ListGatewayTaskCleanupReceiptsRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use ListGatewayTaskCleanupReceiptsRequest.ProtoReflect.Descriptor instead.
 func (*ListGatewayTaskCleanupReceiptsRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{72}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListGatewayTaskCleanupReceiptsRequest) GetFilter() *GatewayTaskCleanupReceiptFilter {
@@ -4958,7 +5107,7 @@ type ListGatewayTaskCleanupReceiptsResponse struct {
 
 func (x *ListGatewayTaskCleanupReceiptsResponse) Reset() {
 	*x = ListGatewayTaskCleanupReceiptsResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[73]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4970,7 +5119,7 @@ func (x *ListGatewayTaskCleanupReceiptsResponse) String() string {
 func (*ListGatewayTaskCleanupReceiptsResponse) ProtoMessage() {}
 
 func (x *ListGatewayTaskCleanupReceiptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[73]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4983,7 +5132,7 @@ func (x *ListGatewayTaskCleanupReceiptsResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use ListGatewayTaskCleanupReceiptsResponse.ProtoReflect.Descriptor instead.
 func (*ListGatewayTaskCleanupReceiptsResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{73}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListGatewayTaskCleanupReceiptsResponse) GetReceipts() []*GatewayTaskCleanupReceipt {
@@ -5004,7 +5153,7 @@ type DeleteGatewayTaskCleanupReceiptRequest struct {
 
 func (x *DeleteGatewayTaskCleanupReceiptRequest) Reset() {
 	*x = DeleteGatewayTaskCleanupReceiptRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[74]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5016,7 +5165,7 @@ func (x *DeleteGatewayTaskCleanupReceiptRequest) String() string {
 func (*DeleteGatewayTaskCleanupReceiptRequest) ProtoMessage() {}
 
 func (x *DeleteGatewayTaskCleanupReceiptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[74]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5029,7 +5178,7 @@ func (x *DeleteGatewayTaskCleanupReceiptRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use DeleteGatewayTaskCleanupReceiptRequest.ProtoReflect.Descriptor instead.
 func (*DeleteGatewayTaskCleanupReceiptRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{74}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *DeleteGatewayTaskCleanupReceiptRequest) GetNamespace() string {
@@ -5061,7 +5210,7 @@ type DeleteGatewayTaskCleanupReceiptResponse struct {
 
 func (x *DeleteGatewayTaskCleanupReceiptResponse) Reset() {
 	*x = DeleteGatewayTaskCleanupReceiptResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[75]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5073,7 +5222,7 @@ func (x *DeleteGatewayTaskCleanupReceiptResponse) String() string {
 func (*DeleteGatewayTaskCleanupReceiptResponse) ProtoMessage() {}
 
 func (x *DeleteGatewayTaskCleanupReceiptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[75]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5086,7 +5235,7 @@ func (x *DeleteGatewayTaskCleanupReceiptResponse) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use DeleteGatewayTaskCleanupReceiptResponse.ProtoReflect.Descriptor instead.
 func (*DeleteGatewayTaskCleanupReceiptResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{75}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{78}
 }
 
 type GatewaySessionCleanupCandidate struct {
@@ -5101,7 +5250,7 @@ type GatewaySessionCleanupCandidate struct {
 
 func (x *GatewaySessionCleanupCandidate) Reset() {
 	*x = GatewaySessionCleanupCandidate{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[76]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5113,7 +5262,7 @@ func (x *GatewaySessionCleanupCandidate) String() string {
 func (*GatewaySessionCleanupCandidate) ProtoMessage() {}
 
 func (x *GatewaySessionCleanupCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[76]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5126,7 +5275,7 @@ func (x *GatewaySessionCleanupCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewaySessionCleanupCandidate.ProtoReflect.Descriptor instead.
 func (*GatewaySessionCleanupCandidate) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{76}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GatewaySessionCleanupCandidate) GetNamespace() string {
@@ -5170,7 +5319,7 @@ type GatewaySessionCleanupFilter struct {
 
 func (x *GatewaySessionCleanupFilter) Reset() {
 	*x = GatewaySessionCleanupFilter{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[77]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5182,7 +5331,7 @@ func (x *GatewaySessionCleanupFilter) String() string {
 func (*GatewaySessionCleanupFilter) ProtoMessage() {}
 
 func (x *GatewaySessionCleanupFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[77]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5195,7 +5344,7 @@ func (x *GatewaySessionCleanupFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewaySessionCleanupFilter.ProtoReflect.Descriptor instead.
 func (*GatewaySessionCleanupFilter) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{77}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *GatewaySessionCleanupFilter) GetNamespace() string {
@@ -5242,7 +5391,7 @@ type ListGatewaySessionCleanupCandidatesRequest struct {
 
 func (x *ListGatewaySessionCleanupCandidatesRequest) Reset() {
 	*x = ListGatewaySessionCleanupCandidatesRequest{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[78]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5254,7 +5403,7 @@ func (x *ListGatewaySessionCleanupCandidatesRequest) String() string {
 func (*ListGatewaySessionCleanupCandidatesRequest) ProtoMessage() {}
 
 func (x *ListGatewaySessionCleanupCandidatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[78]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5267,7 +5416,7 @@ func (x *ListGatewaySessionCleanupCandidatesRequest) ProtoReflect() protoreflect
 
 // Deprecated: Use ListGatewaySessionCleanupCandidatesRequest.ProtoReflect.Descriptor instead.
 func (*ListGatewaySessionCleanupCandidatesRequest) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{78}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ListGatewaySessionCleanupCandidatesRequest) GetFilter() *GatewaySessionCleanupFilter {
@@ -5289,7 +5438,7 @@ type GatewaySessionCleanupPage struct {
 
 func (x *GatewaySessionCleanupPage) Reset() {
 	*x = GatewaySessionCleanupPage{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[79]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5301,7 +5450,7 @@ func (x *GatewaySessionCleanupPage) String() string {
 func (*GatewaySessionCleanupPage) ProtoMessage() {}
 
 func (x *GatewaySessionCleanupPage) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[79]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5314,7 +5463,7 @@ func (x *GatewaySessionCleanupPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewaySessionCleanupPage.ProtoReflect.Descriptor instead.
 func (*GatewaySessionCleanupPage) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{79}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *GatewaySessionCleanupPage) GetCandidates() []*GatewaySessionCleanupCandidate {
@@ -5354,7 +5503,7 @@ type ListGatewaySessionCleanupCandidatesResponse struct {
 
 func (x *ListGatewaySessionCleanupCandidatesResponse) Reset() {
 	*x = ListGatewaySessionCleanupCandidatesResponse{}
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[80]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5366,7 +5515,7 @@ func (x *ListGatewaySessionCleanupCandidatesResponse) String() string {
 func (*ListGatewaySessionCleanupCandidatesResponse) ProtoMessage() {}
 
 func (x *ListGatewaySessionCleanupCandidatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_gateway_proto_msgTypes[80]
+	mi := &file_orka_storage_v1_gateway_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5379,7 +5528,7 @@ func (x *ListGatewaySessionCleanupCandidatesResponse) ProtoReflect() protoreflec
 
 // Deprecated: Use ListGatewaySessionCleanupCandidatesResponse.ProtoReflect.Descriptor instead.
 func (*ListGatewaySessionCleanupCandidatesResponse) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{80}
+	return file_orka_storage_v1_gateway_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ListGatewaySessionCleanupCandidatesResponse) GetPage() *GatewaySessionCleanupPage {
@@ -5484,7 +5633,15 @@ const file_orka_storage_v1_gateway_proto_rawDesc = "" +
 	"\ttask_name\x18\x02 \x01(\tR\btaskName\x12\x19\n" +
 	"\btask_uid\x18\x03 \x01(\tR\ataskUid\"U\n" +
 	"\x1eGetGatewayEventForTaskResponse\x123\n" +
-	"\x05event\x18\x01 \x01(\v2\x1d.orka.storage.v1.GatewayEventR\x05event\"v\n" +
+	"\x05event\x18\x01 \x01(\v2\x1d.orka.storage.v1.GatewayEventR\x05event\"f\n" +
+	"\x0eGatewayTaskKey\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x1b\n" +
+	"\ttask_name\x18\x02 \x01(\tR\btaskName\x12\x19\n" +
+	"\btask_uid\x18\x03 \x01(\tR\ataskUid\"W\n" +
+	" ListGatewayEventsForTasksRequest\x123\n" +
+	"\x04keys\x18\x01 \x03(\v2\x1f.orka.storage.v1.GatewayTaskKeyR\x04keys\"`\n" +
+	"!ListGatewayEventsForTasksResponse\x12;\n" +
+	"\x06events\x18\x01 \x03(\v2\x1d.orka.storage.v1.GatewayEventB\x04\xe0\xf5\x18\x01R\x06events\"v\n" +
 	"\x1eHasGatewayTaskTombstoneRequest\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x1b\n" +
 	"\ttask_name\x18\x02 \x01(\tR\btaskName\x12\x19\n" +
@@ -5839,12 +5996,13 @@ const file_orka_storage_v1_gateway_proto_rawDesc = "" +
 	"\x11next_session_name\x18\x03 \x01(\tR\x0fnextSessionName\x12\x1a\n" +
 	"\bcomplete\x18\x04 \x01(\bR\bcomplete\"m\n" +
 	"+ListGatewaySessionCleanupCandidatesResponse\x12>\n" +
-	"\x04page\x18\x01 \x01(\v2*.orka.storage.v1.GatewaySessionCleanupPageR\x04page2\xc4$\n" +
+	"\x04page\x18\x01 \x01(\v2*.orka.storage.v1.GatewaySessionCleanupPageR\x04page2\xd5%\n" +
 	"\aGateway\x12t\n" +
 	"\x11AdmitGatewayEvent\x12).orka.storage.v1.AdmitGatewayEventRequest\x1a*.orka.storage.v1.AdmitGatewayEventResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\f\x12n\n" +
 	"\x0fGetGatewayEvent\x12'.orka.storage.v1.GetGatewayEventRequest\x1a(.orka.storage.v1.GetGatewayEventResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f\x12\x89\x01\n" +
 	"\x18GetGatewayEventDuplicate\x120.orka.storage.v1.GetGatewayEventDuplicateRequest\x1a1.orka.storage.v1.GetGatewayEventDuplicateResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f\x12\x83\x01\n" +
-	"\x16GetGatewayEventForTask\x12..orka.storage.v1.GetGatewayEventForTaskRequest\x1a/.orka.storage.v1.GetGatewayEventForTaskResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f\x12\x86\x01\n" +
+	"\x16GetGatewayEventForTask\x12..orka.storage.v1.GetGatewayEventForTaskRequest\x1a/.orka.storage.v1.GetGatewayEventForTaskResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f\x12\x8e\x01\n" +
+	"\x19ListGatewayEventsForTasks\x121.orka.storage.v1.ListGatewayEventsForTasksRequest\x1a2.orka.storage.v1.ListGatewayEventsForTasksResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\r0\x01\x12\x86\x01\n" +
 	"\x17HasGatewayTaskTombstone\x12/.orka.storage.v1.HasGatewayTaskTombstoneRequest\x1a0.orka.storage.v1.HasGatewayTaskTombstoneResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f\x12v\n" +
 	"\x11ListGatewayEvents\x12).orka.storage.v1.ListGatewayEventsRequest\x1a*.orka.storage.v1.ListGatewayEventsResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\f0\x01\x12\x80\x01\n" +
 	"\x15ClaimNextGatewayEvent\x12-.orka.storage.v1.ClaimNextGatewayEventRequest\x1a..orka.storage.v1.ClaimNextGatewayEventResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\f\x12\x83\x01\n" +
@@ -5886,7 +6044,7 @@ func file_orka_storage_v1_gateway_proto_rawDescGZIP() []byte {
 	return file_orka_storage_v1_gateway_proto_rawDescData
 }
 
-var file_orka_storage_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 83)
+var file_orka_storage_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 86)
 var file_orka_storage_v1_gateway_proto_goTypes = []any{
 	(*GatewayEvent)(nil),                                      // 0: orka.storage.v1.GatewayEvent
 	(*GatewayEventAdmission)(nil),                             // 1: orka.storage.v1.GatewayEventAdmission
@@ -5898,243 +6056,250 @@ var file_orka_storage_v1_gateway_proto_goTypes = []any{
 	(*GetGatewayEventDuplicateResponse)(nil),                  // 7: orka.storage.v1.GetGatewayEventDuplicateResponse
 	(*GetGatewayEventForTaskRequest)(nil),                     // 8: orka.storage.v1.GetGatewayEventForTaskRequest
 	(*GetGatewayEventForTaskResponse)(nil),                    // 9: orka.storage.v1.GetGatewayEventForTaskResponse
-	(*HasGatewayTaskTombstoneRequest)(nil),                    // 10: orka.storage.v1.HasGatewayTaskTombstoneRequest
-	(*HasGatewayTaskTombstoneResponse)(nil),                   // 11: orka.storage.v1.HasGatewayTaskTombstoneResponse
-	(*GatewayEventFilter)(nil),                                // 12: orka.storage.v1.GatewayEventFilter
-	(*ListGatewayEventsRequest)(nil),                          // 13: orka.storage.v1.ListGatewayEventsRequest
-	(*ListGatewayEventsResponse)(nil),                         // 14: orka.storage.v1.ListGatewayEventsResponse
-	(*ClaimNextGatewayEventRequest)(nil),                      // 15: orka.storage.v1.ClaimNextGatewayEventRequest
-	(*ClaimNextGatewayEventResponse)(nil),                     // 16: orka.storage.v1.ClaimNextGatewayEventResponse
-	(*RenewGatewayEventClaimRequest)(nil),                     // 17: orka.storage.v1.RenewGatewayEventClaimRequest
-	(*RenewGatewayEventClaimResponse)(nil),                    // 18: orka.storage.v1.RenewGatewayEventClaimResponse
-	(*FreezeGatewayEventTaskRuntimeAllowedToolsRequest)(nil),  // 19: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest
-	(*FreezeGatewayEventTaskRuntimeAllowedToolsResponse)(nil), // 20: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse
-	(*MarkGatewayEventTaskCreatedRequest)(nil),                // 21: orka.storage.v1.MarkGatewayEventTaskCreatedRequest
-	(*MarkGatewayEventTaskCreatedResponse)(nil),               // 22: orka.storage.v1.MarkGatewayEventTaskCreatedResponse
-	(*RetryGatewayEventRequest)(nil),                          // 23: orka.storage.v1.RetryGatewayEventRequest
-	(*RetryGatewayEventResponse)(nil),                         // 24: orka.storage.v1.RetryGatewayEventResponse
-	(*DeferGatewayEventProjectionRequest)(nil),                // 25: orka.storage.v1.DeferGatewayEventProjectionRequest
-	(*DeferGatewayEventProjectionResponse)(nil),               // 26: orka.storage.v1.DeferGatewayEventProjectionResponse
-	(*ExpireGatewayEventRequest)(nil),                         // 27: orka.storage.v1.ExpireGatewayEventRequest
-	(*ExpireGatewayEventResponse)(nil),                        // 28: orka.storage.v1.ExpireGatewayEventResponse
-	(*GatewayDelivery)(nil),                                   // 29: orka.storage.v1.GatewayDelivery
-	(*GatewayExpiryProjection)(nil),                           // 30: orka.storage.v1.GatewayExpiryProjection
-	(*ExpireGatewayEventWithDeliveryRequest)(nil),             // 31: orka.storage.v1.ExpireGatewayEventWithDeliveryRequest
-	(*ExpireGatewayEventWithDeliveryResponse)(nil),            // 32: orka.storage.v1.ExpireGatewayEventWithDeliveryResponse
-	(*MarkExpiredGatewayEventDeadLetteredRequest)(nil),        // 33: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest
-	(*MarkExpiredGatewayEventDeadLetteredResponse)(nil),       // 34: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredResponse
-	(*GatewayTerminalProjection)(nil),                         // 35: orka.storage.v1.GatewayTerminalProjection
-	(*ProjectGatewayTerminalRequest)(nil),                     // 36: orka.storage.v1.ProjectGatewayTerminalRequest
-	(*ProjectGatewayTerminalResponse)(nil),                    // 37: orka.storage.v1.ProjectGatewayTerminalResponse
-	(*GetGatewayQueueStatsRequest)(nil),                       // 38: orka.storage.v1.GetGatewayQueueStatsRequest
-	(*GatewayQueueStats)(nil),                                 // 39: orka.storage.v1.GatewayQueueStats
-	(*GetGatewayQueueStatsResponse)(nil),                      // 40: orka.storage.v1.GetGatewayQueueStatsResponse
-	(*GatewayMessageBudgetQuery)(nil),                         // 41: orka.storage.v1.GatewayMessageBudgetQuery
-	(*GatewayMessageBudget)(nil),                              // 42: orka.storage.v1.GatewayMessageBudget
-	(*GetGatewayMessageBudgetRequest)(nil),                    // 43: orka.storage.v1.GetGatewayMessageBudgetRequest
-	(*GetGatewayMessageBudgetResponse)(nil),                   // 44: orka.storage.v1.GetGatewayMessageBudgetResponse
-	(*GatewayMessageEnqueue)(nil),                             // 45: orka.storage.v1.GatewayMessageEnqueue
-	(*EnqueueGatewayMessageRequest)(nil),                      // 46: orka.storage.v1.EnqueueGatewayMessageRequest
-	(*EnqueueGatewayMessageResponse)(nil),                     // 47: orka.storage.v1.EnqueueGatewayMessageResponse
-	(*CreateGatewayDeliveryRequest)(nil),                      // 48: orka.storage.v1.CreateGatewayDeliveryRequest
-	(*CreateGatewayDeliveryResponse)(nil),                     // 49: orka.storage.v1.CreateGatewayDeliveryResponse
-	(*GetGatewayDeliveryRequest)(nil),                         // 50: orka.storage.v1.GetGatewayDeliveryRequest
-	(*GetGatewayDeliveryResponse)(nil),                        // 51: orka.storage.v1.GetGatewayDeliveryResponse
-	(*GatewayDeliveryFilter)(nil),                             // 52: orka.storage.v1.GatewayDeliveryFilter
-	(*ListGatewayDeliveriesRequest)(nil),                      // 53: orka.storage.v1.ListGatewayDeliveriesRequest
-	(*ListGatewayDeliveriesResponse)(nil),                     // 54: orka.storage.v1.ListGatewayDeliveriesResponse
-	(*ClaimNextGatewayDeliveryRequest)(nil),                   // 55: orka.storage.v1.ClaimNextGatewayDeliveryRequest
-	(*ClaimNextGatewayDeliveryResponse)(nil),                  // 56: orka.storage.v1.ClaimNextGatewayDeliveryResponse
-	(*MarkGatewayDeliveryDeliveredRequest)(nil),               // 57: orka.storage.v1.MarkGatewayDeliveryDeliveredRequest
-	(*MarkGatewayDeliveryDeliveredResponse)(nil),              // 58: orka.storage.v1.MarkGatewayDeliveryDeliveredResponse
-	(*ScheduleGatewayDeliveryRetryRequest)(nil),               // 59: orka.storage.v1.ScheduleGatewayDeliveryRetryRequest
-	(*ScheduleGatewayDeliveryRetryResponse)(nil),              // 60: orka.storage.v1.ScheduleGatewayDeliveryRetryResponse
-	(*MarkGatewayDeliveryTerminalRequest)(nil),                // 61: orka.storage.v1.MarkGatewayDeliveryTerminalRequest
-	(*MarkGatewayDeliveryTerminalResponse)(nil),               // 62: orka.storage.v1.MarkGatewayDeliveryTerminalResponse
-	(*RetryGatewayDeliveryRequest)(nil),                       // 63: orka.storage.v1.RetryGatewayDeliveryRequest
-	(*RetryGatewayDeliveryResponse)(nil),                      // 64: orka.storage.v1.RetryGatewayDeliveryResponse
-	(*MaintainGatewayRecordsRequest)(nil),                     // 65: orka.storage.v1.MaintainGatewayRecordsRequest
-	(*GatewayMaintenanceResult)(nil),                          // 66: orka.storage.v1.GatewayMaintenanceResult
-	(*MaintainGatewayRecordsResponse)(nil),                    // 67: orka.storage.v1.MaintainGatewayRecordsResponse
-	(*GatewayTaskCleanupReceipt)(nil),                         // 68: orka.storage.v1.GatewayTaskCleanupReceipt
-	(*GetGatewayTaskCleanupReceiptRequest)(nil),               // 69: orka.storage.v1.GetGatewayTaskCleanupReceiptRequest
-	(*GetGatewayTaskCleanupReceiptResponse)(nil),              // 70: orka.storage.v1.GetGatewayTaskCleanupReceiptResponse
-	(*GatewayTaskCleanupReceiptFilter)(nil),                   // 71: orka.storage.v1.GatewayTaskCleanupReceiptFilter
-	(*ListGatewayTaskCleanupReceiptsRequest)(nil),             // 72: orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest
-	(*ListGatewayTaskCleanupReceiptsResponse)(nil),            // 73: orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse
-	(*DeleteGatewayTaskCleanupReceiptRequest)(nil),            // 74: orka.storage.v1.DeleteGatewayTaskCleanupReceiptRequest
-	(*DeleteGatewayTaskCleanupReceiptResponse)(nil),           // 75: orka.storage.v1.DeleteGatewayTaskCleanupReceiptResponse
-	(*GatewaySessionCleanupCandidate)(nil),                    // 76: orka.storage.v1.GatewaySessionCleanupCandidate
-	(*GatewaySessionCleanupFilter)(nil),                       // 77: orka.storage.v1.GatewaySessionCleanupFilter
-	(*ListGatewaySessionCleanupCandidatesRequest)(nil),        // 78: orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest
-	(*GatewaySessionCleanupPage)(nil),                         // 79: orka.storage.v1.GatewaySessionCleanupPage
-	(*ListGatewaySessionCleanupCandidatesResponse)(nil),       // 80: orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse
-	nil,                                // 81: orka.storage.v1.GatewayEvent.MetadataEntry
-	nil,                                // 82: orka.storage.v1.GatewayDelivery.MetadataEntry
-	(*NullableTime)(nil),               // 83: orka.storage.v1.NullableTime
-	(*timestamppb.Timestamp)(nil),      // 84: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),        // 85: google.protobuf.Duration
-	(*SessionMessage)(nil),             // 86: orka.storage.v1.SessionMessage
-	(*GatewaySessionCleanupProof)(nil), // 87: orka.storage.v1.GatewaySessionCleanupProof
+	(*GatewayTaskKey)(nil),                                    // 10: orka.storage.v1.GatewayTaskKey
+	(*ListGatewayEventsForTasksRequest)(nil),                  // 11: orka.storage.v1.ListGatewayEventsForTasksRequest
+	(*ListGatewayEventsForTasksResponse)(nil),                 // 12: orka.storage.v1.ListGatewayEventsForTasksResponse
+	(*HasGatewayTaskTombstoneRequest)(nil),                    // 13: orka.storage.v1.HasGatewayTaskTombstoneRequest
+	(*HasGatewayTaskTombstoneResponse)(nil),                   // 14: orka.storage.v1.HasGatewayTaskTombstoneResponse
+	(*GatewayEventFilter)(nil),                                // 15: orka.storage.v1.GatewayEventFilter
+	(*ListGatewayEventsRequest)(nil),                          // 16: orka.storage.v1.ListGatewayEventsRequest
+	(*ListGatewayEventsResponse)(nil),                         // 17: orka.storage.v1.ListGatewayEventsResponse
+	(*ClaimNextGatewayEventRequest)(nil),                      // 18: orka.storage.v1.ClaimNextGatewayEventRequest
+	(*ClaimNextGatewayEventResponse)(nil),                     // 19: orka.storage.v1.ClaimNextGatewayEventResponse
+	(*RenewGatewayEventClaimRequest)(nil),                     // 20: orka.storage.v1.RenewGatewayEventClaimRequest
+	(*RenewGatewayEventClaimResponse)(nil),                    // 21: orka.storage.v1.RenewGatewayEventClaimResponse
+	(*FreezeGatewayEventTaskRuntimeAllowedToolsRequest)(nil),  // 22: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest
+	(*FreezeGatewayEventTaskRuntimeAllowedToolsResponse)(nil), // 23: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse
+	(*MarkGatewayEventTaskCreatedRequest)(nil),                // 24: orka.storage.v1.MarkGatewayEventTaskCreatedRequest
+	(*MarkGatewayEventTaskCreatedResponse)(nil),               // 25: orka.storage.v1.MarkGatewayEventTaskCreatedResponse
+	(*RetryGatewayEventRequest)(nil),                          // 26: orka.storage.v1.RetryGatewayEventRequest
+	(*RetryGatewayEventResponse)(nil),                         // 27: orka.storage.v1.RetryGatewayEventResponse
+	(*DeferGatewayEventProjectionRequest)(nil),                // 28: orka.storage.v1.DeferGatewayEventProjectionRequest
+	(*DeferGatewayEventProjectionResponse)(nil),               // 29: orka.storage.v1.DeferGatewayEventProjectionResponse
+	(*ExpireGatewayEventRequest)(nil),                         // 30: orka.storage.v1.ExpireGatewayEventRequest
+	(*ExpireGatewayEventResponse)(nil),                        // 31: orka.storage.v1.ExpireGatewayEventResponse
+	(*GatewayDelivery)(nil),                                   // 32: orka.storage.v1.GatewayDelivery
+	(*GatewayExpiryProjection)(nil),                           // 33: orka.storage.v1.GatewayExpiryProjection
+	(*ExpireGatewayEventWithDeliveryRequest)(nil),             // 34: orka.storage.v1.ExpireGatewayEventWithDeliveryRequest
+	(*ExpireGatewayEventWithDeliveryResponse)(nil),            // 35: orka.storage.v1.ExpireGatewayEventWithDeliveryResponse
+	(*MarkExpiredGatewayEventDeadLetteredRequest)(nil),        // 36: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest
+	(*MarkExpiredGatewayEventDeadLetteredResponse)(nil),       // 37: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredResponse
+	(*GatewayTerminalProjection)(nil),                         // 38: orka.storage.v1.GatewayTerminalProjection
+	(*ProjectGatewayTerminalRequest)(nil),                     // 39: orka.storage.v1.ProjectGatewayTerminalRequest
+	(*ProjectGatewayTerminalResponse)(nil),                    // 40: orka.storage.v1.ProjectGatewayTerminalResponse
+	(*GetGatewayQueueStatsRequest)(nil),                       // 41: orka.storage.v1.GetGatewayQueueStatsRequest
+	(*GatewayQueueStats)(nil),                                 // 42: orka.storage.v1.GatewayQueueStats
+	(*GetGatewayQueueStatsResponse)(nil),                      // 43: orka.storage.v1.GetGatewayQueueStatsResponse
+	(*GatewayMessageBudgetQuery)(nil),                         // 44: orka.storage.v1.GatewayMessageBudgetQuery
+	(*GatewayMessageBudget)(nil),                              // 45: orka.storage.v1.GatewayMessageBudget
+	(*GetGatewayMessageBudgetRequest)(nil),                    // 46: orka.storage.v1.GetGatewayMessageBudgetRequest
+	(*GetGatewayMessageBudgetResponse)(nil),                   // 47: orka.storage.v1.GetGatewayMessageBudgetResponse
+	(*GatewayMessageEnqueue)(nil),                             // 48: orka.storage.v1.GatewayMessageEnqueue
+	(*EnqueueGatewayMessageRequest)(nil),                      // 49: orka.storage.v1.EnqueueGatewayMessageRequest
+	(*EnqueueGatewayMessageResponse)(nil),                     // 50: orka.storage.v1.EnqueueGatewayMessageResponse
+	(*CreateGatewayDeliveryRequest)(nil),                      // 51: orka.storage.v1.CreateGatewayDeliveryRequest
+	(*CreateGatewayDeliveryResponse)(nil),                     // 52: orka.storage.v1.CreateGatewayDeliveryResponse
+	(*GetGatewayDeliveryRequest)(nil),                         // 53: orka.storage.v1.GetGatewayDeliveryRequest
+	(*GetGatewayDeliveryResponse)(nil),                        // 54: orka.storage.v1.GetGatewayDeliveryResponse
+	(*GatewayDeliveryFilter)(nil),                             // 55: orka.storage.v1.GatewayDeliveryFilter
+	(*ListGatewayDeliveriesRequest)(nil),                      // 56: orka.storage.v1.ListGatewayDeliveriesRequest
+	(*ListGatewayDeliveriesResponse)(nil),                     // 57: orka.storage.v1.ListGatewayDeliveriesResponse
+	(*ClaimNextGatewayDeliveryRequest)(nil),                   // 58: orka.storage.v1.ClaimNextGatewayDeliveryRequest
+	(*ClaimNextGatewayDeliveryResponse)(nil),                  // 59: orka.storage.v1.ClaimNextGatewayDeliveryResponse
+	(*MarkGatewayDeliveryDeliveredRequest)(nil),               // 60: orka.storage.v1.MarkGatewayDeliveryDeliveredRequest
+	(*MarkGatewayDeliveryDeliveredResponse)(nil),              // 61: orka.storage.v1.MarkGatewayDeliveryDeliveredResponse
+	(*ScheduleGatewayDeliveryRetryRequest)(nil),               // 62: orka.storage.v1.ScheduleGatewayDeliveryRetryRequest
+	(*ScheduleGatewayDeliveryRetryResponse)(nil),              // 63: orka.storage.v1.ScheduleGatewayDeliveryRetryResponse
+	(*MarkGatewayDeliveryTerminalRequest)(nil),                // 64: orka.storage.v1.MarkGatewayDeliveryTerminalRequest
+	(*MarkGatewayDeliveryTerminalResponse)(nil),               // 65: orka.storage.v1.MarkGatewayDeliveryTerminalResponse
+	(*RetryGatewayDeliveryRequest)(nil),                       // 66: orka.storage.v1.RetryGatewayDeliveryRequest
+	(*RetryGatewayDeliveryResponse)(nil),                      // 67: orka.storage.v1.RetryGatewayDeliveryResponse
+	(*MaintainGatewayRecordsRequest)(nil),                     // 68: orka.storage.v1.MaintainGatewayRecordsRequest
+	(*GatewayMaintenanceResult)(nil),                          // 69: orka.storage.v1.GatewayMaintenanceResult
+	(*MaintainGatewayRecordsResponse)(nil),                    // 70: orka.storage.v1.MaintainGatewayRecordsResponse
+	(*GatewayTaskCleanupReceipt)(nil),                         // 71: orka.storage.v1.GatewayTaskCleanupReceipt
+	(*GetGatewayTaskCleanupReceiptRequest)(nil),               // 72: orka.storage.v1.GetGatewayTaskCleanupReceiptRequest
+	(*GetGatewayTaskCleanupReceiptResponse)(nil),              // 73: orka.storage.v1.GetGatewayTaskCleanupReceiptResponse
+	(*GatewayTaskCleanupReceiptFilter)(nil),                   // 74: orka.storage.v1.GatewayTaskCleanupReceiptFilter
+	(*ListGatewayTaskCleanupReceiptsRequest)(nil),             // 75: orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest
+	(*ListGatewayTaskCleanupReceiptsResponse)(nil),            // 76: orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse
+	(*DeleteGatewayTaskCleanupReceiptRequest)(nil),            // 77: orka.storage.v1.DeleteGatewayTaskCleanupReceiptRequest
+	(*DeleteGatewayTaskCleanupReceiptResponse)(nil),           // 78: orka.storage.v1.DeleteGatewayTaskCleanupReceiptResponse
+	(*GatewaySessionCleanupCandidate)(nil),                    // 79: orka.storage.v1.GatewaySessionCleanupCandidate
+	(*GatewaySessionCleanupFilter)(nil),                       // 80: orka.storage.v1.GatewaySessionCleanupFilter
+	(*ListGatewaySessionCleanupCandidatesRequest)(nil),        // 81: orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest
+	(*GatewaySessionCleanupPage)(nil),                         // 82: orka.storage.v1.GatewaySessionCleanupPage
+	(*ListGatewaySessionCleanupCandidatesResponse)(nil),       // 83: orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse
+	nil,                                // 84: orka.storage.v1.GatewayEvent.MetadataEntry
+	nil,                                // 85: orka.storage.v1.GatewayDelivery.MetadataEntry
+	(*NullableTime)(nil),               // 86: orka.storage.v1.NullableTime
+	(*timestamppb.Timestamp)(nil),      // 87: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),        // 88: google.protobuf.Duration
+	(*SessionMessage)(nil),             // 89: orka.storage.v1.SessionMessage
+	(*GatewaySessionCleanupProof)(nil), // 90: orka.storage.v1.GatewaySessionCleanupProof
 }
 var file_orka_storage_v1_gateway_proto_depIdxs = []int32{
-	81,  // 0: orka.storage.v1.GatewayEvent.metadata:type_name -> orka.storage.v1.GatewayEvent.MetadataEntry
-	83,  // 1: orka.storage.v1.GatewayEvent.claim_until:type_name -> orka.storage.v1.NullableTime
-	84,  // 2: orka.storage.v1.GatewayEvent.next_attempt_at:type_name -> google.protobuf.Timestamp
-	83,  // 3: orka.storage.v1.GatewayEvent.occurred_at:type_name -> orka.storage.v1.NullableTime
-	84,  // 4: orka.storage.v1.GatewayEvent.received_at:type_name -> google.protobuf.Timestamp
-	84,  // 5: orka.storage.v1.GatewayEvent.expires_at:type_name -> google.protobuf.Timestamp
-	84,  // 6: orka.storage.v1.GatewayEvent.created_at:type_name -> google.protobuf.Timestamp
-	84,  // 7: orka.storage.v1.GatewayEvent.updated_at:type_name -> google.protobuf.Timestamp
-	83,  // 8: orka.storage.v1.GatewayEvent.completed_at:type_name -> orka.storage.v1.NullableTime
+	84,  // 0: orka.storage.v1.GatewayEvent.metadata:type_name -> orka.storage.v1.GatewayEvent.MetadataEntry
+	86,  // 1: orka.storage.v1.GatewayEvent.claim_until:type_name -> orka.storage.v1.NullableTime
+	87,  // 2: orka.storage.v1.GatewayEvent.next_attempt_at:type_name -> google.protobuf.Timestamp
+	86,  // 3: orka.storage.v1.GatewayEvent.occurred_at:type_name -> orka.storage.v1.NullableTime
+	87,  // 4: orka.storage.v1.GatewayEvent.received_at:type_name -> google.protobuf.Timestamp
+	87,  // 5: orka.storage.v1.GatewayEvent.expires_at:type_name -> google.protobuf.Timestamp
+	87,  // 6: orka.storage.v1.GatewayEvent.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 7: orka.storage.v1.GatewayEvent.updated_at:type_name -> google.protobuf.Timestamp
+	86,  // 8: orka.storage.v1.GatewayEvent.completed_at:type_name -> orka.storage.v1.NullableTime
 	0,   // 9: orka.storage.v1.GatewayEventAdmission.event:type_name -> orka.storage.v1.GatewayEvent
 	1,   // 10: orka.storage.v1.AdmitGatewayEventRequest.admission:type_name -> orka.storage.v1.GatewayEventAdmission
 	0,   // 11: orka.storage.v1.AdmitGatewayEventResponse.event:type_name -> orka.storage.v1.GatewayEvent
 	0,   // 12: orka.storage.v1.GetGatewayEventResponse.event:type_name -> orka.storage.v1.GatewayEvent
 	0,   // 13: orka.storage.v1.GetGatewayEventDuplicateRequest.candidate:type_name -> orka.storage.v1.GatewayEvent
-	84,  // 14: orka.storage.v1.GetGatewayEventDuplicateRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 14: orka.storage.v1.GetGatewayEventDuplicateRequest.now:type_name -> google.protobuf.Timestamp
 	0,   // 15: orka.storage.v1.GetGatewayEventDuplicateResponse.event:type_name -> orka.storage.v1.GatewayEvent
 	0,   // 16: orka.storage.v1.GetGatewayEventForTaskResponse.event:type_name -> orka.storage.v1.GatewayEvent
-	83,  // 17: orka.storage.v1.GatewayEventFilter.due_before:type_name -> orka.storage.v1.NullableTime
-	83,  // 18: orka.storage.v1.GatewayEventFilter.expires_before:type_name -> orka.storage.v1.NullableTime
-	83,  // 19: orka.storage.v1.GatewayEventFilter.before_created_at:type_name -> orka.storage.v1.NullableTime
-	12,  // 20: orka.storage.v1.ListGatewayEventsRequest.filter:type_name -> orka.storage.v1.GatewayEventFilter
-	0,   // 21: orka.storage.v1.ListGatewayEventsResponse.events:type_name -> orka.storage.v1.GatewayEvent
-	84,  // 22: orka.storage.v1.ClaimNextGatewayEventRequest.now:type_name -> google.protobuf.Timestamp
-	85,  // 23: orka.storage.v1.ClaimNextGatewayEventRequest.lease:type_name -> google.protobuf.Duration
-	0,   // 24: orka.storage.v1.ClaimNextGatewayEventResponse.event:type_name -> orka.storage.v1.GatewayEvent
-	84,  // 25: orka.storage.v1.RenewGatewayEventClaimRequest.now:type_name -> google.protobuf.Timestamp
-	85,  // 26: orka.storage.v1.RenewGatewayEventClaimRequest.lease:type_name -> google.protobuf.Duration
-	0,   // 27: orka.storage.v1.RenewGatewayEventClaimResponse.event:type_name -> orka.storage.v1.GatewayEvent
-	84,  // 28: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest.now:type_name -> google.protobuf.Timestamp
-	0,   // 29: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse.event:type_name -> orka.storage.v1.GatewayEvent
-	84,  // 30: orka.storage.v1.MarkGatewayEventTaskCreatedRequest.now:type_name -> google.protobuf.Timestamp
-	84,  // 31: orka.storage.v1.RetryGatewayEventRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
-	84,  // 32: orka.storage.v1.DeferGatewayEventProjectionRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
-	84,  // 33: orka.storage.v1.ExpireGatewayEventRequest.now:type_name -> google.protobuf.Timestamp
-	82,  // 34: orka.storage.v1.GatewayDelivery.metadata:type_name -> orka.storage.v1.GatewayDelivery.MetadataEntry
-	84,  // 35: orka.storage.v1.GatewayDelivery.next_attempt_at:type_name -> google.protobuf.Timestamp
-	84,  // 36: orka.storage.v1.GatewayDelivery.expires_at:type_name -> google.protobuf.Timestamp
-	83,  // 37: orka.storage.v1.GatewayDelivery.claim_until:type_name -> orka.storage.v1.NullableTime
-	84,  // 38: orka.storage.v1.GatewayDelivery.created_at:type_name -> google.protobuf.Timestamp
-	84,  // 39: orka.storage.v1.GatewayDelivery.updated_at:type_name -> google.protobuf.Timestamp
-	83,  // 40: orka.storage.v1.GatewayDelivery.delivered_at:type_name -> orka.storage.v1.NullableTime
-	29,  // 41: orka.storage.v1.GatewayExpiryProjection.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 42: orka.storage.v1.GatewayExpiryProjection.completed_at:type_name -> google.protobuf.Timestamp
-	30,  // 43: orka.storage.v1.ExpireGatewayEventWithDeliveryRequest.projection:type_name -> orka.storage.v1.GatewayExpiryProjection
-	29,  // 44: orka.storage.v1.ExpireGatewayEventWithDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 45: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest.now:type_name -> google.protobuf.Timestamp
-	86,  // 46: orka.storage.v1.GatewayTerminalProjection.message:type_name -> orka.storage.v1.SessionMessage
-	29,  // 47: orka.storage.v1.GatewayTerminalProjection.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 48: orka.storage.v1.GatewayTerminalProjection.completed_at:type_name -> google.protobuf.Timestamp
-	35,  // 49: orka.storage.v1.ProjectGatewayTerminalRequest.projection:type_name -> orka.storage.v1.GatewayTerminalProjection
-	29,  // 50: orka.storage.v1.ProjectGatewayTerminalResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	83,  // 51: orka.storage.v1.GatewayQueueStats.oldest_event_received:type_name -> orka.storage.v1.NullableTime
-	83,  // 52: orka.storage.v1.GatewayQueueStats.oldest_delivery_due:type_name -> orka.storage.v1.NullableTime
-	39,  // 53: orka.storage.v1.GetGatewayQueueStatsResponse.stats:type_name -> orka.storage.v1.GatewayQueueStats
-	41,  // 54: orka.storage.v1.GetGatewayMessageBudgetRequest.query:type_name -> orka.storage.v1.GatewayMessageBudgetQuery
-	42,  // 55: orka.storage.v1.GetGatewayMessageBudgetResponse.budget:type_name -> orka.storage.v1.GatewayMessageBudget
-	84,  // 56: orka.storage.v1.GatewayMessageEnqueue.now:type_name -> google.protobuf.Timestamp
-	84,  // 57: orka.storage.v1.GatewayMessageEnqueue.expires_at:type_name -> google.protobuf.Timestamp
-	45,  // 58: orka.storage.v1.EnqueueGatewayMessageRequest.request:type_name -> orka.storage.v1.GatewayMessageEnqueue
-	29,  // 59: orka.storage.v1.EnqueueGatewayMessageResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	29,  // 60: orka.storage.v1.CreateGatewayDeliveryRequest.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	29,  // 61: orka.storage.v1.CreateGatewayDeliveryResponse.stored:type_name -> orka.storage.v1.GatewayDelivery
-	29,  // 62: orka.storage.v1.CreateGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	29,  // 63: orka.storage.v1.GetGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	83,  // 64: orka.storage.v1.GatewayDeliveryFilter.before_created_at:type_name -> orka.storage.v1.NullableTime
-	52,  // 65: orka.storage.v1.ListGatewayDeliveriesRequest.filter:type_name -> orka.storage.v1.GatewayDeliveryFilter
-	29,  // 66: orka.storage.v1.ListGatewayDeliveriesResponse.deliveries:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 67: orka.storage.v1.ClaimNextGatewayDeliveryRequest.now:type_name -> google.protobuf.Timestamp
-	85,  // 68: orka.storage.v1.ClaimNextGatewayDeliveryRequest.lease:type_name -> google.protobuf.Duration
-	29,  // 69: orka.storage.v1.ClaimNextGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 70: orka.storage.v1.MarkGatewayDeliveryDeliveredRequest.now:type_name -> google.protobuf.Timestamp
-	84,  // 71: orka.storage.v1.ScheduleGatewayDeliveryRetryRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
-	84,  // 72: orka.storage.v1.MarkGatewayDeliveryTerminalRequest.now:type_name -> google.protobuf.Timestamp
-	84,  // 73: orka.storage.v1.RetryGatewayDeliveryRequest.now:type_name -> google.protobuf.Timestamp
-	84,  // 74: orka.storage.v1.RetryGatewayDeliveryRequest.expires_at:type_name -> google.protobuf.Timestamp
-	29,  // 75: orka.storage.v1.RetryGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
-	84,  // 76: orka.storage.v1.MaintainGatewayRecordsRequest.now:type_name -> google.protobuf.Timestamp
-	84,  // 77: orka.storage.v1.MaintainGatewayRecordsRequest.terminal_cutoff:type_name -> google.protobuf.Timestamp
-	66,  // 78: orka.storage.v1.MaintainGatewayRecordsResponse.result:type_name -> orka.storage.v1.GatewayMaintenanceResult
-	84,  // 79: orka.storage.v1.GatewayTaskCleanupReceipt.compacted_at:type_name -> google.protobuf.Timestamp
-	68,  // 80: orka.storage.v1.GetGatewayTaskCleanupReceiptResponse.receipt:type_name -> orka.storage.v1.GatewayTaskCleanupReceipt
-	71,  // 81: orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest.filter:type_name -> orka.storage.v1.GatewayTaskCleanupReceiptFilter
-	68,  // 82: orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse.receipts:type_name -> orka.storage.v1.GatewayTaskCleanupReceipt
-	87,  // 83: orka.storage.v1.GatewaySessionCleanupCandidate.proof:type_name -> orka.storage.v1.GatewaySessionCleanupProof
-	84,  // 84: orka.storage.v1.GatewaySessionCleanupFilter.terminal_cutoff:type_name -> google.protobuf.Timestamp
-	77,  // 85: orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest.filter:type_name -> orka.storage.v1.GatewaySessionCleanupFilter
-	76,  // 86: orka.storage.v1.GatewaySessionCleanupPage.candidates:type_name -> orka.storage.v1.GatewaySessionCleanupCandidate
-	79,  // 87: orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse.page:type_name -> orka.storage.v1.GatewaySessionCleanupPage
-	2,   // 88: orka.storage.v1.Gateway.AdmitGatewayEvent:input_type -> orka.storage.v1.AdmitGatewayEventRequest
-	4,   // 89: orka.storage.v1.Gateway.GetGatewayEvent:input_type -> orka.storage.v1.GetGatewayEventRequest
-	6,   // 90: orka.storage.v1.Gateway.GetGatewayEventDuplicate:input_type -> orka.storage.v1.GetGatewayEventDuplicateRequest
-	8,   // 91: orka.storage.v1.Gateway.GetGatewayEventForTask:input_type -> orka.storage.v1.GetGatewayEventForTaskRequest
-	10,  // 92: orka.storage.v1.Gateway.HasGatewayTaskTombstone:input_type -> orka.storage.v1.HasGatewayTaskTombstoneRequest
-	13,  // 93: orka.storage.v1.Gateway.ListGatewayEvents:input_type -> orka.storage.v1.ListGatewayEventsRequest
-	15,  // 94: orka.storage.v1.Gateway.ClaimNextGatewayEvent:input_type -> orka.storage.v1.ClaimNextGatewayEventRequest
-	17,  // 95: orka.storage.v1.Gateway.RenewGatewayEventClaim:input_type -> orka.storage.v1.RenewGatewayEventClaimRequest
-	19,  // 96: orka.storage.v1.Gateway.FreezeGatewayEventTaskRuntimeAllowedTools:input_type -> orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest
-	21,  // 97: orka.storage.v1.Gateway.MarkGatewayEventTaskCreated:input_type -> orka.storage.v1.MarkGatewayEventTaskCreatedRequest
-	23,  // 98: orka.storage.v1.Gateway.RetryGatewayEvent:input_type -> orka.storage.v1.RetryGatewayEventRequest
-	25,  // 99: orka.storage.v1.Gateway.DeferGatewayEventProjection:input_type -> orka.storage.v1.DeferGatewayEventProjectionRequest
-	27,  // 100: orka.storage.v1.Gateway.ExpireGatewayEvent:input_type -> orka.storage.v1.ExpireGatewayEventRequest
-	31,  // 101: orka.storage.v1.Gateway.ExpireGatewayEventWithDelivery:input_type -> orka.storage.v1.ExpireGatewayEventWithDeliveryRequest
-	33,  // 102: orka.storage.v1.Gateway.MarkExpiredGatewayEventDeadLettered:input_type -> orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest
-	36,  // 103: orka.storage.v1.Gateway.ProjectGatewayTerminal:input_type -> orka.storage.v1.ProjectGatewayTerminalRequest
-	38,  // 104: orka.storage.v1.Gateway.GetGatewayQueueStats:input_type -> orka.storage.v1.GetGatewayQueueStatsRequest
-	43,  // 105: orka.storage.v1.Gateway.GetGatewayMessageBudget:input_type -> orka.storage.v1.GetGatewayMessageBudgetRequest
-	46,  // 106: orka.storage.v1.Gateway.EnqueueGatewayMessage:input_type -> orka.storage.v1.EnqueueGatewayMessageRequest
-	48,  // 107: orka.storage.v1.Gateway.CreateGatewayDelivery:input_type -> orka.storage.v1.CreateGatewayDeliveryRequest
-	50,  // 108: orka.storage.v1.Gateway.GetGatewayDelivery:input_type -> orka.storage.v1.GetGatewayDeliveryRequest
-	53,  // 109: orka.storage.v1.Gateway.ListGatewayDeliveries:input_type -> orka.storage.v1.ListGatewayDeliveriesRequest
-	55,  // 110: orka.storage.v1.Gateway.ClaimNextGatewayDelivery:input_type -> orka.storage.v1.ClaimNextGatewayDeliveryRequest
-	57,  // 111: orka.storage.v1.Gateway.MarkGatewayDeliveryDelivered:input_type -> orka.storage.v1.MarkGatewayDeliveryDeliveredRequest
-	59,  // 112: orka.storage.v1.Gateway.ScheduleGatewayDeliveryRetry:input_type -> orka.storage.v1.ScheduleGatewayDeliveryRetryRequest
-	61,  // 113: orka.storage.v1.Gateway.MarkGatewayDeliveryTerminal:input_type -> orka.storage.v1.MarkGatewayDeliveryTerminalRequest
-	63,  // 114: orka.storage.v1.Gateway.RetryGatewayDelivery:input_type -> orka.storage.v1.RetryGatewayDeliveryRequest
-	65,  // 115: orka.storage.v1.Gateway.MaintainGatewayRecords:input_type -> orka.storage.v1.MaintainGatewayRecordsRequest
-	69,  // 116: orka.storage.v1.Gateway.GetGatewayTaskCleanupReceipt:input_type -> orka.storage.v1.GetGatewayTaskCleanupReceiptRequest
-	72,  // 117: orka.storage.v1.Gateway.ListGatewayTaskCleanupReceipts:input_type -> orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest
-	74,  // 118: orka.storage.v1.Gateway.DeleteGatewayTaskCleanupReceipt:input_type -> orka.storage.v1.DeleteGatewayTaskCleanupReceiptRequest
-	78,  // 119: orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates:input_type -> orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest
-	3,   // 120: orka.storage.v1.Gateway.AdmitGatewayEvent:output_type -> orka.storage.v1.AdmitGatewayEventResponse
-	5,   // 121: orka.storage.v1.Gateway.GetGatewayEvent:output_type -> orka.storage.v1.GetGatewayEventResponse
-	7,   // 122: orka.storage.v1.Gateway.GetGatewayEventDuplicate:output_type -> orka.storage.v1.GetGatewayEventDuplicateResponse
-	9,   // 123: orka.storage.v1.Gateway.GetGatewayEventForTask:output_type -> orka.storage.v1.GetGatewayEventForTaskResponse
-	11,  // 124: orka.storage.v1.Gateway.HasGatewayTaskTombstone:output_type -> orka.storage.v1.HasGatewayTaskTombstoneResponse
-	14,  // 125: orka.storage.v1.Gateway.ListGatewayEvents:output_type -> orka.storage.v1.ListGatewayEventsResponse
-	16,  // 126: orka.storage.v1.Gateway.ClaimNextGatewayEvent:output_type -> orka.storage.v1.ClaimNextGatewayEventResponse
-	18,  // 127: orka.storage.v1.Gateway.RenewGatewayEventClaim:output_type -> orka.storage.v1.RenewGatewayEventClaimResponse
-	20,  // 128: orka.storage.v1.Gateway.FreezeGatewayEventTaskRuntimeAllowedTools:output_type -> orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse
-	22,  // 129: orka.storage.v1.Gateway.MarkGatewayEventTaskCreated:output_type -> orka.storage.v1.MarkGatewayEventTaskCreatedResponse
-	24,  // 130: orka.storage.v1.Gateway.RetryGatewayEvent:output_type -> orka.storage.v1.RetryGatewayEventResponse
-	26,  // 131: orka.storage.v1.Gateway.DeferGatewayEventProjection:output_type -> orka.storage.v1.DeferGatewayEventProjectionResponse
-	28,  // 132: orka.storage.v1.Gateway.ExpireGatewayEvent:output_type -> orka.storage.v1.ExpireGatewayEventResponse
-	32,  // 133: orka.storage.v1.Gateway.ExpireGatewayEventWithDelivery:output_type -> orka.storage.v1.ExpireGatewayEventWithDeliveryResponse
-	34,  // 134: orka.storage.v1.Gateway.MarkExpiredGatewayEventDeadLettered:output_type -> orka.storage.v1.MarkExpiredGatewayEventDeadLetteredResponse
-	37,  // 135: orka.storage.v1.Gateway.ProjectGatewayTerminal:output_type -> orka.storage.v1.ProjectGatewayTerminalResponse
-	40,  // 136: orka.storage.v1.Gateway.GetGatewayQueueStats:output_type -> orka.storage.v1.GetGatewayQueueStatsResponse
-	44,  // 137: orka.storage.v1.Gateway.GetGatewayMessageBudget:output_type -> orka.storage.v1.GetGatewayMessageBudgetResponse
-	47,  // 138: orka.storage.v1.Gateway.EnqueueGatewayMessage:output_type -> orka.storage.v1.EnqueueGatewayMessageResponse
-	49,  // 139: orka.storage.v1.Gateway.CreateGatewayDelivery:output_type -> orka.storage.v1.CreateGatewayDeliveryResponse
-	51,  // 140: orka.storage.v1.Gateway.GetGatewayDelivery:output_type -> orka.storage.v1.GetGatewayDeliveryResponse
-	54,  // 141: orka.storage.v1.Gateway.ListGatewayDeliveries:output_type -> orka.storage.v1.ListGatewayDeliveriesResponse
-	56,  // 142: orka.storage.v1.Gateway.ClaimNextGatewayDelivery:output_type -> orka.storage.v1.ClaimNextGatewayDeliveryResponse
-	58,  // 143: orka.storage.v1.Gateway.MarkGatewayDeliveryDelivered:output_type -> orka.storage.v1.MarkGatewayDeliveryDeliveredResponse
-	60,  // 144: orka.storage.v1.Gateway.ScheduleGatewayDeliveryRetry:output_type -> orka.storage.v1.ScheduleGatewayDeliveryRetryResponse
-	62,  // 145: orka.storage.v1.Gateway.MarkGatewayDeliveryTerminal:output_type -> orka.storage.v1.MarkGatewayDeliveryTerminalResponse
-	64,  // 146: orka.storage.v1.Gateway.RetryGatewayDelivery:output_type -> orka.storage.v1.RetryGatewayDeliveryResponse
-	67,  // 147: orka.storage.v1.Gateway.MaintainGatewayRecords:output_type -> orka.storage.v1.MaintainGatewayRecordsResponse
-	70,  // 148: orka.storage.v1.Gateway.GetGatewayTaskCleanupReceipt:output_type -> orka.storage.v1.GetGatewayTaskCleanupReceiptResponse
-	73,  // 149: orka.storage.v1.Gateway.ListGatewayTaskCleanupReceipts:output_type -> orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse
-	75,  // 150: orka.storage.v1.Gateway.DeleteGatewayTaskCleanupReceipt:output_type -> orka.storage.v1.DeleteGatewayTaskCleanupReceiptResponse
-	80,  // 151: orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates:output_type -> orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse
-	120, // [120:152] is the sub-list for method output_type
-	88,  // [88:120] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	10,  // 17: orka.storage.v1.ListGatewayEventsForTasksRequest.keys:type_name -> orka.storage.v1.GatewayTaskKey
+	0,   // 18: orka.storage.v1.ListGatewayEventsForTasksResponse.events:type_name -> orka.storage.v1.GatewayEvent
+	86,  // 19: orka.storage.v1.GatewayEventFilter.due_before:type_name -> orka.storage.v1.NullableTime
+	86,  // 20: orka.storage.v1.GatewayEventFilter.expires_before:type_name -> orka.storage.v1.NullableTime
+	86,  // 21: orka.storage.v1.GatewayEventFilter.before_created_at:type_name -> orka.storage.v1.NullableTime
+	15,  // 22: orka.storage.v1.ListGatewayEventsRequest.filter:type_name -> orka.storage.v1.GatewayEventFilter
+	0,   // 23: orka.storage.v1.ListGatewayEventsResponse.events:type_name -> orka.storage.v1.GatewayEvent
+	87,  // 24: orka.storage.v1.ClaimNextGatewayEventRequest.now:type_name -> google.protobuf.Timestamp
+	88,  // 25: orka.storage.v1.ClaimNextGatewayEventRequest.lease:type_name -> google.protobuf.Duration
+	0,   // 26: orka.storage.v1.ClaimNextGatewayEventResponse.event:type_name -> orka.storage.v1.GatewayEvent
+	87,  // 27: orka.storage.v1.RenewGatewayEventClaimRequest.now:type_name -> google.protobuf.Timestamp
+	88,  // 28: orka.storage.v1.RenewGatewayEventClaimRequest.lease:type_name -> google.protobuf.Duration
+	0,   // 29: orka.storage.v1.RenewGatewayEventClaimResponse.event:type_name -> orka.storage.v1.GatewayEvent
+	87,  // 30: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest.now:type_name -> google.protobuf.Timestamp
+	0,   // 31: orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse.event:type_name -> orka.storage.v1.GatewayEvent
+	87,  // 32: orka.storage.v1.MarkGatewayEventTaskCreatedRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 33: orka.storage.v1.RetryGatewayEventRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
+	87,  // 34: orka.storage.v1.DeferGatewayEventProjectionRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
+	87,  // 35: orka.storage.v1.ExpireGatewayEventRequest.now:type_name -> google.protobuf.Timestamp
+	85,  // 36: orka.storage.v1.GatewayDelivery.metadata:type_name -> orka.storage.v1.GatewayDelivery.MetadataEntry
+	87,  // 37: orka.storage.v1.GatewayDelivery.next_attempt_at:type_name -> google.protobuf.Timestamp
+	87,  // 38: orka.storage.v1.GatewayDelivery.expires_at:type_name -> google.protobuf.Timestamp
+	86,  // 39: orka.storage.v1.GatewayDelivery.claim_until:type_name -> orka.storage.v1.NullableTime
+	87,  // 40: orka.storage.v1.GatewayDelivery.created_at:type_name -> google.protobuf.Timestamp
+	87,  // 41: orka.storage.v1.GatewayDelivery.updated_at:type_name -> google.protobuf.Timestamp
+	86,  // 42: orka.storage.v1.GatewayDelivery.delivered_at:type_name -> orka.storage.v1.NullableTime
+	32,  // 43: orka.storage.v1.GatewayExpiryProjection.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 44: orka.storage.v1.GatewayExpiryProjection.completed_at:type_name -> google.protobuf.Timestamp
+	33,  // 45: orka.storage.v1.ExpireGatewayEventWithDeliveryRequest.projection:type_name -> orka.storage.v1.GatewayExpiryProjection
+	32,  // 46: orka.storage.v1.ExpireGatewayEventWithDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 47: orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest.now:type_name -> google.protobuf.Timestamp
+	89,  // 48: orka.storage.v1.GatewayTerminalProjection.message:type_name -> orka.storage.v1.SessionMessage
+	32,  // 49: orka.storage.v1.GatewayTerminalProjection.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 50: orka.storage.v1.GatewayTerminalProjection.completed_at:type_name -> google.protobuf.Timestamp
+	38,  // 51: orka.storage.v1.ProjectGatewayTerminalRequest.projection:type_name -> orka.storage.v1.GatewayTerminalProjection
+	32,  // 52: orka.storage.v1.ProjectGatewayTerminalResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	86,  // 53: orka.storage.v1.GatewayQueueStats.oldest_event_received:type_name -> orka.storage.v1.NullableTime
+	86,  // 54: orka.storage.v1.GatewayQueueStats.oldest_delivery_due:type_name -> orka.storage.v1.NullableTime
+	42,  // 55: orka.storage.v1.GetGatewayQueueStatsResponse.stats:type_name -> orka.storage.v1.GatewayQueueStats
+	44,  // 56: orka.storage.v1.GetGatewayMessageBudgetRequest.query:type_name -> orka.storage.v1.GatewayMessageBudgetQuery
+	45,  // 57: orka.storage.v1.GetGatewayMessageBudgetResponse.budget:type_name -> orka.storage.v1.GatewayMessageBudget
+	87,  // 58: orka.storage.v1.GatewayMessageEnqueue.now:type_name -> google.protobuf.Timestamp
+	87,  // 59: orka.storage.v1.GatewayMessageEnqueue.expires_at:type_name -> google.protobuf.Timestamp
+	48,  // 60: orka.storage.v1.EnqueueGatewayMessageRequest.request:type_name -> orka.storage.v1.GatewayMessageEnqueue
+	32,  // 61: orka.storage.v1.EnqueueGatewayMessageResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	32,  // 62: orka.storage.v1.CreateGatewayDeliveryRequest.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	32,  // 63: orka.storage.v1.CreateGatewayDeliveryResponse.stored:type_name -> orka.storage.v1.GatewayDelivery
+	32,  // 64: orka.storage.v1.CreateGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	32,  // 65: orka.storage.v1.GetGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	86,  // 66: orka.storage.v1.GatewayDeliveryFilter.before_created_at:type_name -> orka.storage.v1.NullableTime
+	55,  // 67: orka.storage.v1.ListGatewayDeliveriesRequest.filter:type_name -> orka.storage.v1.GatewayDeliveryFilter
+	32,  // 68: orka.storage.v1.ListGatewayDeliveriesResponse.deliveries:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 69: orka.storage.v1.ClaimNextGatewayDeliveryRequest.now:type_name -> google.protobuf.Timestamp
+	88,  // 70: orka.storage.v1.ClaimNextGatewayDeliveryRequest.lease:type_name -> google.protobuf.Duration
+	32,  // 71: orka.storage.v1.ClaimNextGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 72: orka.storage.v1.MarkGatewayDeliveryDeliveredRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 73: orka.storage.v1.ScheduleGatewayDeliveryRetryRequest.next_attempt_at:type_name -> google.protobuf.Timestamp
+	87,  // 74: orka.storage.v1.MarkGatewayDeliveryTerminalRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 75: orka.storage.v1.RetryGatewayDeliveryRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 76: orka.storage.v1.RetryGatewayDeliveryRequest.expires_at:type_name -> google.protobuf.Timestamp
+	32,  // 77: orka.storage.v1.RetryGatewayDeliveryResponse.delivery:type_name -> orka.storage.v1.GatewayDelivery
+	87,  // 78: orka.storage.v1.MaintainGatewayRecordsRequest.now:type_name -> google.protobuf.Timestamp
+	87,  // 79: orka.storage.v1.MaintainGatewayRecordsRequest.terminal_cutoff:type_name -> google.protobuf.Timestamp
+	69,  // 80: orka.storage.v1.MaintainGatewayRecordsResponse.result:type_name -> orka.storage.v1.GatewayMaintenanceResult
+	87,  // 81: orka.storage.v1.GatewayTaskCleanupReceipt.compacted_at:type_name -> google.protobuf.Timestamp
+	71,  // 82: orka.storage.v1.GetGatewayTaskCleanupReceiptResponse.receipt:type_name -> orka.storage.v1.GatewayTaskCleanupReceipt
+	74,  // 83: orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest.filter:type_name -> orka.storage.v1.GatewayTaskCleanupReceiptFilter
+	71,  // 84: orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse.receipts:type_name -> orka.storage.v1.GatewayTaskCleanupReceipt
+	90,  // 85: orka.storage.v1.GatewaySessionCleanupCandidate.proof:type_name -> orka.storage.v1.GatewaySessionCleanupProof
+	87,  // 86: orka.storage.v1.GatewaySessionCleanupFilter.terminal_cutoff:type_name -> google.protobuf.Timestamp
+	80,  // 87: orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest.filter:type_name -> orka.storage.v1.GatewaySessionCleanupFilter
+	79,  // 88: orka.storage.v1.GatewaySessionCleanupPage.candidates:type_name -> orka.storage.v1.GatewaySessionCleanupCandidate
+	82,  // 89: orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse.page:type_name -> orka.storage.v1.GatewaySessionCleanupPage
+	2,   // 90: orka.storage.v1.Gateway.AdmitGatewayEvent:input_type -> orka.storage.v1.AdmitGatewayEventRequest
+	4,   // 91: orka.storage.v1.Gateway.GetGatewayEvent:input_type -> orka.storage.v1.GetGatewayEventRequest
+	6,   // 92: orka.storage.v1.Gateway.GetGatewayEventDuplicate:input_type -> orka.storage.v1.GetGatewayEventDuplicateRequest
+	8,   // 93: orka.storage.v1.Gateway.GetGatewayEventForTask:input_type -> orka.storage.v1.GetGatewayEventForTaskRequest
+	11,  // 94: orka.storage.v1.Gateway.ListGatewayEventsForTasks:input_type -> orka.storage.v1.ListGatewayEventsForTasksRequest
+	13,  // 95: orka.storage.v1.Gateway.HasGatewayTaskTombstone:input_type -> orka.storage.v1.HasGatewayTaskTombstoneRequest
+	16,  // 96: orka.storage.v1.Gateway.ListGatewayEvents:input_type -> orka.storage.v1.ListGatewayEventsRequest
+	18,  // 97: orka.storage.v1.Gateway.ClaimNextGatewayEvent:input_type -> orka.storage.v1.ClaimNextGatewayEventRequest
+	20,  // 98: orka.storage.v1.Gateway.RenewGatewayEventClaim:input_type -> orka.storage.v1.RenewGatewayEventClaimRequest
+	22,  // 99: orka.storage.v1.Gateway.FreezeGatewayEventTaskRuntimeAllowedTools:input_type -> orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsRequest
+	24,  // 100: orka.storage.v1.Gateway.MarkGatewayEventTaskCreated:input_type -> orka.storage.v1.MarkGatewayEventTaskCreatedRequest
+	26,  // 101: orka.storage.v1.Gateway.RetryGatewayEvent:input_type -> orka.storage.v1.RetryGatewayEventRequest
+	28,  // 102: orka.storage.v1.Gateway.DeferGatewayEventProjection:input_type -> orka.storage.v1.DeferGatewayEventProjectionRequest
+	30,  // 103: orka.storage.v1.Gateway.ExpireGatewayEvent:input_type -> orka.storage.v1.ExpireGatewayEventRequest
+	34,  // 104: orka.storage.v1.Gateway.ExpireGatewayEventWithDelivery:input_type -> orka.storage.v1.ExpireGatewayEventWithDeliveryRequest
+	36,  // 105: orka.storage.v1.Gateway.MarkExpiredGatewayEventDeadLettered:input_type -> orka.storage.v1.MarkExpiredGatewayEventDeadLetteredRequest
+	39,  // 106: orka.storage.v1.Gateway.ProjectGatewayTerminal:input_type -> orka.storage.v1.ProjectGatewayTerminalRequest
+	41,  // 107: orka.storage.v1.Gateway.GetGatewayQueueStats:input_type -> orka.storage.v1.GetGatewayQueueStatsRequest
+	46,  // 108: orka.storage.v1.Gateway.GetGatewayMessageBudget:input_type -> orka.storage.v1.GetGatewayMessageBudgetRequest
+	49,  // 109: orka.storage.v1.Gateway.EnqueueGatewayMessage:input_type -> orka.storage.v1.EnqueueGatewayMessageRequest
+	51,  // 110: orka.storage.v1.Gateway.CreateGatewayDelivery:input_type -> orka.storage.v1.CreateGatewayDeliveryRequest
+	53,  // 111: orka.storage.v1.Gateway.GetGatewayDelivery:input_type -> orka.storage.v1.GetGatewayDeliveryRequest
+	56,  // 112: orka.storage.v1.Gateway.ListGatewayDeliveries:input_type -> orka.storage.v1.ListGatewayDeliveriesRequest
+	58,  // 113: orka.storage.v1.Gateway.ClaimNextGatewayDelivery:input_type -> orka.storage.v1.ClaimNextGatewayDeliveryRequest
+	60,  // 114: orka.storage.v1.Gateway.MarkGatewayDeliveryDelivered:input_type -> orka.storage.v1.MarkGatewayDeliveryDeliveredRequest
+	62,  // 115: orka.storage.v1.Gateway.ScheduleGatewayDeliveryRetry:input_type -> orka.storage.v1.ScheduleGatewayDeliveryRetryRequest
+	64,  // 116: orka.storage.v1.Gateway.MarkGatewayDeliveryTerminal:input_type -> orka.storage.v1.MarkGatewayDeliveryTerminalRequest
+	66,  // 117: orka.storage.v1.Gateway.RetryGatewayDelivery:input_type -> orka.storage.v1.RetryGatewayDeliveryRequest
+	68,  // 118: orka.storage.v1.Gateway.MaintainGatewayRecords:input_type -> orka.storage.v1.MaintainGatewayRecordsRequest
+	72,  // 119: orka.storage.v1.Gateway.GetGatewayTaskCleanupReceipt:input_type -> orka.storage.v1.GetGatewayTaskCleanupReceiptRequest
+	75,  // 120: orka.storage.v1.Gateway.ListGatewayTaskCleanupReceipts:input_type -> orka.storage.v1.ListGatewayTaskCleanupReceiptsRequest
+	77,  // 121: orka.storage.v1.Gateway.DeleteGatewayTaskCleanupReceipt:input_type -> orka.storage.v1.DeleteGatewayTaskCleanupReceiptRequest
+	81,  // 122: orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates:input_type -> orka.storage.v1.ListGatewaySessionCleanupCandidatesRequest
+	3,   // 123: orka.storage.v1.Gateway.AdmitGatewayEvent:output_type -> orka.storage.v1.AdmitGatewayEventResponse
+	5,   // 124: orka.storage.v1.Gateway.GetGatewayEvent:output_type -> orka.storage.v1.GetGatewayEventResponse
+	7,   // 125: orka.storage.v1.Gateway.GetGatewayEventDuplicate:output_type -> orka.storage.v1.GetGatewayEventDuplicateResponse
+	9,   // 126: orka.storage.v1.Gateway.GetGatewayEventForTask:output_type -> orka.storage.v1.GetGatewayEventForTaskResponse
+	12,  // 127: orka.storage.v1.Gateway.ListGatewayEventsForTasks:output_type -> orka.storage.v1.ListGatewayEventsForTasksResponse
+	14,  // 128: orka.storage.v1.Gateway.HasGatewayTaskTombstone:output_type -> orka.storage.v1.HasGatewayTaskTombstoneResponse
+	17,  // 129: orka.storage.v1.Gateway.ListGatewayEvents:output_type -> orka.storage.v1.ListGatewayEventsResponse
+	19,  // 130: orka.storage.v1.Gateway.ClaimNextGatewayEvent:output_type -> orka.storage.v1.ClaimNextGatewayEventResponse
+	21,  // 131: orka.storage.v1.Gateway.RenewGatewayEventClaim:output_type -> orka.storage.v1.RenewGatewayEventClaimResponse
+	23,  // 132: orka.storage.v1.Gateway.FreezeGatewayEventTaskRuntimeAllowedTools:output_type -> orka.storage.v1.FreezeGatewayEventTaskRuntimeAllowedToolsResponse
+	25,  // 133: orka.storage.v1.Gateway.MarkGatewayEventTaskCreated:output_type -> orka.storage.v1.MarkGatewayEventTaskCreatedResponse
+	27,  // 134: orka.storage.v1.Gateway.RetryGatewayEvent:output_type -> orka.storage.v1.RetryGatewayEventResponse
+	29,  // 135: orka.storage.v1.Gateway.DeferGatewayEventProjection:output_type -> orka.storage.v1.DeferGatewayEventProjectionResponse
+	31,  // 136: orka.storage.v1.Gateway.ExpireGatewayEvent:output_type -> orka.storage.v1.ExpireGatewayEventResponse
+	35,  // 137: orka.storage.v1.Gateway.ExpireGatewayEventWithDelivery:output_type -> orka.storage.v1.ExpireGatewayEventWithDeliveryResponse
+	37,  // 138: orka.storage.v1.Gateway.MarkExpiredGatewayEventDeadLettered:output_type -> orka.storage.v1.MarkExpiredGatewayEventDeadLetteredResponse
+	40,  // 139: orka.storage.v1.Gateway.ProjectGatewayTerminal:output_type -> orka.storage.v1.ProjectGatewayTerminalResponse
+	43,  // 140: orka.storage.v1.Gateway.GetGatewayQueueStats:output_type -> orka.storage.v1.GetGatewayQueueStatsResponse
+	47,  // 141: orka.storage.v1.Gateway.GetGatewayMessageBudget:output_type -> orka.storage.v1.GetGatewayMessageBudgetResponse
+	50,  // 142: orka.storage.v1.Gateway.EnqueueGatewayMessage:output_type -> orka.storage.v1.EnqueueGatewayMessageResponse
+	52,  // 143: orka.storage.v1.Gateway.CreateGatewayDelivery:output_type -> orka.storage.v1.CreateGatewayDeliveryResponse
+	54,  // 144: orka.storage.v1.Gateway.GetGatewayDelivery:output_type -> orka.storage.v1.GetGatewayDeliveryResponse
+	57,  // 145: orka.storage.v1.Gateway.ListGatewayDeliveries:output_type -> orka.storage.v1.ListGatewayDeliveriesResponse
+	59,  // 146: orka.storage.v1.Gateway.ClaimNextGatewayDelivery:output_type -> orka.storage.v1.ClaimNextGatewayDeliveryResponse
+	61,  // 147: orka.storage.v1.Gateway.MarkGatewayDeliveryDelivered:output_type -> orka.storage.v1.MarkGatewayDeliveryDeliveredResponse
+	63,  // 148: orka.storage.v1.Gateway.ScheduleGatewayDeliveryRetry:output_type -> orka.storage.v1.ScheduleGatewayDeliveryRetryResponse
+	65,  // 149: orka.storage.v1.Gateway.MarkGatewayDeliveryTerminal:output_type -> orka.storage.v1.MarkGatewayDeliveryTerminalResponse
+	67,  // 150: orka.storage.v1.Gateway.RetryGatewayDelivery:output_type -> orka.storage.v1.RetryGatewayDeliveryResponse
+	70,  // 151: orka.storage.v1.Gateway.MaintainGatewayRecords:output_type -> orka.storage.v1.MaintainGatewayRecordsResponse
+	73,  // 152: orka.storage.v1.Gateway.GetGatewayTaskCleanupReceipt:output_type -> orka.storage.v1.GetGatewayTaskCleanupReceiptResponse
+	76,  // 153: orka.storage.v1.Gateway.ListGatewayTaskCleanupReceipts:output_type -> orka.storage.v1.ListGatewayTaskCleanupReceiptsResponse
+	78,  // 154: orka.storage.v1.Gateway.DeleteGatewayTaskCleanupReceipt:output_type -> orka.storage.v1.DeleteGatewayTaskCleanupReceiptResponse
+	83,  // 155: orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates:output_type -> orka.storage.v1.ListGatewaySessionCleanupCandidatesResponse
+	123, // [123:156] is the sub-list for method output_type
+	90,  // [90:123] is the sub-list for method input_type
+	90,  // [90:90] is the sub-list for extension type_name
+	90,  // [90:90] is the sub-list for extension extendee
+	0,   // [0:90] is the sub-list for field type_name
 }
 
 func init() { file_orka_storage_v1_gateway_proto_init() }
@@ -6152,7 +6317,7 @@ func file_orka_storage_v1_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orka_storage_v1_gateway_proto_rawDesc), len(file_orka_storage_v1_gateway_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   83,
+			NumMessages:   86,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

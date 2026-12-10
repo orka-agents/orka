@@ -76,6 +76,7 @@ var wireMethods = []string{
 	"HasGatewayTaskTombstone",
 	"ListGatewayDeliveries",
 	"ListGatewayEvents",
+	"ListGatewayEventsForTasks",
 	"ListGatewaySessionCleanupCandidates",
 	"ListGatewayTaskCleanupReceipts",
 	"MaintainGatewayRecords",
@@ -577,6 +578,11 @@ func (p *recordingProvider) ListGatewayDeliveries(ctx context.Context, filter st
 
 func (p *recordingProvider) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
 	results, err := p.called(ctx, "ListGatewayEvents", filter)
+	return resultAs[[]storagev1.GatewayEvent](results, 0), err
+}
+
+func (p *recordingProvider) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	results, err := p.called(ctx, "ListGatewayEventsForTasks", keys)
 	return resultAs[[]storagev1.GatewayEvent](results, 0), err
 }
 

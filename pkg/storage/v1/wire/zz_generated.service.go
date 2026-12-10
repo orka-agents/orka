@@ -77,6 +77,7 @@ var (
 	methodHasGatewayTaskTombstone                   = method{name: "HasGatewayTaskTombstone", fullName: "/orka.storage.v1.Gateway/HasGatewayTaskTombstone", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
 	methodListGatewayDeliveries                     = method{name: "ListGatewayDeliveries", fullName: "/orka.storage.v1.Gateway/ListGatewayDeliveries", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
 	methodListGatewayEvents                         = method{name: "ListGatewayEvents", fullName: "/orka.storage.v1.Gateway/ListGatewayEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodListGatewayEventsForTasks                 = method{name: "ListGatewayEventsForTasks", fullName: "/orka.storage.v1.Gateway/ListGatewayEventsForTasks", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 13, stream: streamList, contract: storagev1.StateContract, family: "GatewayEventStore"}
 	methodListGatewaySessionCleanupCandidates       = method{name: "ListGatewaySessionCleanupCandidates", fullName: "/orka.storage.v1.Gateway/ListGatewaySessionCleanupCandidates", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewaySessionCleanupCandidateStore"}
 	methodListGatewayTaskCleanupReceipts            = method{name: "ListGatewayTaskCleanupReceipts", fullName: "/orka.storage.v1.Gateway/ListGatewayTaskCleanupReceipts", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayTaskCleanupReceiptMaintenanceStore"}
 	methodMaintainGatewayRecords                    = method{name: "MaintainGatewayRecords", fullName: "/orka.storage.v1.Gateway/MaintainGatewayRecords", kind: storagev1.MethodWrite, class: storagev1.CallBackground, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
@@ -272,6 +273,7 @@ var methodsByFullName = map[string]*method{
 	methodHasGatewayTaskTombstone.fullName:                   &methodHasGatewayTaskTombstone,
 	methodListGatewayDeliveries.fullName:                     &methodListGatewayDeliveries,
 	methodListGatewayEvents.fullName:                         &methodListGatewayEvents,
+	methodListGatewayEventsForTasks.fullName:                 &methodListGatewayEventsForTasks,
 	methodListGatewaySessionCleanupCandidates.fullName:       &methodListGatewaySessionCleanupCandidates,
 	methodListGatewayTaskCleanupReceipts.fullName:            &methodListGatewayTaskCleanupReceipts,
 	methodMaintainGatewayRecords.fullName:                    &methodMaintainGatewayRecords,
@@ -2092,6 +2094,38 @@ func (client *Client) ListGatewayEvents(ctx context.Context, filter storagev1.Ga
 	return r0, nil
 }
 
+// ListGatewayEventsForTasks calls orka.storage.v1.Gateway.ListGatewayEventsForTasks.
+func (client *Client) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.ListGatewayEventsForTasksRequest{}
+	var err error
+	for _, e51 := range keys {
+		w52, err := toWireGatewayTaskKey(e51)
+		if err != nil {
+			return nil, err
+		}
+		wireRequest.Keys = append(wireRequest.Keys, w52)
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewayEventsForTasksResponse{}
+	if err := client.list(ctx, &methodListGatewayEventsForTasks, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewayEventsForTasks(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.GatewayEvent
+	if len(wireResponse.Events) > 0 {
+		r0 = make([]storagev1.GatewayEvent, 0, len(wireResponse.Events))
+	}
+	for _, e53 := range wireResponse.Events {
+		g54, err := fromWireGatewayEvent(e53, false)
+		if err != nil {
+			return nil, client.responseError(&methodListGatewayEventsForTasks, err)
+		}
+		r0 = append(r0, g54)
+	}
+	return r0, nil
+}
+
 // ListGatewaySessionCleanupCandidates calls orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates.
 func (client *Client) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
 	wireRequest := &storagepb.ListGatewaySessionCleanupCandidatesRequest{}
@@ -2135,12 +2169,12 @@ func (client *Client) ListGatewayTaskCleanupReceipts(ctx context.Context, filter
 	if len(wireResponse.Receipts) > 0 {
 		r0 = make([]storagev1.GatewayTaskCleanupReceipt, 0, len(wireResponse.Receipts))
 	}
-	for _, e51 := range wireResponse.Receipts {
-		g52, err := fromWireGatewayTaskCleanupReceipt(e51, false)
+	for _, e55 := range wireResponse.Receipts {
+		g56, err := fromWireGatewayTaskCleanupReceipt(e55, false)
 		if err != nil {
 			return nil, client.responseError(&methodListGatewayTaskCleanupReceipts, err)
 		}
-		r0 = append(r0, g52)
+		r0 = append(r0, g56)
 	}
 	return r0, nil
 }
@@ -2279,11 +2313,11 @@ func (client *Client) ProjectGatewayTerminal(ctx context.Context, projection sto
 	}
 	var r0 *storagev1.GatewayDelivery
 	if wireResponse.Delivery != nil {
-		var v53 storagev1.GatewayDelivery
-		if v53, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+		var v57 storagev1.GatewayDelivery
+		if v57, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
 			return nil, false, client.responseError(&methodProjectGatewayTerminal, err)
 		}
-		r0 = &v53
+		r0 = &v57
 	}
 	var r1 bool
 	r1 = wireResponse.Created
@@ -2312,11 +2346,11 @@ func (client *Client) RenewGatewayEventClaim(ctx context.Context, namespace stri
 	}
 	var r0 *storagev1.GatewayEvent
 	if wireResponse.Event != nil {
-		var v54 storagev1.GatewayEvent
-		if v54, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+		var v58 storagev1.GatewayEvent
+		if v58, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
 			return nil, client.responseError(&methodRenewGatewayEventClaim, err)
 		}
-		r0 = &v54
+		r0 = &v58
 	}
 	return r0, nil
 }
@@ -2344,11 +2378,11 @@ func (client *Client) RetryGatewayDelivery(ctx context.Context, namespace string
 	}
 	var r0 *storagev1.GatewayDelivery
 	if wireResponse.Delivery != nil {
-		var v55 storagev1.GatewayDelivery
-		if v55, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+		var v59 storagev1.GatewayDelivery
+		if v59, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
 			return nil, client.responseError(&methodRetryGatewayDelivery, err)
 		}
-		r0 = &v55
+		r0 = &v59
 	}
 	return r0, nil
 }
@@ -2414,12 +2448,12 @@ func (client *Client) ConsumeMessages(ctx context.Context, request storagev1.Con
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.Message, 0, len(wireResponse.Messages))
 	}
-	for _, e56 := range wireResponse.Messages {
-		g57, err := fromWireMessage(e56, false)
+	for _, e60 := range wireResponse.Messages {
+		g61, err := fromWireMessage(e60, false)
 		if err != nil {
 			return nil, client.responseError(&methodConsumeMessages, err)
 		}
-		r0 = append(r0, g57)
+		r0 = append(r0, g61)
 	}
 	return r0, nil
 }
@@ -2477,12 +2511,12 @@ func (client *Client) ListUnreadMessages(ctx context.Context, namespace string, 
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.Message, 0, len(wireResponse.Messages))
 	}
-	for _, e58 := range wireResponse.Messages {
-		g59, err := fromWireMessage(e58, false)
+	for _, e62 := range wireResponse.Messages {
+		g63, err := fromWireMessage(e62, false)
 		if err != nil {
 			return nil, client.responseError(&methodListUnreadMessages, err)
 		}
-		r0 = append(r0, g59)
+		r0 = append(r0, g63)
 	}
 	return r0, nil
 }
@@ -2510,11 +2544,11 @@ func (client *Client) SendMessage(ctx context.Context, msg *storagev1.Message) e
 			err = missingWriteBack("msg")
 			return client.responseError(&methodSendMessage, err)
 		}
-		written60, err := fromWireMessage(wireResponse.Msg, false)
+		written64, err := fromWireMessage(wireResponse.Msg, false)
 		if err != nil {
 			return client.responseError(&methodSendMessage, err)
 		}
-		*msg = written60
+		*msg = written64
 	}
 	return nil
 }
@@ -2591,11 +2625,11 @@ func (client *Client) CreateActionRecord(ctx context.Context, record *storagev1.
 			err = missingWriteBack("record")
 			return client.responseError(&methodCreateActionRecord, err)
 		}
-		written61, err := fromWireActionRecord(wireResponse.Record, false)
+		written65, err := fromWireActionRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodCreateActionRecord, err)
 		}
-		*record = written61
+		*record = written65
 	}
 	return nil
 }
@@ -2623,11 +2657,11 @@ func (client *Client) CreateCommandEvent(ctx context.Context, event *storagev1.C
 			err = missingWriteBack("event")
 			return client.responseError(&methodCreateCommandEvent, err)
 		}
-		written62, err := fromWireCommandEvent(wireResponse.Event, false)
+		written66, err := fromWireCommandEvent(wireResponse.Event, false)
 		if err != nil {
 			return client.responseError(&methodCreateCommandEvent, err)
 		}
-		*event = written62
+		*event = written66
 	}
 	return nil
 }
@@ -2655,11 +2689,11 @@ func (client *Client) CreateGitHubMutationRecord(ctx context.Context, record *st
 			err = missingWriteBack("record")
 			return client.responseError(&methodCreateGitHubMutationRecord, err)
 		}
-		written63, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
+		written67, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodCreateGitHubMutationRecord, err)
 		}
-		*record = written63
+		*record = written67
 	}
 	return nil
 }
@@ -2687,11 +2721,11 @@ func (client *Client) CreateImplementationJob(ctx context.Context, job *storagev
 			err = missingWriteBack("job")
 			return client.responseError(&methodCreateImplementationJob, err)
 		}
-		written64, err := fromWireImplementationJob(wireResponse.Job, false)
+		written68, err := fromWireImplementationJob(wireResponse.Job, false)
 		if err != nil {
 			return client.responseError(&methodCreateImplementationJob, err)
 		}
-		*job = written64
+		*job = written68
 	}
 	return nil
 }
@@ -2719,11 +2753,11 @@ func (client *Client) CreateMonitorEvent(ctx context.Context, event *storagev1.M
 			err = missingWriteBack("event")
 			return client.responseError(&methodCreateMonitorEvent, err)
 		}
-		written65, err := fromWireMonitorEvent(wireResponse.Event, false)
+		written69, err := fromWireMonitorEvent(wireResponse.Event, false)
 		if err != nil {
 			return client.responseError(&methodCreateMonitorEvent, err)
 		}
-		*event = written65
+		*event = written69
 	}
 	return nil
 }
@@ -2751,11 +2785,11 @@ func (client *Client) CreateMonitorRun(ctx context.Context, run *storagev1.Monit
 			err = missingWriteBack("run")
 			return client.responseError(&methodCreateMonitorRun, err)
 		}
-		written66, err := fromWireMonitorRun(wireResponse.Run, false)
+		written70, err := fromWireMonitorRun(wireResponse.Run, false)
 		if err != nil {
 			return client.responseError(&methodCreateMonitorRun, err)
 		}
-		*run = written66
+		*run = written70
 	}
 	return nil
 }
@@ -2783,11 +2817,11 @@ func (client *Client) CreateRepairJob(ctx context.Context, job *storagev1.Repair
 			err = missingWriteBack("job")
 			return client.responseError(&methodCreateRepairJob, err)
 		}
-		written67, err := fromWireRepairJob(wireResponse.Job, false)
+		written71, err := fromWireRepairJob(wireResponse.Job, false)
 		if err != nil {
 			return client.responseError(&methodCreateRepairJob, err)
 		}
-		*job = written67
+		*job = written71
 	}
 	return nil
 }
@@ -2815,11 +2849,11 @@ func (client *Client) CreateReviewPublishRecord(ctx context.Context, record *sto
 			err = missingWriteBack("record")
 			return client.responseError(&methodCreateReviewPublishRecord, err)
 		}
-		written68, err := fromWireReviewPublishRecord(wireResponse.Record, false)
+		written72, err := fromWireReviewPublishRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodCreateReviewPublishRecord, err)
 		}
-		*record = written68
+		*record = written72
 	}
 	return nil
 }
@@ -2847,11 +2881,11 @@ func (client *Client) CreateReviewRecord(ctx context.Context, record *storagev1.
 			err = missingWriteBack("record")
 			return client.responseError(&methodCreateReviewRecord, err)
 		}
-		written69, err := fromWireReviewRecord(wireResponse.Record, false)
+		written73, err := fromWireReviewRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodCreateReviewRecord, err)
 		}
-		*record = written69
+		*record = written73
 	}
 	return nil
 }
@@ -2879,11 +2913,11 @@ func (client *Client) CreateWorkAction(ctx context.Context, action *storagev1.Wo
 			err = missingWriteBack("action")
 			return client.responseError(&methodCreateWorkAction, err)
 		}
-		written70, err := fromWireWorkAction(wireResponse.Action, false)
+		written74, err := fromWireWorkAction(wireResponse.Action, false)
 		if err != nil {
 			return client.responseError(&methodCreateWorkAction, err)
 		}
-		*action = written70
+		*action = written74
 	}
 	return nil
 }
@@ -2921,11 +2955,11 @@ func (client *Client) GetActionRecord(ctx context.Context, namespace string, id 
 	}
 	var r0 *storagev1.ActionRecord
 	if wireResponse.Record != nil {
-		var v71 storagev1.ActionRecord
-		if v71, err = fromWireActionRecord(wireResponse.Record, false); err != nil {
+		var v75 storagev1.ActionRecord
+		if v75, err = fromWireActionRecord(wireResponse.Record, false); err != nil {
 			return nil, client.responseError(&methodGetActionRecord, err)
 		}
-		r0 = &v71
+		r0 = &v75
 	}
 	return r0, nil
 }
@@ -2947,11 +2981,11 @@ func (client *Client) GetCommandEvent(ctx context.Context, namespace string, id 
 	}
 	var r0 *storagev1.CommandEvent
 	if wireResponse.Event != nil {
-		var v72 storagev1.CommandEvent
-		if v72, err = fromWireCommandEvent(wireResponse.Event, false); err != nil {
+		var v76 storagev1.CommandEvent
+		if v76, err = fromWireCommandEvent(wireResponse.Event, false); err != nil {
 			return nil, client.responseError(&methodGetCommandEvent, err)
 		}
-		r0 = &v72
+		r0 = &v76
 	}
 	return r0, nil
 }
@@ -2973,11 +3007,11 @@ func (client *Client) GetGitHubMutationRecord(ctx context.Context, namespace str
 	}
 	var r0 *storagev1.GitHubMutationRecord
 	if wireResponse.Record != nil {
-		var v73 storagev1.GitHubMutationRecord
-		if v73, err = fromWireGitHubMutationRecord(wireResponse.Record, false); err != nil {
+		var v77 storagev1.GitHubMutationRecord
+		if v77, err = fromWireGitHubMutationRecord(wireResponse.Record, false); err != nil {
 			return nil, client.responseError(&methodGetGitHubMutationRecord, err)
 		}
-		r0 = &v73
+		r0 = &v77
 	}
 	return r0, nil
 }
@@ -2999,11 +3033,11 @@ func (client *Client) GetImplementationJob(ctx context.Context, namespace string
 	}
 	var r0 *storagev1.ImplementationJob
 	if wireResponse.Job != nil {
-		var v74 storagev1.ImplementationJob
-		if v74, err = fromWireImplementationJob(wireResponse.Job, false); err != nil {
+		var v78 storagev1.ImplementationJob
+		if v78, err = fromWireImplementationJob(wireResponse.Job, false); err != nil {
 			return nil, client.responseError(&methodGetImplementationJob, err)
 		}
-		r0 = &v74
+		r0 = &v78
 	}
 	return r0, nil
 }
@@ -3027,11 +3061,11 @@ func (client *Client) GetMonitorItem(ctx context.Context, namespace string, moni
 	}
 	var r0 *storagev1.MonitorItem
 	if wireResponse.Item != nil {
-		var v75 storagev1.MonitorItem
-		if v75, err = fromWireMonitorItem(wireResponse.Item, false); err != nil {
+		var v79 storagev1.MonitorItem
+		if v79, err = fromWireMonitorItem(wireResponse.Item, false); err != nil {
 			return nil, client.responseError(&methodGetMonitorItem, err)
 		}
-		r0 = &v75
+		r0 = &v79
 	}
 	return r0, nil
 }
@@ -3053,11 +3087,11 @@ func (client *Client) GetMonitorRun(ctx context.Context, namespace string, id st
 	}
 	var r0 *storagev1.MonitorRun
 	if wireResponse.Run != nil {
-		var v76 storagev1.MonitorRun
-		if v76, err = fromWireMonitorRun(wireResponse.Run, false); err != nil {
+		var v80 storagev1.MonitorRun
+		if v80, err = fromWireMonitorRun(wireResponse.Run, false); err != nil {
 			return nil, client.responseError(&methodGetMonitorRun, err)
 		}
-		r0 = &v76
+		r0 = &v80
 	}
 	return r0, nil
 }
@@ -3079,11 +3113,11 @@ func (client *Client) GetRepairJob(ctx context.Context, namespace string, id str
 	}
 	var r0 *storagev1.RepairJob
 	if wireResponse.Job != nil {
-		var v77 storagev1.RepairJob
-		if v77, err = fromWireRepairJob(wireResponse.Job, false); err != nil {
+		var v81 storagev1.RepairJob
+		if v81, err = fromWireRepairJob(wireResponse.Job, false); err != nil {
 			return nil, client.responseError(&methodGetRepairJob, err)
 		}
-		r0 = &v77
+		r0 = &v81
 	}
 	return r0, nil
 }
@@ -3105,11 +3139,11 @@ func (client *Client) GetRepositoryMonitor(ctx context.Context, namespace string
 	}
 	var r0 *storagev1.RepositoryMonitorRecord
 	if wireResponse.Monitor != nil {
-		var v78 storagev1.RepositoryMonitorRecord
-		if v78, err = fromWireRepositoryMonitorRecord(wireResponse.Monitor, false); err != nil {
+		var v82 storagev1.RepositoryMonitorRecord
+		if v82, err = fromWireRepositoryMonitorRecord(wireResponse.Monitor, false); err != nil {
 			return nil, client.responseError(&methodGetRepositoryMonitor, err)
 		}
-		r0 = &v78
+		r0 = &v82
 	}
 	return r0, nil
 }
@@ -3131,11 +3165,11 @@ func (client *Client) GetReviewPublishRecord(ctx context.Context, namespace stri
 	}
 	var r0 *storagev1.ReviewPublishRecord
 	if wireResponse.Record != nil {
-		var v79 storagev1.ReviewPublishRecord
-		if v79, err = fromWireReviewPublishRecord(wireResponse.Record, false); err != nil {
+		var v83 storagev1.ReviewPublishRecord
+		if v83, err = fromWireReviewPublishRecord(wireResponse.Record, false); err != nil {
 			return nil, client.responseError(&methodGetReviewPublishRecord, err)
 		}
-		r0 = &v79
+		r0 = &v83
 	}
 	return r0, nil
 }
@@ -3157,11 +3191,11 @@ func (client *Client) GetReviewRecord(ctx context.Context, namespace string, id 
 	}
 	var r0 *storagev1.ReviewRecord
 	if wireResponse.Record != nil {
-		var v80 storagev1.ReviewRecord
-		if v80, err = fromWireReviewRecord(wireResponse.Record, false); err != nil {
+		var v84 storagev1.ReviewRecord
+		if v84, err = fromWireReviewRecord(wireResponse.Record, false); err != nil {
 			return nil, client.responseError(&methodGetReviewRecord, err)
 		}
-		r0 = &v80
+		r0 = &v84
 	}
 	return r0, nil
 }
@@ -3183,11 +3217,11 @@ func (client *Client) GetWorkAction(ctx context.Context, namespace string, id st
 	}
 	var r0 *storagev1.WorkAction
 	if wireResponse.Action != nil {
-		var v81 storagev1.WorkAction
-		if v81, err = fromWireWorkAction(wireResponse.Action, false); err != nil {
+		var v85 storagev1.WorkAction
+		if v85, err = fromWireWorkAction(wireResponse.Action, false); err != nil {
 			return nil, client.responseError(&methodGetWorkAction, err)
 		}
-		r0 = &v81
+		r0 = &v85
 	}
 	return r0, nil
 }
@@ -3210,12 +3244,12 @@ func (client *Client) ListActionRecords(ctx context.Context, filter storagev1.Ac
 	if len(wireResponse.Records) > 0 {
 		r0 = make([]storagev1.ActionRecord, 0, len(wireResponse.Records))
 	}
-	for _, e82 := range wireResponse.Records {
-		g83, err := fromWireActionRecord(e82, false)
+	for _, e86 := range wireResponse.Records {
+		g87, err := fromWireActionRecord(e86, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListActionRecords, err)
 		}
-		r0 = append(r0, g83)
+		r0 = append(r0, g87)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3240,12 +3274,12 @@ func (client *Client) ListCommandEvents(ctx context.Context, filter storagev1.Co
 	if len(wireResponse.Events) > 0 {
 		r0 = make([]storagev1.CommandEvent, 0, len(wireResponse.Events))
 	}
-	for _, e84 := range wireResponse.Events {
-		g85, err := fromWireCommandEvent(e84, false)
+	for _, e88 := range wireResponse.Events {
+		g89, err := fromWireCommandEvent(e88, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListCommandEvents, err)
 		}
-		r0 = append(r0, g85)
+		r0 = append(r0, g89)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3270,12 +3304,12 @@ func (client *Client) ListGitHubMutationRecords(ctx context.Context, filter stor
 	if len(wireResponse.Records) > 0 {
 		r0 = make([]storagev1.GitHubMutationRecord, 0, len(wireResponse.Records))
 	}
-	for _, e86 := range wireResponse.Records {
-		g87, err := fromWireGitHubMutationRecord(e86, false)
+	for _, e90 := range wireResponse.Records {
+		g91, err := fromWireGitHubMutationRecord(e90, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListGitHubMutationRecords, err)
 		}
-		r0 = append(r0, g87)
+		r0 = append(r0, g91)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3300,12 +3334,12 @@ func (client *Client) ListImplementationJobs(ctx context.Context, filter storage
 	if len(wireResponse.Jobs) > 0 {
 		r0 = make([]storagev1.ImplementationJob, 0, len(wireResponse.Jobs))
 	}
-	for _, e88 := range wireResponse.Jobs {
-		g89, err := fromWireImplementationJob(e88, false)
+	for _, e92 := range wireResponse.Jobs {
+		g93, err := fromWireImplementationJob(e92, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListImplementationJobs, err)
 		}
-		r0 = append(r0, g89)
+		r0 = append(r0, g93)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3330,12 +3364,12 @@ func (client *Client) ListMonitorEvents(ctx context.Context, filter storagev1.Mo
 	if len(wireResponse.Events) > 0 {
 		r0 = make([]storagev1.MonitorEvent, 0, len(wireResponse.Events))
 	}
-	for _, e90 := range wireResponse.Events {
-		g91, err := fromWireMonitorEvent(e90, false)
+	for _, e94 := range wireResponse.Events {
+		g95, err := fromWireMonitorEvent(e94, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListMonitorEvents, err)
 		}
-		r0 = append(r0, g91)
+		r0 = append(r0, g95)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3360,12 +3394,12 @@ func (client *Client) ListMonitorItems(ctx context.Context, filter storagev1.Mon
 	if len(wireResponse.Items) > 0 {
 		r0 = make([]storagev1.MonitorItem, 0, len(wireResponse.Items))
 	}
-	for _, e92 := range wireResponse.Items {
-		g93, err := fromWireMonitorItem(e92, false)
+	for _, e96 := range wireResponse.Items {
+		g97, err := fromWireMonitorItem(e96, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListMonitorItems, err)
 		}
-		r0 = append(r0, g93)
+		r0 = append(r0, g97)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3390,12 +3424,12 @@ func (client *Client) ListMonitorRuns(ctx context.Context, filter storagev1.Moni
 	if len(wireResponse.Runs) > 0 {
 		r0 = make([]storagev1.MonitorRun, 0, len(wireResponse.Runs))
 	}
-	for _, e94 := range wireResponse.Runs {
-		g95, err := fromWireMonitorRun(e94, false)
+	for _, e98 := range wireResponse.Runs {
+		g99, err := fromWireMonitorRun(e98, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListMonitorRuns, err)
 		}
-		r0 = append(r0, g95)
+		r0 = append(r0, g99)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3420,12 +3454,12 @@ func (client *Client) ListRepairJobs(ctx context.Context, filter storagev1.Repai
 	if len(wireResponse.Jobs) > 0 {
 		r0 = make([]storagev1.RepairJob, 0, len(wireResponse.Jobs))
 	}
-	for _, e96 := range wireResponse.Jobs {
-		g97, err := fromWireRepairJob(e96, false)
+	for _, e100 := range wireResponse.Jobs {
+		g101, err := fromWireRepairJob(e100, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListRepairJobs, err)
 		}
-		r0 = append(r0, g97)
+		r0 = append(r0, g101)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3450,12 +3484,12 @@ func (client *Client) ListReviewPublishRecords(ctx context.Context, filter stora
 	if len(wireResponse.Records) > 0 {
 		r0 = make([]storagev1.ReviewPublishRecord, 0, len(wireResponse.Records))
 	}
-	for _, e98 := range wireResponse.Records {
-		g99, err := fromWireReviewPublishRecord(e98, false)
+	for _, e102 := range wireResponse.Records {
+		g103, err := fromWireReviewPublishRecord(e102, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListReviewPublishRecords, err)
 		}
-		r0 = append(r0, g99)
+		r0 = append(r0, g103)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3480,12 +3514,12 @@ func (client *Client) ListReviewRecords(ctx context.Context, filter storagev1.Re
 	if len(wireResponse.Records) > 0 {
 		r0 = make([]storagev1.ReviewRecord, 0, len(wireResponse.Records))
 	}
-	for _, e100 := range wireResponse.Records {
-		g101, err := fromWireReviewRecord(e100, false)
+	for _, e104 := range wireResponse.Records {
+		g105, err := fromWireReviewRecord(e104, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListReviewRecords, err)
 		}
-		r0 = append(r0, g101)
+		r0 = append(r0, g105)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3510,12 +3544,12 @@ func (client *Client) ListWorkActions(ctx context.Context, filter storagev1.Work
 	if len(wireResponse.Actions) > 0 {
 		r0 = make([]storagev1.WorkAction, 0, len(wireResponse.Actions))
 	}
-	for _, e102 := range wireResponse.Actions {
-		g103, err := fromWireWorkAction(e102, false)
+	for _, e106 := range wireResponse.Actions {
+		g107, err := fromWireWorkAction(e106, false)
 		if err != nil {
 			return nil, "", client.responseError(&methodListWorkActions, err)
 		}
-		r0 = append(r0, g103)
+		r0 = append(r0, g107)
 	}
 	var r1 string
 	r1 = wireResponse.NextCursor
@@ -3565,11 +3599,11 @@ func (client *Client) UpdateActionRecord(ctx context.Context, record *storagev1.
 			err = missingWriteBack("record")
 			return client.responseError(&methodUpdateActionRecord, err)
 		}
-		written104, err := fromWireActionRecord(wireResponse.Record, false)
+		written108, err := fromWireActionRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodUpdateActionRecord, err)
 		}
-		*record = written104
+		*record = written108
 	}
 	return nil
 }
@@ -3597,11 +3631,11 @@ func (client *Client) UpdateCommandEvent(ctx context.Context, event *storagev1.C
 			err = missingWriteBack("event")
 			return client.responseError(&methodUpdateCommandEvent, err)
 		}
-		written105, err := fromWireCommandEvent(wireResponse.Event, false)
+		written109, err := fromWireCommandEvent(wireResponse.Event, false)
 		if err != nil {
 			return client.responseError(&methodUpdateCommandEvent, err)
 		}
-		*event = written105
+		*event = written109
 	}
 	return nil
 }
@@ -3629,11 +3663,11 @@ func (client *Client) UpdateGitHubMutationRecord(ctx context.Context, record *st
 			err = missingWriteBack("record")
 			return client.responseError(&methodUpdateGitHubMutationRecord, err)
 		}
-		written106, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
+		written110, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodUpdateGitHubMutationRecord, err)
 		}
-		*record = written106
+		*record = written110
 	}
 	return nil
 }
@@ -3661,11 +3695,11 @@ func (client *Client) UpdateImplementationJob(ctx context.Context, job *storagev
 			err = missingWriteBack("job")
 			return client.responseError(&methodUpdateImplementationJob, err)
 		}
-		written107, err := fromWireImplementationJob(wireResponse.Job, false)
+		written111, err := fromWireImplementationJob(wireResponse.Job, false)
 		if err != nil {
 			return client.responseError(&methodUpdateImplementationJob, err)
 		}
-		*job = written107
+		*job = written111
 	}
 	return nil
 }
@@ -3693,11 +3727,11 @@ func (client *Client) UpdateMonitorRun(ctx context.Context, run *storagev1.Monit
 			err = missingWriteBack("run")
 			return client.responseError(&methodUpdateMonitorRun, err)
 		}
-		written108, err := fromWireMonitorRun(wireResponse.Run, false)
+		written112, err := fromWireMonitorRun(wireResponse.Run, false)
 		if err != nil {
 			return client.responseError(&methodUpdateMonitorRun, err)
 		}
-		*run = written108
+		*run = written112
 	}
 	return nil
 }
@@ -3725,11 +3759,11 @@ func (client *Client) UpdateRepairJob(ctx context.Context, job *storagev1.Repair
 			err = missingWriteBack("job")
 			return client.responseError(&methodUpdateRepairJob, err)
 		}
-		written109, err := fromWireRepairJob(wireResponse.Job, false)
+		written113, err := fromWireRepairJob(wireResponse.Job, false)
 		if err != nil {
 			return client.responseError(&methodUpdateRepairJob, err)
 		}
-		*job = written109
+		*job = written113
 	}
 	return nil
 }
@@ -3757,11 +3791,11 @@ func (client *Client) UpdateReviewPublishRecord(ctx context.Context, record *sto
 			err = missingWriteBack("record")
 			return client.responseError(&methodUpdateReviewPublishRecord, err)
 		}
-		written110, err := fromWireReviewPublishRecord(wireResponse.Record, false)
+		written114, err := fromWireReviewPublishRecord(wireResponse.Record, false)
 		if err != nil {
 			return client.responseError(&methodUpdateReviewPublishRecord, err)
 		}
-		*record = written110
+		*record = written114
 	}
 	return nil
 }
@@ -3789,11 +3823,11 @@ func (client *Client) UpdateWorkAction(ctx context.Context, action *storagev1.Wo
 			err = missingWriteBack("action")
 			return client.responseError(&methodUpdateWorkAction, err)
 		}
-		written111, err := fromWireWorkAction(wireResponse.Action, false)
+		written115, err := fromWireWorkAction(wireResponse.Action, false)
 		if err != nil {
 			return client.responseError(&methodUpdateWorkAction, err)
 		}
-		*action = written111
+		*action = written115
 	}
 	return nil
 }
@@ -3821,11 +3855,11 @@ func (client *Client) UpsertMonitorItem(ctx context.Context, item *storagev1.Mon
 			err = missingWriteBack("item")
 			return client.responseError(&methodUpsertMonitorItem, err)
 		}
-		written112, err := fromWireMonitorItem(wireResponse.Item, false)
+		written116, err := fromWireMonitorItem(wireResponse.Item, false)
 		if err != nil {
 			return client.responseError(&methodUpsertMonitorItem, err)
 		}
-		*item = written112
+		*item = written116
 	}
 	return nil
 }
@@ -3853,11 +3887,11 @@ func (client *Client) UpsertRepositoryMonitor(ctx context.Context, monitor *stor
 			err = missingWriteBack("monitor")
 			return client.responseError(&methodUpsertRepositoryMonitor, err)
 		}
-		written113, err := fromWireRepositoryMonitorRecord(wireResponse.Monitor, false)
+		written117, err := fromWireRepositoryMonitorRecord(wireResponse.Monitor, false)
 		if err != nil {
 			return client.responseError(&methodUpsertRepositoryMonitor, err)
 		}
-		*monitor = written113
+		*monitor = written117
 	}
 	return nil
 }
@@ -4177,11 +4211,11 @@ func (client *Client) GetPlan(ctx context.Context, namespace string, taskName st
 	}
 	var r0 *storagev1.PlanState
 	if wireResponse.Plan != nil {
-		var v114 storagev1.PlanState
-		if v114, err = fromWirePlanState(wireResponse.Plan, false); err != nil {
+		var v118 storagev1.PlanState
+		if v118, err = fromWirePlanState(wireResponse.Plan, false); err != nil {
 			return nil, client.responseError(&methodGetPlan, err)
 		}
-		r0 = &v114
+		r0 = &v118
 	}
 	return r0, nil
 }
@@ -4200,11 +4234,11 @@ func (client *Client) GetPromptResultReceipt(ctx context.Context, attemptID stri
 	}
 	var r0 *storagev1.PromptResultReceipt
 	if wireResponse.Receipt != nil {
-		var v115 storagev1.PromptResultReceipt
-		if v115, err = fromWirePromptResultReceipt(wireResponse.Receipt, false); err != nil {
+		var v119 storagev1.PromptResultReceipt
+		if v119, err = fromWirePromptResultReceipt(wireResponse.Receipt, false); err != nil {
 			return nil, client.responseError(&methodGetPromptResultReceipt, err)
 		}
-		r0 = &v115
+		r0 = &v119
 	}
 	return r0, nil
 }
@@ -4343,11 +4377,11 @@ func (client *Client) ActivateSessionTurnProjection(ctx context.Context, request
 	}
 	var r0 *storagev1.OutboxProjection
 	if wireResponse.Projection != nil {
-		var v116 storagev1.OutboxProjection
-		if v116, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
+		var v120 storagev1.OutboxProjection
+		if v120, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
 			return nil, client.responseError(&methodActivateSessionTurnProjection, err)
 		}
-		r0 = &v116
+		r0 = &v120
 	}
 	return r0, nil
 }
@@ -4358,12 +4392,12 @@ func (client *Client) AppendMessages(ctx context.Context, namespace string, name
 	var err error
 	wireRequest.Namespace = namespace
 	wireRequest.Name = name
-	for _, e117 := range messages {
-		w118, err := toWireSessionMessage(e117)
+	for _, e121 := range messages {
+		w122, err := toWireSessionMessage(e121)
 		if err != nil {
 			return err
 		}
-		wireRequest.Messages = append(wireRequest.Messages, w118)
+		wireRequest.Messages = append(wireRequest.Messages, w122)
 	}
 	_ = err
 	if err := client.invoke(ctx, &methodAppendMessages, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
@@ -4382,12 +4416,12 @@ func (client *Client) AppendMessagesWithLock(ctx context.Context, owner storagev
 	if wireRequest.Owner, err = toWireSessionOwnerWrite(owner); err != nil {
 		return err
 	}
-	for _, e119 := range messages {
-		w120, err := toWireSessionMessage(e119)
+	for _, e123 := range messages {
+		w124, err := toWireSessionMessage(e123)
 		if err != nil {
 			return err
 		}
-		wireRequest.Messages = append(wireRequest.Messages, w120)
+		wireRequest.Messages = append(wireRequest.Messages, w124)
 	}
 	_ = err
 	if err := client.invoke(ctx, &methodAppendMessagesWithLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
@@ -4415,11 +4449,11 @@ func (client *Client) CommitSealedSessionTurnFinalization(ctx context.Context, f
 	}
 	var r0 *storagev1.SessionTurn
 	if wireResponse.Turn != nil {
-		var v121 storagev1.SessionTurn
-		if v121, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+		var v125 storagev1.SessionTurn
+		if v125, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
 			return nil, client.responseError(&methodCommitSealedSessionTurnFinalization, err)
 		}
-		r0 = &v121
+		r0 = &v125
 	}
 	return r0, nil
 }
@@ -4476,11 +4510,11 @@ func (client *Client) CreateSessionTurnRecord(ctx context.Context, request stora
 	}
 	var r0 *storagev1.SessionTurn
 	if wireResponse.Turn != nil {
-		var v122 storagev1.SessionTurn
-		if v122, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+		var v126 storagev1.SessionTurn
+		if v126, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
 			return nil, client.responseError(&methodCreateSessionTurnRecord, err)
 		}
-		r0 = &v122
+		r0 = &v126
 	}
 	return r0, nil
 }
@@ -4538,11 +4572,11 @@ func (client *Client) GetSealedNativeSession(ctx context.Context, namespace stri
 	}
 	var r0 *storagev1.SealedNativeSession
 	if wireResponse.Session != nil {
-		var v123 storagev1.SealedNativeSession
-		if v123, err = fromWireSealedNativeSession(wireResponse.Session, false); err != nil {
+		var v127 storagev1.SealedNativeSession
+		if v127, err = fromWireSealedNativeSession(wireResponse.Session, false); err != nil {
 			return nil, client.responseError(&methodGetSealedNativeSession, err)
 		}
-		r0 = &v123
+		r0 = &v127
 	}
 	return r0, nil
 }
@@ -4562,11 +4596,11 @@ func (client *Client) GetSession(ctx context.Context, namespace string, name str
 	}
 	var r0 *storagev1.SessionRecord
 	if wireResponse.Session != nil {
-		var v124 storagev1.SessionRecord
-		if v124, err = fromWireSessionRecord(wireResponse.Session, false); err != nil {
+		var v128 storagev1.SessionRecord
+		if v128, err = fromWireSessionRecord(wireResponse.Session, false); err != nil {
 			return nil, client.responseError(&methodGetSession, err)
 		}
-		r0 = &v124
+		r0 = &v128
 	}
 	return r0, nil
 }
@@ -4610,11 +4644,11 @@ func (client *Client) GetSessionLineage(ctx context.Context, namespace string, s
 	}
 	var r0 *storagev1.SessionLineage
 	if wireResponse.Lineage != nil {
-		var v125 storagev1.SessionLineage
-		if v125, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
+		var v129 storagev1.SessionLineage
+		if v129, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
 			return nil, client.responseError(&methodGetSessionLineage, err)
 		}
-		r0 = &v125
+		r0 = &v129
 	}
 	return r0, nil
 }
@@ -4635,11 +4669,11 @@ func (client *Client) GetSessionTurn(ctx context.Context, turnID string) (*stora
 	}
 	var r0 *storagev1.SessionTurn
 	if wireResponse.Turn != nil {
-		var v126 storagev1.SessionTurn
-		if v126, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+		var v130 storagev1.SessionTurn
+		if v130, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
 			return nil, client.responseError(&methodGetSessionTurn, err)
 		}
-		r0 = &v126
+		r0 = &v130
 	}
 	return r0, nil
 }
@@ -4704,11 +4738,11 @@ func (client *Client) ListSealedNativeSessions(ctx context.Context, cursor strin
 	}
 	var r0 *storagev1.SealedNativeSessionPage
 	if wireResponse.Page != nil {
-		var v127 storagev1.SealedNativeSessionPage
-		if v127, err = fromWireSealedNativeSessionPage(wireResponse.Page, false); err != nil {
+		var v131 storagev1.SealedNativeSessionPage
+		if v131, err = fromWireSealedNativeSessionPage(wireResponse.Page, false); err != nil {
 			return nil, client.responseError(&methodListSealedNativeSessions, err)
 		}
-		r0 = &v127
+		r0 = &v131
 	}
 	return r0, nil
 }
@@ -4729,12 +4763,12 @@ func (client *Client) ListSessions(ctx context.Context, namespace string) ([]sto
 	if len(wireResponse.Sessions) > 0 {
 		r0 = make([]storagev1.SessionMetadata, 0, len(wireResponse.Sessions))
 	}
-	for _, e128 := range wireResponse.Sessions {
-		g129, err := fromWireSessionMetadata(e128, false)
+	for _, e132 := range wireResponse.Sessions {
+		g133, err := fromWireSessionMetadata(e132, false)
 		if err != nil {
 			return nil, client.responseError(&methodListSessions, err)
 		}
-		r0 = append(r0, g129)
+		r0 = append(r0, g133)
 	}
 	return r0, nil
 }
@@ -4764,12 +4798,12 @@ func (client *Client) ListSessionsPage(ctx context.Context, namespace string, af
 	if len(wireResponse.Items) > 0 {
 		r0 = make([]storagev1.SessionMetadata, 0, len(wireResponse.Items))
 	}
-	for _, e130 := range wireResponse.Items {
-		g131, err := fromWireSessionMetadata(e130, false)
+	for _, e134 := range wireResponse.Items {
+		g135, err := fromWireSessionMetadata(e134, false)
 		if err != nil {
 			return nil, false, client.responseError(&methodListSessionsPage, err)
 		}
-		r0 = append(r0, g131)
+		r0 = append(r0, g135)
 	}
 	var r1 bool
 	r1 = wireResponse.More
@@ -4794,12 +4828,12 @@ func (client *Client) LoadTranscript(ctx context.Context, namespace string, name
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.SessionMessage, 0, len(wireResponse.Messages))
 	}
-	for _, e132 := range wireResponse.Messages {
-		g133, err := fromWireSessionMessage(e132, false)
+	for _, e136 := range wireResponse.Messages {
+		g137, err := fromWireSessionMessage(e136, false)
 		if err != nil {
 			return nil, client.responseError(&methodLoadTranscript, err)
 		}
-		r0 = append(r0, g133)
+		r0 = append(r0, g137)
 	}
 	return r0, nil
 }
@@ -4823,12 +4857,12 @@ func (client *Client) LoadTranscriptThrough(ctx context.Context, namespace strin
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.SessionMessage, 0, len(wireResponse.Messages))
 	}
-	for _, e134 := range wireResponse.Messages {
-		g135, err := fromWireSessionMessage(e134, false)
+	for _, e138 := range wireResponse.Messages {
+		g139, err := fromWireSessionMessage(e138, false)
 		if err != nil {
 			return nil, client.responseError(&methodLoadTranscriptThrough, err)
 		}
-		r0 = append(r0, g135)
+		r0 = append(r0, g139)
 	}
 	return r0, nil
 }
@@ -4851,11 +4885,11 @@ func (client *Client) ProjectSessionLineage(ctx context.Context, lineage storage
 	}
 	var r0 *storagev1.SessionLineage
 	if wireResponse.Lineage != nil {
-		var v136 storagev1.SessionLineage
-		if v136, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
+		var v140 storagev1.SessionLineage
+		if v140, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
 			return nil, client.responseError(&methodProjectSessionLineage, err)
 		}
-		r0 = &v136
+		r0 = &v140
 	}
 	return r0, nil
 }
@@ -4904,11 +4938,11 @@ func (client *Client) ReadSessionTurnFinalizationBasis(ctx context.Context, turn
 	}
 	var r0 *storagev1.SessionTurnFinalizationBasis
 	if wireResponse.Basis != nil {
-		var v137 storagev1.SessionTurnFinalizationBasis
-		if v137, err = fromWireSessionTurnFinalizationBasis(wireResponse.Basis, false); err != nil {
+		var v141 storagev1.SessionTurnFinalizationBasis
+		if v141, err = fromWireSessionTurnFinalizationBasis(wireResponse.Basis, false); err != nil {
 			return nil, client.responseError(&methodReadSessionTurnFinalizationBasis, err)
 		}
-		r0 = &v137
+		r0 = &v141
 	}
 	return r0, nil
 }
@@ -5004,12 +5038,12 @@ func (client *Client) SearchTranscript(ctx context.Context, filter storagev1.Tra
 	if len(wireResponse.Results) > 0 {
 		r0 = make([]storagev1.TranscriptSearchResult, 0, len(wireResponse.Results))
 	}
-	for _, e138 := range wireResponse.Results {
-		g139, err := fromWireTranscriptSearchResult(e138, false)
+	for _, e142 := range wireResponse.Results {
+		g143, err := fromWireTranscriptSearchResult(e142, false)
 		if err != nil {
 			return nil, client.responseError(&methodSearchTranscript, err)
 		}
-		r0 = append(r0, g139)
+		r0 = append(r0, g143)
 	}
 	return r0, nil
 }
@@ -5029,11 +5063,11 @@ func (client *Client) StageSealedNativeSessionImport(ctx context.Context, reques
 	}
 	var r0 *storagev1.NativeSessionImportReceipt
 	if wireResponse.Receipt != nil {
-		var v140 storagev1.NativeSessionImportReceipt
-		if v140, err = fromWireNativeSessionImportReceipt(wireResponse.Receipt, false); err != nil {
+		var v144 storagev1.NativeSessionImportReceipt
+		if v144, err = fromWireNativeSessionImportReceipt(wireResponse.Receipt, false); err != nil {
 			return nil, client.responseError(&methodStageSealedNativeSessionImport, err)
 		}
-		r0 = &v140
+		r0 = &v144
 	}
 	return r0, nil
 }
@@ -5109,12 +5143,12 @@ func (client *Client) ListTaskCounterObservations(ctx context.Context, namespace
 	if len(wireResponse.Observations) > 0 {
 		r0 = make([]storagev1.UsageObservation, 0, len(wireResponse.Observations))
 	}
-	for _, e141 := range wireResponse.Observations {
-		g142, err := fromWireUsageObservation(e141, false)
+	for _, e145 := range wireResponse.Observations {
+		g146, err := fromWireUsageObservation(e145, false)
 		if err != nil {
 			return nil, client.responseError(&methodListTaskCounterObservations, err)
 		}
-		r0 = append(r0, g142)
+		r0 = append(r0, g146)
 	}
 	return r0, nil
 }
@@ -5142,12 +5176,12 @@ func (client *Client) ListUsagePullRequestLinks(ctx context.Context, namespace s
 	if len(wireResponse.Links) > 0 {
 		r0 = make([]storagev1.UsagePRLink, 0, len(wireResponse.Links))
 	}
-	for _, e143 := range wireResponse.Links {
-		g144, err := fromWireUsagePRLink(e143, false)
+	for _, e147 := range wireResponse.Links {
+		g148, err := fromWireUsagePRLink(e147, false)
 		if err != nil {
 			return nil, client.responseError(&methodListUsagePullRequestLinks, err)
 		}
-		r0 = append(r0, g144)
+		r0 = append(r0, g148)
 	}
 	return r0, nil
 }
@@ -5158,8 +5192,8 @@ func (client *Client) ListUsageTasksInSessions(ctx context.Context, namespace st
 	var err error
 	wireRequest.Namespace = namespace
 	wireRequest.NamespaceUid = namespaceUID
-	for _, e145 := range sessions {
-		wireRequest.Sessions = append(wireRequest.Sessions, string(e145))
+	for _, e149 := range sessions {
+		wireRequest.Sessions = append(wireRequest.Sessions, string(e149))
 	}
 	if wireRequest.StartedBy, err = timeToWire(startedBy, "ListUsageTasksInSessions.startedBy"); err != nil {
 		return nil, err
@@ -5176,12 +5210,12 @@ func (client *Client) ListUsageTasksInSessions(ctx context.Context, namespace st
 	if len(wireResponse.Tasks) > 0 {
 		r0 = make([]storagev1.UsageTask, 0, len(wireResponse.Tasks))
 	}
-	for _, e146 := range wireResponse.Tasks {
-		g147, err := fromWireUsageTask(e146, false)
+	for _, e150 := range wireResponse.Tasks {
+		g151, err := fromWireUsageTask(e150, false)
 		if err != nil {
 			return nil, client.responseError(&methodListUsageTasksInSessions, err)
 		}
-		r0 = append(r0, g147)
+		r0 = append(r0, g151)
 	}
 	return r0, nil
 }
@@ -5382,12 +5416,12 @@ func (service *artifactsService) ListArtifacts(wireRequest *storagepb.ListArtifa
 		return service.server.providerError(ctx, &methodListArtifacts, err)
 	}
 	wireResponse := &storagepb.ListArtifactsResponse{}
-	for _, e148 := range r0 {
-		w149, err := toWireArtifactMetadata(e148)
+	for _, e152 := range r0 {
+		w153, err := toWireArtifactMetadata(e152)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListArtifacts, err)
 		}
-		wireResponse.Artifacts = append(wireResponse.Artifacts, w149)
+		wireResponse.Artifacts = append(wireResponse.Artifacts, w153)
 	}
 	return service.server.sendList(stream, &methodListArtifacts, wireResponse)
 }
@@ -5505,12 +5539,12 @@ func (service *controlService) ClaimOutboxProjectionRecords(ctx context.Context,
 		return nil, service.server.providerError(ctx, &methodClaimOutboxProjectionRecords, err)
 	}
 	wireResponse := &storagepb.ClaimOutboxProjectionRecordsResponse{}
-	for _, e150 := range r0 {
-		w151, err := toWireOutboxProjection(e150)
+	for _, e154 := range r0 {
+		w155, err := toWireOutboxProjection(e154)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodClaimOutboxProjectionRecords, err)
 		}
-		wireResponse.Projections = append(wireResponse.Projections, w151)
+		wireResponse.Projections = append(wireResponse.Projections, w155)
 	}
 	return wireResponse, nil
 }
@@ -5605,11 +5639,11 @@ func (service *controlService) EnqueueOutboxProjectionRecord(ctx context.Context
 	var err error
 	var a0 *storagev1.OutboxProjection
 	if wireRequest.Projection != nil {
-		var v152 storagev1.OutboxProjection
-		if v152, err = fromWireOutboxProjection(wireRequest.Projection, true); err != nil {
+		var v156 storagev1.OutboxProjection
+		if v156, err = fromWireOutboxProjection(wireRequest.Projection, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v152
+		a0 = &v156
 	}
 	var a1 storagev1.ControllerEpochFence
 	if a1, err = fromWireControllerEpochFence(wireRequest.Fence, true); err != nil {
@@ -5791,12 +5825,12 @@ func (service *controlService) ListSessionCleanupIntents(wireRequest *storagepb.
 		return service.server.providerError(ctx, &methodListSessionCleanupIntents, err)
 	}
 	wireResponse := &storagepb.ListSessionCleanupIntentsResponse{}
-	for _, e153 := range r0 {
-		w154, err := toWireSessionCleanupIntent(e153)
+	for _, e157 := range r0 {
+		w158, err := toWireSessionCleanupIntent(e157)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListSessionCleanupIntents, err)
 		}
-		wireResponse.Intents = append(wireResponse.Intents, w154)
+		wireResponse.Intents = append(wireResponse.Intents, w158)
 	}
 	return service.server.sendList(stream, &methodListSessionCleanupIntents, wireResponse)
 }
@@ -5817,12 +5851,12 @@ func (service *controlService) ListSessionCleanupTurns(wireRequest *storagepb.Li
 		return service.server.providerError(ctx, &methodListSessionCleanupTurns, err)
 	}
 	wireResponse := &storagepb.ListSessionCleanupTurnsResponse{}
-	for _, e155 := range r0 {
-		w156, err := toWireSessionTurn(e155)
+	for _, e159 := range r0 {
+		w160, err := toWireSessionTurn(e159)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListSessionCleanupTurns, err)
 		}
-		wireResponse.Turns = append(wireResponse.Turns, w156)
+		wireResponse.Turns = append(wireResponse.Turns, w160)
 	}
 	return service.server.sendList(stream, &methodListSessionCleanupTurns, wireResponse)
 }
@@ -6019,11 +6053,11 @@ func (service *eventsService) AppendExecutionEvent(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v157 storagev1.ExecutionEvent
-		if v157, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v161 storagev1.ExecutionEvent
+		if v161, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v157
+		a0 = &v161
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEvent, a0); err != nil {
 		return nil, err
@@ -6049,11 +6083,11 @@ func (service *eventsService) AppendExecutionEventIfAbsent(ctx context.Context, 
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v158 storagev1.ExecutionEvent
-		if v158, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v162 storagev1.ExecutionEvent
+		if v162, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v158
+		a0 = &v162
 	}
 	var a1 string
 	a1 = wireRequest.DedupeKey
@@ -6083,21 +6117,21 @@ func (service *eventsService) AppendExecutionEventWithPlanIfAbsent(ctx context.C
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v159 storagev1.ExecutionEvent
-		if v159, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v163 storagev1.ExecutionEvent
+		if v163, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v159
+		a0 = &v163
 	}
 	var a1 string
 	a1 = wireRequest.DedupeKey
 	var a2 *storagev1.PlanState
 	if wireRequest.Plan != nil {
-		var v160 storagev1.PlanState
-		if v160, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
+		var v164 storagev1.PlanState
+		if v164, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a2 = &v160
+		a2 = &v164
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEventWithPlanIfAbsent, a0, a1, a2); err != nil {
 		return nil, err
@@ -6127,12 +6161,12 @@ func (service *eventsService) AppendExecutionEventsIfAbsent(ctx context.Context,
 	if len(wireRequest.Appends) > 0 {
 		a0 = make([]storagev1.ExecutionEventAppend, 0, len(wireRequest.Appends))
 	}
-	for _, e161 := range wireRequest.Appends {
-		g162, err := fromWireExecutionEventAppend(e161, true)
+	for _, e165 := range wireRequest.Appends {
+		g166, err := fromWireExecutionEventAppend(e165, true)
 		if err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = append(a0, g162)
+		a0 = append(a0, g166)
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEventsIfAbsent, a0); err != nil {
 		return nil, err
@@ -6143,12 +6177,12 @@ func (service *eventsService) AppendExecutionEventsIfAbsent(ctx context.Context,
 		return nil, service.server.providerError(ctx, &methodAppendExecutionEventsIfAbsent, err)
 	}
 	wireResponse := &storagepb.AppendExecutionEventsIfAbsentResponse{}
-	for _, e163 := range r0 {
-		w164, err := toWireExecutionEventAppendResult(e163)
+	for _, e167 := range r0 {
+		w168, err := toWireExecutionEventAppendResult(e167)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodAppendExecutionEventsIfAbsent, err)
 		}
-		wireResponse.Results = append(wireResponse.Results, w164)
+		wireResponse.Results = append(wireResponse.Results, w168)
 	}
 	return wireResponse, nil
 }
@@ -6209,8 +6243,8 @@ func (service *eventsService) GetLatestExecutionEventSeqs(ctx context.Context, w
 	if len(wireRequest.StreamIds) > 0 {
 		a2 = make([]string, 0, len(wireRequest.StreamIds))
 	}
-	for _, e165 := range wireRequest.StreamIds {
-		a2 = append(a2, string(e165))
+	for _, e169 := range wireRequest.StreamIds {
+		a2 = append(a2, string(e169))
 	}
 	var r0 map[string]int64
 	r0, err = service.provider.GetLatestExecutionEventSeqs(ctx, a0, a1, a2)
@@ -6238,12 +6272,12 @@ func (service *eventsService) ListExecutionEvents(wireRequest *storagepb.ListExe
 		return service.server.providerError(ctx, &methodListExecutionEvents, err)
 	}
 	wireResponse := &storagepb.ListExecutionEventsResponse{}
-	for _, e166 := range r0 {
-		w167, err := toWireExecutionEvent(e166)
+	for _, e170 := range r0 {
+		w171, err := toWireExecutionEvent(e170)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListExecutionEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w167)
+		wireResponse.Events = append(wireResponse.Events, w171)
 	}
 	return service.server.sendList(stream, &methodListExecutionEvents, wireResponse)
 }
@@ -6265,12 +6299,12 @@ func (service *eventsService) ListSessionExecutionEvents(wireRequest *storagepb.
 		return service.server.providerError(ctx, &methodListSessionExecutionEvents, err)
 	}
 	wireResponse := &storagepb.ListSessionExecutionEventsResponse{}
-	for _, e168 := range r0 {
-		w169, err := toWireSessionExecutionEvent(e168)
+	for _, e172 := range r0 {
+		w173, err := toWireSessionExecutionEvent(e172)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListSessionExecutionEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w169)
+		wireResponse.Events = append(wireResponse.Events, w173)
 	}
 	wireResponse.LatestSeq = r1
 	return service.server.sendList(stream, &methodListSessionExecutionEvents, wireResponse)
@@ -6410,12 +6444,12 @@ func (service *executionSnapshotsService) ListAgentExecutionSnapshotMetadataBefo
 		return service.server.providerError(ctx, &methodListAgentExecutionSnapshotMetadataBefore, err)
 	}
 	wireResponse := &storagepb.ListAgentExecutionSnapshotMetadataBeforeResponse{}
-	for _, e170 := range r0 {
-		w171, err := toWireAgentExecutionSnapshotMetadata(e170)
+	for _, e174 := range r0 {
+		w175, err := toWireAgentExecutionSnapshotMetadata(e174)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListAgentExecutionSnapshotMetadataBefore, err)
 		}
-		wireResponse.Metadata = append(wireResponse.Metadata, w171)
+		wireResponse.Metadata = append(wireResponse.Metadata, w175)
 	}
 	return service.server.sendList(stream, &methodListAgentExecutionSnapshotMetadataBefore, wireResponse)
 }
@@ -6562,11 +6596,11 @@ func (service *gatewayService) CreateGatewayDelivery(ctx context.Context, wireRe
 	var err error
 	var a0 *storagev1.GatewayDelivery
 	if wireRequest.Delivery != nil {
-		var v172 storagev1.GatewayDelivery
-		if v172, err = fromWireGatewayDelivery(wireRequest.Delivery, true); err != nil {
+		var v176 storagev1.GatewayDelivery
+		if v176, err = fromWireGatewayDelivery(wireRequest.Delivery, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v172
+		a0 = &v176
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateGatewayDeliveryRequest.delivery is required")
@@ -6740,8 +6774,8 @@ func (service *gatewayService) FreezeGatewayEventTaskRuntimeAllowedTools(ctx con
 	if len(wireRequest.AllowedTools) > 0 {
 		a3 = make([]string, 0, len(wireRequest.AllowedTools))
 	}
-	for _, e173 := range wireRequest.AllowedTools {
-		a3 = append(a3, string(e173))
+	for _, e177 := range wireRequest.AllowedTools {
+		a3 = append(a3, string(e177))
 	}
 	var a4 time.Time
 	if a4, err = timeFromWire(wireRequest.Now, "FreezeGatewayEventTaskRuntimeAllowedTools.now"); err != nil {
@@ -6817,11 +6851,11 @@ func (service *gatewayService) GetGatewayEventDuplicate(ctx context.Context, wir
 	var err error
 	var a0 *storagev1.GatewayEvent
 	if wireRequest.Candidate != nil {
-		var v174 storagev1.GatewayEvent
-		if v174, err = fromWireGatewayEvent(wireRequest.Candidate, true); err != nil {
+		var v178 storagev1.GatewayEvent
+		if v178, err = fromWireGatewayEvent(wireRequest.Candidate, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v174
+		a0 = &v178
 	}
 	var a1 time.Time
 	if a1, err = timeFromWire(wireRequest.Now, "GetGatewayEventDuplicate.now"); err != nil {
@@ -6970,12 +7004,12 @@ func (service *gatewayService) ListGatewayDeliveries(wireRequest *storagepb.List
 		return service.server.providerError(ctx, &methodListGatewayDeliveries, err)
 	}
 	wireResponse := &storagepb.ListGatewayDeliveriesResponse{}
-	for _, e175 := range r0 {
-		w176, err := toWireGatewayDelivery(e175)
+	for _, e179 := range r0 {
+		w180, err := toWireGatewayDelivery(e179)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListGatewayDeliveries, err)
 		}
-		wireResponse.Deliveries = append(wireResponse.Deliveries, w176)
+		wireResponse.Deliveries = append(wireResponse.Deliveries, w180)
 	}
 	return service.server.sendList(stream, &methodListGatewayDeliveries, wireResponse)
 }
@@ -6996,14 +7030,47 @@ func (service *gatewayService) ListGatewayEvents(wireRequest *storagepb.ListGate
 		return service.server.providerError(ctx, &methodListGatewayEvents, err)
 	}
 	wireResponse := &storagepb.ListGatewayEventsResponse{}
-	for _, e177 := range r0 {
-		w178, err := toWireGatewayEvent(e177)
+	for _, e181 := range r0 {
+		w182, err := toWireGatewayEvent(e181)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListGatewayEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w178)
+		wireResponse.Events = append(wireResponse.Events, w182)
 	}
 	return service.server.sendList(stream, &methodListGatewayEvents, wireResponse)
+}
+
+func (service *gatewayService) ListGatewayEventsForTasks(wireRequest *storagepb.ListGatewayEventsForTasksRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewayEventsForTasksResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 []storagev1.GatewayTaskKey
+	if len(wireRequest.Keys) > 0 {
+		a0 = make([]storagev1.GatewayTaskKey, 0, len(wireRequest.Keys))
+	}
+	for _, e183 := range wireRequest.Keys {
+		g184, err := fromWireGatewayTaskKey(e183, true)
+		if err != nil {
+			return requestStatus(err)
+		}
+		a0 = append(a0, g184)
+	}
+	var r0 []storagev1.GatewayEvent
+	r0, err = service.provider.ListGatewayEventsForTasks(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewayEventsForTasks, err)
+	}
+	wireResponse := &storagepb.ListGatewayEventsForTasksResponse{}
+	for _, e185 := range r0 {
+		w186, err := toWireGatewayEvent(e185)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGatewayEventsForTasks, err)
+		}
+		wireResponse.Events = append(wireResponse.Events, w186)
+	}
+	return service.server.sendList(stream, &methodListGatewayEventsForTasks, wireResponse)
 }
 
 func (service *gatewayService) ListGatewaySessionCleanupCandidates(wireRequest *storagepb.ListGatewaySessionCleanupCandidatesRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewaySessionCleanupCandidatesResponse]) error {
@@ -7044,12 +7111,12 @@ func (service *gatewayService) ListGatewayTaskCleanupReceipts(wireRequest *stora
 		return service.server.providerError(ctx, &methodListGatewayTaskCleanupReceipts, err)
 	}
 	wireResponse := &storagepb.ListGatewayTaskCleanupReceiptsResponse{}
-	for _, e179 := range r0 {
-		w180, err := toWireGatewayTaskCleanupReceipt(e179)
+	for _, e187 := range r0 {
+		w188, err := toWireGatewayTaskCleanupReceipt(e187)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListGatewayTaskCleanupReceipts, err)
 		}
-		wireResponse.Receipts = append(wireResponse.Receipts, w180)
+		wireResponse.Receipts = append(wireResponse.Receipts, w188)
 	}
 	return service.server.sendList(stream, &methodListGatewayTaskCleanupReceipts, wireResponse)
 }
@@ -7379,12 +7446,12 @@ func (service *messagesService) ConsumeMessages(ctx context.Context, wireRequest
 		return nil, service.server.providerError(ctx, &methodConsumeMessages, err)
 	}
 	wireResponse := &storagepb.ConsumeMessagesResponse{}
-	for _, e181 := range r0 {
-		w182, err := toWireMessage(e181)
+	for _, e189 := range r0 {
+		w190, err := toWireMessage(e189)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodConsumeMessages, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w182)
+		wireResponse.Messages = append(wireResponse.Messages, w190)
 	}
 	return wireResponse, nil
 }
@@ -7450,12 +7517,12 @@ func (service *messagesService) ListUnreadMessages(ctx context.Context, wireRequ
 		return nil, service.server.providerError(ctx, &methodListUnreadMessages, err)
 	}
 	wireResponse := &storagepb.ListUnreadMessagesResponse{}
-	for _, e183 := range r0 {
-		w184, err := toWireMessage(e183)
+	for _, e191 := range r0 {
+		w192, err := toWireMessage(e191)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodListUnreadMessages, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w184)
+		wireResponse.Messages = append(wireResponse.Messages, w192)
 	}
 	return wireResponse, nil
 }
@@ -7467,11 +7534,11 @@ func (service *messagesService) SendMessage(ctx context.Context, wireRequest *st
 	var err error
 	var a0 *storagev1.Message
 	if wireRequest.Msg != nil {
-		var v185 storagev1.Message
-		if v185, err = fromWireMessage(wireRequest.Msg, true); err != nil {
+		var v193 storagev1.Message
+		if v193, err = fromWireMessage(wireRequest.Msg, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v185
+		a0 = &v193
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.SendMessageRequest.msg is required")
@@ -7557,11 +7624,11 @@ func (service *monitorsService) CreateActionRecord(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.ActionRecord
 	if wireRequest.Record != nil {
-		var v186 storagev1.ActionRecord
-		if v186, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
+		var v194 storagev1.ActionRecord
+		if v194, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v186
+		a0 = &v194
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateActionRecordRequest.record is required")
@@ -7589,11 +7656,11 @@ func (service *monitorsService) CreateCommandEvent(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.CommandEvent
 	if wireRequest.Event != nil {
-		var v187 storagev1.CommandEvent
-		if v187, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
+		var v195 storagev1.CommandEvent
+		if v195, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v187
+		a0 = &v195
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateCommandEventRequest.event is required")
@@ -7621,11 +7688,11 @@ func (service *monitorsService) CreateGitHubMutationRecord(ctx context.Context, 
 	var err error
 	var a0 *storagev1.GitHubMutationRecord
 	if wireRequest.Record != nil {
-		var v188 storagev1.GitHubMutationRecord
-		if v188, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
+		var v196 storagev1.GitHubMutationRecord
+		if v196, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v188
+		a0 = &v196
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateGitHubMutationRecordRequest.record is required")
@@ -7653,11 +7720,11 @@ func (service *monitorsService) CreateImplementationJob(ctx context.Context, wir
 	var err error
 	var a0 *storagev1.ImplementationJob
 	if wireRequest.Job != nil {
-		var v189 storagev1.ImplementationJob
-		if v189, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
+		var v197 storagev1.ImplementationJob
+		if v197, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v189
+		a0 = &v197
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateImplementationJobRequest.job is required")
@@ -7685,11 +7752,11 @@ func (service *monitorsService) CreateMonitorEvent(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.MonitorEvent
 	if wireRequest.Event != nil {
-		var v190 storagev1.MonitorEvent
-		if v190, err = fromWireMonitorEvent(wireRequest.Event, true); err != nil {
+		var v198 storagev1.MonitorEvent
+		if v198, err = fromWireMonitorEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v190
+		a0 = &v198
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorEventRequest.event is required")
@@ -7717,11 +7784,11 @@ func (service *monitorsService) CreateMonitorRun(ctx context.Context, wireReques
 	var err error
 	var a0 *storagev1.MonitorRun
 	if wireRequest.Run != nil {
-		var v191 storagev1.MonitorRun
-		if v191, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
+		var v199 storagev1.MonitorRun
+		if v199, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v191
+		a0 = &v199
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorRunRequest.run is required")
@@ -7749,11 +7816,11 @@ func (service *monitorsService) CreateRepairJob(ctx context.Context, wireRequest
 	var err error
 	var a0 *storagev1.RepairJob
 	if wireRequest.Job != nil {
-		var v192 storagev1.RepairJob
-		if v192, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
+		var v200 storagev1.RepairJob
+		if v200, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v192
+		a0 = &v200
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateRepairJobRequest.job is required")
@@ -7781,11 +7848,11 @@ func (service *monitorsService) CreateReviewPublishRecord(ctx context.Context, w
 	var err error
 	var a0 *storagev1.ReviewPublishRecord
 	if wireRequest.Record != nil {
-		var v193 storagev1.ReviewPublishRecord
-		if v193, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
+		var v201 storagev1.ReviewPublishRecord
+		if v201, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v193
+		a0 = &v201
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateReviewPublishRecordRequest.record is required")
@@ -7813,11 +7880,11 @@ func (service *monitorsService) CreateReviewRecord(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.ReviewRecord
 	if wireRequest.Record != nil {
-		var v194 storagev1.ReviewRecord
-		if v194, err = fromWireReviewRecord(wireRequest.Record, true); err != nil {
+		var v202 storagev1.ReviewRecord
+		if v202, err = fromWireReviewRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v194
+		a0 = &v202
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateReviewRecordRequest.record is required")
@@ -7845,11 +7912,11 @@ func (service *monitorsService) CreateWorkAction(ctx context.Context, wireReques
 	var err error
 	var a0 *storagev1.WorkAction
 	if wireRequest.Action != nil {
-		var v195 storagev1.WorkAction
-		if v195, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
+		var v203 storagev1.WorkAction
+		if v203, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v195
+		a0 = &v203
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.CreateWorkActionRequest.action is required")
@@ -8164,12 +8231,12 @@ func (service *monitorsService) ListActionRecords(wireRequest *storagepb.ListAct
 		return service.server.providerError(ctx, &methodListActionRecords, err)
 	}
 	wireResponse := &storagepb.ListActionRecordsResponse{}
-	for _, e196 := range r0 {
-		w197, err := toWireActionRecord(e196)
+	for _, e204 := range r0 {
+		w205, err := toWireActionRecord(e204)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListActionRecords, err)
 		}
-		wireResponse.Records = append(wireResponse.Records, w197)
+		wireResponse.Records = append(wireResponse.Records, w205)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListActionRecords, wireResponse)
@@ -8192,12 +8259,12 @@ func (service *monitorsService) ListCommandEvents(wireRequest *storagepb.ListCom
 		return service.server.providerError(ctx, &methodListCommandEvents, err)
 	}
 	wireResponse := &storagepb.ListCommandEventsResponse{}
-	for _, e198 := range r0 {
-		w199, err := toWireCommandEvent(e198)
+	for _, e206 := range r0 {
+		w207, err := toWireCommandEvent(e206)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListCommandEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w199)
+		wireResponse.Events = append(wireResponse.Events, w207)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListCommandEvents, wireResponse)
@@ -8220,12 +8287,12 @@ func (service *monitorsService) ListGitHubMutationRecords(wireRequest *storagepb
 		return service.server.providerError(ctx, &methodListGitHubMutationRecords, err)
 	}
 	wireResponse := &storagepb.ListGitHubMutationRecordsResponse{}
-	for _, e200 := range r0 {
-		w201, err := toWireGitHubMutationRecord(e200)
+	for _, e208 := range r0 {
+		w209, err := toWireGitHubMutationRecord(e208)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListGitHubMutationRecords, err)
 		}
-		wireResponse.Records = append(wireResponse.Records, w201)
+		wireResponse.Records = append(wireResponse.Records, w209)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListGitHubMutationRecords, wireResponse)
@@ -8248,12 +8315,12 @@ func (service *monitorsService) ListImplementationJobs(wireRequest *storagepb.Li
 		return service.server.providerError(ctx, &methodListImplementationJobs, err)
 	}
 	wireResponse := &storagepb.ListImplementationJobsResponse{}
-	for _, e202 := range r0 {
-		w203, err := toWireImplementationJob(e202)
+	for _, e210 := range r0 {
+		w211, err := toWireImplementationJob(e210)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListImplementationJobs, err)
 		}
-		wireResponse.Jobs = append(wireResponse.Jobs, w203)
+		wireResponse.Jobs = append(wireResponse.Jobs, w211)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListImplementationJobs, wireResponse)
@@ -8276,12 +8343,12 @@ func (service *monitorsService) ListMonitorEvents(wireRequest *storagepb.ListMon
 		return service.server.providerError(ctx, &methodListMonitorEvents, err)
 	}
 	wireResponse := &storagepb.ListMonitorEventsResponse{}
-	for _, e204 := range r0 {
-		w205, err := toWireMonitorEvent(e204)
+	for _, e212 := range r0 {
+		w213, err := toWireMonitorEvent(e212)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListMonitorEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w205)
+		wireResponse.Events = append(wireResponse.Events, w213)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListMonitorEvents, wireResponse)
@@ -8304,12 +8371,12 @@ func (service *monitorsService) ListMonitorItems(wireRequest *storagepb.ListMoni
 		return service.server.providerError(ctx, &methodListMonitorItems, err)
 	}
 	wireResponse := &storagepb.ListMonitorItemsResponse{}
-	for _, e206 := range r0 {
-		w207, err := toWireMonitorItem(e206)
+	for _, e214 := range r0 {
+		w215, err := toWireMonitorItem(e214)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListMonitorItems, err)
 		}
-		wireResponse.Items = append(wireResponse.Items, w207)
+		wireResponse.Items = append(wireResponse.Items, w215)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListMonitorItems, wireResponse)
@@ -8332,12 +8399,12 @@ func (service *monitorsService) ListMonitorRuns(wireRequest *storagepb.ListMonit
 		return service.server.providerError(ctx, &methodListMonitorRuns, err)
 	}
 	wireResponse := &storagepb.ListMonitorRunsResponse{}
-	for _, e208 := range r0 {
-		w209, err := toWireMonitorRun(e208)
+	for _, e216 := range r0 {
+		w217, err := toWireMonitorRun(e216)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListMonitorRuns, err)
 		}
-		wireResponse.Runs = append(wireResponse.Runs, w209)
+		wireResponse.Runs = append(wireResponse.Runs, w217)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListMonitorRuns, wireResponse)
@@ -8360,12 +8427,12 @@ func (service *monitorsService) ListRepairJobs(wireRequest *storagepb.ListRepair
 		return service.server.providerError(ctx, &methodListRepairJobs, err)
 	}
 	wireResponse := &storagepb.ListRepairJobsResponse{}
-	for _, e210 := range r0 {
-		w211, err := toWireRepairJob(e210)
+	for _, e218 := range r0 {
+		w219, err := toWireRepairJob(e218)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListRepairJobs, err)
 		}
-		wireResponse.Jobs = append(wireResponse.Jobs, w211)
+		wireResponse.Jobs = append(wireResponse.Jobs, w219)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListRepairJobs, wireResponse)
@@ -8388,12 +8455,12 @@ func (service *monitorsService) ListReviewPublishRecords(wireRequest *storagepb.
 		return service.server.providerError(ctx, &methodListReviewPublishRecords, err)
 	}
 	wireResponse := &storagepb.ListReviewPublishRecordsResponse{}
-	for _, e212 := range r0 {
-		w213, err := toWireReviewPublishRecord(e212)
+	for _, e220 := range r0 {
+		w221, err := toWireReviewPublishRecord(e220)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListReviewPublishRecords, err)
 		}
-		wireResponse.Records = append(wireResponse.Records, w213)
+		wireResponse.Records = append(wireResponse.Records, w221)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListReviewPublishRecords, wireResponse)
@@ -8416,12 +8483,12 @@ func (service *monitorsService) ListReviewRecords(wireRequest *storagepb.ListRev
 		return service.server.providerError(ctx, &methodListReviewRecords, err)
 	}
 	wireResponse := &storagepb.ListReviewRecordsResponse{}
-	for _, e214 := range r0 {
-		w215, err := toWireReviewRecord(e214)
+	for _, e222 := range r0 {
+		w223, err := toWireReviewRecord(e222)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListReviewRecords, err)
 		}
-		wireResponse.Records = append(wireResponse.Records, w215)
+		wireResponse.Records = append(wireResponse.Records, w223)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListReviewRecords, wireResponse)
@@ -8444,12 +8511,12 @@ func (service *monitorsService) ListWorkActions(wireRequest *storagepb.ListWorkA
 		return service.server.providerError(ctx, &methodListWorkActions, err)
 	}
 	wireResponse := &storagepb.ListWorkActionsResponse{}
-	for _, e216 := range r0 {
-		w217, err := toWireWorkAction(e216)
+	for _, e224 := range r0 {
+		w225, err := toWireWorkAction(e224)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListWorkActions, err)
 		}
-		wireResponse.Actions = append(wireResponse.Actions, w217)
+		wireResponse.Actions = append(wireResponse.Actions, w225)
 	}
 	wireResponse.NextCursor = r1
 	return service.server.sendList(stream, &methodListWorkActions, wireResponse)
@@ -8484,11 +8551,11 @@ func (service *monitorsService) UpdateActionRecord(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.ActionRecord
 	if wireRequest.Record != nil {
-		var v218 storagev1.ActionRecord
-		if v218, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
+		var v226 storagev1.ActionRecord
+		if v226, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v218
+		a0 = &v226
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateActionRecordRequest.record is required")
@@ -8516,11 +8583,11 @@ func (service *monitorsService) UpdateCommandEvent(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.CommandEvent
 	if wireRequest.Event != nil {
-		var v219 storagev1.CommandEvent
-		if v219, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
+		var v227 storagev1.CommandEvent
+		if v227, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v219
+		a0 = &v227
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateCommandEventRequest.event is required")
@@ -8548,11 +8615,11 @@ func (service *monitorsService) UpdateGitHubMutationRecord(ctx context.Context, 
 	var err error
 	var a0 *storagev1.GitHubMutationRecord
 	if wireRequest.Record != nil {
-		var v220 storagev1.GitHubMutationRecord
-		if v220, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
+		var v228 storagev1.GitHubMutationRecord
+		if v228, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v220
+		a0 = &v228
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateGitHubMutationRecordRequest.record is required")
@@ -8580,11 +8647,11 @@ func (service *monitorsService) UpdateImplementationJob(ctx context.Context, wir
 	var err error
 	var a0 *storagev1.ImplementationJob
 	if wireRequest.Job != nil {
-		var v221 storagev1.ImplementationJob
-		if v221, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
+		var v229 storagev1.ImplementationJob
+		if v229, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v221
+		a0 = &v229
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateImplementationJobRequest.job is required")
@@ -8612,11 +8679,11 @@ func (service *monitorsService) UpdateMonitorRun(ctx context.Context, wireReques
 	var err error
 	var a0 *storagev1.MonitorRun
 	if wireRequest.Run != nil {
-		var v222 storagev1.MonitorRun
-		if v222, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
+		var v230 storagev1.MonitorRun
+		if v230, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v222
+		a0 = &v230
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateMonitorRunRequest.run is required")
@@ -8644,11 +8711,11 @@ func (service *monitorsService) UpdateRepairJob(ctx context.Context, wireRequest
 	var err error
 	var a0 *storagev1.RepairJob
 	if wireRequest.Job != nil {
-		var v223 storagev1.RepairJob
-		if v223, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
+		var v231 storagev1.RepairJob
+		if v231, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v223
+		a0 = &v231
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateRepairJobRequest.job is required")
@@ -8676,11 +8743,11 @@ func (service *monitorsService) UpdateReviewPublishRecord(ctx context.Context, w
 	var err error
 	var a0 *storagev1.ReviewPublishRecord
 	if wireRequest.Record != nil {
-		var v224 storagev1.ReviewPublishRecord
-		if v224, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
+		var v232 storagev1.ReviewPublishRecord
+		if v232, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v224
+		a0 = &v232
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateReviewPublishRecordRequest.record is required")
@@ -8708,11 +8775,11 @@ func (service *monitorsService) UpdateWorkAction(ctx context.Context, wireReques
 	var err error
 	var a0 *storagev1.WorkAction
 	if wireRequest.Action != nil {
-		var v225 storagev1.WorkAction
-		if v225, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
+		var v233 storagev1.WorkAction
+		if v233, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v225
+		a0 = &v233
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpdateWorkActionRequest.action is required")
@@ -8740,11 +8807,11 @@ func (service *monitorsService) UpsertMonitorItem(ctx context.Context, wireReque
 	var err error
 	var a0 *storagev1.MonitorItem
 	if wireRequest.Item != nil {
-		var v226 storagev1.MonitorItem
-		if v226, err = fromWireMonitorItem(wireRequest.Item, true); err != nil {
+		var v234 storagev1.MonitorItem
+		if v234, err = fromWireMonitorItem(wireRequest.Item, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v226
+		a0 = &v234
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpsertMonitorItemRequest.item is required")
@@ -8772,11 +8839,11 @@ func (service *monitorsService) UpsertRepositoryMonitor(ctx context.Context, wir
 	var err error
 	var a0 *storagev1.RepositoryMonitorRecord
 	if wireRequest.Monitor != nil {
-		var v227 storagev1.RepositoryMonitorRecord
-		if v227, err = fromWireRepositoryMonitorRecord(wireRequest.Monitor, true); err != nil {
+		var v235 storagev1.RepositoryMonitorRecord
+		if v235, err = fromWireRepositoryMonitorRecord(wireRequest.Monitor, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v227
+		a0 = &v235
 	}
 	if a0 == nil {
 		return nil, validationStatus("the request field orka.storage.v1.UpsertRepositoryMonitorRequest.monitor is required")
@@ -9150,11 +9217,11 @@ func (service *resultsService) SavePlan(ctx context.Context, wireRequest *storag
 	a1 = wireRequest.TaskName
 	var a2 *storagev1.PlanState
 	if wireRequest.Plan != nil {
-		var v228 storagev1.PlanState
-		if v228, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
+		var v236 storagev1.PlanState
+		if v236, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a2 = &v228
+		a2 = &v236
 	}
 	if err := service.server.checkDigest(ctx, &methodSavePlan, a0, a1, a2); err != nil {
 		return nil, err
@@ -9329,12 +9396,12 @@ func (service *sessionsService) AppendMessages(ctx context.Context, wireRequest 
 	if len(wireRequest.Messages) > 0 {
 		a2 = make([]storagev1.SessionMessage, 0, len(wireRequest.Messages))
 	}
-	for _, e229 := range wireRequest.Messages {
-		g230, err := fromWireSessionMessage(e229, true)
+	for _, e237 := range wireRequest.Messages {
+		g238, err := fromWireSessionMessage(e237, true)
 		if err != nil {
 			return nil, requestStatus(err)
 		}
-		a2 = append(a2, g230)
+		a2 = append(a2, g238)
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendMessages, a0, a1, a2); err != nil {
 		return nil, err
@@ -9360,12 +9427,12 @@ func (service *sessionsService) AppendMessagesWithLock(ctx context.Context, wire
 	if len(wireRequest.Messages) > 0 {
 		a1 = make([]storagev1.SessionMessage, 0, len(wireRequest.Messages))
 	}
-	for _, e231 := range wireRequest.Messages {
-		g232, err := fromWireSessionMessage(e231, true)
+	for _, e239 := range wireRequest.Messages {
+		g240, err := fromWireSessionMessage(e239, true)
 		if err != nil {
 			return nil, requestStatus(err)
 		}
-		a1 = append(a1, g232)
+		a1 = append(a1, g240)
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendMessagesWithLock, a0, a1); err != nil {
 		return nil, err
@@ -9436,11 +9503,11 @@ func (service *sessionsService) CreateSession(ctx context.Context, wireRequest *
 	var err error
 	var a0 *storagev1.SessionRecord
 	if wireRequest.Session != nil {
-		var v233 storagev1.SessionRecord
-		if v233, err = fromWireSessionRecord(wireRequest.Session, true); err != nil {
+		var v241 storagev1.SessionRecord
+		if v241, err = fromWireSessionRecord(wireRequest.Session, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v233
+		a0 = &v241
 	}
 	if err := service.server.checkDigest(ctx, &methodCreateSession, a0); err != nil {
 		return nil, err
@@ -9729,12 +9796,12 @@ func (service *sessionsService) ListSessions(wireRequest *storagepb.ListSessions
 		return service.server.providerError(ctx, &methodListSessions, err)
 	}
 	wireResponse := &storagepb.ListSessionsResponse{}
-	for _, e234 := range r0 {
-		w235, err := toWireSessionMetadata(e234)
+	for _, e242 := range r0 {
+		w243, err := toWireSessionMetadata(e242)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListSessions, err)
 		}
-		wireResponse.Sessions = append(wireResponse.Sessions, w235)
+		wireResponse.Sessions = append(wireResponse.Sessions, w243)
 	}
 	return service.server.sendList(stream, &methodListSessions, wireResponse)
 }
@@ -9748,11 +9815,11 @@ func (service *sessionsService) ListSessionsPage(ctx context.Context, wireReques
 	a0 = wireRequest.Namespace
 	var a1 *storagev1.SessionPageCursor
 	if wireRequest.After != nil {
-		var v236 storagev1.SessionPageCursor
-		if v236, err = fromWireSessionPageCursor(wireRequest.After, true); err != nil {
+		var v244 storagev1.SessionPageCursor
+		if v244, err = fromWireSessionPageCursor(wireRequest.After, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a1 = &v236
+		a1 = &v244
 	}
 	var a2 int
 	if a2, err = intFromWire(wireRequest.Limit, "ListSessionsPage.limit"); err != nil {
@@ -9767,12 +9834,12 @@ func (service *sessionsService) ListSessionsPage(ctx context.Context, wireReques
 		return nil, service.server.providerError(ctx, &methodListSessionsPage, err)
 	}
 	wireResponse := &storagepb.ListSessionsPageResponse{}
-	for _, e237 := range r0 {
-		w238, err := toWireSessionMetadata(e237)
+	for _, e245 := range r0 {
+		w246, err := toWireSessionMetadata(e245)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodListSessionsPage, err)
 		}
-		wireResponse.Items = append(wireResponse.Items, w238)
+		wireResponse.Items = append(wireResponse.Items, w246)
 	}
 	wireResponse.More = r1
 	return wireResponse, nil
@@ -9798,12 +9865,12 @@ func (service *sessionsService) LoadTranscript(wireRequest *storagepb.LoadTransc
 		return service.server.providerError(ctx, &methodLoadTranscript, err)
 	}
 	wireResponse := &storagepb.LoadTranscriptResponse{}
-	for _, e239 := range r0 {
-		w240, err := toWireSessionMessage(e239)
+	for _, e247 := range r0 {
+		w248, err := toWireSessionMessage(e247)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodLoadTranscript, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w240)
+		wireResponse.Messages = append(wireResponse.Messages, w248)
 	}
 	return service.server.sendList(stream, &methodLoadTranscript, wireResponse)
 }
@@ -9830,12 +9897,12 @@ func (service *sessionsService) LoadTranscriptThrough(wireRequest *storagepb.Loa
 		return service.server.providerError(ctx, &methodLoadTranscriptThrough, err)
 	}
 	wireResponse := &storagepb.LoadTranscriptThroughResponse{}
-	for _, e241 := range r0 {
-		w242, err := toWireSessionMessage(e241)
+	for _, e249 := range r0 {
+		w250, err := toWireSessionMessage(e249)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodLoadTranscriptThrough, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w242)
+		wireResponse.Messages = append(wireResponse.Messages, w250)
 	}
 	return service.server.sendList(stream, &methodLoadTranscriptThrough, wireResponse)
 }
@@ -10033,12 +10100,12 @@ func (service *sessionsService) SearchTranscript(ctx context.Context, wireReques
 		return nil, service.server.providerError(ctx, &methodSearchTranscript, err)
 	}
 	wireResponse := &storagepb.SearchTranscriptResponse{}
-	for _, e243 := range r0 {
-		w244, err := toWireTranscriptSearchResult(e243)
+	for _, e251 := range r0 {
+		w252, err := toWireTranscriptSearchResult(e251)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodSearchTranscript, err)
 		}
-		wireResponse.Results = append(wireResponse.Results, w244)
+		wireResponse.Results = append(wireResponse.Results, w252)
 	}
 	return wireResponse, nil
 }
@@ -10176,12 +10243,12 @@ func (service *usageService) ListTaskCounterObservations(wireRequest *storagepb.
 		return service.server.providerError(ctx, &methodListTaskCounterObservations, err)
 	}
 	wireResponse := &storagepb.ListTaskCounterObservationsResponse{}
-	for _, e245 := range r0 {
-		w246, err := toWireUsageObservation(e245)
+	for _, e253 := range r0 {
+		w254, err := toWireUsageObservation(e253)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListTaskCounterObservations, err)
 		}
-		wireResponse.Observations = append(wireResponse.Observations, w246)
+		wireResponse.Observations = append(wireResponse.Observations, w254)
 	}
 	return service.server.sendList(stream, &methodListTaskCounterObservations, wireResponse)
 }
@@ -10209,12 +10276,12 @@ func (service *usageService) ListUsagePullRequestLinks(ctx context.Context, wire
 		return nil, service.server.providerError(ctx, &methodListUsagePullRequestLinks, err)
 	}
 	wireResponse := &storagepb.ListUsagePullRequestLinksResponse{}
-	for _, e247 := range r0 {
-		w248, err := toWireUsagePRLink(e247)
+	for _, e255 := range r0 {
+		w256, err := toWireUsagePRLink(e255)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodListUsagePullRequestLinks, err)
 		}
-		wireResponse.Links = append(wireResponse.Links, w248)
+		wireResponse.Links = append(wireResponse.Links, w256)
 	}
 	return wireResponse, nil
 }
@@ -10233,8 +10300,8 @@ func (service *usageService) ListUsageTasksInSessions(wireRequest *storagepb.Lis
 	if len(wireRequest.Sessions) > 0 {
 		a2 = make([]string, 0, len(wireRequest.Sessions))
 	}
-	for _, e249 := range wireRequest.Sessions {
-		a2 = append(a2, string(e249))
+	for _, e257 := range wireRequest.Sessions {
+		a2 = append(a2, string(e257))
 	}
 	var a3 time.Time
 	if a3, err = timeFromWire(wireRequest.StartedBy, "ListUsageTasksInSessions.startedBy"); err != nil {
@@ -10250,12 +10317,12 @@ func (service *usageService) ListUsageTasksInSessions(wireRequest *storagepb.Lis
 		return service.server.providerError(ctx, &methodListUsageTasksInSessions, err)
 	}
 	wireResponse := &storagepb.ListUsageTasksInSessionsResponse{}
-	for _, e250 := range r0 {
-		w251, err := toWireUsageTask(e250)
+	for _, e258 := range r0 {
+		w259, err := toWireUsageTask(e258)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListUsageTasksInSessions, err)
 		}
-		wireResponse.Tasks = append(wireResponse.Tasks, w251)
+		wireResponse.Tasks = append(wireResponse.Tasks, w259)
 	}
 	return service.server.sendList(stream, &methodListUsageTasksInSessions, wireResponse)
 }
