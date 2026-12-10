@@ -70,13 +70,13 @@ func redactSensitiveAssignments(s string) string {
 			break
 		}
 		matchStart := pos + loc[0]
-		valStart := pos + loc[1]
-		head := s[matchStart:valStart]
-		if isArrowFunctionHead(s, matchStart, valStart) {
+		valStart, skip := normalizeArrowAssignment(s, matchStart, pos+loc[1])
+		if skip {
 			out.WriteString(s[pos:valStart])
 			pos = valStart
 			continue
 		}
+		head := s[matchStart:valStart]
 		valLen := scanSensitiveAssignmentValue(s, matchStart, valStart, head, &parity)
 		if valLen == 0 {
 			out.WriteString(s[pos:valStart])
@@ -100,12 +100,12 @@ func HasOpenSensitiveAssignment(s string) bool {
 			return false
 		}
 		matchStart := pos + loc[0]
-		valStart := pos + loc[1]
-		head := s[matchStart:valStart]
-		if isArrowFunctionHead(s, matchStart, valStart) {
+		valStart, skip := normalizeArrowAssignment(s, matchStart, pos+loc[1])
+		if skip {
 			pos = valStart
 			continue
 		}
+		head := s[matchStart:valStart]
 		if hasOpenTemplateOrQuote(s, valStart, head, &parity) {
 			return true
 		}
@@ -120,24 +120,37 @@ func HasOpenSensitiveAssignment(s string) bool {
 }
 
 func isArrowFunctionHead(s string, matchStart, valStart int) bool {
+	_, skip := normalizeArrowAssignment(s, matchStart, valStart)
+	return skip
+}
+
+func normalizeArrowAssignment(s string, matchStart, valStart int) (int, bool) {
 	head := s[matchStart:valStart]
-	beforeArrow, _, ok := strings.Cut(head, "=>")
+	beforeArrow, afterArrow, ok := strings.Cut(head, "=>")
 	if !ok {
-		return false
+		return valStart, false
 	}
 	keyPart := strings.TrimSpace(beforeArrow)
 	if keyPart == "" {
-		return true
+		return valStart, true
 	}
 	for _, quote := range []string{`\"`, `\'`, `"`, `'`} {
 		if len(keyPart) >= 2*len(quote) && strings.HasPrefix(keyPart, quote) && strings.HasSuffix(keyPart, quote) {
-			return false
+			return valStart, false
 		}
 	}
 	if keyPart[0] == ':' && isStandaloneSymbolColon(s, matchStart) {
-		return false
+		return valStart, false
 	}
-	return true
+	hasSpaceBefore := len(beforeArrow) > 0 && (beforeArrow[len(beforeArrow)-1] == ' ' || beforeArrow[len(beforeArrow)-1] == '\t')
+	hasSpaceAfter := len(afterArrow) > 0
+	if hasSpaceBefore && hasSpaceAfter {
+		return valStart, true
+	}
+	if !hasSpaceAfter && valStart < len(s) && !isOpenWordWhitespace(s[valStart]) {
+		return matchStart + len(beforeArrow) + 1, false
+	}
+	return valStart, false
 }
 
 func isStandaloneSymbolColon(s string, colonIdx int) bool {

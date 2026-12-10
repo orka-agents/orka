@@ -876,12 +876,12 @@ func openSensitiveAssignmentTail(prefix string) (string, string, bool) {
 			return "", "", false
 		}
 		matchStart := pos + loc[0]
-		valStart := pos + loc[1]
-		head := prefix[matchStart:valStart]
-		if isArrowFunctionHead(prefix, matchStart, valStart) {
+		valStart, skip := normalizeArrowAssignment(prefix, matchStart, pos+loc[1])
+		if skip {
 			pos = valStart
 			continue
 		}
+		head := prefix[matchStart:valStart]
 		valLen := scanSensitiveAssignmentValue(prefix, matchStart, valStart, head, &parity)
 		if valLen == 0 {
 			pos = valStart
