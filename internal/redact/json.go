@@ -643,17 +643,17 @@ func isCompletedRedactedLeaf(leaf string) bool {
 }
 
 func extendAdjacentShellContinuationAfterRedacted(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, int) {
-	if quote, ok := openAdjacentShellQuoteAtEnd(leaves[idx]); ok {
+	if quote, escape, ok := openAdjacentShellStateAtEnd(leaves[idx]); ok {
 		if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
-			return idx, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote}, stopMask)
+			return idx, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape}, stopMask)
 		}
 		return idx, idx + 1
 	}
 	if runStart < idx {
 		prefix := strings.Join(leaves[runStart:idx+1], "")
-		if quote, ok := openAdjacentShellQuoteAtEnd(prefix); ok {
+		if quote, escape, ok := openAdjacentShellStateAtEnd(prefix); ok {
 			if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, stopMask) {
-				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote}, stopMask)
+				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{quote: quote, escape: escape}, stopMask)
 			}
 		}
 	}
@@ -795,37 +795,51 @@ func extendPrefixHeadValueSpan(leaves []string, idx, end int, prefix string, sto
 			return idx + 1
 		}
 	}
-	if strings.HasSuffix(prefix, ":") && strings.HasPrefix(leaf, "=") && len(strings.TrimLeft(leaf[1:], " \t")) == 0 {
-		nextPrefix := prefix + leaf
-		if nextEnd := extendPrefixHeadValueSpan(leaves, spanEnd, end, nextPrefix, stopMask); nextEnd > spanEnd+1 {
-			return nextEnd
+	if strings.HasSuffix(prefix, ":") && strings.HasPrefix(leaf, "=") {
+		afterEq := leaf[1:]
+		afterEqTrim := strings.TrimLeft(afterEq, " \t")
+		switch afterEqTrim {
+		case "":
+			nextPrefix := prefix + leaf
+			if nextEnd := extendPrefixHeadValueSpan(leaves, spanEnd, end, nextPrefix, stopMask); nextEnd > spanEnd+1 {
+				return nextEnd
+			}
+		case `\`:
+			return extendEscapedQuoteAssignmentSpan(leaves, spanEnd, end, stopMask)
+		default:
+			headPrefix := prefix + leaf[:len(leaf)-len(afterEqTrim)]
+			valOffset := len(leaf) - len(afterEqTrim)
+			return extendValueSpanFromLeaf(leaves, spanEnd, valOffset, headPrefix, end, stopMask)
 		}
 	}
-	if strings.HasSuffix(prefix, ":") && strings.HasPrefix(leaf, "=") && strings.HasSuffix(leaf, `\`) {
-		trimmed := strings.TrimSuffix(leaf, `\`)
-		if len(strings.TrimLeft(trimmed[1:], " \t")) == 0 {
-			return extendEscapedQuoteAssignmentSpan(leaves, spanEnd, end, stopMask)
-		}
+	return extendValueSpanFromLeaf(leaves, spanEnd, len(leaf)-len(trimmedLeaf), prefix, end, stopMask)
+}
+
+func extendValueSpanFromLeaf(leaves []string, valIdx, valOffset int, prefix string, end int, stopMask map[int]bool) int {
+	leaf := leaves[valIdx]
+	trimmedLeaf := leaf[valOffset:]
+	if trimmedLeaf == "" {
+		return valIdx + 1
 	}
 	first := trimmedLeaf[0]
 	if first == '"' || first == '\'' || first == '`' {
 		if first == '`' {
-			if backtickEnd, ok := extendOpenBacktickTemplateSpanFromPrefix(leaves, prefix, spanEnd-1, end, stopMask); ok {
+			if backtickEnd, ok := extendOpenBacktickTemplateSpanFromLeaf(leaves, prefix, valIdx, valOffset, end, stopMask); ok {
 				return backtickEnd
 			}
 		}
-		return extendQuotedHeadValueSpan(leaves, spanEnd, end, prefix, stopMask)
+		return extendQuotedHeadValueSpan(leaves, valIdx, valOffset, end, prefix, stopMask)
 	}
 	if trimmedLeaf == `\` {
-		return extendEscapedQuoteAssignmentSpan(leaves, spanEnd, end, stopMask)
+		return extendEscapedQuoteAssignmentSpan(leaves, valIdx, end, stopMask)
 	}
 	if first == '\\' && len(trimmedLeaf) > 1 && (trimmedLeaf[1] == '"' || trimmedLeaf[1] == '\'') {
-		return extendEscapedQuoteAssignmentSpanFromLeaf(leaves, spanEnd, len(leaf)-len(trimmedLeaf), end, stopMask)
+		return extendEscapedQuoteAssignmentSpanFromLeaf(leaves, valIdx, valOffset, end, stopMask)
 	}
-	return extendUnquotedAssignmentSpanFromLeaf(leaves, spanEnd, len(leaf)-len(trimmedLeaf), isShellAssignmentHeadAtEnd(prefix), end, stopMask)
+	return extendUnquotedAssignmentSpanFromLeaf(leaves, valIdx, valOffset, isShellAssignmentHeadAtEnd(prefix), end, stopMask)
 }
 
-func extendQuotedHeadValueSpan(leaves []string, firstValIdx, end int, prefix string, stopMask map[int]bool) int {
+func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int, prefix string, stopMask map[int]bool) int {
 	shellCtx := isShellAssignmentHeadAtEnd(prefix)
 	spanEnd := firstValIdx
 	state := openWordScanState{}
@@ -838,7 +852,11 @@ func extendQuotedHeadValueSpan(leaves []string, firstValIdx, end int, prefix str
 		}
 		if !started {
 			started = true
-			leaf = strings.TrimLeft(leaf, " \t")
+			if valOffset > 0 {
+				leaf = leaf[valOffset:]
+			} else {
+				leaf = strings.TrimLeft(leaf, " \t")
+			}
 			include, nextState, done := advanceOpenWordLeaf(leaf, state)
 			if include {
 				spanEnd++
@@ -1010,6 +1028,49 @@ func extendOpenBacktickTemplateSpan(leaves []string, runStart, idx, end int, sto
 	return extendOpenBacktickTemplateSpanFromPrefix(leaves, prefix, idx, end, stopMask)
 }
 
+func extendOpenBacktickTemplateSpanFromLeaf(leaves []string, prefix string, valIdx, valOffset, end int, stopMask map[int]bool) (int, bool) {
+	if !hasSensitiveAssignmentHeadAtEnd(prefix) {
+		return 0, false
+	}
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(prefix, -1)
+	last := locs[len(locs)-1]
+	head := prefix[last[0]:last[1]]
+	goRaw := isGoRawBacktickHead(head)
+	shellCtx := isShellAssignmentHead(head)
+	var scanner backtickTemplateScanner
+	scanner.init(goRaw)
+	spanEnd := valIdx
+	for spanEnd < end && !stopMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		if leaf == "" {
+			spanEnd++
+			continue
+		}
+		feedLeaf := leaf
+		leadTrim := 0
+		if spanEnd == valIdx && valOffset > 0 {
+			leadTrim = valOffset
+			feedLeaf = leaf[valOffset:]
+		} else if !scanner.started {
+			trimmed := strings.TrimLeft(leaf, " \t")
+			if trimmed == "" {
+				spanEnd++
+				continue
+			}
+			leadTrim = len(leaf) - len(trimmed)
+			feedLeaf = trimmed
+		}
+		endInLeaf, closed := scanner.feed(feedLeaf)
+		endInLeaf += leadTrim
+		spanEnd++
+		if !closed {
+			continue
+		}
+		return extendAfterClosedBacktickLeaf(leaves, spanEnd, endInLeaf, end, shellCtx, stopMask), true
+	}
+	return spanEnd, true
+}
+
 func extendOpenBacktickTemplateSpanFromPrefix(leaves []string, prefix string, idx, end int, stopMask map[int]bool) (int, bool) {
 	var head, rest string
 	if h, r, ok := openSensitiveAssignmentTail(prefix); ok && r != "" && r[0] == '`' {
@@ -1160,8 +1221,8 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	openURL := hasSplitTailURL(leaves[idx], redactedLeaves[idx])
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
 	if !openHeader && !openURL && !openWord {
-		if quote, ok := openAdjacentShellQuoteAtEnd(leaves[idx]); ok {
-			state := openWordScanState{quote: quote}
+		if quote, escape, ok := openAdjacentShellStateAtEnd(leaves[idx]); ok {
+			state := openWordScanState{quote: quote, escape: escape}
 			if quote == 0 {
 				if !hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
 					return idx + 1
@@ -1228,27 +1289,31 @@ func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMas
 	return spanEnd, true
 }
 
-func openAdjacentShellQuoteAtEnd(leaf string) (byte, bool) {
+func openAdjacentShellStateAtEnd(leaf string) (byte, int, bool) {
 	head, rest, ok := openSensitiveAssignmentTail(leaf)
 	if ok && rest != "" && isShellAssignmentHead(head) {
 		first := rest[0]
 		if first == '"' || first == '\'' || first == '`' {
-			return 0, true
+			return 0, openWordEscapeNone, true
 		}
-		return 0, false
+		return 0, openWordEscapeNone, false
 	}
-	if len(leaf) < 2 {
-		return 0, false
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(leaf, -1)
+	if len(locs) == 0 {
+		return 0, openWordEscapeNone, false
 	}
-	last := leaf[len(leaf)-1]
-	if last != '"' && last != '\'' && last != '`' {
-		return 0, false
+	last := locs[len(locs)-1]
+	headStart, valStart := last[0], last[1]
+	head = leaf[headStart:valStart]
+	if !isShellAssignmentHead(head) || valStart >= len(leaf) {
+		return 0, openWordEscapeNone, false
 	}
-	head, rest, ok = openSensitiveAssignmentTail(leaf[:len(leaf)-1])
-	if !ok || rest == "" || !isShellAssignmentHead(head) {
-		return 0, false
+	rest = leaf[valStart:]
+	include, state, done := advanceOpenWordLeaf(rest, openWordScanState{})
+	if done || !include || state.quote == 0 {
+		return 0, openWordEscapeNone, false
 	}
-	return last, true
+	return state.quote, state.escape, true
 }
 
 func hasAdjacentQuotedShellFollowLeaf(leaves []string, idx, end int, stopMask map[int]bool) bool {
