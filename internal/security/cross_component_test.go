@@ -283,6 +283,13 @@ func TestParseFindingsResultNormalizesKnownStructuralNestingDrift(t *testing.T) 
 				`"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files.","reviewedFiles":["a.go"]},"findings":[]}`,
 			wantReviewedFiles: 1,
 		},
+		{
+			name: "stray closing bracket before final outer closing brace on otherwise complete envelope",
+			payload: `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+				`"findings":{"schemaVersion":2,"repository":{"repoURL":"https://github.com/example/project","branch":"main","subPath":"","baseSHA":"","headSHA":""},` +
+				`"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files.","reviewedFiles":["a.go"]},"findings":[]}]}`,
+			wantReviewedFiles: 1,
+		},
 	}
 
 	for _, tc := range tests {

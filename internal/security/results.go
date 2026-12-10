@@ -470,7 +470,7 @@ func repairOuterJSONClosingBrace(data []byte) ([]byte, bool) {
 	inString := false
 	escaped := false
 	stack := make([]byte, 0, 16)
-	for _, ch := range trimmed {
+	for i, ch := range trimmed {
 		if inString {
 			if escaped {
 				escaped = false
@@ -492,6 +492,15 @@ func repairOuterJSONClosingBrace(data []byte) ([]byte, bool) {
 			}
 			stack = stack[:len(stack)-1]
 		case ']':
+			if len(stack) == 1 && stack[0] == '{' && i == len(trimmed)-2 && trimmed[len(trimmed)-1] == '}' {
+				repaired := make([]byte, len(trimmed)-1)
+				copy(repaired, trimmed[:i])
+				repaired[i] = '}'
+				if json.Valid(repaired) {
+					return repaired, true
+				}
+				return nil, false
+			}
 			if len(stack) == 0 || stack[len(stack)-1] != '[' {
 				return nil, false
 			}
