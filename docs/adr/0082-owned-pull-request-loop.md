@@ -12,6 +12,7 @@ Proposed. This record decides #1544 (Orka owns a labelled pull request until it 
 - It needs [ADR 0038](0038-repository-monitor-repair-validation.md) implemented for monitor repairs first (#1167, #1187), and amends it (section 9). On acceptance, 0038's Status records that.
 - It relies on [ADR 0067](0067-code-comment-decisions-storage.md)'s Session and branch-claim decisions unchanged (4.4).
 - It answers the questions that the proposed ADR 0078 leaves to #1546, and uses the token budgets of the proposed ADR 0079 as a hold cause without redefining them. They are proposed in #1532 and #1533, both still open while their design is reworked. If either changes the parts cited here, this record is revisited.
+- [ADR 0083](0083-independent-plan-pieces-as-sub-issues.md), also Proposed, refines this record for independent pieces: a split plan's pieces are filed as sub-issues and implemented once a maintainer approves the split, as 7.2 waits for `implement` on a multi-layer plan. It narrows the Alternatives entry on splitting a big issue into separate issues and changes no rule here.
 
 Line references are to `main` at `75b2574`, except those marked `d3e4e75`, which are to code that landed on `main` later. Paths without a directory are in `internal/controller/`.
 
