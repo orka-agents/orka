@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
@@ -93,9 +94,9 @@ func requireSQLiteBindings(t *testing.T, cfg *Config, path string) {
 			t.Fatalf("binding for %s = %+v, want embedded SQLite at %s", contract, binding, path)
 		}
 	}
-	got, err := cfg.RequireEmbeddedSQLite()
-	if err != nil || got != path {
-		t.Fatalf("RequireEmbeddedSQLite = %q, %v; want %q", got, err, path)
+	plan, err := cfg.Plan()
+	if err != nil || plan.SQLitePath != path || plan.Adapter != nil {
+		t.Fatalf("Plan = %+v, %v; want SQLite at %q", plan, err, path)
 	}
 }
 
@@ -216,14 +217,79 @@ func TestLoadFileWithAdapter(t *testing.T) {
 	if cfg.Bindings[storagev1.StateContract].Source.Adapter == cfg.Bindings[storagev1.ArtifactsContract].Source.Adapter {
 		t.Fatal("bindings share one adapter value; each binding must own its copy")
 	}
-	_, err = cfg.RequireEmbeddedSQLite()
-	configErr := requireConfigError(t, err, ReasonAdapterTransportUnavailable)
-	if configErr.Contract != storagev1.StateContract || configErr.Backend != "postgres" {
-		t.Fatalf("refusal names %s %q, want state.v1 postgres", configErr.Contract, configErr.Backend)
+	plan, err := cfg.Plan()
+	if err != nil || plan.SQLitePath != "" || plan.Adapter == nil || plan.Adapter.Name != "postgres" ||
+		*plan.Adapter.Source.ServiceRef != (ServiceRef{Name: "orka-storage-postgres", Port: 8443}) {
+		t.Fatalf("Plan = %+v, %v; want the postgres adapter", plan, err)
+	}
+	if plan.Adapter.Source == cfg.Bindings[storagev1.StateContract].Source.Adapter {
+		t.Fatal("the plan shares the binding's adapter value; it must own its copy")
 	}
 }
 
-func TestRequireEmbeddedSQLiteRefusesAnAdapterForEitherContract(t *testing.T) {
+func TestPlanRefusesSplitBindings(t *testing.T) {
+	mixed := writeConfig(t, `
+bindings:
+  state: sqlite
+  artifacts: blobs
+adapters:
+  blobs:
+    url: https://blobs.example.com:8443/orka
+    clientAuth:
+      bearerTokenSecretRef: {name: blobs-client, key: token}
+`)
+	cfg, err := loadFlags(t, "--storage-config="+mixed)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	_, err = cfg.Plan()
+	configErr := requireConfigError(t, err, ReasonSplitBindingUnsupported)
+	if configErr.Contract != storagev1.ArtifactsContract || configErr.Backend != "blobs" {
+		t.Fatalf("refusal names %s %q, want artifacts.v1 blobs", configErr.Contract, configErr.Backend)
+	}
+	split := writeConfig(t, `
+bindings:
+  state: rows
+  artifacts: blobs
+adapters:
+  rows:
+    url: https://rows.example.com
+    clientAuth:
+      bearerTokenSecretRef: {name: rows-client, key: token}
+  blobs:
+    url: https://blobs.example.com
+    clientAuth:
+      bearerTokenSecretRef: {name: blobs-client, key: token}
+`)
+	cfg, err = loadFlags(t, "--storage-config="+split)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	_, err = cfg.Plan()
+	_ = requireConfigError(t, err, ReasonSplitBindingUnsupported)
+}
+
+func TestLoadAdapterConnectionFlags(t *testing.T) {
+	cfg, err := loadFlags(t)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AllowPartialWire || cfg.AdapterConnectTimeout != DefaultAdapterConnectTimeout {
+		t.Fatalf("defaults = %v, %s; want strict wire and %s", cfg.AllowPartialWire, cfg.AdapterConnectTimeout, DefaultAdapterConnectTimeout)
+	}
+	digest := cfg.Digest
+	cfg, err = loadFlags(t, "--storage-allow-partial-wire", "--storage-adapter-connect-timeout=5s")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.AllowPartialWire || cfg.AdapterConnectTimeout != 5*time.Second || cfg.Digest != digest {
+		t.Fatalf("flags = %v, %s, digest %s; want partial wire, 5s and digest %s", cfg.AllowPartialWire, cfg.AdapterConnectTimeout, cfg.Digest, digest)
+	}
+	_, err = loadFlags(t, "--storage-adapter-connect-timeout=0s")
+	_ = requireConfigError(t, err, ReasonInvalidConfiguration)
+}
+
+func TestLoadKeepsBindingsToDifferentBackends(t *testing.T) {
 	path := writeConfig(t, `
 bindings:
   state: sqlite
@@ -243,11 +309,6 @@ adapters:
 	}
 	if got := cfg.Bindings[storagev1.ArtifactsContract].Source.Adapter; got == nil || got.URL != "https://blobs.example.com:8443/orka" {
 		t.Fatalf("artifacts adapter = %+v", got)
-	}
-	_, err = cfg.RequireEmbeddedSQLite()
-	configErr := requireConfigError(t, err, ReasonAdapterTransportUnavailable)
-	if configErr.Contract != storagev1.ArtifactsContract || configErr.Backend != "blobs" {
-		t.Fatalf("refusal names %s %q, want artifacts.v1 blobs", configErr.Contract, configErr.Backend)
 	}
 }
 
@@ -290,8 +351,8 @@ func TestLoadRejectsInvalidFiles(t *testing.T) {
 		{name: "url with fragment", content: bound + "    url: https://pg.example.com/#x\n" + auth, want: "adapters[pg].url"},
 		{name: "url with whitespace", content: bound + "    url: \"https://pg.example.com/a b\"\n" + auth, want: "adapters[pg].url"},
 		{name: "url without host", content: bound + "    url: https:///orka\n" + auth, want: "adapters[pg].url"},
-		{name: "missing client auth", content: bound + "    serviceRef: {name: pg, port: 8443}\n", want: "clientAuth.bearerTokenSecretRef: Required value"},
-		{name: "missing token reference", content: bound + "    serviceRef: {name: pg, port: 8443}\n    clientAuth: {}\n", want: "clientAuth.bearerTokenSecretRef: Required value"},
+		{name: "missing client auth", content: bound + "    serviceRef: {name: pg, port: 8443}\n", want: "clientAuth: Required value: exactly one of bearerTokenSecretRef or serviceAccountToken"},
+		{name: "missing token reference", content: bound + "    serviceRef: {name: pg, port: 8443}\n    clientAuth: {}\n", want: "clientAuth: Required value: exactly one of bearerTokenSecretRef or serviceAccountToken"},
 		{name: "token reference without key", content: bound + "    serviceRef: {name: pg, port: 8443}\n    clientAuth: {bearerTokenSecretRef: {name: pg-client}}\n", want: "bearerTokenSecretRef.key: Required value"},
 		{name: "token reference with invalid name", content: bound + "    serviceRef: {name: pg, port: 8443}\n    clientAuth: {bearerTokenSecretRef: {name: PG_client, key: token}}\n", want: "bearerTokenSecretRef.name"},
 		{name: "token reference with invalid key", content: bound + "    serviceRef: {name: pg, port: 8443}\n    clientAuth: {bearerTokenSecretRef: {name: pg-client, key: a/b}}\n", want: "bearerTokenSecretRef.key"},

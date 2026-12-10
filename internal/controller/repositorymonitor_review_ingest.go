@@ -96,6 +96,8 @@ type repositoryMonitorReviewFinding struct {
 	ResolvedHead      string `json:"resolvedHead,omitempty"`
 	OutsideChanges    bool   `json:"outsideChanges,omitempty"`
 	SecuritySensitive bool   `json:"securitySensitive,omitempty"`
+	AlreadyRaised     string `json:"alreadyRaised,omitempty"`
+	AlreadyRaisedURL  string `json:"alreadyRaisedURL,omitempty"`
 }
 
 type repositoryMonitorReviewPreviousFinding struct {
@@ -248,6 +250,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if err != nil {
 		return false, err
 	}
+	repositoryMonitorValidateAlreadyRaisedFindings(review, repositoryMonitorReviewPromptExistingThreadURLs(task.Spec.Prompt))
 	reviewedHead := strings.TrimSpace(review.HeadSHA)
 	ledger := repositoryMonitorMergeFindingLedger(plan, review, reviewedHead, recordID, repositoryMonitorReviewChangedLines(plan, task.Spec.Prompt))
 	findingsJSON, err := repositoryMonitorReviewFindingsJSON(ledger)

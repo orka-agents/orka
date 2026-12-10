@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -157,16 +159,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorFixedFindingComments(ctx 
 
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, record *store.ReviewRecord, target repositoryMonitorFindingComment, threads map[int64]repositoryMonitorReviewThread, owner, repository, token, note string) error {
 	mutationID := repositoryMonitorFindingAddressedMutationID(record, target.findingID)
-	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutationID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		mutation = &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10), Status: repositoryMonitorAutomergeStateStarted}
-		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-			return err
-		}
-	case err != nil:
+	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10)})
+	if err != nil {
 		return err
-	case mutation.Status == repositoryMonitorRunPhaseSucceeded:
+	}
+	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		return nil
 	}
 	markErr := func() error {
@@ -328,6 +325,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 	var decoded struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
@@ -335,7 +333,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 		return fmt.Errorf("failed to parse GitHub GraphQL response: %w", err)
 	}
 	if len(decoded.Errors) > 0 {
-		return fmt.Errorf("GitHub GraphQL error: %s", decoded.Errors[0].Message)
+		return &repositoryMonitorGraphQLError{Type: decoded.Errors[0].Type, Message: decoded.Errors[0].Message}
 	}
 	return json.Unmarshal(decoded.Data, out)
 }
@@ -422,7 +420,463 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorFindingThreadMarking
 	return nil
 }
 
+const (
+	repositoryMonitorSkipReasonPublishedOnGitHub = "already_published_on_github"
+	repositoryMonitorGraphQLIDsVariable          = "ids"
+)
+
+var repositoryMonitorReviewVerdictLineRegex = regexp.MustCompile(`(?m)^\*\*Verdict:\*\*\s*([a-z_]+)\b`)
+
+func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestReviewResponse) bool {
+	if review.User == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(review.User.Type), "Bot")
+}
+
+func repositoryMonitorReviewSubmitted(review repositoryMonitorPullRequestReviewResponse) bool {
+	switch strings.ToUpper(strings.TrimSpace(review.State)) {
+	case "COMMENTED", "CHANGES_REQUESTED", "APPROVED":
+		return true
+	default:
+		return false
+	}
+}
+
+func repositoryMonitorSameHeadReviewCandidates(reviews []repositoryMonitorPullRequestReviewResponse, markerPrefix string) []repositoryMonitorPullRequestReviewResponse {
+	var candidates []repositoryMonitorPullRequestReviewResponse
+	for _, review := range slices.Backward(reviews) {
+		if !repositoryMonitorReviewAuthoredByBot(review) || !strings.Contains(review.Body, markerPrefix) {
+			continue
+		}
+		if !repositoryMonitorReviewSubmitted(review) {
+			continue
+		}
+		candidates = append(candidates, review)
+	}
+	return candidates
+}
+
+func (r *RepositoryMonitorReconciler) newestRepositoryMonitorOwnReview(ctx context.Context, token string, candidates []repositoryMonitorPullRequestReviewResponse) (*repositoryMonitorPullRequestReviewResponse, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, review := range candidates {
+		id := strings.TrimSpace(review.NodeID)
+		if id == "" {
+			return nil, fmt.Errorf("GitHub review %d has no node ID", review.ID)
+		}
+		ids = append(ids, id)
+	}
+	const query = `query($ids:[ID!]!) { nodes(ids:$ids) { ... on PullRequestReview { id viewerDidAuthor } } }`
+	var response struct {
+		Nodes []*struct {
+			ID              string `json:"id"`
+			ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+		} `json:"nodes"`
+	}
+	if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, map[string]any{repositoryMonitorGraphQLIDsVariable: ids}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Nodes) != len(ids) {
+		return nil, fmt.Errorf("GitHub resolved %d of %d reviews", len(response.Nodes), len(ids))
+	}
+	for i, node := range response.Nodes {
+		if node == nil || node.ID != ids[i] {
+			return nil, fmt.Errorf("GitHub did not resolve review %d", candidates[i].ID)
+		}
+	}
+	for i, node := range response.Nodes {
+		if node.ViewerDidAuthor {
+			return &candidates[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func repositoryMonitorExtractVerdictFromReviewBody(body string) string {
+	match := repositoryMonitorReviewVerdictLineRegex.FindStringSubmatch(body)
+	if len(match) < 2 {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(match[1])) {
+	case repositoryMonitorReviewVerdictPassed:
+		return repositoryMonitorReviewVerdictPassed
+	case repositoryMonitorReviewVerdictNeedsChanges:
+		return repositoryMonitorReviewVerdictNeedsChanges
+	case repositoryMonitorReviewVerdictNeedsHuman:
+		return repositoryMonitorReviewVerdictNeedsHuman
+	case repositoryMonitorReviewVerdictSecuritySensitive:
+		return repositoryMonitorReviewVerdictSecuritySensitive
+	default:
+		return ""
+	}
+}
+
+func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnGitHub(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	run *store.MonitorRun,
+	owner, repository, token string,
+	pr repositoryMonitorPullRequest,
+	item *store.MonitorItem,
+) (bool, error) {
+	if r.Store == nil || monitor == nil || item == nil || !monitor.Spec.Review.Publish.Enabled {
+		return false, nil
+	}
+	if effectiveRepositoryMonitorPublishSameHeadPolicy(monitor.Spec.Review.Publish) != repositoryMonitorPublishSameHeadPolicySkip {
+		return false, nil
+	}
+	if strings.TrimSpace(pr.HeadSHA) == "" {
+		return false, nil
+	}
+	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		Namespace:   monitor.Namespace,
+		MonitorName: monitor.Name,
+		Kind:        repositoryMonitorPullRequestKind,
+		Number:      pr.Number,
+		HeadSHA:     pr.HeadSHA,
+		Limit:       1,
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(records) > 0 {
+		return false, nil
+	}
+	published, err := r.repositoryMonitorSucceededReviewPublishRecord(ctx, monitor, item, pr.HeadSHA)
+	if err != nil {
+		return false, err
+	}
+	if published != nil {
+		return false, nil
+	}
+
+	reviews, err := r.listRepositoryMonitorPullRequestReviews(ctx, owner, repository, token, pr.Number)
+	if err != nil {
+		log.FromContext(ctx).Info("could not list pull request reviews for same-head check", "pr", pr.Number, "head", pr.HeadSHA, "error", err.Error())
+		return false, nil
+	}
+	markerPrefix := repositoryMonitorReviewMarkerPrefix(monitor, pr.Number, pr.HeadSHA)
+	matched, err := r.newestRepositoryMonitorOwnReview(ctx, token, repositoryMonitorSameHeadReviewCandidates(reviews, markerPrefix))
+	if err != nil {
+		log.FromContext(ctx).Info("could not confirm the author of pull request reviews for same-head check", "pr", pr.Number, "head", pr.HeadSHA, "error", err.Error())
+		return false, nil
+	}
+	if matched == nil {
+		return false, nil
+	}
+
+	verdict := repositoryMonitorExtractVerdictFromReviewBody(matched.Body)
+	if verdict == "" || verdict == repositoryMonitorReviewVerdictPassed {
+		return false, nil
+	}
+
+	now := time.Now()
+	importKey := fmt.Sprintf("%s|%s|%d|%s|%d", monitor.Namespace, monitor.Name, pr.Number, pr.HeadSHA, matched.ID)
+	publishID := "monpub-gh-" + repositoryMonitorShortHash(importKey)
+	reviewRecordID := "rev-gh-" + repositoryMonitorShortHash(importKey)
+	reviewRecord := &store.ReviewRecord{
+		ID:               reviewRecordID,
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		Kind:             repositoryMonitorPullRequestKind,
+		Number:           pr.Number,
+		HeadSHA:          pr.HeadSHA,
+		Verdict:          verdict,
+		Repairable:       false,
+		ValidationImage:  strings.TrimSpace(monitor.Spec.Validation.Image),
+		FindingsJSON:     "[]",
+		Summary:          "Imported from an existing Orka review on GitHub.",
+		GitHubReviewID:   strconv.FormatInt(matched.ID, 10),
+		CreatedAt:        now,
+	}
+	if err := r.Store.CreateReviewRecord(ctx, reviewRecord); err != nil && !store.IsDuplicateCreate(err) {
+		return false, err
+	}
+	pubRecord := &store.ReviewPublishRecord{
+		ID:               publishID,
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		ItemKind:         repositoryMonitorPullRequestKind,
+		ItemNumber:       pr.Number,
+		HeadSHA:          pr.HeadSHA,
+		RunID:            run.ID,
+		ReviewRecordID:   reviewRecordID,
+		Event:            repositoryMonitorPublishEventComment,
+		Phase:            repositoryMonitorPublishPhaseSucceeded,
+		GitHubReviewID:   strconv.FormatInt(matched.ID, 10),
+		GitHubReviewURL:  matched.HTMLURL,
+		BodyDigest:       repositoryMonitorBodyDigest(matched.Body),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := r.Store.CreateReviewPublishRecord(ctx, pubRecord); err != nil && !isPublishRecordUniqueConflict(err) {
+		return false, err
+	}
+
+	item.LastReviewedHeadSHA = pr.HeadSHA
+	item.LastReviewID = reviewRecordID
+	item.LastVerdict = verdict
+	item.LastPublishID = publishID
+	item.LastPublishPhase = repositoryMonitorPublishPhaseSucceeded
+	item.LastPublishURL = matched.HTMLURL
+	item.SkipReason = repositoryMonitorSkipReasonPublishedOnGitHub
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		return false, err
+	}
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_imported_from_github", fmt.Sprintf("Pull request #%d head %s already has this monitor's Orka review (%s); skipping duplicate review task", pr.Number, shortRepositoryMonitorHead(pr.HeadSHA), verdict), map[string]any{
+		"matchedReviewID": strconv.FormatInt(matched.ID, 10),
+		"verdict":         verdict,
+		"publishID":       publishID,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func repositoryMonitorFindingAddressedMutationID(record *store.ReviewRecord, findingID string) string {
 	key := strings.Join([]string{record.MonitorNamespace, record.MonitorName, strconv.FormatInt(record.Number, 10), findingID, record.HeadSHA, "addressed"}, "|")
 	return "ghmut-" + repositoryMonitorShortHash(key)
+}
+
+const (
+	repositoryMonitorFindingDedupeOutcome        = "deduplicated"
+	repositoryMonitorFindingDedupeEventType      = "review_inline_finding_deduplicated"
+	repositoryMonitorFindingDedupeSourceOrka     = "orka"
+	repositoryMonitorFindingDedupeMaxTitleRunes  = 240
+	repositoryMonitorFindingDedupeReasonID       = "orka_finding_id"
+	repositoryMonitorFindingDedupeReasonPosition = "orka_same_title_and_line"
+)
+
+type repositoryMonitorFindingThreadDuplicate struct {
+	FindingID        string
+	File             string
+	Line             int64
+	Priority         string
+	Title            string
+	ExistingThreadID string
+	ExistingSource   string
+	ExistingAuthor   string
+	ExistingLine     int64
+	MatchReason      string
+}
+
+type repositoryMonitorThreadIndexEntry struct {
+	threadID  string
+	author    string
+	findingID string
+	line      int64
+	titleNorm string
+}
+
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*(.+)\*\*`)
+
+func repositoryMonitorNormalizeThreadPath(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.TrimPrefix(path, "./")
+	return strings.TrimPrefix(path, "/")
+}
+
+func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositoryMonitorRawExternalThread) map[string][]repositoryMonitorThreadIndexEntry {
+	byPath := map[string][]repositoryMonitorThreadIndexEntry{}
+	for _, raw := range rawThreads {
+		if raw.IsResolved || raw.IsOutdated || strings.TrimSpace(raw.ID) == "" || len(raw.Comments) == 0 {
+			continue
+		}
+		path := repositoryMonitorNormalizeThreadPath(raw.Path)
+		if path == "" || raw.Line <= 0 {
+			continue
+		}
+		root := raw.Comments[0]
+		body := strings.TrimSpace(root.Body)
+		match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(body)
+		if len(match) < 2 {
+			continue
+		}
+		cleanBody := strings.TrimSpace(repositoryMonitorInlineFindingMarker.ReplaceAllString(body, ""))
+		if strings.HasPrefix(cleanBody, repositoryMonitorAddressedPrefix) {
+			if _, after, ok := strings.Cut(cleanBody, "\n\n"); ok {
+				cleanBody = strings.TrimSpace(after)
+			}
+		}
+		titleNorm := ""
+		firstLine, _, _ := strings.Cut(cleanBody, "\n")
+		if titleMatch := repositoryMonitorDedupeInlineTitle.FindStringSubmatch(strings.TrimSpace(firstLine)); len(titleMatch) >= 2 {
+			titleNorm = repositoryMonitorNormalizedFindingText(boundedString(titleMatch[1], repositoryMonitorFindingDedupeMaxTitleRunes))
+		}
+		byPath[path] = append(byPath[path], repositoryMonitorThreadIndexEntry{
+			threadID:  strings.TrimSpace(raw.ID),
+			author:    strings.TrimSpace(root.Author),
+			findingID: match[1],
+			line:      int64(raw.Line),
+			titleNorm: titleNorm,
+		})
+	}
+	return byPath
+}
+
+func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
+	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
+	for _, cand := range candidates {
+		if finding.ID != "" && finding.ID == cand.findingID && finding.Line == cand.line {
+			return cand, repositoryMonitorFindingDedupeReasonID, true
+		}
+		if titleNorm != "" && titleNorm == cand.titleNorm && finding.Line == cand.line {
+			return cand, repositoryMonitorFindingDedupeReasonPosition, true
+		}
+	}
+	return repositoryMonitorThreadIndexEntry{}, "", false
+}
+
+var repositoryMonitorInlineFindingMarkerParts = regexp.MustCompile(`<!-- orka:repo-monitor-inline review=(\S+) finding=(f-[0-9a-f]+) -->`)
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorStoreBackedInlineThreads(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	item *store.MonitorItem,
+	rawThreads []repositoryMonitorRawExternalThread,
+) ([]repositoryMonitorRawExternalThread, error) {
+	if r.Store == nil || monitor == nil || item == nil {
+		return nil, nil
+	}
+	findingsByReview := map[string]map[string]struct{}{}
+	backed := make([]repositoryMonitorRawExternalThread, 0, len(rawThreads))
+	for _, raw := range rawThreads {
+		if len(raw.Comments) == 0 {
+			continue
+		}
+		match := repositoryMonitorInlineFindingMarkerParts.FindStringSubmatch(raw.Comments[0].Body)
+		if len(match) < 3 {
+			continue
+		}
+		reviewID, findingID := match[1], match[2]
+		findings, seen := findingsByReview[reviewID]
+		if !seen {
+			findings = map[string]struct{}{}
+			record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, reviewID)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, err
+			case record.MonitorName == monitor.Name && record.Number == item.Number:
+				if parsed, parseErr := repositoryMonitorReviewFindingsFromRecord(record); parseErr == nil {
+					for _, finding := range parsed {
+						findings[finding.ID] = struct{}{}
+					}
+				}
+			}
+			findingsByReview[reviewID] = findings
+		}
+		if _, ok := findings[findingID]; ok {
+			backed = append(backed, raw)
+		}
+	}
+	return backed, nil
+}
+
+func repositoryMonitorDeduplicateInlineFindings(
+	findings []repositoryMonitorReviewFinding,
+	rawThreads []repositoryMonitorRawExternalThread,
+) ([]repositoryMonitorReviewFinding, []repositoryMonitorFindingThreadDuplicate) {
+	if len(findings) == 0 || len(rawThreads) == 0 {
+		return findings, nil
+	}
+	index := repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads)
+	if len(index) == 0 {
+		return findings, nil
+	}
+	kept := make([]repositoryMonitorReviewFinding, 0, len(findings))
+	var duplicates []repositoryMonitorFindingThreadDuplicate
+	for _, finding := range findings {
+		path := repositoryMonitorNormalizeThreadPath(finding.File)
+		if path == "" || finding.Line <= 0 {
+			kept = append(kept, finding)
+			continue
+		}
+		if matched, reason, ok := repositoryMonitorMatchFindingAgainstOpenThread(finding, index[path]); ok {
+			duplicates = append(duplicates, repositoryMonitorFindingThreadDuplicate{
+				FindingID:        finding.ID,
+				File:             path,
+				Line:             finding.Line,
+				Priority:         finding.Priority,
+				Title:            finding.Title,
+				ExistingThreadID: matched.threadID,
+				ExistingSource:   repositoryMonitorFindingDedupeSourceOrka,
+				ExistingAuthor:   matched.author,
+				ExistingLine:     matched.line,
+				MatchReason:      reason,
+			})
+			continue
+		}
+		kept = append(kept, finding)
+	}
+	return kept, duplicates
+}
+
+func (r *RepositoryMonitorReconciler) deduplicateRepositoryMonitorInlineFindings(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	item *store.MonitorItem,
+	task *corev1alpha1.Task,
+	record *store.ReviewRecord,
+	owner, repository, token string,
+	candidates []repositoryMonitorReviewFinding,
+) ([]repositoryMonitorReviewFinding, []repositoryMonitorFindingThreadDuplicate) {
+	if len(candidates) == 0 {
+		return candidates, nil
+	}
+	rawThreads, err := r.listRepositoryMonitorExternalReviewThreadsRaw(ctx, owner, repository, token, item.Number)
+	if err != nil {
+		log.FromContext(ctx).Info("could not list existing review threads for inline deduplication", "pr", item.Number, "review", record.ID, "error", err.Error())
+		return candidates, nil
+	}
+	rawThreads, err = r.repositoryMonitorStoreBackedInlineThreads(ctx, monitor, item, rawThreads)
+	if err != nil {
+		log.FromContext(ctx).Info("could not verify existing Orka review threads for inline deduplication", "pr", item.Number, "review", record.ID, "error", err.Error())
+		return candidates, nil
+	}
+	kept, duplicates := repositoryMonitorDeduplicateInlineFindings(candidates, rawThreads)
+	r.recordRepositoryMonitorFindingThreadDuplicates(ctx, monitor, item, task, record, duplicates)
+	return kept, duplicates
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorFindingThreadDuplicates(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	item *store.MonitorItem,
+	task *corev1alpha1.Task,
+	record *store.ReviewRecord,
+	duplicates []repositoryMonitorFindingThreadDuplicate,
+) {
+	if len(duplicates) == 0 {
+		return
+	}
+	logger := log.FromContext(ctx)
+	counts := map[string]int{}
+	for _, dup := range duplicates {
+		counts[repositoryMonitorFindingMetricPriority(dup.Priority)]++
+		if r.Store == nil || monitor == nil || item == nil || record == nil {
+			continue
+		}
+		summary := fmt.Sprintf("Suppressed duplicate inline finding on %s:%d (matched existing %s thread %s)", dup.File, dup.Line, dup.ExistingSource, dup.ExistingThreadID)
+		if err := r.createMonitorEvent(ctx, monitor, repositoryMonitorReviewRunID(task), repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, repositoryMonitorFindingDedupeEventType, summary, map[string]any{
+			eventReviewIDField: record.ID,
+			"findingID":        dup.FindingID,
+			"file":             dup.File,
+			"line":             dup.Line,
+			"priority":         dup.Priority,
+			"existingThreadID": dup.ExistingThreadID,
+			"existingSource":   dup.ExistingSource,
+			"existingAuthor":   dup.ExistingAuthor,
+			"existingLine":     dup.ExistingLine,
+			"matchReason":      dup.MatchReason,
+		}); err != nil {
+			logger.Info("could not record deduplicated finding audit event", "pr", item.Number, "review", record.ID, "finding", dup.FindingID, "error", err.Error())
+		}
+	}
+	for priority, count := range counts {
+		metrics.RecordRepositoryMonitorReviewFindings(priority, repositoryMonitorFindingDedupeOutcome, count)
+	}
 }

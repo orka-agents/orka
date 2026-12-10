@@ -148,6 +148,14 @@ var (
 		[]string{labelReason},
 	)
 
+	StorageAdapterUp = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "orka_storage_adapter_up",
+			Help: "1 while the storage adapter serving a contract answers health checks, 0 otherwise",
+		},
+		[]string{"contract", "backend"},
+	)
+
 	ACPRuntimePoolDesiredReplicas = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "orka_acp_runtime_pool_desired_replicas",
@@ -445,6 +453,7 @@ func init() {
 		ACPWorkspaceRetentionActionsTotal,
 		ACPWorkspaceRuntimePhaseDuration,
 		StorageRecoveryHold,
+		StorageAdapterUp,
 		APIRequestsTotal,
 		APIRequestDuration,
 		SkillsLoaded,

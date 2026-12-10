@@ -166,7 +166,7 @@ event vocabulary and two provider interfaces:
 existing types. The contract and its test suite do not import Orka's internal
 packages.
 
-Contract revision 17 adds verification storage. Its record models live in
+Contract revision 21 adds verification storage. Its record models live in
 `pkg/storage/v1/verification`; internal verification callers retain type aliases,
 so existing JSON fields and frozen input digests do not change. Providers must
 keep these private records separate from public Task artifact retention.
@@ -380,7 +380,37 @@ the observable parts.
   content passes `MaxMessageBatchBytes`, and the limit is reported in
   `ProviderLimits.MaxMessageContentBytes` (see "Messages, counters and chat
   turns").
-  Revision 17 adds the fenced `VerificationStore` family to `state.v1`.
+  Revision 17 bounds outbox claims so a claim always fits one response:
+  `EnqueueOutboxProjectionRecord` refuses a payload over
+  `MaxOutboxPayloadBytes` (4 MiB) with `ErrTooLarge`, and
+  `ClaimOutboxProjectionRecords` leases at most `MaxOutboxClaim` (500)
+  records, refuses a limit outside 0 to 500 with `ErrValidation` (zero
+  selects 500), and stops before the record that would take the claim past
+  `MaxOutboxClaimBytes` (12 MiB, see "P3. Outbox projection delivery").
+  Revision 18 requires accepting a sealed native session whose ciphertext
+  is up to `MaxSealedNativeSessionBytes`: the base64 form of a
+  `MaxNativeSessionBundleBytes` (64 MiB) bundle, the agent runtime's
+  ceiling, plus 2 MiB for the sealed record's other fields (about 87 MiB).
+  Orka never seals a larger one.
+  Revision 19 adds the text rules: a string holding U+0000 is stored and
+  returned unchanged or refused with `ErrValidation`, and case-insensitive
+  matching folds ASCII letters only and treats a query as a literal
+  substring (see "U+0000" and "Text matching" under "Provider obligations").
+  It also makes a nil tool policy passed to
+  `FreezeGatewayEventTaskRuntimeAllowedTools` the same policy as an empty
+  one, which allows no tools.
+  Revision 20 adds `ListGatewayEventsForTasks`, which returns, in one call,
+  the gateway event `GetGatewayEventForTask` returns for each of up to
+  `MaxGatewayTaskKeys` (500) Task keys: one event for each distinct key that
+  has one, in the order of the keys, leaving out keys without one. It refuses
+  more keys, or a key without a namespace, Task name or Task UID, with
+  `ErrValidation` (`ValidateGatewayTaskKeys`), and checks a Task data fence
+  as `GetGatewayEventForTask` does. The API reads the gateway ownership of a
+  page of Tasks with it, for `GET /tasks` and the attention scan, instead of
+  one lookup per Task; when the batch fails, it looks each Task up on its
+  own as before, so a Task whose ownership cannot be read is refused as
+  before.
+  Revision 21 adds the fenced `VerificationStore` family to `state.v1`.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -439,9 +469,36 @@ the observable parts.
   the event (see "Orka policy above the client").
 - **What the wire preserves.** Nil and empty slices and maps are equivalent,
   so a caller must not tell a nil result apart from an empty one. Strings are
-  valid UTF-8. Times are within 0001-01-01 and 9999-12-31 UTC; the zero
-  `time.Time` means "no time", and a `*time.Time` keeps nil apart from a
-  pointer to the zero time.
+  valid UTF-8, and a request's strings contain no U+0000, though a response
+  can carry one a provider stored (see below). Times are within 0001-01-01 and
+  9999-12-31 UTC; the zero `time.Time` means "no time", and a `*time.Time`
+  keeps nil apart from a pointer to the zero time.
+- **U+0000.** The wire client refuses a request whose string holds U+0000
+  with `ErrValidation` before sending it, and the server refuses one it
+  receives, so neither reaches a provider. A provider that cannot store
+  U+0000 returns `ErrValidation` and commits nothing; a provider that stores
+  it returns it unchanged and never truncates. A response carries what the
+  provider stored. The storage client replaces U+0000 with U+FFFD in the free
+  text it stores (see "Orka policy above the client"), for every provider, so
+  only an identifier can still hold it.
+- **Text matching.** Case-insensitive matching folds the ASCII letters A-Z to
+  a-z and nothing else: every other character, including a non-ASCII letter,
+  matches only itself. A query matches as a literal substring; `%` and `_`
+  have no special meaning. This holds for `SearchTranscript`, the `Query` and
+  `Tags` of `ListMemories`, the `Query` of `ListMemoryProposals` and the
+  `ReasonContains` filter of `ListDroppedFindings`. `ListMemories` matches
+  `Query` against the content and each tag, and each of `Tags` against an
+  equal tag, after trimming leading and trailing whitespace from each of
+  `Tags`, dropping blank ones and counting tags equal under the fold once.
+  The `Query` of `ListMemories` and `ListMemoryProposals` is
+  matched without its leading and trailing whitespace. `SearchTranscript`
+  splits its query into terms at whitespace outside quotes; a `'` or `"`
+  starts a new term even without whitespace before it, text up to the
+  matching quote is one term, and an unclosed quote runs to the end. Each
+  term is matched without its leading and trailing whitespace, blank terms
+  are dropped, terms equal under the fold count once, and a message matches
+  when its content holds every term. SQLite folds memory tags the same way when it stores them; tags
+  stored by an earlier release keep the form they were stored in.
 - **Artifacts.** Requests carry an `ArtifactOwner` (namespace, Task name and
   Task UID) so the identity can grow with a Job and cleanup generation without
   another signature change. The Task UID is reserved: Orka passes it where it
@@ -1177,6 +1234,18 @@ around each store step.
 | 3 | K | Apply the projection's terminal phase, execution and delivery status to the Task | None; applying it again writes the same terminal status |
 | 4 | S | `CompleteOutboxProjectionRecord(id, expected version, lease owner, operation ID and digest, new state)` | Operation ID and digest |
 
+A claim is bounded so its leased records always come back in one response. A
+record counts its payload, last error and every identifier, digest and state
+it carries (`OutboxProjectionClaimBytes`) as the claim returns it. Enqueue
+bounds the payload by `MaxOutboxPayloadBytes`, identifiers by
+`MaxControlIdentifierBytes` and completion bounds the last error by
+`MaxControlReasonBytes`, so a record counts at most about 4.03 MiB and always
+fits a claim of its own. A claim stops before the record that would take it
+past `MaxOutboxClaimBytes` and leases nothing beyond it, and it always leases
+at least one due record when one exists. The remaining fields of a record are
+fixed-size, so a full claim of 500 records stays under the wire's 16 MiB
+message limit.
+
 - A lost claim response is retried with the same operation and returns the
   same claim. A claim whose outcome stays unknown only delays its records
   until the lease expires; a new claim before then finds nothing due.
@@ -1542,7 +1611,7 @@ the named step.
   write envelope.
 - **`state.v1` is a relational contract.** Several methods push joins and
   reports into the provider: `LoadUsage` (an as-of multi-CTE report),
-  `SearchTranscript` (case-insensitive substring search with history bounds),
+  `SearchTranscript` (ASCII-folded substring search with history bounds),
   `CountImplementationJobs` with excluded statuses, the gateway
   `MissingDelivery` and `SessionHeadOnly` filters, and `ReasonContains`.
   `state.v1` targets a transactional database with secondary indexes; a
@@ -1636,8 +1705,12 @@ results to response fields by position. A method whose only parameter is the
 record named after its request message, such as `ConsumeMessagesRequest`,
 sends that record as the whole request. A response field marked `write_back`
 carries back the record a pointer parameter of the same name points to, so
-the ID `SendMessage` assigns reaches the caller's `Message` as it does in
-process. Each RPC declares its kind (`READ`, `WRITE` or `ADMIN`), which must
+the ID `SendMessage` assigns reaches the caller's `Message`, the defaults
+`CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, and the
+key `UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do
+in process. The server refuses a request that omits that record with
+`ErrValidation` before it calls the provider. Each RPC declares its kind
+(`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
 class, an upload a write and a download or list stream a read. Generation fails when a method of a Go interface a service names
@@ -1654,8 +1727,19 @@ CI regenerates the code and fails on a difference.
 
 The wire currently serves `Describe` and `HealthCheck`, inter-agent messages,
 plan state, Task results, prompt result receipts, execution events (with their
-deduplicated, grouped and plan-carrying appends), the `Ownership` service and
-the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
+deduplicated, grouped and plan-carrying appends), the `Ownership` service,
+Session cleanup (intents, completions, identities and turn receipts), the
+controller epoch mirror, Task Job authority, Task data fences, the outbox,
+Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
+lineage and turn records), the `Gateway` service (ingress events, deliveries,
+message budgets, retention maintenance, Task cleanup receipts and Session
+cleanup candidates), usage accounting (monitor work, Task rows, counter
+observations, pull request links and observations, the as-of report and
+retention), sealed execution snapshots with their retention view, sealed
+native session records, repository monitors (monitors, runs, items, work
+actions, action, review and review publish records, command events,
+implementation and repair jobs, GitHub mutation records and monitor events)
+and the `artifacts.v1` artifact store. `Ownership` carries operation receipts, the
 controller epoch, the dataset binding and the write watermark, which both
 contract parts require; a server that serves both parts serves one dataset,
 so its state provider answers `Ownership` for both, as it answers `Describe`.
@@ -1677,10 +1761,21 @@ artifact-fence cases run only in process.
   when its provider's `Describe` fails, a call that names one (the
   `UNAVAILABLE`, `UNAUTHENTICATED` or `INCOMPATIBLE` that `Describe` may
   return, or `UNAVAILABLE` for any other error). The server describes the
-  provider again before every read or administrative call that names a
-  dataset, so a provider whose dataset changed before such a call never
-  answers it for the dataset it served before. A switch while the provider
-  runs the call is not detected: its response can carry records from the new
+  provider again before every administrative call that names a dataset and,
+  by default, before every read. An adapter whose dataset can't change while
+  it serves may set `ServerConfig.DescriptionMaxAge`
+  (`adapterkit.Config.DescriptionMaxAge`): a read then reuses the last
+  description while it names the same dataset, didn't fail and is younger
+  than that age. `Refresh`, which `adapterkit` runs on its readiness
+  interval, and every `Describe` renew it. Within that age, a read after the
+  provider's dataset switched can carry records from the new dataset under
+  the dataset it named, so the age is off unless an adapter sets it. A
+  server whose two contract parts share one provider describes it once. From
+  the first description after a provider's dataset changed, the server
+  refuses calls for the dataset it served before. A read is refused
+  (`UNAVAILABLE`) when a description that started after its own failed or
+  found no single dataset, even if a later one recovered. A read the provider is
+  running when the dataset switches can still carry records from the new
   dataset under the dataset the check named. Closing that window is open in
   the provider contract, either by a provider serving one dataset for its
   lifetime or by each read checking the dataset it reads. A write is compared against
@@ -1716,20 +1811,28 @@ artifact-fence cases run only in process.
   digest covers them exactly as the caller wrote them; the client decodes a
   response's dynamic values as `encoding/json` does by default, as an
   in-process provider returns them.
-- **Blob framing.** Task results, prompt result receipts and artifacts move
-  on streaming RPCs. The request or response field marked with the `blob`
-  option crosses in messages of at most 1 MiB: the first message carries every
+- **Blob framing.** Task results, prompt result receipts, artifacts, sealed
+  execution snapshots and sealed native session records, including the one a
+  turn's finalization basis and sealed commit carry, move on streaming RPCs.
+  The request or response field marked with
+  the `blob` option, directly or in a message held through singular fields,
+  crosses in messages of at most 1 MiB: the first message carries every
   other field and the first part of the blob, and each later message only the
-  next part. The headers `orka-storage-blob-size` and
+  next part. The items of a streamed list may each carry one instead (see
+  "Item blobs" below). The headers `orka-storage-blob-size` and
   `orka-storage-blob-sha256` describe the whole blob, so the receiver refuses
   an oversized blob before reading it. The server calls the provider once,
   after the client ends the stream and the reassembled blob matches its size
   and digest; a stream that ends early or fails its digest is refused as
-  `UNAVAILABLE`, one over the server's limit (64 MiB by default, and the
-  provider's `MaxArtifactBytes` for an artifact) as `TOO_LARGE`, and one that
+  `UNAVAILABLE`, one over the server's limit (64 MiB by default, the
+  provider's `MaxArtifactBytes` for an artifact, and
+  `MaxSealedNativeSessionBytes` for a sealed native session's ciphertext,
+  whatever the configured limit) as `TOO_LARGE`, and one that
   breaks the framing as `VALIDATION`, so a refused upload never reaches the
-  provider. The client refuses a blob over its own limit, or an artifact over
-  the provider's described limit, without sending it. A server refuses a blob
+  provider. The client refuses a blob over its own limit, an artifact over
+  the provider's described limit, or a sealed native session over
+  `MaxSealedNativeSessionBytes`, without sending it, and refuses a download
+  over the same limit before reading it. A server refuses a blob
   limit below `MaxResultBytes` with a state provider and below
   `MaxArtifactBytes` with an artifacts provider, the sizes the contract
   requires, and describes the smaller of its limit and each provider's. Given a second
@@ -1738,23 +1841,77 @@ artifact-fence cases run only in process.
   tell empty bytes from absent ones, so decoded bytes are never nil: a
   provider receives an empty result, receipt or artifact as an empty slice,
   as it would in process.
-- **List streaming.** `ListArtifacts` returns a list the contract does not
-  bound in length, so it is a server-streaming read whose response field
-  marked with the `list` option crosses in parts of at most 1 MiB of encoded
-  items (a single larger item travels alone). The header
-  `orka-storage-list-count` declares the number of items in all parts; the
-  first message carries every other response field and the first part, and
-  each later message only the next part, with at least one item. The client
-  joins the parts in order and refuses, as `ErrIncompatible`, a stream that
+- **List streaming.** `ListArtifacts`, `ListExecutionEvents`, the Session
+  cleanup lists, `ListSessions`, `LoadTranscript`, `LoadTranscriptThrough`,
+  `ListAgentExecutionSnapshotMetadataBefore`, `GetSession`,
+  `ListTaskCounterObservations`, `ListGatewayEvents`, `ListGatewayDeliveries`,
+  `ListGatewayEventsForTasks`, `ListGatewayTaskCleanupReceipts` and
+  `ListGatewaySessionCleanupCandidates` return lists the contract does not
+  bound in length (or, for the gateway Task lookups of at most 500 events
+  and the gateway cleanup pages of at most 100 records, in size), `LoadUsage` and
+  `ListUsageTasksInSessions` lists bounded only by a caller's record limit
+  (none for a zero `MaxRecords`) whose records, such as a usage Task's
+  phase history, it does not bound in size, and the repository monitor
+  `List` methods pages it bounds neither in length nor in record size, such
+  as an item's body, so each is a server-streaming
+  read whose field marked with the `list` option crosses in parts of at most
+  1 MiB of encoded items (a single larger item travels alone). The field sits
+  in the response or, like `GetSession`'s Session messages and a gateway
+  cleanup page's candidates, in a message the response holds through singular
+  fields. A response may mark several lists, such as the five of `LoadUsage`'s
+  report,
+  which cross one after another in field order, so a part may end one list
+  and start the next. The header
+  `orka-storage-list-count` declares the number of items of all its lists in
+  all parts; the
+  first message carries every other field, such as a monitor page's next
+  cursor, and the first part, and each later
+  message only the next part, with at least one item, and the singular
+  fields that lead to it. A record whose own field is marked, such as
+  `SessionRecord`, travels whole in a unary message such as `CreateSession`. The client
+  joins the parts of each list in order and refuses, as `ErrIncompatible`, a stream that
   carries more or fewer items than it declared or breaks the framing; a
   stream that ends with an error fails the call. A partial list is never
   returned. A list stream keeps its method's call class.
+- **Item blobs.** The items of a streamed list may each carry a blob: the
+  field marked with the `blob` option in the item, directly or in a message
+  the item holds through singular fields. A record may be larger than one
+  message, so its blob crosses with it in parts of at most 1 MiB, as a blob
+  stream's does. The headers then repeat `orka-storage-blob-size` and
+  `orka-storage-blob-sha256` once for each item of every list, in the order
+  the items cross, describing each item's whole blob; the blob of an item
+  whose list's items carry none, like an absent blob, is empty. Items share
+  a message while their blobs fit in 1 MiB together; every item a message
+  carries holds its whole blob except the message's last, which may hold
+  only the start of its blob, and the messages that follow each carry only
+  that item with the next part of its blob until it is whole. The next item
+  starts a new message. Before it reads any item, the client checks every
+  declared size against the largest limit of the response's item blobs, and
+  it checks each item's declared size against its own limit when it arrives,
+  before the rest of its blob: `MaxSealedNativeSessionBytes` for a sealed
+  native session's ciphertext and its own blob limit otherwise. It refuses
+  one over the limit as `TooLargeError`, and refuses, as `ErrIncompatible`, a
+  blob that fails its digest, an item that carries more than it declared, a
+  part out of turn and a stream that ends inside an item's blob. A stream
+  that fails inside one fails the call with its transport error; a list
+  stream is a read, so neither is an unknown outcome. A list stream whose
+  items carry blobs is a bulk call and travels on the client's bulk
+  connection. The framing does not depend on the record type, so a stream of
+  records that each carry an optional opaque payload, such as an export of a
+  dataset's records, crosses the same way. The sealed listings,
+  `ListSealedAgentExecutionSnapshots` and `ListSealedNativeSessions`, carry
+  their records' ciphertext this way.
 - **Unknown fields.** The server refuses a request with a field it does not
   know anywhere in its message tree, including any message of a stream
   (`UNSUPPORTED_FIELD`), so an older server
   never ignores a newer precondition. The protocol revision starts at 1, is 2
   since the result, receipt and artifact RPCs, 3 since the execution event
-  RPCs and 4 since the `Ownership` RPCs; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 4 since the `Ownership` RPCs, 5 since the first `Control` RPCs and 6
+  since the Session cleanup, Task data fence and outbox RPCs, 7 since
+  the Session RPCs, 8 since the Session turn record RPCs, 9 since the
+  usage RPCs, 10 since the sealed execution snapshot and native session
+  RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
+  RPCs and 13 since `ListGatewayEventsForTasks`; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it
@@ -1801,7 +1958,12 @@ artifact-fence cases run only in process.
   a second status detail. A server over a class's concurrency limit
   answers `OVERLOADED`, which the client returns as `ErrUnavailable`. A failed authentication is `ErrUnauthenticated`, as
   is any call to a server with an `Authenticator` that reached it through a
-  transport that runs no gRPC tap, such as `grpc.Server.ServeHTTP`, and a
+  transport that runs no gRPC tap, such as `grpc.Server.ServeHTTP`. An
+  `Authenticator` that cannot decide, because the service that verifies
+  credentials is unavailable, returns an error that wraps `ErrUnavailable`, and
+  the server refuses the call as `UNAVAILABLE`, which the client returns as
+  `ErrUnavailable`; either refusal comes before the provider runs, so a
+  refused write committed nothing. A
   call the server refuses for its contract headers or an unknown field, or an
   RPC it does not serve, is `ErrIncompatible`. Any other provider error, and a
   provider panic, is reported without its text as `PROVIDER_ERROR` with a
@@ -1818,8 +1980,9 @@ artifact-fence cases run only in process.
   administrative call that may have been sent is `ErrOutcomeUnknown`. On any other connection, a
   write's transport failure is `ErrOutcomeUnknown`. Storage connections disable gRPC's configured retries;
   only its transparent retries of attempts the server never processed remain.
-  The client refuses invalid UTF-8, out-of-range times and requests over the
-  16 MiB message limit before sending anything. The server reports a
+  The client refuses invalid UTF-8, a string holding U+0000, out-of-range
+  times and requests over the 16 MiB message limit before sending anything,
+  and the server refuses a request holding U+0000 that it receives. The server reports a
   response over that limit as `PROVIDER_ERROR`, since gRPC would otherwise
   fail it with a status that reads as a transport failure. The message byte
   budgets and identifier bounds keep a contract-conforming provider's unary
@@ -1831,10 +1994,79 @@ adapter. `adapterkit.Serve` requires TLS 1.3 with a serving certificate and
 key from files, reloaded when they change, and at least one client
 authentication method: bearer tokens from a mounted directory (every file named
 `token*` is accepted, so a token rotates by adding a second key, moving clients
-to it and removing the first), an mTLS client CA bundle with the client URI or
-DNS names it allows, or both, in which case a call must pass both. Every call
+to it and removing the first), Kubernetes ServiceAccount tokens, an mTLS client
+CA bundle with the client URI or DNS names it allows, or a client CA together
+with either kind of token, in which case a call must pass both. The two kinds
+of token both read the `authorization` header, so they cannot be combined. Every call
 verifies the client certificate again against the current CA bundle and clock,
-so removing a CA or a certificate expiring stops a connection already open. It applies
+so removing a CA or a certificate expiring stops a connection already open.
+`Config.Validate` runs the configuration checks `Serve` runs first, without
+reading any file or opening any connection, so an adapter can refuse a bad
+TLS, client authentication or ServiceAccount token setting at startup before
+other work such as migrating its database; `Serve` still fails at startup on a
+credential file that is missing or invalid.
+
+With `ServiceAccountTokens`, an in-cluster adapter needs no shared secret: a
+client presents a projected ServiceAccount token issued for one of the
+adapter's `Audiences`, and the adapter creates a `TokenReview`
+(`authentication.k8s.io/v1`) for it with the in-cluster configuration (the
+`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` address, and the CA
+bundle and token mounted in `/var/run/secrets/kubernetes.io/serviceaccount`,
+reading its own token again for every review so the kubelet's rotation takes
+effect). It accepts the call only when the review authenticates the token,
+reports one of the requested audiences and names a user in
+`AllowedServiceAccounts` (`system:serviceaccount:<namespace>:<name>`);
+anything else is `UNAUTHENTICATED`, without detail. A review that reaches no
+decision (the API server is unreachable, times out after five seconds,
+answers with an error status or an unreadable response) refuses the call as
+`UNAVAILABLE`, before the provider runs. The adapter's ServiceAccount must be
+allowed to create `tokenreviews`, for example by a ClusterRoleBinding to the
+built-in `system:auth-delegator` ClusterRole, or a ClusterRole of its own:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: storage-adapter-token-review
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: storage-adapter-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: storage-adapter-token-review
+subjects:
+  - kind: ServiceAccount
+    name: <adapter-service-account>
+    namespace: <adapter-namespace>
+```
+
+Accepted tokens are cached by their SHA-256, never by value, for `CacheTTL` (60
+seconds by default, at most 10 minutes) or until the token expires, whichever
+is sooner, so a revoked token stays accepted for up to `CacheTTL`. Refusals are
+not cached, concurrent calls with one token share one review, and the cache
+holds at most 1024 tokens. Only a cached token is accepted while the API server
+is unavailable: with a cold cache, such as after a restart or a token rotation,
+every call fails as `UNAVAILABLE` until the API server answers again. The gRPC
+transport's tap accepts a cached token and refuses a missing or malformed one
+without waiting; a token that needs a review is checked in the server's
+interceptors instead, so a review never holds up the other calls on its
+connection. Any `Authenticator` can split its work the same way by also
+implementing `wire.TapAuthenticator`: the tap settles what
+`AuthenticateWithoutWaiting` decides, and the interceptors run `Authenticate`
+for the rest. The metrics count
+reviews (`orka_storage_server_token_reviews_total`), cache hits
+(`orka_storage_server_token_review_cache_hits_total`) and refusals by reason
+(`orka_storage_server_token_refusals_total`: `unauthenticated`, `audience`,
+`subject` or `unavailable`).
+
+`adapterkit.Serve` also applies
 per-class concurrency and duration limits, serves `/healthz`, `/readyz` (the
 providers describe a dataset and pass their health checks) and `/metrics` on a
 separate plain HTTP port that carries no stored data, and on shutdown reports
@@ -1924,6 +2156,16 @@ persist:
   memory from the stored proposal in Orka and applies the redaction rule
   again, so a proposal stored under an older rule cannot become a memory
   unredacted; the provider receives the redacted memory.
+- **U+0000 in free text.** The client replaces U+0000 with U+FFFD in every
+  field above that it redacts or sanitizes, in the content and metadata
+  values of transcript messages (`AppendMessages`, `AppendMessagesWithLock`,
+  `CommitSessionTurn` and a gateway terminal message) and in the content of
+  an inter-agent message (`SendMessage`). A `file_read` of a binary file, for
+  example, can put U+0000 in a transcript; the turn then stores the same text
+  on every provider instead of failing over the wire. Gateway message text
+  already drops control characters. Identifiers and names are left as they
+  are: the wire refuses them with `ErrValidation`. JSON-valued fields need
+  nothing, because JSON escapes U+0000.
 
 Two tests in `internal/storageclient` send secrets through these paths over a
 recording SQLite provider and fail if the provider receives any of them:
@@ -2089,44 +2331,180 @@ application storage opens. Both sources produce the same `Config`:
 ```yaml
 bindings:
   state: postgres
-  artifacts: sqlite
+  artifacts: blobs
 adapters:
   postgres:
-    serviceRef: {name: orka-storage-postgres, port: 8443}   # or url: https://...
+    serviceRef: {name: storage-adapter, port: 8443}
     tls:
-      serverName: orka-storage-postgres.orka-system.svc     # optional
-      caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional
+      serverName: storage-adapter.orka-system.svc     # optional
+      caSecretRef: {name: storage-adapter-ca, key: ca.crt}   # optional
     clientAuth:
-      bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+      serviceAccountToken:
+        audience: orka.ai/storage/postgres                  # optional; this is the default
+        expirationSeconds: 3600                             # optional; this is the default
+        tokenPath: /var/run/secrets/orka.ai/storage/postgres/token
+  blobs:
+    url: https://blobs.example.com:8443
+    clientAuth:
+      bearerTokenSecretRef: {name: blobs-client, key: token}
 ```
+
+The example shows both authentication modes. Loading accepts contracts bound
+to different backends, but startup refuses them with `SplitBindingUnsupported`
+(see "Connecting to an adapter"), so a running installation binds both
+contracts to one backend.
+
+`clientAuth` sets exactly one mode:
+
+- **`serviceAccountToken`** is the recommended mode for an adapter in the
+  cluster. The controller presents a projected token for its own
+  ServiceAccount, which the adapter verifies with a TokenReview, so no static
+  credential exists to leak or rotate. It requires `serviceRef`: a token that
+  proves the controller's cluster identity is never sent to a `url`. The file
+  names the token file in `tokenPath`, a clean absolute path; the Helm chart
+  projects each adapter's token to
+  `/var/run/secrets/orka.ai/storage/<adapter>/token` and writes that path.
+  Because the kubelet replaces the token before it expires, a client reads the
+  file each time it authenticates. `audience` defaults to
+  `orka.ai/storage/<adapter>`; an explicit one has at most 253 characters,
+  starts with a letter or digit and uses only letters, digits and
+  `. _ ~ : / @ + = -`. It must be an audience the adapter accepts and the
+  Kubernetes API server does not, so the adapter cannot replay the token
+  against the API server, and two adapters cannot share one.
+  `expirationSeconds` defaults to 3600 and is bounded the way Kubernetes
+  bounds projected tokens, from 600 to 4294967296. An empty audience or zero
+  lifetime selects the default.
+- **`bearerTokenSecretRef`** names a static token in a Secret. It is the
+  mode for a `url` adapter outside the cluster. With `serviceRef` it is
+  deprecated in favour of `serviceAccountToken` but still accepted, since
+  earlier releases documented it.
 
 Loading rejects more than one YAML document, field names in another case,
 unknown and duplicate fields, a binding that names no adapter,
 an adapter bound to no contract, an adapter named `sqlite`, an adapter with
 both or neither of `serviceRef` and `url`, a URL that is not `https://` or has
-credentials, a query or a fragment, and an adapter without
-`clientAuth.bearerTokenSecretRef`. The file has no namespace fields: Services
-and Secrets resolve in the installation namespace.
+credentials, a query or a fragment, an adapter with both or neither
+authentication mode, a `serviceAccountToken` with a `url`, and a token
+audience, lifetime or path out of bounds. The file has no namespace fields:
+Services and Secrets resolve in the installation namespace.
 
 The configuration digest is `sha256:` followed by the hex SHA-256 of
 `orka.storage.configuration.v1`, a NUL byte and the compact JSON of the
-bindings in contract order. It covers each binding's backend, SQLite path,
-endpoint, TLS settings and Secret references, never Secret values, and does not
-depend on the source: the default flags and a file binding both contracts to
-the same SQLite path have the same digest. Startup logs the source, digest and
-backends.
+bindings in contract order, with the token defaults filled in. It covers each
+binding's backend, SQLite path, endpoint, TLS settings and authentication:
+the Secret references, or the token mode with its audience, lifetime and path.
+It never covers Secret or token values, and does not depend on the source:
+the default flags and a file binding both contracts to the same SQLite path
+have the same digest. Startup logs the source, digest and backends.
 
 `Config.Resolve` reads the referenced Secrets with the manager's direct API
 reader, so it does not wait for the cache. A configuration that uses only
-SQLite reads nothing. A bearer token must have at least 32 bytes of visible
-ASCII, and a CA bundle at least one PEM certificate.
+SQLite reads nothing, and a `serviceAccountToken` adapter reads only its CA
+Secret, if any. A bearer token must have at least 32 bytes of visible ASCII,
+and a CA bundle at least one PEM certificate.
 
-Until the adapter transport exists, the controller serves both contracts only
-from embedded SQLite. After the Secrets resolve, a contract bound to an
-adapter stops startup with `AdapterTransportUnavailable`; nothing falls back to
+After the Secrets resolve, `Config.Plan` picks the one backend that serves
+both contracts: embedded SQLite or one adapter. Contracts bound to different
+backends stop startup with `SplitBindingUnsupported`; nothing falls back to
 SQLite. Every failure carries a stable reason for later status reporting:
 `InvalidConfiguration`, `SecretNotFound`, `SecretKeyMissing`, `InvalidSecret`,
-`SecretUnavailable` or `AdapterTransportUnavailable`.
+`SecretUnavailable`, `SplitBindingUnsupported`, or one of the adapter reasons
+below.
+
+### Connecting to an adapter
+
+`internal/storageclient/remote` connects the controller to an adapter.
+`remote.Open` dials a control connection and a bulk connection with
+`wire.Dial`: TLS 1.3 with the resolved CA bundle (system roots without one) and
+the server name, `<service>.<namespace>.svc` for a `serviceRef` unless
+`tls.serverName` overrides it. Per-call credentials ask their token source for
+the token on every call and require transport security: `remote.StaticToken`
+holds a resolved `bearerTokenSecretRef`, and `remote.FileToken` reads a
+`serviceAccountToken`'s projected `tokenPath`, so the kubelet's rotation takes
+effect without a restart. A token that cannot be read fails the call before
+it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
+`serviceRef`: besides the configuration check, `remote.NewOptions` refuses a
+`url` for it and `Open` refuses any target other than
+`dns:///<service>.<namespace>.svc:<port>`. `Open`
+then calls `DescribeServer` and builds `wire.NewClient` bound to the described
+dataset, the server's protocol revision, the bulk connection and the
+provider's limits. The checks run in this order, each with a stable reason:
+
+| Reason | Condition | Retried |
+| --- | --- | --- |
+| `AdapterUnavailable` | No answer to `Describe` before `--storage-adapter-connect-timeout` (default two minutes) | With backoff until the timeout; each retry also resets gRPC's reconnect backoff |
+| `AdapterTLSFailed` | The handshake failed on certificate verification, a TLS alert or a non-TLS peer | No |
+| `AdapterAuthRefused` | `Describe` returned `ErrUnauthenticated` | No |
+| `AdapterIncompatible` | `Describe` returned `ErrIncompatible`; another `ContractVersion`; a `ContractRevision` below this client's; a protocol revision below `wire.ProtocolRevision` (on a partial wire, one that does not serve every required family); `DatasetIncompatible`; no dataset ID; or no declared families | No |
+| `AdapterContractMissing` | `Describe.Contracts` lacks a contract part bound to the adapter | No |
+| `AdapterWireIncomplete` | The adapter does not declare a required family; or, with the partial wire off, the wire does not carry a family or the adapter does not declare one | No |
+
+The connection serves both contracts through one `wire.Provider`, which the
+storage client takes as `State`, `Artifacts` and `Embedded`, so the same-store
+check of `storageclient.New` holds. `Provider` embeds the `*wire.Client`, so
+every method with an RPC is the client's own method; wiregen writes
+`zz_generated.provider.go` with a stub for every contract method without one,
+returning `wire.UnservedFamilyError` (which matches `ErrIncompatible`, so callers
+treat it as permanent, never as a temporary `ErrUnavailable` they would requeue
+forever) and the tables behind `wire.UnservedFamilies(serverRevision)`. Wiring a
+family removes its stubs on the next generation. A client bound to an older
+server refuses a method newer than the server's revision with the same error.
+
+`Describe` also lists the families the adapter implements, so an adapter on the
+current revision that stubs part of the contract is refused at startup rather
+than when a stubbed method is first called. `wire.NewServer` declares each
+family on the wire whose methods its providers all implement. A provider that
+stubs methods implements `wire.PartialProvider`, whose `UnimplementedMethods`
+names them; one stubbed method withholds its whole family, and a name that is
+not a contract method fails `NewServer`. A provider's list counts only for the
+methods the server sends it: state methods go to the state provider, artifact
+methods to the artifacts provider, dataset and ownership methods to the state
+provider when there is one, and `HealthCheck` and `Describe` to both.
+`adapterkit.Serve` hands its providers to `NewServer`, so an adapter names the
+methods it stubs and never maintains a family list. A server built before the list declares
+nothing, and the controller refuses it with `AdapterIncompatible`, since it
+cannot tell what such an adapter stubs. This breaks no released adapter: every released library
+serves a protocol revision the controller already refuses. Unserved families
+are those newer than the server's revision plus those the server does not
+declare. Every family on the wire is required (`remote.RequiredFamilies`)
+except the gateway's delivery and cleanup families (`remote.OptionalFamilies`),
+which only `--gateway-enabled` uses; a family added to the wire is required
+until it is listed as optional and mapped to the feature flag that uses it.
+The client refuses a method of an undeclared family with an
+`UnservedFamilyError` without sending it.
+
+Startup on an adapter (`openControllerAdapterStore`) then:
+
+1. On a partial wire, refuses each enabled feature flag whose families are not
+   served (`--enable-ahp-api`, `--github-sign-in-enabled`,
+   `--connectors-enabled`, `--gateway-enabled`, `--remediation-enabled`) with
+   `AdapterWireIncomplete`.
+2. Loads the snapshot key. The managed Secret may mint one only when
+   `Describe` reports origin `new`, state `ready`, an incomplete bootstrap and
+   an empty dataset; any other dataset without a key fails closed.
+3. Activates the key. With `storageclient.Options.PartialWire`,
+   `ActivateSnapshotKey` skips and logs a sealed family the provider refuses
+   with `UnservedFamilyError`; Orka cannot have written to or read from it.
+   Without it nothing is skipped.
+4. Calls `CompleteDatasetBootstrap` over the wire when `Describe` reported the
+   bootstrap incomplete, retrying temporary failures and unknown outcomes
+   briefly, as repeating it is safe.
+5. Adds the connection as a runnable that does not need leader election. It
+   sets `orka_storage_adapter_up{contract,backend}` from a periodic health check
+   and closes both connections when the manager stops.
+
+Orka does not call `BindDataset` yet. A dataset's owning installation comes
+from `AdvanceControllerEpoch`, which records the installation on an unbound
+dataset and refuses any other installation with `ErrFenced`. The takeover's
+dataset identity, `DatasetChanged` hold and incarnation checks are unchanged.
+
+Fails closed: contracts on different backends, SQLite with an adapter, an
+incomplete wire without the flag, an adapter that declares no families or
+lacks a required one, an enabled feature whose families are missing, a dataset
+that needs a key the Secret lacks, and every refusal in the table. In the API,
+`storageHTTPError` is the one mapping from storage errors: `ErrNotReady` and
+`ErrUnavailable` answer `503` with `Retry-After`, `ErrOutcomeUnknown` answers
+`409` without one, and `UnservedFamilyError` answers `501` naming the family.
 
 ### Envelopes in the storage client
 
