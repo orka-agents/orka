@@ -1649,7 +1649,6 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 const noWaitTaskNouns = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
 
 var (
-	noWaitQuotedTextPattern   = regexp.MustCompile("(?s)```.*?```|`[^`]*`|\"[^\"]*\"")
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:` + noWaitTaskNouns + `|it|them|completion|results?|output|findings?)\b|` +
 			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
@@ -1683,7 +1682,52 @@ func userRequestedNoWait(turnMessages []llm.Message) bool {
 }
 
 func stripQuotedPromptContent(text string) string {
-	return noWaitQuotedTextPattern.ReplaceAllString(text, " ")
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		if strings.HasPrefix(text[i:], "```") {
+			if end := strings.Index(text[i+3:], "```"); end >= 0 {
+				b.WriteByte(' ')
+				i += 3 + end + 3
+				continue
+			}
+		}
+		switch text[i] {
+		case '`', '"':
+			if end := strings.IndexByte(text[i+1:], text[i]); end >= 0 {
+				b.WriteByte(' ')
+				i += end + 2
+				continue
+			}
+		case '\'':
+			if i == 0 || !isNoWaitWordByte(text[i-1]) {
+				if end := findClosingSingleQuote(text, i+1); end >= 0 {
+					b.WriteByte(' ')
+					i = end + 1
+					continue
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func findClosingSingleQuote(text string, start int) int {
+	for i := start; i < len(text); i++ {
+		if text[i] == '\n' {
+			return -1
+		}
+		if text[i] == '\'' && (i+1 == len(text) || !isNoWaitWordByte(text[i+1])) {
+			return i
+		}
+	}
+	return -1
+}
+
+func isNoWaitWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 func hasAffirmativeBackgroundLaunch(text string) bool {
