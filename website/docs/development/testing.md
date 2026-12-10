@@ -232,6 +232,22 @@ workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` wor
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
 
+`E2E Tests` builds each image once and runs the specs in parallel shards. Six `Build images` jobs each build a group
+of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),
+save them with `docker save`, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
+Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
+`scripts/e2e-fetch-images.sh` waits for the build jobs, downloads the archives, and `docker load`s them. The suite runs with
+`E2E_PREBUILT_IMAGES=1`, which skips the image build and expects the suite's images, built from the same checkout, in
+the local Docker daemon. A final `E2E Tests` job passes only when every build and spec job did, so the check name stays
+stable when shards change.
+
+`scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
+ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file
+runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
+using the per-file times in a recent run's log. `bash scripts/tests/e2e-shard-test.sh` rejects a file claimed by two
+shards or a shard that matches no file, and the spec jobs set `E2E_GINKGO_FAIL_ON_EMPTY=1` so a shard that selects no spec fails at run time. `scripts/e2e-shard.sh env <shard>` prints the `E2E_GINKGO_LABEL_FILTER`,
+`E2E_GINKGO_FOCUS_FILE`, and `E2E_GINKGO_SKIP_FILE` values to pass to `make test-e2e` to reproduce one shard locally.
+
 A new push to a pull request cancels that pull request's in-progress `Tests`, `Lint`, and `E2E Tests` runs. Pushes to
 `main` and release runs are never cancelled.
 
@@ -387,10 +403,10 @@ go test -tags=e2e ./test/e2e -run 'Test(AimockEval|RuntimeEval|AuthorizationEval
 - The suite enables Task provenance trust after verifying the `orka-admission`
   provenance webhook that `make deploy` installs, so coordination messaging and
   `cancel_task` run in the default lane.
-- The `Agent runtime lifecycle` job in `test-e2e.yml` runs the `agent-runtime`
-  label on its own Kind cluster, and the default job excludes it. Those specs
+- The `Agent runtime` jobs in `test-e2e.yml` run the `agent-runtime` label on
+  their own Kind clusters, and the `General` jobs exclude it. Those specs
   restart the controller and park, replace, and scale RuntimePools, and they
-  need the production idle pool TTL, so the job sets `E2E_ACP_IDLE_POOL_TTL=15m`
+  need the production idle pool TTL, so the jobs set `E2E_ACP_IDLE_POOL_TTL=15m`
   (the default lane uses `5s`). Run them locally with
   `make test-e2e E2E_GINKGO_LABEL_FILTER=agent-runtime E2E_ACP_IDLE_POOL_TTL=15m`.
 - The default lane also runs one clean-room publication end to end without

@@ -26,7 +26,7 @@ Modes:
                         behavior: a workspace read with its API result for each
                         runtime, unsafe workspace rejection, publisher authority,
                         candidate-head checks, and immutable images for every
-                        ACP workload. The Go "Agent runtime lifecycle" e2e job
+                        ACP workload. The Go "Agent runtime (lifecycle)" e2e job
                         covers runtime behavior on every PR. The Kind wrapper
                         also requires local Git publication and GitHub API
                         fixture tests from the exact candidate. Live GitHub
