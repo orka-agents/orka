@@ -99,27 +99,27 @@ func commandRunsEcho(command, args []string, want string) bool {
 	if len(tokens) == 0 {
 		return false
 	}
-	wantLower := strings.ToLower(strings.TrimSpace(want))
+	wantTrimmed := strings.TrimSpace(want)
 	if isEchoExecutable(tokens[0]) {
-		return matchesEchoPayload(tokens[1:], wantLower, false)
+		return matchesEchoPayload(tokens[1:], wantTrimmed, false)
 	}
 	if len(tokens) == 3 && isShellExecutable(tokens[0]) && tokens[1] == "-c" {
-		return shellSnippetRunsEcho(tokens[2], wantLower)
+		return shellSnippetRunsEcho(tokens[2], wantTrimmed)
 	}
 	return false
 }
 
 func isEchoExecutable(bin string) bool {
-	b := strings.ToLower(strings.TrimSpace(bin))
+	b := strings.TrimSpace(bin)
 	return b == "echo" || b == "/bin/echo" || b == "/usr/bin/echo"
 }
 
 func isShellExecutable(bin string) bool {
-	b := strings.ToLower(strings.TrimSpace(bin))
+	b := strings.TrimSpace(bin)
 	return b == "sh" || b == "/bin/sh" || b == "ash" || b == "/bin/ash" || b == "bash" || b == "/bin/bash"
 }
 
-func shellSnippetRunsEcho(snippet, wantLower string) bool {
+func shellSnippetRunsEcho(snippet, want string) bool {
 	trimmed := strings.TrimSpace(snippet)
 	if trimmed == "" || strings.ContainsAny(trimmed, ";|&\n`") || strings.Contains(trimmed, "$(") {
 		return false
@@ -128,10 +128,10 @@ func shellSnippetRunsEcho(snippet, wantLower string) bool {
 	if len(fields) < 2 || !isEchoExecutable(fields[0]) {
 		return false
 	}
-	return matchesEchoPayload(fields[1:], wantLower, true)
+	return matchesEchoPayload(fields[1:], want, true)
 }
 
-func matchesEchoPayload(args []string, wantLower string, allowShellQuotes bool) bool {
+func matchesEchoPayload(args []string, want string, allowShellQuotes bool) bool {
 	args = slices.Clone(args)
 	for len(args) > 0 && (args[0] == "-n" || args[0] == "-e" || args[0] == "--") {
 		args = args[1:]
@@ -148,7 +148,7 @@ func matchesEchoPayload(args []string, wantLower string, allowShellQuotes bool) 
 			return false
 		}
 	}
-	return strings.EqualFold(val, wantLower)
+	return val == want
 }
 
 func messageMatchesExactOneOf(message string, choices []string) bool {
