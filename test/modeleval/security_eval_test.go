@@ -536,16 +536,23 @@ func runSecuritySliceEval(
 	if len(dropNotes) > 0 {
 		diag += " dropped=" + strings.Join(dropNotes, ",")
 	}
+	schemaValid := len(partition.Dropped) == 0
+	runPhase := "succeeded"
+	reviewedSlices := 1
+	if !schemaValid {
+		runPhase = "failed"
+		reviewedSlices = 0
+	}
 	return securitySliceRunOutcome{
 		record: security.EvalCommitRunRecord{
 			CaseID:             pair.ID,
 			CommitSHA:          commitSHA,
-			RunPhase:           "succeeded",
+			RunPhase:           runPhase,
 			SliceCount:         1,
-			ReviewedSliceCount: 1,
+			ReviewedSliceCount: reviewedSlices,
 			Findings:           security.ObservationsFromFindings(stored),
 		},
-		schemaValid:  true,
+		schemaValid:  schemaValid,
 		detail:       diag,
 		durationMS:   durMS,
 		inputTokens:  resp.InputTokens,
