@@ -305,10 +305,16 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	if isJSONNonSecretKey(decodedKey, value) {
 		return false
 	}
+	if isJSONSensitiveHeaderKey(decodedKey) {
+		return !isJSONEmptyOrNull(value)
+	}
 	if !isJSONContextualKeyCandidate(decodedKey) {
 		return false
 	}
 	if keyChanged && !isJSONSensitiveFieldName(decodedKey) {
+		return false
+	}
+	if strings.Contains(decodedKey, redactedValue) && !isJSONSensitiveFieldName(decodedKey) {
 		return false
 	}
 	canonicalKey, err := encodeJSONString(decodedKey)
@@ -321,6 +327,20 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	}
 	prefix := string(canonicalKey) + ":"
 	return redactText(prefix+probe) != redactText(prefix)+redactText(probe)
+}
+
+func isJSONSensitiveHeaderKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "cookie", "set-cookie":
+		return true
+	default:
+		return false
+	}
+}
+
+func isJSONEmptyOrNull(value []byte) bool {
+	trimmed := bytes.TrimSpace(value)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte(`""`))
 }
 
 var (
@@ -504,6 +524,11 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	}
 	runStart := start
 	for i := start; i < end; i++ {
+		if leaves[i] == redactedValue || isCompletedRedactedLeaf(leaves[i]) {
+			flushRun(runStart, i)
+			runStart = i + 1
+			continue
+		}
 		if mask[i] {
 			if spanStart, spanEnd := extendBoundaryContinuationSpan(leaves, redactedLeaves, runStart, i, end, redactText, pemMask, nonExactMask); spanEnd-spanStart >= 2 {
 				flushRun(runStart, spanStart)
@@ -555,6 +580,13 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 	flushRun(runStart, end)
 	mask = markSplitTokensInGroup(leaves, start, end, mask)
 	return mask
+}
+
+func isCompletedRedactedLeaf(leaf string) bool {
+	if !strings.HasSuffix(leaf, `"`+redactedValue+`"`) && !strings.HasSuffix(leaf, `'`+redactedValue+`'`) && !strings.HasSuffix(leaf, "`"+redactedValue+"`") {
+		return false
+	}
+	return redactSensitiveAssignments(leaf) == leaf
 }
 
 func advanceConcatAfterSpan(leaves, redactedLeaves []string, spanEnd, end int, pemMask map[int]bool) (int, int) {
@@ -1041,6 +1073,7 @@ func hasSensitiveAssignmentHeadAtEnd(text string) bool {
 }
 
 func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask map[int]bool) int {
+	shellCtx := isShellAssignmentHeadAtEnd(leaves[headIdx])
 	spanEnd := headIdx + 1
 	state := openWordScanState{}
 	for spanEnd < end && !stopMask[spanEnd] {
@@ -1050,7 +1083,9 @@ func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask ma
 			continue
 		}
 		if spanEnd == headIdx+1 && state == (openWordScanState{}) && (leaf[0] == '"' || leaf[0] == '\'' || leaf[0] == '`') {
-			return headIdx + 1
+			if !shellCtx || leaf[0] == '`' {
+				return headIdx + 1
+			}
 		}
 		include, nextState, done := advanceOpenWordLeaf(leaf, state)
 		if include {
@@ -1062,6 +1097,18 @@ func extendUnquotedAssignmentSpan(leaves []string, headIdx, end int, stopMask ma
 		}
 	}
 	return spanEnd
+}
+
+func isShellAssignmentHeadAtEnd(text string) bool {
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(text, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	last := locs[len(locs)-1]
+	if last[1] != len(text) || isArrowFunctionHead(text, last[0], last[1]) {
+		return false
+	}
+	return isShellAssignmentHead(text[last[0]:last[1]])
 }
 
 func hasHeaderDelimiter(leaf string) bool {

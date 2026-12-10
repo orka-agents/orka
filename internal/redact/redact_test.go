@@ -187,6 +187,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `${(() => { return /[}`]/.source; })()}" + value + "`;":                                 "const password = `[REDACTED]`;",
 		"const password = `${(() => { if (true) /[}}`]/.test('x'); return ''; })()}" + value + "`;":               "const password = `[REDACTED]`;",
 		"const password = `${(() => { if /* comment */ (true) /[}}`]/.test('x'); return ''; })()}" + value + "`;": "const password = `[REDACTED]`;",
+		"const password = `${(() => { if (true) /* ready */ /[}}`]/.test('x'); return ''; })()}" + value + "`;":   "const password = `[REDACTED]`;",
 		"const password = `${(() => { if // comment\n (true) /[}}`]/.test('x'); return ''; })()}" + value + "`;":  "const password = `[REDACTED]`;",
 		"const password = `${(()=>{if(true){}/[}}`]/.test(x);return(1)})()}" + value + "`;":                       "const password = `[REDACTED]`;",
 		"const password = `prefix${fn(\"}`" + value:                                                               "const password = [REDACTED]",
@@ -593,9 +594,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 		},
 		{
 			name:      "split assignment across already-masked or independently redacted boundary leaf",
-			input:     `{"masked":["PASSWORD","=first","private-tail"," done"],"inline":["pass","word = \"prefix ghp_abcdefghijklmnopqrstuvwxyz0123 ","private-tail\""," done"],"openQuoted":["password = \"prefix ","private-tail\""," done"],"escapedLeaf":["password=\"prefix\\","\"inside ","synthetic-private-tail\""],"splitDot":"const password = \"prefix\\\"; violet-meadow-copper-kettle; token=\".split('\"');","cookieSplitName":["Cookie: sid=first","second\npass","word=synthetic-private-tail"],"proseSplitPrefix":["the token ","is f","irstviolet-meadow-copper-kettle done"],"innerAssign":["p","assword = \"prefix token=x"," violet-meadow-copper-kettle\" done"],"nestedTemplate":["const password = ` + "`prefix$" + `","{` + "`first" + `"," violet-meadow-copper-kettle` + "`}` done" + `"],"shellNL":["PASSWORD=first\\\n","violet-meadow-copper-kettle"," done"],"shellCRLF":["PASSWORD=first\\\r\n","violet-meadow-copper-kettle"," done"],"closed":["pass","word = \"ghp_abcdefghijklmnopqrstuvwxyz0123\"","unrelated"]}`,
-			want:      `{"masked":["PASSWORD","[REDACTED]","[REDACTED]"," done"],"inline":["pass","[REDACTED]","[REDACTED]"," done"],"openQuoted":["[REDACTED]","[REDACTED]"," done"],"escapedLeaf":["[REDACTED]","[REDACTED]","[REDACTED]"],"splitDot":"const password = \"[REDACTED]\".split('\"');","cookieSplitName":["[REDACTED]","[REDACTED]","[REDACTED]"],"proseSplitPrefix":["the token ","[REDACTED]","[REDACTED]"],"innerAssign":["p","[REDACTED]","[REDACTED]"],"nestedTemplate":["[REDACTED]","[REDACTED]","[REDACTED]"],"shellNL":["[REDACTED]","[REDACTED]"," done"],"shellCRLF":["[REDACTED]","[REDACTED]"," done"],"closed":["pass","word = \"[REDACTED]\"","unrelated"]}`,
-			forbidden: []string{"first", "private-tail", "synthetic-private-tail", "violet-meadow-copper-kettle", "ghp_abcdefghijklmnopqrstuvwxyz0123"},
+			input:     `{"masked":["PASSWORD","=first","private-tail"," done"],"inline":["pass","word = \"prefix ghp_abcdefghijklmnopqrstuvwxyz0123 ","private-tail\""," done"],"openQuoted":["password = \"prefix ","private-tail\""," done"],"escapedLeaf":["password=\"prefix\\","\"inside ","synthetic-private-tail\""],"splitDot":"const password = \"prefix\\\"; violet-meadow-copper-kettle; token=\".split('\"');","cookieSplitName":["Cookie: sid=first","second\npass","word=synthetic-private-tail"],"proseSplitPrefix":["the token ","is f","irstviolet-meadow-copper-kettle done"],"innerAssign":["p","assword = \"prefix token=x"," violet-meadow-copper-kettle\" done"],"nestedTemplate":["const password = ` + "`prefix$" + `","{` + "`first" + `"," violet-meadow-copper-kettle` + "`}` done" + `"],"shellNL":["PASSWORD=first\\\n","violet-meadow-copper-kettle"," done"],"shellCRLF":["PASSWORD=first\\\r\n","violet-meadow-copper-kettle"," done"],"shellQuotedSplit":["PASSWORD=","\"first\"","private-tail"," done"],"Cookie":"sid=violet-meadow-copper-kettle","Set-Cookie":"session=synthetic-private-tail","jsComment":"const password = ` + "`${(() => { if (true) /* ready */ /[}}`]/.test('x'); return ''; })()}violet-meadow-copper-kettle`;" + `","proseTwoPass":["the token is ","synthetic-private-value","public-tail"],"closed":["pass","word = \"ghp_abcdefghijklmnopqrstuvwxyz0123\"","unrelated"]}`,
+			want:      `{"masked":["PASSWORD","[REDACTED]","[REDACTED]"," done"],"inline":["pass","[REDACTED]","[REDACTED]"," done"],"openQuoted":["[REDACTED]","[REDACTED]"," done"],"escapedLeaf":["[REDACTED]","[REDACTED]","[REDACTED]"],"splitDot":"const password = \"[REDACTED]\".split('\"');","cookieSplitName":["[REDACTED]","[REDACTED]","[REDACTED]"],"proseSplitPrefix":["the token ","[REDACTED]","[REDACTED]"],"innerAssign":["p","[REDACTED]","[REDACTED]"],"nestedTemplate":["[REDACTED]","[REDACTED]","[REDACTED]"],"shellNL":["[REDACTED]","[REDACTED]"," done"],"shellCRLF":["[REDACTED]","[REDACTED]"," done"],"shellQuotedSplit":["PASSWORD=","[REDACTED]","[REDACTED]"," done"],"Cookie":"[REDACTED]","Set-Cookie":"[REDACTED]","jsComment":"const password = ` + "`[REDACTED]`;" + `","proseTwoPass":["the token is ","[REDACTED]","public-tail"],"closed":["pass","word = \"[REDACTED]\"","unrelated"]}`,
+			forbidden: []string{"first", "private-tail", "synthetic-private-tail", "synthetic-private-value", "violet-meadow-copper-kettle", "ghp_abcdefghijklmnopqrstuvwxyz0123"},
 		},
 		{
 			name:      "short PEM body key paired directly with END value is masked",
@@ -617,6 +618,9 @@ func TestJSONDocumentRedactsSecretsSplitAcrossArrayElements(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("JSONDocument(%s) = %s, want %s", tc.name, got, tc.want)
+			}
+			if again, againOK := JSONDocument(got, SensitiveText); !againOK || again != got {
+				t.Fatalf("JSONDocument(%s) second pass = %s, %t, want stable %s", tc.name, again, againOK, got)
 			}
 		})
 	}
