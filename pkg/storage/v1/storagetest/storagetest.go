@@ -40,6 +40,7 @@ var stateFamilies = []stateFamily{
 	{"repository-monitors", runRepositoryMonitors},
 	{"usage", runUsage},
 	{"memories", runMemories},
+	{"text-rules", runTextRules},
 	{"ahp", runAHP},
 	{"auth-sessions", runAuthSessions},
 	{"sealed-snapshots", runSealedSnapshots},

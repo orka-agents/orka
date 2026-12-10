@@ -130,8 +130,8 @@ func (c *Client) prepare(ctx context.Context, m *method, req proto.Message, conn
 		return nil, nil, fmt.Errorf("%w: storage server protocol revision %d does not serve %s",
 			storagev1.ErrIncompatible, c.serverRevision, m.name)
 	}
-	if field, invalid := firstInvalidString(req.ProtoReflect()); invalid {
-		return nil, nil, storagev1.ValidationErrorf("%s request field %s is not valid UTF-8", m.name, field)
+	if field, problem, forbidden := firstForbiddenString(req.ProtoReflect()); forbidden {
+		return nil, nil, storagev1.ValidationErrorf("%s request field %s %s", m.name, field, problem)
 	}
 	if size := proto.Size(req); size > limit {
 		return nil, nil, storagev1.TooLargeError{What: m.name + " request", Size: int64(size), Limit: int64(limit)}
@@ -246,8 +246,8 @@ func (c *Client) checkServed(m *method, served metadata.MD) error {
 }
 
 func marshalHeader(m *method, what string, message proto.Message) (string, error) {
-	if field, invalid := firstInvalidString(message.ProtoReflect()); invalid {
-		return "", storagev1.ValidationErrorf("%s %s field %s is not valid UTF-8", m.name, what, field)
+	if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+		return "", storagev1.ValidationErrorf("%s %s field %s %s", m.name, what, field, problem)
 	}
 	raw, err := proto.Marshal(message)
 	if err != nil {
