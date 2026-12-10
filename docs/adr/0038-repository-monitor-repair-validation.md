@@ -174,7 +174,10 @@ expire; the download then fails and the repair fails closed as unavailable.
 Every re-issue binds the same request, so the artifact ledger still admits a
 single download. The validation Task's download identity is retired when the
 Task is deleted and again when the repair is finalized, so a deleted
-validation Task does not keep the patch live.
+validation Task does not keep the patch live. Both paths decide from durable
+provenance, not from mutable labels or annotations: the repair retires every
+Task it controls, and a deleted validation Task also qualifies through its
+recorded repair binding.
 
 Repository control paths are checked when the runtime supervisor captures the
 repair's delta and again by the publisher, so the validation applier does not
@@ -195,7 +198,8 @@ check the operator changed or removed mid-validation fails closed. The evidence
 copied into `status.delivery.message` is cut to 960 characters to stay inside
 that field's 1024-character schema bound. A gate interrupted by Task
 cancellation records nothing and settles the delivery as cancelled before
-publish.
+publish, also when the cancellation arrives as the validation Task finishes,
+so a cancelled repair is never retried.
 
 ### Waiting for the verdict
 
@@ -226,4 +230,8 @@ the retry. If it stops between the two steps, the next ingestion finds the
 failed attempt, sees the binding already on its deterministic successor, and
 finishes the switch without re-rendering the retry or re-checking the retry
 budget, which were settled when the retry was created, instead of reporting
-the repair Task as lost.
+the repair Task as lost. When the controller stops after creating the retry
+but before moving the binding, the next ingestion adopts the existing retry if
+its owner, its spec apart from the rendered prompt, and the labels and
+annotations the monitor set all match; metadata added later, such as the ACP
+queue timestamp, does not block adoption.

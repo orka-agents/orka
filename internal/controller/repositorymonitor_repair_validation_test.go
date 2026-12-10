@@ -565,7 +565,8 @@ func TestRepairValidationGatePublishesOnlyARecordedPassForTheExactPatch(t *testi
 		t.Fatal(err)
 	}
 	if len(secret.Data) != 1 || capability == "" || !metav1.IsControlledBy(secret, validation) {
-		t.Fatalf("capability Secret = %#v, want one capability owned by the validation Task", secret)
+		t.Fatalf("capability Secret has %d keys, capability present = %v, owned by the validation Task = %v; want one capability owned by the validation Task",
+			len(secret.Data), capability != "", metav1.IsControlledBy(secret, validation))
 	}
 	if bound, err := repairValidationDeltaBound(validation); !bound || err != nil {
 		t.Fatalf("validation Task delta binding = (%v, %v), want bound", bound, err)
@@ -895,6 +896,51 @@ func TestDeletedRepairValidationTaskRetiresItsPatchIdentity(t *testing.T) {
 			t.Fatalf("retired identities = %#v, want none", retirer.calls)
 		}
 	})
+
+	t.Run("stripped markers still retire through the durable binding", func(t *testing.T) {
+		stripped := deleting(fixture.validation)
+		delete(stripped.Annotations, labels.AnnotationRepositoryValidationKind)
+		delete(stripped.Labels, labels.LabelPurpose)
+		bindingStore := setupControllerSQLiteStore(t)
+		binding, err := tools.RepositoryRepairValidationBindingEvent(fixture.input, fixture.validation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tools.EnsureRepositoryRepairValidationBinding(context.Background(), bindingStore, binding); err != nil {
+			t.Fatal(err)
+		}
+		r := newUnitReconciler(newTestScheme(), stripped)
+		r.RepositoryValidationBindings = bindingStore
+		retirer := &recordingIdentityRetirer{}
+		r.ACPArtifactRetirer = retirer
+		if _, err := r.handleDeletion(context.Background(), stripped); err != nil {
+			t.Fatalf("handleDeletion() error = %v", err)
+		}
+		if len(retirer.calls) != 1 || len(retirer.calls[0]) != 1 || retirer.calls[0][0] != validationIdentity {
+			t.Fatalf("retired identities = %#v, want only %#v", retirer.calls, validationIdentity)
+		}
+	})
+}
+
+func TestRepairValidationGateHonoursCancellationBeforeATerminalVerdict(t *testing.T) {
+	h := newRepairValidationGateHarness(t, nil)
+	repair := &corev1alpha1.Task{}
+	if err := h.client.Get(context.Background(), client.ObjectKeyFromObject(h.f.repair), repair); err != nil {
+		t.Fatal(err)
+	}
+	repair.Annotations[labels.AnnotationCancelRequested] = "true"
+	if err := h.client.Update(context.Background(), repair); err != nil {
+		t.Fatal(err)
+	}
+	h.dispatcher.APIReader = &cancelAfterVerdictReader{Reader: h.client, repair: client.ObjectKeyFromObject(h.f.repair), validation: client.ObjectKeyFromObject(h.f.validation)}
+	h.completeValidation(t, corev1alpha1.TaskPhaseFailed, true)
+	if outcome := h.run(t); outcome.status != repairValidationCancelled {
+		t.Fatalf("outcome = %#v, want cancelled so no retry follows a cancelled repair", outcome)
+	}
+	recorded, err := tools.FindRepositoryRepairValidationResult(context.Background(), h.dispatcher.RepositoryValidationBindings, h.f.validation.Namespace, h.f.validation.Name)
+	if err != nil || recorded != nil {
+		t.Fatalf("recorded result = (%#v, %v), want none for a cancelled repair", recorded, err)
+	}
 }
 
 func TestRepairValidationGateRefreshesTheCapabilityUntilTheDeltaIsApplied(t *testing.T) {
@@ -1141,4 +1187,22 @@ func TestClassifyRepairValidationTaskTreatsEnvironmentFailuresAsUnavailable(t *t
 			}
 		})
 	}
+}
+
+type cancelAfterVerdictReader struct {
+	client.Reader
+	repair, validation client.ObjectKey
+}
+
+func (r *cancelAfterVerdictReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := r.Reader.Get(ctx, key, obj, opts...); err != nil || key != r.repair {
+		return err
+	}
+	validation := &corev1alpha1.Task{}
+	if err := r.Reader.Get(ctx, r.validation, validation); err != nil || !validation.Status.Phase.IsTerminal() {
+		annotations := obj.GetAnnotations()
+		delete(annotations, labels.AnnotationCancelRequested)
+		obj.SetAnnotations(annotations)
+	}
+	return nil
 }

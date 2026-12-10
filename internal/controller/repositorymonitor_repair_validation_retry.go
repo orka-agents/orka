@@ -197,7 +197,7 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 		if err := r.Get(ctx, types.NamespacedName{Namespace: retry.Namespace, Name: retry.Name}, &existing); err != nil {
 			return false, err
 		}
-		if err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, retry, &existing); err != nil {
+		if err := validateRepositoryMonitorRecoveredRepairRetry(monitor, retry, &existing); err != nil {
 			return false, err
 		}
 		retry = &existing
@@ -343,4 +343,23 @@ func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorRepairValidationRet
 	}
 	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous, successor, failures,
 		repositoryMonitorMaxValidationRetries(monitor), evidence, usageWorkID)
+}
+
+func validateRepositoryMonitorRecoveredRepairRetry(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {
+	if monitor == nil || expected == nil || actual == nil {
+		return fmt.Errorf("repository monitor, expected retry Task, and actual Task are required")
+	}
+	if actual.Namespace != expected.Namespace || actual.Name != expected.Name || !metav1.IsControlledBy(actual, monitor) {
+		return fmt.Errorf("existing repair retry Task %s/%s is not owned by monitor %q", actual.Namespace, actual.Name, monitor.Name)
+	}
+	if !repositoryMonitorValidationMetadataContains(actual.Labels, expected.Labels) ||
+		!repositoryMonitorValidationMetadataContains(actual.Annotations, expected.Annotations) {
+		return fmt.Errorf("existing repair retry Task %s/%s metadata does not match its repair lineage", actual.Namespace, actual.Name)
+	}
+	want := expected.DeepCopy()
+	got := actual.DeepCopy()
+	want.Spec.Prompt, got.Spec.Prompt = "", ""
+	want.Labels, got.Labels = nil, nil
+	want.Annotations, got.Annotations = nil, nil
+	return validateRepositoryMonitorRecoveredIssueActionTask(monitor, want, got)
 }

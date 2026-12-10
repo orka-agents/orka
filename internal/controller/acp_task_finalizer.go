@@ -12,7 +12,6 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/artifactcap"
-	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/publisher"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -617,16 +616,17 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 	}
 
 	identities := []artifactcap.Identity{{Namespace: task.Namespace, TaskID: string(acpTaskControlUID(task))}}
-	var validationTasks corev1alpha1.TaskList
-	if err := reader.List(ctx, &validationTasks, client.InNamespace(task.Namespace),
-		client.MatchingLabels{labels.LabelParentTask: labels.SelectorValue(task.Name), labels.LabelPurpose: repositoryMonitorValidationPurpose}); err != nil {
-		return nil, false, fmt.Errorf("list repair validation tasks for artifact retirement: %w", err)
-	}
-	validationIdentities := make([]string, 0, len(validationTasks.Items))
-	for i := range validationTasks.Items {
-		validationTask := &validationTasks.Items[i]
-		if validationTask.UID != "" && metav1.IsControlledBy(validationTask, task) && isRepositoryMonitorRepairValidationTask(validationTask) {
-			validationIdentities = append(validationIdentities, string(validationTask.UID))
+	var validationIdentities []string
+	if owner := metav1.GetControllerOf(task); owner != nil && owner.APIVersion == corev1alpha1.GroupVersion.String() && owner.Kind == repositoryMonitorResourceKind {
+		var childTasks corev1alpha1.TaskList
+		if err := reader.List(ctx, &childTasks, client.InNamespace(task.Namespace)); err != nil {
+			return nil, false, fmt.Errorf("list repair validation tasks for artifact retirement: %w", err)
+		}
+		for i := range childTasks.Items {
+			child := &childTasks.Items[i]
+			if child.UID != "" && metav1.IsControlledBy(child, task) {
+				validationIdentities = append(validationIdentities, string(child.UID))
+			}
 		}
 	}
 	sort.Strings(validationIdentities)

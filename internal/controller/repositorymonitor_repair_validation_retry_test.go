@@ -391,3 +391,41 @@ func TestRepositoryMonitorRepairValidationRetryResumesAfterAnInterruptedSwitch(t
 		t.Fatalf("job after an interrupted retry switch = %+v, want the queued retry %s", job, retryName)
 	}
 }
+
+func TestRepositoryMonitorRepairValidationRetryIsAdoptedAfterAnInterruptedRebind(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-adopt", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	firstTask := h.task(first)
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	retry := h.task(retryName)
+	retry.Annotations[acpRuntimeQueuedAtAnnotation] = "2026-12-10T00:00:00Z"
+	if err := h.client.Update(h.ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	mutation := h.pushMutation()
+	mutation.RequestDigest = repositoryMonitorRepairTaskDigest(firstTask)
+	if err := h.store.UpdateGitHubMutationRecord(h.ctx, mutation); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := h.job()
+	interrupted.TaskName = before.TaskName
+	interrupted.Phase = before.Phase
+	interrupted.ValidationAttempts = before.ValidationAttempts
+	interrupted.LastError = before.LastError
+	interrupted.CompletedAt = before.CompletedAt
+	if err := h.store.UpdateRepairJob(h.ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+
+	h.ingest()
+	job := h.job()
+	if job.TaskName != retryName || job.Phase != repositoryMonitorRepairPhaseQueued || job.ValidationAttempts != 1 {
+		t.Fatalf("job after an interrupted rebind = %+v, want the queued retry %s", job, retryName)
+	}
+	if h.pushMutation().RequestDigest != repositoryMonitorRepairTaskDigest(h.task(retryName)) {
+		t.Fatal("push mutation was not re-bound to the adopted retry")
+	}
+}

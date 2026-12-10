@@ -115,13 +115,33 @@ func repairValidationDeltaReadyForJob(task *corev1alpha1.Task, now time.Time) (b
 }
 
 func (r *TaskReconciler) retireRepositoryMonitorRepairValidationIdentity(ctx context.Context, task *corev1alpha1.Task) error {
-	if r.ACPArtifactRetirer == nil || task == nil || task.UID == "" || !isRepositoryMonitorRepairValidationTask(task) {
+	if r.ACPArtifactRetirer == nil || task == nil || task.UID == "" {
 		return nil
+	}
+	if !isRepositoryMonitorRepairValidationTask(task) {
+		repair, err := r.repairValidationBindingRecorded(ctx, task)
+		if err != nil || !repair {
+			return err
+		}
 	}
 	if err := r.ACPArtifactRetirer.Retire(ctx, artifactcap.Identity{Namespace: task.Namespace, TaskID: string(task.UID)}); err != nil {
 		return fmt.Errorf("retire repair validation patch identity: %w", err)
 	}
 	return nil
+}
+
+func (r *TaskReconciler) repairValidationBindingRecorded(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	if r.RepositoryValidationBindings == nil || task.Spec.Type != corev1alpha1.TaskTypeContainer || metav1.GetControllerOf(task) == nil {
+		return false, nil
+	}
+	binding, err := tools.FindRepositoryValidationCommandBinding(ctx, r.RepositoryValidationBindings, task.Namespace, task.Name)
+	if err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("load repair validation binding for patch identity retirement: %w", err)
+	}
+	return binding != nil && binding.Kind == tools.RepositoryValidationKindRepair, nil
 }
 
 func (r *TaskReconciler) verifyRepositoryMonitorRepairValidationTask(ctx context.Context, task *corev1alpha1.Task, binding *tools.RepositoryValidationCommandBinding) error {

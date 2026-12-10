@@ -123,7 +123,9 @@ func (d *ACPDispatcher) gateRepositoryMonitorRepairPublication(
 			State: corev1alpha1.TaskDeliveryStateCancelledBeforePublish, Outcome: corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish,
 			Message: "cancellation was requested while the repair patch was being validated; nothing was pushed", LastTransitionTime: nowMeta(),
 		}
-		if err := d.transitionDelivery(ctx, attemptID, fence, store.PromptDeliveryValidating, store.PromptDeliveryCancelledBeforePublish, "cancel-before-publish", status.Message); err != nil {
+		settleCtx, cancelSettle := context.WithTimeout(ctx, repairValidationCallTimeout)
+		defer cancelSettle()
+		if err := d.transitionDelivery(settleCtx, attemptID, fence, store.PromptDeliveryValidating, store.PromptDeliveryCancelledBeforePublish, "cancel-before-publish", status.Message); err != nil {
 			return corev1alpha1.TaskDeliveryStatus{}, err
 		}
 		return status, errACPPublicationCancelled
@@ -250,6 +252,9 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 				return repairValidationUnavailable("The repair validation Task was replaced while it ran.")
 			}
 			if current.Status.Phase.IsTerminal() {
+				if cancelled, err := d.taskCancellationRequested(runCtx, task); err == nil && cancelled {
+					return repairValidationGateOutcome{required: true, status: repairValidationCancelled}
+				}
 				return record(current, classifyRepairValidationTask(monitor, current, command), binding, input)
 			}
 			if !capabilityDone && bound {
