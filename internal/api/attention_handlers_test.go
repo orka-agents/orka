@@ -45,8 +45,6 @@ import (
 	"github.com/orka-agents/orka/internal/taskwait"
 )
 
-// attentionFreeText marks agent- and runtime-authored text that the
-// attention views must never return.
 const attentionFreeText = "FREE-TEXT-MUST-NOT-LEAK"
 
 type attentionCountingEventStore struct {
@@ -257,6 +255,7 @@ func attentionKinds(items []AttentionItem) []string {
 }
 
 func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	parked := attentionParkedTask("parked", "parked-approval", now.Add(time.Hour))
 	brokered, binding := attentionBrokeredTask("brokered")
@@ -264,7 +263,7 @@ func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
 	workerIdentifier := attentionWaitingTask("worker-identifier")
 	expired := attentionWaitingTask("expired")
 	decided := attentionWaitingTask("decided")
-	quiet := attentionTask("quiet", string(corev1alpha1.TaskPhaseRunning)) // approval events, no condition
+	quiet := attentionTask("quiet", string(corev1alpha1.TaskPhaseRunning))
 	completed := attentionTask("completed-terminal", string(corev1alpha1.TaskPhaseSucceeded))
 	completed.Status.Conditions = worker.Status.Conditions
 	unknown := attentionTask("unknown", string(corev1alpha1.TaskPhaseFailed))
@@ -334,8 +333,6 @@ func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
 	require.Empty(t, response.Items[2].Approval.Severity, "unknown severities are dropped")
 	require.Equal(t, "ErrImagePull", response.Items[8].Reason)
 	require.Equal(t, attentionPodWaitingUnknown, response.Items[7].Reason)
-	// A worker approval past its expiresAt stays decidable, as the per-Task
-	// API keeps it pending, and its untrusted expiresAt is not a deadline.
 	require.Equal(t, "expired-approval", response.Items[4].Approval.ID)
 	require.Equal(t, AttentionApprovalSourceWorker, response.Items[4].Approval.Source)
 	require.Nil(t, response.Items[4].Deadline)
@@ -361,10 +358,11 @@ func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
 }
 
 func TestAttentionParkedApprovalNeedsArmedWait(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	armed := attentionParkedTask("armed", "armed-approval", now.Add(time.Hour))
 	requested := attentionParkedTask("requested", "requested-approval", now.Add(time.Hour))
-	requested.Status.Wait.State = corev1alpha1.TaskWaitStateRequested // turn Succeeded: decidable
+	requested.Status.Wait.State = corev1alpha1.TaskWaitStateRequested
 	failedTurn := attentionParkedTask("failed-turn", "failed-turn-approval", now.Add(time.Hour))
 	failedTurn.Status.Phase = corev1alpha1.TaskPhaseFailed
 	failedTurn.Status.Wait.State = corev1alpha1.TaskWaitStateRequested
@@ -391,11 +389,11 @@ func TestAttentionParkedApprovalNeedsArmedWait(t *testing.T) {
 }
 
 func TestAttentionPaginationIsStableAndCursorIsBound(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	objects := make([]client.Object, 0, 5)
 	for _, name := range []string{"a", "b", "c", "d", "e"} {
 		task := attentionTask("failed-"+name, string(corev1alpha1.TaskPhaseFailed))
-		// Two pairs share a completion time, so names break the tie.
 		offset := map[string]time.Duration{"a": 3, "b": 1, "c": 1, "d": 2, "e": 2}[name]
 		task.Status.CompletionTime = &metav1.Time{Time: now.Add(-offset * time.Minute)}
 		objects = append(objects, task)
@@ -448,9 +446,8 @@ func TestAttentionPaginationIsStableAndCursorIsBound(t *testing.T) {
 	require.Equal(t, []string{"failed/failed-b", "failed/failed-c"}, attentionKinds(narrow.Items))
 }
 
-// A continue token is not integrity-protected, so a hand-made one cannot
-// widen the window past the since limit or move it into the future.
 func TestAttentionCursorWindowIsBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	f := newAttentionFixture(t, nil)
 	forged := func(since time.Time) string {
@@ -476,9 +473,8 @@ func TestAttentionCursorWindowIsBounded(t *testing.T) {
 	}
 }
 
-// An approval ID comes from event content with no length limit; the continue
-// token carries only its digest, so paging past it still works.
 func TestAttentionPaginatesPastLongApprovalIDs(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 3*attentionCursorMaxBytes)
 	f := newAttentionFixture(t, []client.Object{attentionWaitingTask("long"), attentionWaitingTask("short")})
 	f.appendApproval("long", map[string]any{"approvalID": long, "taskUID": "uid-long"})
@@ -503,6 +499,7 @@ func TestAttentionPaginatesPastLongApprovalIDs(t *testing.T) {
 }
 
 func TestAttentionRequesterOnlyApproveRule(t *testing.T) {
+	t.Parallel()
 	task := attentionWaitingTask("delegated")
 	task.Spec.RequestedBy = &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: "requester"}
 	task.Status.AgentExecutionBinding = &corev1alpha1.AgentExecutionBinding{ContractVersion: corev1alpha1.AgentRuntimeContractHarnessV2, Backend: corev1alpha1.AgentExecutionBackendRuntimePool, Agent: &corev1alpha1.AgentExecutionAgentRef{
@@ -521,20 +518,17 @@ func TestAttentionRequesterOnlyApproveRule(t *testing.T) {
 		return out
 	}
 
-	// Another OIDC person may decline but not approve.
 	f.user = &UserInfo{Username: "bob", AuthType: AuthTypeOIDC, Issuer: "https://issuer.example", Subject: "bob"}
 	got := capabilities()
 	require.False(t, *got["delegated"][0])
 	require.True(t, *got["delegated"][1])
 	require.True(t, *got["plain"][0])
 
-	// The requester may do both.
 	f.user = &UserInfo{Username: "requester", AuthType: AuthTypeOIDC, Issuer: "https://issuer.example", Subject: "requester"}
 	got = capabilities()
 	require.True(t, *got["delegated"][0])
 	require.True(t, *got["delegated"][1])
 
-	// A ServiceAccount can never be the requester, even with every grant.
 	f.user = &UserInfo{Username: "system:serviceaccount:default:ops", AuthType: AuthTypeTokenReview}
 	got = capabilities()
 	require.False(t, *got["delegated"][0])
@@ -543,6 +537,7 @@ func TestAttentionRequesterOnlyApproveRule(t *testing.T) {
 }
 
 func TestAttentionTokenReviewAuthorization(t *testing.T) {
+	t.Parallel()
 	task := attentionWaitingTask("waiting")
 	f := newAttentionFixture(t, []client.Object{task})
 	f.appendApproval("waiting", map[string]any{"approvalID": "approval-1", "action": "write"})
@@ -594,6 +589,7 @@ func TestAttentionTokenReviewAuthorization(t *testing.T) {
 }
 
 func TestAttentionCapabilityChecksAreBounded(t *testing.T) {
+	t.Parallel()
 	objects := make([]client.Object, 0, 3)
 	for _, name := range []string{"a", "b", "c"} {
 		objects = append(objects, attentionWaitingTask("waiting-"+name))
@@ -614,6 +610,7 @@ func TestAttentionCapabilityChecksAreBounded(t *testing.T) {
 }
 
 func TestAttentionContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	mine := attentionWaitingTask("mine")
 	theirs := attentionWaitingTask("theirs")
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
@@ -650,9 +647,8 @@ func TestAttentionContextTokenAuthorization(t *testing.T) {
 	require.True(t, *response.Items[0].Approval.CanDecline)
 }
 
-// A caller that may list Tasks but not read them gets no approval detail,
-// and sources.approvals says the approval coverage is partial.
 func TestAttentionReportsPartialApprovalCoverage(t *testing.T) {
+	t.Parallel()
 	failed := attentionTask("failed", string(corev1alpha1.TaskPhaseFailed))
 	failed.Status.CompletionTime = &metav1.Time{Time: time.Now().Add(-time.Minute)}
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
@@ -693,6 +689,7 @@ func TestAttentionReportsPartialApprovalCoverage(t *testing.T) {
 }
 
 func TestAttentionGatewayOwnedTasks(t *testing.T) {
+	t.Parallel()
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "ns-uid"}}
 	gateway := &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "chat", UID: "gw-uid"}}
 	owned := attentionWaitingTask("owned")
@@ -731,6 +728,7 @@ func TestAttentionGatewayOwnedTasks(t *testing.T) {
 }
 
 func TestAttentionRejectsWrongNamespace(t *testing.T) {
+	t.Parallel()
 	f := newAttentionFixture(t, []client.Object{attentionWaitingTask("waiting")}, func(cfg *HandlersConfig) {
 		cfg.EnforceNamespaceIsolation = true
 	})
@@ -747,6 +745,7 @@ func TestAttentionRejectsWrongNamespace(t *testing.T) {
 }
 
 func TestAttentionReportsIncompleteScans(t *testing.T) {
+	t.Parallel()
 	objects := make([]client.Object, 0, 3)
 	for _, name := range []string{"a", "b", "c"} {
 		objects = append(objects, attentionWaitingTask("waiting-"+name))
@@ -779,9 +778,8 @@ func TestAttentionReportsIncompleteScans(t *testing.T) {
 		"a stream past its bound is left out, never derived from a prefix")
 }
 
-// A stream over its approval-event budget is detected with at most one event
-// past the budget, not another full page.
 func TestAttentionApprovalEventReadsStopAtBudget(t *testing.T) {
+	t.Parallel()
 	f := newAttentionFixture(t, []client.Object{attentionWaitingTask("busy")})
 	for i := range 50 {
 		f.appendApproval("busy", map[string]any{"approvalID": fmt.Sprintf("approval-%d", i), "action": "write"})
@@ -799,6 +797,7 @@ func TestAttentionApprovalEventReadsStopAtBudget(t *testing.T) {
 }
 
 func TestAttentionHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	f := newAttentionFixture(t, []client.Object{attentionWaitingTask("waiting")})
 	f.appendApproval("waiting", map[string]any{"approvalID": "approval-1", "action": "write"})
 	app := fiber.New()
@@ -817,6 +816,7 @@ func TestAttentionHonorsCancellation(t *testing.T) {
 }
 
 func TestAttentionMonitorItemsAreAuthorizedSeparately(t *testing.T) {
+	t.Parallel()
 	var db *sql.DB
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "repo"}}
 	failed := attentionTask("failed", string(corev1alpha1.TaskPhaseFailed))
@@ -872,6 +872,7 @@ func TestAttentionMonitorItemsAreAuthorizedSeparately(t *testing.T) {
 }
 
 func TestAttentionSafeIdentifiersAndCodes(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, "github.create_pr", attentionSafeIdentifier(" github.create_pr "))
 	require.Equal(t, "mcp:server/tool-1", attentionSafeIdentifier("mcp:server/tool-1"))
 	require.Empty(t, attentionSafeIdentifier("delete everything now"))
@@ -883,6 +884,7 @@ func TestAttentionSafeIdentifiersAndCodes(t *testing.T) {
 }
 
 func TestAttentionWithoutEventStorage(t *testing.T) {
+	t.Parallel()
 	failed := attentionTask("failed", string(corev1alpha1.TaskPhaseFailed))
 	failed.Status.CompletionTime = &metav1.Time{Time: time.Now().Add(-time.Minute)}
 	f := newAttentionFixture(t, []client.Object{failed, attentionWaitingTask("waiting")}, func(cfg *HandlersConfig) {
@@ -896,6 +898,7 @@ func TestAttentionWithoutEventStorage(t *testing.T) {
 }
 
 func TestAttentionOutcomeUnknownUsesLatestExecutionTransition(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	recent := attentionTask("recent-unknown", string(corev1alpha1.TaskPhaseFailed))
 	recent.Status.CompletionTime = &metav1.Time{Time: now.Add(-48 * time.Hour)}

@@ -25,6 +25,7 @@ import (
 )
 
 func TestAnthropicStreamingProxyReportsInputUsage(t *testing.T) {
+	t.Parallel()
 	count := func(value int64) *int64 { return &value }
 	tests := []struct {
 		name   string
@@ -109,6 +110,7 @@ func TestAnthropicStreamingProxyReportsInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingFallbackReportsInputUsage(t *testing.T) {
+	t.Parallel()
 	zero := int64(0)
 	tests := []struct {
 		name     string
@@ -143,6 +145,7 @@ func TestAnthropicStreamingFallbackReportsInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingToolLoopReportsCumulativeInputUsage(t *testing.T) {
+	t.Parallel()
 	count := func(value int64) *int64 { return &value }
 	tests := []struct {
 		name          string
@@ -254,8 +257,6 @@ func TestAnthropicStreamingToolLoopReportsCumulativeInputUsage(t *testing.T) {
 				for i, response := range tt.responses {
 					if i == 0 {
 						response.StopReason = "tool_use"
-						// This tool is not exposed, so execution only returns an error
-						// result to the next model turn without invoking a real tool.
 						response.ToolCalls = []llm.ToolCall{{ID: "usage-tool", Name: "unavailable", Arguments: json.RawMessage(`{}`)}}
 					} else {
 						response.Content = goalStateSentinel + "\nDone."
@@ -276,6 +277,7 @@ func TestAnthropicStreamingToolLoopReportsCumulativeInputUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamingToolLoopRejectsOutOfRangeTotals(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"input", "output", "cache read", "cache write"} {
 		for _, fallback := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fallback=%t", field, fallback), func(t *testing.T) {
@@ -407,8 +409,6 @@ func assertAnthropicStreamUsage(t *testing.T, body []byte, want map[string]int64
 		require.NoError(t, json.Unmarshal(raw, &actual))
 		require.Equal(t, expected, actual, field)
 	}
-	// Exercise the real client accumulator, which replaces the initial zero
-	// input count with the cumulative provider count from message_delta.
 	require.Equal(t, want["input_tokens"], message.Usage.InputTokens)
 	require.Equal(t, want["output_tokens"], message.Usage.OutputTokens)
 	require.Equal(t, want["cache_read_input_tokens"], message.Usage.CacheReadInputTokens)

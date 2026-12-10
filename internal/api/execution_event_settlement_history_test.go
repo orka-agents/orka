@@ -11,6 +11,7 @@ import (
 )
 
 func TestExecutionEventSettlementDedupHistory(t *testing.T) {
+	t.Parallel()
 	for _, useCompetingState := range []bool{false, true} {
 		name := "known-winner-history"
 		if useCompetingState {
@@ -25,8 +26,6 @@ func TestExecutionEventSettlementDedupHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			appendModelHistoryAccepted(t, winner, true)
-			// Open after acceptance so the synthetic terminal is the first
-			// store duplicate encountered by the competing State.
 			competing, err := journal.Open(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -53,8 +52,6 @@ func TestExecutionEventSettlementDedupHistory(t *testing.T) {
 			if err != nil || isNew || row != nil {
 				t.Fatalf("duplicate settlement: new=%t error=%v", isNew, err)
 			}
-			// The journal API permits transcript publication after settlement.
-			// A losing writer must not forget the already-public prefix.
 			appendSettlementHistoryTranscript(t, state, "d=synthetic-settlement-fixture")
 			rows := modelHistoryRows(t, journal)
 			if len(rows) != 3 {
@@ -69,6 +66,7 @@ func TestExecutionEventSettlementDedupHistory(t *testing.T) {
 }
 
 func TestExecutionEventNewSettlementPreservesBenignText(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, modelHistoryBenign)
 	appendModelHistoryAccepted(t, state, true)
 	row, isNew, err := state.AppendPromptSettlementIfNew(context.Background(), modelHistorySettlement(t, "settlement-completed"), "")

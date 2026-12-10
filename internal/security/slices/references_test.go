@@ -1,6 +1,7 @@
 package slices
 
 import (
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,6 +83,81 @@ func TestMapRepositoryAddsInvestigationSlices(t *testing.T) {
 	}
 }
 
+func TestMapRepositoryAnnotatesGoSliceBlastRadiusTags(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/blast\n\ngo 1.22\n")
+	writeFile(t, root, "pkg/leaf/leaf.go", "package leaf\nfunc Leaf() {}\n")
+	writeFile(t, root, "pkg/mid/mid.go", "package mid\nfunc Mid() {}\n")
+	writeFile(t, root, "pkg/hot/hot.go", "package hot\nfunc Hot() {}\n")
+	writeFile(t, root, "pkg/hot/hot_test.go", "package hot\n")
+	for i := 1; i <= 4; i++ {
+		dir := "cmd/midimp" + strconv.Itoa(i)
+		writeFile(t, root, dir+"/a.go", "package main\nimport \"example.com/blast/pkg/mid\"\nfunc main() { mid.Mid() }\n")
+		writeFile(t, root, dir+"/b.go", "package main\nimport \"example.com/blast/pkg/mid\"\nfunc helper() { mid.Mid() }\n")
+	}
+	writeFile(t, root, "cmd/midtestonly/a_test.go", "package midtestonly\nimport \"example.com/blast/pkg/mid\"\nfunc TestMid() { mid.Mid() }\n")
+	for i := 1; i <= 5; i++ {
+		dir := "cmd/hotimp" + strconv.Itoa(i)
+		writeFile(t, root, dir+"/a.go", "package main\nimport \"example.com/blast/pkg/hot\"\nfunc main() { hot.Hot() }\n")
+	}
+
+	reviewSlices, err := MapRepository(root, MapperOptions{RepositoryScan: "blast"})
+	if err != nil {
+		t.Fatalf("MapRepository() error = %v", err)
+	}
+
+	leaf := sliceByTitle(t, reviewSlices, "Go package pkg/leaf")
+	if containsString(leaf.Tags, "high-fan-in") {
+		t.Fatalf("leaf tags = %v, want no high-fan-in", leaf.Tags)
+	}
+	for _, tag := range leaf.Tags {
+		if strings.HasPrefix(tag, "importers:") {
+			t.Fatalf("leaf tags = %v, want no importers tag for zero importers", leaf.Tags)
+		}
+	}
+
+	mid := sliceByTitle(t, reviewSlices, "Go package pkg/mid")
+	if !containsString(mid.Tags, "importers:4") || containsString(mid.Tags, "high-fan-in") {
+		t.Fatalf("mid tags = %v, want importers:4 without high-fan-in (multiple files in one pkg and test-only imports must not inflate count)", mid.Tags)
+	}
+	if !sort.StringsAreSorted(mid.Tags) {
+		t.Fatalf("mid tags not sorted: %v", mid.Tags)
+	}
+
+	hot := sliceByTitle(t, reviewSlices, "Go package pkg/hot")
+	if !containsString(hot.Tags, "importers:5") || !containsString(hot.Tags, "high-fan-in") {
+		t.Fatalf("hot tags = %v, want importers:5 and high-fan-in", hot.Tags)
+	}
+	if !sort.StringsAreSorted(hot.Tags) {
+		t.Fatalf("hot tags not sorted: %v", hot.Tags)
+	}
+
+	subRoot := t.TempDir()
+	writeFile(t, subRoot, "go.mod", "module example.com/subblast\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/go.mod", "module example.com/nested\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/n.go", "package nested\nfunc N() {}\n")
+	writeFile(t, subRoot, "pkg/core/core.go", "package core\nfunc Core() {}\n")
+	for i := 1; i <= 5; i++ {
+		writeFile(t, subRoot, "pkg/svc"+strconv.Itoa(i)+"/svc.go", "package svc\nimport \"example.com/subblast/pkg/core\"\nfunc Run() { core.Core() }\n")
+	}
+	subSlices, err := MapRepository(filepath.Join(subRoot, "pkg"), MapperOptions{RepositoryScan: "subblast"})
+	if err != nil {
+		t.Fatalf("MapRepository(subPath) error = %v", err)
+	}
+	subCore := sliceByTitle(t, subSlices, "Go package core")
+	if !containsString(subCore.Tags, "importers:5") || !containsString(subCore.Tags, "high-fan-in") {
+		t.Fatalf("subPath core tags = %v, want importers:5 and high-fan-in when go.mod lives at checkout root", subCore.Tags)
+	}
+
+	outerRoot := t.TempDir()
+	writeFile(t, outerRoot, "go.mod", "module example.com/unrelated-parent\n\ngo 1.22\n")
+	nestedCheckout := filepath.Join(outerRoot, "checkout")
+	writeFile(t, nestedCheckout, ".git/HEAD", "ref: refs/heads/main\n")
+	if got := findEnclosingGoModule(nestedCheckout); got.path != "" {
+		t.Fatalf("findEnclosingGoModule(root with .git) = %+v, want empty module", got)
+	}
+}
+
 func sliceByTitle(t *testing.T, slices []store.ReviewSlice, title string) store.ReviewSlice {
 	t.Helper()
 	for _, slice := range slices {
@@ -151,14 +227,12 @@ func TestGoImportGraphParsesOnlyIndexedFiles(t *testing.T) {
 	if got := newGoImportGraph(root, files, lines).imports("a"); len(got) != 1 || got[0] != "b" {
 		t.Fatalf("imports(a) = %v, want [b]", got)
 	}
-	// A file over the reference size bound has no line count and is not read.
 	delete(lines, "a/a.go")
 	if got := newGoImportGraph(root, files, lines).imports("a"); len(got) != 0 {
 		t.Fatalf("imports(a) = %v, want none for an unindexed file", got)
 	}
 }
 
-// Large packages are split into bounded parts; no file is left unreviewed.
 func TestMapRepositoryCoversEveryFileOfLargePackages(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "backend/package.json", `{"name":"backend"}`)
@@ -254,8 +328,6 @@ func TestReferenceFilesFollowTSConfigPathAliases(t *testing.T) {
 	}
 }
 
-// Node package tests are slice tests, as Go package tests are: they do not
-// take excerpt budget from the package's source or form fallback slices.
 func TestMapRepositoryKeepsNodeTestsOutOfOwnedFiles(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "backend/package.json", `{"name":"backend","scripts":{"test":"bun test"}}`)
@@ -336,7 +408,6 @@ func TestReferenceFilesFollowRequireExportConditions(t *testing.T) {
 	}
 }
 
-// Node picks the first matching condition in the package's own key order.
 func TestReferenceFilesHonorExportConditionOrder(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "nodefirst/package.json", `{"name":"@app/nodefirst","exports":{"node":"./node.ts","default":"./fallback.ts"}}`)
@@ -405,13 +476,11 @@ func TestReferenceFilesFollowNodeAddonsAndFallbackArrays(t *testing.T) {
 
 func TestReferenceFilesFollowInheritedAliasesAndSubpathImports(t *testing.T) {
 	root := t.TempDir()
-	// A shared base outside the package's own directories defines the alias.
 	writeFile(t, root, "configs/tsconfig.base.json", `{"compilerOptions":{"paths":{"@shared/*":["../shared/src/*"]}}}`)
 	writeFile(t, root, "packages/web/tsconfig.json", `{"extends":"../../configs/tsconfig.base","compilerOptions":{"strict":true}}`)
 	writeFile(t, root, "packages/web/package.json", `{"name":"@app/web"}`)
 	writeFile(t, root, "packages/web/src/app.ts", "import { util } from '@shared/util'\n")
 	writeFile(t, root, "shared/src/util.ts", "export const util = 1\n")
-	// Subpath imports resolve through the importer's own package.
 	writeFile(t, root, "packages/api/package.json", `{"name":"@app/api","imports":{"#db":"./src/db.ts","#internal/*":{"node":"./src/internal/*.ts"}}}`)
 	writeFile(t, root, "packages/api/src/server.ts", "import { db } from '#db'\nimport { auth } from '#internal/auth'\n")
 	writeFile(t, root, "packages/api/src/db.ts", "export const db = 1\n")
@@ -451,8 +520,6 @@ func TestReferenceFilesFollowJSONImports(t *testing.T) {
 	}
 }
 
-// An exports map hides subpaths it does not export, while an exported build
-// output still maps back to the package's source.
 func TestReferenceFilesRespectPackageExportsEncapsulation(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "lib/package.json", `{"name":"@app/lib","exports":{".":"./dist/index.js"}}`)
@@ -472,8 +539,6 @@ func TestReferenceFilesRespectPackageExportsEncapsulation(t *testing.T) {
 	}
 }
 
-// A baseUrl resolves bare specifiers from its directory after every paths
-// entry, and workspace packages still resolve when it has no match.
 func TestReferenceFilesFollowTSConfigBaseURL(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "web/tsconfig.json", `{"compilerOptions":{"baseUrl":"src","paths":{"@lib/*":["lib/*"]}}}`)
@@ -482,7 +547,6 @@ func TestReferenceFilesFollowTSConfigBaseURL(t *testing.T) {
 	writeFile(t, root, "web/src/lib/x.ts", "export const x = 1\n")
 	writeFile(t, root, "shared/package.json", `{"name":"@app/shared","main":"./index.ts"}`)
 	writeFile(t, root, "shared/index.ts", "export const shared = 1\n")
-	// An inherited baseUrl applies to a config that sets neither option.
 	writeFile(t, root, "api/tsconfig.base.json", `{"compilerOptions":{"baseUrl":"."}}`)
 	writeFile(t, root, "api/tsconfig.json", `{"extends":"./tsconfig.base.json"}`)
 	writeFile(t, root, "api/server.ts", "import { db } from 'store/db'\n")
@@ -505,7 +569,6 @@ func TestReferenceFilesFollowTSConfigBaseURL(t *testing.T) {
 	}
 }
 
-// A config's own paths resolve from the baseUrl it inherits.
 func TestReferenceFilesResolvePathsFromAnInheritedBaseURL(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "app/tsconfig.base.json", `{"compilerOptions":{"baseUrl":"./src"}}`)

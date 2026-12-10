@@ -52,6 +52,7 @@ func compactTaskReceiptForPruning(t *testing.T, db *sqlite.Store, namespace, tas
 }
 
 func TestGatewayTaskReceiptPruningRequiresAuthoritativeAbsence(t *testing.T) {
+	t.Parallel()
 	forbidden := apierrors.NewForbidden(schema.GroupResource{Group: "orka.ai", Resource: "tasks"}, "old-task", errors.New("unavailable"))
 	for _, tt := range []struct {
 		name         string
@@ -156,6 +157,7 @@ func (s *failingReceiptMaintenanceStore) DeleteGatewayTaskCleanupReceipt(ctx con
 }
 
 func TestGatewayTaskReceiptPruningAdvancesAndRetriesBoundedPages(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"live Task", "read error", "delete error"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
@@ -207,7 +209,7 @@ func TestGatewayTaskReceiptPruningAdvancesAndRetriesBoundedPages(t *testing.T) {
 			_, err = db.GetGatewayTaskCleanupReceipt(ctx, second.Namespace, second.TaskName, second.TaskUID)
 			require.ErrorIs(t, err, store.ErrNotFound, "a blocked earlier receipt must not starve later receipts")
 			events.deleteError, blocked = nil, false
-			require.NoError(t, service.pruneGatewayTaskCleanupReceipts(ctx)) // End of scan resets the cursor.
+			require.NoError(t, service.pruneGatewayTaskCleanupReceipts(ctx))
 			require.NoError(t, service.pruneGatewayTaskCleanupReceipts(ctx))
 			_, err = db.GetGatewayTaskCleanupReceipt(ctx, first.Namespace, first.TaskName, first.TaskUID)
 			require.ErrorIs(t, err, store.ErrNotFound, "the retained receipt must be retried after the scan wraps")

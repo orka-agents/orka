@@ -17,10 +17,7 @@ const (
 	MaxMCPArgumentsBytes = 256 << 10
 	MaxMCPResultBytes    = 1 << 20
 
-	MCPBrokerCallPath = "/internal/v2/acp/mcp/tools/call"
-	// MCPBrokerPoolNamespaceHeader and MCPBrokerPoolUIDHeader carry the
-	// non-secret pool identity so the broker can resolve and verify the
-	// controller bearer before consuming the request body.
+	MCPBrokerCallPath            = "/internal/v2/acp/mcp/tools/call"
 	MCPBrokerPoolNamespaceHeader = "X-Orka-ACP-Pool-Namespace"
 	MCPBrokerPoolUIDHeader       = "X-Orka-ACP-Pool-UID"
 )
@@ -44,8 +41,6 @@ const (
 	MCPToolEffectConsequential MCPToolEffect = "consequential"
 )
 
-// MCPToolErrorCodeConnectionRequired marks an error result the requester
-// fixes by linking or re-linking their account; its message says how.
 const MCPToolErrorCodeConnectionRequired = "connection_required"
 
 type MCPToolDescriptor struct {
@@ -55,9 +50,7 @@ type MCPToolDescriptor struct {
 	Source           MCPToolSource   `json:"source"`
 	Effect           MCPToolEffect   `json:"effect"`
 	DefinitionDigest string          `json:"definitionDigest,omitempty"`
-	// Forward marks a forwarding Tool, which the runtime serves to a
-	// command-line client and never lists to the model.
-	Forward *MCPToolForward `json:"forward,omitempty"`
+	Forward          *MCPToolForward `json:"forward,omitempty"`
 }
 
 func (d MCPToolDescriptor) Validate() error {
@@ -102,8 +95,6 @@ func (d MCPToolDescriptor) Validate() error {
 		return fmt.Errorf("provider-native tool %q must not carry an MCP input schema", d.Name)
 	}
 	if d.Forward != nil {
-		// Reads are read-only; the derived write tool is consequential and
-		// named after its Tool.
 		effect := MCPToolEffectReadOnly
 		if d.Forward.Write {
 			effect = MCPToolEffectConsequential
@@ -200,8 +191,6 @@ func (p MCPToolPolicy) Allows(name string) bool {
 	if strings.TrimSpace(name) == "" || !slices.Contains(p.AllowedToolNames, name) || slices.Contains(p.DisallowedToolNames, name) {
 		return false
 	}
-	// Denying a forwarding Tool denies the write tool derived from it,
-	// whichever path built the lists.
 	if base := MCPForwardToolResource(name); base != name && slices.Contains(p.DisallowedToolNames, base) {
 		return false
 	}
@@ -225,8 +214,6 @@ type MCPApprovalPolicy struct {
 	RequiredTools []string `json:"requiredTools,omitempty"`
 }
 
-// Approval waiting does not consume the tool execution budget. The enclosing
-// MCP call remains subject to cancellation and the renewable prompt lease.
 const (
 	MCPApprovalWaitTimeout      = 10 * time.Minute
 	MCPApprovalExecutionTimeout = 4 * time.Minute
@@ -253,11 +240,6 @@ func (p MCPApprovalPolicy) Requires(toolName string) bool {
 	return slices.Contains(p.RequiredTools, toolName)
 }
 
-// NeedsRuntimeApprovals reports whether some approval-required tool is one
-// the runtime's own MCP client calls, and so needs a runtime that waits for
-// brokered approvals. A forwarding write tool is not: only a client
-// forwarder in the supervisor calls it, and that forwarder holds the
-// client's request while the broker waits.
 func (p MCPApprovalPolicy) NeedsRuntimeApprovals(toolPolicy MCPToolPolicy) bool {
 	for _, name := range p.RequiredTools {
 		index := slices.IndexFunc(toolPolicy.Tools, func(tool MCPToolDescriptor) bool { return tool.Name == name })
@@ -269,16 +251,30 @@ func (p MCPApprovalPolicy) NeedsRuntimeApprovals(toolPolicy MCPToolPolicy) bool 
 }
 
 type MCPPolicyConfiguration struct {
-	ToolPolicyDigest       string            `json:"toolPolicyDigest"`
-	ApprovalPolicyDigest   string            `json:"approvalPolicyDigest"`
-	MCPConfigurationDigest string            `json:"mcpConfigurationDigest"`
-	ToolPolicy             MCPToolPolicy     `json:"toolPolicy"`
-	ApprovalPolicy         MCPApprovalPolicy `json:"approvalPolicy"`
+	ToolPolicyDigest       string               `json:"toolPolicyDigest"`
+	ApprovalPolicyDigest   string               `json:"approvalPolicyDigest"`
+	MCPConfigurationDigest string               `json:"mcpConfigurationDigest"`
+	ToolPolicy             MCPToolPolicy        `json:"toolPolicy"`
+	ApprovalPolicy         MCPApprovalPolicy    `json:"approvalPolicy"`
+	NativePermissions      NativePermissionMode `json:"nativePermissions,omitempty"`
 }
 
-// MCPPolicyRequiresPermissionCapability reports whether enforcing one policy
-// requires the runtime to emit ACP permission requests for provider-native
-// tools. Orka decides brokered tool approvals through the MCP call itself.
+type NativePermissionMode string
+
+const (
+	NativePermissionsPreapproved NativePermissionMode = ""
+	NativePermissionsAsk         NativePermissionMode = "ask"
+)
+
+func (m NativePermissionMode) Validate() error {
+	switch m {
+	case NativePermissionsPreapproved, NativePermissionsAsk:
+		return nil
+	default:
+		return fmt.Errorf("native permission mode %q is unsupported", m)
+	}
+}
+
 func MCPPolicyRequiresPermissionCapability(toolPolicy MCPToolPolicy, _ MCPApprovalPolicy) bool {
 	return slices.ContainsFunc(toolPolicy.Tools, func(tool MCPToolDescriptor) bool {
 		return tool.Source == MCPToolSourceProviderNative
@@ -286,6 +282,9 @@ func MCPPolicyRequiresPermissionCapability(toolPolicy MCPToolPolicy, _ MCPApprov
 }
 
 func (c MCPPolicyConfiguration) validate() error {
+	if err := c.NativePermissions.Validate(); err != nil {
+		return err
+	}
 	if err := validateSHA256Digest(c.ToolPolicyDigest); err != nil {
 		return fmt.Errorf("tool policy digest: %w", err)
 	}
@@ -339,9 +338,6 @@ func (c MCPPolicyConfiguration) Matches(other MCPPolicyConfiguration) bool {
 	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }
 
-// MCPApprovalEvidence is retained so legacy runtime-supplied grants receive an
-// explicit rejection. Only the controller's persisted decision authorizes a
-// brokered tool; an ACP permission response is not approval evidence.
 type MCPApprovalEvidence struct {
 	PermissionRequestID PermissionRequestID `json:"permissionRequestID"`
 	ToolCallID          string              `json:"toolCallID"`

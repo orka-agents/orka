@@ -18,8 +18,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-// newExecutionPatchFixture stores a Pending agent Task whose prompt is being
-// submitted, and returns the Task as last read from the API server.
 func newExecutionPatchFixture(t *testing.T) (client.WithWatch, *corev1alpha1.Task) {
 	t.Helper()
 	task := &corev1alpha1.Task{
@@ -37,8 +35,6 @@ func newExecutionPatchFixture(t *testing.T) (client.WithWatch, *corev1alpha1.Tas
 	return kube, task
 }
 
-// markPromptRunning is the execution mutation the dispatcher applies when the
-// runtime accepts a prompt.
 func markPromptRunning(status *corev1alpha1.TaskExecutionStatus) {
 	status.State = corev1alpha1.TaskExecutionStateRunning
 	status.Reason = ""
@@ -57,6 +53,7 @@ func countStatusPatchConflicts(conflicts *int) func(context.Context, client.Clie
 }
 
 func TestACPPatchExecutionKeepsConcurrentTerminalPhase(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		concurrent corev1alpha1.TaskPhase
@@ -76,8 +73,6 @@ func TestACPPatchExecutionKeepsConcurrentTerminalPhase(t *testing.T) {
 			completed := metav1.NewTime(time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC))
 			const message = "finished by another writer"
 
-			// Another writer finishes the Task after the dispatcher has read it
-			// as Pending but before the dispatcher's Running transition lands.
 			reads, conflicts := 0, 0
 			racing := interceptor.NewClient(kube, interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, objectKey client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -141,13 +136,12 @@ func TestACPPatchExecutionKeepsConcurrentTerminalPhase(t *testing.T) {
 }
 
 func TestACPPatchExecutionStopsAfterRepeatedConflicts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kube, task := newExecutionPatchFixture(t)
 	key := client.ObjectKeyFromObject(task)
 	before := task.DeepCopy()
 
-	// Another writer updates the Task after every dispatcher read, so every
-	// dispatcher write is stale.
 	reads, conflicts := 0, 0
 	busy := interceptor.NewClient(kube, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, objectKey client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -198,12 +192,11 @@ func TestACPPatchExecutionStopsAfterRepeatedConflicts(t *testing.T) {
 }
 
 func TestACPPatchExecutionReadsPastStaleCache(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kube, task := newExecutionPatchFixture(t)
 	key := client.ObjectKeyFromObject(task)
 
-	// The informer cache still holds the Task from before the dispatcher's
-	// previous status write.
 	stale := task.DeepCopy()
 	task.Status.Execution.RuntimeSessionSupervisorBootID = "boot-1"
 	if err := kube.Status().Update(ctx, task); err != nil {

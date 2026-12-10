@@ -13,6 +13,7 @@ import (
 )
 
 func TestRestrictedAIWorkerProfile(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ release, namespace, fullname string }{
 		{"test", "orka-test", "test-orka"},
 		{"other", "other-namespace", "bounded"},
@@ -60,6 +61,7 @@ func TestRestrictedAIWorkerProfile(t *testing.T) {
 }
 
 func TestRestrictedWorkerContextAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", "enforce"} {
 		for _, configured := range []bool{false, true} {
 			t.Run(mode+"/"+map[bool]string{false: "no-issuer", true: "issuer"}[configured], func(t *testing.T) {
@@ -86,6 +88,7 @@ func TestRestrictedWorkerContextAuthorization(t *testing.T) {
 }
 
 func TestRestrictedWorkerRejectsUnsafeConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, setting, want string
 	}{
@@ -105,6 +108,7 @@ func TestRestrictedWorkerRejectsUnsafeConfiguration(t *testing.T) {
 }
 
 func TestDefaultWorkerProfileUnchanged(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "rbac", "worker_role.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +135,6 @@ func TestDefaultWorkerProfileUnchanged(t *testing.T) {
 			t.Errorf("default worker profile changed explicit context mode %q", mode)
 		}
 	}
-	// --reuse-values can replace chart defaults with values from an older release.
 	chart := t.TempDir()
 	if err := os.CopyFS(chart, os.DirFS("static")); err != nil {
 		t.Fatal(err)
@@ -154,7 +157,7 @@ func TestDefaultWorkerProfileUnchanged(t *testing.T) {
 	}
 	helm, err := exec.LookPath("helm")
 	if err != nil {
-		t.Fatal(err) // earlier render helpers require Helm for this test
+		t.Fatal(err)
 	}
 	args := append([]string{"template", "test", chart, "--namespace", "orka-test"}, staticChartDefaultArgs()...)
 	rendered, err := exec.Command(helm, args...).CombinedOutput()

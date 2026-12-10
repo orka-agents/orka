@@ -33,10 +33,8 @@ import (
 )
 
 var (
-	// managerImage is the manager image to be built and loaded for testing.
 	managerImage = "ghcr.io/orka-agents/orka:latest"
 
-	// Worker, ACP runtime, clean-room publisher, and focused fixture images used by the e2e cluster.
 	aiWorkerImage                = "ghcr.io/orka-agents/orka/ai-worker:latest"
 	generalWorkerImage           = "ghcr.io/orka-agents/orka/general-worker:latest"
 	acpCodexRuntimeImage         = "ghcr.io/orka-agents/orka/acp-codex-runtime:e2e"
@@ -60,7 +58,6 @@ var (
 	e2eRegistryContainerName     string
 	e2eRegistryAddress           string
 
-	// E2E environment configuration (loaded from .env or environment)
 	e2eOpenAIAPIKey            string
 	e2eOpenAIBaseURL           string
 	e2eOpenAIModel             string
@@ -69,12 +66,9 @@ var (
 	e2eAnthropicModel          string
 	e2eGitHubToken             string
 	e2eLiveCopilotProxyBaseURL string
-	// e2eACPIdlePoolTTL is the controller's idle RuntimePool TTL for this run.
-	e2eACPIdlePoolTTL time.Duration
+	e2eACPIdlePoolTTL          time.Duration
 )
 
-// TestE2E runs the e2e test suite to validate the solution in an isolated environment.
-// The default setup requires Kind.
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
 	_, _ = fmt.Fprintf(GinkgoWriter, "Starting orka e2e test suite\n")
@@ -96,46 +90,75 @@ var _ = BeforeSuite(func() {
 		aiWorkerImage,
 		generalWorkerImage,
 		harnessV2FixtureImage,
-		fakeForgeImage,
-		mockLLMCaptureImage,
-		aimockAuthorityImage,
-		fakeEntraImage,
+	}
+	if !gatewayE2EEnabled() {
+		images = append(images,
+			fakeForgeImage,
+			mockLLMCaptureImage,
+			aimockAuthorityImage,
+			fakeEntraImage,
+		)
 	}
 	if gatewayE2EEnabled() {
 		images = append(images, gatewayReferenceAdapterImage, gatewayNativeWorkerImage)
 	}
-	for _, img := range images {
-		err := utils.LoadImageToKindClusterWithName(img)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), fmt.Sprintf("Failed to load image %s into Kind", img))
+	loadErrs := make([]error, len(images))
+	var loadWG sync.WaitGroup
+	for i, img := range images {
+		loadWG.Go(func() {
+			if err := utils.LoadImageToKindClusterWithName(img); err != nil {
+				loadErrs[i] = fmt.Errorf("load image %s into Kind: %w", img, err)
+			}
+		})
 	}
+	loadWG.Wait()
+	ExpectWithOffset(1, errors.Join(loadErrs...)).NotTo(HaveOccurred(), "Failed to load images into Kind")
 
 	By("publishing digest-pinned platform images to a Kind-local registry")
 	registry, registryContainer, err := prepareKindLocalRegistry()
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to prepare Kind-local registry")
 	e2eRegistryContainerName = registryContainer
 	e2eRegistryAddress = registry
-	managerRef, err = pushImageToLocalRegistry(registry, managerImage, "orka/controller:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish controller image")
-	aiWorkerRef, err = pushImageToLocalRegistry(registry, aiWorkerImage, "orka/ai-worker:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish AI worker image")
-	generalWorkerRef, err = pushImageToLocalRegistry(registry, generalWorkerImage, "orka/general-worker:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish general worker image")
-	if gatewayE2EEnabled() {
-		gatewayNativeWorkerRef, err = pushImageToLocalRegistry(
-			registry, gatewayNativeWorkerImage, "orka/gateway-e2e-worker:e2e",
-		)
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish Gateway native worker fixture image")
+	type registryPush struct {
+		source string
+		target string
+		dest   *string
 	}
-	acpCodexRuntimeRef, err = pushImageToLocalRegistry(registry, acpCodexRuntimeImage, "orka/acp-codex-runtime:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish Codex ACP runtime image")
-	acpClaudeRuntimeRef, err = pushImageToLocalRegistry(registry, acpClaudeRuntimeImage, "orka/acp-claude-runtime:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish Claude ACP runtime image")
-	acpCopilotRuntimeRef, err = pushImageToLocalRegistry(registry, acpCopilotRuntimeImage, "orka/acp-copilot-runtime:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish Copilot ACP runtime image")
-	acpOpencodeRuntimeRef, err = pushImageToLocalRegistry(registry, acpOpencodeRuntimeImage, "orka/acp-opencode-runtime:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish OpenCode ACP runtime image")
-	workspacePublisherRef, err = pushImageToLocalRegistry(registry, workspacePublisherImage, "orka/workspace-publisher:e2e")
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to publish workspace publisher image")
+	pushes := []registryPush{
+		{managerImage, "orka/controller:e2e", &managerRef},
+		{aiWorkerImage, "orka/ai-worker:e2e", &aiWorkerRef},
+		{generalWorkerImage, "orka/general-worker:e2e", &generalWorkerRef},
+		{workspacePublisherImage, "orka/workspace-publisher:e2e", &workspacePublisherRef},
+	}
+	if gatewayE2EEnabled() {
+		pushes = append(pushes, registryPush{gatewayNativeWorkerImage, "orka/gateway-e2e-worker:e2e", &gatewayNativeWorkerRef})
+		placeholderDigest := "@sha256:" + strings.Repeat("0", 64)
+		acpCodexRuntimeRef = "example.invalid/orka/acp-codex-runtime" + placeholderDigest
+		acpClaudeRuntimeRef = "example.invalid/orka/acp-claude-runtime" + placeholderDigest
+		acpCopilotRuntimeRef = "example.invalid/orka/acp-copilot-runtime" + placeholderDigest
+		acpOpencodeRuntimeRef = "example.invalid/orka/acp-opencode-runtime" + placeholderDigest
+	} else {
+		pushes = append(pushes,
+			registryPush{acpCodexRuntimeImage, "orka/acp-codex-runtime:e2e", &acpCodexRuntimeRef},
+			registryPush{acpClaudeRuntimeImage, "orka/acp-claude-runtime:e2e", &acpClaudeRuntimeRef},
+			registryPush{acpCopilotRuntimeImage, "orka/acp-copilot-runtime:e2e", &acpCopilotRuntimeRef},
+			registryPush{acpOpencodeRuntimeImage, "orka/acp-opencode-runtime:e2e", &acpOpencodeRuntimeRef},
+		)
+	}
+	pushErrs := make([]error, len(pushes))
+	var pushWG sync.WaitGroup
+	for i, push := range pushes {
+		pushWG.Go(func() {
+			ref, pushErr := pushImageToLocalRegistry(registry, push.source, push.target)
+			if pushErr != nil {
+				pushErrs[i] = fmt.Errorf("publish %s: %w", push.target, pushErr)
+				return
+			}
+			*push.dest = ref
+		})
+	}
+	pushWG.Wait()
+	ExpectWithOffset(1, errors.Join(pushErrs...)).NotTo(HaveOccurred(), "Failed to publish platform images")
 
 	By("loading e2e environment configuration")
 	projectDir, _ := utils.GetProjectDir()
@@ -175,7 +198,7 @@ var _ = BeforeSuite(func() {
 	_, err = utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to create the Vekil namespace")
 
-	if e2eMockLLMEnabled() {
+	if e2eMockLLMEnabled() && !gatewayE2EEnabled() {
 		By("deploying the aimock mock LLM for providers without a live key")
 		suiteMockLLM.deploy(projectDir)
 	}
@@ -283,10 +306,6 @@ var _ = BeforeSuite(func() {
 	}, 30*time.Second, time.Second).Should(Succeed())
 	_, _ = fmt.Fprintf(GinkgoWriter, "Resolved controller-manager deployment: %s\n", controllerManagerDeployment)
 
-	// make deploy installs the fail-closed orka-admission webhooks. Like a
-	// production rollout's second wave, the controller trusts Task provenance
-	// (and so enables coordination messaging and cancel_task) only after the
-	// provenance handler is in place.
 	By("verifying the Task provenance webhook is installed")
 	cmd = exec.Command("kubectl", "get", "validatingwebhookconfiguration", "orka-admission",
 		"-o", "jsonpath={.webhooks[*].clientConfig.service.path}")
@@ -295,10 +314,6 @@ var _ = BeforeSuite(func() {
 	ExpectWithOffset(1, webhookPaths).To(ContainSubstring("/validate-core-orka-ai-v1alpha1-task-provenance"))
 
 	By("patching the controller-manager deployment to use kind-loaded images")
-	// Profile checks can start many distinct runtime pools in a minute, so the
-	// default lane releases idle workers after 5s to leave CPU for the
-	// following container tests. The agent runtime lifecycle job sets the
-	// production default, which its park and resume checks rely on.
 	idleTTL := strings.TrimSpace(os.Getenv("E2E_ACP_IDLE_POOL_TTL"))
 	if idleTTL == "" {
 		idleTTL = "5s"
@@ -313,8 +328,6 @@ var _ = BeforeSuite(func() {
 			`{"name":"ORKA_ENABLE_WORKSPACE_PROVIDER_API","value":"true"},`+
 			`{"name":"ORKA_WORKSPACE_CLASS_USE_ADMISSION_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_WORKSPACE_DISPATCH_ENABLED","value":"true"},`+
-			// Runtime skills reuse toolbox delivery; only the suite's own skill
-			// images are allowed.
 			`{"name":"ORKA_ACP_TOOLBOXES_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_TOOLBOX_ALLOWED_REGISTRIES","value":"`+e2eRegistryAddress+"/"+repositoryConfigSkillRegistryPath+`"},`+
 			`{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"}],`+
@@ -333,6 +346,7 @@ var _ = BeforeSuite(func() {
 		dumpControllerManagerDiagnostics()
 	}
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed waiting for the controller-manager rollout")
+	waitControllerWriteFencesOpen()
 })
 
 var _ = AfterSuite(func() {
@@ -389,7 +403,7 @@ var _ = AfterSuite(func() {
 				"-n", namespace, "--ignore-not-found", "--wait=true", "--timeout=20s")
 		})
 	}
-	if e2eMockLLMEnabled() {
+	if e2eMockLLMEnabled() && !gatewayE2EEnabled() {
 		step("deleting the aimock mock LLM", suiteMockLLM.delete)
 	}
 	step("undeploying the controller-manager", func() error {
@@ -425,9 +439,6 @@ func runBoundedE2ECleanup(timeout time.Duration, name string, args ...string) er
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
-	// CommandContext kills only the direct process. A timed-out make recipe
-	// can leave kubectl holding the output pipes open, so Wait would otherwise
-	// outlive this helper's deadline and eventually trip the suite timeout.
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -438,7 +449,6 @@ func runBoundedE2ECleanup(timeout time.Duration, name string, args ...string) er
 	return nil
 }
 
-// loadEnvFile reads a .env file and sets environment variables that are not already set.
 func loadEnvFile(path string) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -473,6 +483,7 @@ func dumpControllerManagerDiagnostics() {
 		{"describe", "pods", "-l", "control-plane=controller-manager", "-n", namespace},
 		{"logs", "-l", "control-plane=controller-manager", "-n", namespace, "--all-containers=true", "--prefix=true", "--tail=500"},
 		{"get", "lease", "03b49a10.orka.ai", "-n", namespace, "-o", "yaml"},
+		{"get", "controllerepoch", "-n", namespace, "-o", "yaml"},
 		{"get", "events", "-n", namespace, "--sort-by=.lastTimestamp"},
 		{"get", "deployments", "-l", "control-plane=controller-manager", "-n", namespace, "-o", "yaml"},
 	} {
@@ -502,18 +513,10 @@ func controllerManagerDeploymentName() (string, error) {
 	return name, nil
 }
 
-// controllerRolloutStartupMargin covers scheduling, image start and readiness
-// of the replacement controller-manager Pod.
 const controllerRolloutStartupMargin = 3 * time.Minute
 
-// controllerRolloutMinimumTimeout keeps a short grace period from making the
-// wait shorter than the fixed 5m these rollouts used before.
 const controllerRolloutMinimumTimeout = 5 * time.Minute
 
-// controllerRolloutTimeout bounds a controller-manager rollout. The Deployment
-// uses the Recreate strategy, so the new Pod starts only after the old one has
-// exited, and the old one may spend its whole termination grace period in the
-// upgrade drain.
 func controllerRolloutTimeout(deployment string) time.Duration {
 	output, err := utils.Run(exec.Command("kubectl", "get", "deployment", deployment, "-n", namespace,
 		"-o", "jsonpath={.spec.template.spec.terminationGracePeriodSeconds}"))
@@ -526,7 +529,6 @@ func controllerRolloutTimeout(deployment string) time.Duration {
 	return max(time.Duration(grace)*time.Second+controllerRolloutStartupMargin, controllerRolloutMinimumTimeout)
 }
 
-// createK8sSecret creates a Kubernetes Secret with the given key-value data.
 func createK8sSecret(name, ns string, data map[string]string) error {
 	secret := map[string]interface{}{
 		"apiVersion": "v1",
@@ -652,14 +654,11 @@ func sanitizeDockerName(value string) string {
 
 }
 
-// e2eImageBuild is one image the suite builds before any spec runs.
 type e2eImageBuild struct {
 	image string
 	args  []string
 }
 
-// e2eImageBuilds lists exactly the images the suite loads. Platform images use
-// their Makefile targets so the Dockerfile and build flags stay in one place.
 func e2eImageBuilds() []e2eImageBuild {
 	makeTarget := func(target, variable, image string) e2eImageBuild {
 		return e2eImageBuild{image: image, args: []string{"make", target, variable + "=" + image}}
@@ -671,29 +670,29 @@ func e2eImageBuilds() []e2eImageBuild {
 		makeTarget("docker-build", "IMG", managerImage),
 		makeTarget("docker-build-ai-worker", "AI_WORKER_IMG", aiWorkerImage),
 		makeTarget("docker-build-general-worker", "GENERAL_WORKER_IMG", generalWorkerImage),
-		makeTarget("docker-build-acp-codex-runtime", "ACP_CODEX_RUNTIME_IMG", acpCodexRuntimeImage),
-		makeTarget("docker-build-acp-claude-runtime", "ACP_CLAUDE_RUNTIME_IMG", acpClaudeRuntimeImage),
-		makeTarget("docker-build-acp-copilot-runtime", "ACP_COPILOT_RUNTIME_IMG", acpCopilotRuntimeImage),
-		makeTarget("docker-build-acp-opencode-runtime", "ACP_OPENCODE_RUNTIME_IMG", acpOpencodeRuntimeImage),
 		makeTarget("docker-build-workspace-publisher", "WORKSPACE_PUBLISHER_IMG", workspacePublisherImage),
 		dockerBuild(harnessV2FixtureImage, "cmd/orka-harness-v2-e2e-fixture/Dockerfile"),
-		dockerBuild(fakeForgeImage, "test/fixtures/fakeforge/Dockerfile"),
-		dockerBuild(mockLLMCaptureImage, "test/fixtures/aimockcapture/Dockerfile"),
-		dockerBuild(aimockAuthorityImage, "test/fixtures/aimockauthority/Dockerfile"),
-		dockerBuild(fakeEntraImage, "test/fixtures/fakeentra/Dockerfile"),
 	}
 	if gatewayE2EEnabled() {
 		builds = append(builds,
 			dockerBuild(gatewayReferenceAdapterImage, "cmd/orka-gateway-reference-adapter/Dockerfile"),
 			dockerBuild(gatewayNativeWorkerImage, "cmd/orka-gateway-e2e-worker/Dockerfile"),
 		)
+		return builds
 	}
+	builds = append(builds,
+		makeTarget("docker-build-acp-codex-runtime", "ACP_CODEX_RUNTIME_IMG", acpCodexRuntimeImage),
+		makeTarget("docker-build-acp-claude-runtime", "ACP_CLAUDE_RUNTIME_IMG", acpClaudeRuntimeImage),
+		makeTarget("docker-build-acp-copilot-runtime", "ACP_COPILOT_RUNTIME_IMG", acpCopilotRuntimeImage),
+		makeTarget("docker-build-acp-opencode-runtime", "ACP_OPENCODE_RUNTIME_IMG", acpOpencodeRuntimeImage),
+		dockerBuild(fakeForgeImage, "test/fixtures/fakeforge/Dockerfile"),
+		dockerBuild(mockLLMCaptureImage, "test/fixtures/aimockcapture/Dockerfile"),
+		dockerBuild(aimockAuthorityImage, "test/fixtures/aimockauthority/Dockerfile"),
+		dockerBuild(fakeEntraImage, "test/fixtures/fakeentra/Dockerfile"),
+	)
 	return builds
 }
 
-// buildE2EImages runs the builds E2E_IMAGE_BUILD_JOBS at a time (default 3).
-// Concurrent builds overlap their downloads, and BuildKit cache mounts let
-// later Go builds reuse modules and packages compiled by earlier ones.
 func buildE2EImages(builds []e2eImageBuild) {
 	jobs := 3
 	if value := strings.TrimSpace(os.Getenv("E2E_IMAGE_BUILD_JOBS")); value != "" {
@@ -702,6 +701,8 @@ func buildE2EImages(builds []e2eImageBuild) {
 		ExpectWithOffset(1, parsed).To(BeNumerically(">=", 1), "E2E_IMAGE_BUILD_JOBS must be at least 1")
 		jobs = parsed
 	}
+	cacheSrc := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_SRC"))
+	cacheDest := strings.TrimSpace(os.Getenv("E2E_BUILDX_CACHE_DEST"))
 	start := time.Now()
 	slots := make(chan struct{}, jobs)
 	errs := make([]error, len(builds))
@@ -711,7 +712,11 @@ func buildE2EImages(builds []e2eImageBuild) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			began := time.Now()
-			if _, err := utils.Run(exec.Command(build.args[0], build.args[1:]...)); err != nil {
+			args := build.args
+			if cacheSrc != "" || cacheDest != "" {
+				args = e2eBuildxLocalCommand(build, cacheSrc, cacheDest)
+			}
+			if _, err := utils.Run(exec.Command(args[0], args[1:]...)); err != nil {
 				errs[i] = fmt.Errorf("build %s: %w", build.image, err)
 				return
 			}
@@ -722,6 +727,50 @@ func buildE2EImages(builds []e2eImageBuild) {
 	_, _ = fmt.Fprintf(GinkgoWriter, "built %d images in %s with %d jobs\n",
 		len(builds), time.Since(start).Round(time.Second), jobs)
 	ExpectWithOffset(1, errors.Join(errs...)).NotTo(HaveOccurred(), "Failed to build Docker images")
+}
+
+func e2eBuildxLocalCommand(build e2eImageBuild, cacheSrc, cacheDest string) []string {
+	dockerfile, ok := e2eBuildDockerfile(build)
+	if !ok {
+		return build.args
+	}
+	scope := sanitizeDockerName(build.image)
+	args := []string{"docker", "buildx", "build", "--load", "-t", build.image, "-f", dockerfile}
+	if cacheSrc != "" {
+		scopeSrc := filepath.Join(cacheSrc, scope)
+		if _, err := os.Stat(filepath.Join(scopeSrc, "index.json")); err == nil {
+			args = append(args, "--cache-from", "type=local,src="+scopeSrc)
+		}
+	}
+	if cacheDest != "" && !strings.HasPrefix(dockerfile, "workers/acp/images/") {
+		scopeDest := filepath.Join(cacheDest, scope)
+		if err := os.MkdirAll(scopeDest, 0o755); err == nil {
+			args = append(args, "--cache-to", "type=local,dest="+scopeDest+",mode=min,compression=zstd")
+		}
+	}
+	args = append(args, ".")
+	return args
+}
+
+func e2eBuildDockerfile(build e2eImageBuild) (string, bool) {
+	args := build.args
+	if len(args) == 3 && args[0] == "make" {
+		dockerfile, ok := map[string]string{
+			"docker-build":                      "Dockerfile",
+			"docker-build-ai-worker":            "workers/ai/Dockerfile",
+			"docker-build-general-worker":       "workers/general/Dockerfile",
+			"docker-build-acp-codex-runtime":    "workers/acp/images/codex/Dockerfile",
+			"docker-build-acp-claude-runtime":   "workers/acp/images/claude/Dockerfile",
+			"docker-build-acp-copilot-runtime":  "workers/acp/images/copilot/Dockerfile",
+			"docker-build-acp-opencode-runtime": "workers/acp/images/opencode/Dockerfile",
+			"docker-build-workspace-publisher":  "workers/publisher/Dockerfile",
+		}[args[1]]
+		return dockerfile, ok
+	}
+	if len(args) == 7 && args[0] == "docker" && args[1] == "build" && args[2] == "-t" && args[4] == "-f" && args[6] == "." {
+		return args[5], true
+	}
+	return "", false
 }
 
 func gatewayE2EEnabled() bool {

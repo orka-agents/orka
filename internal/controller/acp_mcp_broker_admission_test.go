@@ -83,6 +83,7 @@ func requireNoMCPApprovalAdmission(t *testing.T, f *mcpApprovalFixture) {
 }
 
 func TestMCPApprovalFirstCallWaitsForDurableAcceptance(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -96,7 +97,6 @@ func TestMCPApprovalFirstCallWaitsForDurableAcceptance(t *testing.T) {
 			done := f.start(f.request)
 			waitForMCPAdmissionBarrier(t, storage, done)
 			requireNoMCPApprovalAdmission(t, f)
-			// Execution guards must continue rejecting the submitting attempt.
 			require.Error(t, f.broker.Prompts.AuthorizeACPMCPPrompt(t.Context(), f.request))
 			accepted := *storage.current.Load()
 			accepted.ExecutionState = store.PromptExecutionAccepted
@@ -113,6 +113,7 @@ func TestMCPApprovalFirstCallWaitsForDurableAcceptance(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionStopsWhenPromptAuthorityEnds(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"lease cancelled", "attempt settled", "request cancelled", "operation expired", "session changed"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)

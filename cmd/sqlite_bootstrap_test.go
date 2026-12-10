@@ -13,6 +13,7 @@ import (
 	"github.com/orka-agents/orka/internal/storageclient/storageclienttest"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,8 +32,6 @@ func TestControllerSQLiteBootstrapSecretLifecycle(t *testing.T) {
 		return ensureAgentExecutionSnapshotKey(ctx, c, c, ref.Namespace,
 			agentExecutionSnapshotSecretOptions{Name: ref.Name, Key: "key"}, info.CanBootstrapSnapshotKey)
 	}
-	// A failed key load after schema creation must release the lock and leave
-	// resumable fresh history rather than misclassifying file existence.
 	failed, _, _, err := openControllerSQLiteStore(path, func(sqlite.DatasetInfo) ([]byte, error) {
 		return nil, errors.New("unavailable key service")
 	})
@@ -64,8 +63,6 @@ func TestControllerSQLiteBootstrapSecretLifecycle(t *testing.T) {
 	require.Nil(t, failed)
 	require.NoError(t, c.Get(ctx, ref, secret))
 	require.Empty(t, secret.Data)
-	// A completed dataset remains an existing installation even after all
-	// ordinary rows have been deleted.
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	_, err = raw.Exec(`DELETE FROM results`)
@@ -129,6 +126,30 @@ func TestControllerSQLiteBootstrapRejectsSchemaBeforeKeyLoader(t *testing.T) {
 	require.False(t, called)
 }
 
+func TestOpenControllerSQLiteStoreAppliesSynchronousMode(t *testing.T) {
+	for name, test := range map[string]struct {
+		options []sqlite.OpenOption
+		want    storagev1.DurabilityClass
+	}{
+		"full": {
+			options: []sqlite.OpenOption{sqlite.WithSynchronous(sqlite.SynchronousFull)}, want: storagev1.DurabilityLocalFsync,
+		},
+		"default": {want: storagev1.DurabilityLocalBuffered},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "store.db")
+			s, _, _, err := openControllerSQLiteStore(path, func(sqlite.DatasetInfo) ([]byte, error) {
+				return bytes.Repeat([]byte{0x42}, 32), nil
+			}, test.options...)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			info, err := s.Describe(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, test.want, info.Durability)
+		})
+	}
+}
+
 func TestControllerSQLiteBootstrapResumesAfterKeyWriteLostResponse(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "store.db")
@@ -140,7 +161,6 @@ func TestControllerSQLiteBootstrapResumesAfterKeyWriteLostResponse(t *testing.T)
 	firstLoader := func(info sqlite.DatasetInfo) ([]byte, error) {
 		_, err := ensureAgentExecutionSnapshotKey(ctx, c, c, ref.Namespace, opts, info.CanBootstrapSnapshotKey)
 		require.NoError(t, err)
-		// Simulate losing the startup result after the API server committed the key.
 		return nil, errors.New("lost startup response")
 	}
 	failed, _, _, err := openControllerSQLiteStore(path, firstLoader)
@@ -159,8 +179,6 @@ func TestControllerSQLiteBootstrapResumesAfterKeyWriteLostResponse(t *testing.T)
 	require.True(t, bytes.Equal(expected, actual), "retry replaced the committed key")
 }
 
-// The production store refuses every contract write that does not come
-// through the storage client with a write envelope.
 func TestControllerSQLiteStoreRequiresWriteEnvelopes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	s, _, _, err := openControllerSQLiteStore(path, func(sqlite.DatasetInfo) ([]byte, error) {

@@ -24,6 +24,7 @@ import (
 )
 
 func TestRemoteMCPControllerDoesNotHostOrProbe(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
@@ -52,7 +53,6 @@ func TestRemoteMCPControllerDoesNotHostOrProbe(t *testing.T) {
 		t.Fatalf("remote gained hosting state: %+v", tool)
 	}
 	assertRemoteMCPStatusStable(t, r, tool, statusWrites)
-	// Schemaless admission stays compatible; controller rejection must revoke acceptance.
 	tool.Spec.Parameters = nil
 	if err := c.Update(t.Context(), tool); err != nil {
 		t.Fatal(err)
@@ -117,12 +117,12 @@ func newRemoteMCPControllerFixture(t *testing.T, endpoint string) (*ToolReconcil
 }
 
 func TestRemoteMCPControllerRejectsConnectionPolicy(t *testing.T) {
+	t.Parallel()
 	r, tool, _ := newRemoteMCPControllerFixture(t, "https://8.8.8.8")
 	policy := &corev1alpha1.OutboundAccessPolicy{}
 	if err := r.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "egress"}, policy); err != nil {
 		t.Fatal(err)
 	}
-	// Even a malformed overlap must be rejected as non-gateway remote policy.
 	policy.Spec.Connection = &corev1alpha1.ConnectionOutboundAccess{}
 	if err := r.Update(t.Context(), policy); err != nil {
 		t.Fatal(err)
@@ -133,6 +133,7 @@ func TestRemoteMCPControllerRejectsConnectionPolicy(t *testing.T) {
 }
 
 func TestRemoteMCPControllerPrivateConnectorAllowanceDoesNotApply(t *testing.T) {
+	t.Parallel()
 	r, tool, _ := newRemoteMCPControllerFixture(t, "https://127.0.0.1")
 	r.SkipSSRFValidation = false
 	r.AllowPrivateConnectorEndpoints = true
@@ -156,6 +157,7 @@ func assertRemoteMCPStatusStable(t *testing.T, r *ToolReconciler, tool *corev1al
 }
 
 func TestRemoteMCPBackendTransitionClearsAccepted(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
 	for _, initial := range []string{"accepted", "rejected", "nonremote"} {
@@ -215,7 +217,6 @@ func TestRemoteMCPBackendTransitionClearsAccepted(t *testing.T) {
 				if got := meta.FindStatusCondition(tool.Status.Conditions, unrelated.Type); got == nil || !reflect.DeepEqual(*got, unrelated) {
 					t.Fatalf("unrelated condition changed: %+v", got)
 				}
-				// Actor ownership is recorded before the first health/status update.
 				if backend.name == "actor" {
 					reconcileAndGetRemoteMCPTool(t, r, tool)
 				}
@@ -258,6 +259,7 @@ func assertNonRemoteToolAvailability(t *testing.T, tool *corev1alpha1.Tool, avai
 }
 
 func TestRemoteMCPBackendTransitionStatusError(t *testing.T) {
+	t.Parallel()
 	r, tool, _ := newRemoteMCPControllerFixture(t, "https://example.com")
 	reconcileAndGetRemoteMCPTool(t, r, tool)
 	tool.Spec.MCP = nil
@@ -285,6 +287,7 @@ func TestRemoteMCPBackendTransitionStatusError(t *testing.T) {
 }
 
 func TestRemoteMCPBackendTransitionPreservesFinalization(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"backend-cleanup", "deletion"} {
 		t.Run(phase, func(t *testing.T) {
 			r, tool, writes := newRemoteMCPControllerFixture(t, "https://example.com")
@@ -310,6 +313,7 @@ func TestRemoteMCPBackendTransitionPreservesFinalization(t *testing.T) {
 }
 
 func TestRemoteMCPExcludedFromACP(t *testing.T) {
+	t.Parallel()
 	var tool corev1alpha1.Tool
 	if err := json.Unmarshal([]byte(`{"metadata":{"name":"remote"},"spec":{"description":"reviewed","brokeredToolClass":"read","parameters":{"type":"object"},"mcp":{"remote":{"url":"https://example.com/mcp","toolName":"read"}}}}`), &tool); err != nil {
 		t.Fatal(err)

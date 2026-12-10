@@ -4,10 +4,12 @@
 {{- include "orka.validateSQLiteController" . }}
 {{- include "orka.validateStorage" . }}
 {{- $storageConfigEnabled := include "orka.storageConfigEnabled" . -}}
+{{- $storageTokens := include "orka.storageServiceAccountTokens" . | fromJson -}}
 {{- include "orka.validateWebhooks" . }}
 {{- include "orka.validatePublisherAuth" . }}
 {{- include "orka.validateSubstrateCredentials" . }}
 {{- include "orka.validateAgentHosts" . }}
+{{- include "orka.validateAHP" . }}
 {{- include "orka.validateTaskWebhooks" . }}
 {{- $substrateCredentials := .Values.controller.substrate.apiCredentials | default dict -}}
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
@@ -134,6 +136,9 @@ spec:
             - --acp-provider-proxy-namespace={{ .Release.Namespace }}
             - --acp-provider-proxy-pod-labels=orka.ai/network-role=provider-auth-proxy
             - --acp-provider-proxy-token-file=/var/run/orka/provider-auth/token
+            {{- with dig "entra" "identity" "" .Values.providerProxy }}
+            - {{ printf "--acp-provider-proxy-entra-identity=%s" . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.controller.acpRuntime.codexImage }}
             - {{ printf "--acp-codex-runtime-image=%s" .Values.controller.acpRuntime.codexImage | quote }}
@@ -206,6 +211,10 @@ spec:
             {{- if dig "providerUseAuthorization" "enabled" false .Values.controller }}
             - --provider-use-authorization-enabled=true
             {{- end }}
+            {{- if dig "containerTaskSecretUse" "enabled" false .Values.controller }}
+            - --container-task-secret-use-authorization-enabled=true
+            - {{ printf "--container-task-secret-use-policy-name=%s-container-task-secret-use" (include "orka.fullname" .) | quote }}
+            {{- end }}
             {{- $entraTenant := dig "agentIdentity" "entra" "tenantID" "" .Values.controller }}
             {{- $entraBlueprint := dig "agentIdentity" "entra" "blueprintClientID" "" .Values.controller }}
             {{- if or $entraTenant $entraBlueprint }}
@@ -218,6 +227,9 @@ spec:
             - {{ printf "--agent-identity-entra-authority=%s" . | quote }}
             {{- end }}
             {{- end }}
+            {{- with dig "providerIdentities" "identities" (list) .Values.controller }}
+            - {{ printf "--provider-identities=%s" (dict "tokenAudience" (dig "providerIdentities" "tokenAudience" "" $.Values.controller | toString | trim | default "api://AzureADTokenExchange") "identities" . | toJson) | quote }}
+            {{- end }}
             {{- if dig "dashboard" "enabled" false .Values.controller }}
             - --dashboard-enabled=true
             {{- end }}
@@ -228,6 +240,48 @@ spec:
             # Matches this template's Pod label; each host's NetworkPolicy
             # admits only these Pods from the release namespace.
             - --agent-host-controller-pod-labels=orka.ai/network-role=controller
+            {{- end }}
+            {{- if include "orka.githubSignInEnabled" . }}
+            {{- $signIn := .Values.controller.githubSignIn }}
+            - --github-sign-in-enabled=true
+            - {{ printf "--github-sign-in-provider=%s" (include "orka.agentHostGitHub" . | fromYaml).providerName | quote }}
+            {{- with $signIn.allowedOrgs }}
+            - {{ printf "--github-sign-in-allowed-orgs=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with $signIn.allowedTeams }}
+            - {{ printf "--github-sign-in-allowed-teams=%s" (join "," .) | quote }}
+            {{- end }}
+            - {{ printf "--github-sign-in-create-hosts=%t" (ne $signIn.createHosts false) | quote }}
+            {{- end }}
+            {{- if include "orka.ahpEnabled" . }}
+            {{- with .Values.controller.ahp }}
+            - --enable-ahp-api=true
+            {{- if .tokenMaxTTL }}
+            - {{ printf "--ahp-token-max-ttl=%s" (toString .tokenMaxTTL) | quote }}
+            {{- end }}
+            {{- if .turnTimeout }}
+            - {{ printf "--ahp-turn-timeout=%s" (toString .turnTimeout) | quote }}
+            {{- end }}
+            {{- if .gitCredentialSecret }}
+            - {{ printf "--ahp-git-credential-secret=%s" .gitCredentialSecret | quote }}
+            {{- end }}
+            {{- if .workspaceClass }}
+            - {{ printf "--ahp-workspace-class=%s" .workspaceClass | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if include "orka.ahpWorkspacesEnabled" . }}
+            - {{ printf "--ahp-workspace-namespace=%s" (include "orka.ahpWorkspaceNamespace" .) | quote }}
+            - {{ printf "--ahp-workspace-image=%s" (include "orka.ahpWorkspaceImage" .) | quote }}
+            {{- /* Values reused from a release before AHP have no idle timeout;
+            the controller then keeps its own default. An explicit 0 is kept. */}}
+            {{- $idleTimeout := toString (dig "ahp" "workspaceIdleTimeout" "" .Values.controller) }}
+            {{- if $idleTimeout }}
+            - {{ printf "--ahp-workspace-idle-timeout=%s" $idleTimeout | quote }}
+            {{- end }}
+            {{- if .Values.controller.ahp.workspaceConnectorProvider }}
+            - {{ printf "--ahp-workspace-connector-provider=%s" .Values.controller.ahp.workspaceConnectorProvider | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.controller.oidc }}
             {{- if .issuer }}
@@ -391,12 +445,17 @@ spec:
             {{- end }}
             {{- if $storageConfigEnabled }}
             - --storage-config=/etc/orka/storage/storage.yaml
+            {{- if dig "experimental" "allowPartialWire" false (.Values.storage | default dict) }}
+            - --storage-allow-partial-wire
+            {{- end }}
             {{- if include "orka.storageUsesSQLite" . }}
             - --store-path={{ .Values.store.path }}
+            - --store-sqlite-synchronous={{ .Values.store.sqliteSynchronous | default "normal" }}
             {{- end }}
             {{- else }}
             - --store-backend=sqlite
             - --store-path={{ .Values.store.path }}
+            - --store-sqlite-synchronous={{ .Values.store.sqliteSynchronous | default "normal" }}
             {{- end }}
             - --ai-worker-image={{ include "orka.imageRef" .Values.workers.ai.image }}
             - --general-worker-image={{ include "orka.imageRef" .Values.workers.general.image }}
@@ -579,6 +638,13 @@ spec:
               mountPath: /etc/orka/storage
               readOnly: true
             {{- end }}
+            {{- if $storageTokens }}
+            # In-cluster storage adapters verify these tokens; storage.yaml
+            # names each adapter's file.
+            - name: storage-adapter-tokens
+              mountPath: /var/run/secrets/orka.ai/storage
+              readOnly: true
+            {{- end }}
 
             - name: acp-artifact-capability
               mountPath: /var/run/orka/acp-artifacts
@@ -601,6 +667,12 @@ spec:
             # The blueprint's federated credential trusts this token's subject.
             - name: agent-identity-token
               mountPath: /var/run/secrets/orka.ai/agent-identity
+              readOnly: true
+            {{- end }}
+            {{- if dig "providerIdentities" "identities" (list) .Values.controller }}
+            # Keyless Providers' identities trust this token's subject.
+            - name: provider-identity-token
+              mountPath: /var/run/secrets/orka.ai/provider-identity
               readOnly: true
             {{- end }}
             - name: webhook-tls
@@ -674,6 +746,21 @@ spec:
               - key: storage.yaml
                 path: storage.yaml
         {{- end }}
+        {{- if $storageTokens }}
+        # One short-lived token per adapter, at <adapter>/token, bound to that
+        # adapter's audience alone so neither the API server nor another
+        # adapter accepts it. The kubelet replaces it before it expires.
+        - name: storage-adapter-tokens
+          projected:
+            sources:
+              {{- range $name := keys $storageTokens | sortAlpha }}
+              {{- $token := get $storageTokens $name }}
+              - serviceAccountToken:
+                  audience: {{ $token.audience | quote }}
+                  expirationSeconds: {{ $token.expirationSeconds | int64 }}
+                  path: {{ printf "%s/token" $name | quote }}
+              {{- end }}
+        {{- end }}
         {{- if .Values.publisher.enabled }}
         - name: workspace-publisher-auth
           secret:
@@ -700,6 +787,15 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: api://AzureADTokenExchange
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if dig "providerIdentities" "identities" (list) .Values.controller }}
+        - name: provider-identity-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ dig "providerIdentities" "tokenAudience" "" .Values.controller | toString | trim | default "api://AzureADTokenExchange" | quote }}
                   expirationSeconds: 3600
                   path: token
         {{- end }}

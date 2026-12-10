@@ -23,9 +23,11 @@
 !*.go
 **/*_test.go
 
-# Re-include Go module files
+# Re-include Go module files, including the nested storage contract module
 !go.mod
 !go.sum
+!pkg/storage/go.mod
+!pkg/storage/go.sum
 !LICENSE
 !NOTICE.md
 
@@ -49,11 +51,20 @@ scripts/fixtures/security-scan-fake-acp/*_test.go
 !ui/public/**
 !ui/src/
 !ui/src/**
+ui/src/**/*.test.ts
+ui/src/**/*.test.tsx
+ui/src/test
+ui/src/test/**
 ui/node_modules
 ui/node_modules/**
 ui/dist
 ui/dist/**
 ui/tsconfig.tsbuildinfo
+
+# Exclude testdata directories from Go source trees so test fixture edits
+# do not invalidate image layers.
+**/testdata
+**/testdata/**
 
 # Re-include pre-built UI assets for embed
 !internal/uiembed/dist/

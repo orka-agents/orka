@@ -34,9 +34,6 @@ func newRunCmd() *cobra.Command {
   Interactive: orka run
   Piped:       echo "fix bugs" | orka run`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Without a prompt argument, run reads the prompt from piped stdin,
-			// so a credential cannot come from stdin too. The prompt is empty
-			// on the same condition as below, so "" counts as no prompt.
 			if strings.Join(args, " ") == "" {
 				if stdinStat, err := os.Stdin.Stat(); err == nil && stdinStat.Mode()&os.ModeCharDevice == 0 {
 					if err := rejectStdinCredential(cmd, "orka run uses for the prompt; pass the prompt as an argument"); err != nil {
@@ -46,10 +43,8 @@ func newRunCmd() *cobra.Command {
 			}
 			c := newClientFromCmd(cmd)
 
-			// Pre-flight check (retry once on stale cache)
 			cfg, err := c.GetChatConfig(context.Background())
 			if err != nil {
-				// Clear stale cache and re-discover
 				clearPortForwardCache(cmd)
 				c = newClientFromCmd(cmd)
 				cfg, err = c.GetChatConfig(context.Background())
@@ -61,7 +56,6 @@ func newRunCmd() *cobra.Command {
 				return fmt.Errorf("chat is disabled on this server")
 			}
 
-			// Determine provider/model info
 			if agent == "" && provider == "" {
 				provider = cfg.Provider
 			}
@@ -74,7 +68,6 @@ func newRunCmd() *cobra.Command {
 				displayProvider = "agent:" + agent
 			}
 
-			// Generate session ID if not provided
 			if session == "" {
 				b := make([]byte, 8)
 				_, _ = rand.Read(b)
@@ -96,14 +89,11 @@ func newRunCmd() *cobra.Command {
 			}
 			fmt.Fprintf(os.Stderr, "Session: %s (use --session to continue)\n\n", session)
 
-			// Determine prompt source
 			prompt := strings.Join(args, " ")
 
-			// Check stdin
 			if prompt == "" {
 				stdinStat, _ := os.Stdin.Stat()
 				if stdinStat.Mode()&os.ModeCharDevice == 0 {
-					// Piped stdin
 					data, err := io.ReadAll(os.Stdin)
 					if err != nil {
 						return fmt.Errorf("read stdin: %w", err)
@@ -112,9 +102,9 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
+			osc := newTerminalOSC(os.Stderr)
 			if prompt != "" {
-				// One-shot mode
-				return runOneShot(c, client.ChatRequest{
+				return runOneShotWithOSC(c, osc, client.ChatRequest{
 					Message:   prompt,
 					SessionID: session,
 					Namespace: c.Namespace,
@@ -124,8 +114,7 @@ func newRunCmd() *cobra.Command {
 				}, verbose, stderrTTY, stdoutTTY)
 			}
 
-			// Interactive REPL mode
-			return runREPL(c, session, agent, model, provider, verbose, stderrTTY, stdoutTTY)
+			return runREPLWithOSC(cmd, c, osc, session, agent, model, provider, verbose, stderrTTY, stdoutTTY)
 		},
 	}
 
@@ -138,23 +127,67 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
-func runOneShot(c *client.Client, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
+func runOneShotWithOSC(c *client.Client, osc *terminalOSC, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	code := streamChat(ctx, c, req, verbosity, stderrTTY, stdoutTTY)
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateWorking,
+		Title: req.SessionID,
+		Msg:   "Running chat turn",
+	})
+	code := streamChatWithOSC(ctx, c, osc, req, verbosity, stderrTTY, stdoutTTY)
+	switch {
+	case ctx.Err() != nil:
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: req.SessionID})
+	case code != 0:
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: req.SessionID, Msg: "Chat turn failed"})
+	default:
+		osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: req.SessionID, Msg: "Chat turn complete"})
+	}
 	if code != 0 {
 		os.Exit(code)
 	}
 	return nil
 }
 
-func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error {
+func buildRunResumeArgv(cmd *cobra.Command, session, agent, model, provider string, verbosity int) []string {
+	argv := []string{resumeProgramName(), "run", "--session", session}
+	if agent != "" {
+		argv = append(argv, "--agent", agent)
+	}
+	if model != "" {
+		argv = append(argv, "--model", model)
+	}
+	if provider != "" {
+		argv = append(argv, "--provider", provider)
+	}
+	for range verbosity {
+		argv = append(argv, "-v")
+	}
+	return appendSafeGlobalResumeFlags(cmd, argv)
+}
+
+func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error { //nolint:unparam
+	return runREPLWithOSC(nil, c, nil, session, agent, model, provider, verbosity, stderrTTY, stdoutTTY)
+}
+
+func runREPLWithOSC(cmd *cobra.Command, c *client.Client, osc *terminalOSC, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error {
+	canResume := !hasSensitiveResumeFlags(cmd)
+	reportResume := func() {
+		if canResume {
+			osc.ReportResume(buildRunResumeArgv(cmd, session, agent, model, provider, verbosity))
+		}
+	}
+	reportResume()
+	defer osc.ClearResume()
+
 	fmt.Fprintln(os.Stderr, "Type /help for commands, /quit to exit.")
 	fmt.Fprintln(os.Stderr)
 
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: session})
 		fmt.Fprint(os.Stderr, ">>> ")
 		if !scanner.Scan() {
 			break
@@ -173,6 +206,8 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 			b := make([]byte, 8)
 			_, _ = rand.Read(b)
 			session = "chat-" + hex.EncodeToString(b)
+			osc.ClearStatus("")
+			reportResume()
 			fmt.Fprintf(os.Stderr, "New session: %s\n\n", session)
 			continue
 		case "/help":
@@ -204,7 +239,13 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 			Provider:  provider,
 		}
 
-		code := streamChat(ctx, c, req, verbosity, stderrTTY, stdoutTTY)
+		osc.ClearStatus("task")
+		osc.ReportStatus(oscStatusReport{
+			State: oscStateWorking,
+			Title: session,
+			Msg:   "Running chat turn",
+		})
+		code := streamChatWithOSC(ctx, c, osc, req, verbosity, stderrTTY, stdoutTTY)
 		cancel()
 
 		if code == 2 {
@@ -217,6 +258,13 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 
 func streamChat(
 	ctx context.Context, c *client.Client, req client.ChatRequest,
+	verbosity int, stderrTTY, stdoutTTY bool, //nolint:unparam
+) int {
+	return streamChatWithOSC(ctx, c, nil, req, verbosity, stderrTTY, stdoutTTY)
+}
+
+func streamChatWithOSC(
+	ctx context.Context, c *client.Client, osc *terminalOSC, req client.ChatRequest,
 	verbosity int, stderrTTY, stdoutTTY bool,
 ) int {
 	reader, resp, err := c.StreamChat(ctx, req)
@@ -227,6 +275,7 @@ func streamChat(
 	defer resp.Body.Close() //nolint:errcheck
 
 	t := newTracker(os.Stderr, verbosity, stderrTTY)
+	t.osc = osc
 	t.startSpinner()
 	defer t.stop()
 
@@ -234,7 +283,6 @@ func streamChat(
 	hadContent := false
 	thinking := true
 
-	// Show a thinking indicator
 	if stderrTTY {
 		fmt.Fprint(os.Stderr, "⠋ Thinking…")
 	}
@@ -245,7 +293,6 @@ func streamChat(
 			break
 		}
 
-		// Clear thinking indicator on first real event
 		if thinking {
 			if stderrTTY {
 				fmt.Fprint(os.Stderr, "\r\033[2K")
@@ -253,7 +300,6 @@ func streamChat(
 			thinking = false
 		}
 
-		// Feed to tracker
 		t.handleEvent(evt)
 
 		var data client.SSEEventData
@@ -263,7 +309,6 @@ func streamChat(
 
 		switch evt.Event {
 		case cliStatusKey:
-			// Session acknowledged — no action needed
 		case "message":
 			if data.Content != "" {
 				contentBuf.WriteString(data.Content)
@@ -314,7 +359,6 @@ func handleToolCallEvent(data client.SSEEventData, verbosity int) {
 			}
 		}
 	case "check_task_progress", "wait_for_task":
-		// Suppressed — tracker shows status
 	case "fetch_task_output":
 		if verbosity >= VerbosityV {
 			fmt.Fprintf(os.Stderr, "⚙ Fetching result\n")
@@ -367,10 +411,8 @@ func finishStream(contentBuf *strings.Builder, hadContent, stdoutTTY bool) int {
 	return 0
 }
 
-// trailingAnsiPad matches trailing ANSI escape sequences interspersed with whitespace.
 var trailingAnsiPad = regexp.MustCompile(`(?:\x1b\[[0-9;]*m[\t ]*)+[\t ]*$`)
 
-// renderMarkdown renders Markdown text using glamour.
 func renderMarkdown(text string) string {
 	r, err := glamour.NewTermRenderer(
 		glamour.WithAutoStyle(),
@@ -383,7 +425,6 @@ func renderMarkdown(text string) string {
 	if err != nil {
 		return ""
 	}
-	// Strip trailing ANSI-colored padding glamour adds to fill word-wrap width.
 	lines := strings.Split(out, "\n")
 	for i, line := range lines {
 		lines[i] = trailingAnsiPad.ReplaceAllString(line, "")

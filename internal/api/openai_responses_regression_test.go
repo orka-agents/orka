@@ -25,6 +25,7 @@ import (
 )
 
 func TestResponsesProductionUnfinishedFunctionCannotComplete(t *testing.T) {
+	t.Parallel()
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
 		upstreamSSE(w, []map[string]any{
 			{"type": "response.output_text.delta", "output_index": 0, "item_id": "text-item", "content_index": 0, "delta": "I will read the file."},
@@ -41,6 +42,7 @@ func TestResponsesProductionUnfinishedFunctionCannotComplete(t *testing.T) {
 }
 
 func TestResponsesProductionIncompleteOutputCanBeReplayed(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprint(stream), func(t *testing.T) {
 			var rounds atomic.Int32
@@ -92,6 +94,7 @@ func TestResponsesProductionIncompleteOutputCanBeReplayed(t *testing.T) {
 }
 
 func TestResponsesHTTPAnthropicPreservesSystemRole(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprint(stream), func(t *testing.T) {
 			captured := make(chan map[string]any, 1)
@@ -124,7 +127,7 @@ func TestResponsesHTTPAnthropicPreservesSystemRole(t *testing.T) {
 			defer upstream.Close()
 			provider := &corev1alpha1.Provider{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: corev1alpha1.ProviderSpec{
 				Type: corev1alpha1.ProviderTypeAnthropic, DefaultModel: "fixture-model", BaseURL: upstream.URL,
-				SecretRef: corev1alpha1.ProviderSecretRef{Name: "fixture", Key: "key"},
+				SecretRef: &corev1alpha1.ProviderSecretRef{Name: "fixture", Key: "key"},
 			}}
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Data: map[string][]byte{"key": []byte("local-fixture-only")}}
 			h, app := setupTestOpenAIHandler(provider, secret)
@@ -136,7 +139,6 @@ func TestResponsesHTTPAnthropicPreservesSystemRole(t *testing.T) {
 				require.Equal(t, "response.completed", events[len(events)-1]["type"])
 			}
 			request := <-captured
-			// The provider marks the first and last system blocks and the last message block as prompt cache breakpoints.
 			cacheControl := map[string]any{"type": "ephemeral"}
 			require.Equal(t, []any{
 				map[string]any{"type": "text", "text": "Keep it short.", "cache_control": cacheControl},
@@ -149,6 +151,7 @@ func TestResponsesHTTPAnthropicPreservesSystemRole(t *testing.T) {
 }
 
 func TestResponsesProductionItemTypeMustRemainStable(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"text-delta", "text-index-only", "message-id-only", "function-id-only", "completed-function"} {
 		t.Run(mode, func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -184,6 +187,7 @@ func TestResponsesProductionItemTypeMustRemainStable(t *testing.T) {
 }
 
 func TestResponsesProductionFinalCoordinatorRecoversStreamingRequired(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{1, 2} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("limit=%d/stream=%t", limit, stream), func(t *testing.T) {
@@ -241,6 +245,7 @@ func TestResponsesProductionFinalCoordinatorRecoversStreamingRequired(t *testing
 }
 
 func TestResponsesProductionProgressCannotMaskEmptyFinal(t *testing.T) {
+	t.Parallel()
 	for _, final := range []string{"empty", "sentinel", "answer", "empty-budget"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", final, stream), func(t *testing.T) {
@@ -303,6 +308,7 @@ func TestResponsesProductionProgressCannotMaskEmptyFinal(t *testing.T) {
 }
 
 func TestResponsesProductionFailedTerminalDoesNotFlush(t *testing.T) {
+	t.Parallel()
 	for _, ending := range []string{"failed", "eof", "error", "incomplete", "budget-call", "failed-status", "completed", "budget-text"} {
 		for _, snapshot := range []bool{false, true} {
 			if snapshot && (ending == "eof" || ending == "error") {
@@ -367,6 +373,7 @@ func TestResponsesProductionFailedTerminalDoesNotFlush(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalValidatesQueuedFunctions(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"matching", "arguments", "name", "trailing-text"} {
 		for _, callCount := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/calls=%d", change, callCount), func(t *testing.T) {
@@ -416,6 +423,7 @@ func TestResponsesProductionTerminalValidatesQueuedFunctions(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalRequiresMatchingStatus(t *testing.T) {
+	t.Parallel()
 	for _, eventStatus := range []string{"completed", "incomplete"} {
 		for _, nestedStatus := range []string{"incomplete", "", "failed", "cancelled", "completed", "in_progress", "queued", "unknown", "stop", "length", "tool_calls"} {
 			for _, snapshot := range []bool{false, true} {
@@ -455,11 +463,12 @@ func TestResponsesProductionTerminalRequiresMatchingStatus(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalPreservesMembership(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"queued-text", "emitted-text", "queued-call", "emitted-call", "call-id-bridge", "id-only"} {
 		hasCall := mode == "queued-call" || mode == "emitted-call" || mode == "call-id-bridge"
 		for _, ending := range []string{"completed", "incomplete"} {
 			if hasCall && ending == "incomplete" {
-				continue // Token-budget truncation only supports text output.
+				continue
 			}
 			for _, snapshot := range []string{"truncated", "full", "empty", "omitted"} {
 				if mode == "id-only" && (snapshot == "empty" || snapshot == "omitted") {
@@ -524,6 +533,7 @@ func TestResponsesProductionTerminalPreservesMembership(t *testing.T) {
 }
 
 func TestResponsesProductionIncompleteStatusCannotComplete(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"indexed", "unindexed", "queued"} {
 		for _, ending := range []string{"completed", "incomplete"} {
 			for _, snapshot := range []string{"explicit", "without-status", "empty", "omitted"} {
@@ -581,6 +591,7 @@ func TestResponsesProductionIncompleteStatusCannotComplete(t *testing.T) {
 }
 
 func TestResponsesProductionIncompleteMessagesCannotReleaseCalls(t *testing.T) {
+	t.Parallel()
 	for _, queuedFirst := range []bool{false, true} {
 		t.Run(fmt.Sprint(queuedFirst), func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, _ *http.Request) {

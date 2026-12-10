@@ -1,7 +1,9 @@
 package api
 
 import (
+	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,7 +98,7 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 		if errors.Is(err, store.ErrUsageSelectionTooLarge) {
 			return empty, fiber.NewError(fiber.StatusUnprocessableEntity, "usage selection exceeds 20000 retained records; narrow the date, team, repository, model, or asOf filters")
 		}
-		return empty, fiber.NewError(fiber.StatusInternalServerError, "failed to load usage report")
+		return empty, storageFailure(err, "failed to load usage report")
 	}
 	if err := h.filterUsageTaskAccess(c, &data, filter.AsOf); err != nil {
 		return empty, err
@@ -147,9 +149,6 @@ func (h *Handlers) authorizeUsageContextToken(c fiber.Ctx) error {
 			return err
 		}
 	}
-	// A counts-only archive cannot reconstruct effective Agent/Provider/tool
-	// policy after objects are deleted. Object-constrained tokens therefore
-	// cannot authorize an aggregate, even with list scopes.
 	if ui := GetUserInfo(c); h.contextTokenAuthorization.Enabled() && ui != nil && ui.AuthType == AuthTypeContextToken && ui.ContextToken != nil {
 		for key := range ui.ContextToken.TransactionContext {
 			if key != toolNamespaceArg {
@@ -236,9 +235,19 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 		key := prKey{link.Namespace, link.NamespaceUID, usageRepositoryFoldKey(link.Repository), link.Number}
 		linkedWorks[key] = append(linkedWorks[key], link.WorkID)
 	}
+	ui := GetUserInfo(c)
+	loaded := len(data.Works) + len(data.Tasks) + len(data.Observations) + len(data.Links) + len(data.PullRequests)
+	ahpObserved := ahpObservedTasks(data.Observations)
 	for _, task := range data.Tasks {
 		key := task.Namespace + "/" + task.TaskUID
 		known[key] = true
+		if ahpUsageTaskHidden(ui, task, ahpObserved[key]) {
+			data.HiddenTasks[key] = true
+			if task.WorkID != "" {
+				hiddenWorks[task.WorkID] = true
+			}
+			continue
+		}
 		owner := task.GatewayOwner
 		if owner == nil {
 			continue
@@ -267,23 +276,134 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 			for _, workID := range linkedWorks[pr] {
 				hiddenWorks[workID] = true
 			}
-			// Shared PRs need only one pass, even when many denied Tasks target them.
 			delete(linkedWorks, pr)
 		}
 	}
-	// The controller registers Tasks before dispatch. An observation with no
-	// retained Task identity has no verifiable access boundary yet.
+	placeholders := map[string]int{}
+	persisted := len(data.Tasks)
 	for _, observation := range data.Observations {
 		key := observation.Namespace + "/" + observation.TaskUID
 		if observation.TaskUID != "" && !known[key] {
 			data.HiddenTasks[key] = true
 		}
+		_, ahp := ahpSessionName(observation.SessionName)
+		if !ahp || !ahpPerson(ui) {
+			continue
+		}
+		if observation.TaskUID == "" {
+			data.HiddenTasks[usage.ObservationTaskKey(observation)] = true
+		}
+		taskKey := usage.ObservationTaskKey(observation)
+		if i, added := placeholders[taskKey]; added {
+			data.Tasks[i].StartedAt = minTime(data.Tasks[i].StartedAt, observation.ObservedAt)
+		} else if !known[taskKey] {
+			placeholders[taskKey] = len(data.Tasks)
+			data.Tasks = append(data.Tasks, store.UsageTask{Namespace: observation.Namespace, NamespaceUID: observation.NamespaceUID,
+				TaskUID: strings.TrimPrefix(taskKey, observation.Namespace+"/"), TaskName: observation.TaskName,
+				SessionName: observation.SessionName, StartedAt: observation.ObservedAt})
+		}
+	}
+	if ahpPerson(ui) {
+		if err := h.addHiddenAHPSessionTasks(c, ui, data, persisted, asOf, usageMaxRecords-loaded); err != nil {
+			return err
+		}
+		hideAHPSessionBaselines(data)
 	}
 	data.Works = slices.DeleteFunc(data.Works, func(work store.UsageWorkRequest) bool { return hiddenWorks[work.ID] })
 	return nil
 }
 
-// usageRepositoryFoldKey preserves strings.EqualFold matching in the PR index.
+func hideAHPSessionBaselines(data *store.UsageData) {
+	for _, observation := range data.Observations {
+		if session, ahp := ahpSessionName(observation.SessionName); ahp && observation.Scope == store.UsageScopeSession {
+			if data.HiddenSessionBaselines == nil {
+				data.HiddenSessionBaselines = map[string]bool{}
+			}
+			data.HiddenSessionBaselines[observation.Namespace+"/"+session] = true
+		}
+	}
+}
+
+func ahpObservedTasks(observations []store.UsageObservation) map[string]bool {
+	observed := map[string]bool{}
+	for _, observation := range observations {
+		if _, ahp := ahpSessionName(observation.SessionName); ahp && observation.TaskUID != "" {
+			observed[observation.Namespace+"/"+observation.TaskUID] = true
+		}
+	}
+	return observed
+}
+
+func ahpUsageTaskHidden(ui *UserInfo, task store.UsageTask, observed bool) bool {
+	_, ahp := ahpSessionName(task.SessionName)
+	return ahpPerson(ui) && (ahp || task.AHPTurn || observed) && ahpUsageHidden(ui, task.Requester)
+}
+
+func (h *Handlers) addHiddenAHPSessionTasks(c fiber.Ctx, ui *UserInfo, data *store.UsageData, persisted int, asOf time.Time, remaining int) error {
+	backend, ok := h.executionEventStore.(store.UsageStore)
+	if !ok {
+		return nil
+	}
+	sessions := map[string]map[string]bool{}
+	note := func(namespace, name string) {
+		if session, ahp := ahpSessionName(name); ahp {
+			if sessions[namespace] == nil {
+				sessions[namespace] = map[string]bool{}
+			}
+			sessions[namespace][session] = true
+		}
+	}
+	known, placeholder, namespaceUIDs, loaded := map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]int{}
+	for i, task := range data.Tasks {
+		key := task.Namespace + "/" + task.TaskUID
+		note(task.Namespace, task.SessionName)
+		namespaceUIDs[task.Namespace] = cmp.Or(namespaceUIDs[task.Namespace], task.NamespaceUID)
+		if i >= persisted {
+			placeholder[key] = true
+			continue
+		}
+		known[key] = true
+		if _, ahp := ahpSessionName(task.SessionName); ahp {
+			loaded[task.Namespace]++
+		}
+	}
+	for _, observation := range data.Observations {
+		if observation.Scope == store.UsageScopeSession {
+			note(observation.Namespace, observation.SessionName)
+		}
+		namespaceUIDs[observation.Namespace] = cmp.Or(namespaceUIDs[observation.Namespace], observation.NamespaceUID)
+	}
+	tooLarge := fiber.NewError(fiber.StatusUnprocessableEntity, "usage selection exceeds 20000 retained records; narrow the date, team, repository, model, or asOf filters")
+	remaining = max(remaining, 0)
+	for _, namespace := range slices.Sorted(maps.Keys(sessions)) {
+		rows, err := backend.ListUsageTasksInSessions(c.Context(), namespace, namespaceUIDs[namespace], slices.Sorted(maps.Keys(sessions[namespace])),
+			asOf, remaining+loaded[namespace])
+		if errors.Is(err, store.ErrUsageSelectionTooLarge) {
+			return tooLarge
+		}
+		if err != nil {
+			return storageFailure(err, "failed to load usage report")
+		}
+		for _, row := range rows {
+			key := row.Namespace + "/" + row.TaskUID
+			if known[key] {
+				continue
+			}
+			if remaining == 0 {
+				return tooLarge
+			}
+			remaining--
+			if placeholder[key] || !ahpUsageHidden(ui, row.Requester) {
+				continue
+			}
+			known[key] = true
+			data.Tasks = append(data.Tasks, row)
+			data.HiddenTasks[key] = true
+		}
+	}
+	return nil
+}
+
 func usageRepositoryFoldKey(repository string) string {
 	return strings.Map(func(r rune) rune {
 		key := r
@@ -307,4 +427,11 @@ func usageDate(raw string, fallback time.Time) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fiber.NewError(fiber.StatusBadRequest, "report dates must be YYYY-MM-DD or RFC3339 timestamps")
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }

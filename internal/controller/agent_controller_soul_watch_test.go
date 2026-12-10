@@ -49,6 +49,7 @@ func agentForSoulWatch(name string) *corev1alpha1.Agent {
 }
 
 func TestAgentSoulConfigMapWatchMapping(t *testing.T) {
+	t.Parallel()
 	matching := agentForSoulWatch("matching")
 	otherKey := agentForSoulWatch("same-map-other-key")
 	otherKey.Spec.Soul.ConfigMapRef.Key = "another-soul.md"
@@ -113,6 +114,7 @@ func TestAgentSoulConfigMapWatchMapping(t *testing.T) {
 }
 
 func TestAgentSoulConfigMapWatchReferenceChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := agentForSoulWatch("retargeted")
 	r := newAgentSoulWatchReconciler(t, agent)
@@ -134,6 +136,7 @@ func TestAgentSoulConfigMapWatchReferenceChanges(t *testing.T) {
 }
 
 func TestAgentSoulConfigMapWatchReadinessTransitions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := agentForSoulWatch("readiness")
 	r := newAgentSoulWatchReconciler(t, agent)
@@ -160,8 +163,6 @@ func TestAgentSoulConfigMapWatchReadinessTransitions(t *testing.T) {
 			require.Contains(t, condition.Message, message)
 		}
 	}
-	// The ConfigMap watch drives readiness; only a failed validation also
-	// schedules the periodic recheck.
 	reconcileMap := func(wantReady bool) {
 		t.Helper()
 		requests := r.agentsForSoulConfigMap(ctx, configMap)
@@ -217,6 +218,7 @@ func TestAgentSoulConfigMapWatchReadinessTransitions(t *testing.T) {
 }
 
 func TestAgentSoulConfigMapWatchCopilotRoleDependencies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Agent)
@@ -271,6 +273,7 @@ func TestAgentSoulConfigMapWatchCopilotRoleDependencies(t *testing.T) {
 }
 
 func TestAgentSoulConfigMapWatchCopilotRoleReferenceChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := copilotSoulInstructionsAgent("role-retargeted")
 	agent.Spec.SystemPrompt = &corev1alpha1.PromptSource{ConfigMapRef: &corev1alpha1.ConfigMapKeySelector{Name: copilotInstructionsRoleMapName, Key: copilotInstructionsRoleMapKey}}
@@ -296,6 +299,7 @@ func TestAgentSoulConfigMapWatchCopilotRoleReferenceChanges(t *testing.T) {
 }
 
 func TestAgentRoleConfigMapWatchIncludesLegacyAndExternal(t *testing.T) {
+	t.Parallel()
 	for _, external := range []bool{false, true} {
 		name := "unclassified"
 		if external {

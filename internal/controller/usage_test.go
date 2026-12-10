@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 )
 
 func TestUsageDeletedTaskStopsPinningRetention(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning} {
 		t.Run(string(phase), func(t *testing.T) {
 			backend := setupControllerSQLiteStore(t)
@@ -53,8 +55,6 @@ func TestUsageDeletedTaskStopsPinningRetention(t *testing.T) {
 			historical, err := usage.Build(data, filter)
 			require.NoError(t, err)
 			require.Equal(t, string(phase), historical.Works[0].Tasks[0].Phase)
-			// Retain the cancellation for the configured window, then expire
-			// the abandoned cohort and its counts after that window elapses.
 			require.NoError(t, backend.PruneUsage(t.Context(), time.Now().Add(-90*24*time.Hour)))
 			data, err = backend.LoadUsage(t.Context(), filter)
 			require.NoError(t, err)
@@ -70,6 +70,7 @@ func TestUsageDeletedTaskStopsPinningRetention(t *testing.T) {
 }
 
 func TestUsageDeletionPreservesRecordedOutcome(t *testing.T) {
+	t.Parallel()
 	completed := metav1.NewTime(time.Now().Add(-time.Hour))
 	deleted := metav1.Now()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleted},
@@ -81,6 +82,7 @@ func TestUsageDeletionPreservesRecordedOutcome(t *testing.T) {
 }
 
 func TestUsageDelayedFinalizingSnapshotPreservesCompletedWork(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour).Truncate(time.Second)
 	workID := store.UsageWorkID("default", "monitor", "org/repo", "issue", 1)
@@ -120,6 +122,7 @@ func TestUsageDelayedFinalizingSnapshotPreservesCompletedWork(t *testing.T) {
 }
 
 func TestUsageRetryPreservesPendingInterval(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "retry", Namespace: "default", UID: "retry-uid", CreationTimestamp: metav1.NewTime(start)},
@@ -146,7 +149,6 @@ func TestUsageRetryPreservesPendingInterval(t *testing.T) {
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(task), reloaded))
 	require.Equal(t, corev1alpha1.TaskPhasePending, reloaded.Status.Phase)
 	require.NoError(t, r.retainUsageTask(t.Context(), reloaded))
-	// A late monitor create snapshot must not erase the retry interval.
 	snapshot := usageTaskSnapshot(initial)
 	snapshot.WorkID = workID
 	require.NoError(t, backend.RegisterUsageTask(t.Context(), snapshot))
@@ -161,5 +163,63 @@ func TestUsageRetryPreservesPendingInterval(t *testing.T) {
 		report, err := usage.Build(data, filter)
 		require.NoError(t, err)
 		require.Equal(t, check.phase, report.Works[0].Tasks[0].Phase)
+	}
+}
+
+func TestUsageRetainsTheRequesterButReportsOmitIt(t *testing.T) {
+	t.Parallel()
+	backend := setupControllerSQLiteStore(t)
+	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "ahp-t1", Namespace: "default", UID: "task-uid", CreationTimestamp: metav1.NewTime(start),
+		Labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}},
+		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, SessionRef: &corev1alpha1.SessionReference{Name: "ahp-session"},
+			RequestedBy: &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: "alice", Email: "alice@example.com"}}}
+	snapshot := usageTaskSnapshot(task)
+	require.Equal(t, &store.UsageRequester{Issuer: "https://issuer.example", Subject: "alice"}, snapshot.Requester)
+	require.True(t, snapshot.AHPTurn)
+	snapshot.NamespaceUID = "namespace-uid"
+	require.NoError(t, backend.RegisterUsageTask(t.Context(), snapshot))
+	snapshot.Requester = &store.UsageRequester{Issuer: "https://issuer.example", Subject: "mallory"}
+	snapshot.AHPTurn = false
+	require.NoError(t, backend.RegisterUsageTask(t.Context(), snapshot))
+	filter := store.UsageFilter{Namespaces: []string{"default"}, NamespaceUIDs: map[string]string{"default": "namespace-uid"},
+		From: start.Add(-time.Minute), Until: start.Add(time.Hour), AsOf: time.Now().UTC()}
+	data, err := backend.LoadUsage(t.Context(), filter)
+	require.NoError(t, err)
+	require.Len(t, data.Tasks, 1)
+	require.Equal(t, &store.UsageRequester{Issuer: "https://issuer.example", Subject: "alice"}, data.Tasks[0].Requester)
+	require.True(t, data.Tasks[0].AHPTurn)
+	report, err := usage.Build(data, filter)
+	require.NoError(t, err)
+	encoded, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"taskUID":"task-uid"`)
+	require.NotContains(t, string(encoded), "alice")
+	require.NotContains(t, string(encoded), "requester")
+	require.NotContains(t, string(encoded), "ahpTurn")
+}
+
+func TestUsageRetainsTheRequesterOfAHPTasksOnly(t *testing.T) {
+	t.Parallel()
+	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: "alice"}
+	alice := &store.UsageRequester{Issuer: "https://issuer.example", Subject: "alice"}
+	for name, test := range map[string]struct {
+		session string
+		labels  map[string]string
+		want    *store.UsageRequester
+	}{
+		"ordinary":      {want: nil},
+		"other session": {session: "team-session", want: nil},
+		"AHP session":   {session: " ahp-session", want: alice},
+		"AHP turn":      {labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}, want: alice},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "default", UID: "task-uid", Labels: test.labels},
+				Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, RequestedBy: requester}}
+			if test.session != "" {
+				task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: test.session}
+			}
+			require.Equal(t, test.want, usageTaskSnapshot(task).Requester)
+		})
 	}
 }

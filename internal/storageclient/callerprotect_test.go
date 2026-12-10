@@ -11,9 +11,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// The digest-checking store also records the protected writes the tests below
-// send, before the provider handles them.
-
 func (s *digestCheckingStore) UpdateMemory(ctx context.Context, memory *store.Memory) error {
 	s.check(ctx, "UpdateMemory", memory)
 	return s.Store.UpdateMemory(ctx, memory)
@@ -109,7 +106,6 @@ func (s *digestCheckingStore) MarkGatewayDeliveryTerminal(
 	return s.Store.MarkGatewayDeliveryTerminal(ctx, namespace, id, owner, state, reason, now)
 }
 
-// secretText is redacted by Orka's credential redaction.
 const secretText = "dial failed: password=correct-horse-battery-staple rejected"
 
 func protectedEvent() *store.ExecutionEvent {
@@ -119,10 +115,6 @@ func protectedEvent() *store.ExecutionEvent {
 	}
 }
 
-// A caller that supplies its own write envelope sends a request the client
-// would redact, bound or otherwise prepare: the client does not change it,
-// and refuses it with ErrValidation before the provider is called. A record
-// the caller passed by pointer is left as it was.
 func TestCallerEnvelopeRefusesARequestTheClientWouldProtect(t *testing.T) {
 	long := strings.Repeat("r", gatewayReasonBytes+1)
 	cases := map[string]struct {
@@ -271,6 +263,62 @@ func TestCallerEnvelopeRefusesARequestTheClientWouldProtect(t *testing.T) {
 			_, err := f.client.AppendExecutionEvent(callerEnvelope(t, t.Context(), f, "AppendExecutionEvent", event), event)
 			return nil, err
 		}},
+		"execution event summary with U+0000": {"AppendExecutionEvent", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			event := protectedEvent()
+			event.Summary = "a\x00b"
+			_, err := f.client.AppendExecutionEvent(callerEnvelope(t, t.Context(), f, "AppendExecutionEvent", event), event)
+			return nil, err
+		}},
+		"message content with U+0000": {"SendMessage", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			sent := &store.Message{Namespace: "tenant", FromTask: "writer", ToTask: "reader", ParentTask: "parent",
+				Content: "a\x00b", CreatedAt: callerStamp}
+			err := f.client.SendMessage(callerEnvelope(t, t.Context(), f, "SendMessage", sent), sent)
+			return func(t *testing.T) {
+				if sent.Content != "a\x00b" {
+					t.Fatalf("the caller's message changed: %q", sent.Content)
+				}
+			}, err
+		}},
+		"transcript content with U+0000": {"AppendMessages", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			transcript := []store.SessionMessage{{ID: "m1", Role: "tool", Content: "a\x00b", Timestamp: callerStamp}}
+			err := f.client.AppendMessages(callerEnvelope(t, t.Context(), f, "AppendMessages", "tenant", "session", transcript),
+				"tenant", "session", transcript)
+			return func(t *testing.T) {
+				if transcript[0].Content != "a\x00b" {
+					t.Fatalf("the caller's transcript changed: %q", transcript[0].Content)
+				}
+			}, err
+		}},
+		"transcript metadata with U+0000": {"AppendMessagesWithLock", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			owner := store.SessionOwnerWrite{Namespace: "tenant", Name: "session", OwnerName: "task", OwnerUID: "uid", Now: callerStamp}
+			metadata := map[string]string{"k": "a\x00b"}
+			transcript := []store.SessionMessage{{ID: "m1", Role: "tool", Metadata: metadata, Timestamp: callerStamp}}
+			err := f.client.AppendMessagesWithLock(callerEnvelope(t, t.Context(), f, "AppendMessagesWithLock", owner, transcript),
+				owner, transcript)
+			return func(t *testing.T) {
+				if metadata["k"] != "a\x00b" {
+					t.Fatalf("the caller's metadata changed: %q", metadata["k"])
+				}
+			}, err
+		}},
+		"turn message with U+0000": {"CommitSessionTurn", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			request := store.CommitSessionTurnRequest{Messages: []store.SessionMessage{
+				{ID: "m1", Role: "assistant", Content: "a\x00b", Timestamp: callerStamp},
+			}}
+			return nil, f.client.CommitSessionTurn(callerEnvelope(t, t.Context(), f, "CommitSessionTurn", request), request)
+		}},
+		"terminal message content with U+0000": {"ProjectGatewayTerminal", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			projection := store.GatewayTerminalProjection{
+				EventID: "event", CompletedAt: callerStamp,
+				Message: store.SessionMessage{ID: "message", Role: "assistant", Content: "a\x00b"},
+			}
+			_, _, err := f.client.ProjectGatewayTerminal(callerEnvelope(t, t.Context(), f, "ProjectGatewayTerminal", projection), projection)
+			return nil, err
+		}},
+		"memory content with U+0000": {"CreateMemory", func(t *testing.T, f *lossyFixture) (func(*testing.T), error) {
+			memory := &store.Memory{ID: "mem-caller", Namespace: "tenant", Content: "a\x00b", CreatedAt: callerStamp, UpdatedAt: callerStamp}
+			return nil, f.client.CreateMemory(callerEnvelope(t, t.Context(), f, "CreateMemory", memory), memory)
+		}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -289,10 +337,6 @@ func TestCallerEnvelopeRefusesARequestTheClientWouldProtect(t *testing.T) {
 	}
 }
 
-// A caller-owned request the client would not change reaches the provider as
-// the caller sent it: the digest recomputed from what the provider receives
-// matches the caller's envelope. The provider may refuse it for its own
-// reasons; the client does not.
 func TestCallerEnvelopeSendsAProtectedRequestUnchanged(t *testing.T) {
 	cases := map[string]func(*testing.T, *lossyFixture) error{
 		"UpdateMemory": func(t *testing.T, f *lossyFixture) error {

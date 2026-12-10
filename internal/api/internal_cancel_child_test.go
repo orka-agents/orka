@@ -32,10 +32,6 @@ import (
 	"github.com/orka-agents/orka/internal/tools"
 )
 
-// setupCancelChildHandlers serves the cancel endpoint to my-task's worker Pod.
-// my-task has a running child with a worker Job, a finished child, an agent
-// child, a child with ACP execution, and a child whose parent label lacks the
-// controller owner reference; worker-a is its sibling.
 func setupCancelChildHandlers(t *testing.T) (*InternalHandlers, func(path string, body any) *http.Response) {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -85,7 +81,6 @@ func cancelChildTask(t *testing.T, h *InternalHandlers, name string) *corev1alph
 	return task
 }
 
-// requireNoCancelRequest checks that the endpoint left the Task untouched.
 func requireNoCancelRequest(t *testing.T, h *InternalHandlers, name string, phase corev1alpha1.TaskPhase) {
 	t.Helper()
 	task := cancelChildTask(t, h, name)
@@ -101,6 +96,7 @@ func decodeCancelResult(t *testing.T, resp *http.Response) tools.CancelTaskResul
 }
 
 func TestCancelChildTaskRecordsTheRequestForTheController(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/my-child/cancel", map[string]string{"reason": "wrong approach"})
@@ -108,10 +104,8 @@ func TestCancelChildTaskRecordsTheRequestForTheController(t *testing.T) {
 	require.Equal(t, tools.CancelTaskResult{TaskName: "my-child", Status: "cancellation requested"}, decodeCancelResult(t, resp))
 	child := cancelChildTask(t, h, "my-child")
 	require.Equal(t, "cancelled by parent task: wrong approach", child.Annotations[labels.AnnotationCancelRequested])
-	// The Task controller, not the API, writes the terminal status.
 	require.Equal(t, corev1alpha1.TaskPhaseRunning, child.Status.Phase)
 
-	// A repeated request keeps the first message.
 	resp = post("/internal/v1/tasks/default/my-task/children/my-child/cancel", map[string]string{"reason": "again"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, "cancellation requested", decodeCancelResult(t, resp).Status)
@@ -120,6 +114,7 @@ func TestCancelChildTaskRecordsTheRequestForTheController(t *testing.T) {
 }
 
 func TestCancelChildTaskAllowsSanitizedChildDisplayName(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	name := "sk-" + strings.Repeat("a", 20)
 	child := internalCallerAuthTaskObject(name, "sanitized-child-uid", "child-job", "my-task", "")
@@ -152,6 +147,7 @@ func TestCancelChildTaskAllowsSanitizedChildDisplayName(t *testing.T) {
 }
 
 func TestCancelChildTaskLeavesTerminalChildUnchanged(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/done-child/cancel", nil)
@@ -161,6 +157,7 @@ func TestCancelChildTaskLeavesTerminalChildUnchanged(t *testing.T) {
 }
 
 func TestCancelChildTaskRefusesAgentRuntimeChildren(t *testing.T) {
+	t.Parallel()
 	for _, child := range []string{"agent-child", "acp-child"} {
 		t.Run(child, func(t *testing.T) {
 			h, post := setupCancelChildHandlers(t)
@@ -172,13 +169,13 @@ func TestCancelChildTaskRefusesAgentRuntimeChildren(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsTasksOutsideCallerScope(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path, unchanged string
 	}{
 		{name: "sibling", path: "/internal/v1/tasks/default/my-task/children/worker-a/cancel", unchanged: "worker-a"},
 		{name: "forged parent label", path: "/internal/v1/tasks/default/my-task/children/forged-child/cancel", unchanged: "forged-child"},
 		{name: "missing", path: "/internal/v1/tasks/default/my-task/children/no-such-task/cancel"},
-		// The caller is my-task's Pod, so it cannot act as worker-a.
 		{name: "impersonated parent", path: "/internal/v1/tasks/default/worker-a/children/my-child/cancel", unchanged: "my-child"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +190,7 @@ func TestCancelChildTaskRejectsTasksOutsideCallerScope(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsRevokedParentJob(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	require.NoError(t, h.resultStore.(store.TaskJobAuthorityStore).RevokeTaskJob(t.Context(), store.TaskJobIdentity{
 		Namespace: "default", TaskUID: "my-task-uid", JobUID: "my-task-job-uid",
@@ -207,6 +205,7 @@ func TestCancelChildTaskRejectsRevokedParentJob(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsLongReason(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/my-child/cancel",
@@ -216,6 +215,7 @@ func TestCancelChildTaskRejectsLongReason(t *testing.T) {
 }
 
 func TestCancelChildTaskRequiresProvenanceAdmission(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	h.taskProvenanceProtected = false
 
@@ -234,6 +234,7 @@ func cancellationIntents(t *testing.T, h *InternalHandlers) []store.ExecutionEve
 }
 
 func TestCancelChildTaskRejectsRevocationBeforeIntentCommit(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	revoked := false
 	h.apiReader = interceptor.NewClient(h.k8sClient.(client.WithWatch), interceptor.Funcs{
@@ -241,8 +242,6 @@ func TestCancelChildTaskRejectsRevocationBeforeIntentCommit(t *testing.T) {
 			if err := c.Get(ctx, key, object, opts...); err != nil {
 				return err
 			}
-			// This child read is inside access, after the initial fence check,
-			// immediately before cancellation commits its durable intent.
 			if _, fenced := store.TaskDataFenceFrom(ctx); !fenced || key.Name != "my-child" || revoked {
 				return nil
 			}
@@ -260,12 +259,11 @@ func TestCancelChildTaskRejectsRevocationBeforeIntentCommit(t *testing.T) {
 }
 
 func TestCancelChildTaskPublishesIntentCommittedBeforeRevocation(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	patched := false
 	h.k8sClient = interceptor.NewClient(h.k8sClient.(client.WithWatch), interceptor.Funcs{
 		Patch: func(ctx context.Context, c client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			// The intent is durable before the external effect. Revocation can
-			// commit here because no provider transaction spans this patch.
 			require.Len(t, cancellationIntents(t, h), 1)
 			require.NoError(t, h.resultStore.(store.TaskJobAuthorityStore).RevokeTaskJob(ctx, store.TaskJobIdentity{
 				Namespace: "default", TaskUID: "my-task-uid", JobUID: "my-task-job-uid",

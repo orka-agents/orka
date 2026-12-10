@@ -50,7 +50,7 @@ func setupResponsesHTTP(t *testing.T, upstream http.HandlerFunc, handleProbe ...
 	}))
 	t.Cleanup(fixture.Close)
 	provider := &corev1alpha1.Provider{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Spec: corev1alpha1.ProviderSpec{
-		Type: corev1alpha1.ProviderTypeOpenAI, DefaultModel: "test-model", BaseURL: fixture.URL + "/v1", SecretRef: corev1alpha1.ProviderSecretRef{Name: "fixture", Key: "key"},
+		Type: corev1alpha1.ProviderTypeOpenAI, DefaultModel: "test-model", BaseURL: fixture.URL + "/v1", SecretRef: &corev1alpha1.ProviderSecretRef{Name: "fixture", Key: "key"},
 	}}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Namespace: "default"}, Data: map[string][]byte{"key": []byte("local-fixture-only")}}
 	h, app := setupTestOpenAIHandler(provider, secret)
@@ -83,6 +83,7 @@ func upstreamResponse(w http.ResponseWriter, content string, calls ...llm.ToolCa
 }
 
 func TestResponsesHTTPTextAndJSON(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, input, format, expected string }{
 		{"string", `"hello"`, "", "hello"},
 		{"text parts", `[{"role":"user","content":[{"type":"input_text","text":"hello"},{"type":"input_text","text":" world"}]}]`, "", "hello world"},
@@ -126,6 +127,7 @@ func TestResponsesHTTPTextAndJSON(t *testing.T) {
 }
 
 func TestResponsesHTTPRejectsUnsupportedStateAndMalformedInput(t *testing.T) {
+	t.Parallel()
 	cases := make([]string, 0, 31)
 	cases = append(cases,
 		`{"model":"fixture/test-model","input":"hi"}`,
@@ -175,6 +177,7 @@ func TestResponsesHTTPRejectsUnsupportedStateAndMalformedInput(t *testing.T) {
 }
 
 func TestResponsesHTTPClientToolHistory(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 2)
 	var n atomic.Int32
 	_, app := setupResponsesHTTP(t, func(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +215,7 @@ func TestResponsesHTTPClientToolHistory(t *testing.T) {
 }
 
 func TestResponsesHTTPCoordinatorToolRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprint(stream), func(t *testing.T) {
 			path := filepath.Join(responsesToolTempDir(t), "read.txt")
@@ -261,7 +265,6 @@ func parseResponsesSSE(t *testing.T, data []byte) []map[string]any {
 	t.Helper()
 	events := []map[string]any{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
-	// The complete captured response bounds even its largest event line.
 	scanner.Buffer(nil, len(data)+1)
 	var eventType string
 	for scanner.Scan() {
@@ -298,6 +301,7 @@ func upstreamSSE(w http.ResponseWriter, events []map[string]any) {
 }
 
 func TestResponsesHTTPStreamingTextAndToolIDs(t *testing.T) {
+	t.Parallel()
 	_, app := setupResponsesHTTP(t, func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
@@ -347,6 +351,7 @@ func TestResponsesHTTPStreamingTextAndToolIDs(t *testing.T) {
 }
 
 func TestResponsesHTTPStreamingFailures(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"missing terminal", "failed", "incomplete", "provider error"} {
 		t.Run(reason, func(t *testing.T) {
 			_, app := setupResponsesHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -387,6 +392,7 @@ func listenResponsesApp(t *testing.T, app *fiber.App) string {
 }
 
 func TestResponsesHTTPDisconnectCancelsUpstream(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(disabled), func(t *testing.T) {
 			started := make(chan struct{})
@@ -430,6 +436,7 @@ func responsesToolTempDir(t *testing.T) string {
 }
 
 func TestResponsesHTTPStoreFalseOnChatFallback(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, disabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stream=%t/disabled=%t", stream, disabled), func(t *testing.T) {
@@ -463,6 +470,7 @@ func TestResponsesHTTPStoreFalseOnChatFallback(t *testing.T) {
 }
 
 func TestResponsesHTTPTimeoutFailsStream(t *testing.T) {
+	t.Parallel()
 	canceled := make(chan struct{})
 	h, app := setupResponsesHTTP(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done(); close(canceled) })
 	h.config.MaxDuration = 100 * time.Millisecond
@@ -478,6 +486,7 @@ func TestResponsesHTTPTimeoutFailsStream(t *testing.T) {
 }
 
 func TestResponsesHTTPFinalCoordinatorRoundPreservesSettings(t *testing.T) {
+	t.Parallel()
 	var n atomic.Int32
 	h, app := setupResponsesHTTP(t, func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]any
@@ -499,6 +508,7 @@ func TestResponsesHTTPFinalCoordinatorRoundPreservesSettings(t *testing.T) {
 }
 
 func TestResponsesHTTPContextTokenAuthorization(t *testing.T) {
+	t.Parallel()
 	issuer := newTestOIDCProvider(t)
 	tokenConfig := testContextTokenConfig(t, issuer, "")
 	for _, test := range []struct {
@@ -551,6 +561,7 @@ func TestResponsesHTTPContextTokenAuthorization(t *testing.T) {
 }
 
 func TestResponsesHTTPInterleavedAssistantToolHistory(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 1)
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]any
@@ -558,7 +569,6 @@ func TestResponsesHTTPInterleavedAssistantToolHistory(t *testing.T) {
 		captured <- request
 		upstreamResponse(w, "continued")
 	})
-	// Client-owned history must stay intact even with a tiny coordinator budget.
 	server.openaiHandler.config.MaxSessionSize = 64
 	url := listenResponsesApp(t, server.app)
 	status, _, body := productionResponsesRequest(t, url, token, `{"model":"fixture/test-model","store":false,"input":[
@@ -585,6 +595,7 @@ func TestResponsesHTTPInterleavedAssistantToolHistory(t *testing.T) {
 }
 
 func TestResponsesHTTPInvalidProviderOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"failed", "cancelled", "unknown", "empty", "bad call"} {
 		t.Run(outcome, func(t *testing.T) {
 			_, app := setupResponsesHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -611,6 +622,7 @@ func TestResponsesHTTPInvalidProviderOutcomes(t *testing.T) {
 }
 
 func TestResponsesHTTPFinalCoordinatorRoundFailure(t *testing.T) {
+	t.Parallel()
 	for _, format := range []string{"text", "json_object", "json_schema"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", format, stream), func(t *testing.T) {
@@ -655,6 +667,7 @@ func TestResponsesHTTPFinalCoordinatorRoundFailure(t *testing.T) {
 }
 
 func TestResponsesFinalErrorOptionPreservesExistingCompatFallback(t *testing.T) {
+	t.Parallel()
 	for _, strict := range []bool{false, true} {
 		t.Run(fmt.Sprint(strict), func(t *testing.T) {
 			provider := &oaiMockProvider{err: fmt.Errorf("final provider failure")}

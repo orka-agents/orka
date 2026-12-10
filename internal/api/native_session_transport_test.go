@@ -26,6 +26,7 @@ import (
 )
 
 func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
+	t.Parallel()
 	s := nativeAPIStore(t)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -56,7 +57,6 @@ func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, snapshot.Data, checkpoint.Snapshot.Data)
 
-	// An adjacent ordinary API write must still require a declared length.
 	request, err = http.NewRequest(http.MethodPost, "http://"+listener.Addr().String()+"/api/v1/tasks", io.NopCloser(strings.NewReader(`{}`)))
 	require.NoError(t, err)
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -65,8 +65,6 @@ func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
 	require.Equal(t, http.StatusLengthRequired, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	// A peer that announces a huge chunk but never completes it is rejected at
-	// the native route's limit, without waiting for the rest of that chunk.
 	connection, err := net.Dial("tcp4", listener.Addr().String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
@@ -85,6 +83,7 @@ func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
 }
 
 func TestNativeSessionImportPathTransportScope(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/api/v1/sessions/one/native", "/API/V1/SESSIONS/one/NATIVE/"} {
 		require.True(t, isNativeSessionImportPath(path), path)
 	}
@@ -94,6 +93,7 @@ func TestNativeSessionImportPathTransportScope(t *testing.T) {
 }
 
 func TestNativeSessionImportRequestConfig(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{
 		"/api/v1/sessions/one/native?namespace=default",
 		"http://example.com/API/V1/SESSIONS/one/NATIVE?namespace=default",

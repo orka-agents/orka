@@ -37,6 +37,7 @@ func unadmittedRecoveryWitness(t *testing.T, f *runtimeRecoveryFixture) agentRun
 }
 
 func TestRecoveryEnrollmentPodLossBeforeRetention(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	base := f.r.Client.(client.WithWatch)
@@ -93,6 +94,7 @@ func (s *interruptedBootPublicationStore) TransitionExternalEffect(ctx context.C
 }
 
 func TestRecoveryEnrollmentResumesRetainedUnpublishedPod(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	fault := &interruptedBootPublicationStore{Store: f.control}
@@ -162,6 +164,7 @@ func deleteUnadmittedRecoveryRuntime(t *testing.T, f *runtimeRecoveryFixture) {
 }
 
 func TestRecoveryEnrollmentResumesPublicationBeforeConformance(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	fault := &interruptedBootPublicationStore{Store: f.control}
@@ -187,6 +190,7 @@ func TestRecoveryEnrollmentResumesPublicationBeforeConformance(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentPreparedMetadataCannotRebind(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"json", "unknown-field", "pod-uid", "runtime-uid", "boot", "owner", "missing-body", "missing-markers", "missing-finalizer", "pod-spec"} {
 		t.Run(change, func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)
@@ -275,6 +279,7 @@ func mutatePreparedRecoveryPod(t *testing.T, pod *corev1.Pod, change string) {
 }
 
 func TestRecoveryEnrollmentPreservesOperatorPodAnnotations(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	pod := &corev1.Pod{}
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), pod); err != nil {
@@ -297,6 +302,7 @@ func TestRecoveryEnrollmentPreservesOperatorPodAnnotations(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentLatePodRetentionCannotOutliveRuntime(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	base := f.r.Client.(client.WithWatch)
 	var delayedPod *corev1.Pod
@@ -331,9 +337,6 @@ func TestRecoveryEnrollmentLatePodRetentionCannotOutliveRuntime(t *testing.T) {
 			break
 		}
 	}
-	// Model only the already-sent PATCH completing after the timed-out call.
-	// Its exact optimistic resourceVersion must not be able to install an
-	// unowned Pod finalizer after runtime finalization.
 	lateErr := base.Patch(t.Context(), delayedPod, client.RawPatch(types.MergePatchType, delayedPatch))
 	if lateErr != nil && !apierrors.IsConflict(lateErr) {
 		t.Fatalf("delayed original patch = %v", lateErr)
@@ -355,6 +358,7 @@ func TestRecoveryEnrollmentLatePodRetentionCannotOutliveRuntime(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentPreparationDuringFinalizationRetainsOwner(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -384,8 +388,6 @@ func TestRecoveryEnrollmentPreparationDuringFinalizationRetainsOwner(t *testing.
 				return err
 			}
 			if _, ok := list.(*corev1alpha1.ExternalEffectList); ok && effectScans.Add(1) == 1 {
-				// The first scan has already observed the reservation. Publish
-				// the original preparation before the final removal guard runs.
 				preparation := identity
 				preparation.Kind = agentRuntimeBootPreparationKind
 				return persistAgentRuntimeRecoveryEffect(ctx, f.control, f.fence, preparation, digest, witness)
@@ -412,6 +414,7 @@ func TestRecoveryEnrollmentPreparationDuringFinalizationRetainsOwner(t *testing.
 }
 
 func TestRecoveryEnrollmentFencesDelayedOwnerRemoval(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -458,8 +461,6 @@ func TestRecoveryEnrollmentFencesDelayedOwnerRemoval(t *testing.T) {
 	if _, err := f.r.finalizeKubernetesAgentRuntime(t.Context(), f.runtime); !errors.Is(err, context.DeadlineExceeded) || delayedOwner == nil {
 		t.Fatalf("owner removal was not left in flight: %v", err)
 	}
-	// The original preparation publication, whose caller timed out, commits
-	// after the owner-removal request was sent. Neither write is replayed.
 	if err := persistAgentRuntimeRecoveryEffect(t.Context(), f.control, f.fence, preparation, digest, witness); err != nil {
 		t.Fatal(err)
 	}
@@ -500,8 +501,6 @@ func legacyRetainedRecoveryFixture(t *testing.T) (*runtimeRecoveryFixture, agent
 		agentRuntimeRecoveryIdentity(agentRuntimeBootWitnessKind, witness.RuntimeUID, witness.Namespace, string(witness.Fence.SupervisorBootID)), digest, witness); err != nil {
 		t.Fatal(err)
 	}
-	// This is the exact witness-first format emitted before preparations:
-	// the Pod is retained, but neither new annotation exists.
 	controllerutil.AddFinalizer(f.pod, agentRuntimeRecoveryPodFinalizer)
 	if err := f.r.Update(t.Context(), f.pod); err != nil {
 		t.Fatal(err)
@@ -510,6 +509,7 @@ func legacyRetainedRecoveryFixture(t *testing.T) (*runtimeRecoveryFixture, agent
 }
 
 func TestRecoveryEnrollmentResumesLegacyRetainedPod(t *testing.T) {
+	t.Parallel()
 	f, old := legacyRetainedRecoveryFixture(t)
 	f.restartContainer(t, true, false)
 	witness := unadmittedRecoveryWitness(t, f)
@@ -546,6 +546,7 @@ func TestRecoveryEnrollmentResumesLegacyRetainedPod(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentOwnerFenceFailureDoesNotRetainPod(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	base := f.r.Client.(client.WithWatch)
@@ -580,6 +581,7 @@ func TestRecoveryEnrollmentOwnerFenceFailureDoesNotRetainPod(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentLegacyRetentionRequiresRetirementAndOldFormat(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unretired", "new-format"} {
 		t.Run(state, func(t *testing.T) {
 			f, old := legacyRetainedRecoveryFixture(t)
@@ -624,6 +626,7 @@ func TestRecoveryEnrollmentLegacyRetentionRequiresRetirementAndOldFormat(t *test
 }
 
 func TestRecoveryEnrollmentOwnerRemovalBeforeLatePreparation(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	witness := unadmittedRecoveryWitness(t, f)
 	if err := f.r.retainRecoveryRuntime(t.Context(), f.runtime, f.fence); err != nil {
@@ -670,8 +673,6 @@ func TestRecoveryEnrollmentOwnerRemovalBeforeLatePreparation(t *testing.T) {
 	if _, err := f.r.finalizeKubernetesAgentRuntime(t.Context(), f.runtime); !errors.Is(err, context.DeadlineExceeded) || delayedOwner == nil {
 		t.Fatalf("owner removal was not left in flight: %v", err)
 	}
-	// Both original writes complete after their callers timed out. Owner
-	// removal wins before any Pod retention request has been sent.
 	if err := persistAgentRuntimeRecoveryEffect(t.Context(), f.control, f.fence, preparation, digest, witness); err != nil {
 		t.Fatal(err)
 	}
@@ -710,6 +711,7 @@ func TestRecoveryEnrollmentOwnerRemovalBeforeLatePreparation(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentResumesInterruptedLegacyMigration(t *testing.T) {
+	t.Parallel()
 	f, old := legacyRetainedRecoveryFixture(t)
 	base := f.r.Client.(client.WithWatch)
 	var interruptions atomic.Int32
@@ -747,6 +749,7 @@ func TestRecoveryEnrollmentResumesInterruptedLegacyMigration(t *testing.T) {
 }
 
 func TestRecoveryEnrollmentReleasedOwnerPreservesRetentionBarriers(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"unretained", "retained", "owner-marker", "witness-marker", "published"} {
 		t.Run(state, func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)

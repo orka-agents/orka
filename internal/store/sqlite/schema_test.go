@@ -13,6 +13,7 @@ import (
 )
 
 func TestNewDBRejectsIncompatibleSchemaWithoutChangingData(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		statement string
@@ -78,7 +79,6 @@ func TestNewDBRejectsIncompatibleSchemaWithoutChangingData(t *testing.T) {
 				require.ErrorContains(t, err, "unsupported SQLite schema")
 				require.Nil(t, rejected)
 
-				// Inspect the rejected file without invoking setup again.
 				raw, err := sql.Open("sqlite", dbPath)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = raw.Close() })
@@ -96,6 +96,7 @@ func TestNewDBRejectsIncompatibleSchemaWithoutChangingData(t *testing.T) {
 }
 
 func TestNewDBAcceptsCurrentSchemaFormatting(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "store.db")
 	db, err := NewDB(dbPath)
 	require.NoError(t, err)
@@ -110,9 +111,8 @@ func TestNewDBAcceptsCurrentSchemaFormatting(t *testing.T) {
 	require.Equal(t, before, storedSchemaSQL(t, reopened))
 }
 
-// Version upgrades are unsupported: an installation predating native Session
-// storage must be rejected intact rather than silently converted at startup.
 func TestNewDBRejectsPreNativeSessionLayoutWithoutChangingData(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pre-native.db")
 	legacy, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -158,6 +158,7 @@ func TestNewDBRejectsPreNativeSessionLayoutWithoutChangingData(t *testing.T) {
 }
 
 func TestInitializeCurrentSchemaDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	require.NoError(t, s.SaveResult(context.Background(), "ns", "task", []byte("saved result")))
 	_, err := s.db.Exec(`PRAGMA query_only = ON`)
@@ -182,7 +183,6 @@ func replaceSchemaObject(t *testing.T, db *sql.DB, name, old, replacement string
 	var kind, definition string
 	require.NoError(t, db.QueryRow(`SELECT type, sql FROM sqlite_schema WHERE name = ?`, name).Scan(&kind, &definition))
 	require.Contains(t, definition, old)
-	// Preserve the table's indexes so each case changes only the named rule.
 	rows, err := db.Query(`SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL`, name)
 	require.NoError(t, err)
 	var indexes []string

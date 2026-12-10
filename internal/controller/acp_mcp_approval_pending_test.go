@@ -24,8 +24,6 @@ func seedMCPApprovalPending(t *testing.T, f *mcpApprovalRecoveryFixture, request
 	return seedMCPApprovalPendingInSession(t, f, requested, "")
 }
 
-// seedMCPApprovalPendingInSession seeds the call as made from session when it
-// is not empty, so its approval events carry that Session association.
 func seedMCPApprovalPendingInSession(t *testing.T, f *mcpApprovalRecoveryFixture, requested bool, session string) (*acpMCPApprovalCall, *store.ExternalEffect) {
 	t.Helper()
 	descriptor, err := f.request.ValidateAt(time.Now().UTC())
@@ -74,6 +72,7 @@ func requireMCPApprovalPendingDenied(t *testing.T, f *mcpApprovalRecoveryFixture
 }
 
 func TestMCPApprovalPendingRecoveryAfterRestartClearsTaskEffectBarrier(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	cleanupTask := f.task.DeepCopy()
@@ -100,6 +99,7 @@ func TestMCPApprovalPendingRecoveryAfterRestartClearsTaskEffectBarrier(t *testin
 }
 
 func TestMCPApprovalPendingRecoveryBeforeRequestedEventRepairsLateProjection(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, false)
 	f.restart(t)
@@ -124,7 +124,6 @@ func TestMCPApprovalPendingRecoveryBeforeRequestedEventRepairsLateProjection(t *
 	require.NoError(t, err)
 	require.Empty(t, listed, "recovery must not fabricate a requested review")
 
-	// The old writer can append after recovery has already sealed the effect.
 	require.NoError(t, f.broker.requestToolApproval(f.ctx, call))
 	require.NoError(t, f.reconcile(t))
 	approval, before := f.approval(t)
@@ -142,6 +141,7 @@ func TestMCPApprovalPendingRecoveryBeforeRequestedEventRepairsLateProjection(t *
 }
 
 func TestMCPApprovalPendingRecoveryPreservesLiveCurrentEpoch(t *testing.T) {
+	t.Parallel()
 	for _, requested := range []bool{false, true} {
 		name := "before_requested_event"
 		if requested {
@@ -172,6 +172,7 @@ func TestMCPApprovalPendingRecoveryPreservesLiveCurrentEpoch(t *testing.T) {
 }
 
 func TestMCPApprovalPendingRecoveryPreservesFutureAndForeignEpochs(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"future_epoch", "foreign_epoch"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -202,12 +203,11 @@ func TestMCPApprovalPendingRecoveryPreservesFutureAndForeignEpochs(t *testing.T)
 }
 
 func TestMCPApprovalPendingRecoveryWithoutEventRechecksTerminalTask(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cancelled", "succeeded", "failed", "deleting", "running", "wrong_session", "wrong_epoch"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
 			call, effect := seedMCPApprovalPending(t, f, false)
-			// Prime a live scan before only the Task's state changes. There is
-			// no approval event or effect mutation to invalidate a history cache.
 			require.NoError(t, f.reconcile(t))
 			currentTask := &corev1alpha1.Task{}
 			require.NoError(t, f.kube.Get(f.ctx, client.ObjectKeyFromObject(f.task), currentTask))
@@ -265,6 +265,7 @@ func TestMCPApprovalPendingRecoveryWithoutEventRechecksTerminalTask(t *testing.T
 }
 
 func TestMCPApprovalPendingRecoveryRechecksExpiryWithoutNewEvents(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	f.broker.ApprovalWaitTimeout = 2 * time.Second
 	call, effect := seedMCPApprovalPending(t, f, true)
@@ -276,14 +277,13 @@ func TestMCPApprovalPendingRecoveryRechecksExpiryWithoutNewEvents(t *testing.T) 
 	require.Equal(t, effect, current)
 	require.True(t, time.Now().UTC().Before(call.ExpiresAt), "prime recovery while the original review is still live")
 
-	// Only the immutable deadline passes; effect versions and event sequence
-	// stay unchanged, so a cached live scan must not suppress this settlement.
 	time.Sleep(time.Until(call.ExpiresAt))
 	require.NoError(t, f.reconcile(t))
 	requireMCPApprovalPendingDenied(t, f, call, effect, acpApprovalCodeExpired)
 }
 
 func TestMCPApprovalPendingRecoveryRechecksExactTerminalPrompt(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t, func(request *harnessv2.MCPBrokerCallRequest) {
 		request.Metadata.Fence.RuntimeInstanceID = "https://runtime.example/instance?slot=1"
 		request.Metadata.Fence.SupervisorBootID = "https://runtime.example/boot?slot=1"
@@ -338,6 +338,7 @@ func (s *mcpApprovalPendingPromptReadStore) GetPromptAttempt(ctx context.Context
 }
 
 func TestMCPApprovalPendingRecoveryPreservesReviewWithoutExactPromptEvidence(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"mismatched_prompt_binding", "mismatched_runtime_binding", "transient_prompt_read"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -400,6 +401,7 @@ func (s *mcpApprovalPendingClaimStore) TransitionExternalEffect(ctx context.Cont
 }
 
 func TestMCPApprovalPendingRecoveryDoesNotOverwriteConcurrentExecutionClaim(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	f.decide(call.ID, events.ExecutionEventTypeApprovalApproved)
@@ -437,6 +439,7 @@ func TestMCPApprovalPendingRecoveryDoesNotOverwriteConcurrentExecutionClaim(t *t
 }
 
 func TestMCPApprovalAbandonedPendingReceiptValidatesExactEffectBinding(t *testing.T) {
+	t.Parallel()
 	identity := store.ExternalEffectIdentity{
 		Kind: acpMCPToolEffectKind, Namespace: "default", AggregateID: "runtime-session", OperationID: "tool-operation",
 	}
@@ -480,8 +483,6 @@ func TestMCPApprovalAbandonedPendingReceiptValidatesExactEffectBinding(t *testin
 			default:
 				receipt["code"] = name
 			}
-			// Keep the response digest valid so rejection exercises the
-			// receipt's identity and denial checks, not merely its checksum.
 			effect.Response, err = harnessv2.CanonicalValue(receipt)
 			require.NoError(t, err)
 			effect.ResponseDigest = store.CanonicalBytesDigest(effect.Response)

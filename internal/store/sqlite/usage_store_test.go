@@ -7,8 +7,10 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/stretchr/testify/require"
 
@@ -40,6 +42,7 @@ func usageSample(t *testing.T, s *Store, namespace, task, id string, tokens int6
 }
 
 func TestUsageRecordCacheBreakdownsRespectInclusiveInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		input, cached, write *int64
@@ -110,6 +113,7 @@ func buildUsageReport(t *testing.T, data store.UsageData, filter store.UsageFilt
 }
 
 func TestUsagePaymentsCohortIncludesUnsuccessfulWork(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-60 * 24 * time.Hour)
 	for i := int64(1); i <= 20; i++ {
@@ -123,7 +127,6 @@ func TestUsagePaymentsCohortIncludesUnsuccessfulWork(t *testing.T) {
 		}
 		task := fmt.Sprintf("task-%d", i)
 		usageTask(t, s, "payments", work, task, phase, start)
-		// Follow-up usage can be later than the selected request-start month.
 		usageSample(t, s, "payments", task, task+"/call", 600000, start.Add(40*24*time.Hour))
 		if i <= 15 {
 			usagePR(t, s, "payments", work, i+100, i <= 10, start.Add(41*24*time.Hour))
@@ -140,6 +143,7 @@ func TestUsagePaymentsCohortIncludesUnsuccessfulWork(t *testing.T) {
 }
 
 func TestUsageSharedWorkAndCombinedTeamsDeduplicatePRs(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	one := usageWork(t, s, "a", 1, start)
@@ -150,8 +154,6 @@ func TestUsageSharedWorkAndCombinedTeamsDeduplicatePRs(t *testing.T) {
 	usageSample(t, s, "a", "task-two", "call-two", 200, start)
 	usagePR(t, s, "a", one, 10, true, start)
 	usagePR(t, s, "a", two, 10, true, start)
-	// A review after publication contributes once to the team and is shared
-	// in the work details, rather than copied onto each produced PR.
 	require.NoError(t, s.RegisterUsageTask(context.Background(), store.UsageTask{Namespace: "a", TaskUID: "review", TaskName: "review",
 		Repository: "org/repo", PRNumber: 10, Phase: "Succeeded", StartedAt: start}))
 	usageSample(t, s, "a", "review", "review-call", 300, start)
@@ -195,6 +197,7 @@ func TestUsageSharedWorkAndCombinedTeamsDeduplicatePRs(t *testing.T) {
 }
 
 func TestUsageJournalReplayCleanupAndRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage.db")
 	db, err := NewDB(path)
 	require.NoError(t, err)
@@ -231,8 +234,6 @@ func TestUsageJournalReplayCleanupAndRestart(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 	s = NewStore(db, path)
-	// The event journal itself was cleaned up. The accounting identity still
-	// prevents replay of its final summary from charging the team twice.
 	_, _, err = orkaClient(t, s).AppendExecutionEventIfAbsent(context.Background(), final, "4/terminal_usage")
 	require.NoError(t, err)
 	require.Equal(t, int64(1500), get().Summary.TotalTokens)
@@ -240,6 +241,7 @@ func TestUsageJournalReplayCleanupAndRestart(t *testing.T) {
 }
 
 func TestUsageEqualTimestampsPreserveJournalOrderAcrossTasks(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage-order.db")
 	db, err := NewDB(path)
 	require.NoError(t, err)
@@ -260,8 +262,6 @@ func TestUsageEqualTimestampsPreserveJournalOrderAcrossTasks(t *testing.T) {
 		{"a-second", []int64{100, 150}},
 	} {
 		for i, count := range task.counts {
-			// Runtime sequence numbers restart for each prompt. Task IDs and
-			// decimal sequence strings do not encode the cross-prompt order.
 			content, err := json.Marshal(map[string]any{
 				"harnessV2": map[string]any{"taskUID": task.uid, "taskAttempt": 1, "promptID": "prompt-" + task.uid,
 					"runtimeSessionUID": "runtime-session", "runtimeSessionGeneration": 1, "sequence": i + 1},
@@ -303,6 +303,7 @@ func TestUsageEqualTimestampsPreserveJournalOrderAcrossTasks(t *testing.T) {
 }
 
 func TestUsageMissingCountsAndReviewOnlyAreVisible(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -322,6 +323,7 @@ func TestUsageMissingCountsAndReviewOnlyAreVisible(t *testing.T) {
 }
 
 func TestUsageInvalidACPCountsDoNotAbortJournal(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"inputTokens", "outputTokens", "cachedInputTokens", "cacheWriteInputTokens"} {
 		for _, tc := range []struct {
 			name  string
@@ -374,6 +376,7 @@ func TestUsageInvalidACPCountsDoNotAbortJournal(t *testing.T) {
 }
 
 func TestUsageLaterMergeAndReadinessUseReportDate(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -395,16 +398,15 @@ func TestUsageLaterMergeAndReadinessUseReportDate(t *testing.T) {
 }
 
 func TestUsagePRRefreshStopsAfterConfirmedMerge(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
 	usagePR(t, s, "a", work, 1, true, start)
 	usagePR(t, s, "a", work, 2, false, start)
 	usagePR(t, s, "a", work, 3, false, start)
-	// A newer failed observation does not erase the earlier confirmed merge.
 	require.NoError(t, s.RecordUsagePullRequest(t.Context(), store.UsagePullRequest{Namespace: "a", Repository: "org/repo",
 		Number: 1, State: "unknown", ObservedAt: start.Add(time.Minute)}))
-	// Closed PRs can reopen, so they still need refreshes.
 	require.NoError(t, s.RecordUsagePullRequest(t.Context(), store.UsagePullRequest{Namespace: "a", Repository: "org/repo",
 		Number: 3, GitHubID: "3", State: "closed", ClosedAt: &start, ObservedAt: start.Add(time.Minute)}))
 	links, err := s.ListUsagePullRequestLinks(t.Context(), "a", "monitor-uid", start.Add(10*time.Minute), 20)
@@ -414,7 +416,6 @@ func TestUsagePRRefreshStopsAfterConfirmedMerge(t *testing.T) {
 		numbers = append(numbers, link.Number)
 	}
 	require.ElementsMatch(t, []int64{2, 3}, numbers)
-	// Another team's observation does not establish this team's merge evidence.
 	other := usageWork(t, s, "b", 1, start)
 	usagePR(t, s, "b", other, 1, false, start)
 	links, err = s.ListUsagePullRequestLinks(t.Context(), "b", "monitor-uid", start.Add(10*time.Minute), 20)
@@ -424,6 +425,7 @@ func TestUsagePRRefreshStopsAfterConfirmedMerge(t *testing.T) {
 }
 
 func TestUsageRetentionKeepsWholeActiveCohort(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	oldWork := usageWork(t, s, "a", 1, start)
@@ -441,6 +443,7 @@ func TestUsageRetentionKeepsWholeActiveCohort(t *testing.T) {
 }
 
 func TestUsageOwnershipAndImmutableRecords(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -457,6 +460,7 @@ func TestUsageOwnershipAndImmutableRecords(t *testing.T) {
 }
 
 func TestUsageNamespaceOwnershipCannotBeReassigned(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	work := store.UsageWorkID("team", "monitor", "org/repo", "issue", 1)
 	require.NoError(t, s.RegisterUsageWork(t.Context(), store.UsageWorkRequest{Namespace: "team", NamespaceUID: "previous-namespace",
@@ -474,6 +478,7 @@ func TestUsageNamespaceOwnershipCannotBeReassigned(t *testing.T) {
 }
 
 func TestUsageRetentionSeparatesNamespaceGenerations(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	old := time.Now().UTC().Add(-180 * 24 * time.Hour)
 	for _, uid := range []string{"previous-namespace", "current-namespace"} {
@@ -490,8 +495,6 @@ func TestUsageRetentionSeparatesNamespaceGenerations(t *testing.T) {
 		}
 		require.NoError(t, s.RecordUsagePullRequest(t.Context(), pr))
 	}
-	// A new namespace's active review and open PR cannot keep old work alive,
-	// nor can its PR history inherit the predecessor's terminal merge.
 	require.NoError(t, s.RegisterUsageTask(t.Context(), store.UsageTask{Namespace: "team", NamespaceUID: "current-namespace",
 		TaskUID: "review", TaskName: "review", Repository: "org/repo", PRNumber: 12, Phase: "Running", StartedAt: old}))
 	links, err := s.ListUsagePullRequestLinks(t.Context(), "team", "monitor-current-namespace", time.Now().UTC(), 20)
@@ -510,6 +513,7 @@ func TestUsageRetentionSeparatesNamespaceGenerations(t *testing.T) {
 }
 
 func TestUsageRetentionExpiresStaleUnknownPRs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, state                         string
 		recentLink, recentObservation, keep bool
@@ -562,6 +566,7 @@ func TestUsageRetentionExpiresStaleUnknownPRs(t *testing.T) {
 }
 
 func TestUsageSessionDeltasSurviveRetentionOfEarlierTasks(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	oldWork := usageWork(t, s, "a", 1, start)
@@ -583,7 +588,6 @@ func TestUsageSessionDeltasSurviveRetentionOfEarlierTasks(t *testing.T) {
 			ID: fmt.Sprint(i), CounterID: "conversation", Scope: store.UsageScopeSession, Source: store.UsageSourceAgent, InputTokens: new(sample.input), OutputTokens: new(int64(0)),
 			Status: sample.status, Complete: sample.complete, ObservedAt: start.Add(time.Duration(i) * time.Second)}))
 	}
-	// Empty ACP lifecycle measurements must not double the number of attempts.
 	require.NoError(t, s.RecordUsage(t.Context(), store.UsageObservation{Namespace: "a", TaskUID: "active", ID: "lifecycle", CounterID: "prompt", AttemptID: "a2", Scope: store.UsageScopeAttempt,
 		Source: store.UsageSourceAgent, Status: store.UsageStatusCancelled, ObservedAt: start.Add(5 * time.Second)}))
 	get := func() usage.Report {
@@ -601,6 +605,7 @@ func TestUsageSessionDeltasSurviveRetentionOfEarlierTasks(t *testing.T) {
 }
 
 func TestUsageRetentionKeepsIssueCohortWithRecentSharedReview(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -617,6 +622,7 @@ func TestUsageRetentionKeepsIssueCohortWithRecentSharedReview(t *testing.T) {
 }
 
 func TestUsageUnknownSessionBaselineRemainsVisibleSeparately(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -633,6 +639,7 @@ func TestUsageUnknownSessionBaselineRemainsVisibleSeparately(t *testing.T) {
 }
 
 func TestUsageAsOfPhaseHistoryAndWorkTypeFilter(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-2 * time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -659,6 +666,7 @@ func TestUsageAsOfPhaseHistoryAndWorkTypeFilter(t *testing.T) {
 }
 
 func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
 		t.Run(fmt.Sprint(order), func(t *testing.T) {
 			s := setupTestStore(t)
@@ -677,7 +685,6 @@ func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
 					Phase: phases[i], StartedAt: start, PhaseObservedAt: start.Add(time.Duration(i) * time.Minute),
 				}
 				if i == 0 {
-					// The monitor's post-create snapshot supplies the work link.
 					snapshot.WorkID = work
 				}
 				require.NoError(t, s.RegisterUsageTask(t.Context(), snapshot))
@@ -700,7 +707,6 @@ func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
 					require.Equal(t, 1, report.Summary.UnfinishedWork)
 				}
 			}
-			// A stale nonterminal snapshot must not pin the completed cohort.
 			require.NoError(t, s.PruneUsage(t.Context(), time.Now().UTC().Add(-90*24*time.Hour)))
 			report := usageReport(t, s, []string{"a"}, start.Add(-time.Second), start.Add(time.Hour), time.Now().UTC())
 			require.Zero(t, report.Summary.WorkRequests)
@@ -709,6 +715,7 @@ func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
 }
 
 func TestUsageLateSnapshotBetweenRepeatedPhaseObservations(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -731,6 +738,7 @@ func TestUsageLateSnapshotBetweenRepeatedPhaseObservations(t *testing.T) {
 }
 
 func TestUsageTaskPhaseTimestampTiesRetainTerminalState(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"Succeeded", "Failed", "Cancelled"} {
 		for _, phases := range [][]string{{"Pending", "Running", "Finalizing", terminal}, {terminal, "Finalizing", "Running", "Pending"}} {
 			for _, fractional := range []time.Duration{0, 800 * time.Millisecond} {
@@ -761,6 +769,7 @@ func TestUsageTaskPhaseTimestampTiesRetainTerminalState(t *testing.T) {
 }
 
 func TestUsageRetriesWithinTheSameSecond(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		states []store.UsageTaskPhase
@@ -787,6 +796,7 @@ func TestUsageRetriesWithinTheSameSecond(t *testing.T) {
 }
 
 func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		before, after store.UsageTaskPhase
@@ -814,8 +824,6 @@ func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
 			asOf := time.Now().UTC()
 			original := usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf)
 			require.Equal(t, tc.before.Phase, original.Works[0].Tasks[0].Phase)
-			// The next watch snapshot carries a rounded Kubernetes timestamp
-			// before asOf, although it reaches the store after this report.
 			register(tc.after)
 			replay := usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf)
 			require.Equal(t, original, replay)
@@ -829,8 +837,6 @@ func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
 			currentAt := time.Now().UTC()
 			current := usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), currentAt)
 			require.Equal(t, tc.after.Phase, current.Works[0].Tasks[0].Phase)
-			// Repeated observations preserve the first recorded time, and a
-			// late stale snapshot cannot regress either report.
 			register(tc.after)
 			register(tc.before)
 			require.Equal(t, original, usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf))
@@ -841,6 +847,7 @@ func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
 }
 
 func TestUsageLegacyPhaseHistoryKeepsItsOriginalVisibility(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	work := usageWork(t, s, "a", 1, start)
@@ -855,14 +862,75 @@ func TestUsageLegacyPhaseHistoryKeepsItsOriginalVisibility(t *testing.T) {
 	asOf := start.Add(time.Minute)
 	original := usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf)
 	require.Equal(t, "Running", original.Works[0].Tasks[0].Phase)
-	// Refreshing a row created before RecordedAt was introduced must not
-	// move its existing phase's visibility forward to the upgrade time.
 	legacy.PhaseObservedAt, legacy.PhaseAttempt = start, 1
 	require.NoError(t, s.RegisterUsageTask(t.Context(), legacy))
 	require.Equal(t, original, usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf))
-	// New transitions on the same legacy Task follow the new visibility rule.
 	legacy.Phase, legacy.PhaseObservedAt = "Succeeded", start.Add(30*time.Second)
 	require.NoError(t, s.RegisterUsageTask(t.Context(), legacy))
 	require.Equal(t, original, usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), asOf))
 	require.Equal(t, "Succeeded", usageReport(t, s, []string{"a"}, start, start.Add(time.Hour), time.Now().UTC()).Works[0].Tasks[0].Phase)
+}
+
+func TestUsageTasksInSessions(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC)
+	for uid, session := range map[string]string{
+		"plain": "ahp-one", "padded": " ahp-one\t", "longer": "ahp-one-2", "other": "ahp-two", "team": "team-session",
+		"unicode-padded": "\u0085ahp-one\u3000\u2029", "prefixed": "x-ahp-one",
+	} {
+		require.NoError(t, s.RegisterUsageTask(ctx, store.UsageTask{Namespace: "team", TaskUID: uid, TaskName: uid, SessionName: session,
+			Phase: "Succeeded", StartedAt: at}))
+	}
+	names := make([]string, 0, 1501)
+	names = append(names, "ahp-one")
+	for i := range 1500 {
+		names = append(names, fmt.Sprintf("ahp-absent-%d", i))
+	}
+	tasks, err := s.ListUsageTasksInSessions(ctx, "team", "", names, time.Time{}, 100)
+	require.NoError(t, err)
+	found := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		found = append(found, task.TaskUID)
+	}
+	require.ElementsMatch(t, []string{"plain", "padded", "unicode-padded"}, found)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO usage_tasks(namespace, task_uid, task_name, started_at, data) VALUES (?, ?, ?, ?, ?)`,
+		"team", "superstring", "superstring", at.UnixNano(), `{"namespace":"team","taskUID":"superstring","sessionName":"ahp-one-3","startedAt":5}`)
+	require.NoError(t, err)
+	tasks, err = s.ListUsageTasksInSessions(ctx, "team", "", []string{"ahp-one"}, time.Time{}, 100)
+	require.NoError(t, err)
+	require.Len(t, tasks, 3)
+	_, err = s.ListUsageTasksInSessions(ctx, "team", "", []string{"ahp-one"}, time.Time{}, 1)
+	require.ErrorIs(t, err, store.ErrUsageSelectionTooLarge)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO usage_tasks(namespace, task_uid, task_name, started_at, data) VALUES (?, ?, ?, ?, ?)`,
+		"team", "later", "later", at.Add(time.Hour).UnixNano(), `{"namespace":"team","taskUID":"later","sessionName":"ahp-one","startedAt":5}`)
+	require.NoError(t, err)
+	tasks, err = s.ListUsageTasksInSessions(ctx, "team", "", []string{"ahp-one"}, at, 3)
+	require.NoError(t, err)
+	require.Len(t, tasks, 3)
+	_, err = s.ListUsageTasksInSessions(ctx, "team", "", []string{"ahp-one"}, time.Time{}, 100)
+	require.Error(t, err, "without a cut-off the later turn is read")
+	tasks, err = s.ListUsageTasksInSessions(ctx, "team", "", []string{"ahp-one"}, time.Unix(0, 0), 100)
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+	_, err = s.db.ExecContext(ctx, `DELETE FROM usage_tasks WHERE namespace = 'team' AND task_uid = 'later'`)
+	require.NoError(t, err)
+	require.NoError(t, s.RegisterUsageTask(ctx, store.UsageTask{Namespace: "uids", NamespaceUID: "old", TaskUID: "old-turn", TaskName: "old-turn",
+		SessionName: "ahp-one", Phase: "Succeeded", StartedAt: at}))
+	require.NoError(t, s.RegisterUsageTask(ctx, store.UsageTask{Namespace: "uids", NamespaceUID: "new", TaskUID: "new-turn", TaskName: "new-turn",
+		SessionName: "ahp-one", Phase: "Succeeded", StartedAt: at}))
+	tasks, err = s.ListUsageTasksInSessions(ctx, "uids", "new", []string{"ahp-one"}, time.Time{}, 100)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.Equal(t, "new-turn", tasks[0].TaskUID)
+}
+
+func TestUsageSpaceIsEveryUnicodeSpace(t *testing.T) {
+	t.Parallel()
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.IsSpace(r) != strings.ContainsRune(usageSpace, r) {
+			t.Fatalf("U+%04X: unicode.IsSpace = %v, in usageSpace = %v", r, unicode.IsSpace(r), !unicode.IsSpace(r))
+		}
+	}
 }

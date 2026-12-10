@@ -14,6 +14,7 @@ import (
 )
 
 func TestCrossStoreCarriedNativeCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []controlstore.PromptExecutionState{controlstore.PromptExecutionFailed, controlstore.PromptExecutionCancelled, controlstore.PromptExecutionOutcomeUnknown} {
 		t.Run(string(terminal), func(t *testing.T) {
 			ctx := context.Background()
@@ -29,8 +30,6 @@ func TestCrossStoreCarriedNativeCheckpoint(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewComposite: %v", err)
 			}
-			// The mirror holds the Kubernetes epoch before the first write,
-			// which carries it.
 			syncTestEpochMirror(t, kubeStore, sqliteStore)
 			snapshot := storetest.NativeSessionSnapshot(t, "retained native context")
 			snapshot.RuntimeSessionUID, snapshot.RuntimeProfileDigest, snapshot.WorkingDirectory = "", "", ""

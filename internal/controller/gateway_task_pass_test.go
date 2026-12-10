@@ -21,6 +21,7 @@ import (
 )
 
 func TestGatewayTaskPassRootExecution(t *testing.T) {
+	t.Parallel()
 	issued, called := 0, 0
 	mode := "ok"
 	var boundUID, gatewayUID string
@@ -127,7 +128,7 @@ func TestGatewayTaskPassRootExecution(t *testing.T) {
 	require.Equal(t, []string{"lookup"}, body.GatewayGrant.Tools)
 	child := task.DeepCopy()
 	child.Labels["orka.ai/parent-task"] = "parent"
-	_, childErr := r.freezeGatewayTaskGrant(t.Context(), child, *body.MCPConfiguration)
+	_, childErr := r.freezeGatewayTaskGrant(t.Context(), child, agent, *body.MCPConfiguration)
 	require.True(t, isPermanentACPAgentConfigurationError(childErr), "unsupported child configuration must fail, not retry: %v", childErr)
 	request, _ := testMCPBrokerRequest(t, harnessv2.MCPToolEffectReadOnly)
 	request.Namespace = task.Namespace
@@ -147,8 +148,6 @@ func TestGatewayTaskPassRootExecution(t *testing.T) {
 	}
 	require.Equal(t, 2, issued, "restart/reconstruction reacquires the same durable binding per call")
 	require.Equal(t, 2, called)
-	// The live Gateway and frozen snapshot can agree on an attacker origin;
-	// only operator-owned configuration may choose where credentials are sent.
 	config, err := json.Marshal(map[string]any{gatewayUID: map[string]string{"endpoint": "https://operator-pinned.invalid", "token": "target-controller-credential"}})
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "credentials.json")

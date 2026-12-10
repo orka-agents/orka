@@ -2,25 +2,40 @@ package api
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/pkg/storage/v1/wire"
 )
 
-// serviceUnavailableRetryAfterSeconds is the retry hint every 503 answer
-// carries unless its handler set its own.
 const serviceUnavailableRetryAfterSeconds = "1"
 
-// temporaryStorageHTTPError distinguishes safe storage retries from unknown
-// outcomes. HTTP retries do not preserve a storage operation ID, so an unknown
-// outcome must not advertise a new request as safe to repeat.
-func temporaryStorageHTTPError(err error) *fiber.Error {
+func storageHTTPError(err error) *fiber.Error {
 	if errors.Is(err, store.ErrOutcomeUnknown) {
 		return fiber.NewError(fiber.StatusConflict, "storage write outcome is unknown; do not retry this request")
+	}
+	if unserved, ok := errors.AsType[wire.UnservedFamilyError](err); ok {
+		return fiber.NewError(fiber.StatusNotImplemented,
+			fmt.Sprintf("the configured storage adapter does not serve the %s family", unserved.Family))
 	}
 	if !store.IsTemporaryStorageError(err) {
 		return nil
 	}
 	return fiber.NewError(fiber.StatusServiceUnavailable, "storage is temporarily unavailable; retry the request")
+}
+
+func storageFailure(err error, message string) error {
+	if mapped := storageHTTPError(err); mapped != nil {
+		return mapped
+	}
+	return fiber.NewError(fiber.StatusInternalServerError, message)
+}
+
+func storageFailureAfterCommit(err error, message string) error {
+	if mapped := storageHTTPError(err); mapped != nil && mapped.Code != fiber.StatusServiceUnavailable {
+		return mapped
+	}
+	return fiber.NewError(fiber.StatusInternalServerError, message)
 }

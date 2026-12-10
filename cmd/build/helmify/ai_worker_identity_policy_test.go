@@ -11,9 +11,8 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// internal/admission tests the canonical policy. Helm must render the same
-// rules with its release's AI worker ServiceAccount, for both worker profiles.
 func TestStaticChartAIWorkerIdentityProtectionMatchesCanonicalPolicy(t *testing.T) {
+	t.Parallel()
 	canonical, err := os.ReadFile(filepath.Join(
 		"..", "..", "..", "config", "admission", "ai_worker_identity_protection.yaml"))
 	require.NoError(t, err)
@@ -55,9 +54,8 @@ func TestStaticChartAIWorkerIdentityProtectionMatchesCanonicalPolicy(t *testing.
 	}
 }
 
-// The policy is on by default and when an older release's reused values lack
-// the setting; operators can turn it off explicitly, and only with a boolean.
 func TestStaticChartAIWorkerIdentityProtectionOptOut(t *testing.T) {
+	t.Parallel()
 	const policyKind = "kind: ValidatingAdmissionPolicy\nmetadata:\n  name: test-orka-ai-worker-identity-protection"
 	for _, tc := range []struct {
 		name string

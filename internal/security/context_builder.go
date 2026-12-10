@@ -31,7 +31,6 @@ type ReviewContextOptions struct {
 	MaxBytes int
 }
 
-// BuildReviewContext builds a bounded deterministic prompt excerpt and manifest for a review slice.
 func BuildReviewContext(root string, slice store.ReviewSlice, opts ReviewContextOptions) (string, ReviewContextManifest, error) {
 	if opts.MaxFiles <= 0 {
 		opts.MaxFiles = defaultMaxReviewContextFiles
@@ -572,6 +571,25 @@ func reviewContextChangedRiskBlock(changedFiles []string, changedLineRanges []st
 		}
 	}
 	return out.String()
+}
+
+func StripReviewContextChangedCodeFocus(manifest *ReviewContextManifest) {
+	if manifest == nil {
+		return
+	}
+	manifest.ChangedFiles = nil
+	manifest.ChangedLineRanges = nil
+	const changedFocusHeading = "\nChanged-code focus for incremental/manual review:\n"
+	const validPathsDirective = "\nValid evidence paths for this review:\n"
+	start := strings.Index(manifest.Prompt, changedFocusHeading)
+	if start >= 0 {
+		endOffset := strings.Index(manifest.Prompt[start:], validPathsDirective)
+		if endOffset >= 0 {
+			manifest.Prompt = manifest.Prompt[:start] + manifest.Prompt[start+endOffset:]
+			manifest.PromptBytes = len(manifest.Prompt)
+			manifest.ApproximateTokens = (manifest.PromptBytes + 3) / 4
+		}
+	}
 }
 
 func readRepoFilePrefix(root, repoPath string, maxBytes int) ([]byte, int, error) {

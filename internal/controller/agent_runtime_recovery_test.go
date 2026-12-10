@@ -232,6 +232,7 @@ func recoveryTerminal(witness agentRuntimeBootWitness) *corev1.ContainerStateTer
 }
 
 func TestAgentRuntimeRecoveryRejectsMultipleBackendAddressesBeforeEnrollment(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), f.pod); err != nil {
 		t.Fatal(err)
@@ -267,6 +268,7 @@ func TestAgentRuntimeRecoveryRejectsMultipleBackendAddressesBeforeEnrollment(t *
 }
 
 func TestAgentRuntimeRecoveryEnrollsBeforeConformanceAndReplacesEpoch(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	if !f.runtime.Status.Ready {
@@ -308,7 +310,6 @@ func TestAgentRuntimeRecoveryEnrollsBeforeConformanceAndReplacesEpoch(t *testing
 	if f.server.Counts() != counts {
 		t.Fatal("epoch rollover replayed a Session or prompt")
 	}
-	// An interrupted reconcile after its exact epoch patch is idempotent.
 	f.reconcile(t)
 	if f.runtime.Status.Ready || f.server.Counts() != counts {
 		t.Fatal("a drained old boot became admissible during replacement")
@@ -316,6 +317,7 @@ func TestAgentRuntimeRecoveryEnrollsBeforeConformanceAndReplacesEpoch(t *testing
 }
 
 func TestAgentRuntimeRecoveryRejectsChangedPhysicalAuthority(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*runtimeRecoveryFixture) client.Object
@@ -363,6 +365,7 @@ func TestAgentRuntimeRecoveryRejectsChangedPhysicalAuthority(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryExactContainerTermination(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)
@@ -411,6 +414,7 @@ func TestAgentRuntimeRecoveryExactContainerTermination(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryEffectCrashTailAndIntegrity(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	identity := agentRuntimeRecoveryIdentity(agentRuntimeBootWitnessKind, f.runtime.UID, defaultNS, "test-effect")
 	payload := map[string]string{"identity": "original"}
@@ -444,6 +448,7 @@ func TestAgentRuntimeRecoveryEffectCrashTailAndIntegrity(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryContainerFallbackExcludesRemoteProviders(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)
@@ -464,6 +469,7 @@ func TestAgentRuntimeRecoveryContainerFallbackExcludesRemoteProviders(t *testing
 }
 
 func TestAgentRuntimeRecoveryReplacementRequiresOriginalContainerTermination(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                  string
 		termination, sameContainer, wantReady bool
@@ -500,6 +506,7 @@ func TestAgentRuntimeRecoveryReplacementRequiresOriginalContainerTermination(t *
 }
 
 func TestAgentRuntimeRecoveryResumesWitnessBeforeRetention(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	backend, err := f.r.recoveryBackend(t.Context(), f.runtime)
 	if err != nil {
@@ -521,8 +528,6 @@ func TestAgentRuntimeRecoveryResumesWitnessBeforeRetention(t *testing.T) {
 	if _, err := f.control.ReserveExternalEffect(t.Context(), store.ReserveExternalEffectRequest{Identity: identity, RequestDigest: digest, Fence: f.fence}); err != nil {
 		t.Fatal(err)
 	}
-	// No metadata retention or mutable conformance status was saved. The same
-	// observation must complete, install retention, and only then run probes.
 	f.reconcile(t)
 	if !f.runtime.Status.Ready || f.server.Counts().SessionCreates != 2 {
 		t.Fatalf("interrupted enrollment did not finish: %s", f.runtime.Status.Message)
@@ -533,6 +538,7 @@ func TestAgentRuntimeRecoveryResumesWitnessBeforeRetention(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryDeletionRetainsEvidenceUntilExactBootRetires(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)

@@ -45,8 +45,6 @@ func TestParseThreatModelResultRequiresExactEnvelopeAndBinding(t *testing.T) {
 
 func TestParseThreatModelResultRedactsCredentials(t *testing.T) {
 	expected := AgentResultBinding{RepositoryScan: "repo", ScanID: "scan_123", PolicyDigest: "sha256:policy"}
-	// Synthetic values are assembled here so the fixtures cannot be mistaken
-	// for credentials copied from a repository.
 	token := "ghp_" + strings.Repeat("a", 36)
 	value := strings.Repeat("b", 32)
 	const prefix = "# Threat model\n\nCredential handling in `config/auth.go:12`.\n\n"
@@ -220,7 +218,6 @@ func TestParseValidationResultRestrictsEvidenceToAcceptedFinding(t *testing.T) {
 		t.Fatalf("ParseValidationResult() error = %v", err)
 	}
 
-	// Evidence the finding cannot absorb is dropped; the verdict survives.
 	for name, ref := range map[string]store.FindingEvidenceRef{
 		"out of range": {Kind: "file", Path: "internal/api/server.go", StartLine: 1, EndLine: 15},
 		"artifact":     {Kind: "artifact", Name: "transcript.txt"},
@@ -361,6 +358,9 @@ func TestParsePatchResultRejectsInvalidEnvelopes(t *testing.T) {
 		"wrong scan":                          `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"other","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"risk":"low"}`,
 		"unknown field":                       `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"risk":"low","diff":"x"}`,
 		"no changed files":                    `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":[],"risk":"low"}`,
+		"failing test run":                    `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./...","exitCode":1}],"risk":"low"}`,
+		"missing test exit code":              `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./..."}],"risk":"low"}`,
+		"null test exit code":                 `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./...","exitCode":null}],"risk":"low"}`,
 		"unsafe path":                         `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["../etc/passwd"],"risk":"low"}`,
 		"bad risk":                            `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"risk":"critical"}`,
 		"tool transcript":                     `{"schemaVersion":1,"kind":"orka.security.patch.v1","repositoryScan":"kaset","findingId":"fnd_1","summary":"<tool_call>rm</tool_call>","changedFiles":["a.go"],"risk":"low"}`,
@@ -380,6 +380,40 @@ func TestParsePatchResultRejectsInvalidEnvelopes(t *testing.T) {
 				t.Fatalf("ParsePatchResult() accepted %s", name)
 			}
 		})
+	}
+}
+
+func TestPatchSummaryArtifactUnmarshalRejectsMissingOrNullExitCode(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"missing exitCode": `{"schemaVersion":1,"findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./..."}],"risk":"low"}`,
+		"null exitCode":    `{"schemaVersion":1,"findingId":"fnd_1","summary":"s","changedFiles":["a.go"],"testsRun":[{"command":"go test ./...","exitCode":null}],"risk":"low"}`,
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var summary PatchSummaryArtifact
+			if err := json.Unmarshal([]byte(payload), &summary); err == nil {
+				t.Fatalf("json.Unmarshal(PatchSummaryArtifact) accepted %s", name)
+			}
+		})
+	}
+}
+
+func TestNormalizePatchSummaryArtifactRejectsAgentControllerVerification(t *testing.T) {
+	t.Parallel()
+	_, err := NormalizePatchSummaryArtifact(PatchSummaryArtifact{
+		SchemaVersion: SchemaVersionPatchSummary,
+		FindingID:     testPatchFindingID,
+		Summary:       "Fix",
+		ChangedFiles:  []string{"a.go"},
+		ControllerVerification: &PatchControllerVerification{
+			Status: "verified",
+		},
+		Risk: "low",
+	})
+	if err == nil {
+		t.Fatal("NormalizePatchSummaryArtifact() accepted agent-supplied controllerVerification")
 	}
 }
 
@@ -403,6 +437,299 @@ func TestParsePatchResultRejectsGenericCredentialAssignments(t *testing.T) {
 					t.Fatal("patch result accepted a credential assignment")
 				}
 			})
+		}
+	}
+}
+
+func TestParseSecurityResultsRejectPromptPlaceholders(t *testing.T) {
+	t.Parallel()
+	binding := AgentResultBinding{
+		RepositoryScan: "vekil",
+		ScanID:         "scan_123",
+		PolicyDigest:   "sha256:policy",
+		ContextDigest:  "sha256:context",
+	}
+	repo := FindingsV2Repository{
+		RepoURL: "https://github.com/sozercan/vekil",
+		Branch:  "main",
+		HeadSHA: strings.Repeat("a", 40),
+	}
+
+	threatPayload := ThreatModelResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindThreatModel,
+		RepositoryScan: binding.RepositoryScan,
+		ScanID:         binding.ScanID,
+		PolicyDigest:   binding.PolicyDigest,
+		ThreatModel:    "# Threat Model\n\n...",
+	}
+	if _, err := ParseThreatModelResult(mustMarshalSecurityResult(t, threatPayload), AgentResultBinding{
+		RepositoryScan: binding.RepositoryScan, ScanID: binding.ScanID, PolicyDigest: binding.PolicyDigest,
+	}); err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Fatalf("ParseThreatModelResult(placeholder) error = %v, want placeholder rejection", err)
+	}
+
+	threatPayload.ThreatModel = "# Threat Model\n\n…"
+	if _, err := ParseThreatModelResult(mustMarshalSecurityResult(t, threatPayload), AgentResultBinding{
+		RepositoryScan: binding.RepositoryScan, ScanID: binding.ScanID, PolicyDigest: binding.PolicyDigest,
+	}); err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Fatalf("ParseThreatModelResult(unicode ellipsis placeholder) error = %v, want placeholder rejection", err)
+	}
+
+	findingsPayload := FindingsResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindFindings,
+		RepositoryScan: binding.RepositoryScan,
+		ScanID:         binding.ScanID,
+		SliceID:        "slice_api",
+		PolicyDigest:   binding.PolicyDigest,
+		ContextDigest:  binding.ContextDigest,
+		Findings: FindingsV2Artifact{
+			SchemaVersion: SchemaVersionFindingsV2,
+			Repository:    repo,
+			Scan:          FindingsV2Scan{Mode: "initial", SliceID: "slice_api", Summary: "..."},
+			Findings:      []FindingsV2Finding{},
+		},
+	}
+	if _, err := ParseFindingsResult(mustMarshalSecurityResult(t, findingsPayload), FindingsResultExpectation{
+		Binding: binding, SliceID: "slice_api", Mode: "initial", Repository: repo,
+	}); err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Fatalf("ParseFindingsResult(placeholder summary) error = %v, want placeholder rejection", err)
+	}
+
+	validationPayload := ValidationResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindValidation,
+		RepositoryScan: binding.RepositoryScan,
+		ScanID:         binding.ScanID,
+		FindingID:      "fnd_1",
+		PolicyDigest:   binding.PolicyDigest,
+		Validation: ValidationArtifact{
+			Version:   1,
+			FindingID: "fnd_1",
+			Status:    "validated",
+			Summary:   "...",
+		},
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, validationPayload), ValidationResultExpectation{
+		Binding: AgentResultBinding{
+			RepositoryScan: binding.RepositoryScan, ScanID: binding.ScanID, PolicyDigest: binding.PolicyDigest,
+		},
+		Finding: &store.Finding{ID: "fnd_1"},
+	}); err == nil || !strings.Contains(err.Error(), "placeholder") {
+		t.Fatalf("ParseValidationResult(placeholder summary) error = %v, want placeholder rejection", err)
+	}
+}
+
+func TestReviewResultIsInconclusive(t *testing.T) {
+	t.Parallel()
+	if !ReviewResultIsInconclusive(FindingsV2Artifact{Findings: []FindingsV2Finding{}}) {
+		t.Fatal("empty zero-finding review should be inconclusive")
+	}
+	if !ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{Summary: "..."},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("placeholder-summary zero-finding review should be inconclusive")
+	}
+	if !ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{Summary: "...", ReviewedFiles: []string{"..."}},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("placeholder-only reviewedFiles should be inconclusive")
+	}
+	if !ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{ResolvedQuestions: []FindingsV2ResolvedQuestion{{Question: "Is auth enforced?", Resolution: ""}}},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("unanswered resolvedQuestions should be inconclusive")
+	}
+	if ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{ResolvedQuestions: []FindingsV2ResolvedQuestion{{Question: "Is auth enforced?", Resolution: "Yes, middleware checks token on line 42."}}},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("substantively answered resolvedQuestions should not be inconclusive")
+	}
+	if ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{Summary: "Checked auth middleware; no bypass found.", ReviewedFiles: []string{"internal/api/auth.go"}},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("substantive zero-finding review with reviewedFiles should not be inconclusive")
+	}
+	if ReviewResultIsInconclusive(FindingsV2Artifact{
+		Scan:     FindingsV2Scan{Summary: "No vulnerabilities found in slice."},
+		Findings: []FindingsV2Finding{},
+	}) {
+		t.Fatal("substantive zero-finding review with real summary should not be inconclusive")
+	}
+}
+
+func TestValidateFindingsV2StructuredThreatModelFields(t *testing.T) {
+	t.Parallel()
+	manifest := ReviewContextManifest{
+		SchemaVersion: SchemaVersionReviewContext,
+		SliceID:       "slice_api",
+		IncludedFiles: []ReviewContextIncludedFile{{
+			Path:               "internal/api/server.go",
+			Role:               "owned",
+			Readable:           true,
+			IncludedLineRanges: []ReviewContextLineRange{{StartLine: 1, EndLine: 50}},
+		}},
+	}
+	base := FindingsV2Artifact{
+		SchemaVersion: SchemaVersionFindingsV2,
+		Repository:    FindingsV2Repository{RepoURL: "https://github.com/example/repo", Branch: "main"},
+		Scan:          FindingsV2Scan{Mode: "initial", SliceID: "slice_api", Summary: "Reviewed API slice."},
+		Findings: []FindingsV2Finding{{
+			Title:         "Authorization bypass",
+			Category:      "authz",
+			Attacker:      "unauthenticated internet client",
+			TrustBoundary: "public HTTP API to admin endpoint",
+			BrokenControl: "missing RBAC check in handler",
+			Severity:      "high",
+			Confidence:    "high",
+			Summary:       "Admin handler lacks authorization.",
+			Remediation:   "Enforce RBAC middleware.",
+			Evidence:      []FindingsV2EvidenceRef{{Path: "internal/api/server.go", StartLine: 10, EndLine: 15}},
+		}},
+	}
+	res := ValidateFindingsV2(base, manifest, FindingValidationOptions{Namespace: "default", RepositoryScan: "repo", ScanRunID: "scan_1"})
+	if len(res.Accepted) != 1 || len(res.Dropped) != 0 {
+		t.Fatalf("ValidateFindingsV2(valid structured fields) = accepted:%d dropped:%d, want 1/0", len(res.Accepted), len(res.Dropped))
+	}
+	for _, want := range []string{"Attacker: unauthenticated internet client", "Trust boundary: public HTTP API to admin endpoint", "Broken control: missing RBAC check in handler"} {
+		if !strings.Contains(res.Accepted[0].RootCause, want) {
+			t.Fatalf("RootCause = %q, want %q", res.Accepted[0].RootCause, want)
+		}
+	}
+
+	placeholder := base
+	placeholder.Findings = []FindingsV2Finding{base.Findings[0]}
+	placeholder.Findings[0].Attacker = "..."
+	res = ValidateFindingsV2(placeholder, manifest, FindingValidationOptions{Namespace: "default", RepositoryScan: "repo", ScanRunID: "scan_1"})
+	if len(res.Accepted) != 0 || len(res.Dropped) != 1 || !strings.Contains(res.Dropped[0].Reason, "attacker is a prompt placeholder") {
+		t.Fatalf("ValidateFindingsV2(placeholder attacker) = accepted:%d dropped:%#v, want placeholder drop", len(res.Accepted), res.Dropped)
+	}
+}
+
+func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing.T) {
+	t.Parallel()
+	expected := AgentResultBinding{
+		RepositoryScan: "orka",
+		ScanID:         "scan_1",
+		PolicyDigest:   "sha256:policy",
+	}
+	finding := &store.Finding{
+		ID:       "finding_1",
+		FilePath: "internal/api/handler.go",
+		Line:     42,
+		Evidence: []store.FindingEvidenceRef{{
+			Kind:      fileLocationKind,
+			Path:      "internal/api/handler.go",
+			StartLine: 30,
+			EndLine:   60,
+		}},
+	}
+	validEnvelope := ValidationResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindValidation,
+		RepositoryScan: expected.RepositoryScan,
+		ScanID:         expected.ScanID,
+		FindingID:      finding.ID,
+		PolicyDigest:   expected.PolicyDigest,
+		Validation: ValidationArtifact{
+			Version:   1,
+			FindingID: finding.ID,
+			Status:    validationStatusValidated,
+			Summary:   "Confirmed unauthenticated handler reaches privileged store write.",
+			AttackTrace: &ValidationAttackTrace{
+				EntryPoint: "POST /api/v1/admin/reset",
+				Hops: []ValidationTraceHop{
+					{Role: "entry", Path: "internal/api/router.go", Line: 18, Symbol: "registerRoutes", Note: "route registered without auth middleware"},
+					{Role: "sink", Path: "internal/api/handler.go", Line: 42, Symbol: "resetState", Note: "writes directly to store"},
+				},
+				Sink: "store.ResetAll",
+			},
+			CounterevidenceChecks: []string{
+				"Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group.",
+			},
+			GitHistoryCheck: &ValidationGitHistoryCheck{
+				Verdict:   GitHistoryVerdictPresent,
+				CommitSHA: "0123456789abcdef0123456789abcdef01234567",
+				Summary:   "No recent commit added auth middleware to /api/v1/admin/reset.",
+			},
+		},
+	}
+
+	expectation := ValidationResultExpectation{
+		Binding: expected,
+		Finding: finding,
+	}
+
+	got, err := ParseValidationResult(mustMarshalSecurityResult(t, validEnvelope), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(valid) error = %v", err)
+	}
+	if got.AttackTrace == nil || len(got.AttackTrace.Hops) != 2 || got.AttackTrace.Sink != "store.ResetAll" {
+		t.Fatalf("AttackTrace = %#v, want populated 2-hop trace", got.AttackTrace)
+	}
+	if len(got.CounterevidenceChecks) != 1 {
+		t.Fatalf("CounterevidenceChecks = %#v, want 1 entry", got.CounterevidenceChecks)
+	}
+	if got.GitHistoryCheck == nil || got.GitHistoryCheck.Verdict != GitHistoryVerdictPresent {
+		t.Fatalf("GitHistoryCheck = %#v, want verdict=present", got.GitHistoryCheck)
+	}
+
+	badPath := validEnvelope
+	badPath.Validation.AttackTrace = &ValidationAttackTrace{
+		EntryPoint: "POST /api/v1/admin/reset",
+		Hops:       []ValidationTraceHop{{Path: "../etc/passwd", Line: 1}},
+		Sink:       "store.ResetAll",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, badPath), expectation); err == nil || !strings.Contains(err.Error(), "safe repo-relative path") {
+		t.Fatalf("ParseValidationResult(bad hop path) error = %v, want safe path error", err)
+	}
+
+	contradictory := validEnvelope
+	contradictory.Validation.GitHistoryCheck = &ValidationGitHistoryCheck{
+		Verdict: GitHistoryVerdictAlreadyFixed,
+		Summary: "Fixed in recent commit.",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, contradictory), expectation); err == nil || !strings.Contains(err.Error(), "cannot be combined with status=validated") {
+		t.Fatalf("ParseValidationResult(already_fixed+validated) error = %v, want contradiction error", err)
+	}
+
+	alreadyFixedFailed := contradictory
+	alreadyFixedFailed.Validation.Status = validationStatusFailed
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, alreadyFixedFailed), expectation); err != nil {
+		t.Fatalf("ParseValidationResult(already_fixed+failed) error = %v, want nil", err)
+	}
+
+	badVerdict := validEnvelope
+	badVerdict.Validation.GitHistoryCheck = &ValidationGitHistoryCheck{Verdict: "bogus"}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, badVerdict), expectation); err == nil || !strings.Contains(err.Error(), "unsupported validation.git_history_check.verdict") {
+		t.Fatalf("ParseValidationResult(bad verdict) error = %v, want unsupported verdict error", err)
+	}
+
+	nulPath := validEnvelope
+	nulPath.Validation.AttackTrace = &ValidationAttackTrace{
+		EntryPoint: "POST /api/v1/admin/reset",
+		Hops:       []ValidationTraceHop{{Path: "internal/\x00handler.go", Line: 1}},
+		Sink:       "store.ResetAll",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, nulPath), expectation); err == nil || !strings.Contains(err.Error(), "is not valid text") {
+		t.Fatalf("ParseValidationResult(nul hop path) error = %v, want invalid text error", err)
+	}
+
+	for _, malformed := range []string{`{"guard":"none"}`, `42`, `[{"guard":"none"}]`, `[null]`, `["checked guard", null]`} {
+		rawBad := strings.Replace(
+			string(mustMarshalSecurityResult(t, validEnvelope)),
+			`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+			`"counterevidence_checked":`+malformed,
+			1,
+		)
+		if _, err := ParseValidationResult([]byte(rawBad), expectation); err == nil || !strings.Contains(err.Error(), "validation.counterevidence_checked must be a list of strings") {
+			t.Fatalf("ParseValidationResult(malformed counterevidence_checked=%s) error = %v, want list-of-strings error", malformed, err)
 		}
 	}
 }

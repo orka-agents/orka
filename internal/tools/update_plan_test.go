@@ -15,20 +15,6 @@ import (
 	"testing"
 )
 
-func TestUpdatePlanTool_Name(t *testing.T) {
-	tool := NewUpdatePlanTool()
-	if got := tool.Name(); got != updatePlanToolName {
-		t.Errorf("Name() = %q, want %q", got, updatePlanToolName)
-	}
-}
-
-func TestUpdatePlanTool_Description(t *testing.T) {
-	tool := NewUpdatePlanTool()
-	if got := tool.Description(); got == "" {
-		t.Error("Description() should not be empty")
-	}
-}
-
 func TestUpdatePlanTool_Parameters(t *testing.T) {
 	tool := NewUpdatePlanTool()
 	params := tool.Parameters()
@@ -195,7 +181,6 @@ func TestUpdatePlanTool_Execute(t *testing.T) {
 				defer srv.Close()
 				serverURL = srv.URL
 
-				// Verify auth header after execution
 				if tc.envToken != "" {
 					defer func() {
 						wantAuth := "Bearer " + tc.envToken

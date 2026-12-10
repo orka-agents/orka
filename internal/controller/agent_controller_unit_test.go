@@ -55,9 +55,8 @@ func baseAgent(name string) *corev1alpha1.Agent {
 	}
 }
 
-// ---------- validateAgent ----------
-
 func TestValidateAgent_ValidModelProvider(t *testing.T) {
+	t.Parallel()
 	r := setupAgentReconciler()
 	agent := baseAgent("valid")
 
@@ -67,6 +66,7 @@ func TestValidateAgent_ValidModelProvider(t *testing.T) {
 }
 
 func TestValidateAgent_RuntimeAndProviderRefMutuallyExclusive(t *testing.T) {
+	t.Parallel()
 	r := setupAgentReconciler()
 	agent := baseAgent("exclusive")
 	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCopilot}
@@ -82,6 +82,7 @@ func TestValidateAgent_RuntimeAndProviderRefMutuallyExclusive(t *testing.T) {
 }
 
 func TestValidateAgent_NoProviderRefNoModelProvider(t *testing.T) {
+	t.Parallel()
 	r := setupAgentReconciler()
 	agent := baseAgent("missing")
 	agent.Spec.Model = nil
@@ -95,6 +96,7 @@ func TestValidateAgent_NoProviderRefNoModelProvider(t *testing.T) {
 }
 
 func TestValidateAgent_RuntimeOnly(t *testing.T) {
+	t.Parallel()
 	r := setupAgentReconciler()
 	agent := baseAgent("runtime-only")
 	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}
@@ -107,6 +109,7 @@ func TestValidateAgent_RuntimeOnly(t *testing.T) {
 }
 
 func TestValidateAgent_OpenCodeRequirements(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		model         string
@@ -157,6 +160,7 @@ func TestValidateAgent_OpenCodeRequirements(t *testing.T) {
 }
 
 func TestValidateAgent_BuiltInRuntimeRejectsCredentialSecretRef(t *testing.T) {
+	t.Parallel()
 	for _, runtimeType := range []corev1alpha1.AgentRuntimeType{
 		corev1alpha1.AgentRuntimeCodex,
 		corev1alpha1.AgentRuntimeClaude,
@@ -178,6 +182,7 @@ func TestValidateAgent_BuiltInRuntimeRejectsCredentialSecretRef(t *testing.T) {
 }
 
 func TestValidateAgent_CredentialSecretRefRemainsValidForProviderBackedAgent(t *testing.T) {
+	t.Parallel()
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "provider-creds", Namespace: testNS}}
 	r := setupAgentReconciler(secret.DeepCopy())
 	agent := baseAgent("provider-backed-agent")
@@ -189,6 +194,7 @@ func TestValidateAgent_CredentialSecretRefRemainsValidForProviderBackedAgent(t *
 }
 
 func TestValidateAgent_BuiltInRuntimeRejectsUnsupportedModelControls(t *testing.T) {
+	t.Parallel()
 	temperature := 0.2
 	maxTokens := int32(128)
 	zeroMaxTokens := int32(0)
@@ -238,6 +244,7 @@ func TestValidateAgent_BuiltInRuntimeRejectsUnsupportedModelControls(t *testing.
 }
 
 func TestValidateAgent_ModelControlsRemainValidOutsideBuiltInACPRuntimes(t *testing.T) {
+	t.Parallel()
 	temperature := 0.2
 	maxTokens := int32(128)
 	for _, tt := range []struct {
@@ -267,6 +274,7 @@ func TestValidateAgent_ModelControlsRemainValidOutsideBuiltInACPRuntimes(t *test
 }
 
 func TestValidateAgent_ModelTokenLimits(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		maxTokens     *int32
@@ -299,6 +307,7 @@ func TestValidateAgent_ModelTokenLimits(t *testing.T) {
 }
 
 func TestValidateAgent_RuntimeRefRequiresName(t *testing.T) {
+	t.Parallel()
 	agent := baseAgent("missing-runtime-ref-name")
 	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{
 		RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "  "},
@@ -311,6 +320,7 @@ func TestValidateAgent_RuntimeRefRequiresName(t *testing.T) {
 }
 
 func TestValidateAgent_RuntimeRefRequiresExistingAgentRuntime(t *testing.T) {
+	t.Parallel()
 	runtimeRefAgent := func() *corev1alpha1.Agent {
 		agent := baseAgent("external-agent")
 		agent.Spec.Model = nil
@@ -337,7 +347,6 @@ func TestValidateAgent_RuntimeRefRequiresExistingAgentRuntime(t *testing.T) {
 		})
 	}
 
-	// The Agent reports the missing runtime as not Ready.
 	agent := runtimeRefAgent()
 	r := setupAgentReconciler()
 	r.Client = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(agent).WithStatusSubresource(agent).Build()
@@ -356,6 +365,7 @@ func TestValidateAgent_RuntimeRefRequiresExistingAgentRuntime(t *testing.T) {
 }
 
 func TestAgentsForAgentRuntime(t *testing.T) {
+	t.Parallel()
 	refAgent := func(name, namespace, runtimeName string) *corev1alpha1.Agent {
 		return &corev1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -379,6 +389,7 @@ func TestAgentsForAgentRuntime(t *testing.T) {
 }
 
 func TestAgentsForProvider(t *testing.T) {
+	t.Parallel()
 	providerAgent := func(name, namespace, provider string) *corev1alpha1.Agent {
 		a := baseAgent(name)
 		a.Namespace = namespace
@@ -410,6 +421,7 @@ func TestAgentsForProvider(t *testing.T) {
 }
 
 func TestValidateAgent_RuntimeRefRejectsUnsupportedAgentPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		configure func(*corev1alpha1.Agent)
@@ -466,9 +478,8 @@ func TestValidateAgent_RuntimeRefRejectsUnsupportedAgentPolicy(t *testing.T) {
 	}
 }
 
-// ---------- validateProviderRef ----------
-
 func TestValidateProviderRef(t *testing.T) {
+	t.Parallel()
 	readyProvider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "ready-prov", Namespace: testNS},
 		Status:     corev1alpha1.ProviderStatus{Ready: true},
@@ -554,9 +565,8 @@ func TestValidateProviderRef(t *testing.T) {
 	}
 }
 
-// ---------- validateSecretRef ----------
-
 func TestValidateSecretRef(t *testing.T) {
+	t.Parallel()
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: testNS},
 		Data:       map[string][]byte{"api-key": []byte("secret-val")},
@@ -613,9 +623,8 @@ func TestValidateSecretRef(t *testing.T) {
 	}
 }
 
-// ---------- validateTools ----------
-
 func TestValidateTools(t *testing.T) {
+	t.Parallel()
 	existingTool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{Name: "existing-tool", Namespace: testNS},
 	}
@@ -680,9 +689,8 @@ func TestValidateTools(t *testing.T) {
 	}
 }
 
-// ---------- validateSkills ----------
-
 func TestValidateSkills(t *testing.T) {
+	t.Parallel()
 	skillCR := &corev1alpha1.Skill{
 		ObjectMeta: metav1.ObjectMeta{Name: "skill-cr", Namespace: testNS},
 		Spec: corev1alpha1.SkillSpec{
@@ -774,9 +782,8 @@ func TestValidateSkills(t *testing.T) {
 	}
 }
 
-// ---------- validateSystemPromptConfigMap ----------
-
 func TestValidateSystemPromptConfigMap(t *testing.T) {
+	t.Parallel()
 	promptCM := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "prompt-cm", Namespace: testNS},
 		Data:       map[string]string{"prompt": "You are a helpful assistant."},
@@ -858,14 +865,20 @@ func TestValidateSystemPromptConfigMap(t *testing.T) {
 	}
 }
 
-// ---------- validateCoordination ----------
-
 func TestValidateCoordination(t *testing.T) {
+	t.Parallel()
 	delegateAgent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "delegate", Namespace: testNS},
 		Spec: corev1alpha1.AgentSpec{
 			Model: &corev1alpha1.ModelConfig{Provider: "openai"},
 		},
+	}
+	passTool := &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "lookup", Namespace: testNS}, Spec: corev1alpha1.ToolSpec{HTTP: &corev1alpha1.HTTPExecution{URL: "https://gateway.example/v1/task-tools/lookup", GatewayTaskPass: true}}}
+	plainTool := &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: testNS}, Spec: corev1alpha1.ToolSpec{HTTP: &corev1alpha1.HTTPExecution{URL: "https://example.com/plain"}}}
+	delegatingAgent := func(tool string) *corev1alpha1.Agent {
+		a := baseAgent("coord-delegated-" + tool)
+		a.Spec.Coordination = &corev1alpha1.CoordinationConfig{Enabled: true, DelegatedGatewayTools: []string{tool}}
+		return a
 	}
 
 	tests := []struct {
@@ -937,6 +950,24 @@ func TestValidateCoordination(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:  "delegated gateway tool is a task pass tool",
+			agent: delegatingAgent("lookup"),
+			objs:  []runtime.Object{passTool},
+		},
+		{
+			name:      "delegated gateway tool not found",
+			agent:     delegatingAgent("missing"),
+			wantErr:   true,
+			errSubstr: `delegated gateway tool "missing" not found`,
+		},
+		{
+			name:      "delegated gateway tool without a task pass",
+			agent:     delegatingAgent("plain"),
+			objs:      []runtime.Object{plainTool},
+			wantErr:   true,
+			errSubstr: `delegated gateway tool "plain" is not a gateway task pass tool`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -958,9 +989,8 @@ func TestValidateCoordination(t *testing.T) {
 	}
 }
 
-// ---------- countActiveTasks ----------
-
 func TestCountActiveTasks(t *testing.T) {
+	t.Parallel()
 	agent := baseAgent("count-agent")
 
 	pendingTask := &corev1alpha1.Task{
@@ -1074,9 +1104,8 @@ func TestCountActiveTasks(t *testing.T) {
 	}
 }
 
-// ---------- updateStatus ----------
-
 func TestUpdateStatus(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1182,9 +1211,8 @@ func TestUpdateStatus(t *testing.T) {
 	})
 }
 
-// ---------- checkTTLExpiry ----------
-
 func TestCheckTTLExpiry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		agent       *corev1alpha1.Agent
@@ -1267,9 +1295,8 @@ func TestCheckTTLExpiry(t *testing.T) {
 	}
 }
 
-// ---------- Reconcile ----------
-
 func TestAgentReconcile_NotFound(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1288,6 +1315,7 @@ func TestAgentReconcile_NotFound(t *testing.T) {
 }
 
 func TestAgentReconcile_ValidAgent(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1306,6 +1334,7 @@ func TestAgentReconcile_ValidAgent(t *testing.T) {
 }
 
 func TestAgentReconcile_ValidationFailure(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1324,7 +1353,6 @@ func TestAgentReconcile_ValidationFailure(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	_ = result
-	// Re-fetch agent and check status condition
 	updated := &corev1alpha1.Agent{}
 	_ = fc.Get(context.Background(), types.NamespacedName{Name: "reconcile-invalid", Namespace: testNS}, updated)
 	cond := findCondition(updated.Status.Conditions, "Ready")
@@ -1334,6 +1362,7 @@ func TestAgentReconcile_ValidationFailure(t *testing.T) {
 }
 
 func TestAgentReconcile_TTLExpired(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1351,7 +1380,6 @@ func TestAgentReconcile_TTLExpired(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	_ = result
-	// Agent should have been deleted
 	updated := &corev1alpha1.Agent{}
 	getErr := fc.Get(context.Background(), types.NamespacedName{Name: "reconcile-ttl", Namespace: testNS}, updated)
 	if getErr == nil {
@@ -1360,6 +1388,7 @@ func TestAgentReconcile_TTLExpired(t *testing.T) {
 }
 
 func TestAgentReconcile_WithActiveTasks(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1388,9 +1417,8 @@ func TestAgentReconcile_WithActiveTasks(t *testing.T) {
 	}
 }
 
-// ---------- updateStatus additional ----------
-
 func TestUpdateStatus_TTLExpiredNoRequeue(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1408,13 +1436,13 @@ func TestUpdateStatus_TTLExpiredNoRequeue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// TTL already expired, remaining <= 0, no requeue
 	if result.RequeueAfter != 0 {
 		t.Errorf("expected no requeue for expired TTL, got %v", result.RequeueAfter)
 	}
 }
 
 func TestUpdateStatus_NoTTLNoLastUsed(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1434,6 +1462,7 @@ func TestUpdateStatus_NoTTLNoLastUsed(t *testing.T) {
 }
 
 func TestUpdateStatus_RechecksFailedValidation(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -1443,7 +1472,6 @@ func TestUpdateStatus_RechecksFailedValidation(t *testing.T) {
 		WithStatusSubresource(agent).Build()
 	r := &AgentReconciler{Client: fc, Scheme: scheme}
 
-	// A Secret created later is not watched, so readiness must be rechecked.
 	result, err := r.updateStatus(context.Background(), agent, 0, errors.New(`referenced secret "later" not found`), nil, agentIdentityState{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1452,8 +1480,6 @@ func TestUpdateStatus_RechecksFailedValidation(t *testing.T) {
 		t.Errorf("RequeueAfter = %v, want %v", result.RequeueAfter, agentValidationRecheckInterval)
 	}
 }
-
-// ---------- helpers ----------
 
 type errTest string
 
@@ -1479,6 +1505,7 @@ func findCondition(conditions []metav1.Condition, condType string) *metav1.Condi
 }
 
 func TestValidateAgent_BuiltInRuntimeAcceptsLegacyDefaultTemperature(t *testing.T) {
+	t.Parallel()
 	r := setupAgentReconciler()
 	agent := baseAgent("legacy-default-temperature")
 	agent.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}

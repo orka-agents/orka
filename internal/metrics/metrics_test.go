@@ -17,7 +17,6 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// Helper function to get counter value
 func getCounterValue(counter *prometheus.CounterVec, labels ...string) float64 {
 	var m dto.Metric
 	if err := counter.WithLabelValues(labels...).Write(&m); err != nil {
@@ -26,11 +25,9 @@ func getCounterValue(counter *prometheus.CounterVec, labels ...string) float64 {
 	return m.GetCounter().GetValue()
 }
 
-// Helper function to get histogram count
 func getHistogramCount(histogram *prometheus.HistogramVec, labels ...string) uint64 {
 	var m dto.Metric
 	observer := histogram.WithLabelValues(labels...)
-	// Type assert Observer to Metric to access Write method
 	metric, ok := observer.(prometheus.Metric)
 	if !ok {
 		return 0
@@ -103,7 +100,6 @@ func TestRecordAPIRequest(t *testing.T) {
 }
 
 func TestMetricsRegistered(t *testing.T) {
-	// Verify that all metrics are not nil (registered during init)
 	metrics := []any{
 		APIRequestsTotal,
 		APIRequestDuration,
@@ -234,8 +230,6 @@ func TestExecutionEventMetricsOwnRequestLabels(t *testing.T) {
 		streamType := c.Params("streamType")
 		RecordExecutionEventAppend(streamType, "ModelMessage", true, 0.01)
 
-		// Reuse Fiber's actual path buffer before another writer records the
-		// same label. No pooling timing or unsafe string conversion is needed.
 		c.Path("/events/xxxx")
 		if streamType != "xxxx" {
 			return fiber.NewError(http.StatusInternalServerError, "fixture did not reuse the borrowed path buffer")
@@ -253,8 +247,6 @@ func TestExecutionEventMetricsOwnRequestLabels(t *testing.T) {
 		t.Fatalf("request status = %d, want 204", response.StatusCode)
 	}
 
-	// A retained borrowed label leaves two series under different hashes but
-	// identical label values, which turns the entire metrics scrape into a 500.
 	scrape := httptest.NewRecorder()
 	promhttp.HandlerFor(registry, promhttp.HandlerOpts{}).ServeHTTP(
 		scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -315,5 +307,51 @@ func TestRecordExecutionEventMetrics(t *testing.T) {
 	}
 	if got := getCounterValue(ExecutionEventTruncationsTotal, "task", "ModelMessage"); got != 1 {
 		t.Fatalf("truncations=%v, want 1", got)
+	}
+}
+
+func TestRecordSecurityScannerMetrics(t *testing.T) {
+	SecurityScanRunsTotal.Reset()
+	SecurityReviewSlicesTotal.Reset()
+	SecurityFindingsIngestedTotal.Reset()
+	SecurityFindingsDroppedTotal.Reset()
+	SecurityValidationOutcomesTotal.Reset()
+	SecurityThreatModelUpdatesTotal.Reset()
+	SecurityPatchVerificationTotal.Reset()
+
+	RecordSecurityScanRun("initial", "succeeded")
+	RecordSecurityReviewSlice("reviewed")
+	RecordSecurityReviewSlice("inconclusive")
+	RecordSecurityFindingsIngested("v2", "accepted", 2)
+	RecordSecurityFindingsIngested("v2", "dropped", 1)
+	RecordSecurityFindingDropped("filter", "docs_only")
+	RecordSecurityValidationOutcome("validated")
+	RecordSecurityReviewContextBytes(16384)
+	RecordSecurityThreatModelUpdate("generated")
+	RecordSecurityPatchVerification("verified", "ok")
+
+	if got := getCounterValue(SecurityScanRunsTotal, "initial", "succeeded"); got != 1 {
+		t.Fatalf("scan runs=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityReviewSlicesTotal, "reviewed"); got != 1 {
+		t.Fatalf("reviewed slices=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityReviewSlicesTotal, "inconclusive"); got != 1 {
+		t.Fatalf("inconclusive slices=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityFindingsIngestedTotal, "v2", "accepted"); got != 2 {
+		t.Fatalf("accepted findings=%v, want 2", got)
+	}
+	if got := getCounterValue(SecurityFindingsDroppedTotal, "filter", "docs_only"); got != 1 {
+		t.Fatalf("dropped findings=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityValidationOutcomesTotal, "validated"); got != 1 {
+		t.Fatalf("validation outcomes=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityThreatModelUpdatesTotal, "generated"); got != 1 {
+		t.Fatalf("threat model updates=%v, want 1", got)
+	}
+	if got := getCounterValue(SecurityPatchVerificationTotal, "verified", "ok"); got != 1 {
+		t.Fatalf("patch verifications=%v, want 1", got)
 	}
 }

@@ -419,8 +419,6 @@ func (r *gitRunner) observeDefaultRef(ctx context.Context, box *gitSandbox, repo
 		return "", "", apiError(ErrSCMTransport, "source_ref_absent", "repository default source ref is absent", 409, false, nil)
 	}
 	if resolvedRef == "" {
-		// Some transports advertise only the HEAD object. Freezing the exact OID
-		// is still safe and avoids guessing a branch name.
 		return oid, oid, nil
 	}
 	return resolvedRef, oid, nil
@@ -604,7 +602,13 @@ func (r *gitRunner) listTree(
 	for _, record := range records {
 		metadata, rawPath, found := bytes.Cut(record, []byte{'\t'})
 		fields := strings.Fields(string(metadata))
-		if !found || len(fields) != 4 || fields[1] != "blob" {
+		if !found || len(fields) != 4 {
+			return nil, invalidRequest("repository contains a submodule or unsupported Git object", nil)
+		}
+		if fields[0] == "160000" && fields[1] == "commit" {
+			continue
+		}
+		if fields[1] != "blob" {
 			return nil, invalidRequest("repository contains a submodule or unsupported Git object", nil)
 		}
 		mode := fields[0]
@@ -616,6 +620,9 @@ func (r *gitRunner) listTree(
 			return nil, err
 		}
 		filePath := string(rawPath)
+		if isRootGitmodulesPath(filePath) {
+			continue
+		}
 		if err := validateWorkspacePath(filePath, limits.MaxPathBytes); err != nil {
 			return nil, err
 		}

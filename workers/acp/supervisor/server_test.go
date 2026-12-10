@@ -32,31 +32,25 @@ const linuxGOOS = "linux"
 
 const providerProxyCanaryMode = "provider-proxy-canary"
 
-// genAITelemetryMode makes one model call through the provider proxy, runs a
-// tool call and reports turn usage, so GenAI spans follow the real prompt path.
+const credentialEchoMode = "credential-echo"
+
 const genAITelemetryMode = "genai-telemetry"
 const providerProjectionCanaryMode = "provider-projection-canary"
 const providerProjectionCanaryValue = "projected"
 const assistantBurstMode = "assistant-burst"
 const toolBurstRPCErrorMode = "tool-burst-rpc-error"
 
-// adapterResumeMode exits after every prompt and advertises session/resume,
-// honoring a resume of the persisted provider session from a fresh process.
 const adapterResumeMode = "resume-after-exit"
 
-// adapterResumeFailureMode advertises resume but rejects the handshake.
 const adapterResumeFailureMode = "resume-fails-after-exit"
 
-// adapterExitAfterPromptMode exits after every prompt without advertising
-// session/resume, so an idle session loses its agent for good.
 const adapterExitAfterPromptMode = "exit-after-prompt"
 
-// adapterResumeModelCallMode is adapterResumeMode plus a model request from the
-// child during session/resume, as Claude Agent ACP sends; the provider proxy's
-// status code is recorded in helperResumeModelCallFile in the child's HOME.
 const adapterResumeModelCallMode = "resume-after-exit-model-call"
 const helperResumeModelCallFile = "acp-helper-resume-model-call"
 const helperProviderSessionFile = "acp-helper-provider-session"
+
+const adapterSessionNewFailureMode = "session-new-fails"
 const testPromptOneID = "prompt-1"
 const testPromptTwoID = "prompt-2"
 const testPromptOperationTwo = "prompt-operation-2"
@@ -118,7 +112,7 @@ func TestCreateSessionRejectsStaleTransitionOnlyDurableResume(t *testing.T) {
 
 	server := &Server{cfg: cfg}
 	_, _, _, _, _, _, _, err := server.createSession(
-		context.Background(), request, time.Now().UTC(), os.Getuid(), os.Getgid(),
+		context.Background(), request, time.Now().UTC(), os.Getuid(), os.Getgid(), nil,
 	)
 	if err == nil || !isSessionCreationResumeLost(err) ||
 		sessionCreationStage(err) != sessionCreationStageDurableResumeVerification ||
@@ -248,7 +242,7 @@ func TestCreateSessionStagesCurrentGenerationForDurableTransitionRetry(t *testin
 
 	server := &Server{cfg: cfg}
 	_, _, _, _, _, _, _, err := server.createSession(
-		context.Background(), request, time.Now().UTC(), os.Getuid(), os.Getgid(),
+		context.Background(), request, time.Now().UTC(), os.Getuid(), os.Getgid(), nil,
 	)
 	if !errors.Is(err, injected) || sessionCreationStage(err) != "workspace materialization" {
 		t.Fatalf("createSession error = %v, want injected materialization failure", err)
@@ -268,8 +262,6 @@ func TestSupervisorTombstonesFailedCreateToPreventIdentityExhaustion(t *testing.
 	create := testCreateSessionRequest(t, cfg, profile)
 	now := time.Now().UTC()
 
-	// Simulate a create that allocated its identity and then failed during
-	// session initialization.
 	server.mu.Lock()
 	server.sessions[create.RuntimeSessionID] = &sessionState{id: create.RuntimeSessionID, creating: true}
 	server.tombstoneFailedCreateLocked(create.RuntimeSessionID, create.Metadata, now, nil)
@@ -283,8 +275,6 @@ func TestSupervisorTombstonesFailedCreateToPreventIdentityExhaustion(t *testing.
 		t.Fatalf("failed create did not record a matching tombstone: %#v", tombstone)
 	}
 
-	// Replaying the same create must not allocate another identity; it is
-	// classified against the tombstone rather than recreated.
 	replay := performMutation(t, server.Handler(), http.MethodPut, "/v2/runtime-sessions/session-1", create, cfg)
 	if replay.Code == http.StatusCreated {
 		t.Fatalf("replayed failed create allocated a new session: body=%s", replay.Body.String())
@@ -411,10 +401,21 @@ func TestSupervisorCreateAndPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode prompt events: %v\n%s", err, response.Body.String())
 	}
-	if len(events) != 3 || events[0].Type != harnessv2.EventAccepted || events[1].Type != harnessv2.EventUpdate || events[2].Type != harnessv2.EventCompleted {
+	last := len(events) - 1
+	if len(events) < 3 || events[0].Type != harnessv2.EventAccepted || events[last].Type != harnessv2.EventCompleted {
 		t.Fatalf("unexpected event sequence: %#v", events)
 	}
-	if got := events[2].Completed.Result.Content[0].Text; got != "hello from ACP" {
+	var streamed strings.Builder
+	for _, event := range events[1:last] {
+		if event.Type != harnessv2.EventUpdate || event.Update == nil || event.Update.AssistantMessage == nil {
+			t.Fatalf("unexpected event sequence: %#v", events)
+		}
+		streamed.WriteString(event.Update.AssistantMessage.Text)
+	}
+	if streamed.String() != "hello from ACP" {
+		t.Fatalf("streamed text = %q", streamed.String())
+	}
+	if got := events[last].Completed.Result.Content[0].Text; got != "hello from ACP" {
 		t.Fatalf("result text = %q", got)
 	}
 
@@ -909,12 +910,17 @@ func TestSupervisorUsesCodexFinalAnswerAsTerminalResult(t *testing.T) {
 		),
 	}
 	for _, event := range events {
-		mapped, err := server.mapRuntimeEvent(state, prompt, event)
+		mapped, err := server.mapRuntimeEvents(state, prompt, event)
 		if err != nil {
 			t.Fatalf("map phased assistant event: %v", err)
 		}
-		if mapped == nil || mapped.Update == nil || mapped.Update.AssistantMessage == nil {
+		if len(mapped) == 0 || mapped[0].Update == nil || mapped[0].Update.AssistantMessage == nil {
 			t.Fatalf("phased assistant event was not visible: %#v", mapped)
+		}
+		for _, piece := range mapped {
+			if err := piece.Update.Validate(); err != nil {
+				t.Fatalf("assistant piece is invalid: %v", err)
+			}
 		}
 	}
 	if !prompt.assistantOverflow || !prompt.finalAnswerSeen || prompt.finalAnswerOverflow {
@@ -937,8 +943,6 @@ func TestSupervisorUsesCodexFinalAnswerAsTerminalResult(t *testing.T) {
 	}
 }
 
-// codex-acp 2.x withholds message phases from non-AIR clients, so a Codex
-// session falls back to its last named message.
 func TestSupervisorUsesLastCodexMessageWithoutPhases(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -966,7 +970,6 @@ func TestSupervisorUsesLastCodexMessageWithoutPhases(t *testing.T) {
 			now := time.Now().UTC()
 			events := []acp.PromptEvent{
 				testAssistantMessagePromptEventWithPhase(t, 1, now, "commentary-message", "", "I'll inspect the repository.\n"),
-				// Adapter notices carry no messageId; a later message supersedes them.
 				testAssistantMessagePromptEventWithPhase(t, 2, now, "", "", "Warning: slow\n\n"),
 				testAssistantMessagePromptEventWithPhase(t, 3, now, "final-message", "", `{"schemaVersion":1,`),
 				testAssistantMessagePromptEventWithPhase(t, 4, now, "final-message", "", `"ok":true}`),
@@ -1138,9 +1141,6 @@ func TestSupervisorCreateRejectionHidesUnclassifiedValidationErrors(t *testing.T
 	}
 }
 
-// The controller acts on the harness client's view of the rejection, which
-// enforces its own status/code mapping: the rejection must arrive as a
-// definitive, non-retryable HTTP client error carrying the fixed message.
 func TestSupervisorCreateRejectionIsDefinitiveThroughHarnessClient(t *testing.T) {
 	server, cfg, profile := newTestServer(t, "immediate")
 	server.cfg.Provider.ValidateWorkspace = func(acp.SessionPaths) error {
@@ -1284,7 +1284,7 @@ func newTestConfigWithUpstream(t *testing.T, mode, upstreamURL, upstreamToken st
 		Environment: map[string]string{"GO_WANT_SUPERVISOR_ACP_HELPER": "1", "SUPERVISOR_ACP_HELPER_MODE": mode},
 		AdapterName: "fake-acp", AdapterDigest: testDigest("adapter"),
 	}
-	if mode == providerProxyCanaryMode || mode == adapterResumeModelCallMode || mode == genAITelemetryMode {
+	if mode == providerProxyCanaryMode || mode == adapterResumeModelCallMode || mode == credentialEchoMode || mode == genAITelemetryMode {
 		provider.EnvironmentForSession = func(_ harnessv2.CreateRuntimeSessionRequest, _ acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
 			config, err := json.Marshal(map[string]string{"openai_base_url": proxy.BaseURL})
 			if err != nil {
@@ -1293,8 +1293,6 @@ func newTestConfigWithUpstream(t *testing.T, mode, upstreamURL, upstreamToken st
 			return map[string]string{"CODEX_API_KEY": proxy.Credential, "CODEX_CONFIG": string(config)}, nil
 		}
 	}
-	// ACP children run as a distinct UID and need search permission on the
-	// two test-owned ancestors above the private session tree.
 	sessionTestDir := t.TempDir()
 	for _, dir := range []string{sessionTestDir, filepath.Dir(sessionTestDir)} {
 		if err := os.Chmod(dir, 0o711); err != nil {
@@ -1525,6 +1523,7 @@ func TestSupervisorACPHelper(t *testing.T) {
 		sessionID = testNativeThreadID
 	}
 	var promptID json.RawMessage
+	var sessionCWD string
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err != nil {
@@ -1573,14 +1572,25 @@ func TestSupervisorACPHelper(t *testing.T) {
 			}
 			writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "id": rawID(message.ID), "result": map[string]any{}})
 		case acp.MethodSessionNew:
+			var newSession struct {
+				CWD string `json:"cwd"`
+			}
+			if json.Unmarshal(message.Params, &newSession) == nil && newSession.CWD != "" {
+				sessionCWD = newSession.CWD
+			}
 			if strings.HasPrefix(mode, "native-resume") {
 				writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "id": rawID(message.ID), "error": map[string]any{"code": -32602, "message": "unexpected session/new during native restore"}})
 				continue
 			}
 			if mode == adapterResumeMode || mode == adapterResumeFailureMode || mode == adapterResumeModelCallMode || mode == adapterExitAfterPromptMode {
-				// The child's HOME is the session home, which real agents use
-				// for the state a fresh adapter process resumes from.
 				_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), helperProviderSessionFile), []byte(sessionID), 0o600)
+			}
+			if mode == adapterSessionNewFailureMode {
+				writeHelperMessage(writer, map[string]any{
+					testJSONRPCKey: testJSONRPCVersion, "id": rawID(message.ID),
+					"error": map[string]any{"code": -32603, "message": "provider session unavailable"},
+				})
+				continue
 			}
 			if mode == providerProjectionCanaryMode && !validSupervisorProjection(message.Params) {
 				writeHelperMessage(writer, map[string]any{
@@ -1641,6 +1651,12 @@ func TestSupervisorACPHelper(t *testing.T) {
 				promptID = nil
 				continue
 			}
+			if mode == credentialEchoMode {
+				writeCredentialEchoUpdates(writer, sessionID, sessionCWD, strings.TrimSpace(os.Getenv("CODEX_API_KEY")))
+				writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "id": rawID(promptID), "result": map[string]any{"stopReason": acp.StopReasonEndTurn}})
+				promptID = nil
+				continue
+			}
 			assistantUpdates := []string{"hello from ACP"}
 			if mode == assistantBurstMode {
 				assistantUpdates = make([]string, runtimeMaxUpdateEventsPerSecond+1)
@@ -1658,7 +1674,6 @@ func TestSupervisorACPHelper(t *testing.T) {
 				promptID = nil
 			}
 			if mode == adapterResumeMode || mode == adapterResumeFailureMode || mode == adapterResumeModelCallMode || mode == adapterExitAfterPromptMode {
-				// Simulate an adapter crash while the session is idle.
 				os.Exit(0)
 			}
 		case acp.MethodSessionCancel:
@@ -1740,9 +1755,6 @@ func validateProviderProxyChildIsolation() error {
 	return nil
 }
 
-// recordProviderCallDuringResume sends a model request from the adapter child
-// while session/resume is in flight and records the provider proxy's status
-// code in the child's HOME.
 func recordProviderCallDuringResume() {
 	var status string
 	baseURL, err := providerProxyBaseURLFromChild()
@@ -1981,9 +1993,6 @@ func TestSupervisorFinalizesPreparedPublicationBeforeDeletion(t *testing.T) {
 		t.Fatalf("fresh delete after tombstone carried classification=%#v", freshError.Classification)
 	}
 
-	// Replaying the original still-valid create after deletion must not
-	// resurrect the session and re-run its prompt; the deletion tombstone
-	// classifies the create as a duplicate.
 	replayedCreate := performMutation(t, server.Handler(), http.MethodPut, "/v2/runtime-sessions/session-1", create, cfg)
 	if replayedCreate.Code == http.StatusOK {
 		t.Fatalf("replayed create after deletion recreated the session: body=%s", replayedCreate.Body.String())
@@ -2106,8 +2115,6 @@ func TestSupervisorDrainRetainsPublicationPreparedSessionBeforeSettlement(t *tes
 	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
-	// Cleanup can already have observed the unsettled prompt and cleared its
-	// schedule. Either ordering must retain the session until settlement.
 	if server.sessions[sessionID] != state || state.descriptor.State != harnessv2.RuntimeSessionStatePublicationPrepared || state.prompt.settlement != nil {
 		t.Fatal("publication-prepared RuntimeSession changed before settlement")
 	}
@@ -2227,8 +2234,6 @@ func TestPruneTombstonesLockedRetainsEveryUnexpiredReplay(t *testing.T) {
 		t.Fatal("in-window tombstone was dropped")
 	}
 
-	// Sustained churn within the capability window must not evict an older
-	// tombstone while its create operation can still be replayed.
 	const inWindowTombstones = 4352
 	for i := range inWindowTombstones {
 		uid := harnessv2.RuntimeSessionUID(fmt.Sprintf("session-%05d", i))
@@ -2245,11 +2250,6 @@ func TestPruneTombstonesLockedRetainsEveryUnexpiredReplay(t *testing.T) {
 	}
 }
 
-// A create request rebuilt by the controller for the same attempt (fresh
-// expiry, fresh workspace capability) reaches a supervisor that already created
-// the session from an earlier send. The supervisor must answer digest_conflict
-// with the recorded phase and keep the resident session in status so the
-// controller can adopt it.
 func TestCreateSessionRebuiltRequestConflictsWhileSessionStaysResident(t *testing.T) {
 	server, cfg, profile := newTestServer(t, "immediate")
 	create := testCreateSessionRequest(t, cfg, profile)

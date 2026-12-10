@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryMonitorUpdateBranchRetriesSuccessProjections(t *testing.T) {
+	t.Parallel()
 	for _, projection := range []string{"monitor item", "event", "work action"} {
 		t.Run(projection, func(t *testing.T) {
 			ctx := context.Background()
@@ -58,8 +59,6 @@ func TestRepositoryMonitorUpdateBranchRetriesSuccessProjections(t *testing.T) {
 				t.Fatal("work action became terminal before every success projection completed")
 			}
 
-			// A proved mutation must keep retrying its projections even after
-			// the normal command retry budget, without submitting it again.
 			reconciler.Store = monitorStore
 			run.Phase = repositoryMonitorRunPhaseFailed
 			run.Error = "[" + repositoryMonitorRunRetryScheduled + "] " + projectionErr.Error()
@@ -100,6 +99,7 @@ func TestRepositoryMonitorUpdateBranchRetriesSuccessProjections(t *testing.T) {
 }
 
 func TestRepositoryMonitorUpdateBranchMergedPullRequestSettlesAutomergeState(t *testing.T) {
+	t.Parallel()
 	for _, merged := range []bool{true, false} {
 		t.Run(fmt.Sprintf("merged=%v", merged), func(t *testing.T) {
 			ctx := context.Background()

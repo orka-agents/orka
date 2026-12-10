@@ -24,9 +24,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// taskAccess owns the safe Task read path for public API handlers: name-scoped
-// context-token authorization, Kubernetes object loading, not-found mapping, and
-// loaded-object authorization for effective Task context.
 type taskAccess struct {
 	h *Handlers
 }
@@ -39,8 +36,6 @@ func (a taskAccess) load(c fiber.Ctx, namespace, taskName string) (*corev1alpha1
 	return a.loadFrom(c, a.h.client, namespace, taskName)
 }
 
-// loadLive reads the Task from the uncached API reader, for identity checks
-// that must not see the same stale cached object as an earlier read.
 func (a taskAccess) loadLive(c fiber.Ctx, namespace, taskName string) (*corev1alpha1.Task, error) {
 	return a.loadFrom(c, a.h.uncachedReader(), namespace, taskName)
 }
@@ -86,9 +81,6 @@ func (a taskAccess) ensureReadable(c fiber.Ctx, action, namespace, taskName stri
 	return err
 }
 
-// loadReadableForContextToken preserves handlers whose non-context-token callers
-// historically did not need the parent Task object to exist before continuing.
-// The caller should already have run authorizeReadable for the URL task name.
 func (a taskAccess) loadReadableForContextToken(c fiber.Ctx, action, namespace, taskName string) (*corev1alpha1.Task, error) {
 	ui := GetUserInfo(c)
 	contextTokenCaller := a.h.contextTokenAuthorization.Enabled() && ui != nil &&
@@ -233,10 +225,16 @@ func (a taskAccess) verifyCurrentGatewayTaskIdentity(
 }
 
 func (a taskAccess) gatewayTaskIdentity(c fiber.Ctx, task *corev1alpha1.Task) (gatewayruntime.TaskOwnerIdentity, bool, error) {
-	return gatewayTaskIdentity(c.Context(), a.h.gatewayEventStore, task)
+	return gatewayTaskIdentityWith(c.Context(), a.h.gatewayEventStore, gatewayTaskOwnersFrom(c), task)
 }
 
 func gatewayTaskIdentity(ctx context.Context, events store.GatewayEventStore, task *corev1alpha1.Task) (gatewayruntime.TaskOwnerIdentity, bool, error) {
+	return gatewayTaskIdentityWith(ctx, events, nil, task)
+}
+
+func gatewayTaskIdentityWith(
+	ctx context.Context, events store.GatewayEventStore, owners gatewayTaskOwners, task *corev1alpha1.Task,
+) (gatewayruntime.TaskOwnerIdentity, bool, error) {
 	if task == nil {
 		return gatewayruntime.TaskOwnerIdentity{}, false, nil
 	}
@@ -250,26 +248,27 @@ func gatewayTaskIdentity(ctx context.Context, events store.GatewayEventStore, ta
 
 	if events != nil {
 		var durable *gatewayruntime.TaskOwnerIdentity
-		if task.UID != "" {
-			event, err := events.GetGatewayEventForTask(ctx, task.Namespace, task.Name, string(task.UID))
-			if err == nil {
-				durable = &gatewayruntime.TaskOwnerIdentity{
-					GatewayNamespace: event.Namespace, NamespaceUID: event.NamespaceUID,
-					GatewayName: event.GatewayName, GatewayUID: event.GatewayUID,
+		if key, ok := gatewayTaskKeyOf(task); ok {
+			if owner, known := owners[key]; known {
+				if owner != nil {
+					found := *owner
+					durable = &found
 				}
-			} else if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrValidation) {
-				return gatewayruntime.TaskOwnerIdentity{}, gatewayOwned, fiber.NewError(fiber.StatusInternalServerError, "failed to verify gateway task ownership")
+			} else {
+				event, err := events.GetGatewayEventForTask(ctx, key.Namespace, key.TaskName, key.TaskUID)
+				if err == nil {
+					durable = gatewayEventOwner(event)
+				} else if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrValidation) {
+					return gatewayruntime.TaskOwnerIdentity{}, gatewayOwned, storageFailure(err, "failed to verify gateway task ownership")
+				}
 			}
 		}
 		if durable == nil && eventID != "" {
 			event, err := events.GetGatewayEvent(ctx, task.Namespace, eventID)
 			if err == nil && event.TaskName == task.Name && (event.TaskUID == "" || event.TaskUID == string(task.UID)) {
-				durable = &gatewayruntime.TaskOwnerIdentity{
-					GatewayNamespace: event.Namespace, NamespaceUID: event.NamespaceUID,
-					GatewayName: event.GatewayName, GatewayUID: event.GatewayUID,
-				}
+				durable = gatewayEventOwner(event)
 			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return gatewayruntime.TaskOwnerIdentity{}, true, fiber.NewError(fiber.StatusInternalServerError, "failed to verify gateway task ownership")
+				return gatewayruntime.TaskOwnerIdentity{}, true, storageFailure(err, "failed to verify gateway task ownership")
 			}
 		}
 		if durable != nil {

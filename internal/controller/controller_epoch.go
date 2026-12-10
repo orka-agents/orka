@@ -19,57 +19,48 @@ import (
 )
 
 const (
-	// A crashed process can leave a two-minute control-store mutation lease.
-	// Wait beyond its expiry without weakening the lease's fencing checks.
 	defaultEpochAcquisitionTimeout = 3 * time.Minute
 	defaultEpochCASMaxRetryDelay   = time.Second
 )
 
-// ControllerEpochManager acquires one durable epoch after controller-runtime
-// leader election. Every ACP control-store mutation must use CurrentFence so a
-// stale leader cannot commit authoritative state after takeover.
-//
-// After acquiring the epoch in Kubernetes, the manager advances the
-// controller epoch of every storage dataset it is given to the exact record
-// Kubernetes granted, bound to the installation, and opens each storage
-// contract's write fence once that contract's dataset has advanced. Each
-// dataset opens independently, so an artifact store outage at takeover does
-// not hold back state writes. CurrentFence opens with the state contract.
 type ControllerEpochManager struct {
 	Store    store.ControllerEpochStore
 	Name     string
 	HolderID string
+
+	WatermarkInterval time.Duration
+	HoldPollInterval  time.Duration
 
 	mu      sync.RWMutex
 	current *store.ControllerEpoch
 	ready   chan struct{}
 	once    sync.Once
 
-	storageMu sync.Mutex
-	storage   map[string]*contractFence
+	admission      sync.RWMutex
+	storageMu      sync.Mutex
+	storage        map[string]*contractFence
+	hold           *store.StorageRecoveryHold
+	storageChanged chan struct{}
+
+	newHoldID func() string
+	now       func() time.Time
 }
 
-// EpochDataset is a storage dataset whose controller epoch the manager
-// advances.
 type EpochDataset interface {
 	storagev1.ProviderDescriber
 	storagev1.ControllerEpochAdvancer
+	storagev1.WriteWatermarkStore
 }
 
-// contractFence is the write fence of one storage contract. datasetID and
-// fence are set before open is closed.
 type contractFence struct {
 	dataset   EpochDataset
-	open      chan struct{}
+	opened    bool
 	datasetID string
 	fence     store.ControllerEpochFence
 }
 
 const (
-	// epochStorageCallTimeout bounds one call of a storage step at takeover.
-	epochStorageCallTimeout = 30 * time.Second
-	// epochStorageMaxRetryDelay caps the wait between retries of a storage
-	// step that failed for a reason retrying can fix.
+	epochStorageCallTimeout   = 30 * time.Second
 	epochStorageMaxRetryDelay = 30 * time.Second
 )
 
@@ -79,9 +70,6 @@ func NewControllerEpochManager(epochStore store.ControllerEpochStore, holderID s
 	}
 }
 
-// WithStorage registers the dataset that serves a storage contract. The
-// manager advances its controller epoch at takeover and opens the contract's
-// write fence afterwards. Call this only during startup wiring.
 func (m *ControllerEpochManager) WithStorage(contract string, dataset EpochDataset) *ControllerEpochManager {
 	if m == nil {
 		return m
@@ -91,7 +79,7 @@ func (m *ControllerEpochManager) WithStorage(contract string, dataset EpochDatas
 	if m.storage == nil {
 		m.storage = map[string]*contractFence{}
 	}
-	m.storage[contract] = &contractFence{dataset: dataset, open: make(chan struct{})}
+	m.storage[contract] = &contractFence{dataset: dataset}
 	return m
 }
 
@@ -144,8 +132,6 @@ func (m *ControllerEpochManager) Start(ctx context.Context) error {
 		case controllerEpochMatchesCAS(observed, pending.change):
 			acquired = observed
 		case controllerEpochsEqual(observed, pending.predecessor):
-			// The CAS did not commit. Retain the exact payload, including its
-			// digest and timestamp, so a retry remains idempotent.
 		case coherentCompetingControllerEpoch(observed, pending):
 			pending, err = newControllerEpochCASIntent(m.Name, m.HolderID, observed)
 			if err != nil {
@@ -170,10 +156,6 @@ func (m *ControllerEpochManager) Start(ctx context.Context) error {
 	return m.openStorage(ctx, *acquired)
 }
 
-// openStorage advances every registered dataset to the acquired epoch and
-// opens each contract's fence once its dataset has advanced. It returns when
-// ctx ends, or with the first storage error that retrying cannot fix, such
-// as a dataset bound to another installation or a newer controller epoch.
 func (m *ControllerEpochManager) openStorage(ctx context.Context, acquired store.ControllerEpoch) error {
 	m.storageMu.Lock()
 	contracts := make(map[string]*contractFence, len(m.storage))
@@ -195,6 +177,10 @@ func (m *ControllerEpochManager) openStorage(ctx context.Context, acquired store
 	if !ok {
 		return fmt.Errorf("controller epoch store cannot identify the installation that owns storage")
 	}
+	records, ok := m.Store.(store.StorageRecordStore)
+	if !ok {
+		return fmt.Errorf("controller epoch store cannot record what storage acknowledged")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	installationID, err := retryEpochStorageStep(ctx, "read the controller epoch installation ID",
@@ -204,77 +190,25 @@ func (m *ControllerEpochManager) openStorage(ctx context.Context, acquired store
 	if err != nil {
 		return ignoreDone(ctx, err)
 	}
-	advances := &datasetAdvances{advances: map[string]*datasetAdvance{}}
-	opened := make(chan error, len(contracts))
-	for contract, fence := range contracts {
-		go func() {
-			opened <- m.openContract(ctx, contract, fence, acquired, installationID, advances)
-		}()
+	takeover := &storageTakeover{
+		manager: m, acquired: acquired, installationID: installationID, records: records, contracts: contracts,
+		fence: store.ControllerEpochFence{Name: acquired.Name, Epoch: acquired.Epoch, HolderID: acquired.HolderID},
 	}
-	for range contracts {
-		select {
-		case <-ctx.Done():
-			return nil
-		case err := <-opened:
-			if err != nil {
-				return ignoreDone(ctx, err)
-			}
-		}
-	}
-	<-ctx.Done()
-	return nil
+	return ignoreDone(ctx, takeover.run(ctx))
 }
 
-// openContract opens one contract's fence once its dataset has advanced to
-// the acquired epoch. Contracts served by one dataset share one advance.
-func (m *ControllerEpochManager) openContract(
-	ctx context.Context, contract string, fence *contractFence, acquired store.ControllerEpoch,
-	installationID string, advances *datasetAdvances,
-) error {
-	datasetID, err := retryEpochStorageStep(ctx, "describe the "+contract+" dataset",
-		func(ctx context.Context) (string, error) {
-			info, err := fence.dataset.Describe(ctx)
-			if err != nil {
-				return "", err
-			}
-			if err := store.ValidateControlIdentifier("dataset ID", info.DatasetID); err != nil {
-				return "", err
-			}
-			if info.State == storagev1.DatasetIncompatible {
-				return "", storagev1.ErrIncompatible
-			}
-			return info.DatasetID, nil
-		})
-	if err != nil {
-		return err
+func (m *ControllerEpochManager) openContractFence(contract, datasetID string, acquired store.ControllerEpoch) {
+	value := store.ControllerEpochFence{Name: acquired.Name, Epoch: acquired.Epoch, HolderID: acquired.HolderID}
+	m.storageMu.Lock()
+	fence := m.storage[contract]
+	if fence != nil && (!fence.opened || fence.datasetID != datasetID || fence.fence != value) {
+		fence.datasetID, fence.fence, fence.opened = datasetID, value, true
+		m.notifyStorageLocked()
 	}
-	err = advances.do(ctx, datasetID, func(ctx context.Context) error {
-		state, err := retryEpochStorageStep(ctx, "advance the controller epoch of dataset "+datasetID,
-			func(ctx context.Context) (storagev1.ControllerEpochMirrorState, error) {
-				return fence.dataset.AdvanceControllerEpoch(ctx, storagev1.AdvanceControllerEpochRequest{
-					DatasetID: datasetID, Epoch: acquired, InstallationID: installationID,
-				})
-			})
-		if err != nil {
-			return err
-		}
-		if state.Epoch.Epoch != acquired.Epoch || state.Epoch.HolderID != acquired.HolderID {
-			return fmt.Errorf("advance the controller epoch of dataset %s: the dataset holds epoch %d of %q, not %d of %q",
-				datasetID, state.Epoch.Epoch, state.Epoch.HolderID, acquired.Epoch, acquired.HolderID)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	fence.datasetID = datasetID
-	fence.fence = store.ControllerEpochFence{Name: acquired.Name, Epoch: acquired.Epoch, HolderID: acquired.HolderID}
-	close(fence.open)
-	logf.FromContext(ctx).Info("Opened the storage write fence", "contract", contract, "dataset", datasetID, "epoch", acquired.Epoch)
+	m.storageMu.Unlock()
 	if contract == storagev1.StateContract {
 		m.openCurrent(acquired)
 	}
-	return nil
 }
 
 func (m *ControllerEpochManager) openCurrent(acquired store.ControllerEpoch) {
@@ -284,19 +218,27 @@ func (m *ControllerEpochManager) openCurrent(acquired store.ControllerEpoch) {
 	m.once.Do(func() { close(m.ready) })
 }
 
-// datasetAdvances runs one advance for each dataset, however many contracts
-// it serves.
 type datasetAdvances struct {
 	mu       sync.Mutex
 	advances map[string]*datasetAdvance
 }
 
 type datasetAdvance struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	result datasetAdvanceResult
+	err    error
 }
 
-func (a *datasetAdvances) do(ctx context.Context, datasetID string, advance func(context.Context) error) error {
+type datasetAdvanceResult struct {
+	incarnation  string
+	storedBefore int64
+	watermark    storagev1.WriteWatermark
+	hold         *store.StorageRecoveryHold
+}
+
+func (a *datasetAdvances) do(
+	ctx context.Context, datasetID string, advance func(context.Context) (datasetAdvanceResult, error),
+) (datasetAdvanceResult, error) {
 	a.mu.Lock()
 	existing, ok := a.advances[datasetID]
 	if !ok {
@@ -305,21 +247,18 @@ func (a *datasetAdvances) do(ctx context.Context, datasetID string, advance func
 	}
 	a.mu.Unlock()
 	if !ok {
-		existing.err = advance(ctx)
+		existing.result, existing.err = advance(ctx)
 		close(existing.done)
-		return existing.err
+		return existing.result, existing.err
 	}
 	select {
 	case <-existing.done:
-		return existing.err
+		return existing.result, existing.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return datasetAdvanceResult{}, ctx.Err()
 	}
 }
 
-// retryEpochStorageStep runs one storage step at takeover, retrying with
-// backoff until it succeeds, ctx ends, or it fails in a way retrying cannot
-// fix.
 func retryEpochStorageStep[T any](ctx context.Context, step string, call func(context.Context) (T, error)) (T, error) {
 	for attempt := 0; ; attempt++ {
 		callCtx, cancel := context.WithTimeout(ctx, epochStorageCallTimeout)
@@ -344,21 +283,15 @@ func retryEpochStorageStep[T any](ctx context.Context, step string, call func(co
 	}
 }
 
-// definiteEpochStorageError reports whether a storage step at takeover
-// failed in a way retrying cannot fix: the dataset is bound to another
-// installation or holds a newer or conflicting epoch (ErrFenced, which also
-// matches ErrConflict), the binding names another dataset, the request is
-// invalid, the dataset schema is incompatible, or the installation record is
-// missing.
 func definiteEpochStorageError(err error) bool {
 	return errors.Is(err, store.ErrConflict) ||
+		errors.Is(err, errEpochBelowAcknowledgement) ||
 		errors.Is(err, storagev1.ErrDatasetMismatch) ||
 		errors.Is(err, storagev1.ErrIncompatible) ||
 		errors.Is(err, store.ErrValidation) ||
 		errors.Is(err, store.ErrNotFound)
 }
 
-// ignoreDone returns nil for an error caused by ctx ending.
 func ignoreDone(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return nil
@@ -374,25 +307,101 @@ func isNilEpochDataset(dataset EpochDataset) bool {
 	return value.Kind() == reflect.Pointer && value.IsNil()
 }
 
-// WriteFence implements the storage client's fence source: it waits until
-// the dataset that serves contract has advanced to this controller's epoch
-// and returns the dataset's ID and the fence its writes carry.
 func (m *ControllerEpochManager) WriteFence(ctx context.Context, contract string) (string, store.ControllerEpochFence, error) {
 	if m == nil {
 		return "", store.ControllerEpochFence{}, fmt.Errorf("controller epoch manager is not initialized")
 	}
+	for {
+		m.storageMu.Lock()
+		fence := m.storage[contract]
+		if fence == nil {
+			m.storageMu.Unlock()
+			return "", store.ControllerEpochFence{}, fmt.Errorf("no dataset serves %s", contract)
+		}
+		if m.hold != nil {
+			hold := *m.hold
+			m.storageMu.Unlock()
+			return "", store.ControllerEpochFence{}, &store.StorageHoldError{Hold: hold}
+		}
+		if fence.opened {
+			datasetID, value := fence.datasetID, fence.fence
+			m.storageMu.Unlock()
+			return datasetID, value, nil
+		}
+		changed := m.storageSignalLocked()
+		m.storageMu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return "", store.ControllerEpochFence{}, ctx.Err()
+		}
+	}
+}
+
+func (m *ControllerEpochManager) StorageHold() error {
+	if m == nil {
+		return nil
+	}
 	m.storageMu.Lock()
-	fence := m.storage[contract]
-	m.storageMu.Unlock()
-	if fence == nil {
-		return "", store.ControllerEpochFence{}, fmt.Errorf("no dataset serves %s", contract)
+	defer m.storageMu.Unlock()
+	if m.hold != nil {
+		return &store.StorageHoldError{Hold: *m.hold}
 	}
-	select {
-	case <-fence.open:
-		return fence.datasetID, fence.fence, nil
-	case <-ctx.Done():
-		return "", store.ControllerEpochFence{}, ctx.Err()
+	for contract, fence := range m.storage {
+		if !fence.opened {
+			return store.NotReadyErrorf("the %s dataset has not passed its storage checks", contract)
+		}
 	}
+	return nil
+}
+
+func (m *ControllerEpochManager) AdmitWork(ctx context.Context, create func(context.Context) error) error {
+	if m == nil {
+		return create(ctx)
+	}
+	m.admission.RLock()
+	defer m.admission.RUnlock()
+	if err := m.StorageHold(); err != nil {
+		return err
+	}
+	return create(ctx)
+}
+
+func (m *ControllerEpochManager) heldError() error {
+	m.storageMu.Lock()
+	defer m.storageMu.Unlock()
+	if m.hold == nil {
+		return nil
+	}
+	return &store.StorageHoldError{Hold: *m.hold}
+}
+
+func (m *ControllerEpochManager) stateFenceOpenLocked() bool {
+	fence := m.storage[storagev1.StateContract]
+	return fence == nil || fence.opened
+}
+
+func (m *ControllerEpochManager) StorageChanged() <-chan struct{} {
+	if m == nil {
+		return nil
+	}
+	m.storageMu.Lock()
+	defer m.storageMu.Unlock()
+	return m.storageSignalLocked()
+}
+
+func (m *ControllerEpochManager) storageSignalLocked() chan struct{} {
+	if m.storageChanged == nil {
+		m.storageChanged = make(chan struct{})
+	}
+	return m.storageChanged
+}
+
+func (m *ControllerEpochManager) notifyStorageLocked() {
+	if m.storageChanged != nil {
+		close(m.storageChanged)
+	}
+	m.storageChanged = make(chan struct{})
 }
 
 type controllerEpochCASIntent struct {
@@ -508,21 +517,52 @@ func (m *ControllerEpochManager) CurrentFence(ctx context.Context) (store.Contro
 	if m == nil || m.ready == nil {
 		return store.ControllerEpochFence{}, fmt.Errorf("controller epoch manager is not initialized")
 	}
-	select {
-	case <-m.ready:
-	case <-ctx.Done():
-		return store.ControllerEpochFence{}, ctx.Err()
+	for {
+		m.storageMu.Lock()
+		if m.hold != nil {
+			hold := *m.hold
+			m.storageMu.Unlock()
+			return store.ControllerEpochFence{}, &store.StorageHoldError{Hold: hold}
+		}
+		stateOpen := m.stateFenceOpenLocked()
+		changed := m.storageSignalLocked()
+		m.storageMu.Unlock()
+		if !stateOpen {
+			select {
+			case <-changed:
+				continue
+			case <-ctx.Done():
+				return store.ControllerEpochFence{}, ctx.Err()
+			}
+		}
+		select {
+		case <-m.ready:
+			if current, ok := m.Current(); ok {
+				return store.ControllerEpochFence{Name: current.Name, Epoch: current.Epoch, HolderID: current.HolderID}, nil
+			}
+			if err := m.heldError(); err != nil {
+				return store.ControllerEpochFence{}, err
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return store.ControllerEpochFence{}, ctx.Err()
+			}
+		case <-changed:
+		case <-ctx.Done():
+			return store.ControllerEpochFence{}, ctx.Err()
+		}
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.current == nil {
-		return store.ControllerEpochFence{}, fmt.Errorf("controller epoch is unavailable")
-	}
-	return store.ControllerEpochFence{Name: m.current.Name, Epoch: m.current.Epoch, HolderID: m.current.HolderID}, nil
 }
 
 func (m *ControllerEpochManager) Current() (store.ControllerEpoch, bool) {
 	if m == nil {
+		return store.ControllerEpoch{}, false
+	}
+	m.storageMu.Lock()
+	usable := m.hold == nil && m.stateFenceOpenLocked()
+	m.storageMu.Unlock()
+	if !usable {
 		return store.ControllerEpoch{}, false
 	}
 	m.mu.RLock()

@@ -20,20 +20,6 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 )
 
-func TestWebFetchTool_Name(t *testing.T) {
-	tool := NewWebFetchTool()
-	if got := tool.Name(); got != webFetchToolName {
-		t.Errorf("Name() = %v, want %v", got, webFetchToolName)
-	}
-}
-
-func TestWebFetchTool_Description(t *testing.T) {
-	tool := NewWebFetchTool()
-	if desc := tool.Description(); desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestWebFetchTool_Parameters(t *testing.T) {
 	tool := NewWebFetchTool()
 	params := tool.Parameters()
@@ -74,7 +60,6 @@ func TestWebFetchTool_Execute_HTML(t *testing.T) {
 	if fetchResult.Extractor != "html_text" {
 		t.Errorf("extractor = %q, want %q", fetchResult.Extractor, "html_text")
 	}
-	// Script and style content should be stripped
 	if strContains(fetchResult.Content, "var x=1") {
 		t.Error("content should not contain script content")
 	}

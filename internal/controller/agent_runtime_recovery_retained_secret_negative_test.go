@@ -47,6 +47,7 @@ func changeRetainedBootSnapshot(t *testing.T, secret *corev1.Secret, change func
 }
 
 func TestAgentRuntimeRecoveryRetainedBootSecretRejectsLostAuthority(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(*testing.T, *corev1.Secret)
@@ -104,6 +105,7 @@ func TestAgentRuntimeRecoveryRetainedBootSecretRejectsLostAuthority(t *testing.T
 }
 
 func TestAgentRuntimeRecoveryRetainedDeletingBootClientRemainsDrainOnly(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)
@@ -152,7 +154,6 @@ func TestAgentRuntimeRecoveryRetainedDeletingBootClientRemainsDrainOnly(t *testi
 	if f.server.Counts() != before {
 		t.Fatal("non-drain request reached runtime mutations")
 	}
-	// Runtime identity validation still precedes any authorized old-boot drain.
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), f.pod); err != nil {
 		t.Fatal(err)
 	}

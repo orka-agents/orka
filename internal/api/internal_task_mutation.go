@@ -22,17 +22,11 @@ func recordInternalTaskJobAuthority(ctx context.Context, task *corev1alpha1.Task
 	}
 }
 
-// withInternalTaskData authorizes a worker request against live Kubernetes
-// state and runs mutate with the resulting cleanup fence. No store
-// transaction is open while authorization runs; each fenced store call in
-// mutate refuses once cleanup or a revocation of an authorized Job has
-// invalidated the authorization.
 func withInternalTaskData(c fiber.Ctx, backing any, taskName string, authorize, mutate func(context.Context) error) error {
 	access, ok := backing.(store.TaskDataAccessStore)
 	if !ok {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "task data access unavailable")
 	}
-	// Bound live authorization and cleanup retries.
 	previousContext := c.Context()
 	ctx, cancel := context.WithTimeout(previousContext, 10*time.Second)
 	defer cancel()
@@ -57,7 +51,7 @@ func withInternalTaskData(c fiber.Ctx, backing any, taskName string, authorize, 
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrOutcomeUnknown) {
-			return temporaryStorageHTTPError(err)
+			return storageHTTPError(err)
 		}
 		if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
 			return fiberErr
@@ -68,8 +62,8 @@ func withInternalTaskData(c fiber.Ctx, backing any, taskName string, authorize, 
 		if errors.Is(err, store.ErrTaskJobRevoked) {
 			return fiber.NewError(fiber.StatusForbidden, "task Job is no longer active")
 		}
-		if temporary := temporaryStorageHTTPError(err); temporary != nil {
-			return temporary
+		if mapped := storageHTTPError(err); mapped != nil {
+			return mapped
 		}
 		logf.FromContext(ctx).Error(err, "internal task data access failed", "namespace", c.Params("namespace"))
 		return fiber.NewError(fiber.StatusInternalServerError, "task data access failed")

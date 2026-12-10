@@ -13,14 +13,13 @@ import (
 )
 
 func TestStaticChartMountsRotatableSubstrateCredentials(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		auth    string
 		enabled bool
 	}{
 		{"mtls", true},
 		{"mtls", false},
-		// Bearer control credentials remain valid for cleanup while MCP Tools
-		// are disabled; enabled Tools also need the router's client certificate.
 		{"bearer", false},
 	} {
 		t.Run(tc.auth+"/enabled="+strconv.FormatBool(tc.enabled), func(t *testing.T) {
@@ -87,6 +86,7 @@ func TestStaticChartMountsRotatableSubstrateCredentials(t *testing.T) {
 }
 
 func TestStaticChartRejectsIncompleteSubstrateCredentials(t *testing.T) {
+	t.Parallel()
 	for _, selection := range []string{
 		"",
 		"apiCredentials.existingSecret=client,apiCredentials.certKey=cert",
@@ -111,6 +111,7 @@ func TestStaticChartRejectsIncompleteSubstrateCredentials(t *testing.T) {
 }
 
 func TestStaticChartRequiresSubstrateServerTrust(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		selection  string
@@ -128,7 +129,7 @@ func TestStaticChartRequiresSubstrateServerTrust(t *testing.T) {
 	} {
 		for _, enabled := range []bool{true, false} {
 			if enabled && strings.Contains(tc.name, "bearer") {
-				continue // covered by TestStaticChartMCPToolsRequireRouterClientCertificate
+				continue
 			}
 			t.Run(tc.name+" enabled="+strconv.FormatBool(enabled), func(t *testing.T) {
 				args := []string{"--set", "controller.substrate.mcpToolsEnabled=" + strconv.FormatBool(enabled),
@@ -159,6 +160,7 @@ func TestStaticChartRequiresSubstrateServerTrust(t *testing.T) {
 }
 
 func TestStaticChartExternalWorkerPermissionsAreReadOnly(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--set", "controller.substrate.mcpToolsEnabled=false",
 		"--set-string", "controller.executionWorkspace.workerNamespaces[0]=ate-workers",
 		"--show-only", "templates/external-runtime-worker-rbac.yaml")
@@ -202,6 +204,7 @@ func TestStaticChartExternalWorkerPermissionsAreReadOnly(t *testing.T) {
 }
 
 func TestStaticChartMCPToolsRequireRouterClientCertificate(t *testing.T) {
+	t.Parallel()
 	for name, selection := range map[string][]string{
 		"Secret bearer": {
 			"apiCredentials.existingSecret=client", "apiCredentials.bearerTokenKey=token", "apiCredentials.caKey=ca",
@@ -223,6 +226,7 @@ func TestStaticChartMCPToolsRequireRouterClientCertificate(t *testing.T) {
 }
 
 func TestStaticChartProjectsSubstratePodCertificate(t *testing.T) {
+	t.Parallel()
 	var deployment appsv1.Deployment
 	rendered := requireHelmRender(t, "--set", "controller.substrate.mcpToolsEnabled=true",
 		"--set", "controller.substrate.podCertificate.enabled=true", "--show-only", "templates/deployment.yaml")
@@ -274,6 +278,7 @@ func TestStaticChartProjectsSubstratePodCertificate(t *testing.T) {
 }
 
 func TestStaticChartAdmitsSubstrateEgressGatewayOnlyWhenEnabled(t *testing.T) {
+	t.Parallel()
 	base := []string{"--set", "providerProxy.enabled=true",
 		"--set-string", "providerProxy.upstreamBaseURL=https://gateway.example.test",
 		"--set-json",

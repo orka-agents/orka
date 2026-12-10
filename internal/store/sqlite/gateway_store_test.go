@@ -71,6 +71,7 @@ func attachDeliveredExpiryDelivery(
 }
 
 func TestGatewayEventAdmissionDeduplicatesTranscript(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -112,6 +113,7 @@ func TestGatewayEventAdmissionDeduplicatesTranscript(t *testing.T) {
 }
 
 func TestGatewayBackgroundClaimsAndMaintenanceRespectNamespace(t *testing.T) {
+	t.Parallel()
 	const (
 		teamB    = "team-b"
 		sessionB = "session-b"
@@ -203,6 +205,7 @@ func TestGatewayBackgroundClaimsAndMaintenanceRespectNamespace(t *testing.T) {
 }
 
 func TestGatewayEventQueueLimitDoesNotAppendMessage(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -225,6 +228,7 @@ func TestGatewayEventQueueLimitDoesNotAppendMessage(t *testing.T) {
 }
 
 func TestGatewayQueueStatsParsesSQLiteAggregateTimestamps(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -260,6 +264,7 @@ func TestGatewayQueueStatsParsesSQLiteAggregateTimestamps(t *testing.T) {
 }
 
 func TestGatewayDispatchProjectionAndDeliveryLifecycle(t *testing.T) {
+	t.Parallel()
 	const providerMessageID = "provider-message"
 
 	s := setupTestStore(t)
@@ -342,12 +347,14 @@ func TestGatewayDispatchProjectionAndDeliveryLifecycle(t *testing.T) {
 }
 
 func TestFreezeGatewayEventTaskRuntimeAllowedToolsIsClaimFencedAndFirstWriteWins(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		allowedTools []string
 	}{
 		{name: "registered tools", allowedTools: []string{"read_evidence"}},
 		{name: "explicit deny all", allowedTools: []string{}},
+		{name: "nil deny all", allowedTools: nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -405,6 +412,7 @@ func TestFreezeGatewayEventTaskRuntimeAllowedToolsIsClaimFencedAndFirstWriteWins
 }
 
 func TestGatewayMaintenanceExpiresAndCleans(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -426,6 +434,7 @@ func TestGatewayMaintenanceExpiresAndCleans(t *testing.T) {
 }
 
 func TestExpiryProjectionRepairsLegacyExpiredEventWithoutDelivery(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -476,6 +485,7 @@ func TestExpiryProjectionRepairsLegacyExpiredEventWithoutDelivery(t *testing.T) 
 }
 
 func TestMaintenancePreservesExpiredEventUntilDeliveryRepair(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -504,6 +514,7 @@ func TestMaintenancePreservesExpiredEventUntilDeliveryRepair(t *testing.T) {
 }
 
 func TestUnrepairableExpiredEventCanBeDeadLettered(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -526,6 +537,7 @@ func TestUnrepairableExpiredEventCanBeDeadLettered(t *testing.T) {
 }
 
 func TestGatewayMaintenanceCompactsSessionHistoryIntoBoundedTombstone(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -613,6 +625,7 @@ func TestGatewayMaintenanceCompactsSessionHistoryIntoBoundedTombstone(t *testing
 }
 
 func TestGatewayClaimsRecoverAfterLeaseExpiry(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -630,6 +643,7 @@ func TestGatewayClaimsRecoverAfterLeaseExpiry(t *testing.T) {
 }
 
 func TestGatewayBurstRemainsBounded(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -643,9 +657,6 @@ func TestGatewayBurstRemainsBounded(t *testing.T) {
 		}
 	}
 
-	// Provider retries may arrive out of order after a response loss. Replaying the
-	// full burst in reverse must hit durable deduplication without growing either
-	// the event ledger or canonical Session transcript.
 	for i := 999; i >= 0; i-- {
 		event := testGatewayEvent(now.Add(time.Duration(i)*time.Microsecond), fmt.Sprintf("burst-%04d", i))
 		event.SessionName = fmt.Sprintf("session-%03d", i%100)
@@ -674,8 +685,6 @@ func TestGatewayBurstRemainsBounded(t *testing.T) {
 		}
 	}
 
-	// Session reservation bounds immediately claimable work to one event per
-	// active Session even though all 1,000 durable events are due.
 	claimedSessions := make(map[string]struct{}, 100)
 	for i := range 100 {
 		claimed, err := s.ClaimNextGatewayEvent(ctx, "default", fmt.Sprintf("worker-%03d", i), now.Add(time.Second), time.Minute)
@@ -705,6 +714,7 @@ func TestGatewayBurstRemainsBounded(t *testing.T) {
 
 //nolint:gocyclo // disaster-recovery behavior is clearest as one end-to-end snapshot/restore scenario
 func TestGatewayBackupRestoreResumesQueuedWorkWithoutReplayingTerminalDelivery(t *testing.T) {
+	t.Parallel()
 	tempDir := t.TempDir()
 	sourcePath := filepath.Join(tempDir, "gateway-source.db")
 	backupPath := filepath.Join(tempDir, "gateway-backup.db")
@@ -792,8 +802,6 @@ func TestGatewayBackupRestoreResumesQueuedWorkWithoutReplayingTerminalDelivery(t
 		t.Fatalf("pre-backup queues = (%d events, %d deliveries), want (1, 1)", len(queuedBefore), len(pendingBefore))
 	}
 
-	// A quiesced backup may copy only the main database after checkpointing WAL.
-	// Copy through a separate backup path so the restore exercises a new file.
 	if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		t.Fatal(err)
 	}
@@ -856,8 +864,6 @@ func TestGatewayBackupRestoreResumesQueuedWorkWithoutReplayingTerminalDelivery(t
 		t.Fatalf("restored pending delivery = (%+v, %v)", restoredPending, err)
 	}
 
-	// Re-projecting a terminal event after restore must preserve the delivered
-	// outbox row rather than creating a fresh provider side effect.
 	gotDelivery, created, err := restored.ProjectGatewayTerminal(ctx, store.GatewayTerminalProjection{
 		EventID: deliveredEvent.ID,
 		Message: store.SessionMessage{
@@ -888,6 +894,7 @@ func TestGatewayBackupRestoreResumesQueuedWorkWithoutReplayingTerminalDelivery(t
 }
 
 func TestGatewayActiveTaskUIDPersistsAcrossReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "active-task-uid.db")
 	db, err := NewDB(path)
 	if err != nil {
@@ -929,6 +936,7 @@ func TestGatewayActiveTaskUIDPersistsAcrossReopen(t *testing.T) {
 }
 
 func TestGatewayStaleClaimOwnerCannotDowngradeWork(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -955,6 +963,7 @@ func TestGatewayStaleClaimOwnerCannotDowngradeWork(t *testing.T) {
 }
 
 func TestGatewayTranscriptUsesLogicalTurnOrderAndCutoffs(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1019,6 +1028,7 @@ func TestGatewayTranscriptUsesLogicalTurnOrderAndCutoffs(t *testing.T) {
 }
 
 func TestGatewayRetryBackoffPreservesSessionFIFO(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1049,6 +1059,7 @@ func TestGatewayRetryBackoffPreservesSessionFIFO(t *testing.T) {
 }
 
 func TestGatewayProjectionRotationDoesNotStarveLaterCandidates(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1089,6 +1100,7 @@ func TestGatewayProjectionRotationDoesNotStarveLaterCandidates(t *testing.T) {
 }
 
 func TestGatewayDeliveryClaimUsesTranscriptOrderWithinSession(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1127,6 +1139,7 @@ func TestGatewayDeliveryClaimUsesTranscriptOrderWithinSession(t *testing.T) {
 }
 
 func TestGatewayDeliveryClaimWaitsForEarlierExpiredDeliveryRepair(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1178,6 +1191,7 @@ func TestGatewayDeliveryClaimWaitsForEarlierExpiredDeliveryRepair(t *testing.T) 
 }
 
 func TestGatewayExpiryListingProcessesOldestDeadlineFirst(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1208,6 +1222,7 @@ func TestGatewayExpiryListingProcessesOldestDeadlineFirst(t *testing.T) {
 }
 
 func TestGatewayDispatchUsesCommittedTranscriptOrder(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1227,6 +1242,7 @@ func TestGatewayDispatchUsesCommittedTranscriptOrder(t *testing.T) {
 }
 
 func TestGatewayLedgerCursorTraversesOlderEvents(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1265,6 +1281,7 @@ func TestGatewayLedgerCursorTraversesOlderEvents(t *testing.T) {
 }
 
 func TestGatewayCanonicalMessageActsAsDedupeTombstone(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1293,6 +1310,7 @@ func TestGatewayCanonicalMessageActsAsDedupeTombstone(t *testing.T) {
 }
 
 func TestGatewayDeliveryRetryPreservesSessionOrder(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1338,6 +1356,7 @@ func TestGatewayDeliveryRetryPreservesSessionOrder(t *testing.T) {
 }
 
 func TestGatewaySessionDeletionIsPermanentlyProtected(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1360,6 +1379,7 @@ func TestGatewaySessionDeletionIsPermanentlyProtected(t *testing.T) {
 }
 
 func TestGatewayActiveDeliveryClaimSurvivesExpiryMaintenance(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1388,6 +1408,7 @@ func TestGatewayActiveDeliveryClaimSurvivesExpiryMaintenance(t *testing.T) {
 }
 
 func TestGatewayEventClaimRenewalFailsAfterLeaseLoss(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1407,6 +1428,7 @@ func TestGatewayEventClaimRenewalFailsAfterLeaseLoss(t *testing.T) {
 }
 
 func TestGatewayAdmissionRejectsSessionOwnedByAnotherSource(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1430,6 +1452,7 @@ func TestGatewayAdmissionRejectsSessionOwnedByAnotherSource(t *testing.T) {
 }
 
 func TestGatewayAbandonedDeliveryCannotExceedMaxAttempts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1465,6 +1488,7 @@ func TestGatewayAbandonedDeliveryCannotExceedMaxAttempts(t *testing.T) {
 }
 
 func TestGatewayRecordLimitBoundsDurableGrowth(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1488,6 +1512,7 @@ func TestGatewayRecordLimitBoundsDurableGrowth(t *testing.T) {
 }
 
 func TestGatewayOwnedSessionRejectsGenericMutation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1520,6 +1545,7 @@ func TestGatewayOwnedSessionRejectsGenericMutation(t *testing.T) {
 }
 
 func TestRejectedAuditQuotaDoesNotConsumeOperationalCapacity(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1544,6 +1570,7 @@ func TestRejectedAuditQuotaDoesNotConsumeOperationalCapacity(t *testing.T) {
 }
 
 func TestGatewayTombstoneDuplicateBypassesCapacityLimit(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1597,6 +1624,7 @@ func TestGatewayTombstoneDuplicateBypassesCapacityLimit(t *testing.T) {
 }
 
 func TestProjectGatewayTerminalRejectsMismatchedDeliveryIdentity(t *testing.T) {
+	t.Parallel()
 	mutations := []struct {
 		name   string
 		mutate func(*store.GatewayDelivery)
@@ -1682,6 +1710,7 @@ func TestProjectGatewayTerminalRejectsMismatchedDeliveryIdentity(t *testing.T) {
 }
 
 func TestGatewayMaintenanceLeavesActiveEventsForServiceProjection(t *testing.T) {
+	t.Parallel()
 	states := []struct {
 		name        string
 		taskCreated bool
@@ -1774,6 +1803,7 @@ func TestGatewayMaintenanceLeavesActiveEventsForServiceProjection(t *testing.T) 
 }
 
 func TestGatewayTranscriptReservesTerminalPositionsAcrossMultipleAdmissions(t *testing.T) {
+	t.Parallel()
 	terminalCases := []struct {
 		name       string
 		terminalID func(store.GatewayEvent) string
@@ -1884,6 +1914,7 @@ func TestGatewayTranscriptReservesTerminalPositionsAcrossMultipleAdmissions(t *t
 }
 
 func TestGatewayLiveDedupRejectsChangedEnvelope(t *testing.T) {
+	t.Parallel()
 	t.Run("same event ID", func(t *testing.T) {
 		s := setupTestStore(t)
 		ctx := context.Background()
@@ -1971,6 +2002,7 @@ func TestGatewayLiveDedupRejectsChangedEnvelope(t *testing.T) {
 }
 
 func TestGatewayDedupUsesNormalizedMetadata(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		original  map[string]string
@@ -1981,8 +2013,6 @@ func TestGatewayDedupUsesNormalizedMetadata(t *testing.T) {
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Orka normalizes metadata above the store, so admissions go
-			// through the storage client.
 			s := orkaClient(t, setupTestStore(t))
 			ctx := context.Background()
 			now := time.Now().UTC().Truncate(time.Second)
@@ -2006,6 +2036,7 @@ func TestGatewayDedupUsesNormalizedMetadata(t *testing.T) {
 }
 
 func TestGatewayDeliveryRejectsIdempotencyReuseForDifferentDelivery(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -2039,6 +2070,7 @@ func TestGatewayDeliveryRejectsIdempotencyReuseForDifferentDelivery(t *testing.T
 }
 
 func TestMarkGatewayEventTaskCreatedRejectsInvalidIdentityWithoutStrandingSession(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		taskName func(store.GatewayEvent) string
@@ -2102,6 +2134,7 @@ func TestMarkGatewayEventTaskCreatedRejectsInvalidIdentityWithoutStrandingSessio
 }
 
 func TestGatewayWritesRejectInvalidStates(t *testing.T) {
+	t.Parallel()
 	t.Run("event", func(t *testing.T) {
 		s := setupTestStore(t)
 		ctx := context.Background()
@@ -2139,6 +2172,7 @@ func TestGatewayWritesRejectInvalidStates(t *testing.T) {
 }
 
 func TestGatewayRetentionDeletesOnlyExactCanonicalMessages(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)

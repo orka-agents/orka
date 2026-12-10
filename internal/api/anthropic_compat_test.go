@@ -56,9 +56,8 @@ func setupTestAnthropicHandler(objs ...runtime.Object) (*AnthropicCompatHandler,
 	return handler, app
 }
 
-// --- Tests: parseAnthropicContent ---
-
 func TestParseAnthropicContent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		raw       json.RawMessage
@@ -122,6 +121,7 @@ func TestParseAnthropicContent(t *testing.T) {
 }
 
 func TestParseAnthropicContent_ArrayDetails(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`[{"type":"text","text":"hello"},{"type":"tool_use","id":"tu_1","name":"search","input":{"q":"test"}}]`)
 	blocks, err := parseAnthropicContent(raw)
 	if err != nil {
@@ -138,9 +138,8 @@ func TestParseAnthropicContent_ArrayDetails(t *testing.T) {
 	}
 }
 
-// --- Tests: parseAnthropicSystem ---
-
 func TestParseAnthropicSystem(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		raw     json.RawMessage
@@ -203,9 +202,8 @@ func TestParseAnthropicSystem(t *testing.T) {
 	}
 }
 
-// --- Tests: convertAnthropicMessages ---
-
 func TestConvertAnthropicMessages(t *testing.T) { //nolint:gocyclo
+	t.Parallel()
 	tests := []struct {
 		name     string
 		messages []AnthropicMessage
@@ -341,7 +339,6 @@ func TestConvertAnthropicMessages(t *testing.T) { //nolint:gocyclo
 			},
 			wantLen: 2,
 			check: func(t *testing.T, msgs []llm.Message) {
-				// tool_result messages come first, then text
 				toolMsg := msgs[0]
 				textMsg := msgs[1]
 				if toolMsg.Role != testRoleTool || toolMsg.ToolCallID != "tu_1" {
@@ -371,6 +368,7 @@ func TestConvertAnthropicMessages(t *testing.T) { //nolint:gocyclo
 }
 
 func TestConvertAnthropicMessages_InvalidContent(t *testing.T) {
+	t.Parallel()
 	msgs := []AnthropicMessage{
 		{Role: "user", Content: json.RawMessage(`{invalid}`)},
 	}
@@ -380,9 +378,8 @@ func TestConvertAnthropicMessages_InvalidContent(t *testing.T) {
 	}
 }
 
-// --- Tests: convertAnthropicTools ---
-
 func TestConvertAnthropicTools(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		tools   []AnthropicTool
@@ -431,6 +428,7 @@ func TestConvertAnthropicTools(t *testing.T) {
 }
 
 func TestConvertAnthropicTools_FieldMapping(t *testing.T) {
+	t.Parallel()
 	anthropicTools := []AnthropicTool{
 		{
 			Name:        "search",
@@ -453,9 +451,8 @@ func TestConvertAnthropicTools_FieldMapping(t *testing.T) {
 	}
 }
 
-// --- Tests: convertToAnthropicResponse ---
-
 func TestConvertToAnthropicResponse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		resp             *llm.CompletionResponse
@@ -592,6 +589,7 @@ func TestConvertToAnthropicResponse(t *testing.T) {
 }
 
 func TestMapAnthropicCompletionStopReason(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		resp *llm.CompletionResponse
@@ -619,6 +617,7 @@ func TestMapAnthropicCompletionStopReason(t *testing.T) {
 }
 
 func TestConvertToAnthropicResponse_PreservesGoalStateSentinelForTransparentProxy(t *testing.T) {
+	t.Parallel()
 	result := convertToAnthropicResponse(&llm.CompletionResponse{
 		Content:    goalStateSentinel + "\nPR ready: https://example.test/pr/3",
 		StopReason: oaiStopReasonEndTurn,
@@ -636,6 +635,7 @@ func TestConvertToAnthropicResponse_PreservesGoalStateSentinelForTransparentProx
 }
 
 func TestAnthropicToolLoopFormatting_StripsGoalStateSentinel(t *testing.T) {
+	t.Parallel()
 	resp := stripGoalStateSentinelFromResponse(&llm.CompletionResponse{
 		Content:    goalStateSentinel + "\nPR ready: https://example.test/pr/3",
 		StopReason: oaiStopReasonEndTurn,
@@ -653,9 +653,8 @@ func TestAnthropicToolLoopFormatting_StripsGoalStateSentinel(t *testing.T) {
 	}
 }
 
-// --- Tests: anthropicError ---
-
 func TestAnthropicError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		status     int
@@ -720,9 +719,8 @@ func TestAnthropicError(t *testing.T) {
 	}
 }
 
-// --- Tests: HandleMessages validation ---
-
 func TestHandleMessages_MissingModel(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Post("/anthropic/v1/messages", handler.HandleMessages)
 
@@ -749,6 +747,7 @@ func TestHandleMessages_MissingModel(t *testing.T) {
 }
 
 func TestHandleMessages_EmptyMessages(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Post("/anthropic/v1/messages", handler.HandleMessages)
 
@@ -772,6 +771,7 @@ func TestHandleMessages_EmptyMessages(t *testing.T) {
 }
 
 func TestHandleMessages_MissingMaxTokens(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Post("/anthropic/v1/messages", handler.HandleMessages)
 
@@ -795,6 +795,7 @@ func TestHandleMessages_MissingMaxTokens(t *testing.T) {
 }
 
 func TestHandleMessages_InvalidBody(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Post("/anthropic/v1/messages", handler.HandleMessages)
 
@@ -811,6 +812,7 @@ func TestHandleMessages_InvalidBody(t *testing.T) {
 }
 
 func TestHandleMessages_NoProvider(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Post("/anthropic/v1/messages", handler.HandleMessages)
 
@@ -834,6 +836,7 @@ func TestHandleMessages_NoProvider(t *testing.T) {
 }
 
 func TestHandleMessages_ProviderSlashModel(t *testing.T) {
+	t.Parallel()
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -847,7 +850,7 @@ func TestHandleMessages_ProviderSlashModel(t *testing.T) {
 			Type:         corev1alpha1.ProviderTypeAnthropic,
 			DefaultModel: "claude-sonnet-4-20250514",
 			BaseURL:      mockAPI.URL,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
 		},
 	}
 	secret := &corev1.Secret{
@@ -867,15 +870,13 @@ func TestHandleMessages_ProviderSlashModel(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Should get past provider resolution (not 400)
 	if resp.StatusCode == 400 {
 		t.Errorf("did not expect 400; provider/model resolution should have succeeded")
 	}
 }
 
-// --- Tests: HandleListModels ---
-
 func TestAnthropicHandleListModels_Empty(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestAnthropicHandler()
 	app.Get("/anthropic/v1/models", handler.HandleListModels)
 
@@ -899,12 +900,13 @@ func TestAnthropicHandleListModels_Empty(t *testing.T) {
 }
 
 func TestAnthropicHandleListModels_WithProviders(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "anthropic", Namespace: "default"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
 			DefaultModel: "claude-sonnet-4-20250514",
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "secret"},
 		},
 	}
 
@@ -939,6 +941,7 @@ func TestAnthropicHandleListModels_WithProviders(t *testing.T) {
 }
 
 func TestAnthropicCompat_ContextTokenAuthorizationFiltersListModels(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	allowedProvider := &corev1alpha1.Provider{
@@ -1009,8 +1012,6 @@ func TestAnthropicCompat_ContextTokenAuthorizationFiltersListModels(t *testing.T
 	}
 }
 
-// --- Mock provider for tool loop tests ---
-
 type mockAnthropicProvider struct {
 	responses    []*llm.CompletionResponse
 	errors       []error
@@ -1058,6 +1059,7 @@ func (m *mockAnthropicProvider) Name() string {
 }
 
 func TestHandleStreamingMessages_ForwardsTerminalUsage(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{
 			{Content: "hello"},
@@ -1087,6 +1089,7 @@ func TestHandleStreamingMessages_ForwardsTerminalUsage(t *testing.T) {
 }
 
 func TestHandleStreamingMessages_FallsBackAfterInitialChunkError(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{{Error: fmt.Errorf("stream unavailable"), Done: true}},
 		responses: []*llm.CompletionResponse{{
@@ -1122,6 +1125,7 @@ func TestHandleStreamingMessages_FallsBackAfterInitialChunkError(t *testing.T) {
 }
 
 func TestHandleStreamingMessages_RejectsInvalidProviderOutcome(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		mock *mockAnthropicProvider
@@ -1160,6 +1164,7 @@ func TestHandleStreamingMessages_RejectsInvalidProviderOutcome(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_ForwardsTerminalUsage(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{
 			{Content: "hello"},
@@ -1189,6 +1194,7 @@ func TestHandleStreamingRawMessages_ForwardsTerminalUsage(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_PreservesRefusal(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{{Done: true, StopReason: "refusal"}},
 	}
@@ -1217,6 +1223,7 @@ func TestHandleStreamingRawMessages_PreservesRefusal(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_RejectsFailedOutcome(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{{Done: true, StopReason: "failed"}},
 	}
@@ -1245,6 +1252,7 @@ func TestHandleStreamingRawMessages_RejectsFailedOutcome(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_PreservesBlankEndTurn(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{{Done: true, StopReason: "end_turn"}},
 	}
@@ -1273,6 +1281,7 @@ func TestHandleStreamingRawMessages_PreservesBlankEndTurn(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_FallbackPreservesBlankEndTurn(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		responses: []*llm.CompletionResponse{{Content: " \n", StopReason: "end_turn"}},
@@ -1302,6 +1311,7 @@ func TestHandleStreamingRawMessages_FallbackPreservesBlankEndTurn(t *testing.T) 
 }
 
 func TestHandleStreamingRawMessages_FallbackRejectsFailedOutcome(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		responses: []*llm.CompletionResponse{{Content: "partial", StopReason: "failed"}},
@@ -1331,6 +1341,7 @@ func TestHandleStreamingRawMessages_FallbackRejectsFailedOutcome(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_FallbackProviderError(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		responses: []*llm.CompletionResponse{nil},
@@ -1361,6 +1372,7 @@ func TestHandleStreamingRawMessages_FallbackProviderError(t *testing.T) {
 }
 
 func TestHandleStreamingRawMessages_FallbackNilResponse(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamErr: fmt.Errorf("streaming not supported"),
 		responses: []*llm.CompletionResponse{nil},
@@ -1390,6 +1402,7 @@ func TestHandleStreamingRawMessages_FallbackNilResponse(t *testing.T) {
 }
 
 func TestMapAnthropicStreamStopReason(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		reason       string
@@ -1423,6 +1436,7 @@ func TestMapAnthropicStreamStopReason(t *testing.T) {
 }
 
 func TestHandleStreamingMessages_StripsSentinelAndStreamsSafeToolProgress(t *testing.T) {
+	t.Parallel()
 	filePath := fmt.Sprintf("/tmp/orka-anthropic-stream-%d.txt", time.Now().UnixNano())
 	if err := os.WriteFile(filePath, []byte("anthropic streaming secret content"), 0o600); err != nil {
 		t.Fatalf("write test file: %v", err)
@@ -1497,6 +1511,7 @@ func TestHandleStreamingMessages_StripsSentinelAndStreamsSafeToolProgress(t *tes
 }
 
 func TestHandleStreamingMessages_DoesNotStreamPrematureCoordinatorText(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
 			{Content: "premature anthropic secret progress", StopReason: oaiStopReasonEndTurn},
@@ -1537,9 +1552,8 @@ func TestHandleStreamingMessages_DoesNotStreamPrematureCoordinatorText(t *testin
 	}
 }
 
-// --- Tests: injectOrkaTools ---
-
 func TestInjectOrkaTools_BuiltinTools(t *testing.T) {
+	t.Parallel()
 	req := &llm.CompletionRequest{}
 	injectOrkaTools(req)
 
@@ -1559,6 +1573,7 @@ func TestInjectOrkaTools_BuiltinTools(t *testing.T) {
 }
 
 func TestInjectOrkaTools_PreservesClientTools(t *testing.T) {
+	t.Parallel()
 	clientTool := llm.Tool{
 		Name:        "my_custom_tool",
 		Description: "A client-provided tool",
@@ -1568,11 +1583,9 @@ func TestInjectOrkaTools_PreservesClientTools(t *testing.T) {
 
 	injectOrkaTools(req)
 
-	// Client tool should still be first
 	if req.Tools[0].Name != "my_custom_tool" {
 		t.Errorf("first tool = %q, want my_custom_tool", req.Tools[0].Name)
 	}
-	// Built-in tools should also be present
 	names := map[string]bool{}
 	for _, tool := range req.Tools {
 		names[tool.Name] = true
@@ -1582,24 +1595,13 @@ func TestInjectOrkaTools_PreservesClientTools(t *testing.T) {
 			t.Errorf("expected built-in tool %q not found after injection", expected)
 		}
 	}
-	// Total should be client + builtins
 	if len(req.Tools) < 1+len(builtinProxyTools) {
 		t.Errorf("expected at least %d tools, got %d", 1+len(builtinProxyTools), len(req.Tools))
 	}
 }
 
-// TestInjectOrkaTools_CoordinatorToolsAllRegistered guards against a class of
-// outages where coordinatorProxyTools lists a tool name that is not registered
-// in DefaultRegistry. When that happens ToLLMTools silently drops the tool, the
-// model never sees it in its tool list, but the system prompt still tells the
-// model to call it. The chat-to-PR demo finished all the real work and then
-// blew up with "tool create_pull_request is not available in this request"
-// because exactly this drift had crept in.
-//
-// The test calls every registration path the controller's main.go uses so the
-// assertion is "all advertised tools are reachable in DefaultRegistry once the
-// controller is fully wired", not "this single registration path covers them".
 func TestInjectOrkaTools_CoordinatorToolsAllRegistered(t *testing.T) {
+	t.Parallel()
 	handler, _ := setupTestAnthropicHandler()
 	tools.RegisterProxyPRTools(handler.client)
 
@@ -1618,43 +1620,13 @@ func TestInjectOrkaTools_CoordinatorToolsAllRegistered(t *testing.T) {
 	}
 }
 
-// --- Tests: runNonStreamingToolLoop ---
-
-// Demo 10 run 2026-06-01 07:40 PT regressed: coordinator stopped at iter 9
-// emitting "## Progress Summary" + "Hard-limit budget remaining" markdown
-// (instead of a tool_use) right after wait_for_task on the discovery
-// container task. This terminated the SSE stream — validation, review, PR
-// never ran.
-//
-// Two structural fixes in this commit:
-//
-//  1. anthropic_tool_loop.go (and anthropic_streaming.go) used to inject
-//     "[System: Progress check — summarize what you've done so far and what
-//     remains.]" every 5 iterations. That message literally instructed the
-//     model to emit the progress-summary pattern we'd then blame it for.
-//     REMOVED in both files.
-//
-//  2. The "no tool calls → return" branch in both paths now requires the
-//     response to contain the literal goalStateSentinel
-//     ("<ORKA_GOAL_STATE_REACHED>"). Without it, the server treats the text
-//     as a premature progress summary, injects a "continue with tool_use"
-//     reminder, and re-loops up to ChatConfig.MaxPrematureEndRetries times
-//     before giving up and returning the response anyway.
-//
-// This test pins behavior (1)+(2) for the non-streaming path. Streaming
-// equivalent: TestStreamingToolLoop_PrematureEndIsRetried below.
 func TestRunNonStreamingToolLoop_PrematureEndIsRetried(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
-			// Iteration 0: model emits markdown progress summary, no tool_use.
-			// Without the safety net, this would be returned to the client.
 			{Content: "## Progress Summary\n\nI've done X.\n\n### Remaining\n1. Y", StopReason: "end_turn"},
-			// Iteration 1 (re-prompt): model still hasn't included sentinel.
-			// Still no tool_use; still must retry.
 			{Content: "Continuing... I'll do Y next.", StopReason: "end_turn"},
-			// Iteration 2 (re-prompt): model finally emits the sentinel + body.
-			// This response must be returned to the client without further re-prompting.
 			{Content: "<ORKA_GOAL_STATE_REACHED>\nPR ready: https://example.test/pr/1", StopReason: "end_turn"},
 		},
 	}
@@ -1676,17 +1648,14 @@ func TestRunNonStreamingToolLoop_PrematureEndIsRetried(t *testing.T) {
 	}
 }
 
-// If the model never emits the sentinel, the loop must still terminate after
-// MaxPrematureEndRetries+1 attempts. Otherwise a stubborn model could pin a
-// chat session forever.
 func TestRunNonStreamingToolLoop_PrematureEndExhaustsBudget(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
 			{Content: "summary 1", StopReason: "end_turn"},
 			{Content: "summary 2", StopReason: "end_turn"},
 			{Content: "summary 3 (final, but still no sentinel)", StopReason: "end_turn"},
-			// If a 4th call happens, the test fails.
 			{Content: "should not happen", StopReason: "end_turn"},
 		},
 	}
@@ -1700,7 +1669,6 @@ func TestRunNonStreamingToolLoop_PrematureEndExhaustsBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// Initial call + 2 retries = 3 calls. The 3rd response is returned as-is.
 	if mock.callIdx != 3 {
 		t.Errorf("expected 3 LLM calls, got %d", mock.callIdx)
 	}
@@ -1710,6 +1678,7 @@ func TestRunNonStreamingToolLoop_PrematureEndExhaustsBudget(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_NoToolCalls(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
@@ -1734,6 +1703,7 @@ func TestRunNonStreamingToolLoop_NoToolCalls(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_SingleToolCall(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
@@ -1765,6 +1735,7 @@ func TestRunNonStreamingToolLoop_SingleToolCall(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_MultiStepToolLoop(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
@@ -1797,16 +1768,14 @@ func TestRunNonStreamingToolLoop_MultiStepToolLoop(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_IterationLimit(t *testing.T) {
+	t.Parallel()
 	config := DefaultChatConfig()
 	config.MaxIterations = 2
 
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
-			// Iteration 0: tool call
 			{StopReason: oaiStopReasonToolUse, ToolCalls: []llm.ToolCall{{ID: "tc_1", Name: "test_tool", Arguments: json.RawMessage(`{}`)}}},
-			// Iteration 1: tool call
 			{StopReason: oaiStopReasonToolUse, ToolCalls: []llm.ToolCall{{ID: "tc_2", Name: "test_tool", Arguments: json.RawMessage(`{}`)}}},
-			// Iteration 2: hits limit, summary call
 			{Content: "Summary of work done.", StopReason: "end_turn"},
 		},
 	}
@@ -1844,6 +1813,7 @@ func TestRunNonStreamingToolLoop_IterationLimit(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_LLMError(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{nil},
@@ -1864,6 +1834,7 @@ func TestRunNonStreamingToolLoop_LLMError(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_ToolExecutionError(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
@@ -1892,6 +1863,7 @@ func TestRunNonStreamingToolLoop_ToolExecutionError(t *testing.T) {
 }
 
 func TestRunNonStreamingToolLoop_RejectsToolNotExposedInRequest(t *testing.T) {
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		responses: []*llm.CompletionResponse{
 			{
@@ -1942,9 +1914,8 @@ func TestRunNonStreamingToolLoop_RejectsToolNotExposedInRequest(t *testing.T) {
 	}
 }
 
-// --- Tests: executeToolCall ---
-
 func TestExecuteToolCall_UnknownTool(t *testing.T) {
+	t.Parallel()
 	result := executeToolCall(context.Background(), llm.ToolCall{
 		ID:        "tc_1",
 		Name:      "nonexistent_tool",
@@ -1965,10 +1936,10 @@ func TestExecuteToolCall_UnknownTool(t *testing.T) {
 }
 
 func TestExecuteToolCall_Timeout(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // cancel immediately
+	cancel()
 
-	// Use an unknown tool so the registry returns an error, validating the timeout/error path
 	result := executeToolCall(ctx, llm.ToolCall{
 		ID:        "tc_1",
 		Name:      "nonexistent_timeout_tool",
@@ -1985,6 +1956,7 @@ func TestExecuteToolCall_Timeout(t *testing.T) {
 }
 
 func TestAnthropicCompat_ContextTokenAuthorizationRejectsDisallowedProvider(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	llmProvider := &corev1alpha1.Provider{
@@ -1992,7 +1964,7 @@ func TestAnthropicCompat_ContextTokenAuthorizationRejectsDisallowedProvider(t *t
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
 			DefaultModel: "claude-sonnet-4-20250514",
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "anthropic-secret", Key: "api-key"},
 		},
 	}
 	secret := &corev1.Secret{
@@ -2029,9 +2001,7 @@ func TestAnthropicCompat_ContextTokenAuthorizationRejectsDisallowedProvider(t *t
 }
 
 func TestHandleStreamingMessages_MaxTokensTextTerminatesWithMaxTokens(t *testing.T) {
-	// A text-only response truncated by the caller's max_tokens budget must be
-	// delivered with stop_reason max_tokens instead of entering the
-	// premature-end retry loop and ending as end_turn.
+	t.Parallel()
 	mock := &mockAnthropicProvider{
 		streamChunks: []llm.StreamChunk{
 			{Content: "partial answer that ran out of"},
@@ -2066,9 +2036,8 @@ func TestHandleStreamingMessages_MaxTokensTextTerminatesWithMaxTokens(t *testing
 	}
 }
 
-// The final no-tools call at the iteration limit must be truncated to the
-// session budget like every other step, since the loop keeps the whole history.
 func TestRunNonStreamingToolLoop_IterationLimitRequestIsTruncated(t *testing.T) {
+	t.Parallel()
 	_, _ = setupTestAnthropicHandler()
 	mock := &mockAnthropicProvider{responses: []*llm.CompletionResponse{{Content: "summary", StopReason: "end_turn"}}}
 	history := make([]llm.Message, 0, 41)
@@ -2096,6 +2065,7 @@ func TestRunNonStreamingToolLoop_IterationLimitRequestIsTruncated(t *testing.T) 
 }
 
 func TestConvertToAnthropicResponseReportsCacheBeside(t *testing.T) {
+	t.Parallel()
 	read, write := int64(100), int64(20)
 	want := AnthropicUsage{InputTokens: 5, OutputTokens: 1, CacheReadInputTokens: 100, CacheCreationInputTokens: 20}
 	for name, resp := range map[string]*llm.CompletionResponse{

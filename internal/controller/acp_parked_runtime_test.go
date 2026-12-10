@@ -27,6 +27,7 @@ import (
 )
 
 func TestTurnRequestedParkMatchesOnlyTheSettlingTurn(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default", UID: "uid-t"},
 		Status: corev1alpha1.TaskStatus{
@@ -54,6 +55,7 @@ func TestTurnRequestedParkMatchesOnlyTheSettlingTurn(t *testing.T) {
 }
 
 func TestFailedParkedRuntimeReleaseIsRetriedBeforeTheNextTurnClaimsASlot(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var deleted []string
 	failing := true
@@ -67,7 +69,6 @@ func TestFailedParkedRuntimeReleaseIsRetriedBeforeTheNextTurnClaimsASlot(t *test
 			})
 			return
 		}
-		// Not found is a completed deletion.
 		writeDispatcherJSONStatus(w, http.StatusNotFound, harnessv2.ErrorResponse{
 			Protocol: harnessv2.ProtocolVersion, Code: harnessv2.ErrorCodeInvalidRequest, Message: "runtime session not found",
 		})
@@ -104,14 +105,12 @@ func TestFailedParkedRuntimeReleaseIsRetriedBeforeTheNextTurnClaimsASlot(t *test
 		t.Fatal("a failed release must keep the binding that requires recreation")
 	}
 
-	// The next turn would reuse generation 2: never delete it.
 	calls := len(deletes())
 	d.retryParkedRuntimeRelease(context.Background(), runtimeClient, "session-parked", "runtime-instance", 2)
 	if len(deletes()) != calls {
 		t.Fatal("the release must not delete a generation the current turn may use")
 	}
 
-	// A still-failing retry keeps the release pending.
 	d.retryParkedRuntimeRelease(context.Background(), runtimeClient, "session-parked", "runtime-instance", 3)
 	if len(deletes()) != calls+1 {
 		t.Fatalf("the next turn must retry the release before claiming a slot, got %d calls", len(deletes())-calls)
@@ -131,7 +130,6 @@ func TestFailedParkedRuntimeReleaseIsRetriedBeforeTheNextTurnClaimsASlot(t *test
 		t.Fatal("a completed release must be forgotten")
 	}
 
-	// A replaced runtime instance retired its sessions; nothing is deleted.
 	d.setPendingParkedRuntimeRelease(parkedRuntimeReleaseKey("session-parked", fence), acpParkedRuntimeRelease{task: parked, runtimeSessionID: "runtime-session-parked-g2", fence: fence})
 	calls = len(deletes())
 	d.retryParkedRuntimeRelease(context.Background(), runtimeClient, "session-parked", "runtime-instance-2", 3)
@@ -141,6 +139,7 @@ func TestFailedParkedRuntimeReleaseIsRetriedBeforeTheNextTurnClaimsASlot(t *test
 }
 
 func TestParkedRuntimeReleaseKeepsASuccessorsBinding(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeDispatcherJSONStatus(w, http.StatusNotFound, harnessv2.ErrorResponse{
 			Protocol: harnessv2.ProtocolVersion, Code: harnessv2.ErrorCodeInvalidRequest, Message: "runtime session not found",
@@ -164,8 +163,6 @@ func TestParkedRuntimeReleaseKeepsASuccessorsBinding(t *testing.T) {
 		ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion, RuntimeSessionUID: "session-parked", RuntimeSessionGeneration: 2,
 	}
 	d := &ACPDispatcher{}
-	// A later turn of the Session installed its own binding while this
-	// deletion was in flight.
 	successor := ACPRuntimeSessionBinding{SessionUID: "session-parked", Generation: 3, RuntimeInstanceID: "runtime-instance", SupervisorBootID: "boot-id"}
 	d.setRuntimeSessionBinding(successor)
 	d.releaseParkedRuntimeSession(context.Background(), runtimeClient, "runtime-session-parked-g2", parked, fence, "session-parked")
@@ -182,6 +179,7 @@ func TestParkedRuntimeReleaseKeepsASuccessorsBinding(t *testing.T) {
 }
 
 func TestTurnRequestedParkFailsClosedOnALookupError(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default", UID: "uid-t"},
 		Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt-uid-t-1"}},
@@ -197,6 +195,7 @@ func TestTurnRequestedParkFailsClosedOnALookupError(t *testing.T) {
 }
 
 func TestRecoveredParkedTurnNeverKeepsAReusableRuntimeBinding(t *testing.T) {
+	t.Parallel()
 	const sessionUID = "acp-session-parked-recovery"
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "parked", Namespace: "default", UID: "uid-parked"},
@@ -220,6 +219,7 @@ func TestRecoveredParkedTurnNeverKeepsAReusableRuntimeBinding(t *testing.T) {
 }
 
 func TestParkedRuntimeReleasesOfDifferentGenerationsNeverEraseEachOther(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	failing := map[string]bool{"/v2/runtime-sessions/runtime-session-parked-g2": true, "/v2/runtime-sessions/runtime-session-parked-g4": true}
 	var deleted []string
@@ -264,7 +264,6 @@ func TestParkedRuntimeReleasesOfDifferentGenerationsNeverEraseEachOther(t *testi
 		t.Fatalf("a newer generation's failed release must not replace an older one, got %d pending", got)
 	}
 
-	// The newer generation's release succeeds; the older one still fails.
 	mu.Lock()
 	delete(failing, "/v2/runtime-sessions/runtime-session-parked-g4")
 	mu.Unlock()
@@ -279,8 +278,6 @@ func TestParkedRuntimeReleasesOfDifferentGenerationsNeverEraseEachOther(t *testi
 		}
 	}
 
-	// A later successful release of the newer incarnation itself does not
-	// clear the older pending retry either.
 	d.releaseParkedRuntimeSession(context.Background(), runtimeClient, "runtime-session-parked-g4", newer, newerFence, "session-parked")
 	if got := len(d.pendingParkedRuntimeReleases("session-parked")); got != 1 {
 		t.Fatalf("another incarnation's release must not clear a pending retry, got %d pending", got)

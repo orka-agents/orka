@@ -23,6 +23,7 @@ import (
 )
 
 func TestContextTokenTaskCreateFailures(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	authzCtx := testTaskCreateAuthorizationContext()
 
@@ -150,6 +151,7 @@ func TestContextTokenTaskCreateFailures(t *testing.T) {
 }
 
 func TestContextTokenTaskToolFailuresKeepsExplicitChildCoordinationFailClosed(t *testing.T) {
+	t.Parallel()
 	req := CreateTaskRequest{
 		Type: corev1alpha1.TaskTypeAI,
 		Metadata: MetadataRequest{
@@ -176,6 +178,7 @@ func TestContextTokenTaskToolFailuresKeepsExplicitChildCoordinationFailClosed(t 
 }
 
 func TestContextTokenWorkspaceFailuresRejectRefOverridingBranchConstraint(t *testing.T) {
+	t.Parallel()
 	token := &ContextToken{TransactionContext: map[string]any{"branch": "main"}}
 	failures := contextTokenWorkspaceFailures(token, &corev1alpha1.WorkspaceConfig{
 		GitRepo: "https://github.com/example/repo", Branch: "main", Ref: "refs/heads/attacker-selected",
@@ -183,7 +186,6 @@ func TestContextTokenWorkspaceFailuresRejectRefOverridingBranchConstraint(t *tes
 	require.Len(t, failures, 1)
 	require.Contains(t, failures[0], "overrides the branch constrained by token context")
 
-	// A ref allowed by an explicit token ref constraint remains accepted.
 	token = &ContextToken{TransactionContext: map[string]any{"branch": "main", "ref": "abc123"}}
 	failures = contextTokenWorkspaceFailures(token, &corev1alpha1.WorkspaceConfig{
 		GitRepo: "https://github.com/example/repo", Branch: "main", Ref: "abc123",
@@ -192,6 +194,7 @@ func TestContextTokenWorkspaceFailuresRejectRefOverridingBranchConstraint(t *tes
 }
 
 func TestContextTokenWorkspaceCredentialFailuresAuthorizeAllRoles(t *testing.T) {
+	t.Parallel()
 	firstName := "workspace-a"
 	secondName := "workspace-b"
 	cfg := enforceContextTokenAuthorizationConfig()
@@ -232,6 +235,7 @@ func TestContextTokenWorkspaceCredentialFailuresAuthorizeAllRoles(t *testing.T) 
 }
 
 func TestAuthorizeContextTokenToolAgentCreateRejectsSpecOutsideTokenConstraints(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	token := &ContextToken{
 		Scopes: []string{ContextTokenScopeAgentsWrite},
@@ -272,6 +276,7 @@ func TestAuthorizeContextTokenToolAgentCreateRejectsSpecOutsideTokenConstraints(
 }
 
 func TestAuthorizeContextTokenToolAgentMutationsWithRuntimeCoordination(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	cfg.AgentWriteScopes = []string{ContextTokenScopeAgentsWrite}
 	agent := &corev1alpha1.Agent{
@@ -316,6 +321,7 @@ func TestAuthorizeContextTokenToolAgentMutationsWithRuntimeCoordination(t *testi
 }
 
 func TestContextTokenAgentSpecFailuresRejectsCrossNamespaceProviderRef(t *testing.T) {
+	t.Parallel()
 	token := &ContextToken{
 		TransactionContext: map[string]any{
 			"namespace": "team-a",
@@ -334,6 +340,7 @@ func TestContextTokenAgentSpecFailuresRejectsCrossNamespaceProviderRef(t *testin
 }
 
 func TestContextTokenAgentSpecFailuresDerivesOpenCodeProviderFromModelName(t *testing.T) {
+	t.Parallel()
 	token := &ContextToken{TransactionContext: map[string]any{
 		"allowedProviders": []any{"openai"},
 		"allowedModels":    []any{"openai/gpt-5.4"},
@@ -352,6 +359,7 @@ func TestContextTokenAgentSpecFailuresDerivesOpenCodeProviderFromModelName(t *te
 }
 
 func TestContextTokenTaskCreateAuthorizationDerivesOpenCodeProviderFromModelName(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	agent := &corev1alpha1.Agent{
@@ -365,7 +373,7 @@ func TestContextTokenTaskCreateAuthorizationDerivesOpenCodeProviderFromModelName
 		ObjectMeta: metav1.ObjectMeta{Name: "override-provider", Namespace: "team-a"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "override-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "override-secret"},
 			DefaultModel: "claude-sonnet-4",
 		},
 	}
@@ -407,6 +415,7 @@ func TestContextTokenTaskCreateAuthorizationDerivesOpenCodeProviderFromModelName
 }
 
 func TestContextTokenAuthorizationFailsClosedWhenFallbackProviderReadFails(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	agent := &corev1alpha1.Agent{
@@ -419,7 +428,7 @@ func TestContextTokenAuthorizationFailsClosedWhenFallbackProviderReadFails(t *te
 		ObjectMeta: metav1.ObjectMeta{Name: "fallback-provider", Namespace: "team-a"},
 		Spec: corev1alpha1.ProviderSpec{
 			Type:         corev1alpha1.ProviderTypeAnthropic,
-			SecretRef:    corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
+			SecretRef:    &corev1alpha1.ProviderSecretRef{Name: "fallback-secret"},
 			DefaultModel: "fallback-model",
 		},
 	}
@@ -453,6 +462,7 @@ func TestContextTokenAuthorizationFailsClosedWhenFallbackProviderReadFails(t *te
 }
 
 func TestContextTokenTaskCreateAuthorizationUsesExternalRuntimeProfile(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	contract := corev1alpha1.AgentRuntimeContractHarnessV2
@@ -548,6 +558,7 @@ func testExternalRuntimeAuthorizationObjects(allowedTools []string) (*corev1alph
 }
 
 func TestContextTokenTaskCreateAuthorizationRejectsMissingExternalRuntime(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	agent := &corev1alpha1.Agent{
@@ -567,6 +578,7 @@ func TestContextTokenTaskCreateAuthorizationRejectsMissingExternalRuntime(t *tes
 }
 
 func TestContextTokenAgentSpecAuthorizationRejectsMissingExternalRuntime(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	agent := &corev1alpha1.Agent{
@@ -583,6 +595,7 @@ func TestContextTokenAgentSpecAuthorizationRejectsMissingExternalRuntime(t *test
 }
 
 func TestContextTokenAgentSpecAuthorizationUsesExternalRuntimeProfile(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	contract := corev1alpha1.AgentRuntimeContractHarnessV2
@@ -646,6 +659,7 @@ func TestContextTokenAgentSpecAuthorizationUsesExternalRuntimeProfile(t *testing
 }
 
 func TestContextTokenTaskReadFailures(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 
 	t.Run("allows matching task name context", func(t *testing.T) {
@@ -705,6 +719,7 @@ func TestContextTokenTaskReadFailures(t *testing.T) {
 }
 
 func TestContextTokenProviderUseFailures(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	provider := ProviderResolutionInfo{Name: "openai-prod", Namespace: "team-a", Type: "openai"}
 
@@ -748,6 +763,7 @@ func TestContextTokenProviderUseFailures(t *testing.T) {
 }
 
 func TestAuthorizeContextTokenActionWithConfig(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 
 	t.Run("allows matching scope and namespace", func(t *testing.T) {
@@ -832,6 +848,7 @@ func TestAuthorizeContextTokenActionWithConfig(t *testing.T) {
 }
 
 func TestAuthorizeContextTokenToolUse(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 
 	t.Run("allows permitted tools", func(t *testing.T) {
@@ -885,6 +902,7 @@ func TestAuthorizeContextTokenToolUse(t *testing.T) {
 }
 
 func TestContextStringSupportsStructuredMaps(t *testing.T) {
+	t.Parallel()
 	t.Run("map string string", func(t *testing.T) {
 		ctx := map[string]string{"namespace": "team-a", "allowedTools": "search, read_file"}
 
@@ -931,6 +949,7 @@ func TestContextStringSupportsStructuredMaps(t *testing.T) {
 }
 
 func TestAuthorizeAndStampToolTaskCreateStampsContextTokenProvenance(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	token := &ContextToken{
 		Profile:            ContextTokenProfileTransactionToken,
@@ -1012,6 +1031,7 @@ func testTaskCreateAuthorizationContext() contextTokenTaskCreateAuthorizationCon
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsSkipsDisabledCoordinationInjection(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		Spec: corev1alpha1.AgentSpec{
 			Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
@@ -1042,6 +1062,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsSkipsDisabledCoordinationInjectio
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsIncludesPRReviewCoordinationTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		Spec: corev1alpha1.AgentSpec{
 			Coordination: &corev1alpha1.CoordinationConfig{Enabled: true},
@@ -1057,6 +1078,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsIncludesPRReviewCoordinationTools
 }
 
 func TestRedactedContextTokenAuthorizationFailuresRedactsRepositoryCredentials(t *testing.T) {
+	t.Parallel()
 	got := redactedContextTokenAuthorizationFailures([]string{
 		`workspace repo "https://user:embedded-secret@example.com/org/repo.git" does not match token context "https://github.com/org/repo"`,
 		`token ghp_abcdefghijklmnopqrstuvwxyz1234567890 should not leak`,
@@ -1070,6 +1092,7 @@ func TestRedactedContextTokenAuthorizationFailuresRedactsRepositoryCredentials(t
 }
 
 func TestContextTokenTaskCreateEffectiveRuntimePolicyNormalizesOpenCode(t *testing.T) {
+	t.Parallel()
 	allowBash := false
 	allowBashTrue := true
 	tests := []struct {
@@ -1151,6 +1174,7 @@ func TestContextTokenTaskCreateEffectiveRuntimePolicyNormalizesOpenCode(t *testi
 }
 
 func TestContextTokenRuntimeAuthorizationPolicyExpandsGenericNarrowing(t *testing.T) {
+	t.Parallel()
 	allowBash := false
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeClaude, DefaultAllowBash: &allowBash,
@@ -1221,6 +1245,7 @@ func TestContextTokenRuntimeAuthorizationPolicyExpandsGenericNarrowing(t *testin
 }
 
 func TestContextTokenRuntimeToolConstraintsDoesNotDuplicateOpenCodeBash(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode,
 	}}}
@@ -1232,6 +1257,7 @@ func TestContextTokenRuntimeToolConstraintsDoesNotDuplicateOpenCodeBash(t *testi
 }
 
 func TestContextTokenToolFailuresDoNotSynthesizeRuntimeRefBash(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "external-runtime"},
 	}}}
@@ -1250,6 +1276,7 @@ func TestContextTokenToolFailuresDoNotSynthesizeRuntimeRefBash(t *testing.T) {
 }
 
 func TestContextTokenTaskToolFailuresAcceptsOpenCodeDenyAll(t *testing.T) {
+	t.Parallel()
 	allowBash := false
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode, DefaultAllowedTools: []string{}, DefaultAllowBash: &allowBash,
@@ -1264,6 +1291,7 @@ func TestContextTokenTaskToolFailuresAcceptsOpenCodeDenyAll(t *testing.T) {
 }
 
 func TestContextTokenTaskToolCredentialFailuresForOutboundAccessPolicy(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	policy := readyContextTokenOutboundPolicy(corev1alpha1.OutboundAccessPolicySpec{Direct: &corev1alpha1.DirectOutboundAccess{
@@ -1305,6 +1333,7 @@ func TestContextTokenTaskToolCredentialFailuresForOutboundAccessPolicy(t *testin
 }
 
 func TestContextTokenTaskToolCredentialFailuresForSubstrateEgressCredentials(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	tool := &corev1alpha1.Tool{
@@ -1341,6 +1370,7 @@ func TestContextTokenTaskToolCredentialFailuresForSubstrateEgressCredentials(t *
 }
 
 func TestContextTokenTaskToolCredentialFailuresResolvesBuiltInRuntimeCustomTools(t *testing.T) {
+	t.Parallel()
 	cfg := enforceContextTokenAuthorizationConfig()
 	cfg.SecretCredentialReadScopeList = []string{ContextTokenScopeSecretsCredentialsRead}
 
@@ -1440,6 +1470,7 @@ func TestContextTokenTaskToolCredentialFailuresResolvesBuiltInRuntimeCustomTools
 }
 
 func TestContextTokenTaskToolCredentialFailuresForTLSCASecrets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		spec corev1alpha1.OutboundAccessPolicySpec
@@ -1504,6 +1535,7 @@ func TestContextTokenTaskToolCredentialFailuresForTLSCASecrets(t *testing.T) {
 }
 
 func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedOutboundAccessPolicy(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	tool := &corev1alpha1.Tool{
@@ -1525,6 +1557,7 @@ func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedOutboundAccessPo
 }
 
 func TestContextTokenTaskToolCredentialFailuresForServiceAccountSources(t *testing.T) {
+	t.Parallel()
 	serviceAccountSource := func() corev1alpha1.OutboundTokenSource {
 		return corev1alpha1.OutboundTokenSource{
 			Source: corev1alpha1.OutboundTokenSourceServiceAccount,
@@ -1604,6 +1637,7 @@ func TestContextTokenTaskToolCredentialFailuresForServiceAccountSources(t *testi
 }
 
 func TestContextTokenTaskToolCredentialFailuresRejectsStaleOrRejectedOutboundAccessPolicy(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*corev1alpha1.OutboundAccessPolicy)
@@ -1700,6 +1734,7 @@ func readyContextTokenOutboundPolicy(
 }
 
 func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedCustomTool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1712,6 +1747,7 @@ func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedCustomTool(t *te
 }
 
 func TestContextTokenTaskToolCredentialFailuresAllowsUnresolvedBuiltinAndRuntimeTools(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1726,6 +1762,7 @@ func TestContextTokenTaskToolCredentialFailuresAllowsUnresolvedBuiltinAndRuntime
 }
 
 func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedBrokeredRuntimeTool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1736,6 +1773,7 @@ func TestContextTokenTaskToolCredentialFailuresRejectsUnresolvedBrokeredRuntimeT
 }
 
 func TestContextTokenTaskToolCredentialFailuresUsesResolvedExternalRuntimeProfile(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	contract := corev1alpha1.AgentRuntimeContractHarnessV2
@@ -1793,6 +1831,7 @@ func TestContextTokenTaskToolCredentialFailuresUsesResolvedExternalRuntimeProfil
 }
 
 func TestContextTokenTaskToolCredentialFailuresUsesToolProvenance(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1836,7 +1875,47 @@ func TestContextTokenTaskToolCredentialFailuresUsesToolProvenance(t *testing.T) 
 	}
 }
 
+func TestContextTokenTaskCreateAcceptsBrokeredBuiltInsInBuiltInRuntimeAllowlist(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "claude", Namespace: "team-a"},
+		Spec:       corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	cfg := enforceContextTokenAuthorizationConfig()
+	token := &ContextToken{Scopes: []string{ContextTokenScopeTaskCreate}}
+	resolve := func(t *testing.T, name string) contextTokenTaskCreateAuthorizationContext {
+		t.Helper()
+		authzCtx, err := resolveContextTokenTaskCreateAuthorizationContext(context.Background(), k8sClient, CreateTaskRequest{
+			Type:         corev1alpha1.TaskTypeAgent,
+			AgentRef:     &corev1alpha1.AgentReference{Name: agent.Name},
+			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{name}},
+		}, "team-a")
+		require.NoError(t, err)
+		require.Contains(t, authzCtx.RuntimeAllowedTools, name)
+		return authzCtx
+	}
+	for _, name := range []string{"park_until", "delegate_task", "wait_for_tasks", "recall_memory", "remember", "web_fetch"} {
+		t.Run(name, func(t *testing.T) {
+			authzCtx := resolve(t, name)
+			failures, err := contextTokenTaskToolCredentialFailures(context.Background(), k8sClient, token, cfg, authzCtx)
+			require.NoError(t, err)
+			require.Empty(t, failures)
+
+			restricted := &ContextToken{Scopes: token.Scopes, TransactionContext: map[string]any{"allowedTools": []any{"Read"}}}
+			require.Contains(t, strings.Join(contextTokenTaskCreateFailures(restricted, cfg, authzCtx), "\n"),
+				fmt.Sprintf("tool %q is not allowed by token context", name))
+		})
+	}
+	failures, err := contextTokenTaskToolCredentialFailures(context.Background(), k8sClient, token, cfg, resolve(t, "read_incident"))
+	require.NoError(t, err)
+	require.Equal(t, []string{`Tool "read_incident" is unresolved`}, failures)
+}
+
 func TestContextTokenTaskToolCredentialFailuresAllowsLowercaseBrokeredBashWithSyntheticNativeBash(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	bashTool := &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "bash", Namespace: "team-a"}}
@@ -1853,6 +1932,7 @@ func TestContextTokenTaskToolCredentialFailuresAllowsLowercaseBrokeredBashWithSy
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsIncludesAutonomousApproval(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
 		Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
 	}}
@@ -1862,6 +1942,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsIncludesAutonomousApproval(t *tes
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsIncludesChildMessaging(t *testing.T) {
+	t.Parallel()
 	req := CreateTaskRequest{
 		Type: corev1alpha1.TaskTypeAI,
 		Metadata: MetadataRequest{
@@ -1875,6 +1956,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsIncludesChildMessaging(t *testing
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsExcludesAIWorkerToolsFromAgentTasks(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
 		Tools:        []corev1alpha1.ToolReference{{Name: "agent_tool"}},
 		Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
@@ -1889,6 +1971,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsExcludesAIWorkerToolsFromAgentTas
 }
 
 func TestContextTokenTaskCreateEffectiveAIToolsMatchesSharedResolver(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
 		Tools:        []corev1alpha1.ToolReference{{Name: "agent_tool"}},
 		Coordination: &corev1alpha1.CoordinationConfig{Enabled: true, Autonomous: true},
@@ -1909,6 +1992,7 @@ func TestContextTokenTaskCreateEffectiveAIToolsMatchesSharedResolver(t *testing.
 }
 
 func TestContextTokenAgentSpecToolFailuresAcceptsNormalizedOpenCodeBash(t *testing.T) {
+	t.Parallel()
 	allowBash := true
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode, DefaultAllowedTools: []string{"Bash"}, DefaultAllowBash: &allowBash,
@@ -1925,6 +2009,7 @@ func TestContextTokenAgentSpecToolFailuresAcceptsNormalizedOpenCodeBash(t *testi
 }
 
 func TestContextTokenTaskToolFailuresNormalizesOpenCodePublicAllowlist(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode,
 	}}}
@@ -1938,6 +2023,7 @@ func TestContextTokenTaskToolFailuresNormalizesOpenCodePublicAllowlist(t *testin
 }
 
 func TestContextTokenAgentSpecToolFailuresNormalizesOpenCodePublicAllowlist(t *testing.T) {
+	t.Parallel()
 	authzCtx := contextTokenAgentSpecAuthorizationContext{
 		Agent: &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 			Type: corev1alpha1.AgentRuntimeOpencode,
@@ -1952,6 +2038,7 @@ func TestContextTokenAgentSpecToolFailuresNormalizesOpenCodePublicAllowlist(t *t
 }
 
 func TestContextTokenTaskToolFailuresAcceptsGenericDenyAll(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeCodex, DefaultAllowedTools: []string{},
 	}}}
@@ -1964,9 +2051,8 @@ func TestContextTokenTaskToolFailuresAcceptsGenericDenyAll(t *testing.T) {
 	require.Empty(t, failures)
 }
 
-// A transaction token creates a memory consolidation run only with the
-// scopes its run's access needs.
 func TestContextTokenMemoryConsolidationFailures(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	require.NoError(t, err)
 	run := func(mode corev1alpha1.MemoryConsolidationMode, inSpec bool) CreateTaskRequest {

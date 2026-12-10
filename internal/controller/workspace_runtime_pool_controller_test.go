@@ -15,9 +15,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/orka-agents/orka/internal/operatoraccess"
 )
 
 func TestWorkspaceRuntimePoolReconcilerDemandAndRetirementPreserveProviderStatus(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		desired      workspacev1alpha1.ExecutionWorkspaceDesiredState
@@ -72,7 +75,73 @@ func TestWorkspaceRuntimePoolReconcilerDemandAndRetirementPreserveProviderStatus
 	}
 }
 
+func TestWorkspaceRuntimePoolReconcilerKeepsReplicasOnlyDuringWarmDetachWindow(t *testing.T) {
+	t.Parallel()
+	future := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano)
+	past := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339Nano)
+	suspend := string(workspacev1alpha1.WorkspaceOnDetachSuspend)
+	for _, test := range []struct {
+		name         string
+		mutate       func(*workspacev1alpha1.ExecutionWorkspace)
+		wantReplicas int32
+	}{
+		{name: "warm window keeps the runtime", wantReplicas: 1, mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = future
+		}},
+		{name: "elapsed deadline is retention's to end", wantReplicas: 1, mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = past
+		}},
+		{name: "no deadline", mutate: func(*workspacev1alpha1.ExecutionWorkspace) {}},
+		{name: "malformed deadline", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = "soon"
+		}},
+		{name: "recorded Delete action", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = future
+			w.Annotations[acpWorkspaceDetachActionAnnotation] = string(workspacev1alpha1.WorkspaceOnDetachDelete)
+		}},
+		{name: "operator tainted", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = future
+			w.Annotations[operatoraccess.TaintAnnotation] = "x"
+		}},
+		{name: "quarantined", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = future
+			w.Labels[workspacev1alpha1.QuarantinedLabel] = booleanTrueValue
+		}},
+		{name: "failed", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = future
+			w.Status.State = workspacev1alpha1.ExecutionWorkspaceStateFailed
+		}},
+		{name: "suspended by retention", mutate: func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredSuspended
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newExternalRuntimePoolFixture(t)
+			workspace := f.currentWorkspace(t)
+			workspace.Annotations[acpWorkspaceDetachActionAnnotation] = suspend
+			test.mutate(workspace)
+			status := workspace.Status.DeepCopy()
+			if err := f.r.Update(ctx, workspace); err != nil {
+				t.Fatal(err)
+			}
+			workspace.Status = *status
+			if err := f.r.Status().Update(ctx, workspace); err != nil {
+				t.Fatal(err)
+			}
+			reconciler := &WorkspaceRuntimePoolReconciler{Client: f.r.Client, APIReader: f.r.Client}
+			if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(workspace)}); err != nil {
+				t.Fatal(err)
+			}
+			if got := runtimePoolTestGetPool(t, f.r, f.pool).Spec.DesiredReplicas; got != test.wantReplicas {
+				t.Fatalf("pool replicas = %d, want %d", got, test.wantReplicas)
+			}
+		})
+	}
+}
+
 func TestWorkspaceRuntimePoolReconcilerRejectsReplacedWorkspaceLink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -91,6 +160,7 @@ func TestWorkspaceRuntimePoolReconcilerRejectsReplacedWorkspaceLink(t *testing.T
 }
 
 func TestValidateExternalWorkspaceUpgradeNamesLegacyAllocationsAndRetainedWorkspaces(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scheme := runtimePoolTestScheme(t)
 	if err := workspacev1alpha1.AddToScheme(scheme); err != nil {
@@ -146,6 +216,7 @@ func TestValidateExternalWorkspaceUpgradeNamesLegacyAllocationsAndRetainedWorksp
 }
 
 func TestExternalWorkspaceDispatchGateAllowsPlainPoolsAndRejectsLegacyWorkspacePools(t *testing.T) {
+	t.Parallel()
 	for _, workspaceBacked := range []bool{false, true} {
 		name := "plain runtime pool"
 		if workspaceBacked {
@@ -197,6 +268,7 @@ func TestExternalWorkspaceDispatchGateAllowsPlainPoolsAndRejectsLegacyWorkspaceP
 }
 
 func TestExternalWorkspaceDispatchPinsExactWorkspaceAndOpaqueParameters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	classResolver, class, provider, config := externalACPFixture(t, true)
 	provider.Status.Adapter = &workspacev1alpha1.ExecutionWorkspaceAdapterStatus{Version: "v1"}

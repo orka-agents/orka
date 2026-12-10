@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -820,8 +821,6 @@ func TestKubernetesACPMCPBrokerCredentialResolverChecksTaskSessionGeneration(t *
 	close(epochs.ready)
 	resolver := KubernetesACPMCPBrokerCredentialResolver{Reader: reader}
 
-	// Header pre-authentication accepts the pool bearer and rejects a wrong
-	// bearer or missing pool identity before any body is read.
 	if err := resolver.PreAuthenticateACPMCPBroker(context.Background(), request.Namespace, string(pool.UID), "Bearer "+strings.Repeat("b", 32)); err != nil {
 		t.Fatalf("valid pre-auth error = %v", err)
 	}
@@ -849,8 +848,14 @@ func TestKubernetesACPMCPBrokerCredentialResolverChecksTaskSessionGeneration(t *
 	task.Status.Execution.RuntimeSessionGeneration++
 	reader = fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool, task, secret).Build()
 	resolver.Reader = reader
-	if _, err := resolver.ResolveACPMCPBrokerCredentials(context.Background(), request); err == nil {
+	_, err = resolver.ResolveACPMCPBrokerCredentials(context.Background(), request)
+	if err == nil {
 		t.Fatal("mismatched Task RuntimeSession generation remained authorized")
+	}
+	stateErr, ok := errors.AsType[*acpMCPTaskStateError](err)
+	if !ok || stateErr.code != harnessv2.MCPBrokerErrorTaskIdentityChanged ||
+		stateErr.attributedTask(request, string(pool.UID)) == nil {
+		t.Fatalf("mismatched generation error = %v, want an attributable task identity change", err)
 	}
 }
 
@@ -1215,6 +1220,11 @@ func (s staticPromptAttemptStore) TransitionPromptAttemptDelivery(context.Contex
 
 func testMCPBrokerRequest(t *testing.T, effect harnessv2.MCPToolEffect) (harnessv2.MCPBrokerCallRequest, harnessv2.RuntimeProfile) {
 	t.Helper()
+	return testMCPBrokerRequestForTool(t, effect, acpMCPTestToolName)
+}
+
+func testMCPBrokerRequestForTool(t *testing.T, effect harnessv2.MCPToolEffect, toolName string) (harnessv2.MCPBrokerCallRequest, harnessv2.RuntimeProfile) {
+	t.Helper()
 	now := time.Now().UTC()
 	fence := harnessv2.Fence{
 		RuntimeInstanceID: "runtime-instance", SupervisorBootID: "boot", ControllerEpoch: 1,
@@ -1224,7 +1234,7 @@ func testMCPBrokerRequest(t *testing.T, effect harnessv2.MCPToolEffect) (harness
 		ProfileDigestSchemaVersion: harnessv2.ProfileDigestSchemaVersion,
 	}
 	descriptor := harnessv2.MCPToolDescriptor{
-		Name: acpMCPTestToolName, Description: "test broker tool", InputSchema: json.RawMessage(`{"type":"object"}`),
+		Name: toolName, Description: "test broker tool", InputSchema: json.RawMessage(`{"type":"object"}`),
 		Source: harnessv2.MCPToolSourceBrokeredBuiltin, Effect: effect,
 	}
 	descriptorDigest, err := harnessv2.CanonicalMCPToolDescriptorDigest([]harnessv2.MCPToolDescriptor{descriptor})
@@ -1232,7 +1242,7 @@ func testMCPBrokerRequest(t *testing.T, effect harnessv2.MCPToolEffect) (harness
 		t.Fatal(err)
 	}
 	toolPolicy := harnessv2.MCPToolPolicy{
-		AllowedToolNames: []string{acpMCPTestToolName}, AllowBash: true,
+		AllowedToolNames: []string{toolName}, AllowBash: true,
 		Tools: []harnessv2.MCPToolDescriptor{descriptor}, DescriptorDigest: descriptorDigest,
 	}
 	approvalPolicy := harnessv2.MCPApprovalPolicy{}
@@ -1261,7 +1271,7 @@ func testMCPBrokerRequest(t *testing.T, effect harnessv2.MCPToolEffect) (harness
 	request := harnessv2.MCPBrokerCallRequest{
 		Protocol: harnessv2.ProtocolVersion, Namespace: "default", SessionState: harnessv2.RuntimeSessionStatePromptRunning,
 		Metadata: metadata, Lease: lease, Authorization: authorization,
-		Call: harnessv2.MCPToolCall{CallID: acpDispatcherToolCallID, ToolName: acpMCPTestToolName, Arguments: json.RawMessage(`{"value":"x"}`)},
+		Call: harnessv2.MCPToolCall{CallID: acpDispatcherToolCallID, ToolName: toolName, Arguments: json.RawMessage(`{"value":"x"}`)},
 	}
 	digest, err := harnessv2.CanonicalRequestDigest(request)
 	if err != nil {

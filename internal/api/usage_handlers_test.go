@@ -46,9 +46,6 @@ func seedUsageAPIWork(t *testing.T, backend *storageclient.Client, namespace str
 	return work
 }
 
-// usageReportHasNumber reports whether any JSON number in a usage response
-// equals want. Matching decoded numbers rather than raw text keeps nanosecond
-// timestamps, which can contain the same digits, from deciding the result.
 func usageReportHasNumber(t *testing.T, body string, want int64) bool {
 	t.Helper()
 	decoder := json.NewDecoder(strings.NewReader(body))
@@ -76,6 +73,7 @@ func usageReportHasNumber(t *testing.T, body string, want int64) bool {
 }
 
 func TestUsageAPIReportAndDetailUseSameCohort(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", 1200)
 	seedUsageAPIWork(t, f.store, "other", 9999)
@@ -111,6 +109,7 @@ func TestUsageAPIReportAndDetailUseSameCohort(t *testing.T) {
 }
 
 func TestUsageAPIRejectsDatesOutsideStoredTimestampRange(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -135,6 +134,7 @@ func TestUsageAPIRejectsDatesOutsideStoredTimestampRange(t *testing.T) {
 }
 
 func TestUsageAPIPaginatesSummariesAndOtherDetails(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-time.Minute)
@@ -178,11 +178,10 @@ func TestUsageAPIPaginatesSummariesAndOtherDetails(t *testing.T) {
 }
 
 func TestUsageAPIRejectsOversizedReportsAndLoadsRequestedWork(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-time.Minute)
-	// Seed the observations in one SQLite transaction, as RecordUsage would
-	// store them, so the oversized report needs no 20,000 separate commits.
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	for i := range usageMaxRecords {
@@ -215,6 +214,7 @@ func TestUsageAPIRejectsOversizedReportsAndLoadsRequestedWork(t *testing.T) {
 }
 
 func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", store.MaxUsageTokenCount)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -224,7 +224,6 @@ func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &report))
 	require.Equal(t, store.MaxUsageTokenCount, report.Summary.TotalTokens)
 	require.Contains(t, body, `"totalTokens":9007199254740991`)
-	// Both observations are individually valid, but the selected total is not.
 	require.NoError(t, f.store.RecordUsage(t.Context(), store.UsageObservation{Namespace: "default", TaskUID: "task", ID: "extra",
 		CounterID: "extra", Scope: store.UsageScopeCall, Source: store.UsageSourceProvider, InputTokens: new(int64(1)), OutputTokens: new(int64(0)),
 		Complete: true, Status: store.UsageStatusCompleted, ObservedAt: time.Now().UTC().Add(-time.Minute)}))
@@ -241,6 +240,7 @@ func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
 }
 
 func TestUsageAPICombinedTeamsRequireEveryNamespaceGrant(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	f.server.handlers.watchNamespace = ""
 	f.server.handlers.enforceNamespaceIsolation = false
@@ -270,6 +270,7 @@ func TestUsageAPICombinedTeamsRequireEveryNamespaceGrant(t *testing.T) {
 }
 
 func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	oldWork := seedUsageAPIWork(t, f.store, "default", 7654)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -281,7 +282,6 @@ func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
 	require.NoError(t, f.kube.Delete(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}}))
 	require.NoError(t, f.kube.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "replacement-uid"}}))
 
-	// Token-count digits in a timestamp must not be mistaken for leaked usage.
 	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Add(9999 * time.Nanosecond)
 	work := store.UsageWorkID("default", "replacement-monitor", "org/repo", "issue", 1)
 	require.NoError(t, f.store.RegisterUsageWork(t.Context(), store.UsageWorkRequest{Namespace: "default", NamespaceUID: "replacement-uid",
@@ -291,11 +291,8 @@ func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
 	require.NoError(t, f.store.RecordUsage(t.Context(), store.UsageObservation{Namespace: "default", TaskUID: "replacement-task",
 		ID: "replacement-call", CounterID: "call", Scope: store.UsageScopeCall, Source: store.UsageSourceProvider, Model: "model",
 		InputTokens: new(int64(100)), OutputTokens: new(int64(0)), Complete: true, Status: store.UsageStatusCompleted, ObservedAt: at}))
-	// Reusing the same repository and PR number must not import the prior
-	// namespace's verified merge, even when the current link has no observation.
 	require.NoError(t, f.store.LinkUsagePullRequest(t.Context(), store.UsagePRLink{Namespace: "default", WorkID: work,
 		Repository: "org/repo", Number: 2, Origin: store.UsagePRCreated, EvidenceID: "replacement-publication", LinkedAt: at}))
-	// Unowned accounting and old native chat records must also remain hidden.
 	for _, uid := range []string{"", "namespace-uid"} {
 		require.NoError(t, f.store.RecordUsage(t.Context(), store.UsageObservation{Namespace: "default", NamespaceUID: uid,
 			ID: "chat-" + uid, CounterID: "chat-" + uid, Scope: store.UsageScopeCall, Source: store.UsageSourceProvider,
@@ -331,6 +328,7 @@ func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
 }
 
 func TestUsageAPIFailsClosedWithoutStableNamespaceIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"missing namespace", "missing UID", "recreated during report"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -369,6 +367,7 @@ func TestUsageAPIFailsClosedWithoutStableNamespaceIdentity(t *testing.T) {
 }
 
 func TestUsageAPIGatewayAccessSurvivesTaskCleanup(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	require.NoError(t, f.kube.Create(t.Context(), &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "private", Namespace: "default", UID: "gateway-uid"}}))
@@ -389,6 +388,7 @@ func TestUsageAPIGatewayAccessSurvivesTaskCleanup(t *testing.T) {
 }
 
 func TestUsageAPIHidesEveryWorkSharingAnInaccessiblePRTask(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	first := seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-30 * time.Minute)
@@ -443,6 +443,7 @@ func TestUsageAPIHidesEveryWorkSharingAnInaccessiblePRTask(t *testing.T) {
 }
 
 func TestUsageAPIContextTokensRequireReadScopesAndTeamContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		scopes      []string
@@ -475,6 +476,7 @@ func TestUsageAPIContextTokensRequireReadScopesAndTeamContext(t *testing.T) {
 }
 
 func TestUsageWorkerRecordsUseAuthenticatedTaskIdentity(t *testing.T) {
+	t.Parallel()
 	backend := newInternalExecutionEventStore(t)
 	task, job, pod := testInternalExecutionEventOwnedWorkerObjects("owned-task")
 	task.Spec.Type = corev1alpha1.TaskTypeAI
@@ -509,6 +511,7 @@ func TestUsageWorkerRecordsUseAuthenticatedTaskIdentity(t *testing.T) {
 }
 
 func TestUsageWorkerRejectsCacheBreakdownsExceedingInput(t *testing.T) {
+	t.Parallel()
 	for _, counts := range [][3]int64{{0, 100, 0}, {0, 0, 100}, {100, 60, 50}} {
 		t.Run(fmt.Sprint(counts), func(t *testing.T) {
 			backend := newInternalExecutionEventStore(t)
@@ -534,6 +537,7 @@ func TestUsageWorkerRejectsCacheBreakdownsExceedingInput(t *testing.T) {
 }
 
 func TestUsageWorkerAuthorityRejectsUntrustedExecution(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		kind corev1alpha1.TaskType
@@ -562,10 +566,8 @@ func TestUsageWorkerAuthorityRejectsUntrustedExecution(t *testing.T) {
 	}
 }
 
-// encoding/json decodes any key equal under strings.EqualFold into a tagged
-// field, including non-ASCII folds such as U+017F (ſ) for "s". The handler
-// must recognize the reserved content keys in every such spelling.
 func TestUsageWorkerReservedContentKeysMatchAnySpelling(t *testing.T) {
+	t.Parallel()
 	harness := map[string]any{"taskUID": "other-task-uid", "taskAttempt": 1, "promptID": "prompt-1", "sequence": 1}
 	harnessContent := func(key string) map[string]any {
 		return map[string]any{key: harness, "inputTokens": 100, "outputTokens": 20, "usageReported": true, "usageComplete": true}
@@ -628,6 +630,7 @@ func TestUsageWorkerReservedContentKeysMatchAnySpelling(t *testing.T) {
 }
 
 func TestUsageDetachedStreamingContextRetainsRecorder(t *testing.T) {
+	t.Parallel()
 	backend := newInternalExecutionEventStore(t)
 	kube := testInternalExecutionEventClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "namespace-uid"}})
 	reader := interceptor.NewClient(kube.(client.WithWatch), interceptor.Funcs{
@@ -642,8 +645,6 @@ func TestUsageDetachedStreamingContextRetainsRecorder(t *testing.T) {
 	detached := detachedSpanContext(ctx)
 	cancel()
 	require.NoError(t, detached.Err())
-	// A real provider call exercises the copied recorder after cancellation of
-	// the request context, as happens with SendStreamWriter.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		require.NoError(t, kube.Delete(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}}))
 		require.NoError(t, kube.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "replacement-uid"}}))

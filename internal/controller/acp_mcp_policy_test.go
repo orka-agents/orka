@@ -22,6 +22,7 @@ import (
 )
 
 func TestDeterministicProfileMatchesExplicitEmptyExternalMCPPolicy(t *testing.T) {
+	t.Parallel()
 	profile, err := conformancetest.DeterministicProfile("fixture-runtime")
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestDeterministicProfileMatchesExplicitEmptyExternalMCPPolicy(t *testing.T)
 }
 
 func TestBuildRuntimeSessionMCPConfigurationInjectsJournaledChildMessagingTools(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewSendMessageTool())
 	registry.Register(tools.NewCheckMessagesTool())
@@ -95,6 +97,7 @@ func TestBuildRuntimeSessionMCPConfigurationInjectsJournaledChildMessagingTools(
 }
 
 func TestDelegatedCodexPolicyPreservesNativeDefaultsAndExplicitRestrictions(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		allowed    []string
@@ -163,6 +166,7 @@ func TestDelegatedCodexPolicyPreservesNativeDefaultsAndExplicitRestrictions(t *t
 }
 
 func TestDelegatedCopilotPolicyPreservesNativeDefaultsAndRestrictions(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		allowed    []string
@@ -233,6 +237,7 @@ func TestDelegatedCopilotPolicyPreservesNativeDefaultsAndRestrictions(t *testing
 }
 
 func TestBuildExternalRuntimeSessionMCPConfigurationClassifiesToolPolicyMismatchPermanent(t *testing.T) {
+	t.Parallel()
 	policy := testAgentRuntimeMCPPolicy()
 	profile, _, _ := testAgentRuntimeProfileClaimsAndLimits()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
@@ -257,6 +262,7 @@ func TestBuildExternalRuntimeSessionMCPConfigurationClassifiesToolPolicyMismatch
 }
 
 func TestBuildExternalRuntimeSessionMCPConfigurationRequiresExplicitAllowedTools(t *testing.T) {
+	t.Parallel()
 	policy := testAgentRuntimeMCPPolicy()
 	profile, _, _ := testAgentRuntimeProfileClaimsAndLimits()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
@@ -297,6 +303,7 @@ func TestBuildExternalRuntimeSessionMCPConfigurationRequiresExplicitAllowedTools
 }
 
 func TestBuildRuntimeSessionMCPConfigurationSynthesizesDenyOnlyProviderNativeTools(t *testing.T) {
+	t.Parallel()
 	allowBashFalse := false
 	tests := []struct {
 		name           string
@@ -387,6 +394,7 @@ func TestBuildRuntimeSessionMCPConfigurationSynthesizesDenyOnlyProviderNativeToo
 }
 
 func TestBuildRuntimeSessionMCPConfigurationTranslatesReadOnlyOpenCodeTools(t *testing.T) {
+	t.Parallel()
 	image := "docker.io/example/opencode@sha256:" + strings.Repeat("d", 64)
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -423,6 +431,7 @@ func TestBuildRuntimeSessionMCPConfigurationTranslatesReadOnlyOpenCodeTools(t *t
 }
 
 func TestBuildRuntimeSessionMCPConfigurationTranslatesReadOnlyPresetPerRuntime(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		runtime     corev1alpha1.AgentRuntimeType
@@ -493,14 +502,13 @@ func TestBuildRuntimeSessionMCPConfigurationTranslatesReadOnlyPresetPerRuntime(t
 }
 
 func TestValidateACPProviderNativePolicyCodexReadOnlySurface(t *testing.T) {
+	t.Parallel()
 	surface := []string{providerNativeToolGlob, providerNativeToolGrep, providerNativeToolRead}
 	if err := validateACPProviderNativePolicy(
 		string(corev1alpha1.AgentRuntimeCodex), corev1alpha1.WorkspaceIntentRead, surface, nil, true,
 	); err != nil {
 		t.Fatalf("read-intent read-only surface rejected: %v", err)
 	}
-	// The same surface must stay rejected for write intent, and any other
-	// restricted shape must stay rejected for every intent.
 	if err := validateACPProviderNativePolicy(
 		string(corev1alpha1.AgentRuntimeCodex), corev1alpha1.WorkspaceIntentWrite, surface, nil, true,
 	); err == nil {
@@ -518,8 +526,6 @@ func TestValidateACPProviderNativePolicyCodexReadOnlySurface(t *testing.T) {
 			t.Fatalf("restricted codex policy %v was accepted", allowed)
 		}
 	}
-	// Brokered tool names are enforced by the MCP broker and must not break
-	// the codex read-only surface (delegated children add coordination tools).
 	withBrokered := append([]string{"check_messages"}, surface...)
 	withBrokered = append(withBrokered, "send_message")
 	if err := validateACPProviderNativePolicy(
@@ -535,6 +541,7 @@ func TestValidateACPProviderNativePolicyCodexReadOnlySurface(t *testing.T) {
 }
 
 func TestEffectiveACPAllowedToolsOnlyTranslatesReadOnlyOpenCodePreset(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
 		Type: corev1alpha1.AgentRuntimeOpencode,
 	}}}
@@ -563,6 +570,7 @@ func TestEffectiveACPAllowedToolsOnlyTranslatesReadOnlyOpenCodePreset(t *testing
 }
 
 func TestNormalizeACPProviderNativeToolPolicyPreservesExplicitAndUnrestrictedPolicies(t *testing.T) {
+	t.Parallel()
 	explicitAllowed := []string{providerNativeToolRead, "web_search"}
 	explicitDisallowed := []string{providerNativeToolWrite}
 	allowed, disallowed, allowBash := normalizeACPProviderNativeToolPolicy(
@@ -585,6 +593,7 @@ func TestNormalizeACPProviderNativeToolPolicyPreservesExplicitAndUnrestrictedPol
 }
 
 func TestBuildRuntimeSessionMCPConfigurationDeliversCanonicalToolDescriptors(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -670,6 +679,7 @@ func TestBuildRuntimeSessionMCPConfigurationDeliversCanonicalToolDescriptors(t *
 }
 
 func TestBuildRuntimeSessionMCPConfigurationRejectsControllerLocalTools(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid"},
 		Spec:       corev1alpha1.TaskSpec{AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{"file_read"}}},
@@ -691,6 +701,7 @@ func TestBuildRuntimeSessionMCPConfigurationRejectsControllerLocalTools(t *testi
 }
 
 func TestBuildRuntimeSessionMCPConfigurationClassifiesOpenCodeNativeTools(t *testing.T) {
+	t.Parallel()
 	requestedNativeTools := []string{"Read", "Write", "Edit", "Bash", "Glob", "Grep"}
 	nativeTools := []string{"apply_patch", "bash", "edit", "glob", "grep", "read", "write"}
 	brokeredTools := []string{"web_search", "web_fetch"}
@@ -753,6 +764,7 @@ func TestBuildRuntimeSessionMCPConfigurationClassifiesOpenCodeNativeTools(t *tes
 }
 
 func TestBuildRuntimeSessionMCPConfigurationNormalizesOpenCodeMutationAliases(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
 		Spec: corev1alpha1.AgentSpec{
@@ -793,6 +805,7 @@ func TestBuildRuntimeSessionMCPConfigurationNormalizesOpenCodeMutationAliases(t 
 }
 
 func TestBuildRuntimeSessionMCPConfigurationDefaultsOpenCodeToolsOnlyWhenOmitted(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		allowedTools []string
@@ -845,6 +858,7 @@ func TestBuildRuntimeSessionMCPConfigurationDefaultsOpenCodeToolsOnlyWhenOmitted
 }
 
 func TestBuildRuntimeSessionMCPConfigurationOpenCodeReadIntentClosesConsequentialTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
 		Spec: corev1alpha1.AgentSpec{
@@ -889,6 +903,7 @@ func TestBuildRuntimeSessionMCPConfigurationOpenCodeReadIntentClosesConsequentia
 }
 
 func TestBuildRuntimeSessionMCPConfigurationOpenCodeDenyIsCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
 		Spec: corev1alpha1.AgentSpec{
@@ -927,6 +942,7 @@ func TestBuildRuntimeSessionMCPConfigurationOpenCodeDenyIsCaseInsensitive(t *tes
 }
 
 func TestBuildRuntimeSessionMCPConfigurationRejectsUngovernedOpenCodeNativeTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
 		Spec: corev1alpha1.AgentSpec{
@@ -961,6 +977,7 @@ func TestBuildRuntimeSessionMCPConfigurationRejectsUngovernedOpenCodeNativeTools
 }
 
 func TestBuildRuntimeSessionMCPConfigurationRejectsUnknownOrUngovernedTools(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1001,6 +1018,7 @@ func TestBuildRuntimeSessionMCPConfigurationRejectsUnknownOrUngovernedTools(t *t
 }
 
 func TestBuildRuntimeSessionMCPConfigurationHonorsExplicitEmptyTaskOpenCodeTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
 		Spec: corev1alpha1.AgentSpec{
@@ -1034,6 +1052,7 @@ func TestBuildRuntimeSessionMCPConfigurationHonorsExplicitEmptyTaskOpenCodeTools
 }
 
 func TestCustomACPMCPToolDescriptorRejectsUnaccountableConsequentialTimeout(t *testing.T) {
+	t.Parallel()
 	newTool := func(class corev1alpha1.AgentRuntimeBrokeredToolClass, timeout time.Duration) *corev1alpha1.Tool {
 		return &corev1alpha1.Tool{
 			ObjectMeta: metav1.ObjectMeta{Name: "custom_tool", Namespace: "default"},

@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// mockProvider is a mock implementation of Provider for testing
 type mockProvider struct {
 	name string
 }
@@ -32,7 +31,6 @@ func (p *mockProvider) Name() string {
 }
 
 func TestRegisterProvider(t *testing.T) {
-	// Clear the registry first
 	originalRegistry := providerRegistry
 	providerRegistry = make(map[string]ProviderFactory)
 	defer func() { providerRegistry = originalRegistry }()
@@ -49,12 +47,10 @@ func TestRegisterProvider(t *testing.T) {
 }
 
 func TestNewProvider(t *testing.T) {
-	// Clear the registry first
 	originalRegistry := providerRegistry
 	providerRegistry = make(map[string]ProviderFactory)
 	defer func() { providerRegistry = originalRegistry }()
 
-	// Register a test provider
 	RegisterProvider("mock", func(config ProviderConfig) (Provider, error) {
 		return &mockProvider{name: "mock"}, nil
 	})
@@ -226,108 +222,6 @@ func TestNormalizeCompletionOutcome(t *testing.T) {
 
 	if got := NormalizeCompletionOutcome(nil); got != CompletionOutcomeUnknown {
 		t.Fatalf("NormalizeCompletionOutcome(nil) = %q, want %q", got, CompletionOutcomeUnknown)
-	}
-}
-
-func TestMessage(t *testing.T) {
-	tests := []struct {
-		name string
-		msg  Message
-	}{
-		{
-			name: "user message",
-			msg:  Message{Role: "user", Content: "Hello"},
-		},
-		{
-			name: "assistant message",
-			msg:  Message{Role: "assistant", Content: "Hi there!"},
-		},
-		{
-			name: "tool result message",
-			msg:  Message{Role: "tool", Content: "result", ToolCallID: "call_123", Name: "web_search"},
-		},
-		{
-			name: "assistant with tool calls",
-			msg: Message{
-				Role: "assistant",
-				ToolCalls: []ToolCall{
-					{ID: "call_1", Name: "search", Arguments: []byte(`{"query": "test"}`)},
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Basic validation - ensure messages can be created
-			if tt.msg.Role == "" {
-				t.Error("Message role should not be empty")
-			}
-		})
-	}
-}
-
-func TestTool(t *testing.T) {
-	tool := Tool{
-		Name:        "web_search",
-		Description: "Search the web",
-		Parameters:  []byte(`{"type": "object", "properties": {"query": {"type": "string"}}}`),
-	}
-
-	if tool.Name != "web_search" {
-		t.Errorf("Name = %v, want %v", tool.Name, "web_search")
-	}
-	if tool.Description != "Search the web" {
-		t.Errorf("Description = %v, want %v", tool.Description, "Search the web")
-	}
-	if len(tool.Parameters) == 0 {
-		t.Error("Parameters should not be empty")
-	}
-}
-
-func TestToolCall(t *testing.T) {
-	tc := ToolCall{
-		ID:        "call_123",
-		Name:      "web_search",
-		Arguments: []byte(`{"query": "test"}`),
-	}
-
-	if tc.ID != "call_123" {
-		t.Errorf("ID = %v, want %v", tc.ID, "call_123")
-	}
-	if tc.Name != "web_search" {
-		t.Errorf("Name = %v, want %v", tc.Name, "web_search")
-	}
-}
-
-func TestStreamChunk(t *testing.T) {
-	tests := []struct {
-		name  string
-		chunk StreamChunk
-	}{
-		{
-			name:  "content chunk",
-			chunk: StreamChunk{Content: "Hello"},
-		},
-		{
-			name:  "done chunk",
-			chunk: StreamChunk{Done: true},
-		},
-		{
-			name:  "tool call chunk",
-			chunk: StreamChunk{ToolCall: &ToolCall{ID: "1", Name: "test"}},
-		},
-		{
-			name:  "error chunk",
-			chunk: StreamChunk{Error: &ProviderError{Message: "rate limited"}},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Basic validation
-			_ = tt.chunk
-		})
 	}
 }
 

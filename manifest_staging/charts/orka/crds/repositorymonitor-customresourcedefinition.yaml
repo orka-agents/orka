@@ -148,6 +148,47 @@ spec:
                 description: Branch is the default base branch for repository-wide
                   monitoring decisions.
                 type: string
+              commit:
+                description: |-
+                  Commit configures Git commit author identity, DCO sign-off trailers, and
+                  optional SSH commit signing for commits published by this monitor.
+                properties:
+                  authorEmail:
+                    description: |-
+                      AuthorEmail overrides the Git author and committer email on commits
+                      created by this monitor. Defaults to "publisher@orka.ai".
+                    maxLength: 256
+                    type: string
+                  authorName:
+                    description: |-
+                      AuthorName overrides the Git author and committer name on commits created
+                      by this monitor. Defaults to "Orka Publisher".
+                    maxLength: 256
+                    type: string
+                  signOff:
+                    description: |-
+                      SignOff appends a DCO "Signed-off-by: <authorName> <<authorEmail>>"
+                      trailer to every commit message created by this monitor.
+                    type: boolean
+                  signingCredentialRef:
+                    description: |-
+                      SigningCredentialRef references a Kubernetes Secret in the monitor's
+                      namespace containing an unencrypted OpenSSH private key (key "signingKey"
+                      or "key" or "id_ed25519") used inside the clean-room publisher to produce
+                      Git SSH signatures (SSHSIG). Must be distinct from SCM/forge Secrets.
+                    properties:
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
               forgeCredentialRef:
                 description: |-
                   ForgeCredentialRef references the GitHub API credential used only for
@@ -365,6 +406,15 @@ spec:
                     description: CIEvidence configures the CI evidence fix_ci repair
                       prompts carry.
                     properties:
+                      jobLogs:
+                        default: false
+                        description: |-
+                          JobLogs fetches bounded, sanitized tail excerpts from failing GitHub
+                          Actions job logs (GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs)
+                          when Text is also true. Requires Actions read permission on
+                          spec.forgeCredentialRef. Off by default because job logs can contain
+                          unmasked CI output.
+                        type: boolean
                       text:
                         default: false
                         description: |-
@@ -391,6 +441,57 @@ spec:
                   enabled:
                     description: Enabled enables repair jobs.
                     type: boolean
+                  externalComments:
+                    description: |-
+                      ExternalComments configures reading, repairing, replying to, and
+                      optionally resolving unresolved pull request review threads written by
+                      human reviewers and allowlisted review bots (such as coderabbitai[bot]).
+                    properties:
+                      allowedBots:
+                        description: |-
+                          AllowedBots lists exact GitHub logins of review bots whose unresolved
+                          review threads are trusted as repair input (for example, "coderabbitai[bot]").
+                          Bot accounts do not have collaborator permissions and are admitted only
+                          when explicitly listed here.
+                        items:
+                          type: string
+                        maxItems: 32
+                        type: array
+                        x-kubernetes-list-type: set
+                      enabled:
+                        description: |-
+                          Enabled enables reading unresolved external review threads, triggering
+                          fix repairs when eligible threads exist, and posting replies after the
+                          repair commit is verified.
+                        type: boolean
+                      replyOnFix:
+                        description: |-
+                          ReplyOnFix posts a reply on each addressed review thread after the repair
+                          commit is verified on the PR branch. Defaults to true when Enabled is true.
+                        type: boolean
+                      requireAuthorPermission:
+                        default: write
+                        description: |-
+                          RequireAuthorPermission is the minimum GitHub repository permission a
+                          human review-thread author must hold for their thread to enter repair
+                          prompts. Supported values are write, maintain, and admin. Defaults to write.
+                        enum:
+                        - write
+                        - maintain
+                        - admin
+                        type: string
+                      resolveBots:
+                        description: |-
+                          ResolveBots resolves allowlisted bot review threads after replying when
+                          the repairer reports them fixed. Defaults to false.
+                        type: boolean
+                      resolveOnFix:
+                        description: |-
+                          ResolveOnFix resolves human reviewer threads after replying when the
+                          repairer reports them fixed. Defaults to false so humans verify fixes
+                          themselves unless explicitly opted in.
+                        type: boolean
+                    type: object
                   includeLabels:
                     description: |-
                       IncludeLabels limits automatic repair to pull requests with any of these
@@ -424,6 +525,42 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
+                  settle:
+                    description: |-
+                      Settle makes automatic repair wait for a pull request head to settle
+                      and then repair findings, external threads and broken CI in one round.
+                      Unset, or with maxWait 0, repairs and reviews act on whatever has
+                      arrived, as before. Commands sent through the API skip settling.
+                    properties:
+                      maxWait:
+                        description: |-
+                          MaxWait bounds the whole wait after a push. Defaults to 45m. Zero turns
+                          settling off.
+                        type: string
+                      quietPeriod:
+                        description: QuietPeriod is how long a head must go without
+                          a new push. Defaults to 2m.
+                        type: string
+                      reviewerGrace:
+                        description: |-
+                          ReviewerGrace is how long after a push Orka waits for the allowlisted
+                          review bots to review the head. Defaults to 10m.
+                        type: string
+                    type: object
+                  updateBranchStrategy:
+                    default: merge
+                    description: |-
+                      UpdateBranchStrategy selects how update_branch repairs bring a behind PR
+                      branch up to date with its base branch.
+                      - "merge" (default): calls GitHub's PUT /pulls/{number}/update-branch API.
+                      - "rebase": replays the PR's commits cleanly onto the base commit inside
+                        the clean-room publisher (re-signing commits when spec.commit.signingCredentialRef
+                        is configured) and pushes with exact --force-with-lease CAS; aborts fail-closed
+                        if any commit conflicts.
+                    enum:
+                    - merge
+                    - rebase
+                    type: string
                 type: object
               repoURL:
                 description: RepoURL is the repository URL to monitor.
@@ -472,6 +609,41 @@ spec:
                       review, or a head that rewrote history) repeat; intermediate passes are
                       not published.
                     type: boolean
+                  failedAttemptBackoff:
+                    description: |-
+                      FailedAttemptBackoff is the delay before Orka retries the review of a
+                      head after its first failed attempt. The delay doubles after each
+                      further failure, up to MaxFailedAttemptBackoff, with up to 25%
+                      jitter that stays within that cap. Defaults to 1m; at most 168h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: failedAttemptBackoff must be positive and at most 168h
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('168h')
+                  maxFailedAttemptBackoff:
+                    description: |-
+                      MaxFailedAttemptBackoff caps the delay between failed review attempts
+                      on one head. It bounds when a retry becomes due; the retry itself runs
+                      on the first inventory poll or repository event after that. Defaults to
+                      1h; at most 168h.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: maxFailedAttemptBackoff must be positive and at most
+                        168h
+                      rule: duration(self) > duration('0s') && duration(self) <= duration('168h')
+                  maxFailedAttempts:
+                    description: |-
+                      MaxFailedAttempts bounds how many review attempts in a row may fail on
+                      one pull request head. A failed attempt is a review Task that failed,
+                      was cancelled, or produced no usable result. After this many, Orka
+                      records needs_human with reason review_failed_repeatedly, reports it in
+                      the readiness status, and stops starting reviews of that head
+                      automatically. A new head, an explicit review command, or a fresh
+                      admitted review request starts the count again. Defaults to 3; at
+                      most 20.
+                    format: int32
+                    maximum: 20
+                    minimum: 1
+                    type: integer
                   maxRounds:
                     description: |-
                       MaxRounds bounds how many pull request heads in a row may be reviewed
@@ -562,6 +734,48 @@ spec:
                         - update
                         type: string
                     type: object
+                  requesters:
+                    description: |-
+                      Requesters limits who may request a pull request review by applying a
+                      spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
+                      label. When set, a labelled pull request is reviewed only while the
+                      account that last applied one of its present labels is admitted by
+                      CodeOwners or Teams, and that account applying the label again reviews
+                      the current head once more. Orka reads labellers from the GitHub issue
+                      events API and checks them on every run, so a webhook sender is never
+                      trusted. Lookups that fail or are refused admit nobody and are reported
+                      in the ReviewRequestersReady condition. It requires
+                      spec.targets.pullRequests.includeLabels, because without review labels
+                      every pull request is reviewed. Unset keeps label-only review selection.
+                    properties:
+                      codeOwners:
+                        description: |-
+                          CodeOwners admits code owners from the CODEOWNERS file on the pull
+                          request's base branch (.github/CODEOWNERS, CODEOWNERS, then
+                          docs/CODEOWNERS). Repository admits an account named as an owner on any
+                          rule, or an active member of a team named as an owner on any rule, when
+                          that account has write, maintain or admin permission on the repository.
+                          Email owners are ignored. Reading the file requires Contents read
+                          permission, and team owners require organization Members read permission.
+                        enum:
+                        - Repository
+                        type: string
+                      teams:
+                        description: |-
+                          Teams admits active members of these GitHub teams, written as
+                          org/team-slug. Membership checks require organization Members read
+                          permission, and the team must be visible to the monitor credential.
+                        items:
+                          pattern: ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
+                    type: object
+                    x-kubernetes-validations:
+                    - message: requesters must set codeOwners or at least one team
+                      rule: has(self.codeOwners) || (has(self.teams) && size(self.teams)
+                        > 0)
                   requireGreenCI:
                     description: RequireGreenCI requires acceptable CI before background
                       review selection.
@@ -577,14 +791,21 @@ spec:
                       push reviews every new head: after a pull request's first review, a head
                       that builds on the last reviewed head gets a follow-up review of the new
                       changes and the open findings, and any other head a full review. open
-                      reviews each pull request once and later heads only on a review command;
-                      pull requests that automatic repair may fix are still reviewed on every
-                      push. Defaults to push.
+                      reviews each pull request once and later heads only on a review command
+                      or, with Requesters set, when an admitted account applies a review label
+                      again; pull requests that automatic repair may fix are still reviewed on
+                      every push. Defaults to push.
                     enum:
                     - open
                     - push
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: maxFailedAttemptBackoff (default 1h) must not be less than
+                    failedAttemptBackoff (default 1m)
+                  rule: '(has(self.maxFailedAttemptBackoff) ? duration(self.maxFailedAttemptBackoff)
+                    : duration(''1h'')) >= (has(self.failedAttemptBackoff) ? duration(self.failedAttemptBackoff)
+                    : duration(''1m''))'
               schedule:
                 description: Schedule is the cron expression for background monitor
                   runs.
@@ -681,6 +902,74 @@ spec:
                   github:
                     description: GitHub configures GitHub webhook triggers.
                     properties:
+                      comments:
+                        description: |-
+                          Comments maps issue comments that start with a fixed command grammar to
+                          durable RepositoryMonitor commands.
+                        properties:
+                          commands:
+                            description: |-
+                              Commands maps command words to intents. When empty, each supported
+                              intent is available under its own name; ask is available only when
+                              spec.agents.researcher is set.
+                            items:
+                              description: RepositoryMonitorGitHubCommentCommand maps
+                                one comment command word to an intent.
+                              properties:
+                                intent:
+                                  description: |-
+                                    Intent is the intent the command starts: an issue workflow intent, or
+                                    ask, which answers the comment with a reply on the issue or pull
+                                    request from a read-only Task run by spec.agents.researcher.
+                                  enum:
+                                  - ask
+                                  - triage
+                                  - research
+                                  - plan
+                                  - implement
+                                  - decompose
+                                  - stop
+                                  - resume
+                                  type: string
+                                name:
+                                  description: |-
+                                    Name is the command word that follows the prefix. It is matched
+                                    case-insensitively.
+                                  pattern: ^[a-z][a-z0-9-]{0,31}$
+                                  type: string
+                              required:
+                              - intent
+                              - name
+                              type: object
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          enabled:
+                            description: Enabled enables durable command intake for
+                              issue comments.
+                            type: boolean
+                          prefix:
+                            description: |-
+                              Prefix is the first word of a command comment, for example /orka or
+                              @my-bot. It is matched case-insensitively. Required when enabled.
+                            maxLength: 64
+                            pattern: ^[^\s]+$
+                            type: string
+                          requireActorPermission:
+                            default: maintain
+                            description: |-
+                              RequireActorPermission is the minimum GitHub repository permission the
+                              comment author needs for every comment command, including read-only
+                              ones. Supported values are write, maintain, and admin. Defaults to
+                              maintain. spec.policy.allowedRepositoryPermissions also applies.
+                            enum:
+                            - write
+                            - maintain
+                            - admin
+                            type: string
+                        type: object
                       labels:
                         description: Labels maps GitHub labels to durable RepositoryMonitor
                           commands.
@@ -755,14 +1044,45 @@ spec:
                       Requires Image. When empty, repairs are not gated.
                     maxLength: 8192
                     type: string
+                  unavailableExitCodes:
+                    description: |-
+                      UnavailableExitCodes lists exit codes that the validation image uses for
+                      environment failures, such as setup problems, stale caches or missing
+                      tools. A validation command that exits with one of these codes, or whose
+                      container is OOMKilled, ends as environment_failed and does not count
+                      against the change. Codes 0-2 are reserved for ordinary tool failures, 125
+                      is reserved for the validation wrapper, and 128 and above encode signals,
+                      so none of them may be listed.
+                    items:
+                      format: int32
+                      maximum: 127
+                      minimum: 3
+                      type: integer
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: set
                 type: object
                 x-kubernetes-validations:
                 - message: repairCommand requires image
                   rule: '!has(self.repairCommand) || size(self.repairCommand) == 0
                     || (has(self.image) && size(self.image) > 0)'
+                - message: unavailableExitCodes requires image
+                  rule: '!has(self.unavailableExitCodes) || size(self.unavailableExitCodes)
+                    == 0 || (has(self.image) && size(self.image) > 0)'
+                - message: unavailableExitCodes cannot include 125, which the validation
+                    wrapper reports as exit 1
+                  rule: '!has(self.unavailableExitCodes) || !self.unavailableExitCodes.exists(c,
+                    c == 125)'
             required:
             - repoURL
             type: object
+            x-kubernetes-validations:
+            - message: spec.review.requesters needs spec.targets.pullRequests.includeLabels;
+                without review labels every pull request is reviewed and no request
+                can be gated
+              rule: '!has(self.review) || !has(self.review.requesters) || (has(self.targets)
+                && has(self.targets.pullRequests) && has(self.targets.pullRequests.includeLabels)
+                && size(self.targets.pullRequests.includeLabels) > 0)'
           status:
             description: RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
             properties:

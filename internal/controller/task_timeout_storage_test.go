@@ -18,11 +18,8 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-// A Task whose Job succeeded before the Task timeout, but whose completion was
-// deferred past it, for example while the store was not accepting writes,
-// completes as the Job's success. A Job that succeeded after the deadline, or
-// whose completion time is unknown, still times out.
 func TestHandleRunningCompletesAJobThatSucceededBeforeTheTimeout(t *testing.T) {
+	t.Parallel()
 	timeout := metav1.Duration{Duration: 10 * time.Second}
 	started := metav1.NewTime(time.Now().Add(-time.Minute))
 	beforeDeadline := metav1.NewTime(started.Add(5 * time.Second))
@@ -74,8 +71,6 @@ func TestHandleRunningCompletesAJobThatSucceededBeforeTheTimeout(t *testing.T) {
 
 			_, err := r.handleRunning(ctx, task.DeepCopy())
 			if tc.lookupErr != nil {
-				// Later calls would succeed, so the first lookup failure must
-				// not let timeout finalization overwrite an actual success.
 				require.ErrorIs(t, err, tc.lookupErr)
 			}
 			current := &corev1alpha1.Task{}
@@ -97,6 +92,7 @@ func TestHandleRunningCompletesAJobThatSucceededBeforeTheTimeout(t *testing.T) {
 }
 
 func TestOverdueAutonomousTaskDefersOnAgentLookupFailure(t *testing.T) {
+	t.Parallel()
 	started := metav1.NewTime(time.Now().Add(-time.Minute))
 	completed := metav1.NewTime(started.Add(5 * time.Second))
 	task := &corev1alpha1.Task{
@@ -146,6 +142,7 @@ func TestOverdueAutonomousTaskDefersOnAgentLookupFailure(t *testing.T) {
 }
 
 func TestOverdueTaskWithDeletedAgentRecordsJobOutcome(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"failed", "missing", "running", "completed in time", "completed late", "completion unknown", "replacement"} {
 		t.Run(state, func(t *testing.T) {
 			started := metav1.NewTime(time.Now().Add(-time.Minute))

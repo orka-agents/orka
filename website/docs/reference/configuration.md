@@ -47,7 +47,12 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.logLevel` | `info` | Log level (debug/info/warn/error) |
 | `controller.dashboard.enabled` | `false` | Serve the [web dashboard](../guides/ui.md) on the API port. |
 | `controller.connectors.enabled` / `controller.connectors.callbackBaseUrl` | `false` / `""` | Enable per-person [connectors](../guides/connectors.md), and the public https origin the OAuth provider redirects back to. |
+| `controller.githubSignIn.enabled` / `.allowedOrgs` / `.allowedTeams` / `.createHosts` | `false` / `[]` / `[]` / `true` | Sign people in with GitHub (`orka login`) through the agent-host GitHub App. Only active members of the allowed orgs or teams sign in, and each sign-in links their account and, with `createHosts`, starts their agent host. Needs `controller.agentHosts.github`. |
 | `controller.agentHosts.enabled` / `.namespace` / `.agentImage` | `false` / `orka-agent-hosts` / `""` | Run [agent hosts](../operations/agent-hosts.md) in a chart-created namespace with the restricted Pod Security profile. An empty `agentImage` uses the controller image, which then must set `controller.image.digest`. |
+| `controller.ahp.enabled` | `false` | Serve the [Agent Host Protocol](../operations/agent-host-protocol.md) at `/ahp` for desktop AHP clients. Requires `controller.oidc.issuer`, `.audience` and `.allowedSubjects`. Expose it through a TLS-terminating Ingress or Gateway; see [Expose /ahp over TLS](../operations/agent-host-protocol.md#expose-ahp-over-tls). |
+| `controller.ahp.tokenMaxTTL` / `.turnTimeout` | `2160h` / `2h` | Longest AHP connection token lifetime (tokens default to `720h`, or to this maximum when it is lower), and the timeout of each AHP turn's Task. |
+| `controller.ahp.gitCredentialSecret` / `.workspaceClass` | `""` / `""` | Secret in each AHP user's namespace whose `token` key clones and publishes their github.com repositories, and the ExecutionWorkspaceClass for session-scoped workspaces. |
+| `controller.ahp.workspaceImage` / `.workspaceNamespace` | `""` / `orka-ahp-workspaces` | Digest-pinned image with `sh`, `git` and the common tools Orka's scripts run there (`cat`, `dirname`, `find`, `grep`, `head`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `rm`, `sed`, `sleep`, `stat`) that turns on AHP workspaces and terminals. When set, the chart creates the namespace with the restricted Pod Security profile, the controller's Role in it, and a NetworkPolicy allowing only DNS and TCP 443 egress. The namespace must differ from the release, watch and ACP runtime namespaces, and is deleted with the release. |
 | `github.webhook.secretName` / `github.webhook.secretKey` | `""` / `secret` | Secret holding the shared secret for signed GitHub webhooks at `/webhooks/github`, used by [label triggers and pull request events](../guides/issue-to-pr-automation.md#start-from-a-github-label). |
 | `controller.acpRuntime.namespace` | `orka-runtimes` | Namespace for controller-owned RuntimePool workloads. |
 | `controller.acpRuntime.providerProxyNamespace` | `""` | Compatibility guard for the chart-managed provider proxy. Leave empty or set exactly to the Helm release namespace; any other nonempty value is rejected when the proxy is enabled. |
@@ -98,6 +103,7 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `service.type` | `ClusterIP` | Service type |
 | `storage.bindings.state` / `storage.bindings.artifacts` | `sqlite` / `sqlite` | Backend for each storage contract: `sqlite` or a name in `storage.adapters`. See [Storage bindings](#storage-bindings). |
 | `storage.adapters` | `{}` | Storage adapters in the release namespace, keyed by name. |
+| `storage.experimental.allowPartialWire` | `false` | Experimental: serve storage from an adapter whose wire does not carry every contract family yet. See [Connecting to a storage adapter](#connecting-to-a-storage-adapter). |
 | `client.create` | `true` | Create client ServiceAccount for API access |
 | `client.name` | `orka-client` | Client ServiceAccount name |
 | `client.namespace` | Helm release namespace | Client ServiceAccount namespace; must match `controller.watchNamespace`. |
@@ -320,25 +326,115 @@ storage:
     artifacts: postgres
   adapters:
     postgres:
-      serviceRef: {name: orka-storage-postgres, port: 8443}   # or url: https://...
+      serviceRef: {name: storage-adapter, port: 8443}
       tls:
-        serverName: orka-storage-postgres.orka-system.svc     # optional
-        caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional; system roots otherwise
+        serverName: storage-adapter.orka-system.svc     # optional
+        caSecretRef: {name: storage-adapter-ca, key: ca.crt}   # optional; system roots otherwise
       clientAuth:
-        bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+        serviceAccountToken: {}   # optional: audience, expirationSeconds
 ```
 
 Each adapter sets exactly one of `serviceRef` and an `https://` `url`, and
 must be bound to at least one contract. Services and Secrets are in the
-release namespace. The controller reads the Secrets directly at startup; they
-are not mounted. A bearer token needs at least 32 visible ASCII characters.
+release namespace.
 
-:::caution[SQLite only in this release]
-The controller cannot reach a storage adapter yet. With a contract bound to an
-adapter it reports `AdapterTransportUnavailable` and does not start, and it
-never falls back to SQLite. Keep both bindings on `sqlite`. The store volume is
-required either way.
-:::
+Each adapter also sets exactly one `clientAuth` mode:
+
+- `serviceAccountToken` is recommended for an adapter in the cluster
+  (`serviceRef`). The controller presents a short-lived token for its own
+  ServiceAccount, which the adapter verifies with a TokenReview, so there is
+  no static credential to store or rotate. The chart projects the token into
+  the controller Pod at `/var/run/secrets/orka.ai/storage/<adapter>/token`,
+  and the kubelet replaces it before it expires. `audience` defaults to
+  `orka.ai/storage/<adapter>`; set another only if the adapter expects it,
+  never one the Kubernetes API server accepts, and give each adapter its own.
+  `expirationSeconds` defaults to `3600` and must be between `600` and
+  `4294967296`. A `url` adapter cannot use this mode, because the token must
+  not leave the cluster.
+- `bearerTokenSecretRef` names a static token of at least 32 visible ASCII
+  characters. Use it for a `url` adapter outside the cluster. With
+  `serviceRef` it still works but is deprecated in favour of
+  `serviceAccountToken`. The controller reads the Secret directly at startup;
+  it is not mounted. For example, with both contracts bound to `blobs`:
+
+```yaml
+storage:
+  adapters:
+    blobs:
+      url: https://blobs.example.com:8443
+      clientAuth:
+        bearerTokenSecretRef: {name: blobs-client, key: token}
+```
+
+One backend serves both contracts: bind both to `sqlite`, or both to the same
+adapter. Contracts bound to different backends, including `sqlite` for one and
+an adapter for the other, stop startup with `SplitBindingUnsupported`. The
+controller never falls back to SQLite, and the store volume stays required
+either way.
+
+#### Connecting to a storage adapter
+
+At startup the controller opens two connections to the adapter, one for
+ordinary calls and one for artifact and result bytes. Both use TLS 1.3 and
+verify the adapter's certificate against `tls.caSecretRef` (or the system
+roots) and `tls.serverName`, which defaults to `<service>.<namespace>.svc` for
+a `serviceRef` and to the host for a `url`. Every call presents the adapter's
+credential: the ServiceAccount token, read from its projected file on every
+call so a rotated token takes effect at once, or the bearer token. The
+controller sends a ServiceAccount token only to the in-cluster Service name. A
+`url` endpoint must not have a path: the wire is gRPC.
+
+The controller then asks the adapter to describe itself and checks the answer
+before any controller, API handler or worker uses storage. Each failure stops
+startup with a stable reason, and Kubernetes restarts the Pod:
+
+| Reason | Condition |
+| --- | --- |
+| `AdapterUnavailable` | The adapter did not answer within `--storage-adapter-connect-timeout` (default `2m`). The controller retries with backoff until then. An unreadable token counts here and is named in the message. |
+| `AdapterTLSFailed` | The adapter's certificate does not verify for the server name and CA, or the TLS handshake is refused. Not retried. |
+| `AdapterAuthRefused` | The adapter rejected the controller's credentials. Not retried. |
+| `AdapterIncompatible` | The adapter implements another contract version, an older contract revision, or an older protocol revision than this controller, reports its dataset as incompatible, or declares no contract families because it was built with an older storage library. |
+| `AdapterContractMissing` | The adapter does not serve a contract bound to it. |
+| `AdapterWireIncomplete` | The adapter does not implement a contract family every controller needs, or the storage wire does not carry every contract family. See below. |
+
+Next, the controller loads the snapshot key. A new key is minted into the
+chart-created Secret only for a dataset the adapter created empty that is
+ready, has not finished its first start and holds no record. Any other dataset
+without a key in the Secret stops startup, because its sealed records need the
+key that sealed them. The controller authenticates retained sealed records with
+the key and records that the dataset finished its first start.
+
+The first controller epoch advance records the installation on the dataset,
+and the adapter refuses any other installation's controller from then on, so
+two Orka installations cannot share one dataset. While the controller runs,
+`orka_storage_adapter_up{contract,backend}` is `1` while the adapter answers
+health checks. An adapter that becomes unavailable makes storage calls fail as
+unavailable: API requests answer `503` with `Retry-After`, and controllers
+retry. A different dataset behind the same adapter, or one that lost writes,
+holds the installation for recovery as with SQLite.
+
+#### Partial wire (experimental)
+
+The `orka.storage.v1` wire does not carry every contract family yet, so
+without `storage.experimental.allowPartialWire` (`--storage-allow-partial-wire`)
+the controller refuses every adapter with `AdapterWireIncomplete`, naming the
+missing families. With it, the controller logs a warning and starts:
+
+- A call to a missing family fails as incompatible and is not retried. The API
+  answers `501` naming the family.
+- Startup still refuses `--enable-ahp-api`, `--github-sign-in-enabled`,
+  `--connectors-enabled` and `--gateway-enabled` (on by default) when their
+  families are missing, naming the flag.
+- Snapshot key activation skips sealed families the wire does not carry; it
+  verifies them once they are on the wire.
+- The adapter declares the families it implements, and those it doesn't count
+  as missing. It must implement every family the wire carries except the
+  gateway's delivery and cleanup families, which only `--gateway-enabled`
+  needs; otherwise startup refuses it with `AdapterWireIncomplete`, naming the
+  families. An adapter that declares no families was built with an older
+  storage library, and startup refuses it with `AdapterIncompatible`.
+
+Use it only to develop against an adapter, never in production.
 
 ### Helm CRD lifecycle
 
@@ -410,15 +506,29 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--dashboard-enabled` | `false` | Serve the embedded web dashboard on the API port. Without it, paths outside the APIs answer with a JSON 404, `orka dashboard` stops with an error, and the connector consent callback lands on a plain page that shows the `orka connection complete` command. Helm: `controller.dashboard.enabled`. Env: `ORKA_DASHBOARD_ENABLED` |
 | `--agent-use-authorization-enabled` | `false` | Require the `use` verb on an Agent before API callers create a Task, or create or edit a RepositoryScan or RepositoryMonitor, that names it. Pair it with the policies in `config/agent-use-policy` so direct Kubernetes writes are checked too; the Helm value installs both. Identity-bound Agents rely on those policies and the controller does not detect them, so set the flag outside Helm only once they are installed. See [API authorization](api-authorization.md). Helm: `controller.agentUseAuthorization.enabled`. Env: `ORKA_AGENT_USE_AUTHORIZATION_ENABLED` |
 | `--provider-use-authorization-enabled` | `false` | Require the `use` verb on a Provider before API callers create a Task whose `spec.ai.providerRef` names it, create or edit an Agent so that its `providerRef` or model fallbacks name it, or send a chat request that resolves to it. Pair it with the policies in `config/provider-use-policy` so direct Kubernetes writes of Tasks and Agents are checked too; the Helm value installs both. See [API authorization](api-authorization.md). Helm: `controller.providerUseAuthorization.enabled`. Env: `ORKA_PROVIDER_USE_AUTHORIZATION_ENABLED` |
+| `--container-task-secret-use-authorization-enabled` | `false` | Deliver the Secrets a container Task names in `spec.secretRef` or `spec.env[].valueFrom.secretKeyRef` only when the identity that wrote the Task holds the `use` verb on each Secret, without `ORKA_AGENT_DIRECT_SECRET_MOUNTS`, which it cannot be combined with. Requires the policy in `config/container-task-secret-use-policy`, which the controller confirms is bound before it delivers anything; the Helm value installs both. See [Container tasks](../guides/container-tasks.md#secrets). Helm: `controller.containerTaskSecretUse.enabled`. Env: `ORKA_CONTAINER_TASK_SECRET_USE_AUTHORIZATION_ENABLED` |
+| `--container-task-secret-use-policy-name` | `container-task-secret-use.orka.ai` | Name of the container Task Secret use ValidatingAdmissionPolicy and its binding. Env: `ORKA_CONTAINER_TASK_SECRET_USE_POLICY_NAME` |
 | `--agent-identity-entra-tenant-id` | empty | Entra tenant of the agent identity blueprint. Set together with `--agent-identity-entra-blueprint-client-id` to accept `Agent.spec.identity.entra`; both must be GUIDs. The controller then also requires Task provenance admission (`--task-provenance-admission-enabled` or `--task-provenance-admission-external`), which Helm always enables. Helm: `controller.agentIdentity.entra.tenantID`. Env: `ORKA_AGENT_IDENTITY_ENTRA_TENANT_ID` |
 | `--agent-identity-entra-blueprint-client-id` | empty | Client ID of the Entra agent identity blueprint that every bound identity belongs to. Helm: `controller.agentIdentity.entra.blueprintClientID`. Env: `ORKA_AGENT_IDENTITY_ENTRA_BLUEPRINT_CLIENT_ID` |
 | `--agent-identity-entra-authority` | `https://login.microsoftonline.com` | Entra authority for agent identity tokens, for example a sovereign cloud's login URL. Must be https, without credentials, query, or fragment. A non-default authority is part of the issuer instance Task bindings freeze, so changing it fails bound Tasks' identity-backed calls closed. Helm: `controller.agentIdentity.entra.authority`. Env: `ORKA_AGENT_IDENTITY_ENTRA_AUTHORITY` |
 | `--agent-identity-token-file` | `/var/run/secrets/orka.ai/agent-identity/token` | Projected ServiceAccount token, audienced to `api://AzureADTokenExchange`, that the controller presents as the blueprint's federated credential. The chart mounts it when `controller.agentIdentity.entra.tenantID` is set, and then also installs a ValidatingAdmissionPolicy for the controller's namespace: only the ReplicaSet controller may create Pods running as the controller ServiceAccount, and only for the controller Deployment's ReplicaSets, and nobody may change their spec or add ephemeral containers, only the Deployment controller may create such ReplicaSets or change their Pod templates, and only under the controller Deployment's name, so no other ReplicaSet running as it can create Pods even when scaled up, only the controller Deployment may name it, only the kubelet may request tokens for it, no Job, CronJob, StatefulSet, DaemonSet, or ReplicationController may run as it, no `kubernetes.io/service-account-token` Secret may be created for it or, if one already exists, changed by anyone but the token controller, and nobody may run a command (`kubectl exec`) in the controller Deployment's Pods. Delete any such Secret, and any Pod already running as the controller ServiceAccount that the controller Deployment did not create, before you enable agent identities, and enforce at least the `baseline` Pod Security profile on the namespace so no privileged or `hostPath` Pod can read the token from its node, and delete any running Pod that breaks it first, since admission evicts none (see [Security](../concepts/security.md)). Env: `ORKA_AGENT_IDENTITY_TOKEN_FILE` |
 | `--agent-identity-max-delegation-age` | `24h` | Longest `maxDelegationAge` any `agentIdentity` policy in `Delegated` mode may use; longer values are capped. Env: `ORKA_AGENT_IDENTITY_MAX_DELEGATION_AGE` |
+| `--provider-identities` | empty | JSON `{"tokenAudience": ..., "identities": [...]}` naming the Entra workload identities that keyless Providers use (`Provider.spec.auth.entra.identity`). Each identity has a `name`, `tenantID` and `clientID` (GUIDs), an optional `cloud` (`AzurePublic`, `AzureUSGovernment` or `AzureChina`) with optional `authority`, `exchangeAudience` and `scope` overrides, and `allowedEndpoints`, the exact `https` origins its tokens may reach. The public-cloud scope defaults to `https://ai.azure.com/.default`; other clouds need `scope`, and Azure China also `exchangeAudience`. Each identity's exchange audience must equal `tokenAudience` (default `api://AzureADTokenExchange`). Unknown fields are refused. Helm: `controller.providerIdentities`, which also mounts the token below and installs the controller ServiceAccount protection policy described for `--agent-identity-token-file`. Env: `ORKA_PROVIDER_IDENTITIES` |
+| `--provider-identity-token-file` | `/var/run/secrets/orka.ai/provider-identity/token` | Projected ServiceAccount token, audienced to the Provider identities' `tokenAudience`, that the controller presents as their federated credential. Env: `ORKA_PROVIDER_IDENTITY_TOKEN_FILE` |
 | `--gateway-enabled` | `true` | Enable generic gateway reconciliation and ingress |
 | `--mcp-server-enabled` | `false` | Serve the control-plane MCP endpoint at `/mcp` on the API port so IDE agents can delegate Tasks. Every tool runs with the caller's own REST API permissions. See [MCP server](../guides/mcp-server.md). Env: `ORKA_MCP_SERVER_ENABLED` |
 | `--mcp-max-concurrent` | `16` | Max concurrent MCP requests per API replica. Waiting tools (`wait_for_task`, `tasks/result`) release their slot and use a separate pool of half as many wait slots (at least one); excess waits are refused. Excess requests receive HTTP 429 |
+| `--mcp-resource-url` | `ORKA_MCP_RESOURCE_URL` env or `""` | External URL of the MCP endpoint, such as `https://orka.example.com/mcp`. With `--mcp-server-enabled` and OIDC, serves OAuth protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` naming `--oidc-issuer`, so MCP clients can sign in there. Must use https (http only for localhost) and the path `/mcp`; startup fails otherwise, or without the endpoint and OIDC. See [Sign in with OAuth](../guides/mcp-server.md#sign-in-with-oauth) |
 | `--connectors-enabled` | `false` | Enable per-user connector reconciliation (`ConnectorProvider` and `Connection`). Requires Task provenance admission (`--task-provenance-admission-enabled` or `--task-provenance-admission-external`); the controller refuses to start otherwise, because connector use trusts `spec.requestedBy` only when the API server provably stamped it. Env: `ORKA_CONNECTORS_ENABLED` |
+| `--enable-ahp-api` | `false` | Serve the [Agent Host Protocol](api-reference.md#agent-host-protocol) at `/ahp` and the `/api/v1/ahp-tokens` routes, offering Orka's built-in runtimes as AHP agents. Requires Task provenance admission (`--task-provenance-admission-enabled` or `--task-provenance-admission-external`). Helm: `controller.ahp.enabled`. Env: `ORKA_ENABLE_AHP_API` |
+| `--ahp-token-max-ttl` | `2160h` | Longest lifetime an AHP connection token may be minted with. The default lifetime is `720h`, or this maximum when it is lower. Helm: `controller.ahp.tokenMaxTTL` |
+| `--ahp-git-credential-secret` | `""` | Secret in each AHP user's namespace whose `token` key clones and publishes their github.com repositories; it is never sent to another host. Without it, AHP sessions clone public repositories read-only. Helm: `controller.ahp.gitCredentialSecret`. Env: `ORKA_AHP_GIT_CREDENTIAL_SECRET` |
+| `--ahp-workspace-class` | `""` | ExecutionWorkspaceClass for session-scoped AHP workspaces, so a session's files stay warm between turns. Empty publishes each write turn to the session branch and starts the next turn from it. Helm: `controller.ahp.workspaceClass`. Env: `ORKA_AHP_WORKSPACE_CLASS` |
+| `--ahp-turn-timeout` | `2h` | Timeout of each AHP turn's Task. Helm: `controller.ahp.turnTimeout` |
+| `--ahp-workspace-namespace` | `orka-ahp-workspaces` | Namespace for AHP users' workspace Pods: git checkouts of their projects and sessions, and their terminals. Helm: `controller.ahp.workspaceNamespace`. Env: `ORKA_AHP_WORKSPACE_NAMESPACE` |
+| `--ahp-workspace-image` | `""` | Digest-pinned image with `sh`, `git` and the common tools Orka's scripts run there (`cat`, `dirname`, `find`, `grep`, `head`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `rm`, `sed`, `sleep`, `stat`) for AHP workspaces. Empty disables workspaces and terminals. Helm: `controller.ahp.workspaceImage`. Env: `ORKA_AHP_WORKSPACE_IMAGE` |
+| `--ahp-workspace-idle-timeout` | `4h` | Remove an AHP workspace this long after its last use, while no shell or turn runs and nothing in it is unpushed. `0` keeps workspaces until their user's last session and shell end. Helm: `controller.ahp.workspaceIdleTimeout` |
+| `--ahp-workspace-connector-provider` | `""` | ConnectorProvider, in each user's namespace, whose github.com links give that user's AHP workspace read access to their private repositories. Requires `--connectors-enabled`. Helm: `controller.ahp.workspaceConnectorProvider`. Env: `ORKA_AHP_WORKSPACE_CONNECTOR_PROVIDER` |
 | `--connectors-allow-private-endpoints` | empty | **Local fixtures only.** Accept private, loopback, and cluster-local connector provider endpoints and, for Tools behind a connection-mode or `agentIdentity` outbound access policy, private tool endpoints (HTTPS is still required), and let linked-account and Agent identity requests reach them over the same hardened transport (no proxy, verified TLS). A person's or an Agent's token would be sent to such an address, so the flag takes only the literal `i-understand-tokens-may-leave-the-cluster`, and the controller refuses to start with it unless `--connector-callback-base-url` is a plain-http `localhost` origin, which no production deployment has. The Live Connectors E2E uses it for its in-cluster fake provider, and the Agent identity E2E for its in-cluster fake Entra resource. Env: `ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS` |
 | `--connector-callback-base-url` | `ORKA_CONNECTOR_CALLBACK_BASE_URL` env or `""` | Required with `--connectors-enabled`. Absolute https origin (scheme and host only, no path) the OAuth provider redirects back to; the provider must register exactly this origin plus `/api/v1/connections/callback`. Plain http is accepted only for `localhost`. Helm: `controller.connectors.callbackBaseUrl`. Sealed linked-account credentials live in the controller store, which the chart already requires to be persistent in every mode. |
 | `--gateway-pending-per-session` | `100` | Maximum pending gateway events per Session |
@@ -436,8 +546,10 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--watch-namespace` | required | One non-empty watched namespace. Its `orka.ai/controller-mode` label must match; the controller adds it when absent. |
 | `--claim-namespace-mode` | `true` | Label an unlabeled watched namespace with the controller's mode on first start. Set `false` to require an operator-applied label. |
 | `--enforce-namespace-isolation` | `false` | Restrict users to their ServiceAccount's namespace |
-| `--max-tasks-per-namespace` | `0` | Max active tasks per namespace (0 = unlimited) |
+| `--max-tasks-per-namespace` | `0` | Max admitted tasks per namespace (0 = unlimited, at most 4096). A Pending task waiting for a slot does not count. |
+| `--acp-permission-timeout` | `ORKA_ACP_PERMISSION_TIMEOUT` env or `0` | How long built-in runtimes wait for the answer to a permission request, between `1m` and `1h`. Bounds how long a Task's requester has to decide a [held permission request](../guides/human-approval-v2.md#permission-requests-from-built-in-runtimes). `0` keeps the runtime default of 5m |
 | `--acp-workspace-dispatch-enabled` | `ORKA_ACP_WORKSPACE_DISPATCH_ENABLED` env or `false` | Admit workspace-provider-backed ACP RuntimeSession dispatch; when false, workspace-backed agent Tasks fail closed |
+| `--acp-workspace-default-suspend-after-detach` | `0` | Warm-detach window frozen into each new session-reused Substrate workspace whose profile sets none; `0` (the default) disables the controller default, while class annotations still apply (ADR 0057) |
 | `--acp-workspace-allow-provider-token-in-sandbox` | `ORKA_ACP_WORKSPACE_ALLOW_PROVIDER_TOKEN_IN_SANDBOX` env or `false` | Deliver the provider-proxy token into gateway-enforced native workspaces whose provider cannot inject it at the egress gateway; when false they fail admission |
 | `--operator-workspace-access-enabled` | `false` | Serve `orka task exec` / `orka task cp`. Each call also needs the class `acp.workspace.orka.ai/operator-access` opt-in and the `tasks/exec` or `tasks/files` permission; write-capable access taints the session. Requires Task provenance admission. See [Operator workspace access](../guides/operator-workspace-access.md) |
 | `--substrate-mcp-tools-enabled` | `ORKA_SUBSTRATE_MCP_TOOLS_ENABLED` env or `false` | Enable native MCP Tool actors and actor pools; does not allocate ACP workspaces. |
@@ -454,6 +566,7 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--oidc-jwks-url` | `ORKA_OIDC_JWKS_URL` env or `""` | Optional JWKS URL. When empty, Orka discovers it from the issuer metadata |
 | `--oidc-allowed-subjects` | `ORKA_OIDC_ALLOWED_SUBJECTS` env or `""` | Comma-separated OIDC subject allowlist patterns. Empty allows no OIDC caller; a verified caller is answered `403` with its subject, so the first subjects can be found before any are listed |
 | `--oidc-namespace` | `ORKA_OIDC_NAMESPACE` env or `default` | Namespace assigned to authorized OIDC callers for namespace isolation |
+| `--oidc-scopes` | `ORKA_OIDC_SCOPES` env or `""` | Space- or comma-separated OAuth scopes clients request when they sign in. When set, `GET /api/v1/auth/config` advertises it and `orka auth login` requests it; MCP clients get it from the protected-resource metadata, which otherwise lists `openid profile email offline_access` |
 | `--context-token-profile` | `ORKA_CONTEXT_TOKEN_PROFILE` env or `""` | Context-token profile for external API requests. Currently supports `transaction-token` |
 | `--context-token-issuer` | `ORKA_CONTEXT_TOKEN_ISSUER` env or `""` | Context-token issuer URL. Requires `--context-token-profile` and `--context-token-audience` when set |
 | `--context-token-audience` | `ORKA_CONTEXT_TOKEN_AUDIENCE` env or `""` | Expected context-token audience. Requires `--context-token-profile` and `--context-token-issuer` when set |
@@ -502,6 +615,8 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--task-provenance-admission-trusted-users` | `ORKA_TASK_PROVENANCE_ADMISSION_TRUSTED_USERS` env or controller ServiceAccount usernames | Comma-separated Kubernetes usernames trusted to set Orka-managed Task provenance fields |
 | `--task-provenance-admission-trusted-service-accounts` | `ORKA_TASK_PROVENANCE_ADMISSION_TRUSTED_SERVICE_ACCOUNTS` env or configured AI/vendor worker ServiceAccounts | Comma-separated ServiceAccount names trusted in the target Task namespace to set Orka-managed Task provenance fields for child Task creation. Explicit values override the worker ServiceAccount defaults. |
 | `--task-webhook-delivery-workers` | `8` | Task webhook attempts the controller sends at once (1-256). Delivery runs outside Task reconciliation, so slow receivers only delay other webhook notices, never Task processing, and only once this many attempts are in flight. See [Task webhooks](../guides/task-webhooks.md#retries-and-status). |
+| `--task-max-concurrent-reconciles` | `4` | Different Tasks the Task controller reconciles at once (1-64). A Task is never reconciled concurrently with itself, and every fence, epoch, and optimistic-lock check still applies. `--max-tasks-per-namespace` and coordination `maxConcurrentChildren` grant slots through a resourceVersion-checked ledger and count only admitted Tasks, so they stay exact, and waiting Tasks never block each other, at any value. Set `1` to reconcile Tasks one at a time. |
+| `--runtime-pool-max-concurrent-reconciles` | `4` | Different RuntimePools the RuntimePool controller reconciles at once (1-64). A pool is never reconciled concurrently with itself, and every object a pool reconcile writes is named for, or linked one-to-one with, that pool, so concurrent cold starts publish their workloads without queueing behind each other. |
 | `--ai-worker-image` | `ghcr.io/orka-agents/orka/ai-worker:latest` | Native AI worker container image |
 | `--acp-runtime-namespace` / `ORKA_ACP_RUNTIME_NAMESPACE` | `orka-runtimes` | Namespace for managed runtime Deployments, Services, Secrets, and policies. |
 | `--acp-runtime-pool-max-running-prompts` | `4` | Concurrent prompts in each new built-in runtime RuntimePool; cannot exceed `--acp-runtime-pool-max-resident-sessions`. |
@@ -519,7 +634,10 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--session-loader-image` | Digest-pinned BusyBox 1.37 multi-platform index | Session transcript fetcher image. Requires a SHA256 digest and BusyBox-compatible `sh`, `cat`, `wget`, `rm`, `mv`, and `sleep`; tag-only references fail startup. Helm: `workers.sessionLoader.image.repository` and `.digest`. No registry resolution is performed. |
 | `--store-backend` | `sqlite` | Payload/read-model backend when `--storage-config` is not set. Only `sqlite` is accepted, and it cannot be combined with `--storage-config`. ACP control authority remains Kubernetes CRDs and Leases. |
 | `--store-path` | `/data/orka.db` | Path to the SQLite transcript/outbox/artifact database file, used by every storage contract bound to `sqlite`. |
+| `--store-sqlite-synchronous` | `normal` | SQLite synchronous mode. `normal` syncs the write-ahead log at checkpoints, so the latest commits can be lost if the node or its disk fails (durability class `local-buffered`); `full` syncs every commit (`local-fsync`). The chart sets it from `store.sqliteSynchronous`. |
 | `--storage-config` | `""` | Storage configuration file binding each storage contract to `sqlite` or a storage adapter. Empty binds both contracts to SQLite at `--store-path`. See [Storage bindings](#storage-bindings). |
+| `--storage-adapter-connect-timeout` | `2m` | How long startup retries a storage adapter that does not answer before the controller exits with `AdapterUnavailable`. |
+| `--storage-allow-partial-wire` | `false` | Experimental: serve storage from an adapter whose wire does not carry every contract family. Helm: `storage.experimental.allowPartialWire`. See [Partial wire](#partial-wire-experimental). |
 | `--ai-worker-service-account-name` | `orka-ai-worker` | ServiceAccount name for AI worker Jobs and dynamically ensured worker RBAC |
 | `--vendor-worker-service-account-name` | `orka-vendor-worker` | ServiceAccount name for vendor/agent worker Jobs and dynamically ensured worker RBAC |
 | `--container-worker-service-account-name` | `orka-container-worker` | ServiceAccount name for container worker Jobs and dynamically ensured worker RBAC |
@@ -549,6 +667,9 @@ Long-lived, single-user agent hosts on Orka-owned Pods. Off by default. See
 | Flag | Environment variable | Default | Purpose |
 | --- | --- | --- | --- |
 | `--enable-agent-hosts` | `ORKA_ENABLE_AGENT_HOSTS` | `false` | Serves `AgentHostTemplate` and `AgentHost`. Helm: `controller.agentHosts.enabled`. |
+| `--github-sign-in-enabled` / `--github-sign-in-provider` | none | `false` / `github` | Sign people in with GitHub through the named agent-host ConnectorProvider's GitHub App. Needs `--connectors-enabled`. Helm: `controller.githubSignIn.enabled`. |
+| `--github-sign-in-allowed-orgs` / `--github-sign-in-allowed-teams` | none | `""` | Comma-separated orgs, and `org/team` slugs, whose active members may sign in. At least one is required. |
+| `--github-sign-in-create-hosts` | none | `true` | Start an agent host for each sign-in; `false` links accounts only. `true` needs `--enable-agent-hosts`. |
 | `--agent-host-namespace` | `ORKA_AGENT_HOST_NAMESPACE` | `orka-agent-hosts` | Namespace for host Pods, volumes, NetworkPolicies and Secrets. Must differ from `--watch-namespace`. Helm: `controller.agentHosts.namespace`. |
 | `--agent-host-agent-image` | `ORKA_AGENT_HOST_AGENT_IMAGE` | — | Digest-pinned image with the `orka-host-agent` sidecar, normally the controller image. Required with `--enable-agent-hosts`. Helm: `controller.agentHosts.agentImage`. |
 | `--agent-host-controller-pod-labels` | `ORKA_AGENT_HOST_CONTROLLER_POD_LABELS` | `orka.ai/network-role=controller` | Labels of the controller Pods that may read host status through each host's NetworkPolicy. The default matches the shipped controller Pods. |
@@ -688,11 +809,42 @@ readiness and Task binding fail closed.
 | `idleTimeout` | class lifecycle | Idle suspended workspaces expire; idle `Ready` workspaces take the class default action. |
 | `maxLifetime` | class lifecycle | Hard cleanup bound, always. |
 | `spec.retention.maxSuspendedWorkspaces` | provider-owned workspace profile | Caps concurrently suspended workspaces per class and namespace. Rejected at admission, retried at settlement with the frozen Suspend action preserved. This is a cap, not an expiry. |
+| `spec.retention.suspendAfterDetach` | Substrate workspace profile | Optional warm-detach window, a duration such as `10m`. A detached workspace whose frozen action is Suspend stays `Ready`, with its runtime running, for this long before the Suspend applies. When unset, new workspaces use the controller default below (which defaults to `0`, disabled). Requires a Substrate provider release and `SubstrateWorkspaceProfile` CRD that define and validate `spec.retention.suspendAfterDetach`. |
 
 A queued continuation may take a still-`Ready` workspace directly. Deletion policies that
 retain data past workspace deletion are rejected.
 
-ADRs 0026–0030 carry the full contract.
+`suspendAfterDetach` must be positive and at most one hour, and shorter than the class
+`idleTimeout` and `maxLifetime` when they are set. The class must allow Suspend with a
+`DataOnly` profile and Session reuse. The window is frozen into each new workspace, so
+changing the profile affects only new workspaces. A follow-up turn that arrives within the
+window attaches the running workspace and skips the cold resume. A turn that parked, an
+uncommitted, failed, or quarantined workspace, and a workspace tainted by operator access
+never stay warm; a taint during the window ends it at once and deletes the workspace,
+and its runtime is stopped without a data-preserving suspension. A warm workspace does not
+count against `maxSuspendedWorkspaces`. If that cap is full when the window ends, the
+runtime stops and the workspace stays `Ready`; retention applies the pending Suspend once
+the cap has room. Each warm workspace holds one private worker Pod for up to the window.
+
+When a profile sets no `suspendAfterDetach`, Core freezes a default window into each new
+session-reused Substrate workspace whose class allows Suspend with a `DataOnly` profile. The
+`--acp-workspace-default-suspend-after-detach` flag sets it (default `0`, disabled). The
+`acp.workspace.orka.ai/default-suspend-after-detach` annotation on an `ExecutionWorkspaceClass`
+overrides it for new workspaces of that class with another duration, or opts the class out with
+`disabled`; the annotation applies even when the flag is `0`. A default that is not shorter than `idleTimeout` and `maxLifetime` is not applied.
+Existing workspaces keep the window they froze, and the default never changes profile, class,
+or binding hashes. Each default window costs one idle Actor slot per Session for its duration:
+one Actor's reservation on a shared worker, or one worker Pod on a private one.
+
+Core also starts a workspace runtime speculatively for classes that allow Suspend with a
+`DataOnly` profile. A Session follow-up that cold-resumes a suspended workspace, or the first
+turn of a new workspace, lets the provider start booting
+before the Task's attachment handshake completes. The runtime passes every startup attestation
+and credential bootstrap, and receives no prompt until the Task holds the attachment. A start
+nobody claims within two minutes, or whose Task is cancelled, is retired through the ordinary
+data-preserving path.
+
+ADRs 0026–0030, 0055, and 0057 carry the full contract.
 
 ### External API OIDC authentication
 
@@ -814,6 +966,9 @@ Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not s
 | `orka_api_request_duration_seconds` | Histogram | `endpoint`, `method` | API request latency in seconds |
 | `orka_skills_loaded_total` | Counter | `skill`, `namespace` | Skills loaded by namespace and name |
 | `orka_store_db_size_bytes` | Gauge | — | Size of the SQLite database file in bytes |
+| `orka_store_sqlite_write_wait_seconds` | Histogram | `method` | Time a SQLite store contract write, or receipt pruning, waited for the store's single connection before its transaction began |
+| `orka_store_sqlite_write_hold_seconds` | Histogram | `method` | Time a SQLite store contract write, or receipt pruning, held the single connection, from the start of its transaction to its commit or rollback |
+| `go_sql_*` | Gauge/Counter | `db_name` (`orka_store_sqlite`) | Connection pool statistics of the SQLite store, covering every user of its connection, including `go_sql_wait_count_total` and `go_sql_wait_duration_seconds_total` |
 | `orka_context_token_auth_total` | Counter | `profile`, `result` | Context-token authentication attempts |
 | `orka_context_token_authorization_total` | Counter | `action`, `result`, `reason` | Context-token authorization decisions (allow/deny/audit) |
 | `orka_context_token_tts_exchange_total` | Counter | `result`, `reason` | transaction-token TTS token-exchange attempts |
@@ -827,6 +982,7 @@ Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not s
 | `orka_acp_runtime_pool_queued_tasks` | Gauge | `namespace`, `runtime_pool` | Durable unsatisfied Task demand assigned to the pool |
 | `orka_acp_runtime_pool_admission_state` | Gauge | `namespace`, `runtime_pool`, `state` | One-hot authoritative admission state (`unknown`, `closed`, `accepting`, `draining`, or `ambiguous`) |
 | `orka_acp_runtime_pool_scale_to_zero_total` | Counter | `namespace`, `runtime_pool` | Completed RuntimePool scale-to-zero transitions |
+| `orka_acp_workspace_runtime_phase_duration_seconds` | Histogram | `path`, `phase` | Execution-workspace runtime start and stop phases. Starts use `path` `cold`, `restore`, `resume`, or `replacement` with phases `provision` (first sequence only, from RuntimePool creation to the published workload), `provider_materialization` (to the provider's `DataPlaneReady`), `bootstrap_and_probe` (to admission), and `start_total` (published workload to admission). Stops use the retirement action (`suspend`, `stop`, `delete`) with `drain` (from when the controller requested or first saw the RuntimePool's retirement of the sequence, for example after a cleared attachment scaled it to zero, to retirement authorization; when deletion supersedes a retirement whose stop Core has not yet proven, to the later authorization), `provider_retirement` (to Core's first proof that the runtime stopped, including for a deleted RuntimePool), and `stop_total` (`drain` plus `provider_retirement`). The retirement start is held in memory and saved in the authorization's workspace patch as `acp.workspace.orka.ai/stop-requested-at`, so `drain` and `stop_total` are omitted when the controller restarted after the retirement began and before it was authorized, and for a later authorization of a sequence whose stop Core already proved, such as a Delete after a completed Suspend. `provider_materialization` and `bootstrap_and_probe` are reported only when the provider's `DataPlaneReady` was observed for the workspace's current generation. A start is reported when an instance first admits work and a stop once per retirement; deduplication is in memory, so a controller restart can report one transition again. The controller also logs `ACP workspace runtime started` and `ACP workspace runtime stopped` with the same phases in milliseconds |
 | `orka_repository_monitor_reviews_total` | Counter | `mode`, `verdict` | Repository monitor pull request review records by review mode (`full`, `incremental`, `same_head`) and recorded verdict |
 | `orka_repository_monitor_review_findings_total` | Counter | `priority`, `outcome` | Review findings by priority (`P0`–`P3`) and outcome: `reported` when first recorded, `fixed` when a later review resolves one |
 | `orka_repository_monitor_review_rounds_to_pass` | Histogram | — | Pull request heads reviewed up to and including each pull request's first passed review; see [Repository monitors](../guides/repository-monitors.md#review-metrics) |
@@ -843,7 +999,7 @@ how settings reach workers and runtime supervisors, collector routing, and priva
 | Flag / Environment Variable | Default | Description |
 |------------------------------|---------|-------------|
 | `--enable-telemetry` / `--enable-tracing` | `false` | Enable OpenTelemetry traces and metrics |
-| `--runtime-telemetry-collector-egress` / `ORKA_RUNTIME_TELEMETRY_COLLECTOR_EGRESS` | `false` | Admit projected collector origins to Agent Substrate runtime egress allowlists (fails startup on IP, single-label, wildcard or scheme-less endpoints) |
+| `--runtime-telemetry-collector-egress` / `ORKA_RUNTIME_TELEMETRY_COLLECTOR_EGRESS` | `false` | Admit projected collector origins to Agent Substrate runtime egress allowlists (fails startup on IP, single-label, wildcard, short `<service>.<namespace>.svc` or scheme-less endpoints, and on an OTLP `INSECURE` setting that contradicts the endpoint scheme) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | SDK default `localhost:4317` | OTLP collector endpoint for traces and metrics |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | Trace-specific OTLP endpoint |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | unset | Metrics-specific OTLP endpoint |

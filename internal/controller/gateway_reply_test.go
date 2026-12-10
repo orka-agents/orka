@@ -19,6 +19,7 @@ import (
 )
 
 func TestCreateTaskJobGatewayReplyDefersUntilDurableLink(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	require.NoError(t, gatewayv1alpha1.AddToScheme(scheme))
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "gateway-task", Namespace: "default", UID: "task-uid", Labels: map[string]string{
@@ -51,8 +52,6 @@ func TestCreateTaskJobGatewayReplyDefersUntilDurableLink(t *testing.T) {
 	require.NotEqual(t, corev1alpha1.TaskPhaseFailed, task.Status.Phase)
 	require.NoError(t, s.MarkGatewayEventTaskCreated(t.Context(), "default", event.ID, task.Name, string(task.UID), "dispatch", now))
 	require.NoError(t, r.SessionManager.AcquireLock(t.Context(), task))
-	// Admission availability is not a planning-time origin discriminator. Freeze
-	// the tool into the real Job even if readiness/capability recovery is pending.
 	gateway.Status.Ready = false
 	gateway.Status.ObservedCapabilities = nil
 	require.NoError(t, r.Update(t.Context(), gateway))
@@ -67,6 +66,7 @@ func TestCreateTaskJobGatewayReplyDefersUntilDurableLink(t *testing.T) {
 }
 
 func TestJobBuilderGatewayReplyTrustedOptionsAndEnv(t *testing.T) {
+	t.Parallel()
 	for _, eligible := range []bool{false, true} {
 		t.Run(map[bool]string{false: "forged", true: "eligible"}[eligible], func(t *testing.T) {
 			b := setupJobBuilder()

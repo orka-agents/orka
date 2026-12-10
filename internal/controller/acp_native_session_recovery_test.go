@@ -24,9 +24,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// The transaction succeeds, but its caller never receives the commit receipt.
-// Returning an error here leaves the live dispatcher unable to authorize DELETE.
-// A fresh dispatcher must recover solely from the SQLite SessionTurn receipt.
 type nativeRecoveryCommitResponseLossStore struct {
 	store.DurableControlStore
 	loseResponse atomic.Bool
@@ -70,7 +67,7 @@ func newNativeRecoveryDispatcher(t *testing.T, fixture *taskScopedCreateConflict
 	require.NoError(t, err)
 	return &ACPDispatcher{
 		Client: fixture.kubeClient, APIReader: fixture.kubeClient, Store: controls,
-		ResultStore: persistence, EventStore: persistence, PlanStore: persistence,
+		ResultStore: persistence, EventStore: persistence,
 		Snapshots: persistence, Sessions: continuity, Epochs: fixture.dispatcher.Epochs,
 	}
 }
@@ -224,6 +221,7 @@ func newNativeRecoveryContinuation(t *testing.T, ctx context.Context, fixture *t
 }
 
 func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "completed native conversation with a lost capture response")
@@ -240,7 +238,6 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 				}
 				receiptMu.Lock()
 				defer receiptMu.Unlock()
-				// Read the actual request without changing what the fixture sees.
 				var request harnessv2.CaptureNativeSessionRequest
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Errorf("decode capture request: %v", err)
@@ -271,8 +268,6 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 					w.WriteHeader(http.StatusConflict)
 					return
 				}
-				// Keep the receipt unavailable through the live dispatcher's own
-				// finalization retries. Only the fresh dispatcher may retrieve it.
 				if !allowReceipt.Load() {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"protocol":`))
@@ -333,8 +328,6 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, control.Lease)
 	require.Equal(t, store.SessionTurnFinalized, nativeRecoveryTurn(t, ctx, persistence, fixture.attemptID).State)
-	// A second recovery must not resubmit the prompt, retrieve another capture,
-	// duplicate transcript messages, or delete a later runtime generation.
 	require.NoError(t, restarted.recoverStaleTask(ctx, completed, fence))
 	require.Equal(t, checkpoint, nativeRecoveryCheckpoint(t, ctx, persistence, control.SessionName, 2))
 	receiptMu.Lock()
@@ -356,6 +349,7 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 }
 
 func TestACPDispatcherNativeRecoveryCommittedCheckpointBeforeDelete(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "checkpoint committed before dispatcher receives its receipt")
@@ -418,6 +412,7 @@ func TestACPDispatcherNativeRecoveryCommittedCheckpointBeforeDelete(t *testing.T
 }
 
 func TestACPDispatcherNativeRecoveryCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "native checkpoint from the first successful Task")
@@ -459,8 +454,6 @@ func TestACPDispatcherNativeRecoveryCancellationResumesOriginalCheckpoint(t *tes
 	require.Equal(t, *carried, observed.deletedNative[1])
 	observed.mu.Unlock()
 
-	// No live binding survives this dispatcher restart. The next real Task must
-	// restore the old native bytes at the marker's new canonical boundary.
 	restarted := newNativeRecoveryDispatcher(t, fixture, persistence)
 	fence, err := restarted.Epochs.CurrentFence(ctx)
 	require.NoError(t, err)

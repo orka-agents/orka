@@ -44,6 +44,7 @@ type receiptCodecSample struct {
 }
 
 func TestReceiptCodecReplaysExactValues(t *testing.T) {
+	t.Parallel()
 	zero := 0
 	no := false
 	when := time.Date(2026, 9, 1, 12, 0, 0, 123456789, time.UTC)
@@ -80,8 +81,6 @@ func TestReceiptCodecReplaysExactValues(t *testing.T) {
 	require.NoError(t, unmarshalReceiptValue(encoded, &decoded))
 	require.Nil(t, decoded)
 
-	// A string cut inside a multibyte character, as byte-bounded sanitizing
-	// can leave it, keeps its exact bytes, as a value and as a map key.
 	truncated := strings.Repeat("a", 255) + "\xf0\x9f"
 	encodedStrings, err := marshalReceiptValue(map[string]string{truncated: truncated, "ok": "\u00e9"})
 	require.NoError(t, err)

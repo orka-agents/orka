@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -9,9 +10,78 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/gateway"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/usage"
 )
+
+type usageTaskRetentionKey struct {
+	namespace        string
+	namespaceUID     string
+	taskName         string
+	sessionName      string
+	parentTaskUID    string
+	phase            string
+	phaseAttempt     int32
+	runtime          string
+	startedAt        int64
+	phaseObservedAt  int64
+	gatewayNamespace string
+	gatewayNSUID     string
+	gatewayName      string
+	gatewayUID       string
+	requesterIssuer  string
+	requesterSubject string
+	ahpTurn          bool
+	deleting         bool
+}
+
+func usageTaskRetentionKeyFor(task *corev1alpha1.Task, snapshot store.UsageTask) usageTaskRetentionKey {
+	key := usageTaskRetentionKey{
+		namespace:       snapshot.Namespace,
+		namespaceUID:    snapshot.NamespaceUID,
+		taskName:        snapshot.TaskName,
+		sessionName:     snapshot.SessionName,
+		parentTaskUID:   snapshot.ParentTaskUID,
+		phase:           snapshot.Phase,
+		phaseAttempt:    snapshot.PhaseAttempt,
+		runtime:         snapshot.Runtime,
+		startedAt:       snapshot.StartedAt.UTC().UnixNano(),
+		phaseObservedAt: snapshot.PhaseObservedAt.UTC().UnixNano(),
+		ahpTurn:         snapshot.AHPTurn,
+		deleting:        !task.DeletionTimestamp.IsZero(),
+	}
+	if snapshot.GatewayOwner != nil {
+		key.gatewayNamespace = snapshot.GatewayOwner.Namespace
+		key.gatewayNSUID = snapshot.GatewayOwner.NamespaceUID
+		key.gatewayName = snapshot.GatewayOwner.Name
+		key.gatewayUID = snapshot.GatewayOwner.UID
+	}
+	if snapshot.Requester != nil {
+		key.requesterIssuer = snapshot.Requester.Issuer
+		key.requesterSubject = snapshot.Requester.Subject
+	}
+	return key
+}
+
+func usageTaskSnapshotHasStableTimestamp(task *corev1alpha1.Task) bool {
+	if !task.DeletionTimestamp.IsZero() && !task.Status.Phase.IsTerminal() {
+		return true
+	}
+	if task.Status.CompletionTime != nil {
+		return true
+	}
+	switch task.Status.Phase {
+	case "", corev1alpha1.TaskPhasePending:
+		return true
+	case corev1alpha1.TaskPhaseRunning:
+		return task.Status.StartTime != nil
+	case corev1alpha1.TaskPhaseFinalizing:
+		return task.Status.ExecutionOutcome != nil && !task.Status.ExecutionOutcome.RecordedAt.IsZero()
+	default:
+		return false
+	}
+}
 
 func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 	phase := task.Status.Phase
@@ -31,16 +101,12 @@ func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 	if phase == corev1alpha1.TaskPhaseRunning && task.Status.StartTime != nil {
 		result.PhaseObservedAt = task.Status.StartTime.Time
 	}
-	// A delayed Finalizing snapshot must retain its transition time rather
-	// than appear newer than an already-recorded terminal snapshot.
 	if outcome := task.Status.ExecutionOutcome; phase == corev1alpha1.TaskPhaseFinalizing && outcome != nil && !outcome.RecordedAt.IsZero() {
 		result.PhaseObservedAt = outcome.RecordedAt.Time
 	}
 	if task.Status.CompletionTime != nil {
 		result.PhaseObservedAt = task.Status.CompletionTime.Time
 	}
-	// Deleting an unfinished Task cancels its retained accounting lifecycle.
-	// Otherwise a snapshot can pin its cohort forever after the Task disappears.
 	if !task.DeletionTimestamp.IsZero() && !phase.IsTerminal() {
 		result.Phase = string(corev1alpha1.TaskPhaseCancelled)
 		result.PhaseObservedAt = task.DeletionTimestamp.Time
@@ -61,6 +127,11 @@ func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 		result.GatewayOwner = &store.UsageGatewayOwner{Namespace: owner.GatewayNamespace, NamespaceUID: owner.NamespaceUID,
 			Name: owner.GatewayName, UID: owner.GatewayUID}
 	}
+	result.AHPTurn = task.Labels[labels.LabelAHPTurn] == labels.LabelAHPTurnValue
+	ahpSession := strings.HasPrefix(strings.TrimSpace(result.SessionName), labels.AHPNamePrefix)
+	if requester := task.Spec.RequestedBy; requester != nil && (result.AHPTurn || ahpSession) {
+		result.Requester = &store.UsageRequester{Issuer: requester.Issuer, Subject: requester.Subject}
+	}
 	return result
 }
 
@@ -69,28 +140,34 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 	if !ok || task.UID == "" || task.Spec.Schedule != "" {
 		return nil
 	}
+	snapshot := usageTaskSnapshot(task)
+	signal := r.storeCacheSignal()
 	uid, err := usage.NamespaceUIDForObject(ctx, uncachedReader(r.APIReader, r.Client), task)
 	if err != nil {
 		return err
 	}
-	snapshot := usageTaskSnapshot(task)
 	snapshot.NamespaceUID = uid
-	return usageStore.RegisterUsageTask(ctx, snapshot)
+	cacheable := usageTaskSnapshotHasStableTimestamp(task) && snapshot.ParentTaskUID == ""
+	var key usageTaskRetentionKey
+	if cacheable {
+		key = usageTaskRetentionKeyFor(task, snapshot)
+		if r.usageRetained.contains(r.ControllerEpochManager, signal, task.UID, key) {
+			return nil
+		}
+	}
+	if err := usageStore.RegisterUsageTask(ctx, snapshot); err != nil {
+		return err
+	}
+	if cacheable {
+		r.usageRetained.store(r.ControllerEpochManager, signal, task.UID, key)
+	}
+	return nil
 }
 
-// taskTokenUsageReader reads a Task's consumed tokens as usage reports
-// attribute them.
 type taskTokenUsageReader interface {
 	TaskTokenUsage(ctx context.Context, namespace, taskUID string) (int64, int64, error)
 }
 
-// sessionTokenUsage returns a Job-backed Task's final usage to add to the
-// Session whose transcript it appended; the caller adds it while releasing
-// the Session lock. Agent Tasks run as ACP Session turns, whose finalization
-// adds the usage the storage client attributes to the turn's prompt attempt,
-// so they report none here.
-// Chat Sessions count only their chat turns: Tasks a chat creates have no
-// spec.sessionRef, so chat tokens are never double counted.
 func (r *TaskReconciler) sessionTokenUsage(ctx context.Context, task *corev1alpha1.Task) (int64, int64, error) {
 	if r.SessionManager == nil || task.Spec.SessionRef == nil || task.Spec.Type == corev1alpha1.TaskTypeAgent {
 		return 0, 0, nil

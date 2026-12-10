@@ -18,7 +18,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// fakeResultStore implements the ResultStore interface for testing.
 type fakeResultStore struct {
 	data map[string][]byte
 }
@@ -30,20 +29,6 @@ func (f *fakeResultStore) GetResult(_ context.Context, namespace, taskName strin
 		return nil, store.ErrNotFound
 	}
 	return d, nil
-}
-
-func TestFetchTaskOutputTool_Name(t *testing.T) {
-	tool := &FetchTaskOutputTool{}
-	if got := tool.Name(); got != fetchTaskOutputToolName {
-		t.Errorf("Name() = %q, want %q", got, fetchTaskOutputToolName)
-	}
-}
-
-func TestFetchTaskOutputTool_Description(t *testing.T) {
-	tool := &FetchTaskOutputTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
 }
 
 func TestFetchTaskOutputTool_Parameters(t *testing.T) {
@@ -165,7 +150,6 @@ func TestFetchTaskOutputTool_Execute(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tool := &FetchTaskOutputTool{}
 
-			// Special case: test missing tool context
 			if tt.name == "missing tool context" {
 				result, err := tool.Execute(context.Background(), json.RawMessage(tt.args))
 				if err != nil {
@@ -210,7 +194,6 @@ func TestFetchTaskOutputTool_Execute(t *testing.T) {
 				}
 			}
 
-			// Verify success structure
 			var res ChatToolResult
 			if err := json.Unmarshal([]byte(result), &res); err != nil {
 				t.Fatalf("failed to parse result: %v", err)

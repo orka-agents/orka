@@ -14,19 +14,13 @@ import (
 )
 
 const (
-	// ProjectionKind is the durable outbox projection for terminal Task status.
 	ProjectionKind = "TaskTerminalStatus"
 
-	// NoWorkspaceRevision is the protocol-only revision harness v2 records for
-	// Tasks without a repository workspace. It is not a Git object ID: the
-	// outbox projector strips it from delivery evidence before the
-	// schema-validated Task status, while immutable projection payloads keep it.
 	NoWorkspaceRevision = "empty"
 
 	restoreIdentityChangedReason = corev1alpha1.TaskExecutionReason("RestoreIdentityChanged")
 )
 
-// Projection is the canonical payload of a terminal Task outbox projection.
 type Projection struct {
 	Namespace     string                           `json:"namespace"`
 	Task          string                           `json:"task"`
@@ -39,11 +33,6 @@ type Projection struct {
 	Delivery      *corev1alpha1.TaskDeliveryStatus `json:"delivery,omitempty"`
 }
 
-// ValidateRestoredProjection decodes and proves that one immutable source
-// terminal projection is compatible with the restored Task incarnation and
-// its final source PromptAttempt. Restore-only status text, controller epoch,
-// and transition timestamps are deliberately not compared with the restored
-// Task because the restored incarnation records a new settlement event.
 func ValidateRestoredProjection(
 	payload []byte,
 	task *corev1alpha1.Task,
@@ -57,12 +46,29 @@ func ValidateRestoredProjection(
 	return validateProjection(projection, task, sourceTaskUID, attempt)
 }
 
-// ValidateFinalizedSessionProjection validates a Session-backed terminal
-// projection and its immutable SessionTurn. It accepts the one legacy payload
-// shape produced before Session projections copied the frozen execution
-// identity: every execution field other than the terminal classification was
-// omitted. That compatibility path is authorized only by an exact finalized
-// SessionTurn which pins this payload digest and the same PromptAttempt.
+func ValidateReclamationProjection(
+	payload []byte,
+	task *corev1alpha1.Task,
+	sourceTaskUID string,
+	attempt *store.PromptAttempt,
+) (requiresCleanupReceipt bool, err error) {
+	projection, err := decodeProjection(payload)
+	if err != nil {
+		return false, err
+	}
+	requiresCleanupReceipt = task != nil && task.Spec.SessionRef == nil &&
+		!task.DeletionTimestamp.IsZero() && task.Status.Phase.IsTerminal() &&
+		task.Status.Execution != nil && runtimeIdentityOmitted(*task.Status.Execution) &&
+		runtimeIdentityOmitted(projection.Execution) && attempt != nil &&
+		(attempt.RuntimeInstanceID != "" || attempt.SessionUID != "" || attempt.SessionLeaseGeneration != 0)
+	_, err = validateProjectionEvidence(projection, task, sourceTaskUID, attempt, requiresCleanupReceipt)
+	return requiresCleanupReceipt && err == nil, err
+}
+
+func runtimeIdentityOmitted(execution corev1alpha1.TaskExecutionStatus) bool {
+	return execution.RuntimeInstanceID == "" && execution.RuntimeSessionUID == "" && execution.RuntimeSessionGeneration == 0
+}
+
 func ValidateFinalizedSessionProjection(
 	payload []byte,
 	task *corev1alpha1.Task,
@@ -92,12 +98,22 @@ func ValidateFinalizedSessionProjection(
 	return validateProjection(projection, task, sourceTaskUID, attempt)
 }
 
-//nolint:gocyclo // Keep the complete fail-closed terminal-payload contract in one auditable boundary.
 func validateProjection(
 	projection *Projection,
 	task *corev1alpha1.Task,
 	sourceTaskUID string,
 	attempt *store.PromptAttempt,
+) (*Projection, error) {
+	return validateProjectionEvidence(projection, task, sourceTaskUID, attempt, false)
+}
+
+//nolint:gocyclo // Keep the complete fail-closed terminal-payload contract in one auditable boundary.
+func validateProjectionEvidence(
+	projection *Projection,
+	task *corev1alpha1.Task,
+	sourceTaskUID string,
+	attempt *store.PromptAttempt,
+	skipAttemptRuntimeIdentity bool,
 ) (*Projection, error) {
 	if task == nil || task.Status.Execution == nil || attempt == nil {
 		return nil, conflict("restored terminal projection evidence is incomplete")
@@ -148,7 +164,7 @@ func validateProjection(
 	if task.Status.Delivery == nil || !equalDeliveryEvidence(task, projection.Delivery, task.Status.Delivery) {
 		return nil, conflict("restored terminal projection delivery evidence does not match its Task")
 	}
-	if err := validateRuntimeIdentity(projection.Execution, *task.Status.Execution, *attempt); err != nil {
+	if err := validateRuntimeIdentity(projection.Execution, *task.Status.Execution, *attempt, skipAttemptRuntimeIdentity); err != nil {
 		return nil, err
 	}
 	projectionRestoreReason := projection.Execution.Reason == restoreIdentityChangedReason
@@ -183,12 +199,6 @@ func validateFinalizedSessionTurn(
 		return conflict("finalized SessionTurn identity is invalid")
 	}
 	sourceTaskUID = strings.TrimSpace(sourceTaskUID)
-	// turn.Key.LeaseGeneration is the per-prompt Session mutation-lease
-	// generation and is fenced against the PromptAttempt's recorded lease.
-	// Task.Status.Execution.RuntimeSessionGeneration is the RuntimeSession
-	// incarnation generation — a different counter that only coincides with
-	// the lease generation for a session's first prompt — so the turn binds to
-	// the Task through the session UID, never through that generation.
 	if turn.Key.TaskUID != sourceTaskUID || turn.Key.Attempt != attempt.Key.Attempt ||
 		turn.Key.PromptID != attempt.Key.PromptID || turn.PromptAttemptID != attempt.ID ||
 		turn.Key.SessionUID != attempt.SessionUID || turn.Key.LeaseGeneration != attempt.SessionLeaseGeneration ||
@@ -268,10 +278,6 @@ func equalDeliveryEvidence(task *corev1alpha1.Task, left, right *corev1alpha1.Ta
 	leftCopy.State, rightCopy.State = "", ""
 	leftCopy.Outcome, rightCopy.Outcome = "", ""
 	leftCopy.LastTransitionTime, rightCopy.LastTransitionTime = nil, nil
-	// The projector strips the protocol-only no-workspace revision before the
-	// schema-validated Task status while the immutable payload keeps it, so
-	// evidence is compared through that same normalization. Workspace intent
-	// and options alone do not establish a repository baseline.
 	if task != nil && (task.Spec.Workspace == nil || strings.TrimSpace(task.Spec.Workspace.GitRepo) == "") {
 		if leftCopy.StartingSHA == NoWorkspaceRevision {
 			leftCopy.StartingSHA = ""
@@ -283,7 +289,7 @@ func equalDeliveryEvidence(task *corev1alpha1.Task, left, right *corev1alpha1.Ta
 	return reflect.DeepEqual(leftCopy, rightCopy)
 }
 
-func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, attempt store.PromptAttempt) error {
+func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, attempt store.PromptAttempt, skipAttemptRuntimeIdentity bool) error {
 	if projected.RuntimePoolName != task.RuntimePoolName || projected.RuntimePoolUID != task.RuntimePoolUID ||
 		projected.AgentRuntimeName != task.AgentRuntimeName || projected.AgentRuntimeUID != task.AgentRuntimeUID ||
 		projected.RuntimeInstanceID != task.RuntimeInstanceID || projected.RuntimeSessionUID != task.RuntimeSessionUID ||
@@ -294,14 +300,12 @@ func validateRuntimeIdentity(projected, task corev1alpha1.TaskExecutionStatus, a
 		projected.RuntimeSessionWorkspaceDigest != task.RuntimeSessionWorkspaceDigest {
 		return conflict("restored terminal projection runtime identity does not match its Task")
 	}
+	if skipAttemptRuntimeIdentity {
+		return nil
+	}
 	if attempt.RuntimeInstanceID != "" && projected.RuntimeInstanceID != attempt.RuntimeInstanceID {
 		return conflict("restored terminal projection runtime instance does not match its source attempt")
 	}
-	// The projection records the RuntimeSession incarnation generation while
-	// the attempt records the per-prompt Session mutation-lease generation;
-	// they only coincide for a session's first prompt, so the attempt binding
-	// is fenced by session UID here and by lease generation on the finalized
-	// SessionTurn.
 	if attempt.SessionUID != "" && projected.RuntimeSessionUID != attempt.SessionUID {
 		return conflict("restored terminal projection runtime Session does not match its source attempt")
 	}

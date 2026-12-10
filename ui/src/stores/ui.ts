@@ -1,39 +1,49 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { isKubernetesNamespace } from '@/lib/connectors'
 
-/** The theme the user picked; 'system' follows the operating system's setting. */
 export type ThemePreference = 'system' | 'light' | 'dark'
 
+export const RECENT_NAMESPACE_LIMIT = 10
+
 interface UIState {
-  // Persisted desktop preference.
   sidebarCollapsed: boolean
-  // Responsive overlay state below the md breakpoint; never persisted so a
-  // narrow viewport cannot overwrite the desktop preference.
   mobileSidebarOpen: boolean
   theme: ThemePreference
   namespace: string
+  recentNamespaces: string[]
+  callerNamespace: string | null
+  namespacePicks: number
+  namespaceHeld: boolean
   toggleSidebar: () => void
   setMobileSidebarOpen: (open: boolean) => void
   setTheme: (theme: ThemePreference) => void
   setNamespace: (namespace: string) => void
+  setNamespaceHeld: (held: boolean) => void
+  adoptCallerNamespace: (namespace: string | undefined, options?: { keepNamespace?: boolean }) => void
 }
 
-// Only durable preferences are persisted; responsive state such as the
-// mobile sidebar overlay is session-local.
 export const persistedUIState = (state: UIState) => ({
   sidebarCollapsed: state.sidebarCollapsed,
   theme: state.theme,
   namespace: state.namespace,
+  recentNamespaces: state.recentNamespaces,
+  callerNamespace: state.callerNamespace,
 })
 
-/**
- * Version 1 added 'system' and made it the default. Before that every visitor
- * started on 'light', so a stored 'light' was almost never a choice and now
- * follows the system. index.html applies the same rule before first paint.
- */
+function rememberNamespace(recent: string[], namespace: string) {
+  return [namespace, ...recent.filter((entry) => entry !== namespace)].slice(0, RECENT_NAMESPACE_LIMIT)
+}
+
+export function namespaceOptions(state: Pick<UIState, 'namespace' | 'recentNamespaces' | 'callerNamespace'>) {
+  const options = new Set([state.callerNamespace ?? undefined, state.namespace, ...state.recentNamespaces])
+  return [...options].filter(isKubernetesNamespace).sort()
+}
+
 export function migrateUIState(persisted: unknown, version: number) {
-  const state = (persisted ?? {}) as Partial<ReturnType<typeof persistedUIState>>
-  if (version < 1 && state.theme === 'light') return { ...state, theme: 'system' as const }
+  let state = (persisted ?? {}) as Partial<ReturnType<typeof persistedUIState>>
+  if (version < 1 && state.theme === 'light') state = { ...state, theme: 'system' as const }
+  if (version < 2 && isKubernetesNamespace(state.namespace)) state = { ...state, recentNamespaces: [state.namespace] }
   return state
 }
 
@@ -44,14 +54,42 @@ export const useUIStore = create<UIState>()(
       mobileSidebarOpen: false,
       theme: 'system',
       namespace: 'orka-system',
+      recentNamespaces: [],
+      callerNamespace: null,
+      namespacePicks: 0,
+      namespaceHeld: false,
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
       setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
       setTheme: (theme) => set({ theme }),
-      setNamespace: (namespace) => set({ namespace }),
+      setNamespace: (namespace) => {
+        if (!isKubernetesNamespace(namespace)) return
+        set({
+          namespace,
+          recentNamespaces: rememberNamespace(get().recentNamespaces, namespace),
+          namespacePicks: get().namespacePicks + 1,
+        })
+      },
+      setNamespaceHeld: (namespaceHeld) => set({ namespaceHeld }),
+      adoptCallerNamespace: (namespace, options) => {
+        if (!isKubernetesNamespace(namespace)) {
+          if (get().callerNamespace !== null) set({ callerNamespace: null })
+          return
+        }
+        if (namespace === get().callerNamespace) return
+        if (options?.keepNamespace) {
+          set({ callerNamespace: namespace })
+          return
+        }
+        set({
+          namespace,
+          callerNamespace: namespace,
+          recentNamespaces: rememberNamespace(get().recentNamespaces, namespace),
+        })
+      },
     }),
     {
       name: 'orka-ui',
-      version: 1,
+      version: 2,
       migrate: migrateUIState,
       partialize: persistedUIState,
     }

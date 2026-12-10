@@ -20,6 +20,7 @@ import (
 )
 
 func TestReclaimGatewaySessionArchivesTurnsAndPreservesUnrelatedState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-complete")
@@ -75,6 +76,7 @@ func TestReclaimGatewaySessionArchivesTurnsAndPreservesUnrelatedState(t *testing
 }
 
 func TestResumeGatewaySessionCleanupAfterRuntimeFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-runtime-retry")
@@ -93,8 +95,6 @@ func TestResumeGatewaySessionCleanupAfterRuntimeFailure(t *testing.T) {
 	_, err = s.GetBranchClaim(ctx, f.claim.ID)
 	require.NoError(t, err)
 	assertGatewaySessionCleanupUncommitted(t, ctx, s, persistence, f)
-	// Even knowledge of the exact Gateway operation does not authorize the
-	// general-purpose Session deletion endpoint to resume it.
 	require.ErrorIs(t, s.ReclaimSession(ctx, gatewayPublicSessionCleanupRequest(f, fence)), controlstore.ErrGatewayOwnedSession)
 	require.Equal(t, 1, calls)
 
@@ -123,6 +123,7 @@ func TestResumeGatewaySessionCleanupAfterRuntimeFailure(t *testing.T) {
 }
 
 func TestResumeGatewaySessionCleanupAfterStorageRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-storage-retry")
@@ -134,9 +135,6 @@ func TestResumeGatewaySessionCleanupAfterStorageRollback(t *testing.T) {
 		return nil
 	}
 	s.sessionRuntimeCleanup = cleanup
-	// Fail after receipt insertion and turn/outbox deletion. The transaction
-	// must retain all SQLite recovery evidence despite completed runtime and
-	// Kubernetes ownership cleanup.
 	execSessionCleanupMutation(t, ctx, db, `CREATE TRIGGER fail_gateway_cleanup BEFORE DELETE ON sessions
 		BEGIN SELECT RAISE(ABORT, 'injected Gateway cleanup storage failure'); END`)
 	err := s.ReclaimGatewaySession(ctx, f.request)
@@ -158,6 +156,7 @@ func TestResumeGatewaySessionCleanupAfterStorageRollback(t *testing.T) {
 }
 
 func TestReclaimGatewaySessionRejectsChangedCandidateBeforeRuntime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*controlstore.GatewaySessionCleanupCandidate)
@@ -206,6 +205,7 @@ func TestReclaimGatewaySessionRejectsChangedCandidateBeforeRuntime(t *testing.T)
 }
 
 func TestResumeGatewaySessionCleanupPreservesReplacement(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"transcript", "control object"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := context.Background()
@@ -263,8 +263,6 @@ func seedGatewaySessionCleanupState(t *testing.T, ctx context.Context, s *Store,
 	proof := controlstore.GatewaySessionCleanupProof{
 		GatewayUID: "gateway-owner-uid", BindingUID: "gateway-binding-uid", CreatedAt: testNow, TerminalCutoff: testNow.Add(30 * time.Minute),
 	}
-	// Model an earlier retention pass that removed bounded message/event
-	// history but left the finalized ACP turn and its Session foreign key.
 	execSessionCleanupMutation(t, ctx, db, `UPDATE sessions SET session_type = 'gateway', owner_type = 'gateway', owner_ref = ?, updated_at = ?
 		WHERE namespace = ? AND name = ?`, proof.GatewayUID+"/"+proof.BindingUID, testNow.Add(2*time.Minute), control.Namespace, name)
 	object, err := s.getSessionControlObject(ctx, control.Namespace, control.SessionName)

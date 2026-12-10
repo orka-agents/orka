@@ -19,6 +19,7 @@ import (
 )
 
 func TestSessionTurnCleanupReceiptAllowsTaskReclamationAfterSessionDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		legacy   bool
@@ -63,8 +64,6 @@ func TestSessionTurnCleanupReceiptAllowsTaskReclamationAfterSessionDeletion(t *t
 				}
 			}
 
-			// Reopen the on-disk database and reconstruct the composite store,
-			// preserving only authoritative Kubernetes resources across restart.
 			var sequence int
 			var databaseName, databasePath string
 			if err := db.QueryRowContext(ctx, "PRAGMA database_list").Scan(&sequence, &databaseName, &databasePath); err != nil {
@@ -109,6 +108,7 @@ func TestSessionTurnCleanupReceiptAllowsTaskReclamationAfterSessionDeletion(t *t
 }
 
 func TestSessionTurnCleanupReceiptRejectsInvalidReclamationEvidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*testing.T, context.Context, *Store, client.Client, *sql.DB, finalizedSessionReclaimFixture)
@@ -196,6 +196,7 @@ func TestSessionTurnCleanupReceiptRejectsInvalidReclamationEvidence(t *testing.T
 }
 
 func TestSessionTurnCleanupReceiptLookupAndProjectionAreExactlyBound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -226,6 +227,7 @@ func TestSessionTurnCleanupReceiptLookupAndProjectionAreExactlyBound(t *testing.
 }
 
 func TestSessionTurnCleanupRetainsEarlierAttemptAfterUnboundRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -253,6 +255,7 @@ func TestSessionTurnCleanupRetainsEarlierAttemptAfterUnboundRetry(t *testing.T) 
 }
 
 func TestSessionTurnCleanupMissingProjectionDoesNotDeleteEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -276,11 +279,10 @@ func TestSessionTurnCleanupMissingProjectionDoesNotDeleteEvidence(t *testing.T) 
 }
 
 func TestSessionTurnCleanupReceiptAndDeletionCommitAtomically(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
-	// Abort after receipt insertion and outbox deletion, while the cleanup
-	// transaction is deleting its turn. Neither earlier write may survive.
 	execSessionCleanupMutation(t, ctx, db, `CREATE TRIGGER fail_session_cleanup BEFORE DELETE ON session_turns
 		BEGIN SELECT RAISE(ABORT, 'injected Session cleanup failure'); END`)
 	if err := kubeStore.ReclaimSession(ctx, sessionTurnCleanupRequest(fixture, fence)); err == nil {
@@ -310,6 +312,7 @@ func TestSessionTurnCleanupReceiptAndDeletionCommitAtomically(t *testing.T) {
 }
 
 func TestSessionRuntimeCleanupRunsUnderDurableIntentBeforeAuthorityDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestExecutionEventFallbackUsageAndContextPreserveToolCopies(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"usage", "context"} {
 		for _, title := range []string{"pwd", "pwd && ls"} {
 			for _, count := range []int{0, 2} {
@@ -55,6 +56,7 @@ func TestExecutionEventFallbackUsageAndContextPreserveToolCopies(t *testing.T) {
 }
 
 func TestExecutionEventFallbackUsageFallbackStillProtectsLaterAssignments(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"usage", "context"} {
 		t.Run(kind, func(t *testing.T) {
 			journal, _ := newModelHistoryJournal(t, "gpt-test")
@@ -80,6 +82,7 @@ func TestExecutionEventFallbackUsageFallbackStillProtectsLaterAssignments(t *tes
 }
 
 func TestExecutionEventFallbackAcceptedMetadataDoesNotInventToolCopies(t *testing.T) {
+	t.Parallel()
 	for _, title := range []string{"Inspect output", ""} {
 		t.Run("title="+title, func(t *testing.T) {
 			journal, _ := newModelHistoryJournal(t, "gpt-test")
@@ -116,6 +119,7 @@ func TestExecutionEventFallbackAcceptedMetadataDoesNotInventToolCopies(t *testin
 }
 
 func TestExecutionEventFallbackMarkerCannotReuseMiddleCopy(t *testing.T) {
+	t.Parallel()
 	for _, twoCopies := range []bool{false, true} {
 		for _, reopen := range []bool{false, true} {
 			name := map[bool]string{false: "one", true: "two"}[twoCopies] + map[bool]string{false: "/fresh", true: "/reopened"}[reopen]
@@ -146,8 +150,6 @@ func TestExecutionEventFallbackMarkerCannotReuseMiddleCopy(t *testing.T) {
 				rows := markerWhitespaceRows(t, journal, 3)
 				last := NewExecutionEventResponse(rows[2])
 				wantSummary, wantKind := "pa", "word=fixture-value"
-				// Session recovery intentionally masks all later runtime text;
-				// logical field boundaries are not persisted for later turns.
 				if twoCopies || reopen {
 					wantSummary, wantKind = events.ExecutionEventRedactedValue, events.ExecutionEventRedactedValue
 				}

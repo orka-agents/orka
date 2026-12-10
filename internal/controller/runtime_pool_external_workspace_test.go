@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 	workspaceprovider "github.com/orka-agents/orka-workspace/sdk"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/operatoraccess"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -126,6 +128,7 @@ func (f *externalRuntimePoolFixture) serve(t *testing.T) (*workspacev1alpha1.Exe
 }
 
 func TestExternalRuntimePoolPublishesPublicIntentAndServesAttestedInstance(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.serve(t)
 	if err := workspaceprovider.ValidateWorkspaceWorkload(workspace); err != nil {
@@ -168,6 +171,7 @@ func TestExternalRuntimePoolPublishesPublicIntentAndServesAttestedInstance(t *te
 }
 
 func TestExternalRuntimePoolRejectsWrongUIDAndMutatedPodBeforeBootstrap(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*workspacev1alpha1.ExecutionWorkspace, *corev1.Pod)
@@ -211,6 +215,7 @@ func TestExternalRuntimePoolRejectsWrongUIDAndMutatedPodBeforeBootstrap(t *testi
 }
 
 func TestExternalRuntimePoolAcceptsProviderBookkeepingLabelsWithinAdmittedNetwork(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.materialize(t)
 	pod.Labels["example.workspace.orka.ai/native-allocation"] = "allocation-uid"
@@ -225,6 +230,7 @@ func TestExternalRuntimePoolAcceptsProviderBookkeepingLabelsWithinAdmittedNetwor
 }
 
 func TestExternalRuntimePoolProviderOutagePreservesFenceAndClosesAdmission(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.serve(t)
 	before := runtimePoolTestGetPool(t, f.r, f.pool).Status.ActiveInstance.DeepCopy()
@@ -245,6 +251,7 @@ func TestExternalRuntimePoolProviderOutagePreservesFenceAndClosesAdmission(t *te
 }
 
 func TestExternalRuntimePoolRejectsToolboxProfileBeforePublishing(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.r.ToolboxPolicy = acpTestToolboxPolicy()
 	current := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -265,6 +272,7 @@ func TestExternalRuntimePoolRejectsToolboxProfileBeforePublishing(t *testing.T) 
 }
 
 func TestExternalRuntimePoolRejectsMaterializationChangedDuringAuthenticatedProbe(t *testing.T) {
+	t.Parallel()
 	for _, evidenceChanged := range []bool{false, true} {
 		name := "Pod spec changed"
 		if evidenceChanged {
@@ -302,6 +310,7 @@ func TestExternalRuntimePoolRejectsMaterializationChangedDuringAuthenticatedProb
 }
 
 func TestExternalRuntimePoolRequiresExactDrainBeforeRetirement(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.serve(t)
 	current := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -332,6 +341,7 @@ func TestExternalRuntimePoolRequiresExactDrainBeforeRetirement(t *testing.T) {
 }
 
 func TestExternalRuntimePoolStoppedProofClearsRetirementAndRotatesSequence(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace, pod := f.serve(t)
 	oldRequest := workspace.Spec.Workload.DeepCopy()
@@ -401,6 +411,7 @@ func TestExternalRuntimePoolStoppedProofClearsRetirementAndRotatesSequence(t *te
 }
 
 func TestExternalRuntimePoolTerminalAssertionRequiresIndependentPodAbsence(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name            string
 		deleting        bool
@@ -492,6 +503,7 @@ func TestExternalRuntimePoolTerminalAssertionRequiresIndependentPodAbsence(t *te
 }
 
 func TestExternalRuntimePoolCancellationBeforeReplacementStartup(t *testing.T) {
+	t.Parallel()
 	for _, foreignPredecessor := range []bool{false, true} {
 		t.Run(map[bool]string{false: "exact predecessor", true: "foreign predecessor"}[foreignPredecessor], func(t *testing.T) {
 			ctx := context.Background()
@@ -560,6 +572,7 @@ func TestExternalRuntimePoolCancellationBeforeReplacementStartup(t *testing.T) {
 }
 
 func TestExternalRuntimePoolNativeTerminationDoesNotRequireWorkerDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
@@ -589,6 +602,7 @@ func TestExternalRuntimePoolNativeTerminationDoesNotRequireWorkerDeletion(t *tes
 }
 
 func TestExternalRuntimePoolReadySuspendRolloverPreservesRetainedLineage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	workspace := f.currentWorkspace(t)
@@ -639,6 +653,7 @@ func TestExternalRuntimePoolReadySuspendRolloverPreservesRetainedLineage(t *test
 }
 
 func TestExternalRuntimePoolPublicResourceDefaultsAndFrozenRevalidation(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	w := f.publish(t)
 	request := w.Spec.Workload
@@ -675,8 +690,6 @@ func TestExternalRuntimePoolPublicResourceDefaultsAndFrozenRevalidation(t *testi
 		t.Fatal("external workload has no isolated scratch volumes")
 	}
 
-	// Revalidation never rewrites a persisted request, even one whose quotas
-	// differ from the current defaults.
 	request.Resources = corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")}}
 	request.Runtime.Template.Spec.Containers[0].Resources = request.Resources
 	for i := range request.Runtime.Template.Spec.Volumes {
@@ -712,6 +725,7 @@ func (r unavailableExternalPodListReader) List(ctx context.Context, list client.
 }
 
 func TestExternalRuntimePoolRetiresLostExactPodWithoutProviderDrainWaiver(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                                                               string
 		removePod, deleting, wrongActiveUID, native, listUnavailable, busy, wantRetirement bool
@@ -798,6 +812,7 @@ func TestExternalRuntimePoolRetiresLostExactPodWithoutProviderDrainWaiver(t *tes
 }
 
 func TestExternalRuntimePoolClosesNeverBootstrappedDeletedRequest(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		mutate      func(*corev1alpha1.RuntimePool, *workspacev1alpha1.ExecutionWorkspace)
@@ -891,6 +906,7 @@ func TestExternalRuntimePoolClosesNeverBootstrappedDeletedRequest(t *testing.T) 
 }
 
 func TestExternalRuntimePoolQuarantineAuthorizesStopForSuspendCapableClass(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	workspace := f.currentWorkspace(t)
@@ -905,8 +921,6 @@ func TestExternalRuntimePoolQuarantineAuthorizesStopForSuspendCapableClass(t *te
 	if err := f.r.Update(ctx, workspace); err != nil {
 		t.Fatal(err)
 	}
-	// Every external provider acts on quarantine only through a Stop (or Delete)
-	// authorization; a Suspend authorization would leave the instance running.
 	for range 6 {
 		runtimePoolReconcile(t, f.r, f.pool)
 		f.supervisor.probe = runtimePoolValidProbe(f.pool, &pod, "external-boot", true)
@@ -926,7 +940,163 @@ func TestExternalRuntimePoolQuarantineAuthorizesStopForSuspendCapableClass(t *te
 	}
 }
 
+func (f *externalRuntimePoolFixture) retireExternalPoolInstance(t *testing.T, pod *corev1.Pod) *workspacev1alpha1.ExecutionWorkspace {
+	t.Helper()
+	for range 6 {
+		runtimePoolReconcile(t, f.r, f.pool)
+		if f.supervisor.drainCalls > 0 {
+			f.supervisor.probe = runtimePoolValidProbe(f.pool, pod, "external-boot", true)
+		}
+		if workspace := f.currentWorkspace(t); workspace.Spec.Retirement != nil {
+			return workspace
+		}
+	}
+	t.Fatalf("no exact retirement was authorized: %#v", runtimePoolTestGetPool(t, f.r, f.pool).Status)
+	return nil
+}
+
+func (f *externalRuntimePoolFixture) suspendCapableWorkspace(t *testing.T, mutate func(*workspacev1alpha1.ExecutionWorkspace)) {
+	t.Helper()
+	workspace := f.currentWorkspace(t)
+	workspace.Spec.Lifecycle.DefaultOnDetach = workspacev1alpha1.WorkspaceOnDetachSuspend
+	workspace.Spec.Lifecycle.AllowedOnDetach = append(workspace.Spec.Lifecycle.AllowedOnDetach, workspacev1alpha1.WorkspaceOnDetachSuspend)
+	workspace.Annotations[acpWorkspaceSuspendModeAnnotation] = "DataOnly"
+	if mutate != nil {
+		mutate(workspace)
+	}
+	if err := f.r.Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *externalRuntimePoolFixture) taintWorkspace(t *testing.T) {
+	t.Helper()
+	workspace := f.currentWorkspace(t)
+	workspace.Annotations[operatoraccess.TaintAnnotation] = "x"
+	if err := f.r.Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalRuntimePoolTaintAuthorizesStopForSuspendCapableClass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	t.Run("warm window scale-down before retention", func(t *testing.T) {
+		f := newExternalRuntimePoolFixture(t)
+		f.suspendCapableWorkspace(t, func(w *workspacev1alpha1.ExecutionWorkspace) {
+			w.Annotations[acpWorkspaceDetachActionAnnotation] = string(workspacev1alpha1.WorkspaceOnDetachSuspend)
+			w.Annotations[acpWorkspaceSuspendAtAnnotation] = time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano)
+		})
+		_, pod := f.serve(t)
+		demand := &WorkspaceRuntimePoolReconciler{Client: f.r.Client, APIReader: f.r.Client}
+		if _, err := demand.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f.workspace)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := runtimePoolTestGetPool(t, f.r, f.pool).Spec.DesiredReplicas; got != 1 {
+			t.Fatalf("open warm window released the runtime: replicas=%d", got)
+		}
+		f.taintWorkspace(t)
+		if _, err := demand.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f.workspace)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := runtimePoolTestGetPool(t, f.r, f.pool).Spec.DesiredReplicas; got != 0 {
+			t.Fatalf("tainted warm workspace still holds the runtime: replicas=%d", got)
+		}
+		workspace := f.retireExternalPoolInstance(t, &pod)
+		if workspace.Spec.Retirement.Action != workspacev1alpha1.WorkloadRetirementStop {
+			t.Fatalf("tainted warm workspace retirement = %s, want Stop", workspace.Spec.Retirement.Action)
+		}
+		if f.supervisor.drainReason != harnessv2.DrainReasonWorkspaceRetirement {
+			t.Fatalf("drain reason = %q, want a retirement that does not preserve data", f.supervisor.drainReason)
+		}
+		if workspace.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredReady {
+			t.Fatalf("pool retirement changed desired state to %s", workspace.Spec.DesiredState)
+		}
+	})
+	t.Run("attached workspace rollover", func(t *testing.T) {
+		f := newExternalRuntimePoolFixture(t)
+		f.suspendCapableWorkspace(t, nil)
+		_, pod := f.serve(t)
+		f.taintWorkspace(t)
+		pool := runtimePoolTestGetPool(t, f.r, f.pool)
+		pool.Annotations[externalRuntimeRetirementRequestedAnnotation] = booleanTrueValue
+		if err := f.r.Update(ctx, &pool); err != nil {
+			t.Fatal(err)
+		}
+		workspace := f.retireExternalPoolInstance(t, &pod)
+		if workspace.Spec.Retirement.Action != workspacev1alpha1.WorkloadRetirementStop {
+			t.Fatalf("tainted workspace rollover retirement = %s, want Stop", workspace.Spec.Retirement.Action)
+		}
+		if err := workspaceprovider.ValidateWorkloadRetirement(workspace.Spec.Workload, workspace.Status.Allocation, workspace.Spec.Retirement, workspacev1alpha1.WorkloadRetirementStop); err != nil {
+			t.Fatalf("provider Stop validation rejects the taint authorization: %v", err)
+		}
+	})
+	t.Run("Suspend authorized before the taint stays stable", func(t *testing.T) {
+		f := newExternalRuntimePoolFixture(t)
+		f.suspendCapableWorkspace(t, nil)
+		_, pod := f.serve(t)
+		pool := runtimePoolTestGetPool(t, f.r, f.pool)
+		pool.Spec.DesiredReplicas = 0
+		if err := f.r.Update(ctx, &pool); err != nil {
+			t.Fatal(err)
+		}
+		workspace := f.retireExternalPoolInstance(t, &pod)
+		if workspace.Spec.Retirement.Action != workspacev1alpha1.WorkloadRetirementSuspend {
+			t.Fatalf("untainted retirement = %s, want Suspend", workspace.Spec.Retirement.Action)
+		}
+		authorized := workspace.Spec.Retirement.DeepCopy()
+		f.taintWorkspace(t)
+		runtimePoolReconcile(t, f.r, f.pool)
+		if got := f.currentWorkspace(t).Spec.Retirement; !reflect.DeepEqual(got, authorized) {
+			t.Fatalf("taint rewrote an authorized Suspend: %#v, want %#v", got, authorized)
+		}
+	})
+}
+
+func TestExternalRetirementActionRefusesSuspendForTaintedWorkspace(t *testing.T) {
+	t.Parallel()
+	identity := workspacev1alpha1.InstanceIdentity{AllocationID: "allocation", InstanceID: "instance", RequestRevision: "rev"}
+	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{operatoraccess.TaintAnnotation: "x"}}}
+	workspace.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredReady
+	workspace.Spec.Lifecycle.AllowedOnDetach = []workspacev1alpha1.WorkspaceOnDetach{workspacev1alpha1.WorkspaceOnDetachSuspend}
+	workspace.Spec.Workload = &workspacev1alpha1.WorkloadRequest{Sequence: 2}
+	workspace.Status.Allocation = &workspacev1alpha1.AllocationObservation{Sequence: 2, Identity: identity}
+	if got := externalRetirementAction(workspace, false, false); got != workspacev1alpha1.WorkloadRetirementStop {
+		t.Fatalf("tainted retirement = %s, want Stop", got)
+	}
+	if externalWorkspaceSuspendable(workspace, false) {
+		t.Fatal("tainted workspace announced a data-only eviction suspension")
+	}
+	if got := externalRetirementAction(workspace, true, false); got != workspacev1alpha1.WorkloadRetirementDelete {
+		t.Fatalf("tainted deletion retirement = %s, want Delete", got)
+	}
+	workspace.Spec.Retirement = &workspacev1alpha1.WorkloadRetirement{Sequence: 1, Identity: identity, Action: workspacev1alpha1.WorkloadRetirementSuspend}
+	if got := externalRetirementAction(workspace, false, false); got != workspacev1alpha1.WorkloadRetirementStop {
+		t.Fatalf("stale Suspend authorization kept for a tainted workspace: %s", got)
+	}
+	workspace.Spec.Retirement.Sequence = 2
+	if got := externalRetirementAction(workspace, false, false); got != workspacev1alpha1.WorkloadRetirementSuspend {
+		t.Fatalf("exact in-flight Suspend authorization = %s, want it kept", got)
+	}
+	workspace.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined
+	if got := externalRetirementAction(workspace, false, false); got != workspacev1alpha1.WorkloadRetirementStop {
+		t.Fatalf("quarantined tainted retirement = %s, want Stop", got)
+	}
+	taskTainted := &workspacev1alpha1.ExecutionWorkspace{}
+	taskTainted.Spec.DesiredState = workspacev1alpha1.ExecutionWorkspaceDesiredReady
+	taskTainted.Spec.Lifecycle.AllowedOnDetach = []workspacev1alpha1.WorkspaceOnDetach{workspacev1alpha1.WorkspaceOnDetachSuspend}
+	taskTainted.Spec.Workload = &workspacev1alpha1.WorkloadRequest{Sequence: 2}
+	taskTainted.Status.Allocation = &workspacev1alpha1.AllocationObservation{Sequence: 2, Identity: identity}
+	if got := externalRetirementAction(taskTainted, false, true); got != workspacev1alpha1.WorkloadRetirementStop {
+		t.Fatalf("task-tainted retirement = %s, want Stop", got)
+	}
+	if externalWorkspaceSuspendable(taskTainted, true) {
+		t.Fatal("task-tainted workspace announced a data-only eviction suspension")
+	}
+}
+
 func TestExternalRuntimePoolReportsCurrentProviderOperationFailure(t *testing.T) {
+	t.Parallel()
 	const cause = `runtime labels select unadmitted egress permissions in NetworkPolicy "widen"`
 	for _, tc := range []struct {
 		name               string

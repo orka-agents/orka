@@ -15,8 +15,6 @@ import (
 const (
 	ProtocolVersion = "orka.workspace-publisher.v1"
 
-	// PullRequestPresentationFeature is opt-in so legacy strict v1 clients do
-	// not receive an unknown field in their capabilities response.
 	PullRequestPresentationFeature = "pull-request-presentation.v1"
 
 	HealthPath                   = "/v1/health"
@@ -29,6 +27,7 @@ const (
 	PublicationVerifyPath        = "/v1/publications/verify"
 	PublicationReclaimPath       = "/v1/publications/reclaim"
 	PullRequestReconcilePath     = "/v1/pull-requests/reconcile"
+	BranchRebasePath             = "/v1/branches/rebase"
 	OperationCapabilityHeader    = "X-Orka-Publisher-Operation-Capability"
 	OperationRequestDigestHeader = "X-Orka-Publisher-Request-Digest"
 )
@@ -44,6 +43,7 @@ const (
 	OperationPublicationVerify    Operation = "publication.verify"
 	OperationPublicationReclaim   Operation = "publication.reclaim"
 	OperationPullRequestReconcile Operation = "pull-request.reconcile"
+	OperationBranchRebase         Operation = "branch.rebase"
 )
 
 func (o Operation) Path() string {
@@ -64,14 +64,13 @@ func (o Operation) Path() string {
 		return PublicationReclaimPath
 	case OperationPullRequestReconcile:
 		return PullRequestReconcilePath
+	case OperationBranchRebase:
+		return BranchRebasePath
 	default:
 		return ""
 	}
 }
 
-// OperationMetadata is the durable caller identity bound by the operation
-// capability. Workspace preparation is Task-scoped; publication and PR
-// operations are Publication-scoped.
 type OperationMetadata struct {
 	Namespace     string `json:"namespace"`
 	OperationID   string `json:"operationId"`
@@ -86,16 +85,15 @@ type CredentialRole string
 const (
 	CredentialHTTPExtraHeader CredentialKind = "http-extra-header"
 	CredentialForgeToken      CredentialKind = "forge-token"
+	CredentialSSHSigningKey   CredentialKind = "ssh-signing-key"
 
 	CredentialRoleSourceRead  CredentialRole = "SourceRead"
 	CredentialRoleTargetRead  CredentialRole = "TargetRead"
 	CredentialRoleTargetWrite CredentialRole = "TargetWrite"
 	CredentialRoleForge       CredentialRole = "Forge"
+	CredentialRoleCommitSign  CredentialRole = "CommitSign"
 )
 
-// CredentialReference names a mounted file below the configured credential
-// root. Raw credentials are never accepted in API requests. Role binds brokered
-// requests to one frozen prompt-credential purpose.
 type CredentialReference struct {
 	Name string         `json:"name"`
 	Kind CredentialKind `json:"kind"`
@@ -160,13 +158,13 @@ type PublicationPreflightResponse struct {
 }
 
 type PublicationPrepareRequest struct {
-	Metadata            OperationMetadata           `json:"metadata"`
-	SourceCredentialRef *CredentialReference        `json:"sourceCredentialRef,omitempty"`
-	DeltaArtifact       harnessv2.ArtifactReference `json:"deltaArtifact"`
-	Request             publisher.PrepareRequest    `json:"request"`
+	Metadata             OperationMetadata           `json:"metadata"`
+	SourceCredentialRef  *CredentialReference        `json:"sourceCredentialRef,omitempty"`
+	SigningCredentialRef *CredentialReference        `json:"signingCredentialRef,omitempty"`
+	DeltaArtifact        harnessv2.ArtifactReference `json:"deltaArtifact"`
+	Request              publisher.PrepareRequest    `json:"request"`
 }
 
-// PreparedPublication deliberately omits the publisher's local BundlePath.
 type PreparedPublication struct {
 	PublicationID         string                      `json:"publicationId"`
 	PublicationGeneration int64                       `json:"publicationGeneration"`
@@ -247,6 +245,19 @@ type PullRequestReconcileResponse struct {
 	Receipt       publisher.PullRequestReceipt `json:"receipt"`
 }
 
+type BranchRebaseRequest struct {
+	Metadata             OperationMetadata             `json:"metadata"`
+	CredentialRef        *CredentialReference          `json:"credentialRef,omitempty"`
+	SigningCredentialRef *CredentialReference          `json:"signingCredentialRef,omitempty"`
+	Request              publisher.RebaseBranchRequest `json:"request"`
+}
+
+type BranchRebaseResponse struct {
+	OperationID   string                       `json:"operationId"`
+	RequestDigest string                       `json:"requestDigest"`
+	Result        publisher.RebaseBranchResult `json:"result"`
+}
+
 type ErrorResponse struct {
 	Code          string `json:"code"`
 	Message       string `json:"message"`
@@ -288,22 +299,14 @@ type CapabilitiesResponse struct {
 	Limits                    CapabilityLimits `json:"limits"`
 }
 
-// PRReconcilerFactory lets an SCM-specific adapter consume a short-lived,
-// operation-scoped credential file without expanding the public API to raw
-// credentials. The file is deleted immediately after reconciliation.
 type PRReconcilerFactory interface {
 	New(ctx context.Context, credentialPath string) (publisher.PullRequestReconciler, error)
 }
 
-// Config contains only already-resolved secrets. The command package loads
-// them from files and clears the corresponding environment variables.
 type Config struct {
-	ListenAddress             string
-	ControllerBearerToken     []byte
-	OperationCapabilitySecret []byte
-	// ArtifactCapabilitySecret is a development/test fallback. Supported
-	// deployments use ArtifactAuthorizationBrokerURL so the Publisher cannot
-	// mint arbitrary artifact capabilities.
+	ListenAddress                  string
+	ControllerBearerToken          []byte
+	OperationCapabilitySecret      []byte
 	ArtifactCapabilitySecret       []byte
 	ArtifactAuthorizationBrokerURL string
 	ArtifactAPIURL                 string
@@ -334,9 +337,7 @@ type Config struct {
 	PRFactory                      PRReconcilerFactory
 	HTTPClient                     *http.Client
 	Now                            func() time.Time
-	// Logger records each failed operation with only the public error fields
-	// returned to the controller. Nil discards.
-	Logger *slog.Logger
+	Logger                         *slog.Logger
 }
 
 func defaultWorkspaceLimits() WorkspaceLimits {

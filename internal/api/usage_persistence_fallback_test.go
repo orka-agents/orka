@@ -21,10 +21,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/orka-agents/orka/internal/llm"
+	"github.com/orka-agents/orka/internal/llm/anthropic/anthropictest"
 	"github.com/orka-agents/orka/internal/store"
 )
 
 func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{"openai", "anthropic", "anthropic tool loop"} {
 		for _, stage := range []string{"start", "probe", "first usage chunk"} {
 			t.Run(endpoint+"/"+stage, func(t *testing.T) {
@@ -48,8 +50,6 @@ func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *te
 					if matches && failed.CompareAndSwap(false, true) {
 						return errors.New("fixture usage write failed")
 					}
-					// A later write succeeds, so a misplaced fallback would reach
-					// the provider and could falsely return a successful response.
 					return nil
 				})
 				body := runUsagePersistenceStream(t, endpoint, ctx, provider)
@@ -69,6 +69,7 @@ func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *te
 }
 
 func TestAPICompletionDoesNotRetryUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		providerError string
@@ -116,6 +117,7 @@ func TestAPICompletionDoesNotRetryUsagePersistenceFailure(t *testing.T) {
 }
 
 func TestToolLoopIterationLimitReturnsUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -173,17 +175,10 @@ func serveUsagePersistenceFixture(w http.ResponseWriter, r *http.Request, anthro
 		http.Error(w, "invalid fixture request", http.StatusBadRequest)
 		return
 	}
-	if anthropic && request.Stream {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"fixture\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"fixture\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n"+
-			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"+
-			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	if anthropic {
+		_ = anthropictest.WriteMessage(w, `{"id":"fixture","type":"message","role":"assistant","model":"fixture","content":[{"type":"text","text":"<ORKA_GOAL_STATE_REACHED>\nOK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if anthropic {
-		_, _ = io.WriteString(w, `{"id":"fixture","type":"message","role":"assistant","model":"fixture","content":[{"type":"text","text":"<ORKA_GOAL_STATE_REACHED>\nOK"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`)
-		return
-	}
 	_, _ = io.WriteString(w, `{"id":"fixture","object":"response","model":"fixture","status":"completed","output":[{"id":"message","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"<ORKA_GOAL_STATE_REACHED>\nOK","annotations":[]}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
 }

@@ -15,12 +15,56 @@ import (
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/wire"
 )
 
-// Only known uncommitted storage refusals may advertise an HTTP retry. An
-// uncertain write might have consumed messages or created an assigned UUID;
-// a new HTTP request would use a new operation ID and could lose or duplicate it.
+func TestStorageFailureMapsAdapterErrors(t *testing.T) {
+	unserved := wire.UnservedFamilyError{Family: "MemoryStore", Method: "GetMemory"}
+	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
+	routes := map[string]struct {
+		err     error
+		status  int
+		message string
+	}{
+		"/unavailable": {storageFailure(fmt.Errorf("get result: %w", store.ErrUnavailable), "failed to get result"),
+			http.StatusServiceUnavailable, "storage is temporarily unavailable"},
+		"/not-ready": {storageFailure(fmt.Errorf("get plan: %w", store.ErrNotReady), "failed to get plan"),
+			http.StatusServiceUnavailable, "storage is temporarily unavailable"},
+		"/unserved": {storageFailure(fmt.Errorf("get memory: %w", unserved), "failed to get memory"),
+			http.StatusNotImplemented, "does not serve the MemoryStore family"},
+		"/unserved-raw": {fmt.Errorf("list findings: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "ListFindings"}),
+			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/unserved-memory": {memoryStoreError("get memory", "memory", unserved),
+			http.StatusNotImplemented, "does not serve the MemoryStore family"},
+		"/outcome-unknown": {storageFailure(fmt.Errorf("save: %w", store.ErrOutcomeUnknown), "failed to save"),
+			http.StatusConflict, "do not retry"},
+		"/other-failure": {storageFailure(errors.New("boom"), "failed to get result: boom"),
+			http.StatusInternalServerError, "failed to get result: boom"},
+		"/other-incompatible": {storageFailure(fmt.Errorf("describe: %w", storagev1.ErrIncompatible), "failed to describe"),
+			http.StatusInternalServerError, "failed to describe"},
+	}
+	for path, test := range routes {
+		app.Get(path, func(fiber.Ctx) error { return test.err })
+	}
+	for path, test := range routes {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, test.status, response.StatusCode, path)
+		require.Contains(t, string(body), test.message, path)
+		if test.status == http.StatusServiceUnavailable {
+			require.Equal(t, serviceUnavailableRetryAfterSeconds, response.Header.Get(fiber.HeaderRetryAfter), path)
+		} else {
+			require.Empty(t, response.Header.Get(fiber.HeaderRetryAfter), path)
+		}
+	}
+}
+
 func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 	routes := map[string]struct {
 		err    error
@@ -55,6 +99,37 @@ func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
 	}
 }
 
+func TestStorageFailureAfterCommitNeverAsksForARetry(t *testing.T) {
+	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
+	routes := map[string]struct {
+		err     error
+		status  int
+		message string
+	}{
+		"/unavailable": {fmt.Errorf("update finding: %w", store.ErrUnavailable), http.StatusInternalServerError, "failed to update finding"},
+		"/not-ready":   {fmt.Errorf("update finding: %w", store.ErrNotReady), http.StatusInternalServerError, "failed to update finding"},
+		"/outcome-unknown": {fmt.Errorf("update finding: %w", store.ErrOutcomeUnknown),
+			http.StatusConflict, "do not retry"},
+		"/unserved": {fmt.Errorf("update finding: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "UpsertFinding"}),
+			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/failure": {errors.New("boom"), http.StatusInternalServerError, "failed to update finding"},
+	}
+	for path, test := range routes {
+		app.Get(path, func(fiber.Ctx) error { return storageFailureAfterCommit(test.err, "failed to update finding") })
+	}
+	for path, test := range routes {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, test.status, response.StatusCode, path)
+		require.Contains(t, string(body), test.message, path)
+		require.NotContains(t, string(body), "retry the request", path)
+		require.Empty(t, response.Header.Get(fiber.HeaderRetryAfter), path)
+	}
+}
+
 type uncertainTaskDataAccessStore struct {
 	store.TaskDataAccessStore
 	calls int
@@ -69,6 +144,7 @@ func (s *uncertainTaskDataAccessStore) WithAuthorizedTaskDataAccess(
 }
 
 func TestTaskDataUnknownOutcomeTakesPriorityOverCleanupRetry(t *testing.T) {
+	t.Parallel()
 	backing := &uncertainTaskDataAccessStore{}
 	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 	app.Get("/namespaces/:namespace/messages", func(c fiber.Ctx) error {
@@ -82,8 +158,6 @@ func TestTaskDataUnknownOutcomeTakesPriorityOverCleanupRetry(t *testing.T) {
 	require.Equal(t, 1, backing.calls, "an uncertain operation must not be reauthorized and repeated")
 }
 
-// unacceptedEventStore refuses execution events, as the storage client does
-// while the controller's fence is not open.
 type unacceptedEventStore struct {
 	*storageclient.Client
 }
@@ -92,9 +166,8 @@ func (unacceptedEventStore) AppendExecutionEvent(context.Context, *store.Executi
 	return nil, fmt.Errorf("append: %w", store.ErrNotReady)
 }
 
-// The worker execution event route answers a write the store has not
-// accepted yet with 503, not 500, so the worker retries it.
 func TestInternalSubmitExecutionEventAnswersServiceUnavailableWhileStorageIsNotReady(t *testing.T) {
+	t.Parallel()
 	eventStore := unacceptedEventStore{Client: newInternalExecutionEventStore(t)}
 	app := setupOwnedInternalExecutionEventApp(t, eventStore, "task-1", "worker-pod", "worker-pod-uid")
 	resp := doJSONRequest(t, app, "/internal/v1/events/default/task/task-1", map[string]any{"type": events.ExecutionEventTypeTaskStarted})
@@ -102,9 +175,8 @@ func TestInternalSubmitExecutionEventAnswersServiceUnavailableWhileStorageIsNotR
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 }
 
-// Memory routes map a temporary storage refusal to 503 before any other
-// storage error.
 func TestMemoryStoreErrorAnswersServiceUnavailableWhileStorageIsNotReady(t *testing.T) {
+	t.Parallel()
 	err := memoryStoreError("create memory", "memory", fmt.Errorf("create: %w", store.ErrNotReady))
 	fiberErr, ok := errors.AsType[*fiber.Error](err)
 	require.True(t, ok)

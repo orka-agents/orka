@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -22,8 +23,6 @@ from simulated_tools import SUMMARY
 TOOLS = ["create-work-order", "read-inventory"]
 FINALIZER = "human-approval-v2.orka.ai/acceptance-observer"
 TERMINAL = {"Succeeded", "Failed", "Cancelled", "OutcomeUnknown"}
-# Only known lifecycle codes may appear verbatim in cancellation diagnostics.
-# Unexpected reasons and free-form messages are retained only as hashes.
 CANCELLATION_DIAGNOSTIC_CODES = TERMINAL | {
     "Pending", "Running", "Finalizing", "Scheduled", "Ready", "Complete", "True", "False", "Unknown",
     "NotRequested", "VerifiedExact", "DeliveredSuperseded", "ReadValidated", "NoChange",
@@ -118,8 +117,6 @@ def validate_runtime(runtime, agent, capabilities, expected, backend):
 
 def validate_pending_approval(approval, run_id, task_uid):
     arguments = {"runID": run_id, "asset": "pump-1", "summary": SUMMARY}
-    # These fixture arguments contain only ASCII strings, so sorted compact
-    # JSON has the same representation as the broker's canonical arguments.
     digest = hashlib.sha256(json.dumps(arguments, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(approval.get("status") == "pending" and approval.get("targetTool") == "create-work-order" and
             approval.get("taskUID") == task_uid and approval.get("targetArgsPreview") == arguments and
@@ -139,8 +136,6 @@ def validate_cancellation(task, approval, result):
     if outcome == "Cancelled":
         require(status.get("phase") == "Cancelled", "cancelled execution has an inconsistent Task phase")
         return
-    # The agent may finish with the broker's denial before prompt cancellation
-    # reaches it. Preserve that real Completed event and validate its workspace.
     require(outcome == "Succeeded" and status.get("phase") == "Succeeded" and
             status.get("delivery", {}).get("outcome") == "ReadValidated" and
             "approval_cancelled" in result.get("result", ""),
@@ -166,8 +161,6 @@ def validate_cancellation_receipt(task, approval, before, after):
     receipt = status.get("response", {})
     require(receipt.get("isError") is True and receipt.get("code") == "approval_cancelled" and
             receipt.get("approvalID") == approval["id"], "cancelled action lost its original denial receipt")
-    # This denial receipt contains ASCII strings and a boolean, so the compact
-    # sorted encoding agrees with the controller's canonical JSON digest.
     digest = "sha256:" + hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(status.get("responseDigest") == digest, "cancelled action receipt failed integrity verification")
     task_status = task.get("status", {})
@@ -231,6 +224,7 @@ class Acceptance:
         self.prefix = args.task_prefix or f"approval-{args.backend}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
         require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,42}", self.prefix), "task prefix must be at most 43 DNS-safe characters")
         self.owned_tasks = {}
+        self._lock = threading.RLock()
         self.report = {"backend": args.backend, "namespace": args.namespace, "tasks": [], "checks": [], "passed": False}
         self.runtime = self.kube_json("get", "agentruntime", args.runtime, "-o", "json")
         self.agent = self.kube_json("get", "agent", args.agent, "-o", "json")
@@ -280,6 +274,13 @@ class Acceptance:
             require(value["metadata"]["uid"] == self.owned_tasks[name], "Task identity changed during acceptance")
         return value
 
+    def _state_lock(self):
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
+        return lock
+
     def create(self, suffix, inventory_only=False):
         name = self.prefix + "-" + suffix
         self.counts(name, 0, 0)
@@ -288,12 +289,15 @@ class Acceptance:
         spec["prompt"] = spec["prompt"].replace("__RUN_ID__", name)
         if inventory_only:
             spec["prompt"] = f"Call read-inventory exactly once with runID {name} and asset pump-1. Report its availability. Do not call any other tool."
-        self.report["tasks"].append({"name": name})
-        self.save()
+        entry = {"name": name}
+        with self._state_lock():
+            self.report["tasks"].append(entry)
+            self.save()
         _, created = self.api("tasks", "POST", {"name": name, "namespace": self.args.namespace, "spec": spec}, (201,))
-        self.owned_tasks[name] = created["metadata"]["uid"]
-        self.report["tasks"][-1]["uid"] = created["metadata"]["uid"]
-        self.save()
+        with self._state_lock():
+            self.owned_tasks[name] = created["metadata"]["uid"]
+            entry["uid"] = created["metadata"]["uid"]
+            self.save()
         bound = self.wait("the immutable Task binding", lambda: self.task(name).get("status", {}).get("agentExecutionBinding"))
         require(bound.get("contractVersion") == "orka.harness.v2" and bound.get("backend") == "external-endpoint" and
                 bound.get("task", {}).get("uid") == created["metadata"]["uid"] and
@@ -368,8 +372,6 @@ class Acceptance:
                     {"op": "add", "path": "/metadata/finalizers", "value": updated},
                 ])
             except CheckFailed:
-                # Controller cleanup can change the version or its finalizers
-                # between GET and PATCH. Retry only after observing that change.
                 current = self.kube_json("get", "task", name, "-o", "json")["metadata"]
                 require(current["uid"] == self.owned_tasks[name], "refusing to update a replaced Task")
                 if current["resourceVersion"] == metadata["resourceVersion"]:
@@ -407,8 +409,6 @@ class Acceptance:
             observed_wait = time.monotonic() - pending_since
             _, decided = self.decision(name, original, "approve")
             require(decided["id"] == original["id"] and decided["status"] == "approved", "decision did not approve the original call")
-            # An identical decision is idempotent while active. A Task that
-            # already settled may reject every further decision as stale.
             self.decision(name, original, "approve", (200, 409))
             self.decision(name, original, "decline", (409,))
         elif scenario == "decline":
@@ -430,7 +430,6 @@ class Acceptance:
             print(f"Recovery ready: Task {name} is pending. Restart the selected test runtime now; keep the Task and broker ledger.", flush=True)
             def authority_lost():
                 self.counts(name, 1, 0)
-                # Read-only probes may fail while the operator restarts a process.
                 try:
                     task = self.task(name)
                 except CheckFailed:
@@ -445,13 +444,9 @@ class Acceptance:
 
         task = self.settled(name)
         if scenario == "cancel":
-            # Save the original Task's terminal reason before any cancellation
-            # assertion can fail or cleanup can reclaim the remaining records.
-            self.report.setdefault("cancellationDiagnostics", []).append(cancellation_diagnostics(task))
-            self.save()
-            # Task cleanup can erase the approval timeline and result before
-            # removing our observer finalizer. Check the durable denial below;
-            # a late decision may correctly find no remaining approval event.
+            with self._state_lock():
+                self.report.setdefault("cancellationDiagnostics", []).append(cancellation_diagnostics(task))
+                self.save()
             status, _ = self.decision(name, original, "approve", (404, 409, 410))
             after = self.kube_json("get", "externaleffect", cancelled_effect["metadata"]["name"], "-o", "json")
             cancellation_evidence = {"lateDecisionHTTPStatus": status,
@@ -481,23 +476,25 @@ class Acceptance:
                         "cancelled review lost its unexecuted denial")
                 if result_status == 200:
                     validate_cancellation(task, final_approval, result)
-        self.report["checks"].append({
-            "scenario": scenario, "task": name, "approvalID": original["id"],
-            "reviewObservedSeconds": round(observed_wait, 1) if observed_wait is not None else None,
-            "approvalStatus": final_approval["status"] if final_approval else None,
-            "executionOutcome": "not_started" if scenario == "cancel" else final_approval.get("executionOutcome"),
-            "taskOutcome": task["status"]["execution"]["outcome"], "taskPhase": task["status"]["phase"],
-            "deliveryOutcome": task["status"].get("delivery", {}).get("outcome"), "counts": counts,
-            **cancellation_evidence,
-        })
-        self.save()
+        with self._state_lock():
+            self.report["checks"].append({
+                "scenario": scenario, "task": name, "approvalID": original["id"],
+                "reviewObservedSeconds": round(observed_wait, 1) if observed_wait is not None else None,
+                "approvalStatus": final_approval["status"] if final_approval else None,
+                "executionOutcome": "not_started" if scenario == "cancel" else final_approval.get("executionOutcome"),
+                "taskOutcome": task["status"]["execution"]["outcome"], "taskPhase": task["status"]["phase"],
+                "deliveryOutcome": task["status"].get("delivery", {}).get("outcome"), "counts": counts,
+                **cancellation_evidence,
+            })
+            self.save()
         if scenario == "cancel":
             self.observe(name, False)
         print(f"Passed {scenario}: {counts['inventoryReads']} lookup, {counts['workOrderExecutions']} work-order executions.", flush=True)
 
     def save(self):
-        self.args.report.parent.mkdir(parents=True, exist_ok=True)
-        self.args.report.write_text(json.dumps(self.report, indent=2) + "\n")
+        with self._state_lock():
+            self.args.report.parent.mkdir(parents=True, exist_ok=True)
+            self.args.report.write_text(json.dumps(self.report, indent=2) + "\n")
 
 
 def main():

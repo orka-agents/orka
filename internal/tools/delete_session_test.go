@@ -13,7 +13,6 @@ import (
 	"testing"
 )
 
-// mockSessionDeleter implements the SessionDeleter interface for testing.
 type mockSessionDeleter struct {
 	deletedNamespace string
 	deletedSessionID string
@@ -24,20 +23,6 @@ func (m *mockSessionDeleter) DeleteSession(_ context.Context, namespace, session
 	m.deletedNamespace = namespace
 	m.deletedSessionID = sessionID
 	return m.err
-}
-
-func TestDeleteSessionTool_Name(t *testing.T) {
-	tool := &DeleteSessionTool{}
-	if got := tool.Name(); got != deleteSessionToolName {
-		t.Errorf("Name() = %v, want %v", got, deleteSessionToolName)
-	}
-}
-
-func TestDeleteSessionTool_Description(t *testing.T) {
-	tool := &DeleteSessionTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
 }
 
 func TestDeleteSessionTool_Parameters(t *testing.T) {
@@ -148,7 +133,6 @@ func TestDeleteSessionTool_Execute(t *testing.T) {
 				t.Errorf("expected message 'Session deleted', got %v", data[messageField])
 			}
 
-			// Verify the deleter was called with correct args
 			if tt.deleter != nil {
 				expectedNS := defaultNamespace
 				if ns, ok := tt.args[namespaceField].(string); ok && ns != "" {

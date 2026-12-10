@@ -10,11 +10,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
+	"github.com/anthropics/anthropic-sdk-go/shared"
 
 	"github.com/orka-agents/orka/internal/llm"
 	"github.com/orka-agents/orka/internal/tracing/genai"
@@ -30,19 +33,22 @@ type streamUsageState struct {
 	Provider              string
 }
 
+const providerName = "anthropic"
+
 func init() {
-	llm.RegisterProvider("anthropic", func(config llm.ProviderConfig) (llm.Provider, error) {
+	llm.RegisterProvider(providerName, func(config llm.ProviderConfig) (llm.Provider, error) {
 		return NewProvider(config)
 	})
 }
 
-// Provider implements the llm.Provider interface for Anthropic
 type Provider struct {
 	client *anthropic.Client
 }
 
-// NewProvider creates a new Anthropic provider
 func NewProvider(config llm.ProviderConfig) (*Provider, error) {
+	if config.BearerToken != nil || config.Relay != nil {
+		return nil, llm.ErrBearerTokenUnsupported
+	}
 	if config.APIKey == "" {
 		return nil, llm.ErrAPIKeyRequired
 	}
@@ -54,8 +60,6 @@ func NewProvider(config llm.ProviderConfig) (*Provider, error) {
 	}
 
 	if config.BaseURL != "" {
-		// The Anthropic SDK appends "v1/messages" to the base URL, so strip
-		// a trailing "/v1" or "/v1/" to avoid a doubled path segment.
 		base := strings.TrimRight(config.BaseURL, "/")
 		base = strings.TrimSuffix(base, "/v1")
 		opts = append(opts, option.WithBaseURL(base))
@@ -68,59 +72,139 @@ func NewProvider(config llm.ProviderConfig) (*Provider, error) {
 	}, nil
 }
 
-// Name returns the provider name
 func (p *Provider) Name() string {
-	return "anthropic"
+	return providerName
 }
 
 func (p *Provider) TelemetryProviderName() string {
 	return genai.ProviderAnthropic
 }
 
-// Complete sends a completion request
 func (p *Provider) Complete(ctx context.Context, req *llm.CompletionRequest) (*llm.CompletionResponse, error) {
 	params := buildRequestParams(req)
 
-	// Make the request
-	message, err := p.client.Messages.New(ctx, params)
-	if err != nil {
-		return nil, toProviderError(err)
+	streamCtx, guard := newIdleGuard(ctx)
+	defer guard.stop()
+	stream := p.client.Messages.NewStreaming(streamCtx, params, guard.middleware())
+	defer func() { _ = stream.Close() }()
+
+	acc := completionAccumulator{provider: p.TelemetryProviderName()}
+	for stream.Next() {
+		if err := acc.add(stream.Current()); err != nil {
+			return acc.failed(toProviderError(err))
+		}
+	}
+	if idled(streamCtx) && ctx.Err() == nil {
+		return acc.failed(stalledStreamError())
+	}
+	if err := stream.Err(); err != nil {
+		pe := toProviderError(err)
+		if acc.started && pe.StatusCode == 0 && ctx.Err() == nil {
+			pe.StatusCode = http.StatusBadGateway
+		}
+		return acc.failed(pe)
+	}
+	if !acc.completed {
+		return acc.failed(&llm.ProviderError{
+			Provider:   providerName,
+			Message:    "anthropic stream ended before the message finished",
+			StatusCode: http.StatusBadGateway,
+		})
 	}
 
-	// Convert response
-	resp := &llm.CompletionResponse{
-		Provider:              p.TelemetryProviderName(),
-		ID:                    message.ID,
-		Model:                 message.Model,
-		StopReason:            string(message.StopReason),
-		InputTokens:           int(message.Usage.InputTokens),
-		OutputTokens:          int(message.Usage.OutputTokens),
-		InputExcludesCache:    true,
-		UsageReported:         message.Usage.JSON.InputTokens.Valid() && message.Usage.JSON.OutputTokens.Valid(),
-		CachedInputTokens:     llm.ReportedTokenCount(message.Usage.CacheReadInputTokens, message.Usage.JSON.CacheReadInputTokens.Valid()),
-		CacheWriteInputTokens: llm.ReportedTokenCount(message.Usage.CacheCreationInputTokens, message.Usage.JSON.CacheCreationInputTokens.Valid()),
+	resp := acc.usage()
+	if req.ResponsesInput {
+		resp.OutputItems = []llm.AssistantOutputItem{}
 	}
-
-	// Extract content and tool calls
-	for _, block := range message.Content {
+	textItemOpen := false
+	for _, block := range acc.message.Content {
 		switch b := block.AsAny().(type) {
 		case anthropic.TextBlock:
 			resp.Content += b.Text
+			if req.ResponsesInput && b.Text != "" {
+				if !textItemOpen {
+					resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{})
+					textItemOpen = true
+				}
+				resp.OutputItems[len(resp.OutputItems)-1].Content += b.Text
+			}
 		case anthropic.ToolUseBlock:
-			resp.ToolCalls = append(resp.ToolCalls, llm.ToolCall{
+			call := llm.ToolCall{
 				ID:        b.ID,
 				Name:      b.Name,
 				Arguments: b.Input,
-			})
+			}
+			resp.ToolCalls = append(resp.ToolCalls, call)
+			if req.ResponsesInput {
+				resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{ToolCall: &call})
+				textItemOpen = false
+			}
 		}
 	}
-
 	return resp, nil
 }
 
-// buildMessages converts llm messages to Anthropic format.
+type completionAccumulator struct {
+	provider                                          string
+	message                                           anthropic.Message
+	started, inputReported, outputReported, completed bool
+	cacheRead, cacheWrite                             *int64
+}
+
+func (a *completionAccumulator) add(event anthropic.MessageStreamEventUnion) error {
+	if err := a.message.Accumulate(event); err != nil {
+		return err
+	}
+	switch e := event.AsAny().(type) {
+	case anthropic.MessageStartEvent:
+		u := e.Message.Usage
+		a.started = true
+		a.inputReported = u.JSON.InputTokens.Valid()
+		a.outputReported = u.JSON.OutputTokens.Valid()
+		a.cacheRead = llm.ReportedTokenCount(u.CacheReadInputTokens, u.JSON.CacheReadInputTokens.Valid())
+		a.cacheWrite = llm.ReportedTokenCount(u.CacheCreationInputTokens, u.JSON.CacheCreationInputTokens.Valid())
+	case anthropic.MessageDeltaEvent:
+		u := e.Usage
+		a.inputReported = a.inputReported || u.JSON.InputTokens.Valid()
+		a.outputReported = a.outputReported || u.JSON.OutputTokens.Valid()
+		if u.JSON.CacheReadInputTokens.Valid() {
+			a.cacheRead = llm.ReportedTokenCount(u.CacheReadInputTokens, true)
+		}
+		if u.JSON.CacheCreationInputTokens.Valid() {
+			a.cacheWrite = llm.ReportedTokenCount(u.CacheCreationInputTokens, true)
+		}
+		a.completed = a.completed || e.Delta.StopReason != ""
+	case anthropic.MessageStopEvent:
+		a.completed = true
+	}
+	return nil
+}
+
+func (a *completionAccumulator) usage() *llm.CompletionResponse {
+	return &llm.CompletionResponse{
+		Provider:              a.provider,
+		ID:                    a.message.ID,
+		Model:                 a.message.Model,
+		StopReason:            string(a.message.StopReason),
+		InputTokens:           int(a.message.Usage.InputTokens),
+		OutputTokens:          int(a.message.Usage.OutputTokens),
+		InputExcludesCache:    true,
+		UsageReported:         a.inputReported && a.outputReported,
+		CachedInputTokens:     a.cacheRead,
+		CacheWriteInputTokens: a.cacheWrite,
+	}
+}
+
+func (a *completionAccumulator) failed(err error) (*llm.CompletionResponse, error) {
+	if !a.started {
+		return nil, err
+	}
+	return a.usage(), err
+}
+
 func buildMessages(msgs []llm.Message) []anthropic.MessageParam {
 	messages := make([]anthropic.MessageParam, 0, len(msgs))
+	prevTool := false
 	for _, msg := range msgs {
 		switch msg.Role {
 		case "user":
@@ -141,33 +225,27 @@ func buildMessages(msgs []llm.Message) []anthropic.MessageParam {
 				messages = append(messages, anthropic.NewAssistantMessage(anthropic.NewTextBlock(msg.Content)))
 			}
 		case "tool":
-			messages = append(messages, anthropic.NewUserMessage(
-				anthropic.NewToolResultBlock(msg.ToolCallID, msg.Content, false),
-			))
+			result := anthropic.NewToolResultBlock(msg.ToolCallID, msg.Content, false)
+			if n := len(messages); n > 0 && prevTool {
+				messages[n-1].Content = append(messages[n-1].Content, result)
+			} else {
+				messages = append(messages, anthropic.NewUserMessage(result))
+			}
 		case "system":
 			messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(msg.Content)))
 		}
+		prevTool = msg.Role == "tool"
 	}
 	return messages
 }
 
-// buildToolParams converts llm tool definitions to Anthropic tool params.
 func buildToolParams(tools []llm.Tool) []anthropic.ToolUnionParam {
 	params := make([]anthropic.ToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
-		var schema map[string]json.RawMessage
-		_ = json.Unmarshal(tool.Parameters, &schema)
-		// The SDK's typed fields omit root constraints such as $defs and
-		// additionalProperties. Preserve every field and its raw numeric values.
-		fields := make(map[string]any, len(schema))
-		for name, value := range schema {
-			fields[name] = value
-		}
-
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		toolParam := anthropic.ToolParam{
 			Name:        tool.Name,
 			Description: anthropic.String(tool.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{ExtraFields: fields},
+			InputSchema: canonicalToolInputSchema(tool.Parameters),
 		}
 		if tool.Strict != nil {
 			toolParam.Strict = anthropic.Bool(*tool.Strict)
@@ -177,9 +255,27 @@ func buildToolParams(tools []llm.Tool) []anthropic.ToolUnionParam {
 	return params
 }
 
-// buildRequestParams creates Anthropic MessageNewParams from a completion request.
+func canonicalToolInputSchema(raw json.RawMessage) anthropic.ToolInputSchemaParam {
+	var schema map[string]json.RawMessage
+	if json.Unmarshal(raw, &schema) != nil || schema == nil {
+		schema = map[string]json.RawMessage{}
+	}
+	if _, hasType := schema["type"]; !hasType {
+		schema["type"] = json.RawMessage(`"object"`)
+	}
+	canonical, _ := json.Marshal(schema)
+	return param.Override[anthropic.ToolInputSchemaParam](json.RawMessage(canonical))
+}
+
+func appendSystemText(blocks []anthropic.TextBlockParam, text string) []anthropic.TextBlockParam {
+	if strings.TrimSpace(text) == "" {
+		return blocks
+	}
+	return append(blocks, anthropic.TextBlockParam{Text: text})
+}
+
 func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
-	maxTokens := int64(4096)
+	maxTokens := defaultMaxTokens(req.Model)
 	if req.MaxTokens > 0 {
 		maxTokens = int64(req.MaxTokens)
 	}
@@ -189,27 +285,18 @@ func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
 		MaxTokens: maxTokens,
 	}
 
-	if req.SystemPrompt != "" {
-		params.System = []anthropic.TextBlockParam{
-			{Text: req.SystemPrompt},
-		}
-		if stable := req.SystemPromptStable; stable > 0 && stable < len(req.SystemPrompt) {
-			params.System = []anthropic.TextBlockParam{
-				{Text: req.SystemPrompt[:stable]},
-				{Text: req.SystemPrompt[stable:]},
-			}
-		}
+	if stable := req.SystemPromptStable; stable > 0 && stable < len(req.SystemPrompt) {
+		params.System = appendSystemText(params.System, req.SystemPrompt[:stable])
+		params.System = appendSystemText(params.System, req.SystemPrompt[stable:])
+	} else {
+		params.System = appendSystemText(params.System, req.SystemPrompt)
 	}
 	messages := req.Messages
 	if req.ResponsesInput {
-		// Responses retains system/developer messages in history. Anthropic
-		// accepts instructions only in its top-level system field.
 		messages = make([]llm.Message, 0, len(req.Messages))
 		for _, message := range req.Messages {
 			if message.Role == "system" {
-				if message.Content != "" {
-					params.System = append(params.System, anthropic.TextBlockParam{Text: message.Content})
-				}
+				params.System = appendSystemText(params.System, message.Content)
 				continue
 			}
 			messages = append(messages, message)
@@ -217,7 +304,7 @@ func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
 	}
 	params.Messages = buildMessages(messages)
 
-	if req.HasTemperature() {
+	if req.HasTemperature() && acceptsSamplingParams(req.Model) {
 		params.Temperature = anthropic.Float(req.Temperature)
 	}
 
@@ -229,16 +316,6 @@ func buildRequestParams(req *llm.CompletionRequest) anthropic.MessageNewParams {
 	return params
 }
 
-// markPromptCache asks Anthropic to cache the request's prefix. Anthropic
-// caches nothing unless a block names a cache_control breakpoint, and a later
-// request reuses everything up to an earlier breakpoint whose prefix is byte
-// for byte the same. The breakpoint on the first system block, the stable part
-// of a split system prompt, keeps the tools and fixed instructions cached when
-// the rest of the system prompt changes. The breakpoint on the last system
-// block keeps the whole system prompt cached when history is truncated. The
-// breakpoint on the last message block moves forward every step, so each
-// tool-loop step reuses the whole conversation before it. At most three of the
-// four breakpoints a request may name.
 func markPromptCache(params *anthropic.MessageNewParams) {
 	if n := len(params.System); n > 0 {
 		for _, i := range []int{0, n - 1} {
@@ -251,7 +328,7 @@ func markPromptCache(params *anthropic.MessageNewParams) {
 		blocks := params.Messages[n-1].Content
 		for _, block := range slices.Backward(blocks) {
 			if text := block.OfText; text != nil && text.Text == "" {
-				continue // the API refuses cache_control on an empty text block
+				continue
 			}
 			if cacheControl := block.GetCacheControl(); cacheControl != nil {
 				*cacheControl = anthropic.NewCacheControlEphemeralParam()
@@ -261,8 +338,6 @@ func markPromptCache(params *anthropic.MessageNewParams) {
 	}
 }
 
-// handleStreamEvent processes a single stream event and sends chunks via send.
-// Returns false if the context was cancelled and the caller should stop.
 func handleStreamEvent(
 	event anthropic.MessageStreamEventUnion,
 	send func(llm.StreamChunk) bool,
@@ -364,19 +439,25 @@ func handleStreamEvent(
 			return false
 		}
 	case anthropic.MessageStopEvent:
-		// Final stop if not already sent via MessageDeltaEvent
 	}
 	return true
 }
 
-// Stream sends a streaming completion request
 func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-chan llm.StreamChunk, error) {
 	ch := make(chan llm.StreamChunk)
 
 	go func() {
 		defer close(ch)
 
+		params := buildRequestParams(req)
+		streamCtx, guard := newIdleGuard(ctx)
+		defer guard.stop()
+		stream := p.client.Messages.NewStreaming(streamCtx, params, guard.middleware())
+		defer func() { _ = stream.Close() }()
+
 		send := func(chunk llm.StreamChunk) bool {
+			guard.pause()
+			defer guard.touch()
 			select {
 			case ch <- chunk:
 				return true
@@ -384,9 +465,6 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 				return false
 			}
 		}
-
-		params := buildRequestParams(req)
-		stream := p.client.Messages.NewStreaming(ctx, params)
 
 		var currentToolCall *llm.ToolCall
 		var toolCallArgs []byte
@@ -399,6 +477,10 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 			}
 		}
 
+		if idled(streamCtx) && ctx.Err() == nil {
+			send(llm.StreamChunk{Error: stalledStreamError(), Done: true})
+			return
+		}
 		if err := stream.Err(); err != nil {
 			send(llm.StreamChunk{Error: toProviderError(err), Done: true})
 		}
@@ -407,15 +489,35 @@ func (p *Provider) Stream(ctx context.Context, req *llm.CompletionRequest) (<-ch
 	return ch, nil
 }
 
-// toProviderError wraps an error as a ProviderError, extracting the HTTP status
-// code from the Anthropic SDK error type when available.
+func stalledStreamError() *llm.ProviderError {
+	return &llm.ProviderError{
+		Provider:   providerName,
+		Message:    "anthropic stream sent nothing for " + streamIdleTimeout.String(),
+		StatusCode: http.StatusBadGateway,
+	}
+}
+
+var streamErrorStatus = map[shared.ErrorType]int{
+	shared.ErrorTypeInvalidRequestError: http.StatusBadRequest,
+	shared.ErrorTypeAuthenticationError: http.StatusUnauthorized,
+	shared.ErrorTypeBillingError:        http.StatusPaymentRequired,
+	shared.ErrorTypePermissionError:     http.StatusForbidden,
+	shared.ErrorTypeNotFoundError:       http.StatusNotFound,
+	shared.ErrorTypeRateLimitError:      http.StatusTooManyRequests,
+	shared.ErrorTypeAPIError:            http.StatusInternalServerError,
+	shared.ErrorTypeTimeoutError:        http.StatusBadGateway,
+	shared.ErrorTypeOverloadedError:     529,
+}
+
 func toProviderError(err error) *llm.ProviderError {
-	pe := &llm.ProviderError{Provider: "anthropic", Message: err.Error()}
+	pe := &llm.ProviderError{Provider: providerName, Message: err.Error()}
 	if apiErr, ok := errors.AsType[*anthropic.Error](err); ok {
 		pe.StatusCode = apiErr.StatusCode
+		if status, known := streamErrorStatus[apiErr.Type()]; known && apiErr.StatusCode < http.StatusBadRequest {
+			pe.StatusCode = status
+		}
 	}
 	return pe
 }
 
-// Ensure Provider implements llm.Provider
 var _ llm.Provider = (*Provider)(nil)

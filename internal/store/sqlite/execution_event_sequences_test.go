@@ -12,6 +12,7 @@ import (
 )
 
 func TestExecutionEventStoreLatestSeqsScopesAndRefreshesHeads(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	appendSequenceBatchEvents(t, s, "default", "task-a", 3)
 	appendSequenceBatchEvents(t, s, "default", "task-b", 1)
@@ -35,8 +36,6 @@ func TestExecutionEventStoreLatestSeqsScopesAndRefreshesHeads(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]int64{"task-a": 5, "task-b": 0}, other)
 
-	// Recovery reads persisted stream heads after a store reopen, without a
-	// process-local append notification or sequence cache.
 	require.NoError(t, s.db.Close())
 	db, err := NewDB(s.dbPath)
 	require.NoError(t, err)
@@ -48,6 +47,7 @@ func TestExecutionEventStoreLatestSeqsScopesAndRefreshesHeads(t *testing.T) {
 }
 
 func TestExecutionEventStoreLatestSeqsReturnsEveryBoundedBatch(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	count := sqliteExecutionEventSeqBatchSize*2 + 3
 	requested := make([]string, 0, count+2)
@@ -66,7 +66,6 @@ func TestExecutionEventStoreLatestSeqsReturnsEveryBoundedBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, latest)
 
-	// Query rows must release the single connection before projection writes.
 	appendSequenceBatchEvents(t, s, "default", requested[0], 1)
 	refreshed, err := s.GetLatestExecutionEventSeqs(t.Context(), "default", "", requested)
 	require.NoError(t, err)
@@ -75,6 +74,7 @@ func TestExecutionEventStoreLatestSeqsReturnsEveryBoundedBatch(t *testing.T) {
 }
 
 func TestExecutionEventStoreLatestSeqsValidationAndReadFailure(t *testing.T) {
+	t.Parallel()
 	t.Run("empty input requires no database query", func(t *testing.T) {
 		s := NewStore(nil, "")
 		latest, err := s.GetLatestExecutionEventSeqs(t.Context(), "default", "", nil)

@@ -35,13 +35,17 @@ const (
 	repositoryMonitorValidationNetworkSandboxVolume   = "validation-network-sandbox"
 	repositoryMonitorValidationCommandSourceVolume    = "validation-command-source"
 	repositoryMonitorValidationCommandVolume          = "validation-command"
+	repositoryMonitorValidationDeltaCapabilityVolume  = "validation-delta-capability"
 	repositoryMonitorValidationNetworkProbeContainer  = "probe-validation-network-access"
 	repositoryMonitorValidationCommandContainer       = "materialize-validation-command"
+	repositoryMonitorValidationDeltaApplyContainer    = "apply-workspace-delta"
 	repositoryMonitorValidationNetworkGateContainer   = "await-validation-network-policy"
 	repositoryMonitorValidationNetworkGateMount       = "/var/run/orka/validation-network"
 	repositoryMonitorValidationNetworkSandboxMount    = "/var/run/orka/validation-sandbox"
 	repositoryMonitorValidationCommandSourceMount     = "/var/run/orka/validation-command-source"
 	repositoryMonitorValidationCommandMount           = "/var/run/orka/validation-command"
+	repositoryMonitorValidationDeltaCapabilityMount   = "/var/run/orka/validation-delta-capability"
+	repositoryMonitorValidationDeltaCapabilityKey     = "capability"
 	repositoryMonitorValidationNetworkSandboxBinary   = "worker"
 	repositoryMonitorValidationCommandFile            = "command"
 	repositoryMonitorValidationNetworkGateKey         = "ready"
@@ -49,6 +53,7 @@ const (
 	repositoryMonitorValidationNetworkGateReady       = "true"
 	repositoryMonitorValidationNetworkProbeWorkerMode = "--wait-for-validation-network-access"
 	repositoryMonitorValidationCommandWorkerMode      = "--materialize-validation-command"
+	repositoryMonitorValidationDeltaApplyWorkerMode   = "--apply-workspace-delta"
 	repositoryMonitorValidationNetworkGateWorkerMode  = "--wait-for-validation-network-policy"
 	repositoryMonitorValidationSandboxWorkerMode      = "--run-validation-network-sandbox"
 	repositoryMonitorValidationWorkerContainer        = "worker"
@@ -81,7 +86,7 @@ func mayBeRepositoryMonitorValidationTask(task *corev1alpha1.Task) bool {
 }
 
 func (r *TaskReconciler) repositoryMonitorValidationSafetyTask(ctx context.Context, task *corev1alpha1.Task) bool {
-	if isRepositoryMonitorValidationTask(task) {
+	if isConfinedVerificationTask(task, isRepositoryMonitorValidationTask(task)) {
 		return true
 	}
 	if !mayBeRepositoryMonitorValidationTask(task) {
@@ -243,8 +248,12 @@ func (r *TaskReconciler) ensureRepositoryMonitorValidationNetworkGate(ctx contex
 	return r.ensureRepositoryMonitorValidationNetworkGateForTask(ctx, task, validationTask)
 }
 
+func isConfinedVerificationTask(task *corev1alpha1.Task, monitorValidation bool) bool {
+	return monitorValidation || isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+}
+
 func (r *TaskReconciler) ensureRepositoryMonitorValidationNetworkGateForTask(ctx context.Context, task *corev1alpha1.Task, validationTask bool) (bool, error) {
-	if !validationTask {
+	if !isConfinedVerificationTask(task, validationTask) {
 		return true, nil
 	}
 	current := &corev1.ConfigMap{}
@@ -303,10 +312,10 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 	if err != nil {
 		return err
 	}
-	if !validationTask {
+	if !isConfinedVerificationTask(task, validationTask) {
 		return nil
 	}
-	if err := r.validateRepositoryMonitorValidationJob(ctx, task, job); err != nil {
+	if err := r.validateConfinedVerificationJob(ctx, task, job, validationTask); err != nil {
 		return err
 	}
 	gate := &corev1.ConfigMap{}
@@ -335,7 +344,7 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 		}
 		return nil
 	}
-	prepared, err := repositoryMonitorValidationPreconditionsCompleted(pod, isRepositoryMonitorRepairValidationTask(task))
+	prepared, err := confinedVerificationPreconditionsCompleted(pod, validationTask, isRepositoryMonitorRepairValidationTask(task))
 	if err != nil {
 		return err
 	}
@@ -364,9 +373,6 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 		if err := r.Create(ctx, repositoryMonitorValidationNetworkPolicy(task)); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
-		// A later reconcile marks the policy ready. The Pod gate then proves the
-		// repository endpoint is blocked from the Pod network namespace before
-		// the validation container can start.
 		return nil
 	}
 	if err := validateRepositoryMonitorValidationNetworkPolicy(task, policy); err != nil {
@@ -377,7 +383,7 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 	return r.Patch(ctx, gate, patch)
 }
 
-func (r *TaskReconciler) validateRepositoryMonitorValidationJob(ctx context.Context, task *corev1alpha1.Task, actual *batchv1.Job) error {
+func (r *TaskReconciler) validateConfinedVerificationJob(ctx context.Context, task *corev1alpha1.Task, actual *batchv1.Job, monitorValidation bool) error {
 	if r.JobBuilder == nil || r.Scheme == nil {
 		return repositoryMonitorValidationConfinementErrorf("validation Job renderer is unavailable")
 	}
@@ -385,7 +391,7 @@ func (r *TaskReconciler) validateRepositoryMonitorValidationJob(ctx context.Cont
 	if renderTask.Status.Attempts > 0 {
 		renderTask.Status.Attempts--
 	}
-	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true})
+	expected, err := r.JobBuilder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{RepositoryMonitorValidation: monitorValidation})
 	if err != nil {
 		return repositoryMonitorValidationConfinementErrorf("render expected validation Job: %v", err)
 	}
@@ -526,7 +532,6 @@ func defaultRepositoryMonitorValidationContainer(container *corev1.Container) {
 		container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	}
 	for i := range container.Env {
-		// The API server defaults an env fieldRef's apiVersion to v1.
 		if from := container.Env[i].ValueFrom; from != nil && from.FieldRef != nil && from.FieldRef.APIVersion == "" {
 			from.FieldRef.APIVersion = "v1"
 		}
@@ -570,13 +575,13 @@ func (r *TaskReconciler) repositoryMonitorValidationPod(ctx context.Context, tas
 	return matched, nil
 }
 
-func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (bool, error) {
+func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (*taskWorkloadTermination, error) {
 	pod, err := r.repositoryMonitorValidationPod(ctx, task, job)
 	if err != nil || pod == nil {
-		return false, err
+		return nil, err
 	}
 	if repositoryMonitorValidationPodDisrupted(pod) {
-		return false, nil
+		return nil, nil
 	}
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
@@ -588,11 +593,11 @@ func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Co
 			terminated = status.LastTerminationState.Terminated
 		}
 		if terminated == nil || terminated.ExitCode == 0 || !repositoryMonitorValidationTerminationExecuted(terminated) {
-			return false, nil
+			return nil, nil
 		}
-		return true, nil
+		return newTaskWorkloadTermination(terminated), nil
 	}
-	return false, nil
+	return nil, nil
 }
 
 func repositoryMonitorValidationPodDisrupted(pod *corev1.Pod) bool {
@@ -699,12 +704,13 @@ func repositoryMonitorValidationMetadataContains(actual, expected map[string]str
 	return true
 }
 
-func repositoryMonitorValidationPreconditionsCompleted(pod *corev1.Pod, repairPatch bool) (bool, error) {
+func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandMaterializer, repairPatch bool) (bool, error) {
 	if pod == nil {
 		return false, nil
 	}
 	foundWorkspace := false
 	foundCommand := false
+	foundDelta := false
 	foundProbe := false
 	foundPatch := false
 	for i := range pod.Spec.InitContainers {
@@ -713,6 +719,8 @@ func repositoryMonitorValidationPreconditionsCompleted(pod *corev1.Pod, repairPa
 			foundWorkspace = true
 		case repositoryMonitorValidationCommandContainer:
 			foundCommand = true
+		case repositoryMonitorValidationDeltaApplyContainer:
+			foundDelta = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			foundProbe = true
 		case repositoryMonitorRepairValidationPatchContainer:
@@ -728,7 +736,7 @@ func repositoryMonitorValidationPreconditionsCompleted(pod *corev1.Pod, repairPa
 	if !foundWorkspace {
 		return false, repositoryMonitorValidationConfinementErrorf("validation Pod is missing the workspace preparation init container")
 	}
-	if !foundCommand {
+	if requireCommandMaterializer && !foundCommand {
 		return false, repositoryMonitorValidationConfinementErrorf("validation Pod is missing the command materializer init container")
 	}
 	if !foundProbe {
@@ -736,7 +744,8 @@ func repositoryMonitorValidationPreconditionsCompleted(pod *corev1.Pod, repairPa
 	}
 
 	workspacePrepared := false
-	commandMaterialized := false
+	commandMaterialized := !requireCommandMaterializer
+	deltaApplied := !foundDelta
 	networkBaselineEstablished := false
 	patchApplied := !repairPatch
 	for i := range pod.Status.InitContainerStatuses {
@@ -749,11 +758,13 @@ func repositoryMonitorValidationPreconditionsCompleted(pod *corev1.Pod, repairPa
 			workspacePrepared = true
 		case repositoryMonitorValidationCommandContainer:
 			commandMaterialized = true
+		case repositoryMonitorValidationDeltaApplyContainer:
+			deltaApplied = true
 		case repositoryMonitorValidationNetworkProbeContainer:
 			networkBaselineEstablished = true
 		case repositoryMonitorRepairValidationPatchContainer:
 			patchApplied = true
 		}
 	}
-	return workspacePrepared && commandMaterialized && networkBaselineEstablished && patchApplied, nil
+	return workspacePrepared && commandMaterialized && deltaApplied && networkBaselineEstablished && patchApplied, nil
 }

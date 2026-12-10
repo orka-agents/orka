@@ -18,6 +18,7 @@ import (
 )
 
 func TestControllerEpochMutationSerializesTakeoverAndReleasesOnError(t *testing.T) {
+	t.Parallel()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	ctx := t.Context()
 	sentinel := errors.New("mutation failed")
@@ -28,8 +29,6 @@ func TestControllerEpochMutationSerializesTakeoverAndReleasesOnError(t *testing.
 		if !bounded || time.Until(deadline) > 21*time.Second {
 			t.Fatal("external mutation did not receive a bounded context")
 		}
-		// Takeover uses a distinct store instance so this checks the durable
-		// Lease authority, not just a per-instance synchronization primitive.
 		successor, err := New(kubeStore.client, testControlNamespace, WithAPIReader(kubeStore.readClient()))
 		if err != nil {
 			t.Fatal(err)
@@ -53,6 +52,7 @@ func TestControllerEpochMutationSerializesTakeoverAndReleasesOnError(t *testing.
 }
 
 func TestControllerEpochMutationRejectsMissingClientAndCallback(t *testing.T) {
+	t.Parallel()
 	var missing *Store
 	if err := missing.WithControllerEpochMutation(t.Context(), store.ControllerEpochFence{}, func(context.Context) error { t.Fatal("callback ran"); return nil }); err == nil {
 		t.Fatal("nil control store accepted a mutation")
@@ -64,13 +64,12 @@ func TestControllerEpochMutationRejectsMissingClientAndCallback(t *testing.T) {
 }
 
 func TestControllerEpochMutationHeldLockContentionAndRecovery(t *testing.T) {
+	t.Parallel()
 	owner, rawClient, fence := newTestStoreWithEpoch(t)
 	_, snapshot, err := owner.requireControllerEpoch(t.Context(), fence)
 	require.NoError(t, err)
 	release := sync.OnceFunc(func() { owner.releaseControllerEpochMutation(snapshot) })
 	t.Cleanup(release)
-	// A distinct Store bypasses the owner's local queue and must acquire the
-	// same durable Lease before its callback can run.
 	contender, err := New(rawClient, testControlNamespace, WithAPIReader(rawClient))
 	require.NoError(t, err)
 	called := 0
@@ -87,6 +86,7 @@ func TestControllerEpochMutationHeldLockContentionAndRecovery(t *testing.T) {
 }
 
 func TestControllerEpochMutationCASContentionAndRecovery(t *testing.T) {
+	t.Parallel()
 	_, rawClient, fence := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)
 	require.True(t, ok)
@@ -118,6 +118,7 @@ func TestControllerEpochMutationCASContentionAndRecovery(t *testing.T) {
 }
 
 func TestControllerEpochMutationDefinitiveFailuresAreNotContention(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []struct {
 		name string
 		kind error

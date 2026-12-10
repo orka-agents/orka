@@ -9,7 +9,7 @@ description: "Building, running, and regenerating Orka locally."
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Go | 1.26.2 or newer | `go.mod` keeps `go 1.26.2` and prefers `toolchain go1.27.2`. With automatic toolchain selection, Go downloads 1.27.2 when needed. CI builds on 1.27. |
+| Go | 1.26.2 or newer | `go.mod` keeps `go 1.26.2` and prefers `toolchain go1.27.4`. With automatic toolchain selection, Go downloads 1.27.4 when needed. CI builds on 1.27. |
 | Bun | current | Builds the React dashboard, which is embedded into the controller binary. Bun 1.4.2 has a [known Windows/WSL setup issue](#windows-bsod-during-ui-dependency-installation); use 1.3.13 there. |
 | Docker | with BuildKit | The Dockerfiles use BuildKit syntax. Docker Desktop and any modern Docker Engine have it on by default. |
 | kubectl | matching your cluster | |
@@ -57,7 +57,7 @@ For a normal manifest or chart contribution:
 3. Review and commit the source changes together with all changes under `manifest_staging/`.
 4. Do not promote the chart in an ordinary feature PR. The root snapshots may intentionally remain at the current release while staging contains the next release.
 
-`make manifests` rebuilds staging from scratch, so direct changes in `manifest_staging/` are clobbered. CI reruns generation and requires a clean diff to detect stale output; run `make manifests` and inspect `git diff` for the same drift check locally.
+`make manifests` rebuilds staging from scratch, so direct changes in `manifest_staging/` are clobbered. CI reruns generation and requires a clean diff to detect stale output; run `make verify-generated` on a clean working tree for the same drift check locally. It also covers `make generate` output and names the command that fixes each stale file.
 
 Release preparation runs the staged release targets:
 
@@ -118,6 +118,7 @@ The repository has additional GitHub Actions workflows in addition to the normal
 - `Live Copilot Proxy E2E` — runs by manual dispatch only. It exercises native `type: ai` and compatibility API paths through a live external proxy used as test infrastructure. `Agent Runtime E2E` separately executes the built-in Codex, OpenCode, Claude, and Copilot RuntimePools end to end.
 - `Live GitHub OIDC E2E` — builds the PR controller image, deploys it to Kind, authenticates to Orka with a real GitHub Actions OIDC token, and verifies `spec.requestedBy` stamping plus client provenance-tampering rejection.
 - `Gateway Live E2E` — runs on relevant pushes and pull requests or by manual dispatch. It creates a fresh Kind cluster, generates disposable TLS and bearer credentials, deploys the TLS reference adapter and deterministic echo `AgentRuntime`, and verifies invalid authentication, accepted and duplicate ingress, runtime-backed Task completion, final delivery, idempotency, and correlation metadata. It is model-free and secret-free and does not use repository or provider credentials.
+- `Storage Adapter E2E` — runs on pushes and pull requests touching the storage packages, the controller, the chart or the storage fixtures, or by manual dispatch. It runs `scripts/storage-adapter-e2e.sh`, which installs the chart in Kind with its storage bound to the test-only SQLite adapter in `test/fixtures/storageadapter` and checks Tasks, Session turns, a controller restart, an adapter outage and a wrong-audience refusal through the API. It is model-free and secret-free. See [Storage adapter E2E](testing.md#storage-adapter-e2e).
 - `Repository Monitor Smoke` — runs automatically on PRs and pushes touching monitor-relevant Go, CRD/config, worker, or dependency paths. It creates the UI embed stub and runs focused Go tests for monitor store/API/controller behavior, GitHub pull request event queueing, targeted single-PR inventory runs, read-only review task job construction, stdout result forwarding, `create_pr_monitor` repository URL and credential validation, GitHub tool `repo_url` scope enforcement, and PR review marker tooling.
 - `Live Connectors E2E` — builds the PR controller, the native AI worker, and the connectors fixture (an OIDC issuer, a fake OAuth provider with short-lived tokens, a resource API, and a scripted model) into Kind, then proves the linked-account lifecycle end to end: a person signs in through the OIDC fixture, links the fake provider (`POST /api/v1/connections`, the consent redirect, and the fragment-carried completion), a native `type: ai` Task created by that person reads through the linked token, its write parks for approval and runs once approved, the second read is served by a refreshed token because the first one expired meanwhile, another person sees no link, and disconnecting revokes the tokens and removes the Connection. It runs the controller with the fixture-only `--connectors-allow-private-endpoints` allowance (a literal acknowledgement value that the controller accepts only together with a plain-http localhost callback base) so the provider may live in the cluster. It is model-free and secret-free.
 
@@ -128,6 +129,7 @@ bash -n scripts/live-copilot-proxy-e2e.sh
 bash -n scripts/agent-runtime-e2e.sh scripts/agent-runtime-kind-e2e.sh scripts/lib/agent-runtime-kind-bootstrap.sh
 bash -n scripts/live-github-oidc-e2e.sh
 bash -n scripts/live-connectors-e2e.sh
+bash -n scripts/storage-adapter-e2e.sh
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-copilot-proxy-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/agent-runtime-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/release-qualification.yml
@@ -135,6 +137,7 @@ go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/gateway-e2e.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/repository-monitor-smoke.yml
 go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/live-connectors-e2e.yml
+go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/storage-adapter-e2e.yml
 ```
 
 ### External workspace local proof
@@ -360,6 +363,12 @@ make build       # Now the Go build will succeed
 ```
 
 If the UI isn't built, the `ensure-ui-embed` Makefile target creates a stub `internal/uiembed/dist/index.html` so the Go build doesn't fail — but the embedded UI won't work.
+
+### Storage contract module
+
+`pkg/storage` is a nested Go module that the root module requires through a `replace` directive. Root `./...` patterns skip it, so run its tests with `go -C pkg/storage test ./...`; `make fmt`, `make vet`, `make test` and `make lint` already do. A Dockerfile that runs `go mod download` must copy `pkg/storage/go.mod` and `pkg/storage/go.sum` first.
+
+`make generate` also runs `make generate-storage`, which installs pinned buf and protoc plugins into `bin/storage-proto` on first use and regenerates the storage wire code from `pkg/storage/proto`. It needs no `protoc` install. `make verify-storage-generated` checks the committed code without changing the tree. See [storage contracts](https://github.com/orka-agents/orka/blob/main/docs/development/storage-contracts.md#wire-protocol).
 
 ### CLI version injection
 

@@ -167,6 +167,7 @@ func externalCleanupReviewGone(t *testing.T, f *externalRuntimePoolFixture) {
 }
 
 func TestExternalCredentialReceiptsRecoverMetadataAndCreateResponsesBeforePublication(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{runtimePoolAuthLabel, runtimePoolProviderCredentialLabel} {
 		for _, stage := range []string{"intent", "issued", "uid", "create", "binding"} {
 			if stage == "binding" && role != runtimePoolAuthLabel {
@@ -213,6 +214,7 @@ func TestExternalCredentialReceiptsRecoverMetadataAndCreateResponsesBeforePublic
 }
 
 func TestExternalCredentialIssuedUnknownUIDAbsenceNeverReplaysOrFinalizes(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{runtimePoolAuthLabel, runtimePoolProviderCredentialLabel} {
 		for _, stage := range []string{"create", "issued"} {
 			t.Run(role+"/"+stage, func(t *testing.T) {
@@ -238,6 +240,7 @@ func TestExternalCredentialIssuedUnknownUIDAbsenceNeverReplaysOrFinalizes(t *tes
 }
 
 func TestExternalCredentialDefinitiveCreateRejectionAllowsNormalCleanup(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	c.role, c.stage = runtimePoolAuthLabel, "create"
 	c.createError = apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "private", errors.New("admission rejected"))
@@ -257,6 +260,7 @@ func TestExternalCredentialDefinitiveCreateRejectionAllowsNormalCleanup(t *testi
 }
 
 func TestExternalCoreCleanupPreservesSpoofedForeignResourcesAndDeletesExactChildren(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.r.EnablePDB = true
 	f.publish(t)
@@ -305,6 +309,7 @@ func TestExternalCoreCleanupPreservesSpoofedForeignResourcesAndDeletesExactChild
 }
 
 func TestExternalCoreCleanupPreservesSameKeyForeignDiscoveryShapes(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"service", "pdb"} {
 		for _, drift := range []string{"owner", "key", "spec"} {
 			t.Run(kind+"/"+drift, func(t *testing.T) {
@@ -354,6 +359,7 @@ func TestExternalCoreCleanupPreservesSameKeyForeignDiscoveryShapes(t *testing.T)
 }
 
 func TestExternalCoreCleanupAcceptsAPIDefaultsAndObservesReplacementUID(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.r.EnablePDB = true
 	f.publish(t)
@@ -374,8 +380,6 @@ func TestExternalCoreCleanupAcceptsAPIDefaultsAndObservesReplacementUID(t *testi
 	if err := c.Update(context.Background(), service); err != nil {
 		t.Fatal(err)
 	}
-	// The actual deleted UID disappears; a same-name replacement is foreign
-	// and cannot be deleted or hold up this Core allocation's finalizer.
 	c.replaceAfterDelete = true
 	remaining, err := f.r.deleteExternalCoreDiscoveryResources(context.Background(), &pool, cfg)
 	if err != nil || remaining {
@@ -405,6 +409,7 @@ func (r externalCleanupUnavailableReader) Get(ctx context.Context, key client.Ob
 }
 
 func TestExternalCoreCleanupReadOutageKeepsFinalizerAndRetries(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.publish(t)
 	externalCleanupReviewDelete(t, f)
@@ -421,6 +426,7 @@ func TestExternalCoreCleanupReadOutageKeepsFinalizerAndRetries(t *testing.T) {
 }
 
 func TestExternalCredentialReceiptPruningRecoversRejectedAndLostResponse(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{runtimePoolAuthLabel, runtimePoolProviderCredentialLabel} {
 		for _, lost := range []bool{false, true} {
 			t.Run(role+map[bool]string{false: "/rejected", true: "/lost"}[lost], func(t *testing.T) {
@@ -449,6 +455,7 @@ func TestExternalCredentialReceiptPruningRecoversRejectedAndLostResponse(t *test
 }
 
 func TestExternalCredentialSameNameForeignUIDIsNeverSeededOrDeleted(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.publish(t)
 	auth := runtimePoolTestPrivateAuthSecret(t, f.r, f.pool)
@@ -475,6 +482,7 @@ func TestExternalCredentialSameNameForeignUIDIsNeverSeededOrDeleted(t *testing.T
 }
 
 func TestExternalCredentialForeignPreseedsAreNotAdoptedOrCollected(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	cfg, err := f.r.runtimePoolConfig(f.pool)
 	if err != nil {
@@ -518,6 +526,7 @@ func TestExternalCredentialForeignPreseedsAreNotAdoptedOrCollected(t *testing.T)
 }
 
 func TestExternalCoreCleanupUsesFrozenRuntimeNamespaceAndPrivateReceipts(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.r.EnablePDB = true
 	f.r.RuntimeNamespace = "separate-runtime"
@@ -554,6 +563,7 @@ func TestExternalCoreCleanupUsesFrozenRuntimeNamespaceAndPrivateReceipts(t *test
 }
 
 func TestExternalCredentialCleanupUsesReceiptsAcrossEpochAndTokenRotation(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.publish(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -585,6 +595,7 @@ func TestExternalCredentialCleanupUsesReceiptsAcrossEpochAndTokenRotation(t *tes
 }
 
 func TestExternalCredentialLegacyExactAuthUIDCleanupLeavesUnknownProvider(t *testing.T) {
+	t.Parallel()
 	for _, bootstrapOnly := range []bool{false, true} {
 		t.Run(map[bool]string{false: "name-and-uid", true: "bootstrap-uid"}[bootstrapOnly], func(t *testing.T) {
 			f, c := externalCleanupReviewFixture(t)
@@ -600,8 +611,6 @@ func TestExternalCredentialLegacyExactAuthUIDCleanupLeavesUnknownProvider(t *tes
 				delete(pool.Annotations, runtimePoolPrivateAuthSecretBindingAnnotation(7))
 				encoded, _ := json.Marshal(runtimePoolBootstrapInstanceBinding{AuthSecretUID: auth.UID, WorkloadUID: "never-current-runtime"})
 				pool.Annotations[runtimePoolBootstrapInstanceBindingAnnotation] = string(encoded)
-				// Public no-allocation closeout rightly rejects consumed bootstrap;
-				// this exact authorized resource cleanup seam proves legacy UID recovery.
 				if err := c.Update(context.Background(), &pool); err != nil {
 					t.Fatal(err)
 				}
@@ -633,6 +642,7 @@ func TestExternalCredentialLegacyExactAuthUIDCleanupLeavesUnknownProvider(t *tes
 }
 
 func TestExternalCredentialPrivateDataDriftFailsClosedBeforeBootstrapAndCleanup(t *testing.T) {
+	t.Parallel()
 	f, c := externalCleanupReviewFixture(t)
 	f.materialize(t)
 	auth := runtimePoolTestPrivateAuthSecret(t, f.r, f.pool)

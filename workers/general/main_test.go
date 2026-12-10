@@ -72,7 +72,6 @@ type terminalGeneralEventRecorder struct {
 }
 
 func (r *terminalGeneralEventRecorder) Record(ctx context.Context, eventType string, _ ...common.EventOption) {
-	// Model persistence followed by cancellation before the response is read.
 	r.types = append(r.types, eventType)
 	r.cancel()
 	r.ctx = ctx
@@ -431,7 +430,6 @@ func TestRun_CommandNotFound(t *testing.T) {
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
 
-	// run() calls os.Exit for exec failures, so we test the underlying exec
 	os.Args = []string{"worker", "nonexistent_command_12345"}
 	err := run()
 	if err == nil {
@@ -732,6 +730,40 @@ func TestChangedLineRangesRejectsUnsafePaths(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("ranges = %#v, want unsafe path ignored", got)
+	}
+}
+
+func TestCheckoutPinnedSecurityMapperCommitDetachesBeforeMapping(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v1")
+	firstSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v2")
+
+	if err := checkoutPinnedSecurityMapperCommit(context.Background(), repo, firstSHA); err != nil {
+		t.Fatalf("checkoutPinnedSecurityMapperCommit() error = %v", err)
+	}
+	gotSHA := runGit(t, repo, "rev-parse", "HEAD")
+	if gotSHA != firstSHA {
+		t.Fatalf("HEAD = %q, want pinned %q", gotSHA, firstSHA)
+	}
+	content, err := os.ReadFile(filepath.Join(repo, "app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "version = 1") {
+		t.Fatalf("expected pinned commit tree content, got %q", string(content))
 	}
 }
 

@@ -17,18 +17,46 @@ const repositoryMonitorControllerPolicySource = "controller_policy"
 
 const repositoryMonitorWorkflowPollInterval = 30 * time.Second
 
-// repositoryMonitorRunTriggerWorkflow marks runs the controller queues itself.
 const repositoryMonitorRunTriggerWorkflow = "workflow"
 
-// repositoryMonitorEventRepairRefused records why an automatic repair did not start.
 const repositoryMonitorEventRepairRefused = "repair_refused"
 
-// Repair.Enabled is the repository administrator's authorization for bounded
-// automatic repair. A controller policy action is never recorded as a human.
-// Repair labels narrow it to labelled pull requests; the account that added
-// the label is checked before each new repair.
-func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem) (bool, error) {
-	if !monitor.Spec.Repair.Enabled || run.CommandEventID != "" || pr.Draft || pr.HeadSHA == "" {
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairID(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, monitoredRepo string, pr repositoryMonitorPullRequest, intent string) (string, string, error) {
+	reason, prCount, headCount, err := r.repositoryMonitorRepairPolicy(ctx, monitor, monitoredRepo, pr, "", intent)
+	if err != nil || reason != "" {
+		return reason, "", err
+	}
+	key, err := r.repositoryMonitorAutomaticRepairKey(ctx, monitor, pr, intent, prCount, headCount)
+	if err != nil {
+		return "", "", err
+	}
+	return "", "policy-" + repositoryMonitorShortHash(key), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairKey(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, intent string, prCount, headCount int) (string, error) {
+	key := fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount)
+	if intent == repositoryMonitorCommandIntentUpdateBranch || r.Client == nil || monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "" {
+		return key, nil
+	}
+	agent, _, _, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "repairer", monitor.Spec.Agents.Repairer)
+	if err != nil {
+		return "", err
+	}
+	if agent != nil {
+		key += fmt.Sprintf("|%s|%d", agent.UID, agent.Generation)
+	}
+	return key, nil
+}
+
+func repositoryMonitorAutomaticRepairApplies(monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, item *store.MonitorItem) bool {
+	if !monitor.Spec.Repair.Enabled || strings.TrimSpace(run.CommandEventID) != "" || pr.Draft || strings.TrimSpace(pr.HeadSHA) == "" || (run.TargetSHA != "" && run.TargetSHA != pr.HeadSHA) {
+		return false
+	}
+	return repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) == "" && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand && item.LastVerdict != repositoryMonitorRunPhaseQueued
+}
+
+func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, requestFresh bool) (bool, error) {
+	if !repositoryMonitorAutomaticRepairApplies(monitor, run, pr, item) {
 		return false, nil
 	}
 	full, ciOnly, labelled := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr)
@@ -38,56 +66,47 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	if _, reason := repositoryMonitorRepairRepository(monitor, owner+"/"+repo, pr); reason != "" {
 		return false, nil
 	}
-	if repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) != "" || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand || item.LastVerdict == repositoryMonitorRunPhaseQueued {
-		return false, nil
-	}
 	if item.RepairState == repositoryMonitorRepairPhaseQueued {
 		return true, nil
 	}
-	// A repair label runs a review-fix loop: each head is reviewed, its
-	// findings are fixed first, and CI is fixed once the review has nothing to fix.
-	reviewFirst := full && labelled
-	ciFirst := false
-	if reviewFirst {
-		// The review must still be current: a stale or pre-validation review
-		// of this head is not a reason to change it.
-		fresh, err := r.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, pr.HeadSHA)
-		if err != nil {
-			return false, err
-		}
-		if !fresh {
-			// requireGreenCI holds the review until CI passes, so waiting for
-			// the review would never end; fix the CI the pull request broke first.
-			if !monitor.Spec.Review.RequireGreenCI {
-				return false, nil
-			}
-			ciFirst = true
-		}
+	reviewFirst, ciFirst, proceed, err := r.repositoryMonitorAutomaticRepairOrder(ctx, monitor, run, owner, repo, pr, item, full, labelled, requestFresh)
+	if err != nil || !proceed {
+		return false, err
 	}
-	intent, err := r.repositoryMonitorAutomaticRepairIntent(ctx, monitor, pr, item, full, reviewFirst, ciFirst)
+	intent, err := r.repositoryMonitorAutomaticRepairIntent(ctx, monitor, owner, repo, pr, item, full, reviewFirst, ciFirst)
 	if err != nil || intent == "" {
 		return false, err
 	}
-	// The policy helper counts durable attempts, including commands exhausted
-	// before Task creation, before another command identity can be created.
-	reason, prCount, headCount, err := r.repositoryMonitorRepairPolicy(ctx, monitor, owner+"/"+repo, pr, "", intent)
+	if held, handled, err := r.holdUnsettledRepositoryMonitorRepair(ctx, monitor, run, pr, item, intent); err != nil || held {
+		return handled, err
+	}
+	reason, id, err := r.repositoryMonitorAutomaticRepairID(ctx, monitor, owner+"/"+repo, pr, intent)
 	if err != nil {
 		return false, err
 	}
 	if reason != "" {
 		return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
 	}
-	id := "policy-" + repositoryMonitorShortHash(fmt.Sprintf("%s|%d|%d|%s|%s|%d|%d", monitor.UID, monitor.Generation, pr.Number, pr.HeadSHA, intent, prCount, headCount))
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
-		if labelled {
-			permitted, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full))
-			if err != nil {
+		gate, err := r.repositoryMonitorPreflightCheckFailureBackoff(ctx, monitor, pr, nil, "", time.Now())
+		if err != nil {
+			return false, err
+		}
+		if !gate.Allowed {
+			reason := firstNonEmptyString(gate.Reason, gate.FailureClass)
+			if gate.NextRetryAt.IsZero() {
+				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
+			}
+			if _, err := r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason); err != nil {
 				return false, err
 			}
-			if !permitted {
-				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, repositoryMonitorRepairSkipLabelActorNotPermitted)
-			}
+			return true, r.Store.UpsertMonitorItem(ctx, item)
+		}
+		if refusal, err := r.repositoryMonitorLabelledRepairRefusal(ctx, monitor, owner, repo, pr, full, labelled); err != nil {
+			return false, err
+		} else if refusal != "" {
+			return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, refusal)
 		}
 		now := time.Now()
 		command = &store.CommandEvent{ID: id, CommentID: id, DedupeKey: id, IdempotencyKey: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation, Repo: owner + "/" + repo, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, Source: repositoryMonitorControllerPolicySource, Author: repositoryMonitorControllerActor, Permission: "repository_repair_policy", Intent: intent, Command: intent, HeadSHA: pr.HeadSHA, Status: repositoryMonitorCommandAccepted, CreatedAt: now}
@@ -100,9 +119,6 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	if command.Status != repositoryMonitorCommandAccepted {
 		return false, nil
 	}
-	// Use the same durable command queue as label/API requests. Executing inline
-	// under the inventory run would race command recovery with a different run
-	// identity and could reject the already-created Task as a metadata mismatch.
 	if _, err := r.enqueueAcceptedRepositoryMonitorCommands(ctx, monitor); err != nil {
 		return false, err
 	}
@@ -110,29 +126,69 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	return true, r.Store.UpsertMonitorItem(ctx, item)
 }
 
-// repositoryMonitorAutomaticRepairIntent picks the repair for the pull
-// request's head, or "" for none. A full repair of a dirty head updates the
-// branch. Otherwise a repair label fixes the review's findings before CI, and
-// automatic repair fixes CI first. ciFirst allows only a CI fix, for a head
-// whose review waits for green CI.
-func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairIntent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem, full, reviewFirst, ciFirst bool) (string, error) {
-	// An exhaustive review of this head must finish its passes before any
-	// repair moves the head.
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairOrder(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, full, labelled, requestFresh bool) (bool, bool, bool, error) {
+	if full && requestFresh {
+		refused, err := r.refuseRepairLabelBeforeRequestedReview(ctx, monitor, run, owner, repo, pr, item, labelled)
+		if err != nil || refused || !monitor.Spec.Review.RequireGreenCI {
+			return false, false, false, err
+		}
+		return true, true, true, nil
+	}
+	if !full || !labelled {
+		return false, false, true, nil
+	}
+	fresh, err := r.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, pr.HeadSHA)
+	if err != nil {
+		return false, false, false, err
+	}
+	if fresh {
+		return true, false, true, nil
+	}
+	return true, true, monitor.Spec.Review.RequireGreenCI, nil
+}
+
+func (r *RepositoryMonitorReconciler) refuseRepairLabelBeforeRequestedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, labelled bool) (bool, error) {
+	if !labelled {
+		return false, nil
+	}
+	permitted, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, true), true)
+	if err != nil || permitted {
+		return false, err
+	}
+	_, err = r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, repositoryMonitorRepairSkipLabelActorNotPermitted)
+	return true, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorLabelledRepairRefusal(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, full, labelled bool) (string, error) {
+	if !labelled {
+		return "", nil
+	}
+	permitted, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full), full)
+	if err != nil || permitted {
+		return "", err
+	}
+	return repositoryMonitorRepairSkipLabelActorNotPermitted, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairIntent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, full, reviewFirst, ciFirst bool) (string, error) {
 	if pending, err := r.repositoryMonitorHeadExhaustivePassPending(ctx, monitor, pr); err != nil || pending {
 		return "", err
 	}
-	if full && !ciFirst && pr.MergeableState == repositoryMonitorMergeableStateDirty {
+	if full && !ciFirst && pr.MergeableState == repositoryMonitorMergeableStateBehind {
 		return repositoryMonitorCommandIntentUpdateBranch, nil
 	}
 	if monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "" {
 		return "", nil
 	}
+	if _, settling := repositoryMonitorSettleConfigFor(monitor); settling {
+		return r.repositoryMonitorSettledRepairIntent(ctx, monitor, owner, repo, pr, item, full, ciFirst)
+	}
+	var externalErr error
 	if reviewFirst && !ciFirst {
-		fix, err := r.repositoryMonitorReviewFindingsRepairable(ctx, monitor, pr, item, full)
+		fix, err := r.repositoryMonitorFixWorkPending(ctx, monitor, owner, repo, pr, item, full)
 		if err != nil {
-			return "", err
-		}
-		if fix {
+			externalErr = err
+		} else if fix {
 			return repositoryMonitorCommandIntentFix, nil
 		}
 	}
@@ -143,18 +199,34 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairIntent(ctx
 	if broke {
 		return repositoryMonitorCommandIntentFixCI, nil
 	}
+	if externalErr != nil {
+		return "", externalErr
+	}
 	if reviewFirst {
 		return "", nil
 	}
-	fix, err := r.repositoryMonitorReviewFindingsRepairable(ctx, monitor, pr, item, full)
+	fix, err := r.repositoryMonitorFixWorkPending(ctx, monitor, owner, repo, pr, item, full)
 	if err != nil || !fix {
 		return "", err
 	}
 	return repositoryMonitorCommandIntentFix, nil
 }
 
-// repositoryMonitorReviewFindingsRepairable reports whether a full repair can
-// fix the findings of the pull request head's latest review.
+func (r *RepositoryMonitorReconciler) repositoryMonitorFixWorkPending(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, full bool) (bool, error) {
+	fix, err := r.repositoryMonitorReviewFindingsRepairable(ctx, monitor, pr, item, full)
+	if err != nil || fix {
+		return fix, err
+	}
+	if !full || !repositoryMonitorExternalCommentsEnabled(monitor) {
+		return false, nil
+	}
+	threads, err := r.fetchRepositoryMonitorExternalReviewThreads(ctx, monitor, owner, repo, pr)
+	if err != nil {
+		return false, err
+	}
+	return len(threads) > 0, nil
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFindingsRepairable(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, item *store.MonitorItem, full bool) (bool, error) {
 	if !full || item.LastVerdict != repositoryMonitorReviewVerdictNeedsChanges || item.LastReviewedHeadSHA != pr.HeadSHA || item.LastReviewID == "" {
 		return false, nil
@@ -166,8 +238,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFindingsRepairable(
 	return review.HeadSHA == pr.HeadSHA && review.Repairable, nil
 }
 
-// Polling advances CI and review/repair outcomes even when GitHub emits no new
-// pull_request event. It does not repeatedly submit implement commands.
 func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) error {
 	if repositoryMonitorSuspended(monitor) || !repositoryMonitorManagedWorkflow(monitor) || !repositoryMonitorPullRequestsEnabled(monitor.Spec) {
 		return nil
@@ -179,18 +249,12 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 	if len(items) == 0 {
 		return nil
 	}
+	now := time.Now()
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
-		runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: phase, Limit: 1})
-		if err != nil {
+		if _, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, phase, false); err != nil || found {
 			return err
 		}
-		if len(runs) > 0 {
-			return nil
-		}
 	}
-	now := time.Now()
-	// Only runs that inventory pull requests throttle their workflow poll.
-	// Bound the scan to the cooldown window, including full inventory runs.
 	cursor := ""
 	for {
 		recent, next, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: 200, Cursor: cursor})
@@ -198,6 +262,9 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 			return err
 		}
 		for _, run := range recent {
+			if repositoryMonitorRunIsDormantWakeup(&run, now) {
+				continue
+			}
 			if now.Sub(run.StartedAt) >= repositoryMonitorWorkflowPollInterval {
 				next = ""
 				break
@@ -219,10 +286,6 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 	return nil
 }
 
-// queueRepositoryMonitorExhaustivePass queues a run for the next exhaustive
-// pass on record's head when no workflow poll would: a review-only monitor
-// otherwise waits for an unrelated event or schedule. The run ID is derived
-// from the record, so a repeated ingestion queues it once.
 func (r *RepositoryMonitorReconciler) queueRepositoryMonitorExhaustivePass(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) error {
 	if repositoryMonitorSuspended(monitor) || repositoryMonitorManagedWorkflow(monitor) {
 		return nil
@@ -235,15 +298,9 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorExhaustivePass(ctx c
 	return nil
 }
 
-// refuseRepositoryMonitorAutomaticRepair records why no repair starts. A
-// refusal starts no work, so a reviewed pull request whose head has no current
-// review goes on to review selection instead of repeating the refusal every
-// poll; otherwise the refusal handles the pull request for this poll.
 func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorAutomaticRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason string) (bool, error) {
 	item.RepairState = repositoryMonitorRepairPhaseFailed
 	item.SkipReason = reason
-	// Review selection may replace the item's skip reason, so the refusal is
-	// also kept as an event, once per head and reason rather than every poll.
 	summary := fmt.Sprintf("Pull request #%d automatic repair refused: %s", pr.Number, reason)
 	recent, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorEventRepairRefused, Limit: 1})
 	if err != nil {

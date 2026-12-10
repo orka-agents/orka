@@ -16,12 +16,12 @@ import (
 	"io"
 	"maps"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/workerenv"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -68,15 +68,12 @@ const (
 	codeExecKubernetesNetworkPolicyEnv    = workerenv.CodeExecKubernetesNetworkPolicy
 	codeExecKubernetesRuntimeClassNameEnv = workerenv.CodeExecKubernetesRuntimeClass
 	codeExecKubernetesAppArmorProfileEnv  = workerenv.CodeExecKubernetesAppArmor
+	codeExecKubernetesHostUsersEnv        = workerenv.CodeExecKubernetesHostUsers
+	codeExecKubernetesSuppStrictEnv       = workerenv.CodeExecKubernetesSuppStrict
 
-	// Keep completed Jobs long enough for the executor to observe status and stream logs.
-	// The executor still deletes all resources after each run; this TTL is only a
-	// fallback for completed Jobs if the worker exits before cleanup. A zero TTL can
-	// race the Job TTL controller in live clusters and delete Jobs before results are read.
 	codeExecKubernetesFinishedTTLSeconds = int32(60)
 )
 
-// KubernetesJobCodeExecutor runs code in a short-lived Kubernetes Job.
 type KubernetesJobCodeExecutor struct {
 	resolveClients func(context.Context) (kubernetesCodeExecClients, error)
 	logStreamer    podLogStreamer
@@ -170,7 +167,6 @@ func (s kubeClientPodLogStreamer) Stream(ctx context.Context, namespace, podName
 	return s.client.CoreV1().Pods(namespace).GetLogs(podName, opts).Stream(ctx)
 }
 
-// Execute runs the request in Kubernetes.
 func (e *KubernetesJobCodeExecutor) Execute(ctx context.Context, req CodeExecutionRequest) CodeExecResult {
 	start := time.Now()
 	result := CodeExecResult{ExitCode: -1}
@@ -356,7 +352,8 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 			Labels:      cloneKubernetesCodeExecStringMap(labels),
 			Annotations: cloneKubernetesCodeExecStringMap(annotations),
 		},
-		Type: corev1.SecretTypeOpaque,
+		Immutable: new(true),
+		Type:      corev1.SecretTypeOpaque,
 		Data: map[string][]byte{
 			codeExecKubernetesCodeVolumeName: []byte(req.Code),
 		},
@@ -383,6 +380,26 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 			BackoffLimit:            &backoffLimit,
 			ActiveDeadlineSeconds:   &deadlineSeconds,
 			TTLSecondsAfterFinished: &ttlSeconds,
+			PodFailurePolicy: &batchv1.PodFailurePolicy{
+				Rules: []batchv1.PodFailurePolicyRule{
+					{
+						Action: batchv1.PodFailurePolicyActionIgnore,
+						OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{
+							{
+								Type:   corev1.DisruptionTarget,
+								Status: corev1.ConditionTrue,
+							},
+						},
+					},
+					{
+						Action: batchv1.PodFailurePolicyActionFailJob,
+						OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+							Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn,
+							Values:   []int32{0},
+						},
+					},
+				},
+			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      cloneKubernetesCodeExecStringMap(labels),
@@ -462,6 +479,12 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 
 	if runtimeClassName := codeExecKubernetesRuntimeClassNameForRequest(req); runtimeClassName != "" {
 		job.Spec.Template.Spec.RuntimeClassName = &runtimeClassName
+	}
+	if codeExecKubernetesEnvBool(codeExecKubernetesSuppStrictEnv) {
+		job.Spec.Template.Spec.SecurityContext.SupplementalGroupsPolicy = new(corev1.SupplementalGroupsPolicyStrict)
+	}
+	if hostUsers, ok := codeExecKubernetesHostUsersSetting(); ok {
+		job.Spec.Template.Spec.HostUsers = &hostUsers
 	}
 
 	resourcesToCreate := &kubernetesCodeExecResources{
@@ -642,7 +665,6 @@ func codeExecKubernetesShouldPersistResult(req CodeExecutionRequest) bool {
 	return strings.TrimSpace(req.RunID) != "" && strings.TrimSpace(req.InputHash) != ""
 }
 
-// Container exit codes are non-negative; this executor reserves -1 for infrastructure failures.
 func codeExecKubernetesShouldPersistObservedResult(result CodeExecResult) bool {
 	return !result.TimedOut && result.ExitCode != -1
 }
@@ -660,7 +682,6 @@ func (e *KubernetesJobCodeExecutor) loadStoredResult(ctx context.Context, c crcl
 
 	stored := &corev1.ConfigMap{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: jobName}, stored); err != nil {
-		// Cache access is optional; a caller may still authorize a new Job.
 		if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
 			return CodeExecResult{}, false, nil
 		}
@@ -758,8 +779,6 @@ func (e *KubernetesJobCodeExecutor) storeResult(ctx context.Context, c crclient.
 			return fmt.Errorf("existing stored result %s/%s did not persist replacement", namespace, jobName)
 		}
 	}
-	// The result is already durable; cleanup must not turn a successful store
-	// into a failed execution result.
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), codeExecKubernetesStoreResultTimeout)
 	defer cleanupCancel()
 	_ = e.cleanupExpiredStoredResultsIfDue(cleanupCtx, c, namespace, time.Now())
@@ -1270,19 +1289,31 @@ func codeExecKubernetesNetworkPolicyEnabledForRequest(req CodeExecutionRequest) 
 	return codeExecKubernetesNetworkPolicyEnabledForScope(codeExecRequestProviderScope(req), req.Tenant)
 }
 
-func codeExecKubernetesNetworkPolicyEnabledForScope(provider, tenant string) bool {
-	value := strings.TrimSpace(strings.ToLower(codeExecScopedEnv(codeExecKubernetesNetworkPolicyEnv, provider, tenant, "")))
-	if value == "" {
-		return true
-	}
-	switch value {
+func parseCodeExecKubernetesBool(raw string) (bool, bool) {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
 	case "0", falseStr, "no", "off", "disabled":
-		return false
+		return false, true
 	case "1", trueStr, "yes", "on", enabledString:
-		return true
+		return true, true
 	default:
-		return true
+		return false, false
 	}
+}
+
+func codeExecKubernetesEnvBool(envName string) bool {
+	enabled, ok := parseCodeExecKubernetesBool(os.Getenv(envName))
+	return ok && enabled
+}
+
+func codeExecKubernetesHostUsersSetting() (bool, bool) {
+	return parseCodeExecKubernetesBool(os.Getenv(codeExecKubernetesHostUsersEnv))
+}
+
+func codeExecKubernetesNetworkPolicyEnabledForScope(provider, tenant string) bool {
+	if enabled, ok := parseCodeExecKubernetesBool(codeExecScopedEnv(codeExecKubernetesNetworkPolicyEnv, provider, tenant, "")); ok {
+		return enabled
+	}
+	return true
 }
 
 func codeExecQuantityForScope(envName, provider, tenant, fallback string) (resource.Quantity, error) {
@@ -1477,18 +1508,8 @@ func (e *KubernetesJobCodeExecutor) firstJobPod(ctx context.Context, clients kub
 	if err := clients.client.List(ctx, pods, crclient.InNamespace(clients.namespace), crclient.MatchingLabels{codeExecKubernetesLabelJob: jobName}); err != nil {
 		return corev1.Pod{}, false, err
 	}
-	if len(pods.Items) == 0 {
-		return corev1.Pod{}, false, nil
-	}
-	sort.Slice(pods.Items, func(i, j int) bool {
-		left := pods.Items[i]
-		right := pods.Items[j]
-		if !left.CreationTimestamp.Equal(&right.CreationTimestamp) {
-			return left.CreationTimestamp.Before(&right.CreationTimestamp)
-		}
-		return left.Name < right.Name
-	})
-	return pods.Items[0], true, nil
+	pod, ok := k8scaps.SelectJobPod(pods.Items)
+	return pod, ok, nil
 }
 
 func hasJobCondition(job *batchv1.Job, conditionType batchv1.JobConditionType) bool {

@@ -4,9 +4,6 @@ import (
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
-// These records, errors and interfaces are defined by the public storage
-// contract in pkg/storage/v1. The aliases keep their established internal
-// names for Orka callers.
 type (
 	SessionLineage                            = storagev1.SessionLineage
 	ClaimSessionLineageRequest                = storagev1.ClaimSessionLineageRequest
@@ -57,6 +54,7 @@ type (
 	GatewayEvent                              = storagev1.GatewayEvent
 	GatewayEventAdmission                     = storagev1.GatewayEventAdmission
 	GatewayEventFilter                        = storagev1.GatewayEventFilter
+	GatewayTaskKey                            = storagev1.GatewayTaskKey
 	GatewayTerminalProjection                 = storagev1.GatewayTerminalProjection
 	GatewayExpiryProjection                   = storagev1.GatewayExpiryProjection
 	GatewayMessageBudgetQuery                 = storagev1.GatewayMessageBudgetQuery
@@ -176,6 +174,7 @@ type (
 	UsageWorkRequest                          = storagev1.UsageWorkRequest
 	UsageTask                                 = storagev1.UsageTask
 	UsageGatewayOwner                         = storagev1.UsageGatewayOwner
+	UsageRequester                            = storagev1.UsageRequester
 	UsageTaskPhase                            = storagev1.UsageTaskPhase
 	UsageObservation                          = storagev1.UsageObservation
 	UsagePRLink                               = storagev1.UsagePRLink
@@ -290,6 +289,14 @@ const (
 	MaxMessageBatch                   = storagev1.MaxMessageBatch
 	MaxMemoryRecallIDs                = storagev1.MaxMemoryRecallIDs
 	MaxResultBytes                    = storagev1.MaxResultBytes
+	MaxMessageContentBytes            = storagev1.MaxMessageContentBytes
+	MaxMessageBatchBytes              = storagev1.MaxMessageBatchBytes
+	MaxControlIdentifierBytes         = storagev1.MaxControlIdentifierBytes
+	MaxControlReasonBytes             = storagev1.MaxControlReasonBytes
+	MaxOutboxPayloadBytes             = storagev1.MaxOutboxPayloadBytes
+	MaxOutboxClaim                    = storagev1.MaxOutboxClaim
+	MaxOutboxClaimBytes               = storagev1.MaxOutboxClaimBytes
+	MaxGatewayTaskKeys                = storagev1.MaxGatewayTaskKeys
 )
 
 var (
@@ -360,7 +367,6 @@ func ValidationErrorf(format string, args ...any) error {
 	return storagev1.ValidationErrorf(format, args...)
 }
 
-// Unexported helpers retained for internal callers of moved validation.
 func validateControlIdentifier(field, value string) error {
 	return storagev1.ValidateControlIdentifier(field, value)
 }
@@ -419,6 +425,14 @@ func ValidateControlPayload(field string, payload []byte) error {
 	return storagev1.ValidateControlPayload(field, payload)
 }
 
+func OutboxClaimLimit(limit int) (int, error) {
+	return storagev1.OutboxClaimLimit(limit)
+}
+
+func OutboxProjectionClaimBytes(projection OutboxProjection) int {
+	return storagev1.OutboxProjectionClaimBytes(projection)
+}
+
 func ValidateUsageObservation(observation UsageObservation) error {
 	return storagev1.ValidateUsageObservation(observation)
 }
@@ -427,8 +441,6 @@ func UsageWorkID(namespace, monitorUID, repository, kind string, number int64) s
 	return storagev1.UsageWorkID(namespace, monitorUID, repository, kind, number)
 }
 
-// IsMemoryConsolidationProposalType reports whether proposalType is one of
-// the consolidation proposal types, which change existing memories.
 func IsMemoryConsolidationProposalType(proposalType string) bool {
 	return storagev1.IsMemoryConsolidationProposalType(proposalType)
 }

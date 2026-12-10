@@ -26,6 +26,7 @@ import (
 )
 
 func TestReclaimPromptAttemptsDefersWhileReferencesRemain(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		block func(t *testing.T, ctx context.Context, kubeStore *Store, kubeClient client.Client, fence controlstore.ControllerEpochFence, attempt *controlstore.PromptAttempt)
@@ -122,6 +123,7 @@ func TestReclaimPromptAttemptsDefersWhileReferencesRemain(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsDeletesTerminalTaskRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	oldAttempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim", 1, "prompt-old")
@@ -162,7 +164,128 @@ func TestReclaimPromptAttemptsDeletesTerminalTaskRecords(t *testing.T) {
 	assertPromptAttemptReclamationMarker(t, ctx, kubeClient, finalAttempt.Key.TaskUID, false)
 }
 
+func TestReclaimPromptAttemptsWithReleasedRuntimeIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
+	oldAttempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-released", 1, "prompt-old")
+	finalAttempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-released", 2, "prompt-final")
+	otherAttempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-other", 1, "prompt-other")
+	bindRuntime := func(attempt *controlstore.PromptAttempt, generation int64) {
+		object := &corev1alpha1.PromptAttempt{}
+		key := client.ObjectKey{Namespace: attempt.Key.Namespace, Name: objectName(promptAttemptNamePrefix, attempt.ID)}
+		if err := kubeClient.Get(ctx, key, object); err != nil {
+			t.Fatal(err)
+		}
+		object.Status.RuntimeInstanceID = "instance-" + attempt.Key.PromptID
+		object.Status.SessionUID = "session-" + attempt.Key.PromptID
+		object.Status.SessionLeaseGeneration = generation
+		if err := kubeClient.Status().Update(ctx, object); err != nil {
+			t.Fatal(err)
+		}
+		*attempt = promptAttemptFromObject(object)
+	}
+	bindRuntime(oldAttempt, 1)
+	bindRuntime(finalAttempt, 2)
+	taskName := createDeletingTaskForPromptAttempt(t, ctx, kubeClient, finalAttempt)
+	projectionID := enqueueTaskTerminalProjection(t, ctx, kubeStore, fence, finalAttempt, true)
+	request := controlstore.ReclaimPromptAttemptsRequest{
+		Namespace: finalAttempt.Key.Namespace, TaskName: taskName, TaskUID: finalAttempt.Key.TaskUID,
+		Mode:                 controlstore.PromptAttemptReclamationProjected,
+		FinalPromptAttemptID: finalAttempt.ID, TerminalProjectionID: projectionID, Fence: fence,
+	}
+	setReceipt := func(digest string) {
+		task := &corev1alpha1.Task{}
+		if err := kubeClient.Get(ctx, client.ObjectKey{Namespace: request.Namespace, Name: taskName}, task); err != nil {
+			t.Fatal(err)
+		}
+		task.Status.Execution.RuntimeSessionCleanupDigest = digest
+		if err := kubeClient.Status().Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receiptFor := func(attempt *controlstore.PromptAttempt) string {
+		digest, err := taskterminal.RuntimeSessionCleanupDigest(
+			request.TaskUID, attempt.Key.Attempt, attempt.RuntimeInstanceID, attempt.SessionUID, attempt.SessionLeaseGeneration,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	requireBlocked := func(want error) {
+		if deleted, err := kubeStore.ReclaimPromptAttempts(ctx, request); deleted != 0 || !errors.Is(err, want) {
+			t.Fatalf("ReclaimPromptAttempts() = %d, %v; want 0, %v", deleted, err, want)
+		}
+		for _, attempt := range []*controlstore.PromptAttempt{oldAttempt, finalAttempt, otherAttempt} {
+			if _, err := kubeStore.GetPromptAttempt(ctx, attempt.ID); err != nil {
+				t.Fatalf("GetPromptAttempt(%q) after refusal: %v", attempt.ID, err)
+			}
+		}
+	}
+	wrongReceipt, exactReceipt := receiptFor(oldAttempt), receiptFor(finalAttempt)
+	for _, receipt := range []string{"", wrongReceipt} {
+		setReceipt(receipt)
+		if err := kubeStore.PreparePromptAttemptReclamation(ctx, request); !errors.Is(err, controlstore.ErrNotReady) {
+			t.Fatalf("PreparePromptAttemptReclamation() without exact receipt: %v, want ErrNotReady", err)
+		}
+		requireBlocked(controlstore.ErrNotReady)
+	}
+	assertPromptAttemptReclamationMarker(t, ctx, kubeClient, request.TaskUID, false)
+	setReceipt(exactReceipt)
+	olderRequest := request
+	olderRequest.FinalPromptAttemptID = oldAttempt.ID
+	if err := kubeStore.PreparePromptAttemptReclamation(ctx, olderRequest); !errors.Is(err, controlstore.ErrConflict) {
+		t.Fatalf("PreparePromptAttemptReclamation() with older attempt: %v, want ErrConflict", err)
+	}
+	if err := kubeStore.PreparePromptAttemptReclamation(ctx, request); err != nil {
+		t.Fatalf("PreparePromptAttemptReclamation() with exact receipt: %v", err)
+	}
+	assertPromptAttemptReclamationMarker(t, ctx, kubeClient, request.TaskUID, true)
+	for _, receipt := range []string{"", wrongReceipt} {
+		setReceipt(receipt)
+		requireBlocked(controlstore.ErrNotReady)
+	}
+	setReceipt(exactReceipt)
+	bindRuntime(finalAttempt, 0)
+	requireBlocked(controlstore.ErrNotReady)
+	bindRuntime(finalAttempt, 2)
+	outbox := kubeStore.outbox
+	kubeStore.outbox = changedReclamationProjection{outbox}
+	requireBlocked(controlstore.ErrConflict)
+	kubeStore.outbox = outbox
+	if deleted, err := kubeStore.ReclaimPromptAttempts(ctx, request); deleted != 2 || err != nil {
+		t.Fatalf("ReclaimPromptAttempts() with exact receipt = %d, %v; want 2, nil", deleted, err)
+	}
+	for _, attempt := range []*controlstore.PromptAttempt{oldAttempt, finalAttempt} {
+		if _, err := kubeStore.GetPromptAttempt(ctx, attempt.ID); !errors.Is(err, controlstore.ErrNotFound) {
+			t.Fatalf("GetPromptAttempt(%q) after reclamation: %v, want ErrNotFound", attempt.ID, err)
+		}
+	}
+	if _, err := kubeStore.GetPromptAttempt(ctx, otherAttempt.ID); err != nil {
+		t.Fatalf("unrelated PromptAttempt was deleted: %v", err)
+	}
+	assertPromptAttemptReclamationMarker(t, ctx, kubeClient, request.TaskUID, false)
+	assertPromptAttemptReclamationCompleted(t, ctx, kubeClient, request, true)
+}
+
+type changedReclamationProjection struct {
+	controlstore.OutboxPersistenceStore
+}
+
+func (s changedReclamationProjection) GetOutboxProjection(ctx context.Context, id string) (*controlstore.OutboxProjection, error) {
+	projection, err := s.OutboxPersistenceStore.GetOutboxProjection(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	changed := *projection
+	changed.Payload = append(append([]byte(nil), projection.Payload...), ' ')
+	changed.PayloadDigest = controlstore.CanonicalBytesDigest(changed.Payload)
+	return &changed, nil
+}
+
 func TestReclaimPromptAttemptsDeletesRestoredSourceRecordsIdempotently(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		execution controlstore.PromptExecutionState
@@ -215,6 +338,7 @@ func TestReclaimPromptAttemptsDeletesRestoredSourceRecordsIdempotently(t *testin
 }
 
 func TestPreparePromptAttemptReclamationRejectsUnvalidatedRestoredSourceIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		mutateTask    func(task *corev1alpha1.Task)
@@ -286,6 +410,7 @@ func TestPreparePromptAttemptReclamationRejectsUnvalidatedRestoredSourceIdentity
 }
 
 func TestPreparePromptAttemptReclamationRejectsIncompleteTerminalProjectionPayload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createTerminalPromptAttempt(t, ctx, kubeStore, fence, "task-restored-incomplete-projection", 1, "prompt-final",
@@ -312,6 +437,7 @@ func TestPreparePromptAttemptReclamationRejectsIncompleteTerminalProjectionPaylo
 }
 
 func TestReclaimPromptAttemptsRecoversMarkerCleanupCrash(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                 string
 		persistMarkerDelete  bool
@@ -383,6 +509,7 @@ func TestReclaimPromptAttemptsRecoversMarkerCleanupCrash(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsRecordsCompletionOnlyAfterDeletionIsObserved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim-finalized-delete", 1, "prompt-final")
@@ -425,6 +552,7 @@ func TestReclaimPromptAttemptsRecordsCompletionOnlyAfterDeletionIsObserved(t *te
 }
 
 func TestReclaimPromptAttemptsCleansNoAttemptMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-no-attempt"
@@ -449,6 +577,7 @@ func TestReclaimPromptAttemptsCleansNoAttemptMarker(t *testing.T) {
 }
 
 func TestReclaimPromptAttemptsCompletionAllowsUnboundContinuityProjectionRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	attempt := createFailedPromptAttempt(t, ctx, kubeStore, fence, "task-reclaim-unbound-continuity", 1, "prompt-final")
@@ -474,6 +603,7 @@ func TestReclaimPromptAttemptsCompletionAllowsUnboundContinuityProjectionRetry(t
 }
 
 func TestReclaimPromptAttemptsAcceptsPinnedLegacySessionProjectionAfterPreparedDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, true)
@@ -690,6 +820,7 @@ func seedFinalizedSessionReclaimTurn(
 }
 
 func TestPreparePromptAttemptReclamationRejectsUnprovenEmptyProjectedState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-missing-attempt"
@@ -707,6 +838,7 @@ func TestPreparePromptAttemptReclamationRejectsUnprovenEmptyProjectedState(t *te
 }
 
 func TestCreatePromptAttemptRejectsDeletingOrMissingTaskOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newPromptAttemptReclaimStore(t)
 	const taskUID = "task-reclaim-late-create"

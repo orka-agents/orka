@@ -62,14 +62,12 @@ type workerPermission struct {
 	group, resource, resourceName, url, verb string
 }
 
-// Flatten rules into individual permissions so splitting or reordering rules
-// cannot mask a missing grant (or look like a policy change).
 func workerPermissions(rules []rbacv1.PolicyRule) map[workerPermission]bool {
 	permissions := make(map[workerPermission]bool)
 	for _, rule := range rules {
 		names := rule.ResourceNames
 		if len(names) == 0 {
-			names = []string{""} // unrestricted, distinct from a named resource
+			names = []string{""}
 		}
 		for _, verb := range rule.Verbs {
 			for _, group := range rule.APIGroups {
@@ -122,6 +120,7 @@ func workerBindingHasOnlySubject(binding workerRBACDocument, name, namespace str
 }
 
 func TestWorkerRoleRejectsAggregatedPermissions(t *testing.T) {
+	t.Parallel()
 	const manifest = `apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -139,6 +138,7 @@ rules: []
 }
 
 func TestWorkerBindingMatchesImplicitSubjectNamespace(t *testing.T) {
+	t.Parallel()
 	binding := workerRBACDocument{Kind: "RoleBinding"}
 	binding.Metadata.Namespace = "orka-test"
 	binding.Subjects = []rbacv1.Subject{{Kind: "ServiceAccount", Name: "test-orka-ai-worker"}}
@@ -162,6 +162,7 @@ func TestWorkerBindingMatchesImplicitSubjectNamespace(t *testing.T) {
 }
 
 func TestWorkerBindingMatchesUserAndGroupSubjects(t *testing.T) {
+	t.Parallel()
 	const (
 		name      = "test-orka-ai-worker"
 		namespace = "orka-test"
@@ -230,6 +231,7 @@ func TestWorkerBindingMatchesUserAndGroupSubjects(t *testing.T) {
 }
 
 func TestStaticChartWorkerRBACMatchesSharedManifest(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "rbac", "worker_role.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +244,7 @@ func TestStaticChartWorkerRBACMatchesSharedManifest(t *testing.T) {
 	sharedDocs := decodeWorkerRBACDocuments(t, string(shared))
 	chartDocs := decodeWorkerRBACDocuments(t, rendered)
 
-	const namespace = "orka-test" // helmTemplateStaticChart release namespace
+	const namespace = "orka-test"
 	for _, tier := range []string{"ai", "vendor", "container"} {
 		t.Run(tier, func(t *testing.T) {
 			checkWorkerRBACParity(t, sharedDocs, chartDocs, tier, namespace)

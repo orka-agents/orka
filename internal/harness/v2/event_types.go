@@ -3,6 +3,8 @@ package v2
 import (
 	"encoding/json"
 	"fmt"
+	"path"
+	"strings"
 	"time"
 )
 
@@ -133,9 +135,10 @@ func (e EventExpectation) Matches(identity EventIdentity) error {
 }
 
 type AcceptedEvent struct {
-	AcceptedAt time.Time   `json:"acceptedAt"`
-	Lease      PromptLease `json:"lease"`
-	ACPVersion string      `json:"acpVersion"`
+	AcceptedAt  time.Time   `json:"acceptedAt"`
+	Lease       PromptLease `json:"lease"`
+	ACPVersion  string      `json:"acpVersion"`
+	LiveUpdates bool        `json:"liveUpdates,omitempty"`
 }
 
 func (e AcceptedEvent) Validate() error {
@@ -150,8 +153,11 @@ func (e AcceptedEvent) Validate() error {
 
 type UpdateKind string
 
+const LiveUpdatesHeader = "X-Orka-Live-Updates"
+
 const (
 	UpdateAssistantMessageChunk UpdateKind = "assistant_message_chunk"
+	UpdateAssistantThoughtChunk UpdateKind = "assistant_thought_chunk"
 	UpdateToolCall              UpdateKind = "tool_call"
 	UpdateToolCallUpdate        UpdateKind = "tool_call_update"
 	UpdatePlan                  UpdateKind = "plan"
@@ -173,16 +179,82 @@ const (
 )
 
 type ToolCallUpdate struct {
-	ToolCallID     string         `json:"toolCallID"`
-	Title          string         `json:"title,omitempty"`
-	Kind           string         `json:"kind,omitempty"`
-	Status         ToolCallStatus `json:"status"`
-	Content        []ContentBlock `json:"content,omitempty"`
-	ContentReplace bool           `json:"contentReplace,omitempty"`
-	// ContentOmitted reports that an otherwise present content snapshot was
-	// intentionally omitted to satisfy a transport bound. Receivers must retain
-	// truncation state instead of treating the missing content as complete.
-	ContentOmitted bool `json:"contentOmitted,omitempty"`
+	ToolCallID     string          `json:"toolCallID"`
+	Title          string          `json:"title,omitempty"`
+	Kind           string          `json:"kind,omitempty"`
+	Status         ToolCallStatus  `json:"status"`
+	Content        []ContentBlock  `json:"content,omitempty"`
+	ContentReplace bool            `json:"contentReplace,omitempty"`
+	ContentOmitted bool            `json:"contentOmitted,omitempty"`
+	Name           string          `json:"name,omitempty"`
+	RawInput       json.RawMessage `json:"rawInput,omitempty"`
+	Diffs          []ToolCallDiff  `json:"diffs,omitempty"`
+	DiffsOmitted   bool            `json:"diffsOmitted,omitempty"`
+}
+
+type ToolCallDiff struct {
+	Path    string  `json:"path"`
+	OldText *string `json:"oldText,omitempty"`
+	NewText string  `json:"newText"`
+}
+
+const (
+	MaxToolCallRawInputBytes = 16 << 10
+	MaxToolCallDiffs         = 16
+	MaxToolCallDiffBytes     = 256 << 10
+)
+
+func ValidateWorkspaceRelativePath(value string) error {
+	if err := validateBoundedString("workspace path", value, true, MaxResourceURIBytes); err != nil {
+		return err
+	}
+	if strings.ContainsRune(value, 0) {
+		return fmt.Errorf("workspace path must not contain NUL")
+	}
+	if strings.HasPrefix(value, "/") {
+		return fmt.Errorf("workspace path must be relative")
+	}
+	if value == "." || value == ".." || strings.HasPrefix(value, "../") || path.Clean(value) != value {
+		return fmt.Errorf("workspace path must be canonical and stay inside the workspace")
+	}
+	return nil
+}
+
+func validateToolCallLiveFields(u ToolCallUpdate) error {
+	if err := validateBoundedString("tool call name", u.Name, false, 253); err != nil {
+		return err
+	}
+	if len(u.RawInput) > 0 {
+		if len(u.RawInput) > MaxToolCallRawInputBytes {
+			return fmt.Errorf("tool call raw input exceeds %d bytes", MaxToolCallRawInputBytes)
+		}
+		if !json.Valid(u.RawInput) {
+			return fmt.Errorf("tool call raw input must be JSON")
+		}
+	}
+	if len(u.Diffs) > MaxToolCallDiffs {
+		return fmt.Errorf("tool call diff count exceeds %d", MaxToolCallDiffs)
+	}
+	total := 0
+	for i, diff := range u.Diffs {
+		if err := ValidateWorkspaceRelativePath(diff.Path); err != nil {
+			return fmt.Errorf("tool call diff %d: %w", i, err)
+		}
+		old := ""
+		if diff.OldText != nil {
+			old = *diff.OldText
+		}
+		for _, text := range []string{old, diff.NewText} {
+			if err := validateBoundedString("tool call diff text", text, false, MaxToolCallDiffBytes); err != nil {
+				return fmt.Errorf("tool call diff %d: %w", i, err)
+			}
+			total += len(text)
+		}
+	}
+	if total > MaxToolCallDiffBytes {
+		return fmt.Errorf("tool call diffs exceed %d bytes", MaxToolCallDiffBytes)
+	}
+	return nil
 }
 
 func (u ToolCallUpdate) Validate() error {
@@ -211,7 +283,7 @@ func (u ToolCallUpdate) Validate() error {
 			return fmt.Errorf("tool call content block %d: %w", i, err)
 		}
 	}
-	return nil
+	return validateToolCallLiveFields(u)
 }
 
 type PlanEntryStatus string
@@ -253,20 +325,15 @@ func (u PlanUpdate) Validate() error {
 }
 
 type UsageUpdate struct {
-	// Counts are cumulative for the prompt by default. Input includes cache
-	// reads and writes; cached counts are a breakdown, never added again.
-	InputTokens  uint64 `json:"inputTokens,omitempty"`
-	OutputTokens uint64 `json:"outputTokens,omitempty"`
-	// Nil cache counts are unavailable; a pointer to zero is a reported zero.
+	InputTokens           uint64  `json:"inputTokens,omitempty"`
+	OutputTokens          uint64  `json:"outputTokens,omitempty"`
 	CachedInputTokens     *uint64 `json:"cachedInputTokens,omitempty"`
 	CacheWriteInputTokens *uint64 `json:"cacheWriteInputTokens,omitempty"`
-	// Scope may be "session" for a running conversation total. Such counters
-	// need a baseline before the first prompt to attribute their first delta.
-	Scope             string  `json:"scope,omitempty"`
-	Reported          bool    `json:"reported,omitempty"`
-	Complete          bool    `json:"complete,omitempty"`
-	ContextWindowUsed *uint64 `json:"contextWindowUsed,omitempty"`
-	ContextWindowSize *uint64 `json:"contextWindowSize,omitempty"`
+	Scope                 string  `json:"scope,omitempty"`
+	Reported              bool    `json:"reported,omitempty"`
+	Complete              bool    `json:"complete,omitempty"`
+	ContextWindowUsed     *uint64 `json:"contextWindowUsed,omitempty"`
+	ContextWindowSize     *uint64 `json:"contextWindowSize,omitempty"`
 }
 
 func (u UsageUpdate) Validate() error {
@@ -311,6 +378,7 @@ func (u DiagnosticUpdate) Validate() error {
 type UpdateEvent struct {
 	Kind             UpdateKind             `json:"kind"`
 	AssistantMessage *AssistantMessageChunk `json:"assistantMessage,omitempty"`
+	AssistantThought *AssistantMessageChunk `json:"assistantThought,omitempty"`
 	ToolCall         *ToolCallUpdate        `json:"toolCall,omitempty"`
 	Plan             *PlanUpdate            `json:"plan,omitempty"`
 	Usage            *UsageUpdate           `json:"usage,omitempty"`
@@ -318,7 +386,8 @@ type UpdateEvent struct {
 }
 
 func (e UpdateEvent) Validate() error {
-	if !exactlyOne(e.AssistantMessage != nil, e.ToolCall != nil, e.Plan != nil, e.Usage != nil, e.Diagnostic != nil) {
+	if !exactlyOne(e.AssistantMessage != nil, e.AssistantThought != nil, e.ToolCall != nil, e.Plan != nil,
+		e.Usage != nil, e.Diagnostic != nil) {
 		return fmt.Errorf("update event must carry exactly one typed payload")
 	}
 	switch e.Kind {
@@ -330,6 +399,11 @@ func (e UpdateEvent) Validate() error {
 			return fmt.Errorf("assistant message chunk is required")
 		}
 		return validateBoundedString("assistant message chunk", e.AssistantMessage.Text, false, MaxProtocolStringBytes)
+	case UpdateAssistantThoughtChunk:
+		if e.AssistantThought == nil || e.AssistantThought.Text == "" {
+			return fmt.Errorf("assistant thought update requires a non-empty assistantThought payload")
+		}
+		return validateBoundedString("assistant thought chunk", e.AssistantThought.Text, false, MaxProtocolStringBytes)
 	case UpdateToolCall, UpdateToolCallUpdate:
 		if e.ToolCall == nil {
 			return fmt.Errorf("tool call update requires toolCall payload")
@@ -362,6 +436,7 @@ type PermissionRequestedEvent struct {
 	Title      string              `json:"title"`
 	Options    []PermissionOption  `json:"options"`
 	ExpiresAt  time.Time           `json:"expiresAt"`
+	RawInput   json.RawMessage     `json:"rawInput,omitempty"`
 }
 
 func (e PermissionRequestedEvent) Validate(eventTime time.Time) error {
@@ -380,6 +455,14 @@ func (e PermissionRequestedEvent) Validate(eventTime time.Time) error {
 	}
 	if err := validateBoundedString("permission title", e.Title, true, 1024); err != nil {
 		return err
+	}
+	if len(e.RawInput) > 0 {
+		if len(e.RawInput) > MaxToolCallRawInputBytes {
+			return fmt.Errorf("permission raw input exceeds %d bytes", MaxToolCallRawInputBytes)
+		}
+		if !json.Valid(e.RawInput) {
+			return fmt.Errorf("permission raw input must be JSON")
+		}
 	}
 	if len(e.Options) == 0 || len(e.Options) > 16 {
 		return fmt.Errorf("permission option count must be in range 1..16")

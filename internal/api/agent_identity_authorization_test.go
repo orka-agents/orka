@@ -44,6 +44,7 @@ func identityBoundAgent(id string) *corev1alpha1.Agent {
 }
 
 func TestAgentIdentityBindRequiresBindOnTheExactIdentity(t *testing.T) {
+	t.Parallel()
 	user := &UserInfo{Username: "alice", Groups: []string{"admins"}, AuthType: AuthTypeTokenReview}
 	denied, seen := identityBindClientset(false)
 	requireForbidden(t, authorizeAgentIdentityBind(context.Background(), denied, user,
@@ -61,6 +62,7 @@ func TestAgentIdentityBindRequiresBindOnTheExactIdentity(t *testing.T) {
 }
 
 func TestAgentIdentityBindSkipsUnchangedAndRemovedIdentities(t *testing.T) {
+	t.Parallel()
 	user := &UserInfo{Username: "alice", AuthType: AuthTypeTokenReview}
 	clientset, seen := identityBindClientset(false)
 	bound := identityBoundAgent("33333333-3333-3333-3333-33333333aaaa")
@@ -74,6 +76,7 @@ func TestAgentIdentityBindSkipsUnchangedAndRemovedIdentities(t *testing.T) {
 }
 
 func TestOnlyTheRequesterApprovesOnTasksThatActForThem(t *testing.T) {
+	t.Parallel()
 	task := func(actsForRequester bool) *corev1alpha1.Task {
 		return &corev1alpha1.Task{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "work"},
@@ -97,6 +100,7 @@ func TestOnlyTheRequesterApprovesOnTasksThatActForThem(t *testing.T) {
 }
 
 func TestAgentIdentityBindReviewsTheSameSubjectAsAgentUse(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundAgent("33333333-3333-3333-3333-33333333aaaa")
 	for name, tc := range map[string]struct {
 		user *UserInfo
@@ -124,6 +128,6 @@ func TestAgentIdentityBindReviewsTheSameSubjectAsAgentUse(t *testing.T) {
 	}
 	clientset, seen := identityBindClientset(true)
 	requireForbidden(t, authorizeAgentIdentityBind(context.Background(), clientset,
-		&UserInfo{Username: "Alice", AuthType: AuthTypeOIDC}, agent, nil)) // no issuer and subject: no reviewable identity
+		&UserInfo{Username: "Alice", AuthType: AuthTypeOIDC}, agent, nil))
 	require.Empty(t, *seen)
 }

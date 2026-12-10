@@ -33,6 +33,7 @@ func ceilingTestTask(allowed []string, allowBash *bool) *corev1alpha1.Task {
 }
 
 func TestValidateAgentRuntimeCeiling(t *testing.T) {
+	t.Parallel()
 	yes, no := new(bool), new(bool)
 	*yes = true
 	turns := func(n int32) *int32 { return &n }
@@ -98,7 +99,6 @@ func TestValidateAgentRuntimeCeiling(t *testing.T) {
 			wantErr: "forbids Bash",
 		},
 		{
-			// Dispatch matches deny entries exactly, so "bash" does not remove "Bash".
 			name:  "differently cased deny entry does not narrow the request",
 			agent: ceilingTestAgent(corev1alpha1.AgentRuntimeClaude, &corev1alpha1.AgentRuntimeCeiling{AllowedTools: tools(), AllowBash: no}),
 			task: func() *corev1alpha1.Task {
@@ -125,7 +125,6 @@ func TestValidateAgentRuntimeCeiling(t *testing.T) {
 			task:  ceilingTestTask(nil, no),
 		},
 		{
-			// Codex read sessions still run read commands through the shell.
 			name:    "codex read-only session still has a shell",
 			agent:   ceilingTestAgent(corev1alpha1.AgentRuntimeCodex, &corev1alpha1.AgentRuntimeCeiling{AllowBash: no}),
 			task:    ceilingTestTask(tools("Glob", "Grep", "Read"), no),
@@ -209,8 +208,6 @@ func TestValidateAgentRuntimeCeiling(t *testing.T) {
 			wantErr: `does not allow tool "send_message"`,
 		},
 		{
-			// Dispatch materializes the native list before injecting messaging
-			// tools, so the exact-match deny entry "bash" leaves "Bash" granted.
 			name:  "delegated child judged on the materialized native list",
 			agent: ceilingTestAgent(corev1alpha1.AgentRuntimeClaude, &corev1alpha1.AgentRuntimeCeiling{AllowBash: no}),
 			task: func() *corev1alpha1.Task {
@@ -370,11 +367,10 @@ func TestValidateAgentRuntimeCeiling(t *testing.T) {
 }
 
 func TestValidateAgentRuntimeCeilingAgentDefaultsOnly(t *testing.T) {
+	t.Parallel()
 	no := new(bool)
 	tight := &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read"}, AllowBash: no, MaxTurns: func() *int32 { n := int32(20); return &n }()}
 
-	// Tasks may still supply their own policy, so an Agent without explicit
-	// defaults is not judged against the ceiling on its own.
 	if err := validateAgentRuntimeCeiling(nil, ceilingTestAgent(corev1alpha1.AgentRuntimeClaude, tight)); err != nil {
 		t.Fatalf("agent without explicit defaults: error = %v, want nil", err)
 	}
@@ -415,6 +411,7 @@ func TestValidateAgentRuntimeCeilingAgentDefaultsOnly(t *testing.T) {
 }
 
 func TestValidateAgentRuntimeTaskCompatibilityEnforcesCeiling(t *testing.T) {
+	t.Parallel()
 	agent := ceilingTestAgent(corev1alpha1.AgentRuntimeClaude, &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read"}})
 	reconciler := &TaskReconciler{}
 	if err := reconciler.validateAgentRuntimeTaskCompatibility(ceilingTestTask([]string{"Read"}, nil), agent); err != nil {
@@ -427,6 +424,7 @@ func TestValidateAgentRuntimeTaskCompatibilityEnforcesCeiling(t *testing.T) {
 }
 
 func TestAgentRuntimeCeilingJSONPreservesExplicitEmptyTools(t *testing.T) {
+	t.Parallel()
 	runtime := corev1alpha1.AgentCLIRuntime{
 		Type:    corev1alpha1.AgentRuntimeClaude,
 		Ceiling: &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{}},
@@ -456,6 +454,7 @@ func TestAgentRuntimeCeilingJSONPreservesExplicitEmptyTools(t *testing.T) {
 }
 
 func TestRuntimeRefCeilingJudgesRegisteredPolicy(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "fibey", Namespace: "team-a"},
 		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{
@@ -473,12 +472,10 @@ func TestRuntimeRefCeilingJudgesRegisteredPolicy(t *testing.T) {
 	if err := validateAgentRuntimeCeilingWithRegisteredPolicy(exact, agent, registered("update-inventory")); err != nil {
 		t.Fatalf("registration denies the tool outside the ceiling: error = %v, want nil", err)
 	}
-	// The registered deny list matches names exactly, as at dispatch.
 	err := validateAgentRuntimeCeilingWithRegisteredPolicy(exact, agent, registered("Update-Inventory"))
 	if err == nil || !strings.Contains(err.Error(), `ceiling does not allow tool "update-inventory"`) {
 		t.Fatalf("differently cased registered deny: error = %v, want ceiling rejection", err)
 	}
-	// An allowlist that does not match the registration is judged as requested.
 	mismatch := ceilingTestTask([]string{"update-inventory"}, nil)
 	err = validateAgentRuntimeCeilingWithRegisteredPolicy(mismatch, agent, registered("update-inventory"))
 	if err == nil || !strings.Contains(err.Error(), `ceiling does not allow tool "update-inventory"`) {
@@ -489,10 +486,8 @@ func TestRuntimeRefCeilingJudgesRegisteredPolicy(t *testing.T) {
 	}
 }
 
-// TestCeilingCoversForwardingWriteTools covers a registered external runtime
-// that lists a forwarding Tool's write tool by name: the ceiling entry for
-// the Tool covers it, and no other entry does.
 func TestCeilingCoversForwardingWriteTools(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "fibey", Namespace: "team-a"},
 		Spec: corev1alpha1.AgentSpec{Runtime: &corev1alpha1.AgentCLIRuntime{

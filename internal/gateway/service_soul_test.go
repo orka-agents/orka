@@ -20,6 +20,7 @@ import (
 )
 
 func TestGatewayTerminalSoulUnboundRequiresPreExecutionFailure(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	for _, tc := range []struct {
 		name     string
@@ -77,10 +78,8 @@ func TestGatewayTerminalSoulUnboundRequiresPreExecutionFailure(t *testing.T) {
 				job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
 					Name: "unrecorded-job", Namespace: task.Namespace, OwnerReferences: []metav1.OwnerReference{*owner},
 				}}
-				// Only the uncached reader sees this Job. Labels are not authority.
 				service.APIReader = fake.NewClientBuilder().WithScheme(service.Client.Scheme()).WithObjects(job).Build()
 			}
-			// Exercise projection directly for all status/type boundary cases.
 			projected, err := service.projectTerminal(ctx, event, task)
 			require.NoError(t, err)
 			require.True(t, projected)
@@ -110,6 +109,7 @@ func (r failingGatewaySoulJobReader) List(ctx context.Context, list client.Objec
 }
 
 func TestGatewaySoulUnboundJobReadFailureRetriesProjection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	service, ss, _ := newGatewayServiceFixture(t)
 	setGatewayAgentNativeAI(t, service, true)
@@ -140,9 +140,8 @@ func TestGatewaySoulUnboundJobReadFailureRetriesProjection(t *testing.T) {
 	require.Equal(t, "true", messages[1].Metadata[store.SessionSoulUnboundMetadata])
 }
 
-// A paused Gateway Task is still the deterministic Task the event created, not
-// a name collision.
 func TestGatewayTaskMatchIgnoresControlFields(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	event := &store.GatewayEvent{ReceivedAt: now, ExpiresAt: now.Add(time.Hour)}
 	binding := &gatewayv1alpha1.GatewayBinding{}

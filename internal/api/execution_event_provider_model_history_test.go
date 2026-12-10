@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutionEventProviderModelPublicCopyPermutations(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{
 		"accepted", "usage", "context", "completed", "completed-explicit", "failed", "cancelled", "outcome-unknown",
 		"stream-failure", "terminal-usage", "terminal-usage-explicit",
@@ -50,8 +51,6 @@ func TestExecutionEventProviderModelPublicCopyPermutations(t *testing.T) {
 				if len(rows) != wantRows {
 					t.Fatalf("persisted rows = %d, want %d", len(rows), wantRows)
 				}
-				// Inspect the target record independently so acceptance redaction
-				// cannot hide an unsafe later lifecycle or usage projection.
 				providers, models := providerModelHistoryPublicCopies(t, rows[len(rows)-1])
 				for _, field := range []struct {
 					copies [2]string
@@ -82,6 +81,7 @@ func TestExecutionEventProviderModelPublicCopyPermutations(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryWithoutModel(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{
 		"usage", "context", "completed", "failed", "cancelled", "outcome-unknown", "stream-failure", "terminal-usage",
@@ -121,6 +121,7 @@ func TestExecutionEventProviderHistoryWithoutModel(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryProtectsLaterTool(t *testing.T) {
+	t.Parallel()
 	journal, state := newProviderModelHistoryJournal(t, "pw", "")
 	appendModelHistoryAccepted(t, state, true)
 	const value = "provider-history-fixture-value"
@@ -156,7 +157,6 @@ func newProviderModelHistoryJournal(t *testing.T, provider, model string) (event
 	t.Helper()
 	journal, _ := newModelHistoryJournal(t, model)
 	journal.MapContext.Provider = provider
-	// Configure the provider before the empty journal receives its first event.
 	state, err := journal.Open(context.Background())
 	if err != nil {
 		t.Fatal(err)

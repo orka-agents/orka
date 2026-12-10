@@ -48,6 +48,7 @@ func newNativeSubstrateV1Fixture(t *testing.T) *externalRuntimePoolFixture {
 }
 
 func TestExternalNativeWorkspaceKeepsProviderTokenOutOfTheSandbox(t *testing.T) {
+	t.Parallel()
 	f := newNativeSubstrateV1Fixture(t)
 	w := f.publish(t)
 	encoded, err := json.Marshal(w.Spec.Workload)
@@ -68,8 +69,6 @@ func TestExternalNativeWorkspaceKeepsProviderTokenOutOfTheSandbox(t *testing.T) 
 	if bootstrap.ControllerToken == "" || bootstrap.CapabilitySecret == "" {
 		t.Fatal("the native bootstrap lost its runtime control credentials")
 	}
-	// A bootstrap for a different provider Secret than the admitted rule names
-	// is stale and refused rather than seeding the placeholder.
 	rotated := provider.DeepCopy()
 	rotated.Name += "-rotated"
 	if _, err := externalNativeCredentialBootstrap(w.Spec.Workload, auth, rotated); err == nil {
@@ -78,6 +77,7 @@ func TestExternalNativeWorkspaceKeepsProviderTokenOutOfTheSandbox(t *testing.T) 
 }
 
 func TestExternalNativeWorkspaceRefusesWithoutProviderTokenInjection(t *testing.T) {
+	t.Parallel()
 	f := newNativeSubstrateV1Fixture(t)
 	f.withdrawEgressCredentialInjection(t)
 	for range 6 {
@@ -92,10 +92,8 @@ func TestExternalNativeWorkspaceRefusesWithoutProviderTokenInjection(t *testing.
 	}
 }
 
-// Credential injection is a gateway feature. A native provider that claims it
-// without the egress allowlist gets a NetworkPolicy-shaped request, whose
-// bootstrap would carry the real token, so admission refuses instead.
 func TestExternalNativeWorkspaceRefusesInjectionWithoutEgressAllowlist(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
 	provider := &workspacev1alpha1.ExecutionWorkspaceProvider{}
@@ -118,6 +116,7 @@ func TestExternalNativeWorkspaceRefusesInjectionWithoutEgressAllowlist(t *testin
 }
 
 func TestExternalNativeWorkspaceExplicitSandboxTokenFallback(t *testing.T) {
+	t.Parallel()
 	f := newNativeSubstrateV1Fixture(t)
 	f.withdrawEgressCredentialInjection(t)
 	f.r.AllowProviderTokenInSandbox = true
@@ -136,6 +135,7 @@ func TestExternalNativeWorkspaceExplicitSandboxTokenFallback(t *testing.T) {
 }
 
 func TestExternalNativeWorkspaceRefusesInexpressibleInjection(t *testing.T) {
+	t.Parallel()
 	f := newNativeSubstrateV1Fixture(t)
 	f.r.ProviderProxy.BaseURL = "https://provider-auth-proxy.orka-system.svc.cluster.local:8443"
 	for range 6 {
@@ -150,6 +150,7 @@ func TestExternalNativeWorkspaceRefusesInexpressibleInjection(t *testing.T) {
 }
 
 func TestExternalRuntimeEgressProviderTokenInjectionShape(t *testing.T) {
+	t.Parallel()
 	injection := &externalProviderTokenInjection{namespace: "orka-runtimes", name: "pool-provider-e1-gabc"}
 	cfg := runtimePoolConfig{providerProxy: runtimePoolProviderProxyConfig{baseURL: "http://provider-auth-proxy.orka-system.svc.cluster.local:8080"}}
 	r := &RuntimePoolReconciler{ControllerAPIURL: "https://orka-api.orka-system.svc.cluster.local"}
@@ -202,6 +203,7 @@ func TestExternalRuntimeEgressProviderTokenInjectionShape(t *testing.T) {
 }
 
 func TestRuntimePoolProviderTokenRejectsInjectionPlaceholder(t *testing.T) {
+	t.Parallel()
 	if err := validateRuntimePoolProviderToken([]byte(harnessv2.ProviderTokenEgressInjectionPlaceholder)); err == nil {
 		t.Fatal("the public injection placeholder was accepted as the provider-proxy token")
 	}

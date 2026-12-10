@@ -18,20 +18,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestListTasksTool_Name(t *testing.T) {
-	tool := &ListTasksTool{}
-	if got := tool.Name(); got != listTasksToolName {
-		t.Errorf("Name() = %v, want %v", got, listTasksToolName)
-	}
-}
-
-func TestListTasksTool_Description(t *testing.T) {
-	tool := &ListTasksTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestListTasksTool_Parameters(t *testing.T) {
 	tool := &ListTasksTool{}
 	params := tool.Parameters()
@@ -202,7 +188,6 @@ func TestListTasksTool_Execute_Limits(t *testing.T) {
 			var result string
 			var err error
 			if tt.viaRegistry {
-				// Numeric strings reach Execute as numbers through the registry.
 				result, err = registry.Execute(ctx, tool.Name(), json.RawMessage(tt.args))
 			} else {
 				result, err = tool.Execute(ctx, json.RawMessage(tt.args))
