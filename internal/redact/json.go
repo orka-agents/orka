@@ -833,6 +833,24 @@ func extendPrefixHeadValueSpan(leaves []string, idx, end int, prefix string, sto
 			return extendValueSpanFromLeaf(leaves, spanEnd, valOffset, headPrefix, end, stopMask)
 		}
 	}
+	if strings.HasSuffix(prefix, "=") && strings.HasPrefix(leaf, ">") {
+		afterArrow := leaf[1:]
+		afterArrowTrim := strings.TrimLeft(afterArrow, " \t")
+		headPrefix := prefix + leaf[:len(leaf)-len(afterArrowTrim)]
+		if hasSensitiveAssignmentHeadAtEnd(headPrefix) {
+			switch afterArrowTrim {
+			case "":
+				if nextEnd := extendPrefixHeadValueSpan(leaves, spanEnd, end, headPrefix, stopMask); nextEnd > spanEnd+1 {
+					return nextEnd
+				}
+			case `\`:
+				return extendEscapedQuoteAssignmentSpan(leaves, spanEnd, end, stopMask)
+			default:
+				valOffset := len(leaf) - len(afterArrowTrim)
+				return extendValueSpanFromLeaf(leaves, spanEnd, valOffset, headPrefix, end, stopMask)
+			}
+		}
+	}
 	return extendValueSpanFromLeaf(leaves, spanEnd, len(leaf)-len(trimmedLeaf), prefix, end, stopMask)
 }
 
@@ -1272,6 +1290,16 @@ func extendEscapedQuoteAssignmentSpanFromLeaf(leaves []string, quoteLeaf, startO
 }
 
 func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, nonExactMask map[int]bool) int {
+	if hasSensitiveAssignmentHeadAtEnd(leaves[idx]) {
+		if spanEnd := extendPrefixHeadValueSpan(leaves, idx, end, leaves[idx], pemMask); spanEnd > idx+1 {
+			return spanEnd
+		}
+	}
+	if hasSplitTailAssignmentBackslash(leaves[idx]) {
+		if spanEnd := extendEscapedQuoteAssignmentSpan(leaves, idx, end, pemMask); spanEnd > idx+1 {
+			return spanEnd
+		}
+	}
 	openHeader := hasSplitTailHeader(leaves[idx], redactedLeaves[idx])
 	openURL := hasSplitTailURL(leaves[idx], redactedLeaves[idx])
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
@@ -1620,13 +1648,15 @@ func hasSplitTailURL(leaf, redactedLeaf string) bool {
 	if leaf == "" {
 		return false
 	}
-	switch leaf[len(leaf)-1] {
-	case '?', '&', '=', '#':
-		return true
-	}
 	lastLine := leaf
 	if idx := strings.LastIndexAny(leaf, "\r\n"); idx >= 0 {
 		lastLine = leaf[idx+1:]
+	}
+	if hasURLContextOnLine(lastLine) {
+		switch leaf[len(leaf)-1] {
+		case '?', '&', '=', '#':
+			return true
+		}
 	}
 	if matchesToEnd(lastLine, signedURLQueryRe) {
 		return true
@@ -1642,12 +1672,25 @@ func hasSplitTailURL(leaf, redactedLeaf string) bool {
 	return len(redactedLastLine) < len(lastLine) && strings.HasPrefix(lastLine, redactedLastLine)
 }
 
+func hasURLContextOnLine(line string) bool {
+	if strings.Contains(line, "://") {
+		return true
+	}
+	if qIdx := strings.LastIndexAny(line, "?#"); qIdx >= 0 && !hasURLDelimiter(line[qIdx+1:]) {
+		return true
+	}
+	return false
+}
+
 func hasSplitTailWordSecret(leaf string) bool {
 	lastLine := lastLogicalLine(leaf)
 	if lastLine == "" {
 		return false
 	}
 	if matchesToEnd(lastLine, naturalLanguageSecretRe) {
+		return true
+	}
+	if HasOpenSensitiveAssignment(lastLine) {
 		return true
 	}
 	redacted := redactSensitiveAssignments(lastLine)

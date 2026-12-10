@@ -429,7 +429,7 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 
 func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool, bool, bool) {
 	c := rest[i]
-	if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+	if isJSWhitespace(c) {
 		return i, false, false, false
 	}
 	switch c {
@@ -664,10 +664,14 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
 		top.inIdent = false
 	}
-	if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+	if isJSWhitespace(c) {
 		return
 	}
 	s.stepExprToken(c, top)
+}
+
+func isJSWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'
 }
 
 func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *templateScanFrame) bool {
