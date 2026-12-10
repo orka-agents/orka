@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
-	repositoryMonitorActiveSlotRequeueDelay   = 15 * time.Second
 	repositoryMonitorActiveSlotQueueScanLimit = 100
 )
 
