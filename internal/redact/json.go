@@ -15,6 +15,26 @@ const (
 	jsonContainerProbeBytes = 256
 )
 
+func JSONScalar(document string, redactText func(string) string) (string, bool) {
+	if scalar, ok := JSONStringScalar(document, redactText); ok {
+		return scalar, true
+	}
+	trimmed := strings.TrimSpace(document)
+	if trimmed == "" || !isJSONNumberStart(trimmed[0]) || !json.Valid([]byte(trimmed)) {
+		return document, false
+	}
+	redacted := redactText(trimmed)
+	if redacted == trimmed {
+		return document, true
+	}
+	encoded, err := encodeJSONString(redacted)
+	if err != nil {
+		return document, false
+	}
+	start := strings.Index(document, trimmed)
+	return document[:start] + string(encoded) + document[start+len(trimmed):], true
+}
+
 func JSONStringScalar(document string, redactText func(string) string) (string, bool) {
 	trimmed := strings.TrimSpace(document)
 	if len(trimmed) < 2 || trimmed[0] != '"' || !json.Valid([]byte(trimmed)) {
@@ -317,7 +337,11 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	if strings.Contains(decodedKey, redactedValue) && !isJSONSensitiveFieldName(decodedKey) {
 		return false
 	}
-	canonicalKey, err := encodeJSONString(decodedKey)
+	probeKey := strings.TrimSpace(decodedKey)
+	if probeKey == "" {
+		probeKey = decodedKey
+	}
+	canonicalKey, err := encodeJSONString(probeKey)
 	if err != nil {
 		return false
 	}

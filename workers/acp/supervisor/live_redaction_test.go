@@ -795,6 +795,10 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 		numericDecoded.SchemaVersion != 1 || numericDecoded.MaxTokens != 4096 || numericDecoded.N != executionevents.ExecutionEventRedactedValue {
 		t.Fatalf("numeric terminal result = %s, decoded=%#v err=%v", numericGot, numericDecoded, err)
 	}
+	numericScalarGot := numericRedactor.redactTerminalResult(numericSecret)
+	if strings.Contains(numericScalarGot, numericSecret) || !json.Valid([]byte(numericScalarGot)) || numericScalarGot != `"[REDACTED]"` {
+		t.Fatalf("numeric scalar terminal result = %s, want valid JSON redacted scalar", numericScalarGot)
+	}
 	quotedSecret := `quoted"secret-0123456789`
 	quotedScalar, err := json.Marshal("value: " + quotedSecret)
 	if err != nil {

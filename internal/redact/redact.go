@@ -350,6 +350,9 @@ func isAdjacentShellWordChar(c byte) bool {
 type templateScanFrame struct {
 	expr       bool
 	braceDepth int
+	canRegex   bool
+	parenStack []bool
+	prevIdent  string
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
@@ -373,7 +376,7 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 			evenBS := backslashes%2 == 0
 			backslashes = 0
 			if c == '$' && i+1 < len(rest) && rest[i+1] == '{' && evenBS {
-				stack = append(stack, templateScanFrame{expr: true, braceDepth: 1})
+				stack = append(stack, templateScanFrame{expr: true, braceDepth: 1, canRegex: true})
 				i++
 				continue
 			}
@@ -386,59 +389,121 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 				}
 			} else if evenBS {
 				stack = stack[:len(stack)-1]
+				if len(stack) > 0 && stack[len(stack)-1].expr {
+					stack[len(stack)-1].canRegex = false
+					stack[len(stack)-1].prevIdent = ""
+				}
 			}
 			continue
 		}
 		backslashes = 0
-		switch c {
-		case '{':
-			top.braceDepth++
-		case '}':
-			top.braceDepth--
-			if top.braceDepth == 0 {
-				stack = stack[:len(stack)-1]
-			}
-		case '`':
-			stack = append(stack, templateScanFrame{expr: false})
-		case '"', '\'':
-			end := skipQuotedInTemplateExpr(rest, i)
-			if end < 0 {
-				unclosedQuote = true
-				continue
-			}
-			i = end
-		case '/':
-			if end, handled := skipSlashConstructInTemplateExpr(rest, i); handled {
-				if end < 0 {
-					unclosedQuote = true
-					continue
-				}
-				i = end
-			}
+		nextIdx, pushTemplate, popExpr, unclosed := stepTemplateExprChar(rest, i, top)
+		if unclosed {
+			unclosedQuote = true
 		}
+		if pushTemplate {
+			stack = append(stack, templateScanFrame{expr: false})
+		} else if popExpr {
+			stack = stack[:len(stack)-1]
+		}
+		i = nextIdx
 	}
 	return 0, false
 }
 
-func skipSlashConstructInTemplateExpr(rest string, start int) (int, bool) {
-	if start+1 >= len(rest) {
-		return 0, false
+func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool, bool, bool) {
+	c := rest[i]
+	if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+		return i, false, false, false
 	}
-	if rest[start+1] == '/' {
-		if nl := strings.IndexByte(rest[start+2:], '\n'); nl >= 0 {
-			return start + 2 + nl, true
+	switch c {
+	case '{':
+		top.braceDepth++
+		top.canRegex = true
+		top.prevIdent = ""
+		return i, false, false, false
+	case '}':
+		top.braceDepth--
+		top.canRegex = true
+		top.prevIdent = ""
+		return i, false, top.braceDepth == 0, false
+	case '(':
+		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent))
+		top.canRegex = true
+		top.prevIdent = ""
+		return i, false, false, false
+	case ')':
+		isCtrl := false
+		if n := len(top.parenStack); n > 0 {
+			isCtrl = top.parenStack[n-1]
+			top.parenStack = top.parenStack[:n-1]
 		}
-		return len(rest) - 1, true
+		top.canRegex = isCtrl
+		top.prevIdent = ""
+		return i, false, false, false
+	case '`':
+		top.canRegex = false
+		top.prevIdent = ""
+		return i, true, false, false
+	case '"', '\'':
+		top.canRegex = false
+		top.prevIdent = ""
+		end := skipQuotedInTemplateExpr(rest, i)
+		if end < 0 {
+			return i, false, false, true
+		}
+		return end, false, false, false
+	case '/':
+		return stepTemplateExprSlash(rest, i, top)
 	}
-	if rest[start+1] == '*' {
+	if isJSIdentChar(c) {
+		end := i + 1
+		for end < len(rest) && isJSIdentChar(rest[end]) {
+			end++
+		}
+		ident := rest[i:end]
+		top.prevIdent = ident
+		top.canRegex = isJSRegexPrefixKeyword(ident)
+		return end - 1, false, false, false
+	}
+	top.prevIdent = ""
+	top.canRegex = isJSRegexPrefixPunct(c)
+	return i, false, false, false
+}
+
+func stepTemplateExprSlash(rest string, start int, top *templateScanFrame) (int, bool, bool, bool) {
+	if start+1 < len(rest) && rest[start+1] == '/' {
+		if nl := strings.IndexAny(rest[start+2:], "\r\n"); nl >= 0 {
+			return start + 2 + nl, false, false, false
+		}
+		return len(rest) - 1, false, false, false
+	}
+	if start+1 < len(rest) && rest[start+1] == '*' {
 		if end := strings.Index(rest[start+2:], "*/"); end >= 0 {
-			return start + 2 + end + 1, true
+			return start + 2 + end + 1, false, false, false
 		}
-		return -1, true
+		return start, false, false, true
 	}
-	if !canStartJSRegex(rest[:start]) {
-		return 0, false
+	if !top.canRegex {
+		top.canRegex = true
+		top.prevIdent = ""
+		return start, false, false, false
 	}
+	end, matched := scanJSRegexLiteral(rest, start)
+	if !matched {
+		top.canRegex = true
+		top.prevIdent = ""
+		return start, false, false, false
+	}
+	top.canRegex = false
+	top.prevIdent = ""
+	if end < 0 {
+		return start, false, false, true
+	}
+	return end, false, false, false
+}
+
+func scanJSRegexLiteral(rest string, start int) (int, bool) {
 	inClass := false
 	for j := start + 1; j < len(rest); j++ {
 		c := rest[j]
@@ -464,26 +529,17 @@ func skipSlashConstructInTemplateExpr(rest string, start int) (int, bool) {
 	return -1, true
 }
 
-func canStartJSRegex(before string) bool {
-	trimmed := trimRightJSWhitespaceAndComments(before)
-	if trimmed == "" {
+func isJSRegexPrefixPunct(c byte) bool {
+	switch c {
+	case '[', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
 		return true
-	}
-	last := trimmed[len(trimmed)-1]
-	switch last {
-	case '(', '[', '{', '}', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>':
-		return true
-	case ')':
-		return isControlStatementHeaderParen(trimmed)
-	}
-	if !isJSIdentChar(last) {
+	default:
 		return false
 	}
-	start := len(trimmed) - 1
-	for start > 0 && isJSIdentChar(trimmed[start-1]) {
-		start--
-	}
-	switch trimmed[start:] {
+}
+
+func isJSRegexPrefixKeyword(ident string) bool {
+	switch ident {
 	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", "await", "else", "do":
 		return true
 	default:
@@ -491,130 +547,13 @@ func canStartJSRegex(before string) bool {
 	}
 }
 
-func isControlStatementHeaderParen(trimmed string) bool {
-	openIdx := findMatchingOpenParenJS(trimmed)
-	if openIdx <= 0 {
-		return false
-	}
-	prefix := trimRightJSWhitespaceAndComments(trimmed[:openIdx])
-	if prefix == "" || !isJSIdentChar(prefix[len(prefix)-1]) {
-		return false
-	}
-	start := len(prefix) - 1
-	for start > 0 && isJSIdentChar(prefix[start-1]) {
-		start--
-	}
-	switch prefix[start:] {
+func isJSControlHeaderKeyword(ident string) bool {
+	switch ident {
 	case "if", "while", "for", "with":
 		return true
 	default:
 		return false
 	}
-}
-
-func findMatchingOpenParenJS(s string) int {
-	var stack []int
-	start := 0
-	if idx := strings.Index(s, "${"); idx >= 0 {
-		start = idx + 2
-	}
-	for i := start; i < len(s); i++ {
-		switch s[i] {
-		case '"', '\'', '`':
-			end := skipQuotedInTemplateExpr(s, i)
-			if end < 0 {
-				return -1
-			}
-			i = end
-		case '/':
-			if i+1 < len(s) && s[i+1] == '/' {
-				if nl := strings.IndexAny(s[i+2:], "\r\n"); nl >= 0 {
-					i = i + 2 + nl
-					continue
-				}
-				return -1
-			}
-			if i+1 < len(s) && s[i+1] == '*' {
-				end := strings.Index(s[i+2:], "*/")
-				if end < 0 {
-					return -1
-				}
-				i = i + 2 + end + 1
-			}
-		case '(':
-			stack = append(stack, i)
-		case ')':
-			if len(stack) == 0 {
-				return -1
-			}
-			open := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if i == len(s)-1 {
-				return open
-			}
-		}
-	}
-	return -1
-}
-
-func trimRightJSWhitespaceAndComments(s string) string {
-	for {
-		s = strings.TrimRight(s, " \t\r\n")
-		if strings.HasSuffix(s, "*/") {
-			open := strings.LastIndex(s[:len(s)-2], "/*")
-			if open < 0 {
-				return s
-			}
-			s = s[:open]
-			continue
-		}
-		if cut, ok := stripTrailingJSLineComment(s); ok {
-			s = cut
-			continue
-		}
-		return s
-	}
-}
-
-func stripTrailingJSLineComment(s string) (string, bool) {
-	lineStart := strings.LastIndexAny(s, "\r\n") + 1
-	line := s[lineStart:]
-	if lineStart == 0 {
-		if idx := strings.Index(line, "${"); idx >= 0 {
-			lineStart = idx + 2
-			line = s[lineStart:]
-		}
-	}
-	var quote byte
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if quote != 0 {
-			if c == '\\' {
-				i++
-				continue
-			}
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '"', '\'', '`':
-			quote = c
-		case '/':
-			if i+1 < len(line) && line[i+1] == '/' {
-				return s[:lineStart+i], true
-			}
-			if i+1 < len(line) && line[i+1] == '*' {
-				end := strings.Index(line[i+2:], "*/")
-				if end < 0 {
-					return "", false
-				}
-				i = i + 2 + end + 1
-			}
-		}
-	}
-	return "", false
 }
 
 func isJSIdentChar(c byte) bool {
@@ -720,7 +659,10 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		return false
 	}
 	if quote == '`' {
-		return strings.IndexByte(restAfterQuote, '`') >= 0
+		if looksLikeEmptyFollowingQuote(restAfterQuote) {
+			return false
+		}
+		return countUnescapedQuotesOnFirstLine(restAfterQuote, '`') >= 1
 	}
 	if looksLikeEmptyFollowingQuote(restAfterQuote) {
 		return false
@@ -919,6 +861,8 @@ func (p *lineQuoteParity) hasBacktickAfter(s string, pos int) bool {
 	return p.lastBacktick > pos
 }
 
+const maxCloseQuoteLineBytes = 1 << 24
+
 func (p *lineQuoteParity) hasOddCloseQuotesOnLine(s string, pos int, quote byte) bool {
 	if pos >= len(s) {
 		return false
@@ -930,14 +874,20 @@ func (p *lineQuoteParity) hasOddCloseQuotesOnLine(s string, pos int, quote byte)
 	if !cache.ready || pos < cache.lineStart || pos >= cache.lineEnd {
 		initCloseQuotesOnLine(cache, s, pos, quote)
 	}
+	if !cache.ready || pos < cache.lineStart || pos >= cache.lineEnd {
+		return countUnescapedQuotesOnFirstLine(s[pos:], quote)%2 == 1
+	}
 	return (cache.parity[pos-cache.lineStart] & 1) == 1
 }
 
 func initCloseQuotesOnLine(cache *lineCloseQuoteCache, s string, pos int, quote byte) {
 	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
 	lineEnd := len(s)
-	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 {
+	if idx := strings.IndexAny(s[pos:], "\r\n"); idx >= 0 && idx <= len(s)-pos {
 		lineEnd = pos + idx
+	}
+	if lineEnd < lineStart || lineEnd-lineStart > maxCloseQuoteLineBytes {
+		return
 	}
 	lineLen := lineEnd - lineStart
 	dp := make([]uint8, lineLen+1)

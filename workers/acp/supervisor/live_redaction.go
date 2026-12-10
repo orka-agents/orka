@@ -274,7 +274,7 @@ func (r *credentialRedactor) redactTerminalResult(value string) string {
 	if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, exact); ok {
 		return document
 	}
-	if scalar, ok := redact.JSONStringScalar(value, r.redactText); ok {
+	if scalar, ok := redact.JSONScalar(value, r.redactText); ok {
 		if r != nil && r.containedIn([]byte(scalar)) {
 			trimmed := strings.TrimSpace(scalar)
 			start := strings.Index(scalar, trimmed)
