@@ -68,8 +68,12 @@ extend google.protobuf.FieldOptions {
   bool blob = 51035;
   // list marks the repeated field a server-streaming read splits across its
   // response messages, so a list too large for one message still crosses the
-  // wire. The field sits at the top level of the response, which then carries
-  // no blob; every response message after the first carries only the next
-  // part of the list.
+  // wire. The field sits in the response or in a message it holds through
+  // singular message fields outside any oneof, such as the messages of
+  // GetSession's session; the response then carries no blob. Every response
+  // message after the first carries only the next part of the list and the
+  // singular fields that lead to it. A record whose own field is marked
+  // travels whole in a unary message, and a request never marks a list of
+  // its own.
   bool list = 51036;
 }

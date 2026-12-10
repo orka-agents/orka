@@ -210,14 +210,56 @@ func listField(field protoreflect.FieldDescriptor) bool {
 	return value
 }
 
-func listFields(message protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+func topLevelLists(paths []listPath) []protoreflect.FieldDescriptor {
 	var found []protoreflect.FieldDescriptor
-	for index := range message.Fields().Len() {
-		if field := message.Fields().Get(index); listField(field) {
-			found = append(found, field)
+	for _, path := range paths {
+		if len(path.fields) == 1 {
+			found = append(found, path.fields[0])
 		}
 	}
 	return found
+}
+
+type listPath struct {
+	fields  []protoreflect.FieldDescriptor
+	problem string
+}
+
+func listPaths(message protoreflect.MessageDescriptor, prefix []protoreflect.FieldDescriptor,
+	visiting map[protoreflect.FullName]bool) []listPath {
+	if visiting[message.FullName()] {
+		return nil
+	}
+	visiting[message.FullName()] = true
+	defer delete(visiting, message.FullName())
+	var paths []listPath
+	for index := range message.Fields().Len() {
+		field := message.Fields().Get(index)
+		path := append(append([]protoreflect.FieldDescriptor(nil), prefix...), field)
+		if listField(field) {
+			found := listPath{fields: path}
+			if !field.IsList() || field.Kind() != protoreflect.MessageKind {
+				found.problem = fmt.Sprintf("list field %s must be a repeated message field", field.FullName())
+			}
+			paths = append(paths, found)
+			continue
+		}
+		nested := field.Message()
+		if field.IsMap() {
+			nested = field.MapValue().Message()
+		}
+		if nested == nil {
+			continue
+		}
+		for _, inner := range listPaths(nested, path, visiting) {
+			if inner.problem == "" && (field.IsList() || field.IsMap() || field.ContainingOneof() != nil) {
+				inner.problem = fmt.Sprintf("list field %s is inside list, map or oneof field %s",
+					inner.fields[len(inner.fields)-1].FullName(), field.FullName())
+			}
+			paths = append(paths, inner)
+		}
+	}
+	return paths
 }
 
 func fieldGoName(field protoreflect.FieldDescriptor) string {
@@ -313,7 +355,7 @@ func (b *builder) buildMethod(svc *service, rpc protoreflect.MethodDescriptor, g
 		return nil
 	case rpc.IsStreamingClient():
 		method.stream = streamUpload
-	case rpc.IsStreamingServer() && len(listFields(rpc.Output())) > 0:
+	case rpc.IsStreamingServer() && len(listPaths(rpc.Output(), nil, map[protoreflect.FullName]bool{})) > 0:
 		method.stream = streamList
 	case rpc.IsStreamingServer():
 		method.stream = streamDownload
@@ -393,13 +435,13 @@ func (b *builder) checkBlobs(method *rpcMethod) {
 
 func (b *builder) checkLists(method *rpcMethod) {
 	where := string(method.desc.FullName())
-	if found := listFields(method.desc.Input()); len(found) > 0 {
+	if found := topLevelLists(listPaths(method.desc.Input(), nil, map[protoreflect.FullName]bool{})); len(found) > 0 {
 		b.problemf("%s marks request field %s as a list, which only a response streams", where, found[0].FullName())
 	}
-	lists := listFields(method.desc.Output())
+	lists := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
 	if method.stream != streamList {
-		if len(lists) > 0 {
-			b.problemf("%s marks %s as a list, but only a server-streaming read streams a list", where, lists[0].FullName())
+		if found := topLevelLists(lists); len(found) > 0 {
+			b.problemf("%s marks %s as a list, but only a server-streaming read streams a list", where, found[0].FullName())
 		}
 		return
 	}
@@ -407,8 +449,8 @@ func (b *builder) checkLists(method *rpcMethod) {
 		b.problemf("%s marks %d list fields; a list stream has exactly one", where, len(lists))
 		return
 	}
-	if field := lists[0]; !field.IsList() || field.Kind() != protoreflect.MessageKind {
-		b.problemf("list field %s must be a repeated message field", field.FullName())
+	if lists[0].problem != "" {
+		b.problemf("%s: %s", where, lists[0].problem)
 	}
 }
 

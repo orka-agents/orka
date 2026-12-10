@@ -22,34 +22,79 @@ const MaxListPartBytes = MaxChunkBytes
 
 var errListFraming = errors.New("the list stream breaks the framing rules")
 
-func listFieldOf(desc protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+func listPathOf(desc protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+	return findListPath(desc, map[protoreflect.FullName]bool{})
+}
+
+func findListPath(desc protoreflect.MessageDescriptor, visiting map[protoreflect.FullName]bool) []protoreflect.FieldDescriptor {
+	if visiting[desc.FullName()] {
+		return nil
+	}
+	visiting[desc.FullName()] = true
+	defer delete(visiting, desc.FullName())
 	for index := range desc.Fields().Len() {
 		field := desc.Fields().Get(index)
 		if marked, _ := proto.GetExtension(field.Options(), storagepb.E_List).(bool); marked {
-			return field
+			return []protoreflect.FieldDescriptor{field}
+		}
+	}
+	for index := range desc.Fields().Len() {
+		field := desc.Fields().Get(index)
+		if field.Message() == nil || field.IsList() || field.IsMap() || field.ContainingOneof() != nil {
+			continue
+		}
+		if rest := findListPath(field.Message(), visiting); rest != nil {
+			return append([]protoreflect.FieldDescriptor{field}, rest...)
 		}
 	}
 	return nil
 }
 
-func splitList(response proto.Message, field protoreflect.FieldDescriptor) []proto.Message {
-	items := response.ProtoReflect().Get(field).List()
-	first := response.ProtoReflect().New()
-	response.ProtoReflect().Range(func(populated protoreflect.FieldDescriptor, value protoreflect.Value) bool {
-		if populated.Number() != field.Number() {
-			first.Set(populated, value)
+func listAt(message protoreflect.Message, path []protoreflect.FieldDescriptor, mutable bool) protoreflect.List {
+	for _, field := range path[:len(path)-1] {
+		if mutable {
+			message = message.Mutable(field).Message()
+			continue
+		}
+		message = message.Get(field).Message()
+	}
+	if mutable {
+		return message.Mutable(path[len(path)-1]).List()
+	}
+	return message.Get(path[len(path)-1]).List()
+}
+
+func shallowWithout(message protoreflect.Message, path []protoreflect.FieldDescriptor) protoreflect.Message {
+	copied := message.New()
+	message.Range(func(populated protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		switch {
+		case populated.Number() != path[0].Number():
+			copied.Set(populated, value)
+		case len(path) > 1:
+			copied.Set(populated, protoreflect.ValueOfMessage(shallowWithout(value.Message(), path[1:])))
 		}
 		return true
 	})
+	return copied
+}
+
+func splitList(response proto.Message, path []protoreflect.FieldDescriptor) []proto.Message {
+	items := listAt(response.ProtoReflect(), path, false)
+	first := shallowWithout(response.ProtoReflect(), path)
 	parts := []proto.Message{first.Interface()}
-	part, size := first.Mutable(field).List(), 0
+	field := path[len(path)-1]
+	var part protoreflect.List
+	size := 0
 	for index := range items.Len() {
 		item := items.Get(index)
 		itemSize := protowire.SizeTag(field.Number()) + protowire.SizeBytes(proto.Size(item.Message().Interface()))
-		if size > 0 && size+itemSize > MaxListPartBytes {
+		switch {
+		case part == nil:
+			part = listAt(first, path, true)
+		case size+itemSize > MaxListPartBytes:
 			next := response.ProtoReflect().New()
 			parts = append(parts, next.Interface())
-			part, size = next.Mutable(field).List(), 0
+			part, size = listAt(next, path, true), 0
 		}
 		part.Append(item)
 		size += itemSize
@@ -57,14 +102,24 @@ func splitList(response proto.Message, field protoreflect.FieldDescriptor) []pro
 	return parts
 }
 
+func pathPresent(message protoreflect.Message, path []protoreflect.FieldDescriptor) bool {
+	for _, field := range path[:len(path)-1] {
+		if !message.Has(field) {
+			return false
+		}
+		message = message.Get(field).Message()
+	}
+	return true
+}
+
 func (s *Server) sendList(stream grpc.ServerStream, m *method, response proto.Message) error {
 	ctx := stream.Context()
 	if field, invalid := firstInvalidString(response.ProtoReflect()); invalid {
 		return s.encodeError(ctx, m, fmt.Errorf("response field %s is not valid UTF-8", field))
 	}
-	field := listFieldOf(response.ProtoReflect().Descriptor())
-	count := response.ProtoReflect().Get(field).List().Len()
-	parts := splitList(response, field)
+	path := listPathOf(response.ProtoReflect().Descriptor())
+	count := listAt(response.ProtoReflect(), path, false).Len()
+	parts := splitList(response, path)
 	for _, part := range parts {
 		if size := proto.Size(part); size > MaxMessageBytes {
 			return s.encodeError(ctx, m, fmt.Errorf("a list stream message of %d bytes exceeds the %d byte message limit",
@@ -94,16 +149,21 @@ func parseListCount(header metadata.MD) (int, error) {
 	return count, nil
 }
 
-func appendListPart(list protoreflect.List, part protoreflect.Message, field protoreflect.FieldDescriptor) error {
-	other := false
-	part.Range(func(populated protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
-		other = populated.Number() != field.Number()
-		return !other
-	})
-	if other {
-		return fmt.Errorf("%w: a later message carries a field other than the list", errListFraming)
+func appendListPart(list protoreflect.List, part protoreflect.Message, path []protoreflect.FieldDescriptor) error {
+	for _, field := range path {
+		other := false
+		part.Range(func(populated protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+			other = populated.Number() != field.Number()
+			return !other
+		})
+		if other {
+			return fmt.Errorf("%w: a later message carries a field other than the list", errListFraming)
+		}
+		if !field.IsList() {
+			part = part.Get(field).Message()
+		}
 	}
-	items := part.Get(field).List()
+	items := part.Get(path[len(path)-1]).List()
 	if items.Len() == 0 {
 		return fmt.Errorf("%w: a later message carries no part of the list", errListFraming)
 	}
@@ -142,10 +202,19 @@ func (c *Client) list(ctx context.Context, m *method, request, response proto.Me
 	if err != nil {
 		return c.responseError(m, err)
 	}
-	field := listFieldOf(response.ProtoReflect().Descriptor())
-	list := response.ProtoReflect().Mutable(field).List()
+	path := listPathOf(response.ProtoReflect().Descriptor())
+	var list protoreflect.List
+	if pathPresent(response.ProtoReflect(), path) {
+		list = listAt(response.ProtoReflect(), path, true)
+	}
+	received := func() int {
+		if list == nil {
+			return 0
+		}
+		return list.Len()
+	}
 	for {
-		if list.Len() > declared {
+		if received() > declared {
 			return c.responseError(m, fmt.Errorf("%w: the stream carries more items than it declared", errListFraming))
 		}
 		part := response.ProtoReflect().New()
@@ -156,12 +225,15 @@ func (c *Client) list(ctx context.Context, m *method, request, response proto.Me
 		if err != nil {
 			return decodeError(ctx, m, err, evidence)
 		}
-		if err := appendListPart(list, part, field); err != nil {
+		if list == nil {
+			return c.responseError(m, fmt.Errorf("%w: a part follows a response without the list's record", errListFraming))
+		}
+		if err := appendListPart(list, part, path); err != nil {
 			return c.responseError(m, err)
 		}
 	}
-	if list.Len() != declared {
-		return c.responseError(m, fmt.Errorf("%w: the stream carries %d items but declared %d", errListFraming, list.Len(), declared))
+	if received() != declared {
+		return c.responseError(m, fmt.Errorf("%w: the stream carries %d items but declared %d", errListFraming, received(), declared))
 	}
 	return nil
 }

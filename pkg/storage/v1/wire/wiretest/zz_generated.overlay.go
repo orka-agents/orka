@@ -6,6 +6,7 @@ import (
 	"context"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire"
+	"time"
 )
 
 // stateOverlay serves the state families that have wire RPCs through the
@@ -77,6 +78,31 @@ var overlayMethods = []string{
 	"SavePlan",
 	"SavePromptResultReceipt",
 	"SaveResult",
+	"AcquireChatTurn",
+	"AcquireLock",
+	"AppendMessages",
+	"AppendMessagesWithLock",
+	"CommitSessionTurn",
+	"CreateSession",
+	"DeleteSession",
+	"EnsureSessionSoulWithLock",
+	"GetSession",
+	"GetSessionCreatedAt",
+	"GetSessionLineage",
+	"GetSessionType",
+	"IsLocked",
+	"ListSessions",
+	"ListSessionsPage",
+	"LoadTranscript",
+	"LoadTranscriptThrough",
+	"ProjectSessionLineage",
+	"ReadSessionSoul",
+	"ReleaseChatTurn",
+	"ReleaseLock",
+	"ReleaseLockWithTokenUsage",
+	"SearchTranscript",
+	"UpdateTokenCounts",
+	"UpdateTokenCountsWithLock",
 }
 
 func (overlay stateOverlay) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
@@ -313,6 +339,106 @@ func (overlay stateOverlay) SavePromptResultReceipt(ctx context.Context, receipt
 
 func (overlay stateOverlay) SaveResult(ctx context.Context, namespace string, taskName string, data []byte) error {
 	return overlay.client.SaveResult(ctx, namespace, taskName, data)
+}
+
+func (overlay stateOverlay) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
+	return overlay.client.AcquireChatTurn(ctx, request)
+}
+
+func (overlay stateOverlay) AcquireLock(ctx context.Context, namespace string, name string, taskName string, taskUID string, now time.Time) error {
+	return overlay.client.AcquireLock(ctx, namespace, name, taskName, taskUID, now)
+}
+
+func (overlay stateOverlay) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
+	return overlay.client.AppendMessages(ctx, namespace, name, messages)
+}
+
+func (overlay stateOverlay) AppendMessagesWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, messages []storagev1.SessionMessage) error {
+	return overlay.client.AppendMessagesWithLock(ctx, owner, messages)
+}
+
+func (overlay stateOverlay) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
+	return overlay.client.CommitSessionTurn(ctx, request)
+}
+
+func (overlay stateOverlay) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
+	return overlay.client.CreateSession(ctx, session)
+}
+
+func (overlay stateOverlay) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
+	return overlay.client.DeleteSession(ctx, namespace, name, now)
+}
+
+func (overlay stateOverlay) EnsureSessionSoulWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, digest string) error {
+	return overlay.client.EnsureSessionSoulWithLock(ctx, owner, digest)
+}
+
+func (overlay stateOverlay) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
+	return overlay.client.GetSession(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetSessionCreatedAt(ctx context.Context, namespace string, name string) (time.Time, error) {
+	return overlay.client.GetSessionCreatedAt(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
+	return overlay.client.GetSessionLineage(ctx, namespace, sessionName)
+}
+
+func (overlay stateOverlay) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
+	return overlay.client.GetSessionType(ctx, namespace, name)
+}
+
+func (overlay stateOverlay) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
+	return overlay.client.IsLocked(ctx, namespace, name, currentTask, currentTaskUID, now)
+}
+
+func (overlay stateOverlay) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
+	return overlay.client.ListSessions(ctx, namespace)
+}
+
+func (overlay stateOverlay) ListSessionsPage(ctx context.Context, namespace string, after *storagev1.SessionPageCursor, limit int, excludeType string) ([]storagev1.SessionMetadata, bool, error) {
+	return overlay.client.ListSessionsPage(ctx, namespace, after, limit, excludeType)
+}
+
+func (overlay stateOverlay) LoadTranscript(ctx context.Context, namespace string, name string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	return overlay.client.LoadTranscript(ctx, namespace, name, maxMessages)
+}
+
+func (overlay stateOverlay) LoadTranscriptThrough(ctx context.Context, namespace string, name string, throughMessageID string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	return overlay.client.LoadTranscriptThrough(ctx, namespace, name, throughMessageID, maxMessages)
+}
+
+func (overlay stateOverlay) ProjectSessionLineage(ctx context.Context, lineage storagev1.SessionLineage) (*storagev1.SessionLineage, error) {
+	return overlay.client.ProjectSessionLineage(ctx, lineage)
+}
+
+func (overlay stateOverlay) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
+	return overlay.client.ReadSessionSoul(ctx, namespace, name, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
+	return overlay.client.ReleaseChatTurn(ctx, namespace, name, turnID, deleteEmptyCreatedSession)
+}
+
+func (overlay stateOverlay) ReleaseLock(ctx context.Context, namespace string, name string, taskName string, taskUID string) error {
+	return overlay.client.ReleaseLock(ctx, namespace, name, taskName, taskUID)
+}
+
+func (overlay stateOverlay) ReleaseLockWithTokenUsage(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	return overlay.client.ReleaseLockWithTokenUsage(ctx, owner, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
+	return overlay.client.SearchTranscript(ctx, filter)
+}
+
+func (overlay stateOverlay) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {
+	return overlay.client.UpdateTokenCounts(ctx, namespace, name, inputTokens, outputTokens)
+}
+
+func (overlay stateOverlay) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	return overlay.client.UpdateTokenCountsWithLock(ctx, owner, inputTokens, outputTokens)
 }
 
 // artifactsOverlay serves the artifacts families that have wire RPCs through the
