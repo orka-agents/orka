@@ -245,7 +245,7 @@ stable when shards change.
 ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file
 runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
 using the per-file times in a recent run's log. `bash scripts/tests/e2e-shard-test.sh` rejects a file claimed by two
-shards or a shard that matches no file. `scripts/e2e-shard.sh env <shard>` prints the `E2E_GINKGO_LABEL_FILTER`,
+shards or a shard that matches no file, and the spec jobs set `E2E_GINKGO_FAIL_ON_EMPTY=1` so a shard that selects no spec fails at run time. `scripts/e2e-shard.sh env <shard>` prints the `E2E_GINKGO_LABEL_FILTER`,
 `E2E_GINKGO_FOCUS_FILE`, and `E2E_GINKGO_SKIP_FILE` values to pass to `make test-e2e` to reproduce one shard locally.
 
 A new push to a pull request cancels that pull request's in-progress `Tests`, `Lint`, and `E2E Tests` runs. Pushes to

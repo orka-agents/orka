@@ -236,6 +236,8 @@ E2E_GINKGO_FOCUS_FILE ?=
 E2E_GINKGO_FOCUS_FILE_ARG = $(if $(E2E_GINKGO_FOCUS_FILE),-ginkgo.focus-file="$(E2E_GINKGO_FOCUS_FILE)",)
 E2E_GINKGO_SKIP_FILE ?=
 E2E_GINKGO_SKIP_FILE_ARG = $(if $(E2E_GINKGO_SKIP_FILE),-ginkgo.skip-file="$(E2E_GINKGO_SKIP_FILE)",)
+E2E_GINKGO_FAIL_ON_EMPTY ?=
+E2E_GINKGO_FAIL_ON_EMPTY_ARG = $(if $(E2E_GINKGO_FAIL_ON_EMPTY),-ginkgo.fail-on-empty,)
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -259,7 +261,7 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 .PHONY: test-e2e-run
 test-e2e-run: ## Run only the e2e suite on an existing Kind cluster: no regeneration, fmt, vet, or teardown.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -timeout $(E2E_GO_TEST_TIMEOUT) -v -ginkgo.v -ginkgo.timeout=$(E2E_GINKGO_TIMEOUT) -ginkgo.grace-period=$(E2E_GINKGO_GRACE_PERIOD) \
-		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG)
+		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG) $(E2E_GINKGO_FAIL_ON_EMPTY_ARG)
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
