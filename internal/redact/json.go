@@ -66,7 +66,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, splitKeyMask, keyClean, numbersClean, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
+	leaves, redactedLeaves, splitMask, splitKeyMask, splitNumMask, keyClean, numbersClean, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
 	if err != nil {
 		return document, false
 	}
@@ -77,6 +77,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		redactedLeaves: redactedLeaves,
 		splitMask:      splitMask,
 		splitKeyMask:   splitKeyMask,
+		splitNumMask:   splitNumMask,
 		keyClean:       keyClean,
 		numbersClean:   numbersClean,
 	}
@@ -95,10 +96,12 @@ type jsonRedactionState struct {
 	redactedLeaves []string
 	splitMask      map[int]bool
 	splitKeyMask   map[int]bool
+	splitNumMask   map[int]bool
 	keyClean       bool
 	numbersClean   bool
 	leafIndex      int
 	keyIndex       int
+	numIndex       int
 }
 
 func containsAnyExactValue(raw []byte, exactValues []string) bool {
@@ -161,7 +164,9 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 		return s.redactContainer(raw, depth+1)
 	default:
 		if isJSONNumberStart(raw[0]) {
-			if containsAnyExactValue(raw, s.exactValues) {
+			idx := s.numIndex
+			s.numIndex++
+			if s.splitNumMask[idx] || containsAnyExactValue(raw, s.exactValues) {
 				return []byte(`"` + redactedValue + `"`), nil
 			}
 			if !s.numbersClean {
@@ -430,22 +435,22 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	return false
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, bool, bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, map[int]bool, bool, bool, error) {
 	var leaves []string
 	var arrayGroups [][2]int
 	var tokens []jsonStringToken
 	var numbers []string
 	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups, &tokens, &numbers); err != nil {
-		return nil, nil, nil, nil, false, false, err
+		return nil, nil, nil, nil, nil, false, false, err
 	}
 	numbersClean := areJoinedValuesClean(numbers, redactText)
 	if len(leaves) == 0 && len(tokens) == 0 {
-		return leaves, nil, nil, nil, true, numbersClean, nil
+		return leaves, nil, nil, nil, nil, true, numbersClean, nil
 	}
 	var mask map[int]bool
 	var pemMask map[int]bool
 	var nonExactMask map[int]bool
-	keyPEMLeaves, splitKeyMask := markGlobalPEMSpansFromTokens(tokens)
+	keyPEMLeaves, splitKeyMask, splitNumMask := markGlobalPEMSpansFromTokens(tokens)
 	if len(keyPEMLeaves) > 0 {
 		mask = make(map[int]bool, len(keyPEMLeaves))
 		pemMask = make(map[int]bool, len(keyPEMLeaves))
@@ -458,7 +463,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	}
 	keyClean := areObjectKeysClean(tokens, redactText)
 	if len(leaves) < 2 {
-		return leaves, nil, mask, splitKeyMask, keyClean, numbersClean, nil
+		return leaves, nil, mask, splitKeyMask, splitNumMask, keyClean, numbersClean, nil
 	}
 	exactMask := markExactSplitLeaves(leaves, exactValues)
 	if len(exactMask) > 0 {
@@ -510,7 +515,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if len(mask) == 0 {
 		mask = nil
 	}
-	return leaves, redactedLeaves, mask, splitKeyMask, keyClean, numbersClean, nil
+	return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, numbersClean, nil
 }
 
 func areJoinedValuesClean(values []string, redactText func(string) string) bool {
@@ -945,45 +950,41 @@ func extendOpenBacktickTemplateSpanFromPrefix(leaves []string, prefix string, id
 		}
 	}
 	shellCtx := isShellAssignmentHead(head)
-	var buf strings.Builder
-	buf.WriteString(rest)
-	offsets := make([][2]int, 0, end-idx)
-	limit := idx + 1
-	for limit < end && !stopMask[limit] {
-		leafStart := buf.Len()
-		buf.WriteString(leaves[limit])
-		offsets = append(offsets, [2]int{leafStart, buf.Len()})
-		limit++
+	var scanner backtickTemplateScanner
+	scanner.init(goRaw)
+	if rest != "" {
+		if _, closed := scanner.feed(rest); closed {
+			return 0, false
+		}
 	}
-	full := buf.String()
-	if full == "" || full[0] != '`' {
-		return 0, false
-	}
-	endPos, closed := scanBacktickTemplate(full, goRaw)
-	if !closed {
-		return limit, true
-	}
-	closingRel := sort.Search(len(offsets), func(i int) bool {
-		return offsets[i][1] >= endPos
-	})
-	if closingRel >= len(offsets) {
-		return limit, true
-	}
-	spanEnd := idx + 1 + closingRel + 1
-	if endPos < offsets[closingRel][1] {
-		tail := full[endPos:offsets[closingRel][1]]
-		if (shellCtx && hasAdjacentShellWordSuffix(full, 0, endPos, nil)) || (!shellCtx && isUnquotedBacktickSuffixStart(tail[0])) {
-			if include, nextState, done := advanceOpenWordLeaf(tail, openWordScanState{}); !done && include {
-				return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, nextState, stopMask), true
+	spanEnd := idx + 1
+	for spanEnd < end && !stopMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		if leaf == "" {
+			spanEnd++
+			continue
+		}
+		endInLeaf, closed := scanner.feed(leaf)
+		spanEnd++
+		if !closed {
+			continue
+		}
+		if endInLeaf < len(leaf) {
+			tail := leaf[endInLeaf:]
+			if (shellCtx && hasAdjacentShellWordSuffix(leaf, 0, endInLeaf, nil)) || (!shellCtx && isUnquotedBacktickSuffixStart(tail[0])) {
+				if include, nextState, done := advanceOpenWordLeaf(tail, openWordScanState{}); !done && include {
+					return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, nextState, stopMask), true
+				}
+			}
+			return spanEnd, true
+		}
+		if spanEnd < end && !stopMask[spanEnd] && len(leaves[spanEnd]) > 0 {
+			next := leaves[spanEnd]
+			if (shellCtx && (isAdjacentShellWordChar(next[0]) || next[0] == '"' || next[0] == '\'' || next[0] == '`')) || (!shellCtx && isUnquotedBacktickSuffixStart(next[0])) {
+				return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, openWordScanState{}, stopMask), true
 			}
 		}
 		return spanEnd, true
-	}
-	if spanEnd < limit && len(leaves[spanEnd]) > 0 {
-		next := leaves[spanEnd]
-		if (shellCtx && (isAdjacentShellWordChar(next[0]) || next[0] == '"' || next[0] == '\'' || next[0] == '`')) || (!shellCtx && isUnquotedBacktickSuffixStart(next[0])) {
-			return extendContinuationTail(leaves, spanEnd-1, end, false, false, true, openWordScanState{}, stopMask), true
-		}
 	}
 	return spanEnd, true
 }
@@ -1055,8 +1056,14 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	openURL := hasSplitTailURL(leaves[idx], redactedLeaves[idx])
 	openWord := !openHeader && !openURL && hasSplitTailWordSecret(leaves[idx])
 	if !openHeader && !openURL && !openWord {
-		if hasClosedQuotedShellTail(leaves[idx]) && hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
-			return extendContinuationTail(leaves, idx, end, false, false, true, openWordScanState{}, pemMask)
+		if quote, ok := openAdjacentShellQuoteAtEnd(leaves[idx]); ok {
+			state := openWordScanState{quote: quote}
+			if quote == 0 {
+				if !hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
+					return idx + 1
+				}
+			}
+			return extendContinuationTail(leaves, idx, end, false, false, true, state, pemMask)
 		}
 		return idx + 1
 	}
@@ -1076,13 +1083,27 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 	return extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask)
 }
 
-func hasClosedQuotedShellTail(leaf string) bool {
+func openAdjacentShellQuoteAtEnd(leaf string) (byte, bool) {
 	head, rest, ok := openSensitiveAssignmentTail(leaf)
-	if !ok || rest == "" || !isShellAssignmentHead(head) {
-		return false
+	if ok && rest != "" && isShellAssignmentHead(head) {
+		first := rest[0]
+		if first == '"' || first == '\'' || first == '`' {
+			return 0, true
+		}
+		return 0, false
 	}
-	first := rest[0]
-	return first == '"' || first == '\'' || first == '`'
+	if len(leaf) < 2 {
+		return 0, false
+	}
+	last := leaf[len(leaf)-1]
+	if last != '"' && last != '\'' && last != '`' {
+		return 0, false
+	}
+	head, rest, ok = openSensitiveAssignmentTail(leaf[:len(leaf)-1])
+	if !ok || rest == "" || !isShellAssignmentHead(head) {
+		return 0, false
+	}
+	return last, true
 }
 
 func hasAdjacentQuotedShellFollowLeaf(leaves []string, idx, end int, stopMask map[int]bool) bool {
@@ -1503,6 +1524,7 @@ type jsonStringToken struct {
 	text    string
 	leafIdx int
 	keyIdx  int
+	numIdx  int
 }
 
 func collectJSONStringLeaves(raw []byte, depth int, leaves *[]string, arrayGroups *[][2]int, tokens *[]jsonStringToken, numbers *[]string) error {
@@ -1522,7 +1544,7 @@ func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, ar
 		}
 		leafIdx := len(*leaves)
 		*leaves = append(*leaves, value)
-		*tokens = append(*tokens, jsonStringToken{text: value, leafIdx: leafIdx, keyIdx: -1})
+		*tokens = append(*tokens, jsonStringToken{text: value, leafIdx: leafIdx, keyIdx: -1, numIdx: -1})
 		return nil
 	case '{', '[':
 		if depth >= maxJSONDocumentDepth {
@@ -1550,7 +1572,7 @@ func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, ar
 				if key, ok := tok.(string); ok {
 					idx := *keyIdx
 					*keyIdx++
-					*tokens = append(*tokens, jsonStringToken{text: key, leafIdx: -1, keyIdx: idx})
+					*tokens = append(*tokens, jsonStringToken{text: key, leafIdx: -1, keyIdx: idx, numIdx: -1})
 				}
 			}
 			var value json.RawMessage
@@ -1576,13 +1598,16 @@ func collectJSONStringLeavesWithKeys(raw []byte, depth int, leaves *[]string, ar
 		return nil
 	default:
 		if isJSONNumberStart(raw[0]) {
-			*numbers = append(*numbers, string(raw))
+			numIdx := len(*numbers)
+			numText := string(raw)
+			*numbers = append(*numbers, numText)
+			*tokens = append(*tokens, jsonStringToken{text: numText, leafIdx: -1, keyIdx: -1, numIdx: numIdx})
 		}
 		return nil
 	}
 }
 
-func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[int]bool) {
+func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[int]bool, map[int]bool) {
 	hasPEM := false
 	for _, tok := range tokens {
 		if strings.Contains(tok.text, "PRIVATE KEY") {
@@ -1591,7 +1616,7 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 		}
 	}
 	if !hasPEM {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var joined strings.Builder
 	offsets := make([][2]int, len(tokens))
@@ -1605,10 +1630,11 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 	}
 	pemSpans := findPEMSpans(joined.String())
 	if len(pemSpans) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var leafMask map[int]bool
 	var keyMask map[int]bool
+	var numMask map[int]bool
 	tokenCursor := 0
 	for _, span := range pemSpans {
 		for tokenCursor < len(offsets) && offsets[tokenCursor][1] <= span[0] {
@@ -1634,11 +1660,16 @@ func markGlobalPEMSpansFromTokens(tokens []jsonStringToken) (map[int]bool, map[i
 						keyMask = make(map[int]bool)
 					}
 					keyMask[tokens[i].keyIdx] = true
+				} else if tokens[i].numIdx >= 0 {
+					if numMask == nil {
+						numMask = make(map[int]bool)
+					}
+					numMask[tokens[i].numIdx] = true
 				}
 			}
 		}
 	}
-	return leafMask, keyMask
+	return leafMask, keyMask, numMask
 }
 
 func findPEMSpans(text string) [][2]int {

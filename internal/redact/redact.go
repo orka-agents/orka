@@ -353,6 +353,7 @@ type templateScanFrame struct {
 	canRegex   bool
 	parenStack []bool
 	prevIdent  string
+	inIdent    bool
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
@@ -527,6 +528,251 @@ func scanJSRegexLiteral(rest string, start int) (int, bool) {
 		}
 	}
 	return -1, true
+}
+
+type backtickTemplateScanner struct {
+	literalBackslash bool
+	started          bool
+	stack            []templateScanFrame
+	backslashes      int
+	pendingDollar    bool
+	quote            byte
+	quoteEscape      bool
+	inLineComment    bool
+	inBlockComment   bool
+	pendingSlash     bool
+	pendingBlockEnd  bool
+	inRegex          bool
+	regexClass       bool
+	regexEscape      bool
+}
+
+func (s *backtickTemplateScanner) init(literalBackslash bool) {
+	s.literalBackslash = literalBackslash
+	s.stack = []templateScanFrame{{expr: false}}
+}
+
+func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
+	i := 0
+	if !s.started {
+		if chunk == "" {
+			return 0, false
+		}
+		if chunk[0] != '`' {
+			return 0, false
+		}
+		s.started = true
+		i = 1
+	}
+	if s.literalBackslash {
+		if idx := strings.IndexByte(chunk[i:], '`'); idx >= 0 {
+			return i + idx + 1, true
+		}
+		return len(chunk), false
+	}
+	for ; i < len(chunk); i++ {
+		c := chunk[i]
+		top := &s.stack[len(s.stack)-1]
+		if !top.expr {
+			if s.pendingDollar {
+				s.pendingDollar = false
+				if c == '{' {
+					s.stack = append(s.stack, templateScanFrame{expr: true, braceDepth: 1, canRegex: true})
+					continue
+				}
+			}
+			if c == '\\' {
+				s.backslashes++
+				continue
+			}
+			evenBS := s.backslashes%2 == 0
+			s.backslashes = 0
+			if c == '$' && evenBS {
+				s.pendingDollar = true
+				continue
+			}
+			if c != '`' {
+				continue
+			}
+			if len(s.stack) == 1 {
+				if evenBS {
+					return i + 1, true
+				}
+			} else if evenBS {
+				s.stack = s.stack[:len(s.stack)-1]
+				if len(s.stack) > 0 && s.stack[len(s.stack)-1].expr {
+					s.stack[len(s.stack)-1].canRegex = false
+					s.stack[len(s.stack)-1].prevIdent = ""
+				}
+			}
+			continue
+		}
+		s.stepExprByte(c, top)
+	}
+	return len(chunk), false
+}
+
+func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
+	if s.stepExprCommentOrLiteral(c, top) {
+		return
+	}
+	if s.pendingSlash {
+		s.pendingSlash = false
+		if s.stepPendingSlash(c, top) {
+			return
+		}
+	}
+	if isJSIdentChar(c) {
+		if !top.inIdent {
+			top.prevIdent = string(c)
+			top.inIdent = true
+		} else if len(top.prevIdent) < 16 {
+			top.prevIdent += string(c)
+		}
+		top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
+		return
+	}
+	top.inIdent = false
+	if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+		return
+	}
+	s.stepExprToken(c, top)
+}
+
+func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *templateScanFrame) bool {
+	if s.inLineComment {
+		if c == '\r' || c == '\n' {
+			s.inLineComment = false
+		}
+		return true
+	}
+	if s.inBlockComment {
+		if s.pendingBlockEnd {
+			s.pendingBlockEnd = false
+			if c == '/' {
+				s.inBlockComment = false
+				return true
+			}
+		}
+		if c == '*' {
+			s.pendingBlockEnd = true
+		}
+		return true
+	}
+	if s.inRegex {
+		s.stepExprRegexByte(c, top)
+		return true
+	}
+	if s.quote != 0 {
+		if s.quoteEscape {
+			s.quoteEscape = false
+			return true
+		}
+		if c == '\\' {
+			s.quoteEscape = true
+			return true
+		}
+		if c == s.quote {
+			s.quote = 0
+		}
+		return true
+	}
+	return false
+}
+
+func (s *backtickTemplateScanner) stepExprRegexByte(c byte, top *templateScanFrame) {
+	if c == '\r' || c == '\n' {
+		s.inRegex = false
+		s.regexClass = false
+		s.regexEscape = false
+		return
+	}
+	if s.regexEscape {
+		s.regexEscape = false
+		return
+	}
+	if c == '\\' {
+		s.regexEscape = true
+		return
+	}
+	if c == '[' {
+		s.regexClass = true
+		return
+	}
+	if c == ']' && s.regexClass {
+		s.regexClass = false
+		return
+	}
+	if c == '/' && !s.regexClass {
+		s.inRegex = false
+		top.canRegex = false
+		top.prevIdent = ""
+		top.inIdent = false
+	}
+}
+
+func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFrame) bool {
+	if c == '/' {
+		s.inLineComment = true
+		return true
+	}
+	if c == '*' {
+		s.inBlockComment = true
+		return true
+	}
+	if top.canRegex && c != '\r' && c != '\n' {
+		s.inRegex = true
+		top.canRegex = false
+		top.prevIdent = ""
+		top.inIdent = false
+		s.stepExprRegexByte(c, top)
+		return true
+	}
+	top.canRegex = true
+	top.prevIdent = ""
+	top.inIdent = false
+	return false
+}
+
+func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
+	switch c {
+	case '{':
+		top.braceDepth++
+		top.canRegex = true
+		top.prevIdent = ""
+	case '}':
+		top.braceDepth--
+		top.canRegex = true
+		top.prevIdent = ""
+		if top.braceDepth == 0 {
+			s.stack = s.stack[:len(s.stack)-1]
+		}
+	case '(':
+		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent))
+		top.canRegex = true
+		top.prevIdent = ""
+	case ')':
+		isCtrl := false
+		if n := len(top.parenStack); n > 0 {
+			isCtrl = top.parenStack[n-1]
+			top.parenStack = top.parenStack[:n-1]
+		}
+		top.canRegex = isCtrl
+		top.prevIdent = ""
+	case '`':
+		top.canRegex = false
+		top.prevIdent = ""
+		s.stack = append(s.stack, templateScanFrame{expr: false})
+	case '"', '\'':
+		top.canRegex = false
+		top.prevIdent = ""
+		s.quote = c
+	case '/':
+		s.pendingSlash = true
+	default:
+		top.prevIdent = ""
+		top.canRegex = isJSRegexPrefixPunct(c)
+	}
 }
 
 func isJSRegexPrefixPunct(c byte) bool {
